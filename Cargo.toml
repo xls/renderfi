@@ -7,6 +7,7 @@ members = [
     "crates/rf-profiler",
     "crates/rf-inspect",
     "crates/rf-inspector",
+    "crates/rf-editor",
     "crates/rf-layout",
     "crates/rf-text",
     "crates/rf-syntax",

@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 5
+RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 6
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch
@@ -1277,6 +1277,7 @@ _SIGNATURES = {
     "rfCreateApp": (RfResult, [ctypes.POINTER(RfAppCreateInfo), ctypes.POINTER(RfApp)]),
     "rfDestroyApp": (None, [RfApp]),
     "rfEnableWidgets": (RfResult, [RfContext]),
+    "rfDataGridSetColumnTemplate": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfCreateWindow": (RfResult, [RfApp, ctypes.POINTER(RfWindowCreateInfo), ctypes.POINTER(RfWindow)]),
     "rfDestroyWindow": (None, [RfWindow]),
     "rfGetWindowState": (RfResult, [RfWindow, ctypes.POINTER(RfWindowState)]),

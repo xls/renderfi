@@ -2,7 +2,7 @@
 //! agent, as JSON) and the nodes that show it.
 
 use crate::{ACTION_PREFIX, STYLE};
-use renderfi::{Action, Builder, Error, NodeId, Ui, atoms};
+use renderfi::{Action, Builder, Error, Input, Modifiers, NodeId, PointerButton, STYLE_CATEGORIES, Ui, atoms};
 use rf_inspect::{Agent, Json, Versions};
 use rf_tool::Placement;
 use std::collections::HashSet;
@@ -14,6 +14,7 @@ const MARKUP: &str = r##"
   <box class="ins-window">
     <box class="ins-bar">
       <box class="ins-btn ins-pick" role="button" label="Pick an element in the app" on-click="rf-inspector:pick"><svg class="ins-pick-icon"/></box>
+      <box class="ins-btn ins-edit" role="button" label="Edit the layout of the app" on-click="rf-inspector:edit"><text>Edit</text></box>
       <text class="ins-title">Inspector</text>
       <box class="ins-crumb-box"><text class="ins-crumb"></text></box>
       <box class="ins-btn ins-dock" role="button" label="Dock as a panel of the app" on-click="rf-inspector:dock"><text>Dock</text></box>
@@ -45,10 +46,13 @@ pub(crate) enum Tab {
     Layout,
     Access,
     Props,
+    /// What can be inserted (only while the layout editor is on).
+    Palette,
     Changes,
 }
 
-const TABS: [(Tab, &str); 6] = [(Tab::Styles, "Styles"), (Tab::Computed, "Computed"), (Tab::Layout, "Layout"), (Tab::Access, "Access"), (Tab::Props, "Props"), (Tab::Changes, "Changes")];
+const TABS: [(Tab, &str); 7] = [(Tab::Styles, "Styles"), (Tab::Computed, "Computed"), (Tab::Layout, "Layout"), (Tab::Access, "Access"), (Tab::Props, "Props"), (Tab::Palette, "Palette"), (Tab::Changes, "Changes")];
+
 
 /// What a node of the panel does when it is clicked or edited. The node's
 /// id is `ins-r<index>` into the list of these.
@@ -71,6 +75,26 @@ enum Ref {
     RevertAll,
     /// Keep the overlay on the selected node.
     KeepOverlay,
+    /// A button of the layout editor: `delete`, `duplicate`, `unwrap`,
+    /// `wrap-row`, `wrap-column`, `wrap-grid`, `save`, `revert`, `undo`, `redo`.
+    Op(&'static str),
+    /// An attribute's field (Props while editing): Enter sets it.
+    Attr { node: u64, name: String },
+    /// A click that gives an attribute this value (`None`: takes it away).
+    AttrSet { node: u64, name: String, value: Option<String> },
+    /// A class's remove button: the class attribute without that class.
+    Classes { node: u64, classes: String },
+    /// The "add a class" field.
+    ClassAdd { node: u64, classes: String },
+    /// The "extract to class" field.
+    Extract { node: u64 },
+    /// The "save as component" field.
+    Component { node: u64 },
+    /// A palette entry: its markup.
+    Palette(String),
+    PaletteFilter,
+    /// The "export to" field of a file that cannot be saved.
+    Export { file: String },
 }
 
 /// One thing the user did in the panel: what, how ("click", "change",
@@ -80,6 +104,14 @@ pub(crate) struct Command {
     name: String,
     event: &'static str,
     text: String,
+    /// The pointer in the window (clicks and drags).
+    at: (f32, f32),
+    mods: Modifiers,
+    /// A drag: the tree row under the pointer, and how far down the row
+    /// the pointer is (0 to 1).
+    over_row: Option<(u64, f32)>,
+    /// The pointer is over the inspector's panel.
+    over_panel: bool,
 }
 
 /// One row of the element tree.
@@ -102,6 +134,7 @@ struct Nodes {
     content: NodeId,
     crumb: NodeId,
     pick: NodeId,
+    edit: NodeId,
     detach_text: NodeId,
 }
 
@@ -143,6 +176,29 @@ pub(crate) struct View {
     marked: Option<u64>,
     /// What the toolbar shows.
     shown: (bool, bool),
+    /// The layout editor is on, and its state (`Editor.getState`).
+    editing: bool,
+    state: Json,
+    /// The selected node's element as its file has it (`Editor.getSource`).
+    source: Json,
+    /// What the palette's filter field holds.
+    filter: String,
+    /// A drag in the tree: the row it is over, and where it would go
+    /// (0 before, 1 into, 2 after).
+    tree_drop: Option<(u64, u8)>,
+    /// What an editor operation said when it could not be done.
+    flash: Option<String>,
+}
+
+/// Where a drop on a tree row goes, from how far down the row the pointer is.
+fn drop_part(part: f32) -> u8 {
+    if part < 0.3 {
+        0
+    } else if part > 0.7 {
+        2
+    } else {
+        1
+    }
 }
 
 fn obj(pairs: &[(&str, Json)]) -> Json {
@@ -218,7 +274,7 @@ impl View {
                 }
             }
             let part = |class: &str| ui.find_by_class(class).into_iter().find(|&n| ui.context().tree().is_ancestor(outer, n)).ok_or(Error::InvalidArgument("a part of the inspector is missing"));
-            let nodes = Nodes { outer, panel: part("ins-window")?, tree: part("ins-tree")?, tabs: part("ins-tabs")?, content: part("ins-panel")?, crumb: part("ins-crumb")?, pick: part("ins-pick")?, detach_text: part("ins-detach-text")? };
+            let nodes = Nodes { outer, panel: part("ins-window")?, tree: part("ins-tree")?, tabs: part("ins-tabs")?, content: part("ins-panel")?, crumb: part("ins-crumb")?, pick: part("ins-pick")?, edit: part("ins-edit")?, detach_text: part("ins-detach-text")? };
             ui.set(part("ins-pick-icon")?, "src", PICK_ICON)?;
             self.nodes = Some(nodes);
             self.changed = true;
@@ -265,17 +321,34 @@ impl View {
             let id = ui.get(a.node, atoms::ID).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             let target = id.strip_prefix("ins-r").and_then(|k| k.parse::<usize>().ok()).and_then(|k| self.refs.get(k)).cloned();
             let text = ui.get(a.node, atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-            out.push(Command { target, name: name.to_string(), event: a.event, text });
+            let tree = ui.context().tree();
+            let over_panel = self.nodes.is_some_and(|n| ui.hit_test(a.x, a.y).is_some_and(|hit| tree.is_ancestor(n.panel, hit)));
+            // a drag: the tree row under the pointer
+            let mut over_row = None;
+            let mut cur = a.event.starts_with("drag").then_some(a.target);
+            while let Some(n) = cur {
+                if let (Some(Ref::Select(node)), Some(r)) = (self.ref_of(ui, n), ui.screen_rect(n)) {
+                    over_row = Some((*node, ((a.y - r.y) / r.height.max(1.0)).clamp(0.0, 1.0)));
+                    break;
+                }
+                cur = ui.context().node(n).and_then(|x| x.parent);
+            }
+            out.push(Command { target, name: name.to_string(), event: a.event, text, at: (a.x, a.y), mods: a.mods, over_row, over_panel });
         }
         out
+    }
+
+    /// What the panel's node `n` does (its id is `ins-r<index>`).
+    fn ref_of(&self, ui: &Ui, n: NodeId) -> Option<&Ref> {
+        let id = ui.get(n, atoms::ID).ok()?;
+        self.refs.get(id.as_str()?.strip_prefix("ins-r")?.parse::<usize>().ok()?)
     }
 
     /// The tree row under the pointer of the UI the panel is in.
     pub fn hover_target(&self, ui: &Ui) -> Option<u64> {
         let mut cur = ui.hovered();
         while let Some(n) = cur {
-            let id = ui.get(n, atoms::ID).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-            if let Some(Ref::Select(node)) = id.strip_prefix("ins-r").and_then(|k| k.parse::<usize>().ok()).and_then(|k| self.refs.get(k)) {
+            if let Some(Ref::Select(node)) = self.ref_of(ui, n) {
                 return Some(*node);
             }
             cur = ui.context().node(n).and_then(|x| x.parent);
@@ -297,7 +370,8 @@ impl View {
             self.marked = None;
             return;
         }
-        let want = self.hover.or(self.selected.filter(|_| self.keep).map(|n| n.0));
+        // (while editing, the editor draws the selection itself)
+        let want = self.hover.or(self.selected.filter(|_| self.keep && !agent.editing()).map(|n| n.0));
         if want != self.marked {
             self.marked = want;
             let _ = match want {
@@ -313,8 +387,21 @@ impl View {
         let mut close = false;
         for c in commands {
             self.dirty = true;
+            if c.event != "drag" {
+                self.flash = None;
+            }
+            if agent.editing() && self.run_edit(agent, place, app, &c) {
+                continue;
+            }
             match (c.name.as_str(), c.target, c.event) {
                 ("close", _, "click") => close = true,
+                ("edit", _, "click") => {
+                    let on = !agent.editing();
+                    let _ = agent.call(app, if on { "Editor.enable" } else { "Editor.disable" }, &Json::Null);
+                    if !on && self.tab == Tab::Palette {
+                        self.tab = Tab::Styles;
+                    }
+                }
                 ("detach", _, "click") => place.detach(),
                 ("dock", _, "click") => place.ask_panel(),
                 ("pick", _, "click") => {
@@ -362,7 +449,10 @@ impl View {
                     }
                     let set = agent.call(app, "Renderfi.setProperty", &obj(&[("nodeId", (*node).into()), ("name", name.as_str().into()), ("value", c.text.as_str().into())]));
                     (self.typing, self.bad) = match set {
-                        Ok(_) => (None, None),
+                        Ok(done) => {
+                            self.flash = done.get("note").as_str().map(str::to_string);
+                            (None, None)
+                        }
                         Err(_) => (Some((field.clone(), c.text)), Some(field)),
                     };
                 }
@@ -382,6 +472,184 @@ impl View {
         close
     }
 
+    /// An editor call: what it answers, or `None` with the reason on show.
+    fn edit_call(&mut self, agent: &mut Agent, app: &mut Ui, method: &str, params: &[(&str, Json)]) -> Option<Json> {
+        match agent.call(app, method, &obj(params)) {
+            Ok(j) => {
+                // (the change was made, but something else is what shows)
+                if let Some(note) = j.get("note").as_str() {
+                    self.flash = Some(note.to_string());
+                }
+                Some(j)
+            }
+            Err(e) => {
+                self.flash = Some(e.message);
+                None
+            }
+        }
+    }
+
+    /// The nodes the editor has selected, else the node the panel shows.
+    fn edit_selection(&self) -> Vec<Json> {
+        let chosen = self.state.get("selection").items();
+        if chosen.is_empty() { self.selected.map(|n| Json::from(n.0)).into_iter().collect() } else { chosen.to_vec() }
+    }
+
+    /// The parent of a tree row's node, and the node of the row after it
+    /// in the same parent.
+    fn row_place(&self, node: u64) -> Option<(u64, Option<u64>)> {
+        let k = self.rows.iter().position(|r| r.node == node)?;
+        let depth = self.rows[k].depth;
+        let parent = self.rows[..k].iter().rev().find(|r| r.depth + 1 == depth)?.node;
+        let next = self.rows[k + 1..].iter().take_while(|r| r.depth >= depth).find(|r| r.depth == depth).map(|r| r.node);
+        Some((parent, next))
+    }
+
+    /// What the user did in the panel while the layout editor is on.
+    /// False: the command is not the editor's.
+    fn run_edit(&mut self, agent: &mut Agent, place: &Placement, app: &mut Ui, c: &Command) -> bool {
+        let text = c.text.trim();
+        match (c.name.as_str(), c.target.clone(), c.event) {
+            // the tree: a click selects in the editor (Shift and Ctrl add), a drag moves
+            ("do", Some(Ref::Select(node)), "click") => {
+                let mut nodes = if c.mods.shift || c.mods.ctrl { self.state.get("selection").items().to_vec() } else { Vec::new() };
+                match nodes.iter().position(|n| n.as_u64() == Some(node)) {
+                    Some(k) => drop(nodes.remove(k)),
+                    None => nodes.push(node.into()),
+                }
+                self.edit_call(agent, app, "Editor.select", &[("nodeIds", Json::Arr(nodes))]);
+                self.select(app, Some(NodeId(node)));
+            }
+            ("do", Some(Ref::Select(_)), "drag-start" | "drag") => {
+                let now = c.over_row.map(|(row, part)| (row, drop_part(part)));
+                self.dirty = now != self.tree_drop;
+                self.tree_drop = now;
+                self.changed |= self.dirty;
+            }
+            ("do", Some(Ref::Select(_)), "drag-cancel") => self.tree_drop = None,
+            ("do", Some(Ref::Select(node)), "drag-end") => {
+                self.tree_drop = None;
+                let Some((row, part)) = c.over_row.filter(|(row, _)| *row != node) else { return true };
+                // the dragged row, or the whole selection when the row is part of it
+                let chosen = self.state.get("selection").items();
+                let nodes: Vec<Json> = if chosen.iter().any(|n| n.as_u64() == Some(node)) { chosen.to_vec() } else { vec![node.into()] };
+                let (target, before) = match (drop_part(part), self.row_place(row)) {
+                    (0, Some((parent, _))) => (parent, Some(row)),
+                    (2, Some((parent, next))) => (parent, next),
+                    _ => (row, None),
+                };
+                let method = if c.mods.ctrl { "DOM.copyTo" } else { "DOM.moveTo" };
+                self.edit_call(agent, app, method, &[("nodeIds", Json::Arr(nodes)), ("targetNodeId", target.into()), ("insertBeforeNodeId", before.unwrap_or(0).into())]);
+                self.expanded.insert(target);
+            }
+            ("do", Some(Ref::Op(op)), "click") => {
+                let nodes = Json::Arr(self.edit_selection());
+                match op {
+                    "delete" => self.edit_call(agent, app, "DOM.removeNode", &[("nodeIds", nodes)]),
+                    "duplicate" => self.edit_call(agent, app, "Editor.duplicate", &[]),
+                    "unwrap" => self.edit_call(agent, app, "DOM.unwrapNode", &[("nodeId", nodes.items().first().cloned().unwrap_or_default())]),
+                    "wrap-row" | "wrap-column" | "wrap-grid" => self.edit_call(agent, app, "DOM.wrapNodes", &[("nodeIds", nodes), ("container", op.trim_start_matches("wrap-").into())]),
+                    "save" => {
+                        let saved = self.edit_call(agent, app, "Editor.save", &[]);
+                        // what could not be written, and why
+                        let skipped: Vec<String> = saved.iter().flat_map(|j| j.get("skipped").items()).map(|k| format!("{} {}", text_of(k.get("file")), text_of(k.get("reason")))).collect();
+                        if !skipped.is_empty() {
+                            self.flash = Some(skipped.join("\n"));
+                        }
+                        saved
+                    }
+                    "revert" => self.edit_call(agent, app, "Editor.revert", &[]),
+                    "undo" => self.edit_call(agent, app, "Editor.undo", &[]),
+                    "redo" => self.edit_call(agent, app, "Editor.redo", &[]),
+                    _ => None,
+                };
+            }
+            ("do", Some(field @ Ref::Attr { .. }), event @ ("change" | "submit")) => {
+                let Ref::Attr { node, name } = &field else { unreachable!() };
+                if event == "change" {
+                    self.typing = Some((field, c.text.clone()));
+                    return true;
+                }
+                let set = if text.is_empty() { self.edit_call(agent, app, "DOM.removeAttribute", &[("nodeId", (*node).into()), ("name", name.as_str().into())]) } else { self.edit_call(agent, app, "DOM.setAttributeValue", &[("nodeId", (*node).into()), ("name", name.as_str().into()), ("value", text.into())]) };
+                (self.typing, self.bad) = match set {
+                    Some(_) => (None, None),
+                    None => (Some((field.clone(), c.text.clone())), Some(field)),
+                };
+            }
+            ("do", Some(Ref::AttrSet { node, name, value }), "click") => {
+                match value {
+                    Some(v) => self.edit_call(agent, app, "DOM.setAttributeValue", &[("nodeId", node.into()), ("name", name.into()), ("value", v.into())]),
+                    None => self.edit_call(agent, app, "DOM.removeAttribute", &[("nodeId", node.into()), ("name", name.into())]),
+                };
+            }
+            ("do", Some(Ref::Classes { node, classes }), "click") => {
+                if classes.is_empty() {
+                    self.edit_call(agent, app, "DOM.removeAttribute", &[("nodeId", node.into()), ("name", "class".into())]);
+                } else {
+                    self.edit_call(agent, app, "DOM.setAttributeValue", &[("nodeId", node.into()), ("name", "class".into()), ("value", classes.into())]);
+                }
+            }
+            ("do", Some(field @ (Ref::ClassAdd { .. } | Ref::Extract { .. } | Ref::Component { .. } | Ref::Export { .. })), event @ ("change" | "submit")) => {
+                if event == "change" || text.is_empty() {
+                    self.typing = Some((field, c.text.clone()));
+                    return true;
+                }
+                let done = match &field {
+                    Ref::ClassAdd { node, classes } => self.edit_call(agent, app, "DOM.setAttributeValue", &[("nodeId", (*node).into()), ("name", "class".into()), ("value", format!("{classes} {text}").trim().into())]),
+                    Ref::Extract { node } => self.edit_call(agent, app, "CSS.extractClass", &[("nodeId", (*node).into()), ("className", text.trim_start_matches('.').into())]),
+                    Ref::Component { node } => {
+                        // "name", then the attributes that stay settable per instance
+                        let mut words = text.split_whitespace();
+                        let name = words.next().unwrap_or_default();
+                        let made = self.edit_call(agent, app, "Editor.saveAsComponent", &[("nodeId", (*node).into()), ("name", name.into()), ("props", Json::arr(words))]);
+                        if let Some(n) = made.as_ref().and_then(|j| j.get("nodeId").as_u64()) {
+                            self.select(app, Some(NodeId(n)));
+                        }
+                        made
+                    }
+                    Ref::Export { file } => self.edit_call(agent, app, "Editor.export", &[("file", file.as_str().into()), ("path", text.into())]),
+                    _ => None,
+                };
+                (self.typing, self.bad) = match done {
+                    Some(_) => (None, None),
+                    None => (Some((field.clone(), c.text.clone())), Some(field)),
+                };
+            }
+            // the palette: a click arms an entry (the next click in the app places it); a drag carries it into the app
+            ("do", Some(Ref::Palette(markup)), "click") => {
+                if self.state.get("inserting").as_str() == Some(markup.as_str()) {
+                    self.edit_call(agent, app, "Editor.cancel", &[]);
+                } else {
+                    self.edit_call(agent, app, "Editor.beginInsert", &[("markup", markup.into())]);
+                }
+            }
+            ("do", Some(Ref::Palette(markup)), "drag-start") => drop(self.edit_call(agent, app, "Editor.beginInsert", &[("markup", markup.into())])),
+            ("do", Some(Ref::Palette(_)), event @ ("drag" | "drag-end")) => {
+                // (its own window has its own coordinates: there only the click works)
+                let (x, y) = c.at;
+                if c.over_panel || place.mode() == rf_tool::Mode::Window {
+                    if event == "drag-end" {
+                        self.edit_call(agent, app, "Editor.cancel", &[]);
+                    }
+                } else {
+                    agent.edit_event(app, &Input::PointerMove { x, y });
+                    if event == "drag-end" {
+                        agent.edit_event(app, &Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+                        agent.edit_event(app, &Input::PointerUp { x, y, button: PointerButton::Primary });
+                    }
+                }
+                self.dirty = event == "drag-end";
+            }
+            ("do", Some(Ref::Palette(_)), "drag-cancel") => drop(self.edit_call(agent, app, "Editor.cancel", &[])),
+            ("do", Some(field @ Ref::PaletteFilter), "change") => {
+                self.filter = c.text.clone();
+                self.typing = Some((field, c.text.clone()));
+            }
+            _ => return false,
+        }
+        true
+    }
+
     // ---- what the app shows --------------------------------------------------------------
 
     /// Ask the agent for everything the panel shows now.
@@ -389,8 +657,21 @@ impl View {
         self.seen = agent.versions(app);
         self.dirty = false;
         self.changed = true;
-        // the selected node may be gone
-        if self.selected.is_none_or(|n| app.context().node(n).is_none()) {
+        // the layout editor: the panel shows the node the editor has selected
+        self.editing = agent.editing();
+        self.state = if self.editing { agent.call(app, "Editor.getState", &Json::Null).unwrap_or_default() } else { Json::Null };
+        if let Some(first) = self.state.get("selection").items().first().and_then(Json::as_u64)
+            && !self.state.get("selection").items().iter().any(|n| n.as_u64() == self.selected.map(|s| s.0))
+        {
+            self.select(app, Some(NodeId(first)));
+            self.dirty = false;
+        }
+        if !self.editing && self.tab == Tab::Palette {
+            self.tab = Tab::Styles;
+        }
+        // the selected node may be gone (or out of the tree, kept for an undo)
+        let gone = |n: NodeId| app.context().node(n).is_none_or(|x| x.parent.is_none() && app.context().root() != Some(n));
+        if self.selected.is_none_or(gone) {
             self.selected = app.context().root();
         }
         // a panel of the app leaves its own nodes out of the tree
@@ -424,7 +705,14 @@ impl View {
         };
         self.edit_count = call("CSS.getEdits", &Json::Null).map_or(0, |j| j.get("edits").items().len());
         self.computed = Json::Null;
+        self.source = if self.editing && self.tab == Tab::Props { call("Editor.getSource", &id).unwrap_or_default() } else { Json::Null };
         let data = match self.tab {
+            Tab::Palette => call("Editor.getPalette", &Json::Null),
+            Tab::Changes if self.editing => call("CSS.getEdits", &Json::Null).and_then(|mut edits| {
+                let diff = call("Editor.diff", &Json::Null)?;
+                edits.set("files", diff.get("files").clone()).set("notes", diff.get("notes").clone());
+                Ok(edits)
+            }),
             Tab::Styles => call("CSS.getMatchedStylesForNode", &id),
             Tab::Computed => call("CSS.getComputedStyleForNode", &id),
             Tab::Layout => {
@@ -480,12 +768,18 @@ impl View {
         let _ = ui.set(n.crumb, atoms::TEXT, self.crumb.as_str());
         let _ = ui.set(n.detach_text, atoms::TEXT, if window { "Attach" } else { "Detach" });
         let _ = ui.set_class(n.pick, "on", picking);
+        let _ = ui.set_class(n.edit, "on", self.editing);
         let mut refs: Vec<Ref> = Vec::new();
         let selected = self.selected.map(|s| s.0);
         ui.build(n.tree, |b| self.tree(b, &mut refs, selected));
         ui.build(n.tabs, |b| {
-            for (tab, name) in TABS {
-                let title = if tab == Tab::Changes && self.edit_count > 0 { format!("{name} ({})", self.edit_count) } else { name.to_string() };
+            for (tab, name) in TABS.into_iter().filter(|(tab, _)| self.editing || *tab != Tab::Palette) {
+                let dirty = self.state.get("dirty").as_bool() == Some(true);
+                let title = match tab {
+                    Tab::Changes if dirty => format!("{name} *"),
+                    Tab::Changes if self.edit_count > 0 => format!("{name} ({})", self.edit_count),
+                    _ => name.to_string(),
+                };
                 let class = if tab == self.tab { "ins-tab on" } else { "ins-tab" };
                 refs.push(Ref::Tab(tab));
                 b.node("box").key(name).class(class).id(&format!("ins-r{}", refs.len() - 1)).set("role", "tab").on_click("rf-inspector:do").children(|b| {
@@ -494,9 +788,22 @@ impl View {
             }
         });
         let j = &self.data;
-        ui.build(n.content, |b| match (&self.error, self.tab) {
+        ui.build(n.content, |b| {
+            if let Some(why) = &self.flash {
+                b.text(why).key("flash").class("ins-flash");
+            }
+            match (&self.error, self.tab) {
             (Some(e), _) => {
                 b.text(e).class("ins-empty");
+            }
+            (None, Tab::Props) if self.editing => self.edit_props(b, &mut refs, j),
+            (None, Tab::Palette) => self.palette(b, &mut refs, j),
+            (None, Tab::Changes) if self.editing => {
+                edit_changes(self, b, &mut refs, j, &self.state);
+                if !j.get("edits").items().is_empty() {
+                    b.text("Live style edits").key("live").class("ins-head");
+                    changes(b, &mut refs, j);
+                }
             }
             (None, Tab::Styles) => self.styles(b, &mut refs, j),
             (None, Tab::Computed) => key_values(b, j.get("computedStyle").items().iter().map(|p| (text_of(p.get("name")), text_of(p.get("value")), false))),
@@ -504,6 +811,7 @@ impl View {
             (None, Tab::Access) => access(b, j),
             (None, Tab::Props) => self.props(b, &mut refs, j),
             (None, Tab::Changes) => changes(b, &mut refs, j),
+            }
         });
         self.refs = refs;
         if std::mem::take(&mut self.reveal)
@@ -522,9 +830,16 @@ impl View {
             let select = refs.len() - 1;
             refs.push(Ref::Toggle(row.node));
             let toggle = refs.len() - 1;
-            let class = if selected == Some(row.node) { "ins-row sel" } else { "ins-row" };
+            let chosen = selected == Some(row.node) || self.state.get("selection").items().iter().any(|n| n.as_u64() == Some(row.node));
+            let drop = match self.tree_drop {
+                Some((node, part)) if node == row.node => [" drop-before", " drop-in", " drop-after"][part as usize],
+                _ => "",
+            };
+            let class = format!("ins-row{}{drop}", if chosen { " sel" } else { "" });
             let open = self.expanded.contains(&row.node);
-            b.node("box").key(row.node).class(class).id(&format!("ins-r{select}")).set("role", "treeitem").on_click("rf-inspector:do").style(&format!("padding: 0 8 0 {}", 4 + row.depth * 12)).children(|b| {
+            // while editing, a row can be dragged onto another
+            let drag = if self.editing { "rf-inspector:do" } else { "" };
+            b.node("box").key(row.node).class(&class).id(&format!("ins-r{select}")).set("role", "treeitem").set("on-drag", drag).on_click("rf-inspector:do").style(&format!("padding: 0 8 0 {}", 4 + row.depth * 12)).children(|b| {
                 let arrow = b.node("box").key("arrow").class("ins-arrow");
                 if row.children > 0 {
                     arrow.id(&format!("ins-r{toggle}")).on_click("rf-inspector:do").children(|b| {
@@ -673,14 +988,198 @@ impl View {
         let node = j.get("nodeId").as_u64().unwrap_or(0);
         let kind = if j.get("native").as_bool() == Some(true) { "a native widget" } else { "a node" };
         b.text(&format!("<{}>  {kind}. Enter sets a value.", text_of(j.get("type")))).key("head").class("ins-head");
-        let styles = ["Layout", "Flex", "Grid", "Appearance", "Text", "Animation", "Scrolling"];
-        for p in j.get("properties").items().iter().filter(|p| !styles.contains(&p.get("category").as_str().unwrap_or(""))) {
+        for p in j.get("properties").items().iter().filter(|p| !STYLE_CATEGORIES.contains(&p.get("category").as_str().unwrap_or(""))) {
             let name = text_of(p.get("name"));
             let set = p.get("isSet").as_bool() == Some(true);
             b.node("box").key(&name).class("ins-kv").children(|b| {
                 b.text(&name).key("name").class(if set { "ins-key set" } else { "ins-key" });
                 self.field(b, refs, Ref::Prop { node, name: name.clone() }, "ins-value", &text_of(p.get("value")), &text_of(p.get("kind")));
             });
+            shadow_row(b, p, &name);
+        }
+    }
+}
+
+/// Under a property that a language key wins over: what shows instead,
+/// and why a change of the property is not seen.
+fn shadow_row(b: &mut Builder, p: &Json, name: &str) {
+    if let Some(key_prop) = p.get("shadowedBy").as_str() {
+        b.text(&format!("shows {:?}: {key_prop}={:?} wins over {name} while the language has the key", text_of(p.get("shownValue")), text_of(p.get("shadowKey")))).key(format!("{name}-shadow")).class("ins-shadow");
+    }
+}
+
+/// A button that does `target` when it is clicked.
+fn button(b: &mut Builder, refs: &mut Vec<Ref>, key: &str, target: Ref, title: &str, class: &str) {
+    refs.push(target);
+    b.node("box").key(key).class(class).id(&format!("ins-r{}", refs.len() - 1)).set("role", "button").set("label", title).on_click("rf-inspector:do").children(|b| {
+        b.text(title);
+    });
+}
+
+impl View {
+    /// The Props tab while the layout editor is on: what can be done with
+    /// the element, its classes, and a typed field for every attribute.
+    /// Every change goes to the element's markup.
+    fn edit_props(&self, b: &mut Builder, refs: &mut Vec<Ref>, j: &Json) {
+        let node = j.get("nodeId").as_u64().unwrap_or(0);
+        let source = &self.source;
+        if source.get("editable").as_bool() != Some(true) {
+            b.text(&format!("<{}> was made in code, not from markup: it has no source to change. Select the element around it.", text_of(j.get("type")))).key("code").class("ins-empty");
+            return;
+        }
+        let file = text_of(source.get("file"));
+        let place = if source.get("writable").as_bool() == Some(true) { file.clone() } else { format!("{file}: it cannot be saved there (a bundle, or text in code); Changes can export it") };
+        b.text(&format!("<{}>  {place}", text_of(j.get("type")))).key("head").class("ins-head");
+        b.node("box").key("ops").class("ins-actions").children(|b| {
+            for (op, title) in [("delete", "Delete"), ("duplicate", "Duplicate"), ("unwrap", "Unwrap")] {
+                button(b, refs, op, Ref::Op(op), title, "ins-btn");
+            }
+        });
+        b.node("box").key("wrap").class("ins-actions").children(|b| {
+            b.text("Wrap in").class("ins-label");
+            for (op, title) in [("wrap-row", "Row"), ("wrap-column", "Column"), ("wrap-grid", "Grid")] {
+                button(b, refs, op, Ref::Op(op), title, "ins-btn");
+            }
+        });
+        // the classes: one chip each, a field to add one
+        let attrs: Vec<(String, String)> = source.get("attributes").items().chunks(2).map(|c| (text_of(&c[0]), c.get(1).map(text_of).unwrap_or_default())).collect();
+        let value_of = |name: &str| attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+        let classes: Vec<&str> = value_of("class").unwrap_or("").split_whitespace().collect();
+        b.text("Classes").key("classes-head").class("ins-head");
+        b.node("box").key("classes").class("ins-chips").children(|b| {
+            for class in &classes {
+                let rest = classes.iter().filter(|c| *c != class).copied().collect::<Vec<_>>().join(" ");
+                b.node("box").key(class).class("ins-chip").children(|b| {
+                    b.text(&format!(".{class}"));
+                    button(b, refs, "x", Ref::Classes { node, classes: rest }, "×", "ins-x");
+                });
+            }
+            self.field(b, refs, Ref::ClassAdd { node, classes: classes.join(" ") }, "ins-field", "", "add a class");
+        });
+        if value_of("style").is_some() {
+            b.node("box").key("extract").class("ins-line").children(|b| self.field(b, refs, Ref::Extract { node }, "ins-field", "", "extract the style attribute to a class: its name"));
+        }
+        b.node("box").key("component").class("ins-line").children(|b| self.field(b, refs, Ref::Component { node }, "ins-field", "", "save as a component: its name (then attributes to keep)"));
+        // the attributes, each with a field of its kind
+        b.text("Attributes").key("attrs-head").class("ins-head");
+        for p in j.get("properties").items().iter().filter(|p| !STYLE_CATEGORIES.contains(&p.get("category").as_str().unwrap_or(""))) {
+            let name = text_of(p.get("name"));
+            if matches!(name.as_str(), "class" | "style") || p.get("flags").items().iter().any(|f| f.as_str() == Some("readOnly")) {
+                continue;
+            }
+            let set = p.get("isSet").as_bool() == Some(true);
+            let value = text_of(p.get("value"));
+            let kind = text_of(p.get("kind"));
+            let attr = |value: Option<String>| Ref::AttrSet { node, name: name.clone(), value };
+            b.node("box").key(&name).class("ins-kv").children(|b| {
+                b.text(&name).key("name").class(if set { "ins-key set" } else { "ins-key" });
+                let words = p.get("values").items();
+                match kind.as_str() {
+                    "bool" => {
+                        let on = value == "true";
+                        refs.push(attr(Some((!on).to_string())));
+                        b.node("box").key("check").class(if on { "ins-check on" } else { "ins-check" }).id(&format!("ins-r{}", refs.len() - 1)).set("role", "checkbox").set("checked", on).set("label", name.as_str()).on_click("rf-inspector:do");
+                        b.node("box").key("room").class("ins-grow");
+                    }
+                    "enum" if words.len() <= 5 => {
+                        b.node("box").key("words").class("ins-seg").children(|b| {
+                            for w in words.iter().map(text_of) {
+                                button(b, refs, &w, attr(Some(w.clone())), &w, if w == value { "ins-word on" } else { "ins-word" });
+                            }
+                        });
+                    }
+                    "int" | "float" => {
+                        let number: Option<f64> = value.parse().ok();
+                        let step = |by: f64| attr(number.map(|n| format!("{}", n + by)));
+                        button(b, refs, "less", step(-1.0), "−", "ins-step");
+                        self.field(b, refs, Ref::Attr { node, name: name.clone() }, "ins-value", &value, &kind);
+                        button(b, refs, "more", step(1.0), "+", "ins-step");
+                    }
+                    "color" => {
+                        b.node("box").key("swatch").class("ins-swatch").style(&format!("background-color: {}", if value.is_empty() { "transparent" } else { &value }));
+                        self.field(b, refs, Ref::Attr { node, name: name.clone() }, "ins-value", &value, "color");
+                    }
+                    _ => {
+                        let hint = if words.is_empty() { kind.clone() } else { words.iter().map(text_of).collect::<Vec<_>>().join(" | ") };
+                        self.field(b, refs, Ref::Attr { node, name: name.clone() }, "ins-value", &value, &hint);
+                    }
+                }
+                if set {
+                    button(b, refs, "reset", attr(None), "×", "ins-x");
+                }
+            });
+            shadow_row(b, p, &name);
+        }
+    }
+
+    /// The Palette tab: what can be put into the app, from the type
+    /// registry. A click arms an entry: the next click in the app places
+    /// it. Or drag it into the app.
+    fn palette(&self, b: &mut Builder, refs: &mut Vec<Ref>, j: &Json) {
+        let inserting = self.state.get("inserting").as_str();
+        b.text(if inserting.is_some() { "Click in the app where it goes: before or after an element, or into a container. Escape ends it." } else { "Click an entry, then click in the app. Or drag it into the app." }).key("how").class("ins-head");
+        b.node("box").key("filter").class("ins-line").children(|b| self.field(b, refs, Ref::PaletteFilter, "ins-field", &self.filter, "filter by name"));
+        let filter = self.filter.trim().to_lowercase();
+        let mut group = String::new();
+        for e in j.get("entries").items() {
+            let (name, markup) = (text_of(e.get("name")), text_of(e.get("markup")));
+            if !filter.is_empty() && !name.contains(&filter) {
+                continue;
+            }
+            if text_of(e.get("group")) != group {
+                group = text_of(e.get("group"));
+                b.text(&group).key(format!("group-{group}")).class("ins-head");
+            }
+            let class = if inserting == Some(markup.as_str()) { "ins-pal on" } else { "ins-pal" };
+            refs.push(Ref::Palette(markup));
+            b.node("box").key(&name).class(class).id(&format!("ins-r{}", refs.len() - 1)).set("role", "button").set("label", format!("insert {name}")).set("on-drag", "rf-inspector:do").on_click("rf-inspector:do").children(|b| {
+                b.text(&name).key("name").class("ins-pal-name");
+                b.text(&text_of(e.get("doc"))).key("doc").class("ins-pal-doc");
+            });
+        }
+    }
+}
+
+/// The Changes tab while the layout editor is on: Save, Revert, Undo and
+/// Redo, and the diff of every file that would be written.
+fn edit_changes(view: &View, b: &mut Builder, refs: &mut Vec<Ref>, j: &Json, state: &Json) {
+    b.node("box").key("history").class("ins-actions").children(|b| {
+        button(b, refs, "save", Ref::Op("save"), "Save all", "ins-btn");
+        button(b, refs, "revert", Ref::Op("revert"), "Revert", "ins-btn");
+        let step = |b: &mut Builder, refs: &mut Vec<Ref>, op: &'static str, word: &str| {
+            let label = state.get(op).as_str();
+            button(b, refs, op, Ref::Op(op), &label.map_or(word.to_string(), |l| format!("{word}: {l}")), if label.is_some() { "ins-btn" } else { "ins-btn off" });
+        };
+        step(b, refs, "undo", "Undo");
+        step(b, refs, "redo", "Redo");
+    });
+    for (k, note) in j.get("notes").items().iter().chain(state.get("notes").items()).enumerate() {
+        b.text(&text_of(note)).key(format!("note{k}")).class("ins-flash");
+    }
+    let files = j.get("files").items();
+    if files.is_empty() {
+        b.text("No unsaved changes. Move, add or change an element: the change is listed here as a diff of its file.").key("none").class("ins-empty");
+    }
+    for f in files {
+        let file = text_of(f.get("file"));
+        let writable = f.get("writable").as_bool() == Some(true);
+        let place = match (writable, f.get("new").as_bool() == Some(true)) {
+            (true, true) => format!("{file}  (a new file)"),
+            (true, false) => file.clone(),
+            (false, _) => format!("{file}  cannot be saved where it came from (a bundle, a URL, or text in code)"),
+        };
+        b.text(&place).key(format!("file-{file}")).class("ins-head");
+        if !writable {
+            b.node("box").key(format!("export-{file}")).class("ins-line").children(|b| view.field(b, refs, Ref::Export { file: file.clone() }, "ins-field", "", "export as a file: type a path and press Enter"));
+        }
+        for (i, line) in text_of(f.get("diff")).lines().enumerate().skip(2) {
+            let class = match line.chars().next() {
+                Some('+') => "ins-diff add",
+                Some('-') => "ins-diff del",
+                Some('@') => "ins-diff note",
+                _ => "ins-diff",
+            };
+            b.text(line).key(format!("{file}-{i}")).class(class);
         }
     }
 }

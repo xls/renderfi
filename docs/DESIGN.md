@@ -653,6 +653,14 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   hidden. Everything after layout (paint, hit testing, focus,
   accessibility, scrolling) sees ordinary node boxes. A size that depends
   on children is measured again in every layout pass.
+  `Children::place_clipped` also cuts a child at a rectangle (a cell
+  under a sticky header): the clip is kept in the child's `NodeLayout`
+  from its own corner, so it moves with the child; paint pushes it, hit
+  tests stop at it, and a child cut away whole (or not placed) is not in
+  the accessibility tree. `AccessBuilder::embed(child)` puts a child's
+  accessibility nodes inside one of the widget's own (a widget in a
+  table cell). The wheel over a child goes to the native widget above it
+  when no scroll container is between.
 - **Input method.** A widget that edits text gives its caret area
   (`set_ime_area`, local). `Ui::ime_area` maps it to the window through
   scrolling and transforms, the opposite way of pointer events.
@@ -1181,6 +1189,72 @@ A skin is a stylesheet that gives every widget a whole look. Guide:
   were written (one border, one radius, a two-color gradient, one
   shadow). A template has no props. "Open" is a class, not a
   pseudo-class.
+
+### 2.8.3 Template cells in the data grid (`rf-widgets/src/datagrid/cells.rs`)
+
+A column of the data grid can show its cells as real nodes: a widget, a
+markup component, or the markup of a `<grid-template>` child (guide:
+data-grid.md, "Widgets and components in cells"). The grid keeps its
+own paint for the other columns.
+
+- **The model.** A `CellTemplate` names a node type and a prop list
+  (`name:col(2) done:value index:row label:'x'`), or a fill callback. It
+  lives on the `Column`, next to the column's kind: the kind is still the
+  value that sorts, copies, pastes, and shows while a cell has no node.
+  The app can set it on the grid (`set_column_template`, C:
+  `rfDataGridSetColumnTemplate`), over what the source says.
+- **One pool, shared.** `rf-widgets/src/reuse.rs` is the pool of the
+  tree-view's template rows and of the grid's template cells: row `r`
+  lives in slot `r % n` (an even `n`, enough for the view plus overscan),
+  and a `Bound` keeps what each slot shows per prop and what the user
+  changed. A slot that shows another row gets only the props that
+  differ; for a component that restyles only the nodes bound to them.
+- **Who does what.** A native widget cannot change the tree, so the work
+  that needs the `Ui` (make nodes, set props, read changes) is
+  `cells::sync`. It takes the pool out of the grid, works, and puts it
+  back. It runs after input (`Widgets::input`), in `Widgets::frame`, and
+  in the `datagrid::` functions that move the view, so props are set
+  before the frame that shows them. The grid places the slots over their
+  cells in its own `layout` with `Children::place_clipped`, at the rows
+  they were given; so a slot always shows the row it is over, even
+  before a sync. A scroll asks for a layout of the grid only: the slots
+  are moved, the layout of everything else stays. A placed child that
+  holds no changed node and gets the size it had keeps its layout and is
+  only moved (frame.rs, `Local::dirty`): that halved the fling frame.
+- **Writing back.** A prop the user changed (a checkbox's `checked`)
+  goes to the column it is bound to through `GridSource::set_cell` and
+  gives a `GridEvent::Change` with the `on-change` action; a prop bound to
+  no column gives `GridEvent::CellEdit`. Actions from inside a cell are
+  tagged with `GridEvent::CellAction` (row and column).
+- **Keys and pointer.** Enter or F2 puts the keyboard into the active
+  cell, Tab steps through its widgets and back to the grid one cell on,
+  Escape goes back. A press on a part that takes no focus selects the
+  cell. The controller code is `datagrid/interact.rs`.
+- **Rows of their own heights.** `GridSource::row_height` (when
+  `has_row_heights`) gives each row its height: the grid keeps the top of
+  every shown row (8 bytes a row, made once per refresh) and finds rows
+  with a binary search. Measured auto heights are not done: they need a
+  node per row.
+
+Measured (1200 x 800, release, Ryzen + Radeon 8060S, headless,
+`cargo run --release -p rf-widgets --example task_grid`): 1,000,000
+tasks, a checkbox column and a progress-bar component column, about 30
+rows in view.
+
+| Case | Time |
+|---|---|
+| a frame of a fling (wheel step + update + paint), 20 flings, 2,430 frames | 0.09 ms median, 0.17 ms at 95%, 0.33 ms worst |
+| the same flings, both columns with the grid's own paint | 0.03 ms median |
+| a jump to another part (every slot shows another row) | 0.41 ms |
+| click a checkbox in a cell (input + frame) | 0.15 ms |
+| nothing changed | 0.2 µs |
+| cell nodes made | 80 before, during and after the flings: the pool stays at its size |
+
+- **Limits.** Measured auto row heights are not done. The page's rules do
+  not reach inside a component, so a component styles its widgets in its
+  scoped style. Widgets in cells must not keep state of their own that
+  is not a prop: a reused node shows another row. The C API sets
+  templates but has no grid source yet.
 
 ### 2.9 UI tests (rf-testkit)
 
@@ -2628,9 +2702,9 @@ its own window (`Options::mode`).
   workload and writes pictures of the viewer, a Chrome JSON and a capture
   to `out/profiler/`.
 
-### 8.2 Modes, inspecting and automation (rf-inspect, rf-inspector, rf-tool)
+### 8.2 Modes, inspecting, automation and the layout editor (rf-inspect, rf-inspector, rf-tool, rf-editor)
 
-Guide: docs/guide/inspecting.md. The rule for all of it: **an app that
+Guides: docs/guide/inspecting.md, docs/guide/editing-layouts.md. The rule for all of it: **an app that
 does not use it pays nothing**.
 
 **Who may use the socket** (docs/security.md). It is off in a release
@@ -2664,7 +2738,7 @@ debug and editor mode (or `set_source_positions`); in release mode the
 parsers store nothing and the structs are one pointer bigger. A node
 remembers its markup node as (document, index), 16 bytes, in a map that
 is empty in release mode. The inspector shows `theme.css:42` from this,
-and the layout editor will write changes back into exactly these spans.
+and the layout editor writes changes back into the files with them.
 
 **Tool questions to the engine** (`renderfi/src/inspect.rs`):
 `matched_styles` (own values, rules in cascade order, inherited; each
@@ -2681,7 +2755,7 @@ written out as a diff, and it survives a hot reload: a rule is named by
 its sheet, selector text, `@media` text and occurrence, not by an index.
 After an edit only the nodes the rule's selectors match are restyled
 (`invalidate_style_of`), and layout does the rest incrementally. Nothing
-is written to files; that is the layout editor's job, with the spans.
+is written to files here; the layout editor's save does that.
 
 **The protocol** (`rf-inspect`) is the one access path of all tools. It
 is JSON, one message per line, over a Unix socket (TCP on 127.0.0.1 on
@@ -2721,8 +2795,74 @@ app's fonts and theme, the input routing over the app (`Router`), the
 lane scope for the tool's own work, and the `Tool` trait.
 `rf_app::ToolHost` hosts any `Tool`: events, frames, own windows on the
 app's GPU device, overlays drawn after the app's list on the tool's lane.
-The profiler's own placement fields predate `Placement` and still mirror
-it; moving them over is open work.
+The profiler and the inspector both keep their place in a `Placement`:
+there is one such state machine.
+
+**The layout editor** (`rf-editor`; the user's rule: "like Godot, there is
+always an isEditor query") edits an app in editor mode while it runs and
+writes the changes into its `.rfml` and `.css` files.
+
+- **Two things change together, and the tree is never built again.** An
+  operation (set an attribute, move, insert, delete, wrap, unwrap, save
+  as component) makes text edits in the file's text (`source.rs`), parses
+  the new text, and checks that the parse has exactly the nodes the
+  operation expects. Only then it changes the live nodes: `Ui::set`,
+  `insert_child`, a detach. The app keeps its node ids and its state,
+  which an app like the modeler needs (it holds node ids everywhere). The
+  other way, to write the file and load it again, was not taken: it
+  replaces the tree, and most apps cannot take a new tree.
+- **Only the bytes of the change.** Each edit is a byte range and its new
+  text. An attribute's value changes inside its quotes; a declaration
+  changes inside the `style` attribute; an element that moves takes its
+  lines with it and gets the indentation of its new siblings. Comments,
+  blank lines and attribute order stay.
+- **Which node is which element.** `Ui::node_source` gives the byte span
+  in the text that was loaded. After the first edit those offsets are
+  old, so the editor keeps, per parse the engine made (`NodeSource::doc`),
+  a table from that parse's node indices to the indices in the text of
+  now, and brings the tables up to date with each edit from the node
+  list the operation built. Nodes the editor made (an insert, a copy, a
+  node that moved to another file) are in a table of their own. An
+  included file is a file of its own with its own tables, so an edit of
+  an included node lands in the included file.
+- **Undo** is `rf_app_kit::undo::UndoStack`. A step holds the text of
+  each touched file before and after (shared between neighbour steps),
+  its tables, and the live changes with their reverse: a property's old
+  and new value, a node's old and new place. A deleted node is detached,
+  not destroyed, so undo puts the same node back; it is destroyed when no
+  step holds it any more. Quick changes of one value (typing, a handle
+  drag) merge into one step.
+- **CSS.** A node's own style is its `style` attribute: markup, written
+  at once. A rule edit stays the engine's live edit until the save: then
+  `css.rs` finds the rule again in the file's text (its place among the
+  file's rules, `StyleRule::file_rule`, and its selector text) and
+  changes the declarations in place. The save writes the files, lets the
+  hot reload bring the stylesheets back, and ends those live edits. New
+  rules ("extract to class") go to the end of a stylesheet file.
+- **What cannot be written** (a bundle, a URL, markup given as text in
+  code: `AssetSource::file_path` is `None`) is still edited live and
+  shown as a diff; the save skips it with the reason, and an export
+  writes the text to any path. `Ui::load_markup_as` gives text that the
+  app read itself its file name without watching the file. In debug and
+  editor mode the engine keeps the text of markup that has no file
+  (equal texts once), so that there is something to export.
+- **The pointer** (`Canvas`): a click selects, handles resize (`width`
+  and `height`, or `flex-basis` / `flex-grow` along a flex parent's
+  direction), padding, margin and gap handles, a drag moves with a drop
+  mark, Ctrl copies. The canvas draws nothing itself: it gives the
+  engine a list of shapes (`Ui::set_marks`: fills, outlines, labels),
+  drawn after the frame, and the same geometry is what gets hit
+  (`handles`, `handle_at`). The engine knows nothing about editing.
+- **One access path.** Every operation is a protocol method (`Editor.*`,
+  `DOM.moveTo`, `DOM.copyTo`, `DOM.removeNode`, `DOM.insertMarkup`,
+  `DOM.wrapNodes`, `DOM.unwrapNode`, `CSS.extractClass`); the inspector's
+  editor panels (palette from reflection, typed attribute fields,
+  classes, the file diff with Save) and `rf-inspect edit ...` only call
+  those. In editor mode the old methods that set an attribute or a
+  node's own style write to the markup too.
+- **Cost.** Off: the editor is not made, and the host has one more
+  branch per event. On: an attribute edit of the modeler's page 0.3 ms
+  (parse of the file's text and the layout), the marks 0.06 ms per turn.
 
 Numbers (release, 2026-11-27, the modeler with 906 nodes, a busy
 machine): an idle protocol server 2 ns per loop turn; a disabled
@@ -2801,8 +2941,9 @@ node: attributes, box and source position; ask for a depth instead).
    opened from any app). **Done** (section 8.2): modes, source positions,
    the protocol with `rf-inspect`, and the inspector with elements,
    styles with live edits, computed values, box model, accessibility and
-   properties. Open: the layout editor on top (drag and drop, write-back
-   into files), animation and data-binding panels, a console. Real time: the panels follow the running app
+   properties; the layout editor on top (selection and handles, drag and
+   drop, a palette, write-back into files with a diff and undo, save as
+   component). Open: animation and data-binding panels, a console. Real time: the panels follow the running app
    live — tree changes, property and style changes, animations and
    :hover/:active states show as they happen, and edits apply at once.
    They subscribe to the engine's change tracking (node dirty bits,

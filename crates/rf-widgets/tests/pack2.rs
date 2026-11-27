@@ -353,6 +353,86 @@ fn accordion_slides_open_and_shut() {
     assert!(dump.contains("button \"Transform\"") && dump.contains("expanded") && dump.contains("button \"Material\"") && dump.contains("collapsed"), "{dump}");
 }
 
+/// A section whose body has text that wraps, and a section inside it.
+const DEEP_ACCORDION: &str = r##"
+<box style="flex-direction: column; padding: 10; width: 240; height: 260; overflow: scroll">
+  <accordion multiple>
+    <accordion-section id="top" title="Transform" open><box style="height: 30"/></accordion-section>
+    <accordion-section id="deep" title="Material">
+      <text>A long text that wraps over a few lines in this narrow panel, so its height depends on the width.</text>
+      <box style="height: 20"/>
+      <accordion><accordion-section id="inner" title="Inner" open><text>Inside</text><box style="height: 24"/></accordion-section></accordion>
+    </accordion-section>
+    <accordion-section id="after" title="After"><box style="height: 10"/></accordion-section>
+  </accordion>
+</box>"##;
+
+/// The height of `node` frame by frame, in even steps of 1/120 s, until it rests.
+fn heights(t: &mut Test, node: NodeId, frames: usize) -> Vec<f32> {
+    let start = t.ui.now();
+    (0..frames)
+        .map(|i| {
+            t.ui.set_time(start + i as f64 / 120.0);
+            t.update();
+            t.rect_of(node).height
+        })
+        .collect()
+}
+
+/// One way, step by step, never back, no step much bigger than the others
+/// would be on an even curve, and the last frame is where it rests.
+fn assert_smooth(curve: &[f32], from: f32, to: f32, what: &str) {
+    let dir = (to - from).signum();
+    let moving: Vec<f32> = curve.windows(2).map(|w| (w[1] - w[0]) * dir).collect();
+    assert!((curve[0] - from).abs() < 0.01, "{what}: starts at {from}: {curve:?}");
+    assert!((curve[curve.len() - 1] - to).abs() < 0.01, "{what}: ends at {to}: {curve:?}");
+    assert!(moving.iter().all(|&d| d > -0.01), "{what}: goes back: {curve:?}");
+    // ease-in-out over 220 ms is 27 frames; its steepest step is under twice the average
+    let steps = moving.iter().filter(|&&d| d > 0.01).count().max(1);
+    let biggest = moving.iter().fold(0.0f32, |m, &d| m.max(d));
+    assert!(biggest <= 2.5 * (to - from).abs() / steps as f32, "{what}: a jump of {biggest} in {steps} steps: {curve:?}");
+}
+
+#[test]
+fn accordion_slides_without_a_jump() {
+    let mut t = Test::open(DEEP_ACCORDION);
+    settle(&mut t);
+    let deep = t.by_id("deep");
+    // open: from 0 to the height it rests at, with wrapped text and a section inside
+    accordion::set_open(&mut t.ui, deep, true).unwrap();
+    let deep_body = body(&t, "deep");
+    let open = heights(&mut t, deep_body, 40);
+    settle(&mut t);
+    let full = t.rect_of(body(&t, "deep")).height;
+    assert!(full > 90.0, "the body holds the text, a box and a section: {full}");
+    assert_smooth(&open, 0.0, full, "open");
+    // the section below follows it
+    assert_eq!(t.rect_of(t.by_id("after")).y, t.rect_of(deep).y + t.rect_of(deep).height + 4.0);
+    // shut
+    accordion::set_open(&mut t.ui, deep, false).unwrap();
+    let shut = heights(&mut t, deep_body, 40);
+    assert_smooth(&shut, full, 0.0, "shut");
+    // the section inside opens and shuts the same way
+    accordion::set_open(&mut t.ui, deep, true).unwrap();
+    settle(&mut t);
+    let inner = t.by_id("inner");
+    let inner_body = body(&t, "inner");
+    let inner_full = t.rect_of(inner_body).height;
+    accordion::set_open(&mut t.ui, inner, false).unwrap();
+    assert_smooth(&heights(&mut t, inner_body, 40), inner_full, 0.0, "inner shut");
+    accordion::set_open(&mut t.ui, inner, true).unwrap();
+    assert_smooth(&heights(&mut t, inner_body, 40), 0.0, inner_full, "inner open");
+    // shut half way, then open again: it turns where it is
+    accordion::set_open(&mut t.ui, deep, false).unwrap();
+    let half = heights(&mut t, deep_body, 14);
+    let at = half[half.len() - 1];
+    assert!(at > 0.0 && at < full, "{half:?}");
+    accordion::set_open(&mut t.ui, deep, true).unwrap();
+    let back = heights(&mut t, deep_body, 40);
+    assert!((back[0] - at).abs() < 0.01, "turns from where it was: {at} then {back:?}");
+    assert_smooth(&back, at, full, "open again");
+}
+
 #[test]
 fn accordion_one_or_many_open() {
     let mut t = Test::open(ACCORDION);

@@ -161,6 +161,10 @@ The clock only moves when the test moves it. `advance(seconds)` and `tick()` (on
 
 On a difference the test fails, the actual picture goes to the out directory and, for PNGs, a `<name>.diff.png` shows the differing pixels in red. Run the tests with `RF_BLESS=1` to store the new output as the golden. `golden.check(name).text(ext, s).hash(&surface).image(&surface, tolerance).finish()` combines any outputs; the modeler golden tests in `crates/renderfi/tests/golden.rs` use it.
 
+## Text contrast
+
+`rf_testkit::low_contrast(&mut app.ui, Contrast::default())` lists every drawn text that is hard to read. It reads the display list of the last update: for each run of glyphs, the glyph color and the color behind its middle (every box drawn before it at that point, blended in order). It compares them with the contrast ratio of WCAG 2 and returns the ones under the minimum, with the text node there (or "text of a native widget") and the two colors. `Contrast::default()` asks for 4.5:1, and 3:1 for text of 24 pixels and more. Faded text (alpha under 0.6, as on a disabled control) and text under an opaque box drawn later (a dialog) are not checked. Call it after you bring the UI into a state: a hover, a press, the focus, an open popup. The skins test `every_text_is_readable_in_every_skin_and_state` (`crates/rf-widgets/tests/skins.rs`) does this for every control of the gallery.
+
 ## Your app's own loop
 
 A real app has more than the widgets: a dock, a timeline, and its own logic. Put them in a type that implements `Driver`, the parts of an app loop between input and the screen. Every method has a default; `handle` gets every action no part took, like your app's `match action.name`.

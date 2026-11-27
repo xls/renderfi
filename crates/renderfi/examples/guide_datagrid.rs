@@ -7,11 +7,12 @@ mod common;
 
 use common::{Harness, base_ui};
 use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Ui};
-use rf_widgets::datagrid::{self, Aggregate, CellValue, Column, GridEvent, GridSource, SortOrder, VecSource};
+use rf_widgets::datagrid::{self, Aggregate, CellTemplate, CellValue, Column, GridEvent, GridSource, SortOrder, VecSource};
 
 pub fn main() {
     orders_table();
     million_rows();
+    task_list();
 }
 
 // region: data-grid
@@ -98,6 +99,73 @@ impl GridSource for Squares {
     }
 }
 // endregion
+
+// region: template-cells
+const TASKS: &str = r##"
+<box class="app">
+  <component name="task-progress" props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 6">
+    <style scoped>
+      /* the page's rules do not reach inside a component: the bar gets its look here */
+      progress { flex-grow: 1; height: 6; border-radius: 3; background-color: var(--line) }
+      .pct { width: 34; font-size: 12 }
+    </style>
+    <progress value="{value}" max="100"/>
+    <text class="pct">{value}%</text>
+  </component>
+  <data-grid id="tasks" class="grow" on-change="tasks.edit"/>
+  <text class="muted" text={tasks.status}/>
+</box>"##;
+
+/// A checkbox and a component as the cells of two columns. The columns
+/// keep their kinds (bool, number): that is what sorts, copies and pastes.
+pub fn tasks() -> VecSource {
+    let mut source = VecSource::new(vec![
+        Column::text("Task").width(150.0),
+        // a widget: its `checked` is the cell's value
+        Column::bool("Done").width(56.0).template(CellTemplate::new("checkbox").props("checked:value")),
+        // a component: `value` is the cell's value, `done` comes from column 1
+        Column::number("Progress", 0).width(200.0).template(CellTemplate::new("task-progress").props("value:value done:col(1)")),
+    ]);
+    let rows = [("Write the spec", true, 100), ("Draw the icons", false, 35), ("Port the codecs", false, 80), ("Review", true, 100), ("Ship it", false, 0)];
+    source.extend(rows.map(|(name, done, pct)| vec![name.into(), done.into(), (pct as f64).into()]));
+    source
+}
+
+/// A click on a checkbox in a cell changes the source; the app hears it
+/// as any other change.
+pub fn tasks_action(ui: &mut Ui, grid: NodeId, a: &Action) {
+    if &*a.name != "tasks.edit" {
+        return;
+    }
+    for event in datagrid::take_events(ui, grid) {
+        if let GridEvent::Change { row, col, new, .. } = event {
+            ui.set_data("tasks.status", format!("row {row}, column {col} is now {new:?}"));
+        }
+    }
+}
+// endregion
+
+fn task_list() {
+    let mut h = Harness::new(base_ui(), TASKS, (500.0, 220.0));
+    let grid = h.ui.find("tasks").unwrap();
+    datagrid::set_source(&mut h.ui, grid, Box::new(tasks()));
+    h.frame();
+    // a click on the checkbox of row 2 writes the source
+    let check = datagrid::cell_node(&mut h.ui, grid, 2, 1).unwrap();
+    let at = h.center_of(check);
+    let actions = h.click_at(at, PointerButton::Primary);
+    for a in &actions {
+        tasks_action(&mut h.ui, grid, a);
+    }
+    h.frame();
+    assert_eq!(datagrid::source::<VecSource, _>(&mut h.ui, grid, |s| s.cell(2, 1)).unwrap(), CellValue::Bool(true));
+    assert_eq!(h.ui.data("tasks.status"), Some(&renderfi::Value::from("row 2, column 1 is now Bool(true)")));
+    // the cells sort by their values
+    datagrid::set_sort(&mut h.ui, grid, Some((2, SortOrder::Descending)));
+    h.frame();
+    assert_eq!(datagrid::source::<VecSource, _>(&mut h.ui, grid, |s| s.cell(4, 0)).unwrap(), "Ship it".into());
+    h.png("data-grid-templates");
+}
 
 fn center(r: renderfi::Rect) -> (f32, f32) {
     (r.x + r.width / 2.0, r.y + r.height / 2.0)

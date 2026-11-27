@@ -231,6 +231,9 @@ pub struct Placement {
     request: Option<Mode>,
     /// The tool asks the app for a panel ([`Tool::take_request`]).
     wants_panel: bool,
+    /// The move being done goes on into a panel: the next
+    /// [`Placement::set_mode`] keeps the wish for one.
+    then_panel: bool,
     pub open: bool,
     /// The app's window must be drawn again once (the overlay came or went).
     pub app_redraw: bool,
@@ -262,7 +265,8 @@ impl Placement {
         if mode == Mode::Panel {
             return Err(Error::InvalidArgument("a panel is made with mount"));
         }
-        self.wants_panel = false;
+        // (a move by hand ends the wish for a panel; Attach into a panel keeps it)
+        self.wants_panel = std::mem::take(&mut self.then_panel);
         let from = self.mode();
         if from == mode {
             return Ok(false);
@@ -304,12 +308,13 @@ impl Placement {
     }
 
     /// The move asked for with [`Placement::detach`], for the tool's frame:
-    /// the mode to go to now (a panel is the app's to make, so the tool
-    /// waits over the app meanwhile and asks for it).
+    /// the mode to go to now with [`Placement::set_mode`] (a panel is the
+    /// app's to make, so the tool waits over the app meanwhile, and asks
+    /// for the panel once it is there).
     pub fn take_move(&mut self) -> Option<Mode> {
         let mode = self.request.take()?;
         if mode == Mode::Panel {
-            self.wants_panel = true;
+            self.then_panel = true;
             return Some(Mode::Overlay);
         }
         Some(mode)

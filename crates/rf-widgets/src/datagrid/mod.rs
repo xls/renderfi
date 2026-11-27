@@ -27,18 +27,21 @@
 //! same as the source column until the user moves one, see
 //! [`column_order`]).
 
+mod cells;
 mod edit;
+mod interact;
 mod source;
 pub mod tsv;
 mod view;
 
 pub(crate) use edit::{GridEditor, SUBMIT as EDITOR_SUBMIT};
-pub use source::{Aggregate, Align, CellValue, Column, ColumnKind, GridSource, Group, NumberFormat, SortOrder, VecSource, format_number, format_value, parse_value};
+pub use source::{Aggregate, Align, CellProps, CellTemplate, CellValue, Column, ColumnKind, FillProps, GridSource, Group, NumberFormat, PropFrom, SortOrder, VecSource, format_number, format_value, parse_props, parse_value};
 pub use view::DataGrid;
 
 use renderfi::native::{Rect, prop};
 use renderfi::{Error, Kind, NodeId, TypeId, Ui, Value};
 use std::any::Any;
+use std::sync::Arc;
 
 /// The action a grid sends to [`crate::Widgets`] to get an editor.
 pub(crate) const INTERNAL_ACTION: &str = "widget:grid";
@@ -91,6 +94,15 @@ pub enum GridEvent {
     ColumnMove { column: usize, to: usize },
     /// A group row was opened or closed. Action: `on-toggle`, payload "toggle".
     GroupToggle { group: usize, collapsed: bool },
+    /// The user changed a prop of a template cell that is bound to no
+    /// column (a prop that a fill callback sets, or a constant). Columns
+    /// change through [`GridEvent::Change`]. Action: `on-change`, payload
+    /// "cell-edit".
+    CellEdit { row: usize, col: usize, prop: Arc<str>, value: Value },
+    /// A widget or component inside a template cell sent an action (a
+    /// button's `on-click`): the app gets the action as usual, and this
+    /// tells which cell it came from. No action of its own.
+    CellAction { row: usize, col: usize, name: Arc<str>, event: &'static str },
 }
 
 /// Register the `data-grid` type. [`crate::register`] calls it.
@@ -109,9 +121,25 @@ pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         s("on-column"),
         s("on-toggle"),
     ];
-    // the editor of a cell is an absolutely placed child: cut it at the edge
+    // the grid places its children (template cells, the editor) and cuts them at its edges
     let defaults = [("focusable", Value::Bool(true)), ("role", Value::from("group")), ("label", Value::from("Data grid")), ("overflow", Value::from("hidden"))];
-    ui.register_native("data-grid", "box", props, &defaults, |cx| Box::new(DataGrid::new(cx)))
+    let ty = ui.register_native("data-grid", "box", props, &defaults, |cx| Box::new(DataGrid::new(cx)))?;
+    let p = |name: &str, kind: Kind, default: Value, doc: &str| crate::tree::prop(name, kind, default, doc);
+    let template = crate::tree::add_type(
+        ui.context_mut(),
+        "grid-template",
+        "box",
+        "Inside a data-grid: the cells of one column are nodes. type names the node type (a component or a widget); without it the markup inside is the cell, with {item.prop} bindings. Not shown itself.",
+        &[("display", "none")],
+        vec![
+            p("column", Kind::Int, Value::Int(0), "The source column (from 0)."),
+            p("type", Kind::String, Value::from(""), "The node type of a cell: a markup component or a widget. Empty: the markup inside."),
+            p("props", Kind::String, Value::from(""), "Where the props come from: 'name:col(0) done:col(2) progress:value index:row label:'Done''."),
+        ],
+    )?;
+    ui.add_template_type(template);
+    crate::tree::add_type(ui.context_mut(), "grid-cell", "box", "A template cell of a data-grid: the markup of a grid-template, or the class of a cell node. Made by the grid.", &[("flex-direction", "row"), ("align-items", "center")], vec![])?;
+    Ok(ty)
 }
 
 fn with<R>(ui: &mut Ui, grid: NodeId, f: impl FnOnce(&mut DataGrid, &mut renderfi::WidgetCx) -> R) -> Option<R> {
@@ -122,9 +150,77 @@ fn with<R>(ui: &mut Ui, grid: NodeId, f: impl FnOnce(&mut DataGrid, &mut renderf
     })
 }
 
+/// `with`, then bring the template cells in line with the new view.
+fn with_sync<R>(ui: &mut Ui, grid: NodeId, f: impl FnOnce(&mut DataGrid, &mut renderfi::WidgetCx) -> R) -> Option<R> {
+    let r = with(ui, grid, f)?;
+    sync(ui, grid);
+    Some(r)
+}
+
+/// Bring the template cells of a grid in line with its view and data now:
+/// keep what the user changed in them, make nodes for a new view size,
+/// give the cells their rows. The functions here that move the view do it,
+/// and so do [`crate::Widgets::input`] and [`crate::Widgets::frame`]; call
+/// it after changing a grid in other ways when the next frame must show
+/// it. Returns the cell nodes that got new props.
+pub fn sync(ui: &mut Ui, grid: NodeId) -> Vec<NodeId> {
+    cells::sync(ui, grid).unwrap_or_default()
+}
+
 /// Show `source` in the `data-grid` node `grid`. False: not a data grid.
 pub fn set_source(ui: &mut Ui, grid: NodeId, source: Box<dyn GridSource>) -> bool {
-    with(ui, grid, |g, cx| g.set_source(source, cx)).is_some()
+    let found = with(ui, grid, |g, cx| g.set_source(source, cx)).is_some();
+    if found {
+        set_child_templates(ui, grid);
+    }
+    found
+}
+
+/// Read the `<grid-template>` children of a grid into its columns.
+fn set_child_templates(ui: &mut Ui, grid: NodeId) {
+    for (col, template) in cells::templates_of_children(ui, grid) {
+        with(ui, grid, |g, cx| g.set_column_template(cx, col, template));
+    }
+    sync(ui, grid);
+}
+
+/// Show a source column with template cells: every cell in view is a node
+/// made from `template` (a component, a widget, or the markup of a
+/// `<grid-template>` child when its type is empty). None: no template
+/// cells, the column's own paint. It wins over [`Column::template`] and
+/// holds over [`set_source`] and [`refresh`].
+pub fn set_column_template(ui: &mut Ui, grid: NodeId, col: usize, template: Option<CellTemplate>) -> bool {
+    with_sync(ui, grid, |g, cx| g.set_column_template(cx, col, template.map(Arc::new))).is_some()
+}
+
+/// The template cell that holds `node` (a widget inside a cell, the cell
+/// node itself): its grid, source row and source column.
+pub fn cell_of(ui: &mut Ui, node: NodeId) -> Option<(NodeId, usize, usize)> {
+    let grid_ty = crate::tree::type_id(ui, "data-grid").ok()?;
+    // the child of a grid that holds the node
+    let top = crate::tree::ancestors(ui, node).find(|&n| crate::tree::parent(ui, n).is_some_and(|p| crate::tree::is(ui, p, grid_ty)))?;
+    let grid = crate::tree::parent(ui, top)?;
+    let (row, col) = with(ui, grid, |g, _| g.cells.cell_of(top)).flatten()?;
+    Some((grid, row, col))
+}
+
+/// The node of the template cell at a source row and column, while the
+/// cell has one (it is in view).
+pub fn cell_node(ui: &mut Ui, grid: NodeId, row: usize, col: usize) -> Option<NodeId> {
+    with(ui, grid, |g, _| g.cell_node(row, col)).flatten()
+}
+
+/// Set a cell's value from code, as the user would: the source takes it,
+/// a [`GridEvent::Change`] follows (with the `on-change` action), and a
+/// template cell shows it. For undo and redo.
+pub fn set_cell(ui: &mut Ui, grid: NodeId, row: usize, col: usize, value: CellValue) -> bool {
+    with_sync(ui, grid, |g, cx| g.set_cell(cx, row, col, value)).unwrap_or(false)
+}
+
+/// How many template cell nodes a grid has made in all. With a fixed
+/// view size it stops growing: scrolling reuses them.
+pub fn template_cells_made(ui: &mut Ui, grid: NodeId) -> usize {
+    with(ui, grid, |g, _| g.cells.made).unwrap_or(0)
 }
 
 /// Read the source of a grid, as the type you gave it.
@@ -135,7 +231,7 @@ pub fn source<S: GridSource, R>(ui: &mut Ui, grid: NodeId, f: impl FnOnce(&S) ->
 /// Change the source of a grid (add rows, set cells). The grid reads its
 /// shape again afterwards, like [`refresh`].
 pub fn source_mut<S: GridSource, R>(ui: &mut Ui, grid: NodeId, f: impl FnOnce(&mut S) -> R) -> Option<R> {
-    with(ui, grid, |g, cx| {
+    with_sync(ui, grid, |g, cx| {
         let r = g.source_mut().and_then(|s| (s as &mut dyn Any).downcast_mut::<S>()).map(f);
         g.refresh(cx);
         r
@@ -144,7 +240,7 @@ pub fn source_mut<S: GridSource, R>(ui: &mut Ui, grid: NodeId, f: impl FnOnce(&m
 
 /// The data behind the source changed (rows, cells, groups): show it.
 pub fn refresh(ui: &mut Ui, grid: NodeId) {
-    with(ui, grid, |g, cx| g.refresh(cx));
+    with_sync(ui, grid, |g, cx| g.refresh(cx));
 }
 
 /// What the user did since the last call, oldest first.
@@ -160,7 +256,7 @@ pub fn selection(ui: &mut Ui, grid: NodeId) -> Selection {
 /// and scroll to it. `to` becomes the active cell. Sends no action.
 /// False: a cell is not shown (a closed group) or does not exist.
 pub fn select(ui: &mut Ui, grid: NodeId, from: (usize, usize), to: (usize, usize)) -> bool {
-    with(ui, grid, |g, cx| g.select(cx, from, to)).unwrap_or(false)
+    with_sync(ui, grid, |g, cx| g.select(cx, from, to)).unwrap_or(false)
 }
 
 /// The current block as tab separated text, as Ctrl+C gives it.
@@ -172,7 +268,7 @@ pub fn copy(ui: &mut Ui, grid: NodeId) -> Option<String> {
 /// block (one value fills the block). Text that does not fit a column is
 /// skipped. Returns how many cells changed; each one is a [`GridEvent::Change`].
 pub fn paste(ui: &mut Ui, grid: NodeId, text: &str) -> usize {
-    with(ui, grid, |g, cx| g.paste(cx, text)).unwrap_or(0)
+    with_sync(ui, grid, |g, cx| g.paste(cx, text)).unwrap_or(0)
 }
 
 /// The source columns in the order they are on screen.
@@ -183,7 +279,7 @@ pub fn column_order(ui: &mut Ui, grid: NodeId) -> Vec<usize> {
 /// Move the column at position `from` before the one at position `to`
 /// (`to` = the column count: to the end). Sends no action.
 pub fn move_column(ui: &mut Ui, grid: NodeId, from: usize, to: usize) -> bool {
-    with(ui, grid, |g, cx| g.move_column(cx, from, to)).unwrap_or(false)
+    with_sync(ui, grid, |g, cx| g.move_column(cx, from, to)).unwrap_or(false)
 }
 
 pub fn column_width(ui: &mut Ui, grid: NodeId, col: usize) -> Option<f32> {
@@ -191,7 +287,7 @@ pub fn column_width(ui: &mut Ui, grid: NodeId, col: usize) -> Option<f32> {
 }
 
 pub fn set_column_width(ui: &mut Ui, grid: NodeId, col: usize, width: f32) {
-    with(ui, grid, |g, cx| g.set_column_width(cx, col, width));
+    with_sync(ui, grid, |g, cx| g.set_column_width(cx, col, width));
 }
 
 /// The column the grid is sorted by, as its header shows.
@@ -202,12 +298,12 @@ pub fn sort(ui: &mut Ui, grid: NodeId) -> Option<(usize, SortOrder)> {
 /// Sort by a source column (None: the natural order): the header shows
 /// the arrow and a source that sorts itself does. Sends no action.
 pub fn set_sort(ui: &mut Ui, grid: NodeId, sort: Option<(usize, SortOrder)>) {
-    with(ui, grid, |g, cx| g.set_sort(cx, sort, false));
+    with_sync(ui, grid, |g, cx| g.set_sort(cx, sort, false));
 }
 
 /// Open or close a group (its index in [`GridSource::groups`]).
 pub fn set_group_collapsed(ui: &mut Ui, grid: NodeId, group: usize, collapsed: bool) {
-    with(ui, grid, |g, cx| g.set_group_collapsed(cx, group, collapsed));
+    with_sync(ui, grid, |g, cx| g.set_group_collapsed(cx, group, collapsed));
 }
 
 /// How far the grid is scrolled, in pixels (x, y).
@@ -216,12 +312,12 @@ pub fn scroll(ui: &mut Ui, grid: NodeId) -> (f64, f64) {
 }
 
 pub fn set_scroll(ui: &mut Ui, grid: NodeId, x: f64, y: f64) {
-    with(ui, grid, |g, cx| g.set_scroll(cx, x, y));
+    with_sync(ui, grid, |g, cx| g.set_scroll(cx, x, y));
 }
 
 /// Scroll so a cell is in view.
 pub fn scroll_to(ui: &mut Ui, grid: NodeId, row: usize, col: usize) {
-    with(ui, grid, |g, cx| g.scroll_to(cx, row, col));
+    with_sync(ui, grid, |g, cx| g.scroll_to(cx, row, col));
 }
 
 /// How many rows are shown: source rows and group rows, without the rows

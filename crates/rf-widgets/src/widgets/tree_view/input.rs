@@ -463,7 +463,9 @@ impl Widgets {
 
     /// When a dragging tree-view needs the next frame without input.
     pub(crate) fn trees_wake_at(&self) -> Option<f64> {
-        self.trees.iter().filter_map(|t| t.drag.as_ref()?.wake).reduce(f64::min)
+        // a slide wants the next frame soon (120 frames a second)
+        let slides = self.trees.iter().filter_map(|t| t.expand.as_ref().map(|e| e.last + 1.0 / 120.0));
+        self.trees.iter().filter_map(|t| t.drag.as_ref()?.wake).chain(slides).reduce(f64::min)
     }
 
     /// True while a tree-view has the focus, so plain letters are for its

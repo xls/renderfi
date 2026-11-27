@@ -85,8 +85,11 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     widgets::dock::register(ui).expect("dock types");
     widgets::register(ui).expect("widget types");
     timeline::register(ui).expect("timeline types");
-    // not load_markup_file: the app keeps node ids, so markup changes need a restart
-    let root = ui.load_markup(&read(ui, "modeler.rfml")).unwrap_or_else(|e| panic!("modeler.rfml: {e:#?}"));
+    // not load_markup_file: the app keeps node ids, so a changed file needs
+    // a restart. The nodes know their file all the same: the inspector
+    // shows modeler.rfml:42, and the layout editor (View > Edit Layout)
+    // changes the nodes in place and writes the file.
+    let root = ui.load_markup_as(&read(ui, "modeler.rfml"), "modeler.rfml").unwrap_or_else(|e| panic!("modeler.rfml: {e:#?}"));
     ui.set_root(root).unwrap();
     // add the tab strips and the handles. This `Dock` is dropped: an app that
     // takes input makes its own with `Dock::attach` (see apps/modeler).

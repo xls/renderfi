@@ -190,11 +190,15 @@ pub(crate) trait ChildSizer {
     fn child_size(&self, child: NodeId, available: Size) -> Size;
 }
 
+/// Where a widget put a child: its border box and its clip, in local
+/// coordinates.
+pub(crate) type Placed = (Rect, Option<Rect>);
+
 /// The child nodes of a widget during [`NativeWidget::layout`].
 pub struct Children<'a> {
     nodes: &'a [NodeId],
     sizer: &'a dyn ChildSizer,
-    rects: Vec<Option<Rect>>,
+    rects: Vec<Option<Placed>>,
 }
 
 impl Children<'_> {
@@ -223,7 +227,17 @@ impl Children<'_> {
     /// coordinates. The size given wins over the child's CSS size.
     pub fn place(&mut self, index: usize, rect: Rect) {
         if let Some(r) = self.rects.get_mut(index) {
-            *r = Some(rect);
+            *r = Some((rect, None));
+        }
+    }
+
+    /// Like [`Children::place`], and cut the child (and what is inside it)
+    /// at `clip`, a rectangle in the widget's local coordinates: a cell
+    /// half under a sticky header shows only its other half, and the
+    /// pointer goes to the widget where the child is cut away.
+    pub fn place_clipped(&mut self, index: usize, rect: Rect, clip: Rect) {
+        if let Some(r) = self.rects.get_mut(index) {
+            *r = Some((rect, Some(clip)));
         }
     }
 }
@@ -885,6 +899,10 @@ impl Painter<'_> {
 
 // ---- accessibility ---------------------------------------------------------
 
+/// The role of a stand-in for a child node ([`AccessBuilder::embed`]);
+/// access.rs puts the child's own nodes there.
+pub(crate) const EMBED: &str = "\u{1}embed";
+
 /// Builds the accessibility subtree inside a widget: `begin` a node, add
 /// what it has, `end` it. Nodes begun before `end` are its children.
 pub struct AccessBuilder {
@@ -983,6 +1001,16 @@ impl AccessBuilder {
         if let Some(n) = self.top() {
             n.table.row = row;
             n.table.col = col;
+        }
+    }
+
+    /// Put the accessibility nodes of `child`, a child node of the widget
+    /// (a real widget placed over a cell), inside the node begun last, so
+    /// screen readers find it in its cell. A child no node takes stays
+    /// where it is: after the widget's own nodes.
+    pub fn embed(&mut self, child: NodeId) {
+        if let Some(n) = self.top() {
+            n.children.push(AccessNode::new(child, EMBED.to_string(), Rect::new(0.0, 0.0, 0.0, 0.0)));
         }
     }
 
@@ -1284,9 +1312,9 @@ impl<'a> LayoutHook<'a> {
     }
 
     /// Ask the widget of `node` (one that places its children) where its
-    /// children go: one rectangle per child of the node, None for a child
-    /// to hide. `size` is the content box.
-    pub(crate) fn layout(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, sizer: &dyn ChildSizer, size: Size) -> Option<Vec<Option<Rect>>> {
+    /// children go: one rectangle (and maybe a clip) per child of the node,
+    /// None for a child to hide. `size` is the content box.
+    pub(crate) fn layout(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, sizer: &dyn ChildSizer, size: Size) -> Option<Vec<Option<Placed>>> {
         let nodes: &[NodeId] = ctx.node(node).map_or(&[], |n| &n.children);
         let (rects, mut out) = self.call(ctx, node, style, text, size, Some(sizer), |slot, cx| {
             let mut children = Children { nodes, sizer, rects: vec![None; nodes.len()] };
@@ -1771,8 +1799,18 @@ impl Ui {
             Input::ScrollPhase(_) => false,
             Input::Wheel { dx, dy } | Input::Scroll { dx, dy, .. } => {
                 let (dx, dy) = (*dx, *dy);
-                let target = self.input.pointer.and_then(|(x, y)| Some((self.hit_test(x, y).filter(|&h| self.native.borrow().has(h))?, x, y)));
-                target.is_some_and(|(node, x, y)| self.native_pointer(node, x, y, |x, y, _, mods| Event::Wheel { x, y, dx, dy, mods }) == Some(Handled::Yes))
+                let Some((x, y)) = self.input.pointer else { return Ok(None) };
+                // the widget under the pointer, else the next one above it
+                let mut at = self.hit_test(x, y);
+                let mut used = false;
+                while let Some(node) = at.and_then(|h| self.native_wheel_target(h)) {
+                    if self.native_pointer(node, x, y, |x, y, _, mods| Event::Wheel { x, y, dx, dy, mods }) == Some(Handled::Yes) {
+                        used = true;
+                        break;
+                    }
+                    at = self.ctx.node(node).and_then(|n| n.parent);
+                }
+                used
             }
             Input::Key { key, pressed, mods } => {
                 self.input.mods = *mods;
@@ -1782,6 +1820,25 @@ impl Ui {
             Input::ImePreedit(t) => focused.is_some_and(|f| self.native_event(f, &Event::ImePreedit(t.clone())) == Some(Handled::Yes)),
         };
         if used { Err(self.take_actions()) } else { Ok(None) }
+    }
+
+    /// The native widget that gets the wheel over `hit`: the node itself,
+    /// or the nearest native widget above it (a widget in a grid cell does
+    /// not stop the grid from scrolling). A scroll container on the way
+    /// scrolls itself: then none.
+    fn native_wheel_target(&self, hit: NodeId) -> Option<NodeId> {
+        let store = self.native.borrow();
+        let mut cur = Some(hit);
+        while let Some(n) = cur {
+            if store.has(n) {
+                return Some(n);
+            }
+            if self.frame.layout(n).is_some_and(|l| l.style.layout.overflow == L::Overflow::Scroll) {
+                return None;
+            }
+            cur = self.ctx.node(n).and_then(|x| x.parent);
+        }
+        None
     }
 
     /// Send a pointer event to a widget with local coordinates.

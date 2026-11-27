@@ -14,6 +14,7 @@
 mod app;
 mod batch;
 mod code;
+mod grid;
 pub mod generated;
 mod lifecycle;
 mod lsp;
@@ -2007,6 +2008,7 @@ pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *
 pub use batch::*;
 pub use lifecycle::*;
 pub use code::*;
+pub use grid::rfDataGridSetColumnTemplate;
 pub use lsp::{rfCodeEditorGetLanguageServerStatus, rfCodeEditorStartLanguageServer, rfCodeEditorStopLanguageServer, rfLanguageServerConfigure, rfLanguageServerSetWakeCallback};
 pub use native::*;
 pub use reads::*;

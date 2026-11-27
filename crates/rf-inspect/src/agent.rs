@@ -76,6 +76,31 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Renderfi.press", "key", "Press and release a key with modifiers: 'Ctrl+S', 'Shift+Tab', 'Enter'."),
     ("Renderfi.scroll", "<locator> or x, y; deltaX?, deltaY?", "Turn the wheel over an element or a point."),
     ("Renderfi.waitFor", "<locator>, state?, timeout?", "Wait until an element is visible (default), hidden, attached or detached. timeout in milliseconds (default 5000). The app keeps running while it waits."),
+    ("Editor.enable", "", "Start the layout editor: the app goes into editor mode, and the pointer in its window selects, resizes and moves elements instead of using them. Returns the state."),
+    ("Editor.disable", "", "End editing with the pointer: the app is used as before, in the mode it had. Changes and undo steps stay."),
+    ("Editor.getState", "", "enabled, mode, selection (node ids), undo and redo (the labels of the next steps), dirty (there are unsaved changes), notes, inserting."),
+    ("Editor.select", "nodeIds", "Select these nodes (an empty list: nothing)."),
+    ("Editor.getPalette", "", "What can be inserted, from the type registry: name, group (Components, Elements, Widgets), doc, markup, and the type's own properties with kind, values, default and doc."),
+    ("Editor.getSource", "nodeId", "The element of a node as its file has it now, with all unsaved changes: file, path, writable, markup, attributes as [name, value...]. editable false: the node was made in code (editableNodeId is the element around it)."),
+    ("Editor.getHandles", "nodeId?", "The handles of a node (default: the selected one) where they are drawn: kind (size, width, height, padding, margin, gap), side, rect, and the point x, y to press."),
+    ("Editor.setStyle", "nodeId, name, value?", "Set one property in the element's style attribute, in the UI and in the markup (no value: take it away)."),
+    ("Editor.beginInsert", "markup", "The next click in the app puts this markup there: before or after the element under the pointer, or into a container."),
+    ("Editor.cancel", "", "End Editor.beginInsert without inserting."),
+    ("Editor.duplicate", "", "A copy of each selected element right after it. Returns nodeIds."),
+    ("Editor.diff", "", "What Editor.save would write: files (file, path, writable, new, diff in the unified form), notes (changes that have no file to go to) and text (all diffs)."),
+    ("Editor.save", "file?", "Write every changed markup and CSS file that can be written; stylesheets load again by hot reload. file: the CSS file new rules go to. Returns saved and skipped (file, reason): files of a bundle or text in code are skipped."),
+    ("Editor.export", "file, path", "Write one file as the editor has it now to a path on disk: for markup that cannot be saved where it came from."),
+    ("Editor.revert", "", "Take back every change since the last save."),
+    ("Editor.undo", "", "Take the newest editor step back. done false: there was none."),
+    ("Editor.redo", "", "Do the step again that was undone last."),
+    ("Editor.saveAsComponent", "nodeId, name, props?, file?", "Make a markup component from an element: a new file with <component name>, a <link> to it in the page, and an instance in the element's place. props: the attributes that stay settable per instance. Returns nodeId (the instance) and file."),
+    ("DOM.moveTo", "nodeId or nodeIds, targetNodeId, insertBeforeNodeId?", "Move elements into the target, before one of its children or to the end, in the UI and in the markup. The node ids stay. Returns nodeId and nodeIds."),
+    ("DOM.copyTo", "nodeId or nodeIds, targetNodeId, insertBeforeNodeId?", "Like DOM.moveTo, but copies go there. Returns the copies' nodeId and nodeIds."),
+    ("DOM.removeNode", "nodeId or nodeIds", "Delete elements from the UI and from the markup."),
+    ("DOM.insertMarkup", "targetNodeId, insertBeforeNodeId?, markup", "Add one new element (markup text) to the target, indented like the elements beside it. Returns nodeId."),
+    ("DOM.wrapNodes", "nodeId or nodeIds, container?", "Put elements that follow each other into a new container: row, column (default), grid, or an element type's name. Returns the container's nodeId."),
+    ("DOM.unwrapNode", "nodeId", "Put what is inside an element in its place and take the element away. Returns nodeIds."),
+    ("CSS.extractClass", "nodeId, className", "Make the rule .className from the element's style attribute: the element gets the class and loses the attribute. Returns the rule's styleId; Editor.save writes the rule into a stylesheet file."),
 ];
 
 /// The events: name and when it is sent.
@@ -95,7 +120,7 @@ pub struct Error {
 }
 
 impl Error {
-    fn params(message: impl Into<String>) -> Error {
+    pub(crate) fn params(message: impl Into<String>) -> Error {
         Error { code: -32602, message: message.into() }
     }
 
@@ -153,6 +178,8 @@ pub struct Versions {
     pub style: u64,
     /// A node was picked in inspect mode ([`Agent::picked`]).
     pub pick: u64,
+    /// The layout editor: its selection, its steps, whether it is on.
+    pub edit: u64,
 }
 
 /// The protocol's state for one [`Ui`].
@@ -170,43 +197,53 @@ pub struct Agent {
     swallow_release: bool,
     /// The versions the layout was last brought up to date for.
     fresh: (u64, u64, u64),
+    /// The layout editor (edit.rs).
+    pub(crate) edit: crate::edit::Editing,
 }
 
 /// Reads the parameters of one call.
-struct Params<'a>(&'a Json);
+pub(crate) struct Params<'a>(pub(crate) &'a Json);
 
 impl<'a> Params<'a> {
-    fn str(&self, key: &str) -> Result<&'a str, Error> {
+    pub(crate) fn str(&self, key: &str) -> Result<&'a str, Error> {
         self.0.get(key).as_str().ok_or_else(|| Error::params(format!("the parameter '{key}' (text) is missing")))
     }
 
-    fn opt_str(&self, key: &str) -> Option<&'a str> {
+    pub(crate) fn opt_str(&self, key: &str) -> Option<&'a str> {
         self.0.get(key).as_str()
     }
 
-    fn num(&self, key: &str) -> Result<f32, Error> {
+    pub(crate) fn num(&self, key: &str) -> Result<f32, Error> {
         self.0.get(key).as_f64().map(|v| v as f32).ok_or_else(|| Error::params(format!("the parameter '{key}' (a number) is missing")))
     }
 
-    fn num_or(&self, key: &str, default: f32) -> f32 {
+    pub(crate) fn num_or(&self, key: &str, default: f32) -> f32 {
         self.0.get(key).as_f64().map_or(default, |v| v as f32)
     }
 
-    fn flag(&self, key: &str, default: bool) -> bool {
+    pub(crate) fn flag(&self, key: &str, default: bool) -> bool {
         self.0.get(key).as_bool().unwrap_or(default)
     }
 
     /// The node of `nodeId`. It must be alive.
-    fn node(&self, ui: &Ui) -> Result<NodeId, Error> {
+    pub(crate) fn node(&self, ui: &Ui) -> Result<NodeId, Error> {
         self.opt_node(ui)?.ok_or_else(|| Error::params("the parameter 'nodeId' is missing"))
     }
 
     /// The node of `nodeId` when there is one (0 counts as none).
-    fn opt_node(&self, ui: &Ui) -> Result<Option<NodeId>, Error> {
-        match self.0.get("nodeId").as_u64() {
-            None | Some(0) => Ok(None),
-            Some(id) if ui.context().node(NodeId(id)).is_some() => Ok(Some(NodeId(id))),
+    pub(crate) fn opt_node(&self, ui: &Ui) -> Result<Option<NodeId>, Error> {
+        match self.0.get("nodeId") {
+            j if j.as_u64().is_none_or(|id| id == 0) => Ok(None),
+            j => self.node_of(ui, j).map(Some),
+        }
+    }
+
+    /// The node a JSON number names. It must be alive.
+    pub(crate) fn node_of(&self, ui: &Ui, j: &Json) -> Result<NodeId, Error> {
+        match j.as_u64() {
+            Some(id) if ui.context().node(NodeId(id)).is_some() => Ok(NodeId(id)),
             Some(id) => Err(Error::failed(format!("no node with the id {id} (it was destroyed, or the id is from another app)"))),
+            None => Err(Error::params("a node id is a whole number")),
         }
     }
 
@@ -258,7 +295,7 @@ impl<'a> Params<'a> {
     }
 }
 
-fn node_id(n: NodeId) -> Json {
+pub(crate) fn node_id(n: NodeId) -> Json {
     Json::Int(n.0 as i64)
 }
 
@@ -297,7 +334,7 @@ fn type_name(ui: &Ui, node: NodeId) -> String {
 }
 
 /// The style id of a target: `node:<id>` or `rule:<sheet>:<index>`.
-fn style_id(ui: &Ui, target: &StyleTarget) -> String {
+pub(crate) fn style_id(ui: &Ui, target: &StyleTarget) -> String {
     match target {
         StyleTarget::Node(n) => format!("node:{}", n.0),
         StyleTarget::Rule { .. } => ui.style_of(target).map(|r| format!("rule:{}:{}", r.sheet, r.index)).unwrap_or_default(),
@@ -305,7 +342,7 @@ fn style_id(ui: &Ui, target: &StyleTarget) -> String {
 }
 
 /// The target a style id names.
-fn style_target(ui: &Ui, id: &str) -> Result<StyleTarget, Error> {
+pub(crate) fn style_target(ui: &Ui, id: &str) -> Result<StyleTarget, Error> {
     let bad = || Error::params(format!("'{id}' is not a style id (node:<nodeId> or rule:<sheet>:<index>)"));
     if let Some(n) = id.strip_prefix("node:") {
         let node = NodeId(n.parse().map_err(|_| bad())?);
@@ -369,6 +406,17 @@ fn rule_json(ui: &Ui, r: &StyleRule) -> Json {
         j.set("range", span_json(s.rule)).set("selectorRange", span_json(s.selectors)).set("blockRange", span_json(s.block));
     }
     j
+}
+
+/// The answer of a call that set property `name` of `node`, with a `note`
+/// when the change does not show: a language key wins over the property.
+pub(crate) fn shadow_note(ui: &Ui, node: NodeId, name: &str, mut answer: Json) -> Json {
+    if let Some((key_prop, key, shown)) = ui.shadowed_by(node, name) {
+        let file = ui.language_file().map(|f| format!(" ({f})")).unwrap_or_default();
+        answer.set("note", format!("{name} is set, but it does not show: {key_prop}=\"{key}\" wins, and the language{file} has \"{shown}\" for it. Change that line of the language file, or take {key_prop} away."));
+        answer.set("shadowedBy", key_prop);
+    }
+    answer
 }
 
 /// The accessibility nodes of a tree in tree order.
@@ -453,12 +501,12 @@ fn snapshot(a: &AccessNode, depth: usize, all: bool, out: &mut String) {
 
 impl Agent {
     pub fn new(app: &str) -> Agent {
-        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0) }
+        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0), edit: Default::default() }
     }
 
     /// What tools watch for changes (four numbers to compare).
     pub fn versions(&self, ui: &Ui) -> Versions {
-        Versions { tree: ui.context().structure_version(), props: ui.context().paint_version(), style: ui.style_version(), pick: self.pick_seq }
+        Versions { tree: ui.context().structure_version(), props: ui.context().paint_version(), style: ui.style_version(), pick: self.pick_seq, edit: self.edit_version() }
     }
 
     /// Input that methods queued (`Input.*`, `Renderfi.click`...): feed it
@@ -544,7 +592,7 @@ impl Agent {
 
     /// Bring styles and layout up to date when something changed since the
     /// last call, so that answers show the tree as it is now.
-    fn refresh(&mut self, ui: &mut Ui) {
+    pub(crate) fn refresh(&mut self, ui: &mut Ui) {
         let now = (ui.context().structure_version(), ui.context().paint_version(), ui.style_version());
         let (w, h) = ui.viewport();
         if now != self.fresh && w > 0.0 && h > 0.0 {
@@ -556,6 +604,15 @@ impl Agent {
     /// Call a method. See [`Outcome`].
     pub fn dispatch(&mut self, ui: &mut Ui, method: &str, params: &Json) -> Result<Outcome, Error> {
         self.refresh(ui);
+        // the layout editor's methods, and the methods that write to the markup while it edits
+        if let Some(done) = self.edit_call(ui, method, params) {
+            return done;
+        }
+        self.plain(ui, method, params)
+    }
+
+    /// The methods that are not the layout editor's.
+    pub(crate) fn plain(&mut self, ui: &mut Ui, method: &str, params: &Json) -> Result<Outcome, Error> {
         let p = Params(params);
         let done = |r: Reply| r.map(Outcome::Done);
         let empty = || Json::obj::<&str>([]);
@@ -594,7 +651,7 @@ impl Agent {
             "DOM.setAttributeValue" | "Renderfi.setProperty" => {
                 let (node, name) = (p.node(ui)?, p.str("name")?);
                 ui.set(node, name, json_value(params.get("value"))?).map_err(|e| Error::failed(format!("{name}: {e}")))?;
-                done(Ok(empty()))
+                done(Ok(shadow_note(ui, node, name, empty())))
             }
             "DOM.removeAttribute" => {
                 let (node, name) = (p.node(ui)?, p.str("name")?);
@@ -834,6 +891,10 @@ impl Agent {
                     let mut j = self.property_json(ui, pi);
                     let set = ctx.get_set(node, pi.name);
                     j.set("value", value_json(ui, &set.cloned().unwrap_or_else(|| pi.default.clone()))).set("isSet", set.is_some());
+                    // a language key that wins over this property: what shows is the language's text
+                    if let Some((key_prop, key, shown)) = ctx.atom_name(pi.name).and_then(|n| ui.shadowed_by(node, &n)) {
+                        j.set("shadowedBy", key_prop).set("shadowKey", key).set("shownValue", shown);
+                    }
                     j
                 });
                 done(Ok(Json::obj([("nodeId", node_id(node)), ("type", type_name(ui, node).into()), ("native", ui.is_native(node).into()), ("properties", Json::arr(props))])))

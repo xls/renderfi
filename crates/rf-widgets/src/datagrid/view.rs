@@ -3,11 +3,15 @@
 //! found with prefix sums, rows have one height, group rows are a short
 //! sorted list.
 
-use super::source::{Aggregate, Align, CellValue, Column, ColumnKind, GridSource, SortOrder, format_number, parse_value};
+use super::cells::Cells;
+use super::source::{Aggregate, Align, CellTemplate, CellValue, Column, ColumnKind, GridSource, SortOrder, format_number, parse_value};
 use super::tsv;
 use super::{CellRange, GridEvent, INTERNAL_ACTION, Selection};
-use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
+use crate::reuse::Window;
+use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
 use renderfi::{Atom, Key, Modifiers, PathVerb, PointerButton};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// Room left and right of a cell's text (`--grid-cell-padding`).
 const PAD: f32 = 8.0;
@@ -284,6 +288,21 @@ pub struct DataGrid {
     events: Vec<GridEvent>,
     buf: String,
     prop_atoms: [Atom; 5],
+
+    /// Template columns set on the grid (by source column), over the
+    /// source's: `datagrid::set_column_template` and `<grid-template>`.
+    overrides: Vec<(usize, Option<Arc<CellTemplate>>)>,
+    /// The template cells (cells.rs). Taken out while `cells::sync` runs.
+    pub(crate) cells: Cells,
+    /// Changes whenever a cell value or the order of rows may have changed.
+    data_version: u64,
+    /// `place_key` at the last `layout`: the children are where it says.
+    placed_key: u64,
+    /// Rows of their own heights (`GridSource::row_height`): the top of
+    /// every shown row and the bottom of the last; empty when all rows
+    /// are `row_h` high. And the lowest row.
+    tops: Vec<f64>,
+    min_row_h: f32,
 }
 
 impl DataGrid {
@@ -322,6 +341,12 @@ impl DataGrid {
             events: Vec::new(),
             buf: String::new(),
             prop_atoms: ["row-height", "header-height", "row-headers", "frozen-columns", "footer"].map(|n| cx.atom(n)),
+            overrides: Vec::new(),
+            cells: Cells::default(),
+            data_version: 0,
+            placed_key: 0,
+            tops: Vec::new(),
+            min_row_h: 24.0,
         };
         g.read_props(cx);
         g
@@ -349,6 +374,26 @@ impl DataGrid {
         self.frozen = cx.prop_f32("frozen-columns").max(0.0) as usize;
         self.footer = cx.prop_bool("footer");
         self.layout_columns();
+        self.layout_rows();
+    }
+
+    /// The tops of the rows, when the source gives rows heights of their own.
+    fn layout_rows(&mut self) {
+        self.tops.clear();
+        self.min_row_h = self.row_h;
+        let Some(src) = self.source.as_ref().filter(|s| s.has_row_heights()) else { return };
+        let mut y = 0.0f64;
+        self.tops.reserve(self.rows.total + 1);
+        for r in 0..self.rows.total {
+            self.tops.push(y);
+            let h = match self.rows.at(r) {
+                RowRef::Data(row) => src.row_height(row).filter(|h| h.is_finite() && *h > 0.0).unwrap_or(self.row_h).max(4.0),
+                RowRef::Group(_) => self.row_h,
+            };
+            self.min_row_h = self.min_row_h.min(h);
+            y += h as f64;
+        }
+        self.tops.push(y);
     }
 
     // ---- the source ---------------------------------------------------------
@@ -381,19 +426,27 @@ impl DataGrid {
         let n = src.column_count();
         let fresh = self.cols.len() != n;
         self.cols = (0..n).map(|c| src.column(c)).collect();
+        for (c, t) in &self.overrides {
+            if let Some(col) = self.cols.get_mut(*c) {
+                col.template = t.clone();
+            }
+        }
+        self.data_version += 1;
         if fresh {
             self.widths = self.cols.iter().map(|c| c.width.max(MIN_COL)).collect();
             self.order = (0..n).collect();
         }
         let closed = &self.closed;
         self.rows.set(src.row_count(), src.groups(), |title| closed.iter().any(|t| t == title));
+        self.layout_rows();
+        let Some(src) = &self.source else { return };
         let digits = src.row_count().max(1).ilog10() + 1;
         self.hdr_w = if self.row_headers { (digits as f32 * 7.5 + 18.0).max(36.0) } else { 0.0 };
         self.totals_stale = true;
         self.layout_columns();
         self.clamp_selection();
         self.clamp_scroll();
-        cx.request_repaint();
+        self.changed(cx);
     }
 
     fn layout_columns(&mut self) {
@@ -460,7 +513,27 @@ impl DataGrid {
     }
 
     fn max_scroll_y(&self) -> f64 {
-        (self.nrows() as f64 * self.row_h as f64 - self.body_h() as f64).max(0.0)
+        (self.content_h() - self.body_h() as f64).max(0.0)
+    }
+
+    /// The height of all rows.
+    fn content_h(&self) -> f64 {
+        self.tops.last().copied().unwrap_or(self.nrows() as f64 * self.row_h as f64)
+    }
+
+    /// The top of shown row `r` in the rows (not scrolled).
+    fn row_top(&self, r: usize) -> f64 {
+        if self.tops.is_empty() { r as f64 * self.row_h as f64 } else { self.tops[r.min(self.tops.len() - 1)] }
+    }
+
+    fn row_height(&self, r: usize) -> f32 {
+        if self.tops.len() > r + 1 { (self.tops[r + 1] - self.tops[r]) as f32 } else { self.row_h }
+    }
+
+    /// The shown row at `offset` pixels below the top of the rows (it may
+    /// be past the last one).
+    fn row_index(&self, offset: f64) -> usize {
+        if self.tops.is_empty() { (offset.max(0.0) / self.row_h as f64) as usize } else { self.tops.partition_point(|&t| t <= offset).saturating_sub(1) }
     }
 
     fn clamp_scroll(&mut self) {
@@ -480,12 +553,12 @@ impl DataGrid {
     }
 
     fn row_y(&self, r: usize) -> f32 {
-        (self.header_h as f64 + r as f64 * self.row_h as f64 - self.scroll_y) as f32
+        (self.header_h as f64 + self.row_top(r) - self.scroll_y) as f32
     }
 
     /// A cell in local pixels (maybe out of view).
     fn cell_rect(&self, r: usize, c: usize) -> Rect {
-        Rect::new(self.col_x(c), self.row_y(r), self.col_w(c), self.row_h)
+        Rect::new(self.col_x(c), self.row_y(r), self.col_w(c), self.row_height(r))
     }
 
     fn col_at(&self, x: f32) -> Option<usize> {
@@ -501,15 +574,15 @@ impl DataGrid {
         if y < self.header_h || y >= self.header_h + self.body_h() {
             return None;
         }
-        let r = (((y - self.header_h) as f64 + self.scroll_y) / self.row_h as f64) as usize;
+        let r = self.row_index((y - self.header_h) as f64 + self.scroll_y);
         (r < self.nrows()).then_some(r)
     }
 
     /// The first and one past the last shown row in view.
     fn rows_in_view(&self) -> (usize, usize) {
-        let h = self.row_h as f64;
-        let first = (self.scroll_y / h) as usize;
-        let last = ((self.scroll_y + self.body_h() as f64) / h).ceil() as usize;
+        let first = self.row_index(self.scroll_y);
+        let bottom = self.scroll_y + self.body_h() as f64;
+        let last = self.row_index(bottom) + usize::from(self.row_top(self.row_index(bottom)) < bottom);
         (first.min(self.nrows()), last.min(self.nrows()))
     }
 
@@ -530,7 +603,7 @@ impl DataGrid {
             return None;
         }
         let track = Rect::new(self.size.width - self.bar, self.header_h, self.bar, self.body_h());
-        let content = self.nrows() as f64 * self.row_h as f64;
+        let content = self.content_h();
         let len = ((track.height as f64 * track.height as f64 / content) as f32).max(24.0).min(track.height);
         let y = track.y + (track.height - len) * (self.scroll_y / max) as f32;
         Some((track, Rect::new(track.x, y, self.bar, len)))
@@ -587,7 +660,7 @@ impl DataGrid {
         if self.size.width <= 0.0 || self.ncols() == 0 {
             return;
         }
-        let (h, top) = (self.row_h as f64, r as f64 * self.row_h as f64);
+        let (h, top) = (self.row_height(r) as f64, self.row_top(r));
         let view = self.body_h() as f64 - if self.max_scroll_x() > 0.0 { self.bar as f64 } else { 0.0 };
         if top < self.scroll_y {
             self.scroll_y = top;
@@ -647,7 +720,7 @@ impl DataGrid {
         }
         self.reveal(to.0, to.1);
         self.notify(cx, "on-select", "select", GridEvent::Select);
-        cx.request_repaint();
+        self.changed(cx);
     }
 
     fn block_out(&self, b: Block) -> CellRange {
@@ -688,7 +761,7 @@ impl DataGrid {
         (self.anchor, self.active, self.whole_rows) = (a, b, false);
         self.extra.clear();
         self.reveal(b.0, b.1);
-        cx.request_repaint();
+        self.changed(cx);
         true
     }
 
@@ -697,10 +770,7 @@ impl DataGrid {
     /// Keep an event for `take_events` and send the action named by the
     /// property `prop` (when set), with `kind` as its payload.
     fn notify(&mut self, cx: &mut WidgetCx, prop: &str, kind: &str, event: GridEvent) {
-        if self.events.len() >= MAX_EVENTS {
-            self.events.remove(0);
-        }
-        self.events.push(event);
+        self.push_event(event);
         let name = cx.prop_string(prop);
         if !name.is_empty() {
             cx.emit(&name, kind);
@@ -729,18 +799,27 @@ impl DataGrid {
     fn set_value(&mut self, cx: &mut WidgetCx, r: usize, c: usize, value: CellValue) -> bool {
         let RowRef::Data(row) = self.rows.at(r) else { return false };
         let col = self.order[c];
-        if self.cols[col].read_only {
-            return false;
-        }
-        let Some(src) = &mut self.source else { return false };
+        !self.cols[col].read_only && self.set_cell(cx, row, col, value)
+    }
+
+    /// Set a cell (source row and column). False: the same value, or the
+    /// source refused.
+    pub(crate) fn set_cell(&mut self, cx: &mut WidgetCx, row: usize, col: usize, value: CellValue) -> bool {
+        let Some(src) = self.source.as_mut().filter(|s| row < s.row_count() && col < s.column_count()) else { return false };
         let old = src.cell(row, col);
         if old == value || !src.set_cell(row, col, value.clone()) {
             return false;
         }
         self.totals_stale = true;
+        self.data_version += 1;
         self.notify(cx, "on-change", "change", GridEvent::Change { row, col, old, new: value });
-        cx.request_repaint();
+        self.changed(cx);
         true
+    }
+
+    /// The node of the template cell at a source row and column, if it has one.
+    pub(crate) fn cell_node(&self, row: usize, col: usize) -> Option<renderfi::NodeId> {
+        self.cells.node_at(self.rows.shown_of(row)?, col)
     }
 
     fn toggle_bool(&mut self, cx: &mut WidgetCx, r: usize, c: usize) -> bool {
@@ -832,7 +911,7 @@ impl DataGrid {
         self.active = (last, (b.c0 + width.max(1) - 1).min(self.ncols() - 1));
         self.whole_rows = false;
         self.extra.clear();
-        cx.request_repaint();
+        self.changed(cx);
         changed
     }
 
@@ -851,7 +930,7 @@ impl DataGrid {
             *w = width.max(MIN_COL);
             self.layout_columns();
             self.clamp_scroll();
-            cx.request_repaint();
+            self.changed(cx);
         }
     }
 
@@ -870,7 +949,7 @@ impl DataGrid {
         self.active.1 = active_col;
         self.anchor = self.active;
         self.extra.clear();
-        cx.request_repaint();
+        self.changed(cx);
         true
     }
 
@@ -885,10 +964,11 @@ impl DataGrid {
         if self.source.as_mut().is_some_and(|s| s.sort(sort)) {
             self.refresh(cx);
         }
+        self.data_version += 1;
         if tell {
             self.notify(cx, "on-sort", "sort", GridEvent::Sort { column: sort.map(|s| s.0), order: sort.map(|s| s.1) });
         }
-        cx.request_repaint();
+        self.changed(cx);
     }
 
     fn toggle_group(&mut self, cx: &mut WidgetCx, g: usize) {
@@ -901,6 +981,8 @@ impl DataGrid {
         }
         let at = self.rows.groups[g].at;
         self.rows.place();
+        self.layout_rows();
+        self.data_version += 1;
         // keep the active cell on the group row it was toggled from
         self.active.0 = at;
         self.anchor = self.active;
@@ -908,7 +990,7 @@ impl DataGrid {
         self.clamp_selection();
         self.clamp_scroll();
         self.notify(cx, "on-toggle", "toggle", GridEvent::GroupToggle { group: g, collapsed });
-        cx.request_repaint();
+        self.changed(cx);
     }
 
     pub(crate) fn set_group_collapsed(&mut self, cx: &mut WidgetCx, g: usize, collapsed: bool) {
@@ -927,14 +1009,14 @@ impl DataGrid {
         self.size = cx.size();
         (self.scroll_x, self.scroll_y) = (x as f32, y);
         self.clamp_scroll();
-        cx.request_repaint();
+        self.changed(cx);
     }
 
     pub(crate) fn scroll_to(&mut self, cx: &mut WidgetCx, row: usize, col: usize) {
         self.size = cx.size();
         if let (Some(r), Some(c)) = (self.rows.shown_of(row), self.position(col)) {
             self.reveal(r, c);
-            cx.request_repaint();
+            self.changed(cx);
         }
     }
 
@@ -952,7 +1034,7 @@ impl DataGrid {
     /// The header row of a group, in local pixels.
     pub(crate) fn group_rect(&self, g: usize) -> Option<Rect> {
         let at = self.rows.groups.get(g)?.at;
-        Some(Rect::new(self.hdr_w, self.row_y(at), (self.size.width - self.hdr_w).max(0.0), self.row_h))
+        Some(Rect::new(self.hdr_w, self.row_y(at), (self.size.width - self.hdr_w).max(0.0), self.row_height(at)))
     }
 
     /// How many rows are shown (group rows too, rows of closed groups not).
@@ -972,13 +1054,20 @@ impl DataGrid {
         if self.column_at(c).read_only {
             return false;
         }
+        if self.column_at(c).template.is_some() {
+            // the cell's own widgets edit it; text typed on the grid means nothing there
+            if typed.is_none() {
+                self.enter_cell(cx, false);
+            }
+            return typed.is_none();
+        }
         if self.column_at(c).kind == ColumnKind::Bool {
             return self.toggle_bool(cx, r, c);
         }
         self.reveal(r, c);
         self.edit_request = Some(typed);
         cx.emit(INTERNAL_ACTION, "edit");
-        cx.request_repaint();
+        self.changed(cx);
         true
     }
 
@@ -1000,7 +1089,7 @@ impl DataGrid {
             },
         }
         self.editing = Some((r, c));
-        cx.request_repaint();
+        self.changed(cx);
         Some(EditStart { rect: self.cell_rect(r, c), column: self.cols[col].clone(), value, text, typed: is_typed })
     }
 
@@ -1028,7 +1117,165 @@ impl DataGrid {
         if focus {
             cx.focus();
         }
+        self.changed(cx);
+    }
+
+    // ---- template cells (the nodes belong to cells.rs) ------------------------------
+
+    /// Something changed: paint again, and place the children again when
+    /// their places moved (scrolled, resized columns...).
+    fn changed(&mut self, cx: &mut WidgetCx) {
         cx.request_repaint();
+        if self.places_any() && self.place_key() != self.placed_key {
+            cx.request_layout();
+        }
+    }
+
+    /// Does the grid have children to place (template cells, an editor)?
+    fn places_any(&self) -> bool {
+        !self.cells.is_empty() || self.editing.is_some() || self.has_templates()
+    }
+
+    fn has_templates(&self) -> bool {
+        self.cols.iter().any(|c| c.template.is_some())
+    }
+
+    /// Everything the places of the children depend on.
+    fn place_key(&self) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.scroll_x.to_bits(), self.scroll_y.to_bits(), self.size.width.to_bits(), self.size.height.to_bits()).hash(&mut h);
+        (self.hdr_w.to_bits(), self.header_h.to_bits(), self.row_h.to_bits(), self.footer, self.frozen, self.rows.total, self.editing).hash(&mut h);
+        self.xs.iter().for_each(|x| x.to_bits().hash(&mut h));
+        self.order.hash(&mut h);
+        self.data_version.hash(&mut h);
+        self.content_h().to_bits().hash(&mut h);
+        h.finish()
+    }
+
+    /// For `cells::sync`: the template cells, taken out of the grid (None:
+    /// the grid has no template column and no cells).
+    pub(crate) fn take_cells(&mut self) -> Option<Cells> {
+        (self.has_templates() || !self.cells.is_empty()).then(|| std::mem::take(&mut self.cells))
+    }
+
+    /// The cells are back. `moved`: slots show other rows (or there are
+    /// new ones): place them again.
+    pub(crate) fn put_cells(&mut self, cells: Cells, moved: bool, cx: &mut WidgetCx) {
+        self.cells = cells;
+        if moved {
+            self.placed_key = 0;
+            self.changed(cx);
+        }
+    }
+
+    /// The template columns: (source column, template), in source order.
+    pub(crate) fn template_columns(&self) -> Vec<(usize, Arc<CellTemplate>)> {
+        self.cols.iter().enumerate().filter_map(|(c, col)| Some((c, col.template.clone()?))).collect()
+    }
+
+    /// The rows that have template cells, and how many slots that takes.
+    pub(crate) fn cell_window(&self) -> Window {
+        let (first, last) = self.rows_in_view();
+        Window::new(first, last, (self.body_h() / self.min_row_h).ceil() as usize, self.nrows())
+    }
+
+    pub(crate) fn data_version(&self) -> u64 {
+        self.data_version
+    }
+
+    pub(crate) fn row_ref(&self, shown: usize) -> RowRef {
+        self.rows.at(shown)
+    }
+
+    /// A source column.
+    pub(crate) fn column(&self, col: usize) -> Option<&Column> {
+        self.cols.get(col)
+    }
+
+    /// Set a cell from a template cell (shown row, source column).
+    pub(crate) fn set_source_cell(&mut self, cx: &mut WidgetCx, r: usize, col: usize, value: CellValue) -> bool {
+        self.position(col).is_some_and(|c| self.set_value(cx, r, c, value))
+    }
+
+    /// The user changed a prop of a template cell that no column holds.
+    pub(crate) fn cell_edit(&mut self, cx: &mut WidgetCx, event: GridEvent) {
+        self.notify(cx, "on-change", "cell-edit", event);
+    }
+
+    /// Show a source column with template cells (None: without).
+    pub(crate) fn set_column_template(&mut self, cx: &mut WidgetCx, col: usize, template: Option<Arc<CellTemplate>>) {
+        self.overrides.retain(|o| o.0 != col);
+        self.overrides.push((col, template.clone()));
+        if let Some(c) = self.cols.get_mut(col) {
+            c.template = template;
+            self.data_version += 1;
+        }
+        self.changed(cx);
+    }
+
+    /// Where the template cell of shown row `r`, column position `c` goes,
+    /// and where it is cut: the body, the side the column scrolls on.
+    fn cell_place(&self, r: usize, c: usize) -> (Rect, Rect) {
+        let cell = self.cell_rect(r, c);
+        (Rect::new(cell.x, cell.y, (cell.width - 1.0).max(1.0), (cell.height - 1.0).max(1.0)), self.body_clip(c))
+    }
+
+    /// The part of the body where the cells of column position `c` show.
+    fn body_clip(&self, c: usize) -> Rect {
+        let (left, right) = if c < self.frozen() { (self.hdr_w, self.scroll_left()) } else { (self.scroll_left(), self.size.width) };
+        let right = right.min(self.size.width - if self.vbar().is_some() { self.bar } else { 0.0 });
+        let bottom = self.header_h + self.body_h() - if self.hbar().is_some() { self.bar } else { 0.0 };
+        Rect::new(left, self.header_h, (right - left).max(0.0), (bottom - self.header_h).max(0.0))
+    }
+
+    /// Enter or F2 on a template cell: the widgets controller puts the
+    /// keyboard into it ("cell-enter": Enter, which goes one row down when
+    /// the cell has nothing to focus; "cell-focus": F2).
+    fn enter_cell(&mut self, cx: &mut WidgetCx, enter: bool) {
+        let (r, c) = self.active;
+        self.reveal(r, c);
+        cx.emit(INTERNAL_ACTION, if enter { "cell-enter" } else { "cell-focus" });
+        self.changed(cx);
+    }
+
+    /// The active cell, as (shown row, source column), if it has a node.
+    pub(crate) fn active_cell(&self) -> (usize, usize) {
+        (self.active.0, self.order.get(self.active.1).copied().unwrap_or(0))
+    }
+
+    /// The shown row of a source row (None: in a closed group).
+    pub(crate) fn shown_row(&self, row: usize) -> Option<usize> {
+        self.rows.shown_of(row)
+    }
+
+    /// Keep an event for `take_events` without an action.
+    pub(crate) fn push_event(&mut self, event: GridEvent) {
+        if self.events.len() >= MAX_EVENTS {
+            self.events.remove(0);
+        }
+        self.events.push(event);
+    }
+
+    /// Make a cell the active one (a press inside its template cell).
+    pub(crate) fn activate(&mut self, cx: &mut WidgetCx, r: usize, col: usize) {
+        let Some(c) = self.position(col) else { return };
+        if self.active != (r, c) || self.anchor != (r, c) || !self.extra.is_empty() {
+            self.go(cx, (r, c), false);
+        }
+    }
+
+    /// Move the active cell by (rows, columns), as Tab and Enter do.
+    pub(crate) fn step(&mut self, cx: &mut WidgetCx, step: (i32, i32)) {
+        let (r, c) = self.active;
+        let last_c = self.ncols().saturating_sub(1) as i64;
+        let mut to = (r as i64 + step.0 as i64, c as i64 + step.1 as i64);
+        // Tab goes on to the next row at the end of one
+        if to.1 > last_c && to.0 + 1 < self.nrows() as i64 {
+            to = (to.0 + 1, 0);
+        } else if to.1 < 0 && to.0 > 0 {
+            to = (to.0 - 1, last_c);
+        }
+        self.go(cx, (to.0.max(0) as usize, to.1.clamp(0, last_c) as usize), false);
     }
 
     // ---- input -----------------------------------------------------------------
@@ -1111,7 +1358,7 @@ impl DataGrid {
             }
             Hit::None => {}
         }
-        cx.request_repaint();
+        self.changed(cx);
     }
 
     fn pointer_move(&mut self, cx: &mut WidgetCx, x: f32, y: f32) {
@@ -1164,7 +1411,7 @@ impl DataGrid {
                 }
             }
         }
-        cx.request_repaint();
+        self.changed(cx);
     }
 
     fn pointer_up(&mut self, cx: &mut WidgetCx) {
@@ -1193,7 +1440,7 @@ impl DataGrid {
             }
             _ => {}
         }
-        cx.request_repaint();
+        self.changed(cx);
     }
 
     fn select_all(&mut self, cx: &mut WidgetCx) {
@@ -1205,7 +1452,7 @@ impl DataGrid {
         self.active = (self.nrows() - 1, self.ncols() - 1);
         self.whole_rows = false;
         self.notify(cx, "on-select", "select", GridEvent::Select);
-        cx.request_repaint();
+        self.changed(cx);
     }
 
     fn key(&mut self, cx: &mut WidgetCx, key: &Key, mods: Modifiers) -> Handled {
@@ -1214,7 +1461,7 @@ impl DataGrid {
         }
         let (r, c) = self.active;
         let (last_r, last_c) = (self.nrows() - 1, self.ncols() - 1);
-        let page = ((self.body_h() / self.row_h) as usize).max(2) - 1;
+        let page = ((self.body_h() / self.row_height(r)) as usize).max(2) - 1;
         let group = match self.rows.at(r) {
             RowRef::Group(g) => Some(g),
             RowRef::Data(_) => None,
@@ -1258,6 +1505,7 @@ impl DataGrid {
                 self.go(cx, to, false);
             }
             Key::Enter | Key::Char(' ') if group.is_some() => self.toggle_group(cx, group.unwrap()),
+            Key::Enter if !mods.shift && self.column_at(c).template.is_some() => self.enter_cell(cx, true),
             Key::Enter => self.go(cx, (if mods.shift { r.saturating_sub(1) } else { r + 1 }, c), false),
             Key::Char(' ') if self.column_at(c).kind == ColumnKind::Bool => {
                 self.toggle_bool(cx, r, c);
@@ -1271,7 +1519,7 @@ impl DataGrid {
                 self.anchor = self.active;
                 self.whole_rows = false;
                 self.notify(cx, "on-select", "select", GridEvent::Select);
-                cx.request_repaint();
+                self.changed(cx);
             }
             _ => return Handled::No,
         }
@@ -1323,6 +1571,35 @@ fn triangle(p: &mut Painter, cx: f32, cy: f32, size: f32, dir: u8, color: u32) {
 }
 
 impl NativeWidget for DataGrid {
+    fn places_children(&self) -> bool {
+        true
+    }
+
+    /// The children: template cells over their cells, the editor over
+    /// the cell being edited. The rest (`<grid-template>`) is hidden.
+    fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        self.size = size;
+        self.follow_skin(cx);
+        self.clamp_scroll();
+        self.placed_key = self.place_key();
+        let (c0, c1) = self.cols_in_view();
+        let shown = |c: usize| c < self.frozen() || (c >= c0 && c <= c1);
+        let nodes: &[renderfi::NodeId] = cx.children();
+        for (i, node) in nodes.iter().enumerate() {
+            if let Some(&(p, s)) = self.cells.index.get(node) {
+                let pool = &self.cells.pools[p];
+                let (Some((r, _)), Some(c)) = (pool.slots[s].shown, self.position(pool.col)) else { continue };
+                if shown(c) && self.editing != Some((r, c)) {
+                    let (rect, clip) = self.cell_place(r, c);
+                    children.place_clipped(i, rect, clip);
+                }
+            } else if let Some((r, c)) = self.editing {
+                let (rect, clip) = self.cell_place(r, c);
+                children.place_clipped(i, rect, clip);
+            }
+        }
+    }
+
     fn measure(&mut self, _cx: &mut WidgetCx, available: Size) -> Option<Size> {
         // as large as offered; a fixed size when the room has no end
         let pick = |room: f32, fallback: f32| if room.is_finite() && room > 0.0 { room } else { fallback };
@@ -1332,6 +1609,10 @@ impl NativeWidget for DataGrid {
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         self.size = cx.size();
         self.follow_skin(cx);
+        // a skin with other metrics moves the cells: place the children again
+        if self.places_any() && self.place_key() != self.placed_key {
+            cx.request_layout();
+        }
         self.clamp_scroll();
         if self.footer {
             self.update_totals();
@@ -1355,7 +1636,7 @@ impl NativeWidget for DataGrid {
         head.bold = c.header_bold;
 
         p.rect(Rect::new(0.0, 0.0, w, h), c.bg);
-        let (top, body_h, row_h) = (self.header_h, self.body_h(), self.row_h);
+        let (top, body_h) = (self.header_h, self.body_h());
         let (r0, r1) = self.rows_in_view();
         let (c0, c1) = self.cols_in_view();
         let f = self.frozen();
@@ -1370,7 +1651,7 @@ impl NativeWidget for DataGrid {
         // ---- cells
         for r in r0..r1 {
             if r % 2 == 1 {
-                p.rect(Rect::new(self.hdr_w, self.row_y(r), grid_right - self.hdr_w, row_h), c.stripe);
+                p.rect(Rect::new(self.hdr_w, self.row_y(r), grid_right - self.hdr_w, self.row_height(r)), c.stripe);
             }
         }
         for (cols, left, right) in parts.clone() {
@@ -1385,15 +1666,15 @@ impl NativeWidget for DataGrid {
                     let (bc0, bc1) = (b.c0.max(cols.start), b.c1.min(cols.end - 1));
                     if br0 <= br1 && bc0 <= bc1 && cols.end > 0 {
                         let (x0, x1) = (self.col_x(bc0), self.col_x(bc1) + self.col_w(bc1));
-                        p.rect(Rect::new(x0, self.row_y(br0), x1 - x0, (br1 - br0 + 1) as f32 * row_h), if focused { c.selection.0 } else { c.selection.1 });
+                        p.rect(Rect::new(x0, self.row_y(br0), x1 - x0, self.row_y(br1) + self.row_height(br1) - self.row_y(br0)), if focused { c.selection.0 } else { c.selection.1 });
                     }
                 }
             }
             for r in r0..r1 {
                 let RowRef::Data(row) = self.rows.at(r) else { continue };
-                let y = self.row_y(r);
+                let (y, row_h) = (self.row_y(r), self.row_height(r));
                 for pos in cols.clone() {
-                    if self.editing == Some((r, pos)) {
+                    if self.editing == Some((r, pos)) || self.cells.covers(r, self.order[pos]) {
                         continue;
                     }
                     let col = &self.cols[self.order[pos]];
@@ -1440,7 +1721,7 @@ impl NativeWidget for DataGrid {
                 }
             }
             // lines between the columns
-            let rows_bottom = (self.row_y(r1.max(1) - 1) + row_h).min(top + body_h);
+            let rows_bottom = (self.row_y(r1.max(1) - 1) + self.row_height(r1.max(1) - 1)).min(top + body_h);
             if r1 > r0 {
                 for pos in cols.clone() {
                     p.rect(Rect::new(self.col_x(pos) + self.col_w(pos) - 1.0, top, 1.0, rows_bottom - top), c.cell_line);
@@ -1457,7 +1738,7 @@ impl NativeWidget for DataGrid {
         }
         p.push_clip(Rect::new(self.hdr_w, top, w - self.hdr_w, body_h), 0.0);
         for r in r0..r1 {
-            let y = self.row_y(r);
+            let (y, row_h) = (self.row_y(r), self.row_height(r));
             match self.rows.at(r) {
                 RowRef::Data(_) => p.rect(Rect::new(self.hdr_w, y + row_h - 1.0, grid_right - self.hdr_w, 1.0), c.cell_line),
                 RowRef::Group(g) => {
@@ -1501,7 +1782,7 @@ impl NativeWidget for DataGrid {
                     let x0 = if bc0 == b.c0 { self.col_x(bc0) } else { left - 4.0 };
                     let x1 = if bc1 == b.c1 { self.col_x(bc1) + self.col_w(bc1) } else { right + 4.0 };
                     let y0 = if br0 == b.r0 { self.row_y(br0) } else { top - 4.0 };
-                    let y1 = if br1 == b.r1 { self.row_y(br1) + row_h } else { top + body_h + 4.0 };
+                    let y1 = if br1 == b.r1 { self.row_y(br1) + self.row_height(br1) } else { top + body_h + 4.0 };
                     p.border(Rect::new(x0 - 1.0, y0 - 1.0, x1 - x0 + 1.0, y1 - y0 + 1.0), 0.0, 1.0, alpha(c.accent, if focused { 0xFF } else { 0x80 }));
                 }
                 if cols.contains(&ac) && ar >= r0 && ar < r1 && matches!(self.rows.at(ar), RowRef::Data(_)) && self.editing.is_none() {
@@ -1517,7 +1798,7 @@ impl NativeWidget for DataGrid {
             p.push_clip(Rect::new(0.0, top, self.hdr_w, body_h), 0.0);
             p.rect(Rect::new(0.0, top, self.hdr_w, body_h), c.header);
             for r in r0..r1 {
-                let y = self.row_y(r);
+                let (y, row_h) = (self.row_y(r), self.row_height(r));
                 let cell = Rect::new(0.0, y, self.hdr_w, row_h);
                 let picked = blocks.iter().any(|b| r >= b.r0 && r <= b.r1);
                 if picked {
@@ -1636,7 +1917,7 @@ impl NativeWidget for DataGrid {
                 if before == (self.scroll_x, self.scroll_y) {
                     return Handled::No; // at the end: the page may scroll
                 }
-                cx.request_repaint();
+                self.changed(cx);
                 Handled::Yes
             }
             Event::Key { key, pressed: true, mods } => self.key(cx, key, *mods),
@@ -1656,7 +1937,7 @@ impl NativeWidget for DataGrid {
                 }
             }
             Event::FocusIn | Event::FocusOut => {
-                cx.request_repaint();
+                self.changed(cx);
                 Handled::No
             }
             Event::AccessAction { id, action } => {
@@ -1690,6 +1971,7 @@ impl NativeWidget for DataGrid {
             self.read_props(cx);
             self.size = cx.size();
             self.clamp_scroll();
+            self.changed(cx);
         }
     }
 
@@ -1724,13 +2006,13 @@ impl NativeWidget for DataGrid {
             match self.rows.at(r) {
                 RowRef::Group(g) => {
                     let group = &self.rows.groups[g];
-                    b.begin(row_id, "row", &group.title, Rect::new(0.0, y, size.width, self.row_h));
+                    b.begin(row_id, "row", &group.title, Rect::new(0.0, y, size.width, self.row_height(r)));
                     b.cell(Some(r as u32), None);
                     b.value(if group.collapsed { "collapsed" } else { "expanded" });
                     b.end();
                 }
                 RowRef::Data(row) => {
-                    b.begin(row_id, "row", &format!("{}", row + 1), Rect::new(0.0, y, size.width, self.row_h));
+                    b.begin(row_id, "row", &format!("{}", row + 1), Rect::new(0.0, y, size.width, self.row_height(r)));
                     b.cell(Some(r as u32), None);
                     for &pos in &cols {
                         let col = self.column_at(pos);
@@ -1741,6 +2023,10 @@ impl NativeWidget for DataGrid {
                         b.value(&text);
                         b.selected(self.selected(r, pos));
                         b.focused(self.active == (r, pos) && cx.is_focused());
+                        // a template cell: its widgets are inside the cell
+                        if let Some(node) = self.cells.node_at(r, self.order[pos]) {
+                            b.embed(node);
+                        }
                         b.action("select");
                         if !col.read_only {
                             b.action("edit");

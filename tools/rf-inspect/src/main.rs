@@ -33,6 +33,21 @@ usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
   press <key>                   a key with modifiers: Ctrl+S, Enter, Shift+Tab
   wait <target> [visible|hidden|attached|detached] [timeout-ms]
   screenshot <file.png> [target]
+  edit on | off | state         the layout editor (the app goes into editor mode)
+  edit select <target>
+  edit move <target> into <target> [before <target>]
+  edit copy <target> into <target> [before <target>]
+  edit insert <markup> into <target> [before <target>]
+  edit delete <target> | edit unwrap <target>
+  edit wrap <target> [row|column|grid|<type>]
+  edit attr <target> <name> [value]     set an attribute in the UI and the markup (no value: remove it)
+  edit style <target> <name> [value]    one property of the style attribute
+  edit class <target> <class>           make the rule .class from the style attribute
+  edit component <target> <name> [attributes to keep...]
+  edit markup <target>          the element as its file has it now
+  edit palette                  what can be inserted
+  edit diff | save [css-file] | revert | undo | redo
+  edit export <file> <path>     write a file that cannot be saved where it came from
   methods                       every protocol method with its parameters
   call <Method> [json]          any method, with JSON parameters
 
@@ -86,6 +101,15 @@ fn text_of(v: &Json) -> String {
     match v {
         Json::Str(s) => s.clone(),
         other => other.to_string(),
+    }
+}
+
+/// "ok", with the app's note when the change was made but does not show
+/// (a language key wins over the property).
+fn done(result: &Json) -> String {
+    match result.get("note").as_str() {
+        Some(note) => format!("ok, but it does not show: {note}"),
+        None => "ok".into(),
     }
 }
 
@@ -171,7 +195,138 @@ impl Cli {
         Ok(Json::obj([("nodeId", self.node(words)?)]))
     }
 
+    /// `edit <what> ...`: the layout editor.
+    fn edit(&mut self, args: &[String]) -> Out {
+        let what = args.first().map(String::as_str).ok_or("edit: say what to do: on, off, state, select, move, copy, insert, delete, wrap, unwrap, attr, style, class, component, markup, palette, diff, save, revert, undo, redo, export")?;
+        let rest = &args[1..];
+        // `<a> into <b> [before <c>]`: the three parts
+        let places = |rest: &[String]| -> Result<[Vec<String>; 3], String> {
+            let into = rest.iter().position(|w| w == "into").ok_or_else(|| format!("edit {what}: say where: ... into <target> [before <target>]"))?;
+            let before = rest.iter().position(|w| w == "before").filter(|b| *b > into).unwrap_or(rest.len());
+            Ok([rest[..into].to_vec(), rest[into + 1..before].to_vec(), rest.get(before + 1..).unwrap_or_default().to_vec()])
+        };
+        let (method, params): (&str, Json) = match what {
+            "on" => ("Editor.enable", Json::Null),
+            "off" => ("Editor.disable", Json::Null),
+            "state" => ("Editor.getState", Json::Null),
+            "palette" => ("Editor.getPalette", Json::Null),
+            "diff" => ("Editor.diff", Json::Null),
+            "revert" => ("Editor.revert", Json::Null),
+            "undo" => ("Editor.undo", Json::Null),
+            "redo" => ("Editor.redo", Json::Null),
+            "save" => ("Editor.save", rest.first().map_or(Json::Null, |f| Json::obj([("file", f.as_str().into())]))),
+            "export" => match rest {
+                [file, path] => ("Editor.export", Json::obj([("file", file.as_str().into()), ("path", path.as_str().into())])),
+                _ => return Err("edit export: give the file (as 'edit diff' names it) and a path".into()),
+            },
+            "select" => ("Editor.select", Json::obj([("nodeIds", Json::arr([self.node(rest)?]))])),
+            "markup" => ("Editor.getSource", self.node_params(rest)?),
+            "delete" => ("DOM.removeNode", self.node_params(rest)?),
+            "unwrap" => ("DOM.unwrapNode", self.node_params(rest)?),
+            "wrap" => {
+                // the last word may be the container
+                let kinds = ["row", "column", "grid"];
+                let split = if rest.len() > 1 && (kinds.contains(&rest[rest.len() - 1].as_str()) || !rest[rest.len() - 1].contains(['=', '#', '.', ' '])) { rest.len() - 1 } else { rest.len() };
+                let mut p = self.node_params(&rest[..split])?;
+                if let Some(kind) = rest.get(split) {
+                    p.set("container", kind.as_str());
+                }
+                ("DOM.wrapNodes", p)
+            }
+            "move" | "copy" | "insert" => {
+                let [first, into, before] = places(rest)?;
+                let mut p = Json::obj([("targetNodeId", self.node(&into)?)]);
+                if !before.is_empty() {
+                    p.set("insertBeforeNodeId", self.node(&before)?);
+                }
+                if what == "insert" {
+                    p.set("markup", first.join(" "));
+                    ("DOM.insertMarkup", p)
+                } else {
+                    p.set("nodeId", self.node(&first)?);
+                    (if what == "move" { "DOM.moveTo" } else { "DOM.copyTo" }, p)
+                }
+            }
+            "attr" | "style" => {
+                // a target, a name, and maybe a value
+                let (node, name, value) = match rest.len() {
+                    0 | 1 => return Err(format!("edit {what}: give a target, a name and a value (no value takes it away)")),
+                    // (a word with = before the last one belongs to a key=value target)
+                    n => match self.node(&rest[..n - 2]).ok().filter(|_| n > 2 && !rest[n - 2].contains('=')) {
+                        Some(node) => (node, rest[n - 2].as_str(), Some(rest[n - 1].as_str())),
+                        None => (self.node(&rest[..n - 1])?, rest[n - 1].as_str(), None),
+                    },
+                };
+                let mut p = Json::obj([("nodeId", node), ("name", name.into())]);
+                match (what, value) {
+                    ("attr", Some(v)) => {
+                        p.set("value", v);
+                        ("DOM.setAttributeValue", p)
+                    }
+                    ("attr", None) => ("DOM.removeAttribute", p),
+                    (_, v) => {
+                        p.set("value", v.map_or(Json::Null, Json::from));
+                        ("Editor.setStyle", p)
+                    }
+                }
+            }
+            "class" => {
+                let n = rest.len().max(1);
+                let mut p = self.node_params(&rest[..n - 1])?;
+                p.set("className", rest.last().map(|c| c.trim_start_matches('.')).unwrap_or_default());
+                ("CSS.extractClass", p)
+            }
+            "component" => {
+                // the target is the first word; then the name and the attributes to keep
+                let (target, words) = rest.split_first().ok_or("edit component: give a target and a name")?;
+                let mut p = self.node_params(std::slice::from_ref(target))?;
+                p.set("name", words.first().map(String::as_str).ok_or("edit component: the name is missing")?);
+                p.set("props", Json::arr(words[1..].iter().map(String::as_str)));
+                ("Editor.saveAsComponent", p)
+            }
+            other => return Err(format!("no 'edit {other}' (see rf-inspect --help)")),
+        };
+        let result = self.call(method, params)?;
+        if self.json {
+            return Ok(result.pretty());
+        }
+        let list = |v: &Json| v.items().iter().map(text_of).collect::<Vec<_>>().join(" ");
+        Ok(match what {
+            "on" | "off" | "state" | "select" | "undo" | "redo" | "revert" => {
+                let step = |k: &str| result.get(k).as_str().map(|l| format!("  {k}: {l}")).unwrap_or_default();
+                let done = if result.get("done").as_bool() == Some(false) { "nothing to do\n" } else { "" };
+                format!("{done}editing: {}  mode: {}  selection: [{}]{}{}{}", text_of(result.get("enabled")), text_of(result.get("mode")), list(result.get("selection")), step("undo"), step("redo"), if result.get("dirty").as_bool() == Some(true) { "  (unsaved changes)" } else { "" })
+            }
+            "palette" => result.get("entries").items().iter().map(|e| format!("{:10} {:22} {}\n{:33} {}", text_of(e.get("group")), text_of(e.get("name")), text_of(e.get("markup")), "", text_of(e.get("doc")))).collect::<Vec<_>>().join("\n"),
+            "markup" if result.get("editable").as_bool() == Some(true) => format!("/* {}{} */\n{}", text_of(result.get("file")), if result.get("writable").as_bool() == Some(true) { "" } else { " (cannot be saved there)" }, text_of(result.get("markup"))),
+            "markup" => format!("made in code: no markup (the element around it: {})", text_of(result.get("editableNodeId"))),
+            "diff" => {
+                let mut out = text_of(result.get("text"));
+                for f in result.get("files").items().iter().filter(|f| f.get("writable").as_bool() != Some(true)) {
+                    out.push_str(&format!("{} cannot be saved where it came from: rf-inspect edit export {} <path>\n", text_of(f.get("file")), text_of(f.get("file"))));
+                }
+                for note in result.get("notes").items() {
+                    out.push_str(&format!("not written: {}\n", text_of(note)));
+                }
+                if out.is_empty() { "no unsaved changes".into() } else { out }
+            }
+            "save" => {
+                let mut out: Vec<String> = result.get("saved").items().iter().map(|f| format!("saved {}", text_of(f))).collect();
+                out.extend(result.get("skipped").items().iter().map(|k| format!("not saved: {} {}", text_of(k.get("file")), text_of(k.get("reason")))));
+                if out.is_empty() { "nothing to save".into() } else { out.join("\n") }
+            }
+            "move" | "copy" | "insert" | "wrap" => format!("ok: id={}", text_of(result.get("nodeId"))),
+            "unwrap" => format!("ok: ids={}", list(result.get("nodeIds"))),
+            "component" => format!("ok: id={}  file {}", text_of(result.get("nodeId")), text_of(result.get("file"))),
+            "class" => format!("ok: {}", text_of(result.get("styleId"))),
+            _ => done(&result),
+        })
+    }
+
     fn run(&mut self, command: &str, args: &[String]) -> Out {
+        if command == "edit" {
+            return self.edit(args);
+        }
         let none = Json::Null;
         let arg = |i: usize, what: &str| args.get(i).map(String::as_str).ok_or_else(|| format!("{command}: {what} is missing (see rf-inspect --help)"));
         // commands that print the raw answer with --json, or as text
@@ -368,7 +523,7 @@ impl Cli {
             "click" | "hover" | "scroll" => format!("{command} at ({}, {}) on {}", text_of(result.get("x")), text_of(result.get("y")), text_of(result.get("target"))),
             "wait" => format!("ok: {} found, id={}", text_of(result.get("count")), text_of(result.get("nodeId"))),
             "set-style" | "set-rule" | "toggle" if !result.get("editId").is_null() => format!("ok: edit {}", text_of(result.get("editId"))),
-            _ => "ok".into(),
+            _ => done(&result),
         })
     }
 }

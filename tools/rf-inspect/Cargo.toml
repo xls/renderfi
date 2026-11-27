@@ -13,3 +13,8 @@ path = "src/main.rs"
 [dependencies]
 # only the client: no UI code is built for the tool
 rf-inspect = { path = "../../crates/rf-inspect", default-features = false }
+
+[dev-dependencies]
+# the test is an app that the tool talks to
+rf-inspect = { path = "../../crates/rf-inspect" }
+renderfi = { path = "../../crates/renderfi" }

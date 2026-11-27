@@ -178,6 +178,7 @@ What the widgets' code needs to know is a CSS variable. The code reads it when s
 | `--dialog-close-time` | `120ms` | how long the closing animation of a dialog runs. Set it together with the animation of `dialog.closing` |
 | `--toast-close-time` | `160ms` | the same for `toast.closing` |
 | `--dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
+| `--tree-expand-time`, `--tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
 | `--scrollbar-color`, `--scrollbar-size`, `--scrollbar-radius` | `#ffffff66`, `5`, half the size | the scroll bar of every scroll container (`overflow: scroll`). Size 0 hides it |
 
 Times are `120ms` or `0.12s`. Lengths are pixels (`12` or `12px`).
@@ -301,6 +302,8 @@ Things to know:
 - A property set as an attribute or from code wins over every stylesheet. Do not give a widget sizes in its markup when a skin is to set them.
 - Check a skin with the gallery: `RF_SKIN_FILE=mine.css RF_ASSETS_DIR=folder cargo run --release -p skins`. The window follows the file while you edit it, and prints every warning.
 - `crates/rf-widgets/tests/skins.rs` opens every widget and popup in every built-in skin and fails on a warning. Add your skin to such a test.
+- Text must be readable in every state. A common mistake: a skin's `:hover` rule (`calendar-day:hover { background-color: var(--hover) }`) has the same weight as the default look's rule for the chosen state (`calendar-day.selected`), and comes later, so the chosen item loses its fill under the pointer while its text keeps the color made for that fill. Write the chosen state under the pointer too (`calendar-day.selected:hover`).
+- The test `every_text_is_readable_in_every_skin_and_state` in the same file checks it: in each skin and side it points at every control, presses it, clicks it, moves the keyboard focus through all of them and opens every popup, and fails on any text with a contrast under 3:1 to what is behind it. The check, `rf_testkit::low_contrast`, reads the display list, so it sees the text of native widgets too. Use it on your skin and your app.
 
 ## A native widget of your own
 

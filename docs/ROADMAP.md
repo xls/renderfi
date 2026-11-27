@@ -54,10 +54,12 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 |---|---|
 | Widget pack 1, docking, tree-view, timeline, native widgets | done |
 | Markup components: `<component>` with typed props, `{prop}` bindings, slots, scoped style (`:host`, `::part`), actions, files, URLs, hot reload, C API | done (DESIGN.md §2.8.1, guide: components.md). Later: `<repeat>` and `<include>` inside templates, widget skins as components |
-| Skins: every widget is styled with CSS only (parts with `::part()` names, the `icon` property, metrics and timings from CSS, cached skin variables for the data grid, node graph and code editor, `:focus-visible`, skinnable scroll bars); built-in skins Harbor (macOS-inspired), Mono (flat) and Slate (Windows-11-inspired) with dark and light sides, `Widgets::use_platform_skin`, part templates from components, the gallery `apps/skins` | done (DESIGN.md §2.8.2, guide: skinning.md). Later: the skins use multi-stop gradients, inset and multiple shadows, per-side borders and `backdrop-filter` when the paint model has them; props for part templates |
+| Skins: every widget is styled with CSS only (parts with `::part()` names, the `icon` property, metrics and timings from CSS, cached skin variables for the data grid, node graph and code editor, `:focus-visible`, skinnable scroll bars); built-in skins Harbor (macOS-inspired), Mono (flat) and Slate (Windows-11-inspired) with dark and light sides, `Widgets::use_platform_skin`, part templates from components, the gallery `apps/skins`, a contrast test of every text in every skin and state (`rf_testkit::low_contrast`) | done (DESIGN.md §2.8.2, guide: skinning.md). Later: the skins use multi-stop gradients, inset and multiple shadows, per-side borders and `backdrop-filter` when the paint model has them; props for part templates |
 | Widget registration gaps: child layout, composite trait, C text layout, nested lists, Python widget | in progress |
 | Tree-view row templates and columns | in progress |
+| Tree-view: opening and closing slide (only the rows on screen move; `--tree-expand-time`, reduced motion) | done |
 | Property grid and data grid | in progress |
+| Data grid template columns: widgets, components or markup in the cells in view, pooled and reused while scrolling, changes back to the source (undoable), keys into cells and back, sorting and copying by value, cells inside their gridcells for screen readers, rows of their own heights, `rfDataGridSetColumnTemplate` | done (DESIGN.md §2.8.3, guide: data-grid.md). Later: measured auto row heights, a grid source from C |
 | Widget pack 2a: toolbar, tabs, accordion, radio, segmented, progress, spinner, breadcrumbs, search/password fields | in progress |
 | Widget pack 2b: dialogs, focus scopes, toasts, combo box, date/time pickers | in progress |
 | Undo/redo, form validation, locale number/date formatting | in progress |
@@ -83,8 +85,8 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Source positions in markup and CSS (file, line, byte spans; debug and editor mode only) | done |
 | Inspection and automation protocol (`rf-inspect`: JSON over a local socket, CDP-like names, events) and the `rf-inspect` command-line tool | done (profile start/stop over the protocol: later) |
 | Real-time inspector (pick, elements, styles with live edits and a CSS diff, computed, box model, flex/grid overlay, accessibility, reflection; over the window, docked, own window) | done |
-| Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`) | done (the profiler's own placement state still to move onto `rf_tool::Placement`) |
-| Layout editor on the inspector: drag and drop, resize, palette, write-back into .rfml and .css through the spans | planned (next) |
+| Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`; one placement state machine, `rf_tool::Placement`) | done |
+| Layout editor at run time (`rf-editor`, Ctrl+Shift+E, `ToolHost::set_editing`): selection and handles (size, padding, margin, gap), drag and drop in the app and in the element tree, a palette from reflection, typed attribute fields, classes and "extract to class", write-back into `.rfml` and `.css` (only the changed bytes), a diff, save and export, undo and redo, save as component, every operation a protocol method and an `rf-inspect edit` command | done (DESIGN.md §8.2, guide: editing-layouts.md). Later: handles on the left and top edges, grid track handles that write `grid-template-*`, editing a component's template through its instances, a `<style>` block for new rules when the app has no CSS file, rulers and snapping |
 | Inspector: animation and transition panel, data bindings, console; remote inspector window over the socket | later |
 | Test kit for other languages on the protocol; a CDP shim for Playwright | later |
 | UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | planned |

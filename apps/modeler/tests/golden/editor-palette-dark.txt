@@ -1,0 +1,84 @@
+box .ins-outer .ins-overlay [0 0 1400x900] display=flex
+  box .ins-window [980 0 420x900]
+    box .ins-bar [981 1 418x34]
+      box .ins-btn .ins-pick [989 7 26x22] label="Pick an element in the app" on-click="rf-inspector:pick" role=button
+        svg .ins-pick-icon [995 11 14x14] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 14 14\"><path d=\"M1 1h9v2H3v7H1z\" fill=\"#d8dbe0\"/><path d=\"M5 5l8 3-3.4 1.2L8.4 13z\" fill=\"#d8dbe0\"/></svg>"
+      box .ins-btn .ins-edit .on [1021 7 38x22] label="Edit the layout of the app" on-click="rf-inspector:edit" role=button
+        text [1029 10.5 22x15] text="Edit"
+      text .ins-title [1067 9.5 63x17] text="Inspector"
+      box .ins-crumb-box [1140 7 110x22]
+        text .ins-crumb [1140 11 238x14] text="box#root  1400 x 900  modeler.rfml:3"
+      box .ins-btn .ins-dock [1256 7 45x22] label="Dock as a panel of the app" on-click="rf-inspector:dock" role=button
+        text [1264 10.5 29x15] text="Dock"
+      box .ins-btn .ins-detach [1307 7 56x22] on-click="rf-inspector:detach" role=button
+        text .ins-detach-text [1315 10.5 40x15] text="Detach"
+      box .ins-btn .ins-close [1369 7 22x22] label="Close the inspector" on-click="rf-inspector:close" role=button
+        text [1375 8 10x20] text="×"
+    box .ins-tree [981 35 418x334.8] label="Elements" role=tree
+      box #ins-r0 .ins-row .sel [981 39 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 4 role=treeitem
+        box #ins-r1 .ins-arrow [985 39 14x18] on-click="rf-inspector:do"
+          svg [988 44 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0.5 2h7l-3.5 4.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [999 41 20x14] text="box"
+        text .ins-id [1019 41 33x14] text="#root"
+      box #ins-r2 .ins-row [981 57 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r3 .ins-arrow [997 57 14x18] on-click="rf-inspector:do"
+          svg [1000 62 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 59 53x14] text="menu-bar"
+        text .ins-class [1064 59 53x14] text=".menubar"
+      box #ins-r4 .ins-row [981 75 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r5 .ins-arrow [997 75 14x18] on-click="rf-inspector:do"
+          svg [1000 80 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 77 47x14] text="toolbar"
+        text .ins-class [1058 77 53x14] text=".toolbar"
+      box #ins-r6 .ins-row [981 93 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r7 .ins-arrow [997 93 14x18] on-click="rf-inspector:do"
+          svg [1000 98 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 95 27x14] text="dock"
+        text .ins-id [1038 95 33x14] text="#dock"
+        text .ins-class [1071 95 86x14] text=".dock-animate"
+      box #ins-r8 .ins-row [981 111 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r9 .ins-arrow [997 111 14x18] on-click="rf-inspector:do"
+          svg [1000 116 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 113 80x14] text="context-menu"
+        text .ins-id [1091 113 66x14] text="#view-menu"
+      box #ins-r10 .ins-row [981 129 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r11 .ins-arrow [997 129 14x18] on-click="rf-inspector:do"
+          svg [1000 134 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 131 80x14] text="context-menu"
+        text .ins-id [1091 131 93x14] text="#outliner-menu"
+      box #ins-r12 .ins-row [981 147 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r13 .ins-arrow [997 147 14x18] on-click="rf-inspector:do"
+          svg [1000 152 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 149 20x14] text="box"
+        text .ins-class [1031 149 66x14] text=".statusbar"
+    box .ins-rule-line [981 369.8 418x1]
+    box .ins-tabs [981 370.8 418x26] role=tablist
+      box #ins-r14 .ins-tab [985 373.8 45x20] on-click="rf-inspector:do" role=tab
+        text [991 376.3 33x15] text="Styles"
+      box #ins-r15 .ins-tab [1031 373.8 72x20] on-click="rf-inspector:do" role=tab
+        text [1037 376.3 60x15] text="Computed"
+      box #ins-r16 .ins-tab [1104 373.8 51x20] on-click="rf-inspector:do" role=tab
+        text [1110 376.3 39x15] text="Layout"
+      box #ins-r17 .ins-tab [1156 373.8 50x20] on-click="rf-inspector:do" role=tab
+        text [1162 376.3 38x15] text="Access"
+      box #ins-r18 .ins-tab [1207 373.8 45x20] on-click="rf-inspector:do" role=tab
+        text [1213 376.3 33x15] text="Props"
+      box #ins-r19 .ins-tab .on [1253 373.8 52x20] on-click="rf-inspector:do" role=tab
+        text [1259 376.3 40x15] text="Palette"
+      box #ins-r20 .ins-tab [1306 373.8 62x20] on-click="rf-inspector:do" role=tab
+        text [1312 376.3 50x15] text="Changes"
+    box .ins-panel [981 396.8 418x502.2]
+      text .ins-head [981 402.8 418x36] text="Click in the app where it goes: before or after an element, or into a container. Escape ends it."
+      box .ins-line [981 438.8 418x24]
+        input #ins-r21 .ins-field [991 440.8 398x20] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="filter by name" text="text"
+      text .ins-head [981 462.8 418x22] text="Elements"
+      box #ins-r22 .ins-pal .on [981 484.8 418x22] label="insert text" on-click="rf-inspector:do" on-drag="rf-inspector:do" role=button
+        text .ins-pal-name [991 488.8 110x14] text="text"
+        text .ins-pal-doc [1109 488.8 900x14] text="A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does."
+      box #ins-r23 .ins-pal [981 506.8 418x22] label="insert textarea" on-click="rf-inspector:do" on-drag="rf-inspector:do" role=button
+        text .ins-pal-name [991 510.8 110x14] text="textarea"
+        text .ins-pal-doc [1109 510.8 1115x14] text="A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS."
+      text .ins-head [981 528.8 418x22] text="Widgets"
+      box #ins-r24 .ins-pal [981 550.8 418x22] label="insert context-menu" on-click="rf-inspector:do" on-drag="rf-inspector:do" role=button
+        text .ins-pal-name [991 554.8 110x14] text="context-menu"
+        text .ins-pal-doc [1109 554.8 375x14] text="Menu-items the app opens at a point with Widgets::open_context_menu."
