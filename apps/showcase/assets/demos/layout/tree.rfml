@@ -1,21 +1,27 @@
 <box class="demo l-tree">
-  <text class="hint">Open and close the folders.</text>
-  <box class="tree">
-    <button class="node try" on-click="toggle"><text class="arrow">&gt;</text><text>src</text></button>
-    <box class="kids">
-      <box class="leaf"><text>main.rs</text></box>
-      <box class="leaf"><text>lib.rs</text></box>
-      <button class="node" on-click="toggle"><text class="arrow">&gt;</text><text>widgets</text></button>
-      <box class="kids">
-        <box class="leaf"><text>button.rs</text></box>
-        <box class="leaf"><text>slider.rs</text></box>
-        <box class="leaf"><text>tree.rs</text></box>
-      </box>
-    </box>
-    <button class="node" on-click="toggle"><text class="arrow">&gt;</text><text>assets</text></button>
-    <box class="kids">
-      <box class="leaf"><text>app.css</text></box>
-      <box class="leaf"><text>app.rfml</text></box>
-    </box>
+  <text class="hint">Open folders (they load), drag files, F2 or a double-click renames, type to find, * opens all.</text>
+  <box class="pane">
+    <input class="filter try" placeholder="Filter" on-change="tree.filter"/>
+    <tree-view class="files" row-height="24" indent="14" guides="true"
+               on-move="tree.move" on-load="tree.load" on-sort="tree.sort">
+      <tree-columns>
+        <tree-column sort="label">Name</tree-column>
+        <tree-column width="40">Sync</tree-column>
+        <tree-column width="96">Size</tree-column>
+      </tree-columns>
+      <tree-template kind="folder">
+        <tree-cell><tree-indent/><tree-twirl/><svg class="folder-icon" src="rf-right"/><tree-label/></tree-cell>
+        <tree-cell><checkbox checked={item.synced}/></tree-cell>
+        <tree-cell><text class="count">folder</text></tree-cell>
+      </tree-template>
+      <tree-template>
+        <tree-cell><tree-indent/><tree-twirl/><tree-icon/><tree-label/></tree-cell>
+        <tree-cell/>
+        <tree-cell><text class="size" text={item.size}/><progress class="upload" value={item.upload}/></tree-cell>
+      </tree-template>
+      <tree-template kind="loading">
+        <tree-cell><tree-indent/><tree-twirl/><tree-label/><progress class="busy"/></tree-cell>
+      </tree-template>
+    </tree-view>
   </box>
 </box>

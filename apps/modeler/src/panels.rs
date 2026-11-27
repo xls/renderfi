@@ -129,7 +129,10 @@ impl Panels {
             .filter_map(|(id, depth)| scene.get(id).map(|o| Row { id, depth, name: o.name.clone(), visible: o.visible, selectable: o.selectable }))
             .collect();
         if rows != self.rows {
-            // the hierarchy, a name or a switch changed: a new model
+            // the hierarchy, a name or a switch changed: a new model. The
+            // objects the user closed stay closed (a new object is open).
+            let old = widgets.tree_model(tree);
+            let closed: Vec<_> = self.rows.iter().zip(&self.items).filter(|(_, i)| old.is_some_and(|m| m.contains(**i) && !m.item(**i).expanded && !m.item(**i).children().is_empty())).map(|(r, _)| r.id).collect();
             let mut model = TreeModel::with_toggles(vec![Toggle::visible(), Toggle::lock()]);
             let mut items: Vec<ItemId> = Vec::with_capacity(rows.len());
             for (i, row) in rows.iter().enumerate() {
@@ -138,7 +141,7 @@ impl Panels {
                 let item = model.add_with_icon(parent, row.name.clone(), "ol-mesh");
                 model.set_flag(item, 0, row.visible);
                 model.set_flag(item, 1, !row.selectable);
-                model.set_expanded(item, true);
+                model.set_expanded(item, !closed.contains(&row.id));
                 items.push(item);
             }
             let _ = widgets.set_tree_model(ui, tree, model);

@@ -179,6 +179,8 @@ What the widgets' code needs to know is a CSS variable. The code reads it when s
 | `--toast-close-time` | `160ms` | the same for `toast.closing` |
 | `--dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
 | `--tree-expand-time`, `--tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
+| `--tree-guide`, `--tree-guide-width`, `--tree-guide-offset` | `#ffffff1c`, `1`, `7` | the indentation lines of a tree-view with `guides="true"` (`tree-guide` parts): color, width, and where the first one is (under the middle of the parent's twirl) |
+| `--tree-match` | `--accent` | the part of a tree-view label that matches the filter (`tree-match`) |
 | `--scrollbar-color`, `--scrollbar-size`, `--scrollbar-radius` | `#ffffff66`, `5`, half the thickness | the thumb of every scroll container's bars (`overflow: scroll`) at rest. Size 0 hides the bars |
 | `--scrollbar-hover-size` | the size + 3 | the thickness of the thumb and the track while the pointer is over the bar or holds it |
 | `--scrollbar-hover-color`, `--scrollbar-active-color` | the color, stronger | the thumb under the pointer, and the thumb while it is held |

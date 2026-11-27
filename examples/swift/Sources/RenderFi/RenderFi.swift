@@ -664,6 +664,50 @@ public enum FileDialogType: Int32 {
     public init?(_ c: RfFileDialogType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
+public enum TreeEventType: Int32 {
+    /// No event yet.
+    case none = 0
+    /// The selection or the active item changed (rfTreeGetSelection).
+    case select = 1
+    /// The user opened (on true) or closed item.
+    case expand = 2
+    /// Enter or a double-click on item.
+    case activate = 3
+    /// Toggle number index of item is now on.
+    case toggle = 4
+    /// item has a new label.
+    case rename = 5
+    /// Items were dropped on target at position (rfTreeGetMovedItems). Nothing moved yet: rfTreeApplyMove.
+    case move = 6
+    /// The lazy item was opened: add its children, then set its 'lazy' to false.
+    case load = 7
+    /// A right-click on item (RF_TREE_NO_ITEM: on empty space).
+    case contextMenu = 8
+    /// The user changed a widget in a template row of item.
+    case edit = 9
+    /// A click on column number index; on: descending. Nothing is sorted yet.
+    case sort = 10
+    /// The C value, for the C functions.
+    public var c: RfTreeEventType { RfTreeEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfTreeEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Where dropped items go, next to the target item.
+public enum TreeDropPosition: Int32 {
+    /// Before the target, under the same parent.
+    case before = 0
+    /// After the target, under the same parent.
+    case after = 1
+    /// Into the target, as its last children.
+    case into = 2
+    /// The C value, for the C functions.
+    public var c: RfTreeDropPosition { RfTreeDropPosition(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfTreeDropPosition) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// How bad a diagnostic is.
 public enum CodeSeverity: Int32 {
     /// A red squiggle.
@@ -1524,6 +1568,69 @@ public final class Context {
         let type_ = Array(type.utf8CString)
         let props_ = Array(props.utf8CString)
         let res__ = try check(rfDataGridSetColumnTemplate(handle, grid.handle, column, type_, type_.count - 1, props_, props_.count - 1), "rfDataGridSetColumnTemplate")
+        return res__
+    }
+
+    /// Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust.
+    @discardableResult public func treeClear(_ tree: Node, _ toggleCount: UInt32) throws -> Int32 {
+        let res__ = try check(rfTreeClear(handle, tree.handle, toggleCount), "rfTreeClear")
+        return res__
+    }
+
+    /// Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update.
+    public func treeAddItem(_ tree: Node, _ parent: UInt32, _ label: String) throws -> UInt32 {
+        let label_ = Array(label.utf8CString)
+        var pItem_ = UInt32()
+        let res__ = try check(rfTreeAddItem(handle, tree.handle, parent, label_, label_.count - 1, &pItem_), "rfTreeAddItem")
+        _ = res__
+        return pItem_
+    }
+
+    /// Remove an item of a tree-view and everything inside it.
+    @discardableResult public func treeRemoveItem(_ tree: Node, _ item: UInt32) throws -> Int32 {
+        let res__ = try check(rfTreeRemoveItem(handle, tree.handle, item), "rfTreeRemoveItem")
+        return res__
+    }
+
+    /// Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates.
+    @discardableResult public func treeSetItem(_ tree: Node, _ item: UInt32, _ name: String, _ pValue: RfValue) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        var pValue_ = pValue
+        let res__ = try check(rfTreeSetItem(handle, tree.handle, item, name_, name_.count - 1, &pValue_), "rfTreeSetItem")
+        return res__
+    }
+
+    /// What the tree-view's last action was about (call it while handling the action).
+    public func treeGetEvent(_ tree: Node) throws -> RfTreeEvent {
+        var pEvent_ = RfTreeEvent()
+        let res__ = try check(rfTreeGetEvent(handle, tree.handle, &pEvent_), "rfTreeGetEvent")
+        _ = res__
+        return pEvent_
+    }
+
+    /// The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array.
+    public func treeGetSelection(_ tree: Node) throws -> [UInt32] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfTreeGetSelection(handle, tree.handle, &pCount_, nil), "rfTreeGetSelection")
+        var buf__ = [UInt32](repeating: UInt32(), count: Int(pCount_))
+        let res__ = try check(rfTreeGetSelection(handle, tree.handle, &pCount_, &buf__), "rfTreeGetSelection")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom.
+    public func treeGetMovedItems(_ tree: Node) throws -> [UInt32] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfTreeGetMovedItems(handle, tree.handle, &pCount_, nil), "rfTreeGetMovedItems")
+        var buf__ = [UInt32](repeating: UInt32(), count: Int(pCount_))
+        let res__ = try check(rfTreeGetMovedItems(handle, tree.handle, &pCount_, &buf__), "rfTreeGetMovedItems")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
+    @discardableResult public func treeApplyMove(_ tree: Node) throws -> Int32 {
+        let res__ = try check(rfTreeApplyMove(handle, tree.handle), "rfTreeApplyMove")
         return res__
     }
 

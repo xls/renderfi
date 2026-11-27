@@ -371,3 +371,9 @@ carousel-arrow svg { width: 14; height: 14 }
 carousel-dots { gap: 6; padding: 4 6; border-radius: 9; align-items: center; background-color: var(--carousel-dots, rgba(20, 24, 32, 0.4)) }
 carousel-dot { width: 8; height: 8; border-radius: 4; background-color: var(--carousel-dot, rgba(255, 255, 255, 0.5)); cursor: pointer }
 carousel-dot.selected { background-color: var(--carousel-dot-selected, #ffffff) }
+
+/* tree-view: indentation guides, the filter mark, the loading row */
+tree-guide { background-color: var(--tree-guide, #ffffff1c) }
+tree-match { color: var(--tree-match, var(--accent, #4a8cff)) }
+tree-row.selected tree-match, tree-row.active tree-match { color: inherit }
+tree-row.loading tree-label { color: var(--muted, #9aa0aa) }

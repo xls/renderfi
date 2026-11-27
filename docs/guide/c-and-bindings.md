@@ -48,6 +48,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen`, `rfSetWindowMaterial` |
 | the run loop | `rfRun` (a callback per turn), `rfPollEvents` and `rfRenderWindow` (for hosts with their own loop), `rfWakeApp`, `rfQuit`, `rfNextAppEvent` |
 | widgets | `rfEnableWidgets`: rf-widgets (button, select, slider, menus, tree-view, property-grid, dialogs, code-editor...) in a context |
+| tree-view | `rfTreeClear`, `rfTreeAddItem`, `rfTreeRemoveItem`, `rfTreeSetItem` (label, icon, kind, expanded, lazy, selected, active, data, toggleN, or a field for `{item.x}`), `rfTreeGetEvent` (`RfTreeEvent`: what the last tree action was about), `rfTreeGetSelection`, `rfTreeGetMovedItems`, `rfTreeApplyMove` |
 | services | `rfSetClipboardText`, `rfRequestClipboardText`, `rfSetClipboardKeys`, `rfShowFileDialog`, `rfOpenUrl` |
 
 What it does **not** have yet:

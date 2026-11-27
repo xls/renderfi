@@ -17,6 +17,8 @@ mod batch;
 mod code;
 #[cfg(feature = "widgets")]
 mod grid;
+#[cfg(feature = "widgets")]
+mod tree;
 pub mod generated;
 mod lifecycle;
 #[cfg(feature = "lsp")]
@@ -2150,6 +2152,8 @@ pub use lifecycle::*;
 pub use code::*;
 #[cfg(feature = "widgets")]
 pub use grid::rfDataGridSetColumnTemplate;
+#[cfg(feature = "widgets")]
+pub use tree::*;
 #[cfg(feature = "lsp")]
 pub use lsp::{rfCodeEditorGetLanguageServerStatus, rfCodeEditorStartLanguageServer, rfCodeEditorStopLanguageServer, rfLanguageServerConfigure, rfLanguageServerSetWakeCallback};
 pub use native::*;

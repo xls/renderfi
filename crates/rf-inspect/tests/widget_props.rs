@@ -79,6 +79,7 @@ const NEEDS_CONTENT: &[(&str, &str, &str)] = &[
     ("data-grid", "*", "a model with rows"),
     ("tree-view", "*", "a model with rows"),
     ("tree-column", "*", "a tree with rows"),
+    ("tree-template", "*", "a tree-view with rows (it is never shown itself)"),
     ("property-grid", "*", "a schema"),
     ("code-editor", "*", "text"),
     ("time-ruler", "*", "a size and a range (it is laid out by the timeline)"),

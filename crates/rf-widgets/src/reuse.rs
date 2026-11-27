@@ -125,10 +125,17 @@ impl Bound {
             return false;
         }
         f.value = value;
-        // a value a property cannot take leaves that property as it was
-        match &f.target {
-            Target::Data(path) => drop(ui.set_data(path, f.value.clone())),
-            Target::Prop(node, prop) => drop(ui.set(*node, *prop, f.value.clone())),
+        // a property that cannot take the value goes back to its default:
+        // else a pooled row would still show the row it showed before
+        let failed: Vec<(NodeId, Atom)> = match &f.target {
+            Target::Data(path) => {
+                let errors = ui.set_data(path, f.value.clone());
+                errors.into_iter().filter_map(|(node, _)| self.binds.iter().find(|b| b.field == i && b.node == node).map(|b| (node, b.prop))).collect()
+            }
+            Target::Prop(node, prop) => ui.set(*node, *prop, f.value.clone()).err().map(|_| (*node, *prop)).into_iter().collect(),
+        };
+        for (node, prop) in failed {
+            let _ = ui.set(node, prop, Value::Null);
         }
         self.see(ui, i);
         true

@@ -901,6 +901,37 @@ fn rfCreateApp(const RfAppCreateInfo*, RfApp*) -> RfResult
 fn rfDestroyApp(RfApp) -> void
 fn rfEnableWidgets(RfContext) -> RfResult
 fn rfDataGridSetColumnTemplate(RfContext, RfNode, uint32_t, const char*, size_t, const char*, size_t) -> RfResult
+enum RfTreeEventType
+  RF_TREE_EVENT_NONE 0
+  RF_TREE_EVENT_SELECT 1
+  RF_TREE_EVENT_EXPAND 2
+  RF_TREE_EVENT_ACTIVATE 3
+  RF_TREE_EVENT_TOGGLE 4
+  RF_TREE_EVENT_RENAME 5
+  RF_TREE_EVENT_MOVE 6
+  RF_TREE_EVENT_LOAD 7
+  RF_TREE_EVENT_CONTEXT_MENU 8
+  RF_TREE_EVENT_EDIT 9
+  RF_TREE_EVENT_SORT 10
+enum RfTreeDropPosition
+  RF_TREE_DROP_BEFORE 0
+  RF_TREE_DROP_AFTER 1
+  RF_TREE_DROP_INTO 2
+struct RfTreeEvent size=24 align=4
+  type offset=0 size=4
+  item offset=4 size=4
+  target offset=8 size=4
+  position offset=12 size=4
+  index offset=16 size=4
+  on offset=20 size=4
+fn rfTreeClear(RfContext, RfNode, uint32_t) -> RfResult
+fn rfTreeAddItem(RfContext, RfNode, uint32_t, const char*, size_t, uint32_t*) -> RfResult
+fn rfTreeRemoveItem(RfContext, RfNode, uint32_t) -> RfResult
+fn rfTreeSetItem(RfContext, RfNode, uint32_t, const char*, size_t, const RfValue*) -> RfResult
+fn rfTreeGetEvent(RfContext, RfNode, RfTreeEvent*) -> RfResult
+fn rfTreeGetSelection(RfContext, RfNode, uint32_t*, uint32_t*) -> RfResult
+fn rfTreeGetMovedItems(RfContext, RfNode, uint32_t*, uint32_t*) -> RfResult
+fn rfTreeApplyMove(RfContext, RfNode) -> RfResult
 fn rfCreateWindow(RfApp, const RfWindowCreateInfo*, RfWindow*) -> RfResult
 fn rfDestroyWindow(RfWindow) -> void
 fn rfGetWindowState(RfWindow, RfWindowState*) -> RfResult
