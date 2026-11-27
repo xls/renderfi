@@ -12,7 +12,6 @@ use crate::value::{Length, LengthUnit, Value};
 use crate::deco::{BoxDeco, Line, Side, TextShadows};
 use crate::effects::{Blend, ClipPath, FilterList, MaskImage, NodeEffects};
 
-pub use crate::deco::Shadow;
 use rf_layout as L;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

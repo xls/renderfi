@@ -430,7 +430,7 @@ When a look needs another structure of the whole widget, write the widget as a [
 
 ## Limits
 
-- The built-in skins use a small paint model: one border for all sides, one radius, a vertical two-color gradient (`background-gradient-to`), one shadow, `font-weight` normal or bold. [CSS](css.md#properties) has more (a border per side, a radius per corner, gradients, several shadows), and your skin can use it. A focus ring is a shadow with spread and no blur (`box-shadow: 0 0 0 3px color`). A control has one shadow, so it shows no drop shadow while it has the ring.
+- The built-in skins use a small paint model: one border for all sides, one radius, a vertical two-color gradient (`background-gradient-to`), one shadow, `font-weight` normal or bold. [CSS](css.md#properties) has more (a border per side, a radius per corner, gradients, several shadows), and your skin can use it. A focus ring is a shadow with spread and no blur (`box-shadow: 0 0 0 3px color`). A control has one shadow, so it shows no drop shadow while it has the ring. In a skin of your own, use `outline` and `outline-offset` for the ring, or two shadows separated by a comma: then the drop shadow stays. `backdrop-filter` gives a real glass panel in place of a half-transparent color.
 - There is no `backdrop-filter` yet: the `.sidebar` class of Harbor is a half-transparent color.
 - The "open" state is the class `.open`, not a pseudo-class.
 - A part template is made when the part is made. Parts that exist do not get a template that is defined later.
