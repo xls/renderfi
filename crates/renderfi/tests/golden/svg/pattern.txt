@@ -1,0 +1,329 @@
+group [0 0 32 32] opacity 1
+  mask
+    shape 6 cmds [1 0 0 1 0 0] fill #ffffffff
+  shape 5 cmds [1 0 0 1 0 0] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 0 0] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 8 0] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 8 0] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 16 0] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 16 0] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 24 0] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 24 0] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 0 8] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 0 8] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 8 8] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 8 8] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 16 8] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 16 8] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 24 8] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 24 8] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 0 16] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 0 16] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 8 16] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 8 16] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 16 16] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 16 16] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 24 16] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 24 16] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 0 24] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 0 24] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 8 24] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 8 24] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 16 24] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 16 24] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 24 24] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 24 24] fill #ff3333cc
+group [17.5 16.24 35.89 35.89] opacity 1
+  mask rect [26 26 20 20]
+    shape 5 cmds [1 0 0 1 0 0] fill #ffffffff
+  group [26.05 16.24 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 27.08 16.24] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 27.08 16.24] fill #ff339933
+  group [30.75 17.95 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 31.78 17.95] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 31.78 17.95] fill #ff339933
+  group [35.45 19.66 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 36.48 19.66] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 36.48 19.66] fill #ff339933
+  group [40.15 21.37 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 41.17 21.37] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 41.17 21.37] fill #ff339933
+  group [44.85 23.08 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 45.87 23.08] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 45.87 23.08] fill #ff339933
+  group [49.54 24.79 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 50.57 24.79] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 50.57 24.79] fill #ff339933
+  group [24.34 20.94 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 25.37 20.94] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 25.37 20.94] fill #ff339933
+  group [29.04 22.65 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 30.07 22.65] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 30.07 22.65] fill #ff339933
+  group [33.74 24.36 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 34.77 24.36] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 34.77 24.36] fill #ff339933
+  group [38.44 26.07 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 39.46 26.07] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 39.46 26.07] fill #ff339933
+  group [43.14 27.78 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 44.16 27.78] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 44.16 27.78] fill #ff339933
+  group [47.83 29.49 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 48.86 29.49] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 48.86 29.49] fill #ff339933
+  group [22.63 25.64 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 23.66 25.64] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 23.66 25.64] fill #ff339933
+  group [27.33 27.35 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 28.36 27.35] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 28.36 27.35] fill #ff339933
+  group [32.03 29.06 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 33.06 29.06] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 33.06 29.06] fill #ff339933
+  group [36.73 30.77 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 37.75 30.77] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 37.75 30.77] fill #ff339933
+  group [41.43 32.48 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 42.45 32.48] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 42.45 32.48] fill #ff339933
+  group [46.12 34.19 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 47.15 34.19] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 47.15 34.19] fill #ff339933
+  group [20.92 30.34 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 21.95 30.34] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 21.95 30.34] fill #ff339933
+  group [25.62 32.05 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 26.65 32.05] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 26.65 32.05] fill #ff339933
+  group [30.32 33.76 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 31.34 33.76] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 31.34 33.76] fill #ff339933
+  group [35.02 35.47 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 36.04 35.47] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 36.04 35.47] fill #ff339933
+  group [39.72 37.18 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 40.74 37.18] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 40.74 37.18] fill #ff339933
+  group [44.41 38.89 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 45.44 38.89] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 45.44 38.89] fill #ff339933
+  group [19.21 35.03 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 20.24 35.03] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 20.24 35.03] fill #ff339933
+  group [23.91 36.74 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 24.94 36.74] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 24.94 36.74] fill #ff339933
+  group [28.61 38.45 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 29.63 38.45] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 29.63 38.45] fill #ff339933
+  group [33.31 40.16 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 34.33 40.16] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 34.33 40.16] fill #ff339933
+  group [38.01 41.88 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 39.03 41.88] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 39.03 41.88] fill #ff339933
+  group [42.7 43.59 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 43.73 43.59] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 43.73 43.59] fill #ff339933
+  group [17.5 39.73 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 18.53 39.73] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 18.53 39.73] fill #ff339933
+  group [22.2 41.44 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 23.23 41.44] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 23.23 41.44] fill #ff339933
+  group [26.9 43.15 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 27.92 43.15] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 27.92 43.15] fill #ff339933
+  group [31.6 44.86 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 32.62 44.86] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 32.62 44.86] fill #ff339933
+  group [36.3 46.57 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 37.32 46.57] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 37.32 46.57] fill #ff339933
+  group [40.99 48.28 3.85 3.85] opacity 1
+    mask
+      shape 5 cmds [0.94 0.34 -0.34 0.94 42.02 48.28] fill #ffffffff
+    shape 5 cmds [0.94 0.34 -0.34 0.94 42.02 48.28] fill #ff339933
+group [24 24 24 24] opacity 1
+  mask
+    shape 5 cmds [1 0 0 1 0 0] stroke #ffffffff 3
+  shape 5 cmds [1 0 0 1 24 24] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 24 24] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 32 24] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 32 24] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 40 24] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 40 24] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 24 32] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 24 32] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 32 32] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 32 32] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 40 32] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 40 32] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 24 40] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 24 40] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 32 40] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 32 40] fill #ff3333cc
+  shape 5 cmds [1 0 0 1 40 40] fill #ffcc3333
+  shape 6 cmds [1 0 0 1 40 40] fill #ff3333cc
+--- display list
+layer opacity 1 mask
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+clip 52 52 40 40
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+  layer opacity 1 mask
+    path fill #ff339933
+layer opacity 1 mask
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc
+  path fill #ffcc3333
+  path fill #ff3333cc

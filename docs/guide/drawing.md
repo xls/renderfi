@@ -25,10 +25,12 @@ Four ways to put pictures in a UI. Choose by who makes the picture.
 - Icons on disk: read every `icons/<name>.svg` and call `add_svg(name, text)`.
 - `add_svg` returns an error with line and column for broken SVG.
 - Register all names before the first update. A missing name is a warning: `svg: no image named 'x' (register it with Ui::add_svg)`.
+- `var(--name, fallback)` in `fill` or `stroke` reads the custom property `--name` of the node, so a theme can colour parts of an icon: `.logo { --accent: #e0a000 }`. Custom properties set inside the SVG work too.
 
-Supported elements: `svg` (also nested), `g`, `a`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `use`, `symbol` (through `use`), `linearGradient`, `radialGradient`, `stop`.
-Supported properties (attributes or `style`): `fill`, `stroke`, `fill-opacity`, `stroke-opacity`, `opacity`, `fill-rule`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `color`, `display`, `transform`, `viewBox`, `preserveAspectRatio`.
-Skipped without an error: `text`, `filter`, `mask`, `clipPath`, `image`, `pattern`, `marker`, `style` and unknown elements. CSS inside an SVG is not supported.
+Supported elements: `svg` (also nested), `g`, `a`, `switch`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `use`, `symbol`, `linearGradient`, `radialGradient`, `stop`, `pattern`, `clipPath`, `mask`, `marker`, `filter`, `image` (embedded `data:` URLs only, also SVG), `text` and `tspan` (one line per chunk), `style` (CSS with simple selectors: type, `.class`, `#id`, `[attr]`, descendant and child).
+Filters use the same effect layers as CSS `filter`: blur, offset, flood, colour matrix, linear component transfer, composite, merge, blend and drop shadow work; a part that cannot be drawn (an inner shadow, turbulence) is left out and the content still shows. CSS filter functions work in `style="filter: ..."`.
+Supported properties (attributes, `style` or `<style>`): `fill`, `stroke`, `fill-opacity`, `stroke-opacity`, `opacity`, `fill-rule`, `clip-rule`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `color`, `display`, `visibility`, `transform`, `viewBox`, `preserveAspectRatio`, `clip-path`, `mask`, `mask-type`, `filter`, `mix-blend-mode`, `paint-order`, `vector-effect`, `marker`, `marker-start`, `marker-mid`, `marker-end`, `overflow`, `font`, `font-family`, `font-size`, `font-weight`, `font-style`, `text-anchor`. Colours: names, `#rgb`, `rgb()`, `hsl()`.
+Not supported: SMIL animation, `foreignObject`, `textPath`, files or URLs in `image`. The outer `svg` does not cut what reaches outside it: the node does, with its own `overflow`. Animate an icon with CSS on the `svg` node (`color`, `opacity`, `transform`).
 
 ```rust
 // from: crates/renderfi/examples/guide_dialogs.rs#toolbar

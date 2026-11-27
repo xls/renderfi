@@ -1,0 +1,7 @@
+group [8 6 32 28] opacity 1 filter [DropShadow { dx: 0.0, dy: 4.0, blur: 2.0, color: 1073741824 }]
+  shape 10 cmds [1 0 0 1 0 0] fill #ffffffff
+  shape 10 cmds [1 0 0 1 0 0] fill #ff8888aa
+--- display list
+layer opacity 1 filter 1
+  path fill #ffffffff
+  path fill #ff8888aa

@@ -1,0 +1,9 @@
+text Start
+  "Ab" at Some(4.0),Some(20.0) size 14 weight 400
+  "c" at None,None size 14 weight 700
+text Middle
+  "mid" at Some(24.0),Some(42.0) size 12 weight 400
+--- display list
+path fill #ff222222
+path fill #ffcc0000
+path fill #ff0066cc stroke #ff000000 0.5

@@ -1,0 +1,14 @@
+group [0 0 48 24] opacity 1
+  mask luminance
+    shape 5 cmds [1 0 0 1 0 0] fill linear(2 stops)
+  shape 5 cmds [1 0 0 1 0 0] fill #ffdd3333
+group [0 24 48 24] opacity 1
+  mask
+    shape 6 cmds [1 0 0 1 0 0] fill #ff000000
+    shape 6 cmds [1 0 0 1 0 0] fill #ff000000
+  shape 5 cmds [1 0 0 1 0 0] fill #ff3333dd
+--- display list
+layer opacity 1 mask
+  path fill #ffdd3333
+layer opacity 1 mask
+  path fill #ff3333dd

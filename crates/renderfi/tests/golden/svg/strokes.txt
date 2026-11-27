@@ -1,0 +1,11 @@
+shape 2 cmds [1 0 0 1 0 0] stroke #ff223355 3
+shape 2 cmds [1 0 0 1 0 0] stroke #ff223355 3
+shape 3 cmds [1 0 0 1 0 0] stroke #ff223355 5
+shape 3 cmds [1 0 0 1 0 0] stroke #ff223355 5
+shape 3 cmds [1 0 0 1 0 0] stroke #ffcc5522 3
+--- display list
+path stroke #ff223355 3
+path stroke #ff223355 3
+path stroke #ff223355 5
+path stroke #ff223355 5
+path stroke #ffcc5522 3

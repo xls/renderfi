@@ -102,7 +102,14 @@ pub(crate) fn resolve(spec: &PaintSpec, env: &Env, bb: Option<[f64; 4]>) -> Opti
             .get(id.as_str())
             .and_then(|e| gradient(e, env, bb))
             .or_else(|| fb.as_ref().and_then(|f| resolve(f, env, bb))),
+        PaintSpec::Var(name, fb) => Some(Paint::Var { name: name.clone(), fallback: fb.as_ref().and_then(|f| resolve(f, env, bb)).map(Box::new) }),
     }
+}
+
+/// The `pattern` element a paint names, if it names one.
+pub(crate) fn pattern_of<'a>(spec: &PaintSpec, env: &Env<'a, '_>) -> Option<&'a Element> {
+    let PaintSpec::Url(id, _) = spec else { return None };
+    env.ids.get(id.as_str()).copied().filter(|e| e.name == "pattern")
 }
 
 fn is_gradient(e: &Element) -> bool {
