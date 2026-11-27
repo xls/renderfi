@@ -16,6 +16,8 @@ struct Node {
     /// Text-like content (see `measure`); 0 = no content of its own.
     chars: usize,
     layout: Option<Layout>,
+    /// Pieces after the first, when a multi-column box broke it.
+    frags: Vec<Fragment>,
 }
 
 #[derive(Clone, Default)]
@@ -63,6 +65,18 @@ impl LayoutTree for Tree {
     fn baseline(&self, node: usize, _size: Size<f32>) -> Option<f32> {
         let chars = self.nodes[node].chars;
         (chars > 0).then_some(3.5 + (chars % 7) as f32 * 1.25)
+    }
+    /// Lines of 15.5 px (see `measure`).
+    fn line_bottoms(&self, node: usize, width: f32) -> Option<Vec<f32>> {
+        let chars = self.nodes[node].chars;
+        if chars == 0 {
+            return None;
+        }
+        let lines = if width > 0.0 { (chars as f32 * 7.3 / width).ceil().max(1.0) as usize } else { 1 };
+        Some((1..=lines).map(|i| i as f32 * 15.5).collect())
+    }
+    fn set_fragments(&mut self, node: usize, fragments: &[Fragment]) {
+        self.nodes[node].frags = fragments.to_vec();
     }
     fn set_layout(&mut self, node: usize, layout: Layout) {
         self.set += 1;
@@ -121,7 +135,7 @@ fn placement(r: &mut Rng) -> GridPlacement {
 
 fn style(r: &mut Rng) -> Style {
     let mut s = Style {
-        display: *r.pick(&[Display::Flex, Display::Flex, Display::Flex, Display::Block, Display::Block, Display::Grid, Display::None]),
+        display: *r.pick(&[Display::Flex, Display::Flex, Display::Flex, Display::Block, Display::Block, Display::Grid, Display::None, Display::Contents]),
         position: *r.pick(&[Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Absolute, Position::Absolute, Position::Fixed]),
         flex_direction: *r.pick(&[FlexDirection::Row, FlexDirection::Column, FlexDirection::Row, FlexDirection::Column, FlexDirection::RowReverse, FlexDirection::ColumnReverse]),
         flex_wrap: *r.pick(&[FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::Wrap, FlexWrap::Wrap, FlexWrap::WrapReverse]),
@@ -161,6 +175,7 @@ fn style(r: &mut Rng) -> Style {
         s.columns = Columns { count: *r.pick(&[0, 2, 3]), width: *r.pick(&[0.0, 0.0, 30.0, 70.0]), fill_auto: r.one_in(4) };
     }
     s.column_span = r.one_in(8);
+    s.break_avoid = r.one_in(6);
     if r.one_in(10) {
         s.contain = *r.pick(&[1, 3]);
     }
@@ -186,7 +201,7 @@ fn style(r: &mut Rng) -> Style {
 impl Tree {
     /// A new last child of `parent`.
     fn push(&mut self, style: Style, parent: Option<usize>, chars: usize) -> usize {
-        self.nodes.push(Node { style, parent, children: Vec::new(), chars, layout: None });
+        self.nodes.push(Node { style, parent, children: Vec::new(), chars, layout: None, frags: Vec::new() });
         let id = self.nodes.len() - 1;
         if let Some(p) = parent {
             self.nodes[p].children.push(id);
@@ -197,7 +212,7 @@ impl Tree {
     fn add(&mut self, r: &mut Rng, parent: Option<usize>) -> usize {
         let id = self.nodes.len();
         let chars = if r.one_in(2) { 1 + r.below(40) } else { 0 };
-        self.nodes.push(Node { style: style(r), parent, children: Vec::new(), chars, layout: None });
+        self.nodes.push(Node { style: style(r), parent, children: Vec::new(), chars, layout: None, frags: Vec::new() });
         if let Some(p) = parent {
             let at = r.below(self.nodes[p].children.len() + 1);
             self.nodes[p].children.insert(at, id);
@@ -245,7 +260,7 @@ impl Tree {
                     1 => s.size.height = dim(r),
                     2 => s.margin = edges(r, true, true),
                     3 => s.inset.left = dim(r),
-                    4 => s.display = if s.display == Display::None { Display::Flex } else { Display::None },
+                    4 => s.display = *r.pick(&[Display::Flex, Display::None, Display::Contents]),
                     _ => s.flex_grow = *r.pick(&[0.0, 1.0]),
                 }
                 vec![n]
@@ -299,11 +314,20 @@ fn assert_same_as_full(t: &Tree, root: usize, avail: Size<AvailableSpace>, what:
     let mut full = t.clone();
     for n in &mut full.nodes {
         n.layout = None;
+        n.frags.clear();
     }
     compute_layout(&mut full, root, avail);
     for n in t.reachable(root) {
         let (a, b) = (t.nodes[n].layout, full.nodes[n].layout);
         assert_eq!(a.map(bits), b.map(bits), "{what}: node {n}: incremental {a:?}, full {b:?}");
+        // the pieces of a child of a box with columns (others are stale)
+        let in_columns = t.nodes[n].parent.is_some_and(|p| t.nodes[p].style.display == Display::Block && t.nodes[p].style.columns.any() && t.nodes[p].layout.is_some());
+        let shown = std::iter::successors(Some(n), |&c| t.nodes[c].parent).all(|c| t.nodes[c].style.display != Display::None);
+        if in_columns && shown {
+            let piece = |f: &Fragment| (f.line, f.dx.to_bits(), f.dy.to_bits(), f.height.to_bits());
+            let (a, b): (Vec<_>, Vec<_>) = (t.nodes[n].frags.iter().map(piece).collect(), full.nodes[n].frags.iter().map(piece).collect());
+            assert_eq!(a, b, "{what}: pieces of node {n}");
+        }
     }
 }
 
@@ -319,6 +343,8 @@ fn avail(r: &mut Rng) -> Size<AvailableSpace> {
 #[test]
 fn random_edits_match_a_full_layout() {
     let mut r = Rng::new(0x2545_F491_4F6C_DD1D);
+    // (text broken across columns: the test must see some)
+    let mut broken = 0;
     for case in 0..400 {
         let mut t = Tree::default();
         let root = t.add(&mut r, None);
@@ -348,8 +374,10 @@ fn random_edits_match_a_full_layout() {
             }
             compute_layout_cached(&mut t, root, space, &mut cache);
             assert_same_as_full(&t, root, space, &format!("case {case}, round {round}"));
+            broken += t.nodes.iter().filter(|n| !n.frags.is_empty()).count();
         }
     }
+    assert!(broken > 100, "only {broken} broken texts");
 }
 
 /// A fixed-size box is a relayout boundary: a change inside it costs the

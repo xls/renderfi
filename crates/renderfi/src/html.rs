@@ -11,7 +11,10 @@
 //!   `strong`, `em`, `u` ... are rich text spans. Spans do not nest in the
 //!   tree: a span inside a span becomes a span beside it that carries the
 //!   look of the outer one.
-//! - Tables are grids: every `tr` is a grid row of equal columns.
+//! - Tables are grids: a `table` is one grid; its row groups and rows
+//!   have `display: contents`, so the cells are the grid's items. The
+//!   preset gives every cell its place (`grid-row`, `grid-column`) from
+//!   `colspan` and `rowspan`, by HTML's rules for the slots of a table.
 //! - A `li` gets a marker child (`li-marker`), kept up to date after each
 //!   update where the tree or a style changed.
 
@@ -25,10 +28,13 @@ use std::sync::Arc;
 /// sheet wins over it).
 pub(crate) const SHEET: &str = "preset:html";
 
-/// What browsers have built in, as far as it matters here. In a layer, so
-/// any rule of the app wins, whatever its selector.
+/// What browsers have built in, as far as it matters here: black text on
+/// white at 16 px, blue links. In a layer, so any rule of the app wins,
+/// whatever its selector (`:root { font-size: 13px }` brings back the
+/// app's size).
 const STYLES: &str = "
 @layer preset-html {
+  :root { font-size: 16px; color: black; background-color: white }
   head, title, meta { display: none }
   body { margin: 8px }
   p, ul, ol, dl, pre, figure, blockquote { margin: 1em 0 }
@@ -46,7 +52,7 @@ const STYLES: &str = "
   dd { margin-left: 40px }
   hr { height: 1px; margin: 0.5em 0; background-color: currentColor; opacity: 0.4 }
   pre { font-family: mono; white-space: pre }
-  a { color: #4a8cff; text-decoration: underline; cursor: pointer }
+  a { color: #0000ee; text-decoration: underline; cursor: pointer }
   strong, th { font-weight: bold }
   em, cite, dfn, var { font-style: italic }
   u, ins { text-decoration: underline }
@@ -55,18 +61,12 @@ const STYLES: &str = "
   small { font-size: 0.83em }
   sub { font-size: 0.83em; vertical-align: sub }
   sup { font-size: 0.83em; vertical-align: super }
-  mark { color: #ffd54a }
-  button { padding: 1px 6px; border-width: 1px; border-color: currentColor; border-radius: 3px; text-align: center; cursor: default }
-  tr { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr) }
+  mark { color: black; background-color: yellow }
+  button { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default }
+  table { display: grid; grid-auto-columns: minmax(0, 1fr) }
+  thead, tbody, tfoot, tr { display: contents }
   td, th { padding: 1px }
   th, caption { text-align: center }
-  td[colspan=\"2\"], th[colspan=\"2\"] { grid-column: span 2 }
-  td[colspan=\"3\"], th[colspan=\"3\"] { grid-column: span 3 }
-  td[colspan=\"4\"], th[colspan=\"4\"] { grid-column: span 4 }
-  td[colspan=\"5\"], th[colspan=\"5\"] { grid-column: span 5 }
-  td[colspan=\"6\"], th[colspan=\"6\"] { grid-column: span 6 }
-  td[colspan=\"7\"], th[colspan=\"7\"] { grid-column: span 7 }
-  td[colspan=\"8\"], th[colspan=\"8\"] { grid-column: span 8 }
 }
 ";
 
@@ -92,7 +92,7 @@ fn implied_style(tag: &str) -> &'static str {
         "s" | "del" => "text-decoration: line-through",
         "code" | "kbd" | "samp" => "font-family: mono",
         "small" => "font-size: 0.83em",
-        "mark" => "color: #ffd54a",
+        "mark" => "color: black; background-color: yellow",
         _ => "",
     }
 }
@@ -109,7 +109,18 @@ pub(crate) struct Html {
     structure: u64,
     /// Every `li` node.
     items: Vec<NodeId>,
+    /// The table types: table, caption, thead, tbody, tfoot, tr, td, th.
+    table: [TypeId; 8],
+    /// `Context::structure_version` when the cells were last placed.
+    placed: u64,
+    colspan: Atom,
+    rowspan: Atom,
 }
+
+/// Indexes into `Html::table`.
+const TABLE: usize = 0;
+const CAPTION: usize = 1;
+const TR: usize = 5;
 
 impl Ui {
     /// Turn the HTML preset on: the HTML element names (`div`, `p`, `h1`,
@@ -134,7 +145,7 @@ impl Ui {
         };
         for &name in BLOCKS {
             let props = match name {
-                "td" | "th" => vec![text("colspan").with_doc("How many columns the cell takes (2 to 8)."), text("rowspan").with_doc("Not supported: a cell takes one row."), text("scope")],
+                "td" | "th" => vec![text("colspan").with_doc("How many columns the cell takes."), text("rowspan").with_doc("How many rows the cell takes (0: to the end of its row group)."), text("scope")],
                 "ul" | "ol" | "li" => vec![text("list-style-type").with_doc("The marker of list items: disc, circle, square, decimal, none, or any text in quotes. Empty: from the list (ul: disc, ol: decimal).")],
                 "meta" => vec![text("charset"), text("name"), text("content"), text("http-equiv")],
                 "html" => vec![text("lang")],
@@ -168,9 +179,22 @@ impl Ui {
         let find = |ui: &Ui, name: &str| ui.ctx.registry().find(ui.ctx.intern(name));
         let set = |ui: &Ui, names: &[&str]| names.iter().filter_map(|n| find(ui, n)).collect::<FastSet<TypeId>>();
         let (Some(li), Some(marker)) = (find(self, "li"), find(self, "li-marker")) else { return };
+        let Ok(table) = ["table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th"].map(|n| find(self, n).ok_or(())).into_iter().collect::<Result<Vec<_>, ()>>() else { return };
         let mut inline = set(self, INLINE_TEXTS);
         inline.extend(set(self, &["img", "image", "svg", "input", "select"]));
-        self.html = Some(Box::new(Html { blocks: set(self, BLOCKS), inline, li, marker, list_style: self.ctx.intern("list-style-type"), structure: u64::MAX, items: Vec::new() }));
+        self.html = Some(Box::new(Html {
+            blocks: set(self, BLOCKS),
+            inline,
+            li,
+            marker,
+            list_style: self.ctx.intern("list-style-type"),
+            structure: u64::MAX,
+            items: Vec::new(),
+            table: [table[0], table[1], table[2], table[3], table[4], table[5], table[6], table[7]],
+            placed: u64::MAX,
+            colspan: self.ctx.intern("colspan"),
+            rowspan: self.ctx.intern("rowspan"),
+        }));
         let (sheet, _) = rf_markup::parse_stylesheet_partial(STYLES);
         self.sheets.insert(0, (SHEET.to_string(), sheet));
         self.rebuild_style_index();
@@ -197,21 +221,77 @@ impl Ui {
         }
     }
 
+    /// The type an HTML element is made as, when it is not its tag: an
+    /// `input` of type `checkbox`, `radio` or `range` is the widget of
+    /// rf-widgets (`checkbox`, `radio`, `slider`). Without rf-widgets, these
+    /// and `select` are errors that say so.
+    pub(crate) fn html_type(&self, tag: &str, attrs: &[rf_markup::Attr]) -> Result<Option<&'static str>, String> {
+        let widget = |what: &str, ty: &'static str| match self.ctx.registry().find(self.ctx.intern(ty)) {
+            Some(_) => Ok(Some(ty)),
+            None => Err(format!("{what} is the '{ty}' widget of rf-widgets: register the widgets before the markup is loaded (rf_widgets::register(&mut ui) in Rust)")),
+        };
+        match tag {
+            "input" => match attrs.iter().find(|a| a.name == "type").map(|a| &a.value) {
+                Some(AttrValue::String(t)) => match t.as_str() {
+                    "checkbox" => widget("<input type=\"checkbox\">", "checkbox"),
+                    "radio" => widget("<input type=\"radio\">", "radio"),
+                    "range" => widget("<input type=\"range\">", "slider"),
+                    _ => Ok(None),
+                },
+                _ => Ok(None),
+            },
+            "select" => widget("<select>", "select").map(|_| None),
+            _ => Ok(None),
+        }
+    }
+
     /// An attribute HTML writes differently: `Some` when it was handled here.
     pub(crate) fn html_attr(&mut self, node: NodeId, tag: &str, name: &str, value: &AttrValue) -> Option<Result<(), String>> {
         self.html.as_ref()?;
+        // (the option's select takes it when its children are made: `html_select`)
+        if (tag, name) == ("option", "selected") {
+            return Some(Ok(()));
+        }
         let AttrValue::String(v) = value else { return None };
+        // an input that is a widget (see `html_type`), not a text field
+        let field = tag != "input" || self.is_type(node, atoms::INPUT);
         match (tag, name) {
             ("input", "type") => Some(match v.as_str() {
                 "text" | "email" | "search" | "tel" | "url" | "number" => Ok(()),
+                "checkbox" | "radio" | "range" if !field => Ok(()),
                 "password" => self.ctx.set(node, "password", true).map_err(|e| e.to_string()),
                 other => Err(format!("<input type=\"{other}\"> is not in the HTML preset; use a widget of rf-widgets (checkbox, radio, slider) or a text field")),
             }),
+            // a radio stores its value; a checkbox has none (forms do not submit)
+            ("input", "value") if !field => Some(match self.ctx.type_info(node).is_some_and(|t| t.property(self.ctx.intern("value")).is_some()) {
+                true => self.ctx.set(node, "value", v.as_str()).map_err(|e| e.to_string()),
+                false => Ok(()),
+            }),
+            // radios with one name are one group
+            ("input", "name") if !field && self.ctx.type_info(node).is_some_and(|t| t.property(self.ctx.intern("name")).is_some()) => Some(self.ctx.set(node, "name", v.as_str()).map_err(|e| e.to_string())),
             ("input" | "textarea", "value") => Some(self.ctx.set(node, atoms::TEXT, v.as_str()).map_err(|e| e.to_string())),
             // (forms do not submit: a field needs no name)
             ("input" | "textarea" | "select", "name" | "autocomplete") => Some(Ok(())),
             _ => None,
         }
+    }
+
+    /// After the options of a `select` were made: the select's value is
+    /// that of its first option with `selected`.
+    pub(crate) fn html_select(&mut self, doc: &Arc<Document>, i: usize, select: NodeId) {
+        let attr = |c: usize, name: &str| match &doc.nodes[c].kind {
+            NodeKind::Element { tag, attrs } if tag == "option" => attrs.iter().find(|a| a.name == name).map(|a| a.value.clone()),
+            _ => None,
+        };
+        let Some(c) = doc.nodes[i].children.iter().copied().find(|&c| attr(c, "selected").is_some()) else { return };
+        let value = match attr(c, "value") {
+            Some(AttrValue::String(v)) => v,
+            _ => doc.nodes[c].children.iter().filter_map(|&t| match &doc.nodes[t].kind {
+                NodeKind::Text(t) => Some(t.trim()),
+                _ => None,
+            }).collect::<Vec<_>>().join(" "),
+        };
+        let _ = self.ctx.set(select, "value", value);
     }
 
     /// Build the children of block container `i` (an HTML block) into
@@ -390,6 +470,94 @@ impl Ui {
         }
         self.html = Some(h);
         changed
+    }
+
+    /// Before an update: give the cells of the tables their places. All
+    /// tables after a change of the tree's structure; else only the tables
+    /// of cells that changed (a new `colspan`, say). Most updates look at
+    /// the list of changed nodes only.
+    pub(crate) fn html_tables(&mut self) {
+        let Some(mut h) = self.html.take() else { return };
+        let version = self.ctx.structure_version();
+        let is = |ui: &Ui, n: NodeId, k: std::ops::Range<usize>| ui.ctx.node(n).is_some_and(|n| h.table[k].contains(&n.ty));
+        let tables: Vec<NodeId> = if version != h.placed {
+            self.ctx.tree().iter().filter(|n| n.ty == h.table[TABLE]).map(|n| n.id).collect()
+        } else {
+            let mut t: Vec<NodeId> = Vec::new();
+            for &n in self.ctx.tree().changed() {
+                if is(self, n, 6..8)
+                    && let Some(table) = std::iter::successors(Some(n), |&a| self.ctx.node(a).and_then(|x| x.parent)).find(|&a| is(self, a, TABLE..TABLE + 1))
+                    && !t.contains(&table)
+                {
+                    t.push(table);
+                }
+            }
+            t
+        };
+        for table in tables {
+            self.place_cells(&h, table);
+        }
+        h.placed = version;
+        self.html = Some(h);
+    }
+
+    /// The slots of a table (HTML's table model, without its layout): row
+    /// by row, each cell takes the first column that no cell above spans
+    /// into, `colspan` columns wide and `rowspan` rows tall. A caption
+    /// takes the first row, all columns wide.
+    fn place_cells(&mut self, h: &Html, table: NodeId) {
+        let kids = |ui: &Ui, n: NodeId| ui.ctx.node(n).map_or(Vec::new(), |n| n.children.clone());
+        let ty = |ui: &Ui, n: NodeId| ui.ctx.node(n).map(|n| n.ty);
+        let (mut caption, mut rows) = (None, Vec::new());
+        for c in kids(self, table) {
+            match ty(self, c) {
+                Some(t) if t == h.table[CAPTION] => caption = caption.or(Some(c)),
+                Some(t) if t == h.table[TR] => rows.push((c, usize::MAX)),
+                // a row group: a rowspan of 0 reaches its end
+                Some(t) if h.table[2..5].contains(&t) => {
+                    let group: Vec<NodeId> = kids(self, c).into_iter().filter(|&r| ty(self, r) == Some(h.table[TR])).collect();
+                    let end = rows.len() + group.len();
+                    rows.extend(group.into_iter().map(|r| (r, end)));
+                }
+                _ => {}
+            }
+        }
+        let span = |ui: &Ui, cell: NodeId, name: Atom| ui.ctx.get_set(cell, name).and_then(Value::as_str).and_then(|v| v.trim().parse::<u32>().ok());
+        let first = caption.is_some() as usize;
+        // for each column: the first row that no cell spans into yet
+        let mut free: Vec<usize> = Vec::new();
+        let mut places = Vec::new();
+        let n = rows.len();
+        for (r, &(tr, group_end)) in rows.iter().enumerate() {
+            let end = group_end.min(n);
+            let mut c = 0;
+            for cell in kids(self, tr).into_iter().filter(|&x| ty(self, x).is_some_and(|t| h.table[6..8].contains(&t))) {
+                while free.get(c).is_some_and(|&f| f > r) {
+                    c += 1;
+                }
+                let cols = span(self, cell, h.colspan).unwrap_or(1).clamp(1, 1000) as usize;
+                let tall = match span(self, cell, h.rowspan) {
+                    Some(0) => end - r,
+                    v => (v.unwrap_or(1) as usize).clamp(1, (end - r).max(1)),
+                };
+                if free.len() < c + cols {
+                    free.resize(c + cols, 0);
+                }
+                free[c..c + cols].iter_mut().for_each(|f| *f = r + tall);
+                places.push((cell, format!("{} / span {tall}", first + r + 1), format!("{} / span {cols}", c + 1)));
+                c += cols;
+            }
+        }
+        if let Some(cap) = caption {
+            places.push((cap, "1".to_string(), format!("1 / span {}", free.len().max(1))));
+        }
+        for (cell, row, col) in places {
+            for (name, v) in [("grid-row", row), ("grid-column", col)] {
+                if self.ctx.get_set(cell, self.ctx.intern(name)).and_then(Value::as_str) != Some(v.as_str()) {
+                    let _ = self.ctx.set(cell, name, v);
+                }
+            }
+        }
     }
 
     fn set_marker(&mut self, li: NodeId, marker: Option<NodeId>, want: Option<String>) -> Result<bool, Error> {

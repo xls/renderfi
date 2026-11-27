@@ -174,7 +174,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 
 | property | values | default |
 |---|---|---|
-| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex` | `flex` |
+| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `contents` (see [Grid](#grid)) | `flex` |
 | `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
 | `left`, `top`, `right`, `bottom` | length | `auto` |
 | `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
@@ -490,6 +490,9 @@ Limits: the syntax is noted but values are not checked against it, and registere
 `display: grid` with `fr`, `px`, `%`, `auto`, `minmax()` and `repeat()`. Items are placed with `grid-column` and `grid-row` (`1 / 3`, `span 2`, `2`, `-1`) or auto-placed (dense too).
 Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
 
+`display: contents` on a child lends its children to its parent: in a grid they are grid items, so the rows of a table can be one grid with cells that span rows (the [HTML preset](porting-from-the-web.md#tables) does this for `tr`). It works in flex and block layout too.
+Unlike the web, the node keeps a box: the box around its children. Its background is drawn there and it takes hover and clicks there (a table row with a background works). Its own padding, border, margin and size do nothing.
+
 ```css
 .grid { display: grid; grid-template-columns: 120px 1fr minmax(80px, 200px); grid-auto-rows: auto; gap: 8 }
 .wide { grid-column: 1 / 4 }
@@ -550,6 +553,7 @@ A block box (`display: block`) with `column-count` or `column-width` lays its ch
 | `column-gap` | a length; `normal` is `1em` between columns | `normal` |
 | `column-fill` | `balance`, `auto` | `balance` |
 | `column-span` | `none`, `all` (on a child) | `none` |
+| `break-inside` | `auto`, `avoid` (also `avoid-column`, `avoid-page`; on a child) | `auto` |
 | `column-rule-width` | a length, `thin`, `medium`, `thick` | `medium` (3 px) |
 | `column-rule-style` | `none`, `solid` and the other border styles | `none` |
 | `column-rule-color` | a color | `currentColor` |
@@ -560,7 +564,13 @@ The columns are balanced: they get the same height, as small as the content allo
 A child with `column-span: all` takes the whole width; the columns end above it and start again below it.
 `column-rule` draws a line in the middle of each gap between two columns that have content. It takes no space. Every style but `none` and `hidden` is a solid line.
 
-**Each child stays whole in one column.** A column break comes only between two children of the box, as if every child had `break-inside: avoid`. So a run of paragraphs (one `text` node each) flows from column to column, and one long `text` node does not: it stays in one column. Put each paragraph in its own node. The `break-before`, `break-after` and `break-inside` properties are not supported.
+**Text flows from column to column.** A column break comes between two children of the box, or between two lines of a `text` node that is a child of the box: one long paragraph fills the first column and goes on at the top of the next. A break keeps at least two lines on each side (the web's default `orphans: 2` and `widows: 2`), so a paragraph of three lines stays whole; a paragraph at the top of a column that is still too tall breaks anyway.
+`break-inside: avoid` on a child keeps it whole: it moves to the next column when it does not fit.
+Other boxes (a `box` with children, an image, a widget) always stay whole: only `text` nodes break. A text node with a set `height` stays whole too.
+
+A broken text node has one box, its first piece: `ui.layout(node).rect` is the part in the first column. Its other pieces are in its text layout (`text.pieces`: the lines from that line on, moved to their column). Painting, hit tests, carets, selection and text decorations follow the pieces. Its background and border are drawn around the first piece only; a piece after the first has no top padding, the last one keeps the bottom padding.
+
+`break-before` and `break-after` are not supported.
 
 Inside a column the margins between two children collapse. The margin above the first child of a column and below the last one is left out, so the column tops line up.
 A change in one child balances the columns of the whole box again; the cost is one pass over its children.
@@ -576,8 +586,9 @@ A change in one child balances the columns of the whole box again; the cost is o
 `position: absolute` takes a node out of the flow and places it with `left`, `top`, `right` and `bottom` against its parent's padding box (any parent, positioned or not).
 `relative` and `static` are the same here: the node is in the flow, and the four distances do nothing.
 
-`position: fixed` places the node against the window: it does not scroll, and no node above it clips it or moves it with a transform.
+`position: fixed` places the node against the window: it does not scroll, and no node above it clips it. This holds inside a widget that places its children too.
 It still fades with the opacity of the nodes above it and goes away with their `display: none`. It is drawn above the page (in the root's stacking context).
+As in CSS, a `transform` above a fixed node is its containing block: the node is then placed like an absolute node against its parent's padding box, and moves, scrolls and is clipped with what is around it. When the transform comes or goes, the node changes in the same update.
 With a fixed node in the tree, a new window size lays out the whole tree again.
 
 `position: sticky` keeps the node in the flow. While its scroll container (the nearest node above with an `overflow` other than `visible`) scrolls, the node stays at its `top` distance from the top of the view (or `bottom`, `left`, `right`), but never leaves its parent's content box. `top` wins over `bottom`, `left` over `right`.
@@ -595,9 +606,11 @@ Hit tests use the same order, backwards.
 Where this is not the web's rule:
 
 - `z-index` works on every node, not only on positioned nodes and flex or grid items.
-- A positioned node without a `z-index` stays in tree order: it is not lifted above later nodes that are not positioned. Give it `z-index: 0` (or more) for that.
-- A `transform` or `filter` above a fixed node does not hold it: fixed is always against the window.
+- A positioned node without a `z-index` stays in tree order: an absolute node is not lifted above later nodes in the flow. Give it `z-index: 0` (or more) for that. (The widgets place their parts with absolute nodes in tree order; the web's order would change their look and make every virtual row of a tree view a lifted node.)
+- A `filter` or `contain: paint` above a fixed node does not hold it; only a `transform` does.
 - Without any `z-index`, `fixed` or `sticky` node, painting and hit tests are a plain walk of the tree, as before; the sorting is paid only for the nodes that ask for it.
+
+`ui.scroll_into_view(node, ...)` takes a sticky node (or a node in one) where it sticks now, and does not scroll the containers above a fixed node: nothing there moves it.
 
 `visibility: hidden` (and `collapse`) keeps the node's box but draws nothing of it and gives it no pointer input, no place in the Tab order and no accessible node. It is inherited; a child with `visibility: visible` shows again.
 
@@ -913,13 +926,13 @@ Each row says what you may write, what happens, and what to use.
 |---|---|---|
 | `float`, `clear` | unknown property | flex or grid; an inline box in a `text` node for a picture in text |
 | `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid`; the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid; the data-grid widget for big tables |
-| `display: contents`, `inline-grid`, `flow-root`, `list-item` | error | a real box; `inline-flex` or `inline-block` inside text |
+| `display: flow-root`, `list-item` | error | `display: block` with `overflow: hidden`; the `li` of the HTML preset |
 | `grid-template-areas`, `grid-area: name`, `grid-row-start` and the other single grid lines, `subgrid` | unknown property / error | `grid-row` and `grid-column` with line numbers |
-| `break-inside`, `break-before`, `break-after`, text that flows across columns | unknown property; a child stays whole in one column | one node per paragraph (see [columns](#columns)) |
+| `break-before`, `break-after`; a box with children that flows across columns | unknown property; only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
 | `min-content`, `max-content`, `fit-content` in `min-width`, `max-width`, `min-height`, `max-height` | accepted, counts as `auto` | a length; the content sizes work in `width`, `height`, `flex-basis` |
 | `fit-content(200px)` | error | `max-width` with `width: fit-content` |
 | `writing-mode`, `inset-inline` that follows `direction` | unknown property; `inset-inline` is left then right | `left` and `right`; `margin-inline` and `padding-inline` do follow `direction` |
-| `position: fixed` under a transformed node | placed against the window, as without the transform | see [position and stacking](#position-and-stacking) |
+| `position: fixed` under a `filter` or `contain: paint` | placed against the window (a `transform` does hold it) | see [position and stacking](#position-and-stacking) |
 | `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
 
 **Selectors and at-rules**

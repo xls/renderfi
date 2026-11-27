@@ -768,6 +768,47 @@ fn paragraphs_flow_from_column_to_column() {
 }
 
 #[test]
+fn one_long_text_flows_across_columns() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", ".cols { display: block; column-count: 3; column-gap: 10px; font-size: 10px } .whole { break-inside: avoid }").unwrap();
+    let top = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let root = ui.add(Some(top), "box", "class: cols; width: 320px").unwrap();
+    let words = "a line of words that wraps in a narrow column of text, ".repeat(6);
+    let text = ui.add_text(root, &words, "").unwrap();
+    ui.set_root(top).unwrap();
+    ui.update(320.0, 400.0);
+    let l = ui.layout(text).unwrap();
+    let tl = l.text.clone().unwrap();
+    assert_eq!((l.rect.x, l.rect.y, l.rect.width), (0.0, 0.0, 100.0));
+    assert_eq!(tl.pieces.len(), 2, "three columns: two pieces after the first");
+    let line_h = tl.lines[0].height;
+    let first = tl.pieces[0].line;
+    // the box is the first piece; the others start at the top of their column
+    assert!((l.rect.height - first as f32 * line_h).abs() < 1.0, "{} for {first} lines", l.rect.height);
+    assert_eq!(tl.lines[first].top, 0.0);
+    assert!(tl.lines[first].x >= 110.0 && tl.lines[tl.pieces[1].line].x >= 220.0);
+    let g = &tl.glyphs[tl.lines[first].glyph_start];
+    assert!(g.x >= 110.0 && g.y < line_h, "the glyphs move with their line");
+    // the box with columns is as tall as the tallest column
+    let col_h = ui.layout(root).unwrap().rect.height;
+    assert!(col_h < tl.height / 2.5, "{col_h} for a text of {}", tl.height);
+    // a click in the second column hits the text, at the right place
+    assert_eq!(ui.hit_test(150.0, 5.0), Some(text));
+    let at = tl.hit_test(112.0, 2.0);
+    assert_eq!(at, tl.lines[first].start, "the first character of the second column");
+    assert_eq!(tl.caret(at).0, tl.lines[first].x);
+    // break-inside: avoid keeps it whole, in the first column
+    ui.set(text, "class", "whole").unwrap();
+    ui.update(320.0, 400.0);
+    let l = ui.layout(text).unwrap();
+    assert!(l.text.as_ref().unwrap().pieces.is_empty());
+    assert!(l.rect.height > col_h * 2.0);
+    assert_eq!(ui.hit_test(150.0, 5.0), Some(root));
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
 fn a_set_height_makes_more_columns_to_the_side() {
     let (mut ui, root, k) = page(
         ".cols { display: block; columns: 2; column-gap: 0; width: 200px; height: 25px; overflow: auto } .cols box { height: 10px }",
@@ -1284,4 +1325,27 @@ fn sheets_without_before_or_after_make_no_generated_work() {
     assert!(!ui.frame.keep_styled && ui.frame.generated == 0 && ui.frame.styled_nodes.is_empty());
     assert!(ui.context().registry().find(ui.context().intern("pseudo-before")).is_none(), "the types are not even made");
     assert_eq!(ui.context().node(k[0]).unwrap().children.len(), 0);
+}
+
+#[test]
+fn a_transform_holds_its_fixed_nodes() {
+    let (mut ui, _, k) = page(
+        ".panel { margin: 30px; width: 100px; height: 80px } .moved { transform: translate(10px, 0) }
+         .pin { position: fixed; right: 0; bottom: 0; width: 10px; height: 10px }",
+        "display: block",
+        &[("box", "class: panel moved")],
+    );
+    let pin = ui.add(Some(k[0]), "box", "class: pin").unwrap();
+    ui.update(400.0, 300.0);
+    // CSS: the transformed box is the containing block, as for an absolute node
+    assert_eq!(rect(&ui, pin), (120.0, 100.0, 10.0, 10.0));
+    let r = ui.screen_rect(pin).unwrap();
+    assert_eq!((r.x, r.y), (130.0, 100.0), "drawn with the transform");
+    // without the transform it is against the window again, in the same update
+    ui.set(k[0], "class", "panel").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, pin), (390.0, 290.0, 10.0, 10.0));
+    ui.set(k[0], "class", "panel moved").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, pin), (120.0, 100.0, 10.0, 10.0));
 }

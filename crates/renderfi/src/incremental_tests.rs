@@ -112,7 +112,7 @@ const CSS: &str = "
 
 const CLASSES: &[&str] = &["gen", "row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
-const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
+const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "a paragraph of many short words that goes on and on, long enough to fill a few columns of a box with columns", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
     ("container-type", &["normal", "inline-size", "size"]),
     ("pointer-events", &["auto", "none"]),
@@ -138,6 +138,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("column-count", &["auto", "2", "4"]),
     ("column-width", &["auto", "50px", "8em"]),
     ("column-span", &["none", "all"]),
+    ("break-inside", &["auto", "avoid"]),
     ("column-fill", &["balance", "auto"]),
     ("column-rule", &["none", "1px solid red", "thick dotted"]),
     ("columns", &["auto", "3", "40px 2"]),
@@ -149,7 +150,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("z-index", &["auto", "0", "2", "-1"]),
     ("visibility", &["visible", "hidden", "collapse"]),
     ("bottom", &["auto", "3"]),
-    ("display", &["flex", "block", "none", "grid"]),
+    ("display", &["flex", "block", "none", "grid", "contents"]),
     ("overflow", &["visible", "hidden", "scroll", "auto", "clip"]),
     ("color", &["#ff0000", "#00ff00", "#8080ff"]),
     ("background-color", &["#202020", "#404060"]),
@@ -331,7 +332,7 @@ fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
 /// styles when painting).
 fn text_shape(t: &rf_text::TextLayout) -> impl PartialEq + std::fmt::Debug + use<> {
     let glyphs: Vec<_> = t.glyphs.iter().map(|g| (g.font, g.glyph, g.x.to_bits(), g.y.to_bits(), g.size.to_bits(), g.cluster)).collect();
-    (glyphs, t.lines.clone(), t.inlines.clone(), t.width.to_bits(), t.height.to_bits())
+    (glyphs, t.lines.clone(), t.inlines.clone(), t.pieces.clone(), t.width.to_bits(), t.height.to_bits())
 }
 
 #[track_caller]

@@ -437,3 +437,21 @@ fn scroll_css_is_read() {
     assert_eq!(rf_core::style::ScrollStyle::parse_snap_type("sideways"), None);
 }
 
+
+#[test]
+fn into_view_knows_sticky_and_fixed_nodes() {
+    let mut ui = Ui::with_threads(1);
+    let (l, rows) = list(&mut ui, 20, "", "");
+    let head = ui.add(None, "box", "position: sticky; top: 0; height: 20; flex-shrink: 0").unwrap();
+    ui.insert_child(l, 0, head).unwrap();
+    let pin = ui.add(Some(rows[19]), "box", "position: fixed; left: 0; top: 0; width: 10; height: 10").unwrap();
+    ui.update(200.0, 200.0);
+    ui.set_scroll_offset(l, 0.0, 300.0);
+    ui.update(200.0, 200.0);
+    // the head sticks at the top of the view: it shows, nothing moves
+    ui.scroll_into_view(head, ScrollIntoView { block: ScrollAlign::Start, ..Default::default() });
+    assert_eq!(ui.scroll_offset(l), (0.0, 300.0));
+    // a fixed node does not scroll with the list: nothing moves either
+    ui.scroll_into_view(pin, ScrollIntoView { block: ScrollAlign::Start, ..Default::default() });
+    assert_eq!(ui.scroll_offset(l), (0.0, 300.0));
+}

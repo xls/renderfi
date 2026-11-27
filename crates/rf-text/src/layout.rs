@@ -483,6 +483,7 @@ pub(crate) fn layout(
         width: 0.0,
         height: 0.0,
         text_len,
+        pieces: Vec::new(),
     };
     let max_w = options.max_width;
     let mut ps = 0usize;
@@ -976,7 +977,7 @@ pub(crate) fn hit_test(l: &TextLayout, x: f32, y: f32) -> usize {
     if l.lines.is_empty() {
         return 0;
     }
-    let li = l.lines.partition_point(|ln| ln.top + ln.height <= y).min(l.lines.len() - 1);
+    let li = l.line_at(x, y);
     let line = &l.lines[li];
     let gl = l.glyphs.get(line.glyph_start..line.glyph_end).unwrap_or(&[]);
     let mut best = line.start;

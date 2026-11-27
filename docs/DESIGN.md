@@ -996,8 +996,11 @@ renderfi.
     entry in a table for the whole program; the length holds its number,
     so `Length` and `Dimension` stay small and `Copy`
     (`LengthUnit::Expr`, `Dimension::Expr`). Layout works it out where it
-    resolves the dimension. The tables only grow, by one entry per
-    different expression.
+    resolves the dimension. The CSS text table grows with the sheets only;
+    the layout table (expressions with the font and window sizes put in)
+    holds at most 4096 and drops the one used least recently. A number
+    carries its slot's version, so an old number reads as `auto`, never
+    as another expression.
   - The frame notes which kinds of units styles used. A window resize
     restyles every node only when a viewport unit is in use; without one
     it restyles the root, as before.
@@ -1036,9 +1039,19 @@ renderfi.
   walk the same order backwards. With no z-index, fixed or sticky node the
   paint and hit walks are the plain tree walk they were. Differences from
   CSS: `z-index` works on every node, and a positioned node without one
-  stays in tree order.
-- **`position: fixed`** is placed against the root's space and drawn from
-  the window's corner, outside its ancestors' clips and scroll offsets.
+  stays in tree order. (Tried and left: lifting absolute nodes with
+  `z-index: auto` as CSS does. The widgets build their parts from
+  absolute nodes in tree order: a segmented control's thumb then covered
+  its labels, and every virtual row of a tree view became a lifted node.)
+- **`position: fixed`** is placed against the window's space and drawn
+  from the window's corner, outside its ancestors' clips and scroll
+  offsets; inside a widget that places its children too (rf-layout's
+  `compute_layout_sized` takes the window's size for that). A transform
+  above it is its containing block (CSS): the style pass then makes it an
+  absolute node. Which nodes are fixed is kept, so a transform that comes
+  or goes styles the fixed nodes below once more in the same update.
+  `scroll_into_view` takes sticky nodes where they stick and scrolls
+  nothing above a fixed node.
   **`position: sticky`** stays in the flow and is shifted only when drawn,
   so scrolling lays out nothing.
 - **`visibility`**, `overflow: auto` (the same as `scroll`: bars show only
@@ -1051,11 +1064,16 @@ renderfi.
   result that was asked with a baseline, or of a box sized by its content,
   never counts as a fixed relayout boundary.
 - **Columns.** `column-count`, `column-width`, `column-span: all`,
-  `column-fill`, `column-rule`. A break comes only between two children:
-  every child keeps one real rect, which painting, hit tests, carets and
-  selection need. A run of paragraphs flows; one long text node does not.
-  Text that breaks inside a node needs a fragment list per text node and
-  is left for later.
+  `column-fill`, `column-rule`, `break-inside: avoid`. A break comes
+  between two children or between two lines of a text leaf
+  (`LayoutTree::line_bottoms`), two lines at least on each side. A broken
+  leaf keeps one rect, its first piece; the others are
+  `LayoutTree::set_fragments` (first line, offset, height). renderfi
+  moves those lines in the text layout (`TextLayout::fragmented`), so
+  painting, carets, selection and decorations need nothing new; hit tests
+  pick the piece by x first (`TextLayout::line_at`) and a node's hit box
+  takes its pieces. Boxes with children stay whole. The differential
+  tests compare the pieces too.
 - **Text.** `text-decoration` (drawn per line and per piece, from the
   font's own metrics), `text-overflow: ellipsis`, `text-transform`,
   `white-space: pre-wrap | pre-line | break-spaces`, `word-break`,
@@ -1087,10 +1105,19 @@ renderfi.
   - Inline content is sorted out when markup is loaded: text and inline
     elements written straight in a block become one `text` node; a block
     between them splits it. Nested spans are made flat.
-  - `table` elements are on Grid: each `tr` is a grid row and `colspan` is
-    a grid span. `rowspan` needs `display: contents` and is not done.
+  - `table` elements are on Grid: the table is one grid, row groups and
+    rows are `display: contents`, and before each update the preset gives
+    every cell its `grid-row` and `grid-column` by HTML's slot rules
+    (`colspan`, `rowspan`). It looks at all tables only when the tree's
+    structure changed, else at the tables of changed cells.
+  - `display: contents` is rf-layout's: its children are visited in its
+    place, and it gets the box around them (not CSS, which gives none) so
+    a row's background and hover work.
+  - With rf-widgets, `input` of type checkbox, radio and range and
+    `select` are made as the widgets; without, they are errors.
   - List markers are real children (`li-marker`).
-  - No root font size or colors are set: the page takes the app's theme.
+  - The sheet sets a browser's look (16 px, black on white); the app's
+    rules win over it.
 
 Three things keep the style pass cheap with all of this in it:
 

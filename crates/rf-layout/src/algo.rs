@@ -26,7 +26,7 @@ mod multicol;
 pub use cache::LayoutCache;
 
 use crate::{
-    AlignContent, AlignItems, AlignSelf, AvailableSpace, Dimension, Display, Edges, FlexDirection, FlexWrap,
+    AlignContent, AlignItems, AlignSelf, AvailableSpace, Dimension, Display, Edges, FlexDirection, FlexWrap, Fragment,
     JustifyContent, Layout, LayoutTree, Overflow, Position, Rect, Size, Style,
 };
 use AvailableSpace::{Definite, MaxContent, MinContent};
@@ -662,15 +662,23 @@ struct Ctx<'t, T: LayoutTree> {
     tree: &'t T,
     cache: &'t mut LayoutCache<T::NodeId>,
     out: Vec<(T::NodeId, Layout)>,
+    /// The pieces of leaves broken across columns (see `multicol.rs`),
+    /// written back after the layouts.
+    frags: Vec<(T::NodeId, Vec<Fragment>)>,
+    /// Where the layouts of the node being laid out start in `out`.
+    out_from: usize,
 }
 
 /// Run `f` on a computation over `tree` with `cache`, then write the layouts back.
 fn run<T: LayoutTree>(tree: &mut T, cache: &mut LayoutCache<T::NodeId>, f: impl FnOnce(&mut Ctx<T>)) {
-    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new() };
+    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0 };
     f(&mut ctx);
-    let out = std::mem::take(&mut ctx.out);
+    let (out, frags) = (std::mem::take(&mut ctx.out), std::mem::take(&mut ctx.frags));
     for (node, layout) in out {
         tree.set_layout(node, layout);
+    }
+    for (node, list) in frags {
+        tree.set_fragments(node, &list);
     }
 }
 
@@ -700,11 +708,11 @@ pub(crate) fn compute_sized<T: LayoutTree>(
     root: T::NodeId,
     size: Size<f32>,
     parent: Size<Option<f32>>,
+    fixed: Size<f32>,
     cache: &mut LayoutCache<T::NodeId>,
 ) {
-    // a fixed node below is placed against this box (the cache may have
-    // served another layout before: its space is not ours)
-    cache.set_viewport(Size { width: san(size.width).max(0.0), height: san(size.height).max(0.0) });
+    // a fixed node below is placed against the window's space
+    cache.set_viewport(Size { width: san(fixed.width).max(0.0), height: san(fixed.height).max(0.0) });
     run(tree, cache, |ctx| {
         if ctx.tree.style(root).display == Display::None {
             ctx.hide(root);
@@ -728,7 +736,7 @@ pub(crate) fn measure_node<T: LayoutTree>(
     }
     let available = san_size(available);
     let parent = Size { width: definite(available.width), height: definite(available.height) };
-    let mut ctx = Ctx { tree, cache, out: Vec::new() };
+    let mut ctx = Ctx { tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0 };
     let size = ctx.compute(node, Inputs::measure(NONE, parent, available)).size;
     Size { width: san(size.width).max(0.0), height: san(size.height).max(0.0) }
 }
@@ -810,22 +818,30 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// Visit the in-flow children of `node` in order. Returns the absolutely
     /// positioned children and the `display: none` children, which every
     /// layout mode handles the same way (see [`Ctx::finish`]).
+    /// The children of a `display: contents` child are visited in its place
+    /// (it goes with the hidden ones, and gets an empty layout).
     fn split(&self, node: T::NodeId, mut f: impl FnMut(T::NodeId, &'t Style)) -> (Vec<T::NodeId>, Vec<T::NodeId>) {
+        let (mut abs, mut hidden) = (Vec::new(), Vec::new());
+        self.split_into(node, &mut f, &mut abs, &mut hidden);
+        (abs, hidden)
+    }
+
+    fn split_into<F: FnMut(T::NodeId, &'t Style)>(&self, node: T::NodeId, f: &mut F, abs: &mut Vec<T::NodeId>, hidden: &mut Vec<T::NodeId>) {
         let tree: &'t T = self.tree;
-        let mut abs = Vec::new();
-        let mut hidden = Vec::new();
         for i in 0..tree.child_count(node) {
             let c = tree.child(node, i);
             let cs = tree.style(c);
             if cs.display == Display::None {
                 hidden.push(c);
+            } else if cs.display == Display::Contents && tree.child_count(c) > 0 {
+                hidden.push(c);
+                self.split_into(c, f, abs, hidden);
             } else if cs.position.out_of_flow() {
                 abs.push(c);
             } else {
                 f(c, cs);
             }
         }
-        (abs, hidden)
     }
 
     /// Last step of every container layout: lay out absolute children, hide
@@ -841,10 +857,57 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         for c in abs {
             self.absolute(c, size, bx, &mut ext);
         }
+        let mut contents = Vec::new();
         for c in hidden {
-            self.hide(c);
+            if self.tree.style(c).display == Display::Contents {
+                contents.push(c);
+            } else {
+                self.hide(c);
+            }
+        }
+        if !contents.is_empty() {
+            self.contents_boxes(&contents);
         }
         ext.content(bx)
+    }
+
+    /// The boxes of `display: contents` children (and theirs, in tree
+    /// order): each gets the box around its in-flow children, whose rects
+    /// then count from its corner. (CSS gives it no box at all; this one
+    /// lets a table row of the HTML preset have a background and a
+    /// hover.) The children were laid out as ours, so their layouts are in
+    /// `out` already.
+    fn contents_boxes(&mut self, contents: &[T::NodeId]) {
+        let mut at: std::collections::HashMap<T::NodeId, usize> = self.out[self.out_from..].iter().enumerate().map(|(k, e)| (e.0, self.out_from + k)).collect();
+        // the inner ones first: their boxes count for the outer ones
+        for &c in contents.iter().rev() {
+            self.cache.show(self.tree.index(c));
+            // (an absolute child counts from the box too, but does not size
+            // it; a fixed one counts from the window's corner)
+            let kids: Vec<(usize, bool)> = (0..self.tree.child_count(c))
+                .map(|i| self.tree.child(c, i))
+                .filter(|&k| self.tree.style(k).display != Display::None && self.tree.style(k).position != Position::Fixed)
+                .filter_map(|k| Some((*at.get(&k)?, self.tree.style(k).position.out_of_flow())))
+                .collect();
+            let mut r = None::<Rect>;
+            for &(k, _) in kids.iter().filter(|k| !k.1) {
+                let b = self.out[k].1.rect;
+                r = Some(match r {
+                    None => b,
+                    Some(a) => {
+                        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                        Rect { x, y, width: (a.x + a.width).max(b.x + b.width) - x, height: (a.y + a.height).max(b.y + b.height) - y }
+                    }
+                });
+            }
+            let r = r.unwrap_or_default();
+            for &(k, _) in &kids {
+                let e = &mut self.out[k].1.rect;
+                (e.x, e.y) = (e.x - r.x, e.y - r.y);
+            }
+            at.insert(c, self.out.len());
+            self.out.push((c, Layout { rect: r, content_size: Size { width: r.width, height: r.height } }));
+        }
     }
 
     fn compute(&mut self, node: T::NodeId, mut inp: Inputs) -> Output {
@@ -902,16 +965,20 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             return out;
         }
 
+        // (where this node's layouts start in `out`, for `finish`)
+        let from = std::mem::replace(&mut self.out_from, self.out.len());
         let mut out = if leaf {
             self.leaf(node, style, inp)
         } else {
             match style.display {
                 Display::Block if style.columns.any() => self.multicol(node, style, inp),
-                Display::Block => self.block(node, style, inp),
+                // (a box with contents laid out on its own: the root, say)
+                Display::Block | Display::Contents => self.block(node, style, inp),
                 Display::Grid => self.grid(node, style, inp),
                 _ => self.flex(node, style, inp),
             }
         };
+        self.out_from = from;
         if inp.baseline && !leaf && style.display == Display::Grid {
             out.baseline = out.size.height; // a grid has no baseline of its own
         }

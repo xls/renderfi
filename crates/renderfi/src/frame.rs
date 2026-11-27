@@ -324,6 +324,9 @@ pub(crate) struct FrameState {
     lifted: FastSet<NodeId>,
     /// The `position: fixed` nodes (also in `lifted`).
     fixed: FastSet<NodeId>,
+    /// Nodes with `position: fixed`, also the ones under a transform
+    /// (which are placed as absolute nodes, so not in `fixed`).
+    declared_fixed: FastSet<NodeId>,
     /// The `position: sticky` nodes.
     sticky: FastSet<NodeId>,
     /// Per stacking context: its lifted nodes, in paint order (by z-index,
@@ -458,6 +461,13 @@ struct Local {
     dirty: FastSet<NodeId>,
     /// The content size each placing widget had when it last placed.
     placer_sizes: FastMap<NodeId, (f32, f32)>,
+    /// Text nodes that a box with columns broke into pieces: the pieces
+    /// after the first (`LayoutTree::set_fragments`).
+    frags: FastMap<NodeId, Box<[L::Fragment]>>,
+    /// The window has another size and fixed nodes are in the tree: the
+    /// children of widgets that place them are laid out again (a fixed
+    /// node inside is placed against the window).
+    window_moved: bool,
 }
 
 impl Local {
@@ -1476,6 +1486,9 @@ struct Adapter<'a> {
     text_cache: &'a RefCell<TextCache>,
     /// Native widgets (native.rs) measure themselves.
     native: Option<crate::native::LayoutHook<'a>>,
+    /// The window's size: what fixed nodes are placed against, also
+    /// inside a widget that places its children.
+    window: L::Size<f32>,
 }
 
 impl<'a> Adapter<'a> {
@@ -1494,6 +1507,7 @@ impl<'a> Adapter<'a> {
         types: TextTypes,
         out: &'a RefCell<Local>,
         scratch: &'a RefCell<Vec<L::LayoutCache<NodeId>>>,
+        window: (f32, f32),
     ) -> Adapter<'a> {
         Adapter {
             ctx,
@@ -1512,6 +1526,7 @@ impl<'a> Adapter<'a> {
             scratch,
             text_cache,
             native: inputs.native.map(|store| crate::native::LayoutHook::new(store, vars, scale, inputs.now, inputs.focused)),
+            window: L::Size { width: window.0, height: window.1 },
         }
     }
 
@@ -1691,7 +1706,7 @@ impl Adapter<'_> {
         let Some(rects) = hook.layout(self.ctx, node, Some(cs), self.text_env(), self, size) else { return self.drop_boxes(node) };
         self.out.borrow_mut().unplaced.remove(&node);
         // the same room as before: children that did not change only move
-        let same_room = self.out.borrow_mut().placer_sizes.insert(node, (content.width, content.height)) == Some((content.width, content.height));
+        let same_room = self.out.borrow_mut().placer_sizes.insert(node, (content.width, content.height)) == Some((content.width, content.height)) && !self.out.borrow().window_moved;
         let (mut right, mut bottom) = (0.0f32, 0.0f32);
         let children = self.ctx.node(node).map_or(&[][..], |n| &n.children);
         for (&child, placed) in children.iter().zip(rects) {
@@ -1713,7 +1728,7 @@ impl Adapter<'_> {
             if !kept {
                 let mut tree = self;
                 let parent = L::Size { width: Some(content.width), height: Some(content.height) };
-                self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, parent, cache));
+                self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, parent, self.window, cache));
             }
             self.out.borrow_mut().edit(child, |l| {
                 l.rect.x = content.x + rc.x;
@@ -1923,6 +1938,35 @@ impl L::LayoutTree for &Adapter<'_> {
         let tl = self.paragraph(&set, &p, ts, Widths::wrap((!one_line).then_some(size.width)));
         Some(tl.lines.first()?.baseline)
     }
+    /// The lines of a text node as it is drawn (`final_text`), so a box
+    /// with columns can break it between two lines.
+    fn line_bottoms(&self, node: NodeId, width: f32) -> Option<Vec<f32>> {
+        if !is_kind(self.ctx, node, self.types.text) || is_kind(self.ctx, node, self.types.textarea) {
+            return None;
+        }
+        let (set, ts) = (self.font_set?, &self.computed(node)?.text);
+        let w = final_widths(self.ctx, node, self.types, ts, width);
+        w.wrap?;
+        let tl = self.paragraph(&set, &self.pieces(node), ts, w);
+        Some(tl.lines.iter().map(|l| l.top + l.height).collect())
+    }
+    fn set_fragments(&mut self, node: NodeId, fragments: &[L::Fragment]) {
+        let mut out = self.out.borrow_mut();
+        let same = match out.frags.get(&node) {
+            Some(old) => **old == *fragments,
+            None => fragments.is_empty(),
+        };
+        if same {
+            return;
+        }
+        if fragments.is_empty() {
+            out.frags.remove(&node);
+        } else {
+            out.frags.insert(node, fragments.into());
+        }
+        // (the text is drawn again: its lines moved)
+        out.changed.push((node, true));
+    }
     fn set_layout(&mut self, node: NodeId, layout: L::Layout) {
         let i = node.index().unwrap();
         let mut out = self.out.borrow_mut();
@@ -2039,6 +2083,7 @@ impl FrameState {
         self.placing.clear();
         self.lifted.clear();
         self.fixed.clear();
+        self.declared_fixed.clear();
         self.sticky.clear();
         self.layers.clear();
         self.modal_set.clear();
@@ -2072,8 +2117,12 @@ impl FrameState {
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
-                if let Some(l) = self.local.get_mut().rects.get_mut(i) {
+                let local = self.local.get_mut();
+                if let Some(l) = local.rects.get_mut(i) {
                     *l = None;
+                }
+                if !local.frags.is_empty() {
+                    local.frags.remove(&n);
                 }
                 self.inline.remove(&n);
                 self.boxed.remove(&n);
@@ -2092,6 +2141,9 @@ impl FrameState {
                     self.lifted.remove(&n);
                     self.fixed.remove(&n);
                     self.sticky.remove(&n);
+                }
+                if !self.declared_fixed.is_empty() {
+                    self.declared_fixed.remove(&n);
                 }
             }
             if let Some(node) = ctx.node(n) {
@@ -2483,11 +2535,19 @@ impl FrameState {
         let text = cs.text;
         // drawn out of tree order, or moved by scrolling (nearly no node is)
         // (the root is where it is: it is the window)
+        let declared_fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
+        // CSS: a transform above a fixed node is its containing block; it
+        // is then placed and drawn like an absolute node (the walk up is
+        // for fixed nodes only)
+        if declared_fixed && self.under_transform(ctx, id) {
+            cs.layout.position = L::Position::Absolute;
+        }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
+        let has_transform = cs.paint.transform.is_some();
         // (a sticky node is drawn above what scrolls under it: it is lifted too)
         let sticky = cs.sticky && id != pass.root;
         let lifted = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
-        for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky)] {
+        for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky), (&mut self.declared_fixed, declared_fixed)] {
             if on {
                 set.insert(id);
             } else if !set.is_empty() {
@@ -2552,6 +2612,12 @@ impl FrameState {
                 None
             }
         };
+        // a transform came or went: the fixed nodes below have another
+        // containing block (styled again in this update)
+        if !self.declared_fixed.is_empty() && old.as_ref().is_some_and(|o| o.paint.transform.is_some() != has_transform) {
+            let below: Vec<NodeId> = self.declared_fixed.iter().copied().filter(|&f| f != id && is_under(ctx, f, id)).collect();
+            self.style_dirty.extend(below);
+        }
         pass.restyled.push((id, old));
         self.vars[i] = Some(vars.clone());
         self.styled_at[i] = self.epoch;
@@ -2615,9 +2681,11 @@ impl FrameState {
         let mut stats = self.update_once(ctx, fonts, font_set, inputs, width, height);
         // `@container` rules read sizes the layout made: when a container's
         // new size changes what a rule says, style and lay out again
-        if let Some(index) = inputs.index.filter(|i| i.has_container_queries()) {
+        // (and a node styled once more: a fixed node whose containing block changed)
+        let queries = inputs.index.filter(|i| i.has_container_queries());
+        if queries.is_some() || !self.style_dirty.is_empty() {
             for _ in 0..CONTAINER_PASSES {
-                let changed = !self.containers.is_empty() && self.settle_containers(index);
+                let changed = queries.is_some_and(|index| !self.containers.is_empty() && self.settle_containers(index));
                 // (a node that stopped being a container also asks for it)
                 if !changed && self.style_dirty.is_empty() {
                     break;
@@ -2807,7 +2875,7 @@ impl FrameState {
                 }
             }
             let side = RefCell::new(Local::default());
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height));
             adapter.side(|cache| L::compute_layout_cached(&mut &adapter, root, viewport, cache));
             for t in by_depth(ctx, self.boxed.iter().copied()) {
                 adapter.final_text(t);
@@ -2863,11 +2931,12 @@ impl FrameState {
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
         self.local.get_mut().changed.clear();
         self.local.get_mut().dirty.clear();
+        self.local.get_mut().window_moved = !same_size && !self.fixed.is_empty();
         self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
         {
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height));
             for &n in &relaid {
                 self.cache.mark(n.index().unwrap());
             }
@@ -2926,6 +2995,9 @@ impl FrameState {
                 // the ones inside those.
                 resized(&mut seeds);
                 seeds.extend(self.local.borrow().unplaced.iter().copied());
+                if self.local.borrow().window_moved {
+                    seeds.extend(placing.iter().copied());
+                }
                 let placers = by_depth(ctx, placing.iter().copied().filter(|n| inside(&seeds, n)));
                 redo.extend(adapter.place_all(&placers, boxed));
             }
@@ -3041,6 +3113,34 @@ impl FrameState {
             list.sort_by_key(|e| e.z); // (stable)
         }
         self.layers = layers;
+    }
+
+    /// Is `node` placed against the window (`position: fixed`, not under a transform)?
+    pub(crate) fn is_fixed(&self, node: NodeId) -> bool {
+        !self.fixed.is_empty() && self.fixed.contains(&node)
+    }
+
+    /// How far the sticky nodes at and above `node` move it now, from its
+    /// place in the layout (nothing when there are none).
+    pub(crate) fn sticky_shift(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId) -> (f32, f32) {
+        if self.sticky.is_empty() {
+            return (0.0, 0.0);
+        }
+        let mut shift = (0.0, 0.0);
+        for n in std::iter::successors(Some(node), |&n| ctx.node(n).and_then(|x| x.parent)) {
+            if self.sticky.contains(&n)
+                && let Some(l) = self.layout(n)
+            {
+                let off = self.sticky_off(ctx, scroll, n, l, (0.0, 0.0));
+                shift = (shift.0 - off.0, shift.1 - off.1);
+            }
+        }
+        shift
+    }
+
+    /// Is there a node with a transform above `id`?
+    fn under_transform(&self, ctx: &Context, id: NodeId) -> bool {
+        std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.layout_style(p).is_some_and(|s| s.paint.transform.is_some()))
     }
 
     /// The offset `off` of a sticky node's box (see `display_list`) after
@@ -3171,6 +3271,10 @@ impl FrameState {
                             {
                                 tl = Arc::new(cut);
                             }
+                            // a text broken across columns: its later lines move
+                            if let Some(pieces) = self.pieces_of(ctx, id) {
+                                tl = Arc::new(tl.fragmented(&pieces));
+                            }
                             if !decorated.is_empty() {
                                 decorations = Some(self::decorations(fonts, &set, &tl, &decorated).into_boxed_slice()).filter(|d| !d.is_empty());
                             }
@@ -3246,6 +3350,20 @@ impl FrameState {
             }
         }
         self.layouts[i] = Some(nl);
+    }
+
+    /// The pieces of a text node that its parent's columns broke, as moves
+    /// of its lines (None: it is whole).
+    fn pieces_of(&self, ctx: &Context, id: NodeId) -> Option<Vec<rf_text::TextPiece>> {
+        let frags = self.local.borrow();
+        let frags = frags.frags.get(&id)?;
+        // (pieces from a parent it has left, or that has no columns now, are old)
+        let parent = ctx.node(id)?.parent?;
+        let ps = &self.layout_style(parent)?.layout;
+        if ps.display != L::Display::Block || !ps.columns.any() {
+            return None;
+        }
+        Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
     }
 
     /// `node` and its subtree have no place in the layout any more.
@@ -3891,7 +4009,17 @@ impl FrameState {
             Some(Placement::Matrix(m)) => (x, y) = rf_render::map_point(&rf_render::invert(&m)?, x, y),
         }
         let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
-        let inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+        let mut inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+        // a text broken across columns: its other pieces count too
+        if !inside && let Some(t) = l.text.as_ref().filter(|t| !t.pieces.is_empty()) {
+            let top = l.content.y - l.rect.y;
+            inside = (0..t.pieces.len()).any(|k| {
+                let (p, end) = (&t.pieces[k], t.pieces.get(k + 1).map_or(t.lines.len(), |n| n.line));
+                let (Some(a), Some(b)) = (t.lines.get(p.line), t.lines.get(end.saturating_sub(1))) else { return false };
+                let (x0, y0, y1) = (r.x + p.dx, r.y + top + a.top, r.y + top + b.top + b.height);
+                x >= x0 && x < x0 + r.width && y >= y0 && y < y1
+            });
+        }
         if l.style.paint.clip && !inside {
             return None;
         }

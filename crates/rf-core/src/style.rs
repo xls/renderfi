@@ -981,7 +981,8 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 x if x == a::NONE => L::Display::None,
                 // inline flow is the text node's job; inside, these are blocks
                 x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK => L::Display::Block,
-                x if x == a::GRID => L::Display::Grid,
+                x if x == a::GRID || x == a::INLINE_GRID => L::Display::Grid,
+                x if x == a::CONTENTS => L::Display::Contents,
                 _ => L::Display::Flex,
             }
         }
@@ -1032,6 +1033,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::COLUMN_WIDTH => s.columns.width = if let L::Dimension::Px(w) = len(value, env) { w.max(0.0) } else { 0.0 },
         a::COLUMN_FILL => s.columns.fill_auto = atom(v()) == a::AUTO,
         a::COLUMN_SPAN => s.column_span = atom(v()) == a::ALL,
+        a::BREAK_INSIDE => s.break_avoid = atom(v()) != a::AUTO,
         a::CONTAINER_TYPE => {
             s.contain = match atom(v()) {
                 a::INLINE_SIZE => 1,

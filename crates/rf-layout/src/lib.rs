@@ -103,6 +103,12 @@ pub enum Display {
     Block,
     /// CSS grid container.
     Grid,
+    /// Its children take part in its parent's layout as if they were the
+    /// parent's children (CSS `display: contents`). It gets the rect around
+    /// its in-flow children (empty at its parent's corner when it has
+    /// none), and their rects count from its corner as usual. A leaf with
+    /// it is laid out as a block.
+    Contents,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -318,6 +324,10 @@ pub struct Style {
     /// `column-span: all` on a child of a multi-column box: it takes the
     /// whole width, and the columns start again below it.
     pub column_span: bool,
+    /// `break-inside: avoid` on a child of a multi-column box: it is never
+    /// broken across two columns (only text leaves break; see
+    /// [`LayoutTree::line_bottoms`]).
+    pub break_avoid: bool,
     /// Size containment (CSS `container-type`): bit 1, the width never
     /// comes from the content; bit 2, nor does the height. Where the
     /// content would give the size, the box is sized as if it were empty.
@@ -405,6 +415,7 @@ impl Default for Style {
             content_box: false,
             columns: Columns::default(),
             column_span: false,
+            break_avoid: false,
             contain: 0,
             grid_template_columns: Vec::new(),
             grid_template_rows: Vec::new(),
@@ -432,6 +443,22 @@ pub struct Layout {
     pub rect: Rect,
     /// Size of the content (children's margin boxes + padding), for scrolling.
     pub content_size: Size<f32>,
+}
+
+/// A piece of a leaf that a multi-column box broke across columns (see
+/// [`LayoutTree::set_fragments`]): the lines from `line` on (up to the
+/// next piece) are drawn moved by (`dx`, `dy`) from where they are in the
+/// unbroken leaf. The leaf's rect is its first piece; a piece after the
+/// first has no padding or border at its top (CSS `box-decoration-break:
+/// slice`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fragment {
+    /// The first line of the piece (0 is the first line of the leaf).
+    pub line: u32,
+    pub dx: f32,
+    pub dy: f32,
+    /// The height of the piece (px).
+    pub height: f32,
 }
 
 /// The caller's tree. Implemented by rf-core's node store.
@@ -466,6 +493,24 @@ pub trait LayoutTree {
     fn baseline(&self, _node: Self::NodeId, _size: Size<f32>) -> Option<f32> {
         None
     }
+
+    /// For a leaf made of lines (text): the bottom of each line, from the
+    /// top of its content box, when the content box is `width` px wide. A
+    /// multi-column box may then break the leaf between two lines and put
+    /// the rest in the next column ([`LayoutTree::set_fragments`]).
+    /// `None` (the default): the leaf is never broken.
+    fn line_bottoms(&self, _node: Self::NodeId, _width: f32) -> Option<Vec<f32>> {
+        None
+    }
+
+    /// The pieces of a leaf that a multi-column box broke across columns,
+    /// after the first one (empty: it is whole). The rect given to
+    /// `set_layout` is the first piece. Called for every in-flow child of
+    /// a multi-column box each time that box is laid out (so an empty
+    /// list clears an old one); the pieces of a node whose parent has no
+    /// columns any more are stale and should be ignored. The default does
+    /// nothing.
+    fn set_fragments(&mut self, _node: Self::NodeId, _fragments: &[Fragment]) {}
 
     fn set_layout(&mut self, node: Self::NodeId, layout: Layout);
     /// The layout last given to `set_layout` (`None`: never laid out).
@@ -563,17 +608,19 @@ pub fn measure_node<T: LayoutTree>(
 
 /// Lay out the subtree under `root` with the root's border box exactly
 /// `size` (CSS sizes of the root do not change it), placed at (0, 0).
-/// `Position::Fixed` nodes below are placed against that box.
-/// `parent` is the percentage base for the root's own padding and margins.
-/// `cache` as for [`compute_layout_cached`].
+/// `Position::Fixed` nodes below are placed against `fixed`, the space of
+/// the window (as CSS: the viewport, not the box). `parent` is the
+/// percentage base for the root's own padding and margins. `cache` as for
+/// [`compute_layout_cached`].
 pub fn compute_layout_sized<T: LayoutTree>(
     tree: &mut T,
     root: T::NodeId,
     size: Size<f32>,
     parent: Size<Option<f32>>,
+    fixed: Size<f32>,
     cache: &mut LayoutCache<T::NodeId>,
 ) {
-    algo::compute_sized(tree, root, size, parent, cache)
+    algo::compute_sized(tree, root, size, parent, fixed, cache)
 }
 
 pub use parse::{parse_placement, parse_track, parse_tracks};
