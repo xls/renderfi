@@ -86,10 +86,10 @@ pub fn landscape(seed: u32, w: u32, h: u32) -> ImageBuf {
 }
 
 impl Photos {
-    /// `kinds` different files, made on all cores. Returns the source and
-    /// the bytes of all files.
+    /// `kinds` different files, made on a few threads.
     pub fn generate(kinds: usize) -> Photos {
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        // (a few threads: each holds a whole picture and its planes while it works)
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(4);
         let mut files: Vec<Vec<u8>> = vec![Vec::new(); kinds];
         std::thread::scope(|s| {
             for (t, chunk) in files.chunks_mut(kinds.div_ceil(threads).max(1)).enumerate() {

@@ -203,6 +203,10 @@ fn bench(o: &Options) {
     let (small, sw, sh) = time(Some(thumb_px));
     println!("one JPEG: {fw} x {fh} in {full:.1} ms; at {} x {}: {sw} x {sh} in {small:.1} ms", thumb_px.0, thumb_px.1);
 
+    // the peak memory counts from here: making the pictures is not part of it
+    // (Linux: writing 5 to clear_refs sets the peak back to the memory in use)
+    let _ = std::fs::write("/proc/self/clear_refs", "5");
+    let start_rss = peak_rss_mib().unwrap_or(0.0);
     let t0 = Instant::now();
     let mut ui = make_ui(photos, o);
     let grid = ui.find("grid").expect("grid");
@@ -267,7 +271,8 @@ fn bench(o: &Options) {
     println!("jump back to the top: every picture on screen again in {:.1} ms", ms(t.elapsed()));
     let s = ui.image_stats();
     println!(
-        "memory: process peak {:.0} MiB; cache peak {:.1} MiB of {:.0} MiB budget, now {:.1} MiB in {} pictures, previews {:.2} MiB",
+        "memory: process {:.0} MiB at the start (the pictures made), peak {:.0} MiB; cache peak {:.1} MiB of {:.0} MiB budget, now {:.1} MiB in {} pictures, previews {:.2} MiB",
+        start_rss,
         peak_rss_mib().unwrap_or(0.0),
         s.peak_bytes as f64 / 1048576.0,
         s.budget as f64 / 1048576.0,
