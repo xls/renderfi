@@ -13,7 +13,10 @@
 //! once (nothing paces a test that does not care). With one
 //! (`Platform::set_virtual_clock`), frames follow the rules of a real
 //! display, and only `Platform::advance_clock` moves the time: a test says
-//! when each display frame happens, and nothing ever sleeps.
+//! when each display frame happens, and nothing ever sleeps. A
+//! [`DisplayTicker`](crate::DisplayTicker) moves it from another thread,
+//! like a real display that ticks while the loop sleeps: each tick ends a
+//! blocked `wait_events`, with no input event needed.
 //!
 //! Popups follow the rules of the real backends, so app tests see them: a
 //! popup is not ready (`Window::is_ready`) and gets no first `Resized`
@@ -35,7 +38,7 @@ use std::time::{Duration, Instant};
 use super::clipboard::{Want, answer_from};
 use super::frame_clock::DisplayClock;
 use super::popup;
-use super::{BackendImpl, WakeImpl, WindowImpl};
+use super::{BackendImpl, TickImpl, WakeImpl, WindowImpl};
 use crate::{
     Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, FrameSource, FrameTime, ImeState, MimeData, RawHandle,
     Selection, Subpixel, WindowDesc, WindowId,
@@ -164,6 +167,23 @@ impl State {
     }
 
     /// Window `id` showed a frame: its clock waits for the next display frame.
+    /// Moves the virtual clock forward: windows that wait for a frame get
+    /// their frame events. See `Platform::advance_clock`.
+    fn advance(&mut self, by: Duration) {
+        let Some(v) = &mut self.virtual_clock else { return };
+        v.now += by;
+        let v = *v;
+        // (in the order of the ids: the same events in every run)
+        let mut ids: Vec<u64> = self.windows.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let frame = self.windows.get_mut(&id).and_then(|w| w.clock.as_mut()).and_then(|c| c.poll(v.now()));
+            if let Some(time) = frame {
+                self.events.push_back(Event::Frame { window: WindowId(id), time: v.stamp(time) });
+            }
+        }
+    }
+
     fn presented(&mut self, id: WindowId) {
         if let (Some(v), Some(w)) = (self.virtual_clock, self.windows.get_mut(&id.0))
             && let Some(c) = &mut w.clock
@@ -200,13 +220,36 @@ type Shared = Rc<RefCell<State>>;
 /// source to wait on.
 #[derive(Default)]
 struct WakeFlag {
-    woken: Mutex<bool>,
+    woken: Mutex<Woken>,
     cond: Condvar,
+}
+
+/// What other threads left for the loop.
+#[derive(Default)]
+struct Woken {
+    /// `Waker::wake` was called.
+    woken: bool,
+    /// Virtual time from a `DisplayTicker` that the loop has not moved
+    /// the clock by yet.
+    ticks: Duration,
+}
+
+impl WakeFlag {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Woken> {
+        self.woken.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 impl WakeImpl for WakeFlag {
     fn wake(&self) {
-        *self.woken.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.lock().woken = true;
+        self.cond.notify_all();
+    }
+}
+
+impl TickImpl for WakeFlag {
+    fn tick(&self, by: Duration) {
+        self.lock().ticks += by;
         self.cond.notify_all();
     }
 }
@@ -274,9 +317,14 @@ impl BackendImpl for HeadlessBackend {
 
     fn wait_events(&mut self, timeout: Option<Duration>) -> Vec<Event> {
         let deadline = timeout.map(|t| Instant::now() + t);
-        let mut woken = self.wake.woken.lock().unwrap_or_else(|e| e.into_inner());
+        let mut woken = self.wake.lock();
         loop {
-            if !self.state.borrow().events.is_empty() || *woken {
+            // the display ticked meanwhile (another thread)
+            let ticks = std::mem::take(&mut woken.ticks);
+            if !ticks.is_zero() {
+                self.state.borrow_mut().advance(ticks);
+            }
+            if !self.state.borrow().events.is_empty() || woken.woken {
                 break;
             }
             let wait = match deadline {
@@ -291,7 +339,7 @@ impl BackendImpl for HeadlessBackend {
             };
             woken = self.wake.cond.wait_timeout(woken, wait).unwrap_or_else(|e| e.into_inner()).0;
         }
-        *woken = false;
+        woken.woken = false;
         drop(woken);
         self.take_events()
     }
@@ -339,20 +387,11 @@ impl BackendImpl for HeadlessBackend {
     }
 
     fn advance_clock(&mut self, by: Duration) {
-        let mut st = self.state.borrow_mut();
-        let st = &mut *st;
-        let Some(v) = &mut st.virtual_clock else { return };
-        v.now += by;
-        let v = *v;
-        // (in the order of the ids: the same events in every run)
-        let mut ids: Vec<u64> = st.windows.keys().copied().collect();
-        ids.sort_unstable();
-        for id in ids {
-            let frame = st.windows.get_mut(&id).and_then(|w| w.clock.as_mut()).and_then(|c| c.poll(v.now()));
-            if let Some(time) = frame {
-                st.events.push_back(Event::Frame { window: WindowId(id), time: v.stamp(time) });
-            }
-        }
+        self.state.borrow_mut().advance(by);
+    }
+
+    fn display_ticker(&self) -> Option<Arc<dyn TickImpl>> {
+        Some(self.wake.clone())
     }
 
     fn inject_drop(&mut self, window: WindowId, x: f32, y: f32, data: &MimeData) {
@@ -681,6 +720,61 @@ mod tests {
         // one request, one event
         p.advance_clock(i * 3);
         assert!(frames(&p.wait_events(None)).is_empty());
+    }
+
+    /// The bug "the frame rate follows the mouse": the display's frame
+    /// must end the loop's wait by itself. Here the display ticks on
+    /// another thread while the loop sleeps with no timeout, and no input
+    /// event ever comes.
+    #[test]
+    fn display_frames_wake_the_loop_without_input() {
+        let i = Duration::from_millis(10);
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 320, 200);
+        p.set_virtual_clock(i);
+        p.wait_events(None);
+        let ticker = p.display_ticker().expect("the headless backend has a display");
+        let (ready, asked) = std::sync::mpsc::channel::<()>();
+        let display = std::thread::spawn(move || {
+            // one display frame each time the loop waits for one
+            while asked.recv().is_ok() {
+                std::thread::sleep(Duration::from_millis(2)); // (the loop is asleep by now)
+                ticker.tick(i);
+            }
+        });
+        // An animation that a timer started: the loop's timeout ran out,
+        // with no event, and the app draws its first frame at once.
+        assert!(p.wait_events(Some(Duration::from_millis(1))).is_empty(), "only the timeout");
+        assert!(w.request_frame().is_some(), "the first frame never waits");
+        w.frame_presented();
+        let mut seq = None;
+        for n in 0..5 {
+            assert!(w.request_frame().is_none(), "frame {n} waits for the display");
+            ready.send(()).unwrap();
+            let events = p.wait_events(None);
+            let got = frames(&events);
+            assert_eq!((got.len(), events.len()), (1, 1), "frame {n}: one frame event and nothing else: {events:?}");
+            if let Some(last) = seq {
+                assert_eq!(got[0].seq, last + 1, "one display frame apart");
+            }
+            seq = Some(got[0].seq);
+            w.frame_presented();
+        }
+        // The animation ends: the last frame passes, nothing is asked.
+        ready.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(p.wait_events(Some(Duration::from_millis(1))).is_empty(), "nobody asked: no frame event");
+        // Another thread (a download, a worker) wakes the loop; the app
+        // asks for a frame and gets it at once (nothing is on its way).
+        let waker = p.waker();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(2));
+            waker.wake();
+        });
+        assert!(p.wait_events(None).is_empty(), "woken, with no event");
+        assert!(w.request_frame().is_some(), "a frame at once after the wake-up");
+        drop(ready);
+        display.join().unwrap();
     }
 
     #[test]
