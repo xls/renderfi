@@ -9,6 +9,7 @@
 #   scripts/check_features.sh size     # also the size table: dist builds of
 #                                      # hello, game-hud, slim and the modeler,
 #                                      # with their size and resident memory
+#   scripts/check_features.sh size-only # the size table without the checks
 #
 # CARGO_BUILD_JOBS limits the parallel jobs, as for any cargo command.
 set -eu
@@ -35,6 +36,7 @@ check_crate() {
     check -p "$pkg"
 }
 
+if [ "${1:-}" != size-only ]; then
 check_crate rf-image jpeg webp gif tiff bmp ico tga qoi psd hdr dds
 check_crate rf-text bidi color-emoji system-fonts
 check_crate renderfi default-fonts bidi color-emoji system-fonts components sandbox html-preset inspect accessibility animations images jpeg
@@ -54,8 +56,9 @@ if [ "$failed" != 0 ]; then
     exit 1
 fi
 echo "all feature combinations build"
+fi
 
-[ "${1:-}" = size ] || exit 0
+case "${1:-}" in size | size-only) ;; *) exit 0 ;; esac
 
 # ---- the size table ---------------------------------------------------------
 # Release builds with the `dist` profile (LTO, one codegen unit, no

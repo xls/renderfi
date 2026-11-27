@@ -355,8 +355,11 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     time_picker::register(ctx)?;
     pack::register(ctx)?;
     // markup keeps the children of a tree-template for the rows
-    let template = type_id(ui, "tree-template")?;
-    ui.add_template_type(template);
+    #[cfg(feature = "tree-view")]
+    {
+        let template = type_id(ui, "tree-template")?;
+        ui.add_template_type(template);
+    }
     Ok(())
 }
 
