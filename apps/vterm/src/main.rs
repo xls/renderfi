@@ -144,6 +144,8 @@ fn main() {
     // (RF_MODE=debug) Ctrl+Shift+C picks an element for the inspector and
     // `rf-inspect` can look into the terminal
     let mut tools = rf_app::ToolHost::new(&mut ui).expect("tools");
+    // a release build can be inspected only when started with --inspect
+    tools.allow_inspection(std::env::args().any(|a| a == "--inspect"));
     tools.set_app_name("vterm");
     let auto_close = rf_app::auto_close();
     let started = Instant::now();

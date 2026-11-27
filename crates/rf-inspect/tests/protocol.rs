@@ -329,3 +329,121 @@ fn the_guide_lists_every_method_and_event() {
     let missing: Vec<&str> = METHODS.iter().map(|m| m.0).chain(rf_inspect::EVENTS.iter().map(|e| e.0)).filter(|name| !guide.contains(&format!("`{name}`"))).collect();
     assert!(missing.is_empty(), "not in docs/guide/inspecting.md: {missing:?}");
 }
+
+// ---- who may connect (docs/security.md) ---------------------------------------------
+
+/// Send raw lines to the app's socket and read what comes back until the
+/// app closes the connection (or 3 seconds pass).
+fn raw(endpoint: &Endpoint, lines: &[&str]) -> (String, bool) {
+    use std::io::{Read, Write};
+    let mut s = endpoint.open().expect("connect");
+    for l in lines {
+        let _ = writeln!(s, "{l}");
+    }
+    let _ = s.flush();
+    s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match s.read(&mut buf) {
+            Ok(0) => return (String::from_utf8_lossy(&out).into_owned(), true),
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(_) => return (String::from_utf8_lossy(&out).into_owned(), false),
+        }
+    }
+}
+
+#[test]
+fn nothing_is_answered_without_the_token() {
+    for tcp in [false, true] {
+        let mut app = app();
+        let options = ServerOptions { app: "locked".into(), mode: "debug".into(), dir: Some(temp_dir("locked")), tcp };
+        let (actions, ()) = serve_while(&mut app, options, |endpoint| {
+            // a wrong token, another method first, and things that are no
+            // JSON (what a web page can make a browser send to a local port)
+            let wrong = format!(r#"{{"id":1,"method":"Inspector.attach","params":{{"token":"{}"}}}}"#, "0".repeat(endpoint.token.len()));
+            let almost = format!(r#"{{"id":1,"method":"Inspector.attach","params":{{"token":"{}x"}}}}"#, &endpoint.token[..endpoint.token.len() - 1]);
+            let click = r##"{"id":2,"method":"Renderfi.click","params":{"selector":"#save"}}"##;
+            let attempts: [&[&str]; 6] = [&[&wrong, click], &[&almost, click], &[click], &["GET / HTTP/1.1", "Host: localhost", "", click], &["POST / HTTP/1.1", click], &["not json at all", click]];
+            for lines in attempts {
+                let (answer, closed) = raw(&endpoint, lines);
+                assert!(closed, "the connection ends: {lines:?}");
+                assert_eq!(answer.lines().count(), 1, "one error, nothing more: {answer}");
+                assert!(answer.contains("not attached"), "{answer}");
+                assert!(!answer.contains("nodeId") && !answer.contains("result"), "{answer}");
+            }
+            // a first line that is too long, and a client that says nothing
+            let long = format!(r#"{{"id":1,"method":"Inspector.attach","params":{{"token":"{}","pad":"{}"}}}}"#, endpoint.token, "x".repeat(8000));
+            let (answer, closed) = raw(&endpoint, &[&long, click]);
+            assert!(closed && answer.is_empty(), "a long first line is not read: {answer}");
+            // the real token still works after all that
+            let (mut client, _) = Client::connect(&endpoint).unwrap();
+            assert!(client.call("DOM.querySelector", Json::obj([("selector", "#save".into())])).is_ok());
+        });
+        assert!(actions.is_empty(), "no click reached the app: {actions:?}");
+    }
+}
+
+#[test]
+fn a_silent_client_is_dropped_and_connections_have_a_limit() {
+    let mut app = app();
+    let options = ServerOptions { app: "patient".into(), mode: "debug".into(), dir: Some(temp_dir("patient")), tcp: true };
+    serve_while(&mut app, options, |endpoint| {
+        // 40 clients that connect and say nothing: 16 are let in and held
+        // for 5 seconds, the others are closed at once
+        let mut idle: Vec<_> = (0..40).filter_map(|_| endpoint.open().ok()).collect();
+        std::thread::sleep(Duration::from_millis(5800));
+        use std::io::Read;
+        let mut closed = 0;
+        for s in &mut idle {
+            s.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+            if matches!(s.read(&mut [0u8; 8]), Ok(0)) || s.read(&mut [0u8; 8]).is_ok_and(|n| n == 0) {
+                closed += 1;
+            }
+        }
+        assert_eq!(closed, idle.len(), "no idle connection stays open");
+        let (mut client, _) = Client::connect(&endpoint).unwrap();
+        assert!(client.call("DOM.getDocument", Json::obj::<&str>([])).is_ok());
+    });
+}
+
+#[test]
+fn endpoint_files_and_folders_are_checked() {
+    // a file that names another computer is not an endpoint
+    let dir = temp_dir("files");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remote = dir.join("1.json");
+    std::fs::write(&remote, r#"{"pid":1,"app":"x","mode":"debug","transport":"tcp","address":"203.0.113.9:4444","token":"t"}"#).unwrap();
+    assert_eq!(Endpoint::read(&remote), None);
+    let local = dir.join("2.json");
+    std::fs::write(&local, r#"{"pid":2,"app":"x","mode":"debug","transport":"tcp","address":"127.0.0.1:4444","token":"t"}"#).unwrap();
+    assert!(Endpoint::read(&local).is_some());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // the folder is closed to others, the file is the user's only
+        let dir = temp_dir("modes");
+        let server = Server::start(ServerOptions { app: "modes".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false }).unwrap();
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(&server.endpoint().file).unwrap().permissions().mode() & 0o777, 0o600);
+        drop(server);
+        // a link in place of the folder (somebody made it first in a shared place): no server
+        let target = temp_dir("target");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = temp_dir("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let e = Server::start(ServerOptions { app: "link".into(), mode: "debug".into(), dir: Some(link.clone()), tcp: false }).err().expect("refused");
+        assert!(e.to_string().contains("a link or not a folder"), "{e}");
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0, "nothing was written through the link");
+        // an old endpoint file that is a link to another file is replaced, not written through
+        let dir = temp_dir("stale");
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = target.join("victim.txt");
+        std::fs::write(&victim, "keep me").unwrap();
+        std::os::unix::fs::symlink(&victim, dir.join(format!("{}.json", std::process::id()))).unwrap();
+        let server = Server::start(ServerOptions { app: "stale".into(), mode: "debug".into(), dir: Some(dir), tcp: false }).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+        assert!(!std::fs::symlink_metadata(&server.endpoint().file).unwrap().file_type().is_symlink());
+    }
+}

@@ -66,6 +66,36 @@ pub(crate) fn make_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The folder holds the token: it must be a real folder of this user that
+/// nobody else can look into. A folder in a shared temp directory could
+/// have been made by somebody else first (also as a link to another place).
+#[cfg(all(feature = "agent", unix))]
+pub(crate) fn check_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let refuse = |why: &str| Err(io::Error::other(format!("{}: {why}", dir.display())));
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.file_type().is_dir() {
+        return refuse("the inspection folder is a link or not a folder");
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        return refuse("other users can open the inspection folder");
+    }
+    // whose is it? A file made now belongs to this process's user.
+    let probe = dir.join(format!(".owner-{}", std::process::id()));
+    let _ = std::fs::remove_file(&probe);
+    let mine = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).and_then(|f| f.metadata()).map(|m| m.uid());
+    let _ = std::fs::remove_file(&probe);
+    if mine? != meta.uid() {
+        return refuse("the inspection folder belongs to another user");
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "agent", not(unix)))]
+pub(crate) fn check_dir(_: &Path) -> io::Result<()> {
+    Ok(()) // (%LOCALAPPDATA% is the user's own on Windows)
+}
+
 impl Endpoint {
     pub fn to_json(&self) -> Json {
         let (transport, address) = match &self.address {
@@ -80,7 +110,9 @@ impl Endpoint {
         let v = Json::parse(&std::fs::read_to_string(file).ok()?).ok()?;
         let address = match v.get("transport").as_str()? {
             "unix" => Address::Unix(PathBuf::from(v.get("address").as_str()?)),
-            "tcp" => Address::Tcp(v.get("address").as_str()?.parse().ok()?),
+            // only this computer: a file that names another host is not an
+            // endpoint (a tool must never send a token over the network)
+            "tcp" => Address::Tcp(v.get("address").as_str()?.parse().ok().filter(|a: &SocketAddr| a.ip().is_loopback())?),
             _ => return None,
         };
         Some(Endpoint { pid: v.get("pid").as_u64()? as u32, app: v.get("app").as_str()?.to_string(), mode: v.get("mode").as_str().unwrap_or("").to_string(), address, token: v.get("token").as_str()?.to_string(), file: file.to_path_buf() })
@@ -89,8 +121,11 @@ impl Endpoint {
     /// Write the endpoint file (readable by the user only).
     #[cfg(feature = "agent")]
     pub(crate) fn write(&self) -> io::Result<()> {
+        // a new file, never one that is already there (it could be a link,
+        // or a file somebody else can read)
+        let _ = std::fs::remove_file(&self.file);
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
