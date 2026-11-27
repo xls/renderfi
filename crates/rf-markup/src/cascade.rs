@@ -3,7 +3,7 @@
 
 
 use crate::selector::matches;
-use crate::{Cascaded, Compound, Declaration, Element, MatchedRule, MediaQuery, Mode, PseudoClass, Selector, Stylesheet, Vars, state};
+use crate::{Cascaded, Compound, Declaration, Element, MatchedRule, Material, MediaQuery, Mode, PseudoClass, Selector, Stylesheet, Vars, state};
 
 use rf_util::FastMap as FxMap;
 
@@ -90,12 +90,16 @@ fn layer(sel: &Selector) -> u64 {
 }
 
 impl Index {
-    pub(crate) fn new(sheets: &[Stylesheet], mode: Mode) -> Index {
+    pub(crate) fn new(sheets: &[Stylesheet], mode: Mode, material: Material) -> Index {
         let mut ix = Index::default();
         let rules = sheets.iter().enumerate().flat_map(|(s, sheet)| sheet.rules.iter().enumerate().map(move |(i, r)| ((s as u32, i as u32), r, sheet.scope)));
         for (origin, rule, scope) in rules {
             // rules for another mode are not indexed at all
             if rule.media.and_then(|m| m.mode).is_some_and(|wanted| !mode.fits(wanted)) {
+                continue;
+            }
+            // nor are rules for another material of the window
+            if rule.media.and_then(|m| m.material).is_some_and(|wanted| !wanted.fits(material)) {
                 continue;
             }
             let r = ix.rules.len() as u32;

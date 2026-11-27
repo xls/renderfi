@@ -5,8 +5,21 @@
 //! It is a flip-model swapchain (`DXGI_SWAP_EFFECT_FLIP_DISCARD`), which is
 //! what Direct3D 12 needs and what Windows composes without a copy.
 //! `Present` waits for the screen's refresh (vsync).
+//!
+//! # Transparent windows
+//!
+//! A flip-model swapchain on a window has no alpha: the desktop ignores
+//! it. A transparent window ([`SwapchainTarget::set_transparent`]) gets a
+//! composition swapchain instead (`CreateSwapChainForComposition`, with
+//! premultiplied alpha), shown through DirectComposition: one visual with
+//! the swapchain as its content, as the root of a target on the window.
+//! The window must be made with `WS_EX_NOREDIRECTIONBITMAP` (rf-platform
+//! does that for `WindowDesc::transparent`), so nothing opaque is behind
+//! the visual. The system backdrops (Mica, Acrylic) show through the same
+//! alpha.
 
 use crate::device::{DescriptorHeap, Error, Gpu, check, created};
+use crate::loader::DcompDll;
 use crate::renderer::{Attachment, D3d12Renderer, TARGET_FORMAT};
 use crate::sys::*;
 use rf_render::DisplayList;
@@ -32,6 +45,19 @@ pub struct SwapchainTarget {
     height: u32,
     /// Wait for the display at present (sync interval 1). Off: interval 0.
     vsync: bool,
+    /// The window is transparent: the next swapchain has alpha.
+    transparent: bool,
+    /// DirectComposition objects that show a swapchain with alpha on the
+    /// window. `None` for an opaque window. Kept for as long as the
+    /// swapchain: releasing them takes the picture off the window.
+    composition: Option<Composition>,
+}
+
+/// The DirectComposition objects of one window.
+struct Composition {
+    _device: Com<IDCompositionDevice>,
+    _target: Com<IDCompositionTarget>,
+    _visual: Com<IDCompositionVisual>,
 }
 
 // SAFETY: as for the renderer: COM objects and a window handle that is only
@@ -46,7 +72,7 @@ impl D3d12Renderer {
             return Err(Error::Unsupported("a null window handle".into()));
         }
         let views = self.gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, BUFFER_COUNT, false)?;
-        Ok(SwapchainTarget { gpu: self.gpu.clone(), window: hwnd, swapchain: None, buffers: Vec::new(), views, width: 0, height: 0, vsync: true })
+        Ok(SwapchainTarget { gpu: self.gpu.clone(), window: hwnd, swapchain: None, buffers: Vec::new(), views, width: 0, height: 0, vsync: true, transparent: false, composition: None })
     }
 
     /// Draw `list` into the window and show it. `width` and `height` are the
@@ -102,6 +128,56 @@ impl SwapchainTarget {
         self.vsync = on;
     }
 
+    /// The window is transparent (`rf_platform::Window::is_transparent`):
+    /// the swapchain is made with premultiplied alpha and shown through
+    /// DirectComposition (see the module text). Draw such a window with a
+    /// transparent clear color. Off (the default): an opaque window. A
+    /// change makes a new swapchain at the next frame.
+    pub fn set_transparent(&mut self, on: bool) {
+        if self.transparent != on {
+            self.transparent = on;
+            self.gpu.wait_idle();
+            // the two kinds of swapchain cannot be turned into each other
+            self.buffers.clear();
+            self.composition = None;
+            self.swapchain = None;
+            (self.width, self.height) = (0, 0);
+        }
+    }
+
+    /// True when the swapchain has alpha that the desktop reads.
+    pub fn is_transparent(&self) -> bool {
+        self.transparent
+    }
+
+    /// A swapchain with premultiplied alpha, and the DirectComposition
+    /// visual that shows it on the window.
+    fn create_composed(&mut self, desc: &DXGI_SWAP_CHAIN_DESC1) -> Result<Com<IDXGISwapChain1>, Error> {
+        let gpu = self.gpu.clone();
+        let dcomp = DcompDll::get().map_err(Error::NoLibrary)?;
+        let mut ptr = null_mut();
+        let hr = unsafe { gpu.factory.CreateSwapChainForComposition(gpu.queue.as_raw(), desc, null_mut(), &mut ptr) };
+        let swapchain: Com<IDXGISwapChain1> = unsafe { created("IDXGIFactory2::CreateSwapChainForComposition", hr, ptr) }?;
+        // no DXGI device: this composition device only shows the swapchain
+        let mut ptr = null_mut();
+        let hr = unsafe { (dcomp.DCompositionCreateDevice)(null_mut(), &IDCompositionDevice::IID, &mut ptr) };
+        let device: Com<IDCompositionDevice> = unsafe { created("DCompositionCreateDevice", hr, ptr) }?;
+        let mut ptr = null_mut();
+        // topmost: over the window's own (empty) content
+        let hr = unsafe { device.CreateTargetForHwnd(self.window, 1, &mut ptr) };
+        let target: Com<IDCompositionTarget> = unsafe { created("IDCompositionDevice::CreateTargetForHwnd", hr, ptr) }?;
+        let mut ptr = null_mut();
+        let hr = unsafe { device.CreateVisual(&mut ptr) };
+        let visual: Com<IDCompositionVisual> = unsafe { created("IDCompositionDevice::CreateVisual", hr, ptr) }?;
+        unsafe {
+            check("IDCompositionVisual::SetContent", visual.SetContent(swapchain.as_raw()))?;
+            check("IDCompositionTarget::SetRoot", target.SetRoot(visual.as_raw()))?;
+            check("IDCompositionDevice::Commit", device.Commit())?;
+        }
+        self.composition = Some(Composition { _device: device, _target: target, _visual: visual });
+        Ok(swapchain)
+    }
+
     /// The size of the swapchain buffers in device pixels (0 before the first frame).
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
@@ -129,14 +205,19 @@ impl SwapchainTarget {
                     BufferCount: BUFFER_COUNT,
                     Scaling: DXGI_SCALING_STRETCH,
                     SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                    // the window is opaque: the UI's alpha is not for the desktop
-                    AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                    // an opaque window: the UI's alpha is not for the desktop.
+                    // A transparent one: the desktop reads it, premultiplied.
+                    AlphaMode: if self.transparent { DXGI_ALPHA_MODE_PREMULTIPLIED } else { DXGI_ALPHA_MODE_IGNORE },
                     ..Default::default()
                 };
-                let mut ptr = null_mut();
                 // a Direct3D 12 swapchain is made on the queue, not on the device
-                let hr = unsafe { gpu.factory.CreateSwapChainForHwnd(gpu.queue.as_raw(), self.window, &desc, null(), null_mut(), &mut ptr) };
-                let first: Com<IDXGISwapChain1> = unsafe { created("IDXGIFactory2::CreateSwapChainForHwnd", hr, ptr) }?;
+                let first: Com<IDXGISwapChain1> = if self.transparent {
+                    self.create_composed(&desc)?
+                } else {
+                    let mut ptr = null_mut();
+                    let hr = unsafe { gpu.factory.CreateSwapChainForHwnd(gpu.queue.as_raw(), self.window, &desc, null(), null_mut(), &mut ptr) };
+                    unsafe { created("IDXGIFactory2::CreateSwapChainForHwnd", hr, ptr) }?
+                };
                 let swapchain = first.cast::<IDXGISwapChain3>().ok_or_else(|| Error::Unsupported("this Windows has no IDXGISwapChain3".into()))?;
                 // Alt+Enter is the app's to handle, not DXGI's
                 unsafe { gpu.factory.MakeWindowAssociation(self.window, DXGI_MWA_NO_ALT_ENTER) };

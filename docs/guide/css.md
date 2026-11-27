@@ -292,6 +292,18 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 ```
 
+`(window-material: blur)` asks which material the OS draws behind a transparent window. The values are `none`, `blur`, `mica`, `acrylic`, `vibrancy` and `any`. `any` holds for every material, `none` when the window shows no material. The root asks for a material with the property `window-material`. The answer is what the window system gave, which can be another material or none. See [transparent windows](app-loop.md#transparent-windows-and-materials).
+
+```css
+:root { window-material: blur; background-color: #1b2230 }
+@media (window-material: any) {
+  :root { background-color: #1b223055 }
+}
+@media (window-material: mica) {
+  .side { background-color: #ffffff10 }
+}
+```
+
 Not supported: comma lists, `not`, `or`, `orientation`, `prefers-color-scheme`, nested `@media`, `@supports`, `@import`, `@font-face`, `@container`.
 
 ### Grid

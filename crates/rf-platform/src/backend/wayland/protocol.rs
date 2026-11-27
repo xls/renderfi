@@ -76,6 +76,13 @@ pub mod wl_compositor {
     pub const REQ_RELEASE: u32 = 2; // since 7
 }
 
+/// `wl_region` version 1.
+pub mod wl_region {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_ADD: u32 = 1;
+    pub const REQ_SUBTRACT: u32 = 2;
+}
+
 /// `wl_shm_pool` version 3.
 pub mod wl_shm_pool {
     pub const REQ_CREATE_BUFFER: u32 = 0;
@@ -363,6 +370,47 @@ pub mod zxdg_toplevel_decoration_v1 {
     super::interface!(c"zxdg_toplevel_decoration_v1", 2,
         [(c"destroy", c""), (c"set_mode", c"u"), (c"unset_mode", c"")],
         [(c"configure", c"u")]);
+}
+
+/// `ext_background_effect_manager_v1` version 1 (staging): blur behind a
+/// surface. Written by hand from ext-background-effect-v1.xml.
+pub mod ext_background_effect_manager_v1 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_GET_BACKGROUND_EFFECT: u32 = 1;
+    pub const EV_CAPABILITIES: u32 = 0;
+    /// The `capability` bit: the compositor can blur.
+    pub const CAPABILITY_BLUR: u32 = 1;
+    super::interface!(c"ext_background_effect_manager_v1", 1,
+        [(c"destroy", c""), (c"get_background_effect", c"no")],
+        [(c"capabilities", c"u")]);
+}
+
+/// `ext_background_effect_surface_v1` version 1.
+pub mod ext_background_effect_surface_v1 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_SET_BLUR_REGION: u32 = 1;
+    super::interface!(c"ext_background_effect_surface_v1", 1,
+        [(c"destroy", c""), (c"set_blur_region", c"?o")],
+        []);
+}
+
+/// `org_kde_kwin_blur_manager` version 1 (KDE's blur.xml, written by hand).
+pub mod org_kde_kwin_blur_manager {
+    pub const REQ_CREATE: u32 = 0;
+    pub const REQ_UNSET: u32 = 1;
+    super::interface!(c"org_kde_kwin_blur_manager", 1,
+        [(c"create", c"no"), (c"unset", c"o")],
+        []);
+}
+
+/// `org_kde_kwin_blur` version 1.
+pub mod org_kde_kwin_blur {
+    pub const REQ_COMMIT: u32 = 0;
+    pub const REQ_SET_REGION: u32 = 1;
+    pub const REQ_RELEASE: u32 = 2;
+    super::interface!(c"org_kde_kwin_blur", 1,
+        [(c"commit", c""), (c"set_region", c"?o"), (c"release", c"")],
+        []);
 }
 
 /// `wp_cursor_shape_manager_v1` version 2.

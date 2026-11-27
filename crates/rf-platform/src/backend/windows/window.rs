@@ -98,6 +98,10 @@ pub struct WindowState {
     ex_style: u32,
     /// The smallest logical client size (`WM_GETMINMAXINFO`).
     min_size: Cell<Option<(u32, u32)>>,
+    /// `WindowDesc::transparent`: made with `WS_EX_NOREDIRECTIONBITMAP`.
+    transparent: bool,
+    /// The system backdrop the window shows (`settings::set_backdrop`).
+    material: Cell<crate::Material>,
     visible: Cell<bool>,
     /// While fullscreen: the window rectangle to go back to.
     windowed: Cell<Option<RECT>>,
@@ -468,6 +472,9 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
         None => Frame::normal(desc),
     };
     let is_popup = popup.is_some();
+    // A transparent window shows only what DirectComposition puts on it
+    // (the Direct3D 12 swapchain with alpha): see rf-d3d12, swapchain.rs.
+    let ex_style = if desc.transparent { ex_style | WS_EX_NOREDIRECTIONBITMAP } else { ex_style };
     // a popup's place, else a place asked for (a window opened again where it was)
     let (x, y) = at.or(desc.position.filter(|_| !is_popup)).unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
     let class = to_wide(CLASS_NAME);
@@ -504,6 +511,8 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
             style,
             ex_style,
             min_size: Cell::new(desc.min_size.filter(|_| desc.resizable)),
+            transparent: desc.transparent,
+            material: Cell::new(crate::Material::None),
             visible: Cell::new(true),
             windowed: Cell::new(None),
         });
@@ -518,6 +527,9 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
         SetWindowPos(hwnd, 0, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 
         settings::set_dark_title_bar(hwnd, shared.settings.get().appearance.dark);
+        if desc.transparent && desc.material != crate::Material::None {
+            state.material.set(settings::set_backdrop(hwnd, desc.material));
+        }
         // The input method is off until the app allows it.
         state.ime_associate(false);
         state.register_drop_target();
@@ -649,6 +661,21 @@ impl WindowImpl for WindowsWindow {
 
     fn subpixel(&self) -> Subpixel {
         self.state.monitor.get().subpixel(self.state.shared.settings.get().cleartype)
+    }
+
+    fn transparent(&self) -> bool {
+        self.state.transparent
+    }
+
+    fn set_material(&mut self, material: crate::Material) {
+        // only a transparent window lets a backdrop through
+        if self.state.transparent && self.state.hwnd() != 0 {
+            self.state.material.set(settings::set_backdrop(self.state.hwnd(), material));
+        }
+    }
+
+    fn material(&self) -> crate::Material {
+        self.state.material.get()
     }
 
     fn set_title(&mut self, title: &str) {

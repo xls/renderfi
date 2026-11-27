@@ -1009,3 +1009,43 @@ fn colour_glyphs_inside_transforms_match() {
         compare(&mut gpu, &format!("{name}-2x"), &dl, &fonts, 800, 320, 2.0, limits);
     }
 }
+
+/// A transparent window's frame: the clear color is transparent, the
+/// pixels are premultiplied alpha, and text that asks for LCD smoothing is
+/// gray (there is no opaque background for the color stripes).
+#[test]
+fn a_transparent_frame_is_premultiplied_and_has_no_lcd_text() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let lcd = TextRender { smoothing: Smoothing::Lcd(SubpixelOrder::Rgb), ..TextRender::default() };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(10.0, 8.0, 120.0, 30.0), 6.0, Fill::Solid(0x80FF_0000));
+    dl.glyphs_with(0xFFFF_FFFF, text(&fonts, font, "Glass window", 12.0, 62.0, 16.0), lcd);
+    let limits = Limits { exact: 2, edge_fraction: 0.01, worst: 24 };
+    let (_, got) = compare_on(&mut gpu, "transparent-window", &dl, &fonts, 150, 76, 1.0, 0x0000_0000, limits);
+    let mut cpu = Surface::new(150, 76);
+    rf_render::FatmapRenderer::new(1).render(&dl, &fonts, &mut cpu, 1.0, 0x0000_0000);
+    for (who, s) in [("fatmap", &cpu), ("gpu", &got)] {
+        let rows: Vec<&[u32]> = s.rows().collect();
+        let px = |x: usize, y: usize| rows[y][x];
+        // nothing was drawn in the corner, and the panel is half red: 0x80 in
+        // alpha and in red (the color times the alpha)
+        assert_eq!(px(2, 2), 0, "{who}");
+        let panel = px(70, 22);
+        assert!((panel >> 24).abs_diff(0x80) <= 1 && ((panel >> 16) & 0xFF).abs_diff(0x80) <= 1 && panel & 0xFFFF == 0, "{who}: {panel:08X}");
+        let mut ink = 0;
+        for (y, row) in rows.iter().enumerate() {
+            for (x, p) in row[..150].iter().enumerate() {
+                let [b, g, r, a] = p.to_le_bytes();
+                // premultiplied: no channel is above the alpha
+                assert!(r <= a && g <= a && b <= a, "{who}: pixel ({x}, {y}) is {p:08X}");
+                if y > 44 {
+                    // white text on nothing, gray smoothing: one coverage for all channels
+                    assert!(r == g && g == b && b == a, "{who}: text pixel ({x}, {y}) is {p:08X}");
+                    ink += (a > 0) as usize;
+                }
+            }
+        }
+        assert!(ink > 200, "{who}: the text shows ({ink} pixels)");
+    }
+}

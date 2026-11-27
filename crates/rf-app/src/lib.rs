@@ -558,13 +558,19 @@ impl Renderer {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
         follow_screen(ui, window);
+        follow_material(ui, window);
+        // a transparent window starts from nothing, not from black
+        let transparent = window.is_transparent();
+        let clear = clear_color(transparent);
+        ui.set_clear_color(clear);
         let (w, h) = (pw as f32 / scale, ph as f32 / scale);
-        match self {
+        let drawn = match self {
             Renderer::Gpu { gpu, target } => {
+                target.set_transparent(transparent);
                 ui.set_pixel_scale(scale);
                 let (list, fonts) = ui.prepare_frame(w, h);
                 if overlays.is_empty() {
-                    gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+                    gpu.present(target, list, fonts, pw, ph, scale, clear).map_err(|e| e.to_string())
                 } else {
                     // a tool's layout and its share of the drawing are the tool's work
                     let prepare = |o: &mut rf_tool::OverlayFrame| {
@@ -592,11 +598,12 @@ impl Renderer {
                         all = list;
                         &all
                     };
-                    present_with_overlay(gpu, target, list, over, &mut lane, fonts, pw, ph, scale)
-                }?;
-                // the swapchain committed a frame: popups waiting for it open
-                window.frame_presented();
-                Ok(())
+                    present_with_overlay(gpu, target, list, over, &mut lane, fonts, pw, ph, scale, clear)
+                }
+                .map(|()| {
+                    // the swapchain committed a frame: popups waiting for it open
+                    window.frame_presented();
+                })
             }
             Renderer::Cpu(cpu) => {
                 if cpu.surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
@@ -616,7 +623,10 @@ impl Renderer {
                     cpu.window_damage.extend(cpu.damage.iter().map(|r| pf::DamageRect { x: r.x0 as u32, y: r.y0 as u32, width: r.width() as u32, height: r.height() as u32 }));
                     let (pixels, stride) = s.pixels();
                     rf_trace::zone!("cpu.present");
-                    return window.present_damaged(pixels, pw, ph, stride, &cpu.window_damage).map_err(|e| e.to_string());
+                    let shown = window.present_damaged(pixels, pw, ph, stride, &cpu.window_damage).map_err(|e| e.to_string());
+                    // the root's wish for a material is known after the layout
+                    follow_material(ui, window);
+                    return shown;
                 }
                 // Tools draw over a copy: the app's frame stays as it is, and
                 // the app's render time is the same with and without a tool.
@@ -631,7 +641,34 @@ impl Renderer {
                 rf_trace::zone!("cpu.present");
                 window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
             }
-        }
+        };
+        // the root's wish for a material is known after the layout
+        follow_material(ui, window);
+        drawn
+    }
+}
+
+/// The color a window's frame starts from (straight alpha 0xAARRGGBB):
+/// nothing for a transparent window, black for every other one.
+pub fn clear_color(transparent: bool) -> u32 {
+    if transparent { 0 } else { 0xFF00_0000 }
+}
+
+/// The window's material follows the UI, and the UI knows what the window
+/// shows: the root's CSS `window-material` goes to the window when it
+/// changes, and the material the OS gave goes back to the styles (`@media
+/// (window-material: ...)`). A root that asks for nothing leaves the
+/// window's own material (`WindowDesc::material`) alone. Where the OS has
+/// no material the styles see `none`: the root keeps its plain background,
+/// and `backdrop-filter` blurs the app's own content.
+pub fn follow_material(ui: &mut Ui, window: &mut pf::Window) {
+    if let Some(wanted) = ui.take_window_material_wish() {
+        window.set_material(wanted);
+    }
+    let shown = window.material();
+    if shown != ui.window_material() {
+        ui.set_window_material(shown);
+        window.request_redraw();
     }
 }
 
@@ -648,9 +685,9 @@ pub fn follow_screen(ui: &mut Ui, window: &pf::Window) {
 /// tools", so it does not count as the app's GPU time.
 #[cfg(not(any(target_vendor = "apple", windows)))]
 #[allow(clippy::too_many_arguments)]
-fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32, clear: u32) -> Result<(), String> {
     let overlay = rf_vulkan::Overlay { list: over, lane };
-    gpu.present_with_overlay(target, list, Some(overlay), fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+    gpu.present_with_overlay(target, list, Some(overlay), fonts, pw, ph, scale, clear).map_err(|e| e.to_string())
 }
 
 /// Present the frame's list with the profiler's viewer on top. Metal and
@@ -659,14 +696,14 @@ fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &re
 /// from the app's yet.
 #[cfg(any(target_vendor = "apple", windows))]
 #[allow(clippy::too_many_arguments)]
-fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32, clear: u32) -> Result<(), String> {
     let both = {
         let _lane = lane.enter();
         let mut both = list.clone();
         both.list(std::sync::Arc::new(over.clone()), (0.0, 0.0));
         both
     };
-    gpu.present(target, &both, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+    gpu.present(target, &both, fonts, pw, ph, scale, clear).map_err(|e| e.to_string())
 }
 
 /// The platform's stripe layout as the UI wants it (`None`: gray text).
@@ -1135,6 +1172,59 @@ mod tests {
         }
         assert_eq!(names, ["tools.click", "main.click"]);
         assert!(main.window.last_frame().is_some() && tools.window.last_frame().is_some());
+    }
+
+    /// A window whose root asks for a material: the wish goes to the
+    /// window, what the window shows goes back to the styles, and the frame
+    /// of a transparent window starts from nothing.
+    #[test]
+    fn the_window_material_follows_the_root_and_the_styles_follow_the_window() {
+        let markup = r#"<box id="root"><style>
+            :root { width: 100; height: 60; window-material: blur; background-color: #204060 }
+            @media (window-material: any) { :root { background-color: #20406080 } }
+            </style></box>"#;
+        let open = |platform: &mut pf::Platform, transparent: bool| {
+            let mut ui = Ui::with_threads(1);
+            let root = ui.load_markup(markup).unwrap();
+            ui.set_root(root).unwrap();
+            let desc = pf::WindowDesc { width: 100, height: 60, transparent, ..Default::default() };
+            AppWindow::open(platform, &desc, ui, None).unwrap()
+        };
+        // draw until the window is idle, as an app's loop does
+        fn settle(platform: &mut pf::Platform, w: &mut AppWindow) {
+            for _ in 0..6 {
+                for e in platform.wait_events(Some(std::time::Duration::ZERO)) {
+                    w.event(&e);
+                }
+                w.draw();
+            }
+        }
+        let middle = |w: &AppWindow| {
+            let (pixels, width, _) = w.window.last_frame().unwrap();
+            pixels[(30 * width + 50) as usize]
+        };
+        // a system that can blur what is behind a window
+        let mut platform = pf::Platform::headless();
+        platform.inject_materials(&[pf::Material::Blur]);
+        let mut glass = open(&mut platform, true);
+        settle(&mut platform, &mut glass);
+        assert_eq!((glass.window.material(), glass.ui.window_material()), (pf::Material::Blur, pf::Material::Blur));
+        // half transparent, premultiplied: the desktop's blur shows through
+        let p = middle(&glass);
+        assert!((p >> 24).abs_diff(0x80) <= 1 && (p & 0xFF).abs_diff(0x30) <= 1, "{p:08X}");
+        // a system without materials: the root keeps its plain background
+        let mut platform = pf::Platform::headless();
+        let mut plain = open(&mut platform, true);
+        settle(&mut platform, &mut plain);
+        assert_eq!((plain.window.material(), plain.ui.window_material()), (pf::Material::None, pf::Material::None));
+        assert_eq!(middle(&plain), 0xFF20_4060);
+        // a window that is not transparent shows no material, and starts from black
+        let mut platform = pf::Platform::headless();
+        platform.inject_materials(&[pf::Material::Blur]);
+        let mut opaque = open(&mut platform, false);
+        settle(&mut platform, &mut opaque);
+        assert_eq!((opaque.window.material(), middle(&opaque)), (pf::Material::None, 0xFF20_4060));
+        assert_eq!((clear_color(true), clear_color(false)), (0, 0xFF00_0000));
     }
 
     /// How the text of a window's last frame is smoothed.

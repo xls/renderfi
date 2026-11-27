@@ -680,6 +680,9 @@ pub struct PaintStyle {
     pub border_radius: f32,
     pub opacity: f32,
     pub clip: bool,
+    /// CSS `window-material`: what the OS draws behind the window. Read
+    /// on the root only.
+    pub window_material: rf_util::Material,
     pub shadow: Option<Shadow>,
     /// CSS `transform`: changes painting and hit testing, never layout.
     /// `None` for nearly every node, and boxed so that their styles stay small.
@@ -1107,7 +1110,7 @@ impl Logical {
 
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
-    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, shadow: None, transform: None, effects: None };
+    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, shadow: None, transform: None, effects: None };
     ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default() }
 }
 
@@ -1264,6 +1267,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
         a::BORDER_COLOR => cs.paint.border_color = color(v()),
         a::BORDER_RADIUS => cs.paint.border_radius = f(v(), 0.0).max(0.0),
         a::OPACITY => cs.paint.opacity = f(v(), 1.0).clamp(0.0, 1.0),
+        a::WINDOW_MATERIAL => cs.paint.window_material = window_material(value),
         a::BOX_SHADOW => cs.paint.shadow = value.as_str().and_then(Shadow::parse),
         a::COLOR => cs.text.color = color(v()),
         a::FONT_SIZE => {
@@ -1403,6 +1407,19 @@ fn space_property(late: &mut Late, name: Atom, value: &Value) {
         a::TRANSFORM_STYLE => space.preserve_3d = matches!(value, Value::Atom(x) if *x == a::PRESERVE_3D),
         a::BACKFACE_VISIBILITY => space.backface_hidden = matches!(value, Value::Atom(x) if *x == a::HIDDEN),
         _ => {}
+    }
+}
+
+/// CSS `window-material` from its enum value.
+#[cold]
+fn window_material(value: &Value) -> rf_util::Material {
+    use rf_util::Material as M;
+    match value {
+        Value::Atom(x) if *x == a::BLUR => M::Blur,
+        Value::Atom(x) if *x == a::MICA => M::Mica,
+        Value::Atom(x) if *x == a::ACRYLIC => M::Acrylic,
+        Value::Atom(x) if *x == a::VIBRANCY => M::Vibrancy,
+        _ => M::None,
     }
 }
 

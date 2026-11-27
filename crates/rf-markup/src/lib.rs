@@ -25,7 +25,7 @@ mod cursor;
 mod markup;
 mod selector;
 
-pub use rf_util::Mode;
+pub use rf_util::{Material, MaterialQuery, Mode};
 
 /// A range of bytes in a source text (a file, or the text given to a parse
 /// function): `start..end`.
@@ -432,6 +432,10 @@ pub struct MediaQuery {
     /// the app's mode fits ([`Mode::fits`]). The viewport does not matter
     /// for it: [`StyleIndex::for_mode`] leaves the other rules out.
     pub mode: Option<Mode>,
+    /// `(window-material: none|blur|mica|acrylic|vibrancy|any)`: the rules
+    /// hold only when the window shows that material of the OS. Like the
+    /// mode it is fixed for an index: [`StyleIndex::for_window`].
+    pub material: Option<MaterialQuery>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -549,7 +553,7 @@ pub fn parse_media_query(src: &str) -> Result<MediaQuery, Diagnostic> {
 impl fmt::Display for MediaQuery {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let px = |name: &str, v: Option<f32>| v.map(|v| format!("({name}: {v}px)"));
-        let parts = [px("min-width", self.min_width), px("max-width", self.max_width), px("min-height", self.min_height), px("max-height", self.max_height), self.mode.map(|m| format!("(renderfi-mode: {})", m.name()))];
+        let parts = [px("min-width", self.min_width), px("max-width", self.max_width), px("min-height", self.min_height), px("max-height", self.max_height), self.mode.map(|m| format!("(renderfi-mode: {})", m.name())), self.material.map(|m| format!("(window-material: {})", m.name()))];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
         f.write_str(&parts.join(" and "))
     }
@@ -678,7 +682,14 @@ impl StyleIndex {
     /// (renderfi-mode: ...)` blocks that do not fit the mode are left out
     /// here, so they cost nothing afterwards.
     pub fn for_mode(sheets: &[Stylesheet], mode: Mode) -> StyleIndex {
-        StyleIndex { inner: cascade::Index::new(sheets, mode) }
+        StyleIndex::for_window(sheets, mode, Material::None)
+    }
+
+    /// [`StyleIndex::for_mode`] for a window that shows `material` (what
+    /// the OS draws behind it): rules inside `@media (window-material:
+    /// ...)` blocks that do not fit it are left out too.
+    pub fn for_window(sheets: &[Stylesheet], mode: Mode, material: Material) -> StyleIndex {
+        StyleIndex { inner: cascade::Index::new(sheets, mode, material) }
     }
 
     /// The rules that match `element` in a `viewport`, in cascade order

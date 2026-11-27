@@ -36,6 +36,11 @@ pub struct SwapchainTarget {
     stale: bool,
     /// Wait for the display (FIFO). Off: a present never blocks.
     vsync: bool,
+    /// The window is transparent: ask for a swapchain whose alpha the
+    /// window system reads (premultiplied).
+    transparent: bool,
+    /// The swapchain's alpha is read by the window system.
+    alpha: bool,
 }
 
 // SAFETY: as for the renderer: plain handles, used through `&mut`.
@@ -98,6 +103,8 @@ impl VulkanRenderer {
             drawn: Vec::new(),
             stale: true,
             vsync: true,
+            transparent: false,
+            alpha: false,
         };
         let fns = gpu.surface_fns.as_ref().ok_or_else(|| missing("VK_KHR_surface"))?;
         gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
@@ -228,6 +235,25 @@ impl SwapchainTarget {
         }
     }
 
+    /// The window is transparent (`rf_platform::Window::is_transparent`):
+    /// the next swapchain is made so that the window system reads the
+    /// alpha of each pixel as premultiplied alpha. Draw such a window with
+    /// a transparent clear color. Off (the default): the window is opaque,
+    /// whatever its pixels' alpha is.
+    pub fn set_transparent(&mut self, on: bool) {
+        if self.transparent != on {
+            self.transparent = on;
+            self.stale = true;
+        }
+    }
+
+    /// True when the window system reads the alpha of the swapchain's
+    /// pixels: `set_transparent(true)` was asked for and the surface can do
+    /// it. Known after the first frame.
+    pub fn is_transparent(&self) -> bool {
+        self.alpha
+    }
+
     /// The present mode for `vsync`, from the ones the surface has.
     fn present_mode(&self) -> i32 {
         if self.vsync {
@@ -284,12 +310,27 @@ impl SwapchainTarget {
         if caps.maxImageCount > 0 {
             image_count = image_count.min(caps.maxImageCount);
         }
-        // opaque if possible, else the first mode the window system offers
-        let alpha = if caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR != 0 {
-            VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
-        } else {
-            1 << caps.supportedCompositeAlpha.trailing_zeros().min(3)
+        // A transparent window: premultiplied alpha (what the shaders
+        // give), or "inherit" where the window system takes the alpha as it
+        // is (X11 with a 32 bit visual: the compositing manager reads it as
+        // premultiplied). Else opaque if possible, else the first mode the
+        // window system offers.
+        let has = |mode: VkFlags| caps.supportedCompositeAlpha & mode != 0;
+        let through = [VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR].into_iter().find(|m| self.transparent && has(*m));
+        let alpha = match through {
+            Some(mode) => mode,
+            None if has(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) => VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+            None => 1 << caps.supportedCompositeAlpha.trailing_zeros().min(3),
         };
+        self.alpha = through.is_some();
+        if self.transparent && std::env::var_os("RF_RENDER_LOG").is_some_and(|v| !v.is_empty() && v != "0") {
+            let how = match through {
+                Some(VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) => "premultiplied",
+                Some(_) => "inherit (the window system reads the alpha as it is)",
+                None => "opaque: the surface offers no alpha",
+            };
+            eprintln!("rf-vulkan: transparent window: composite alpha {how} (offered: {:#x})", caps.supportedCompositeAlpha);
+        }
         let old = self.swapchain;
         let info = VkSwapchainCreateInfoKHR {
             surface: self.surface,

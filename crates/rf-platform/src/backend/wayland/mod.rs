@@ -105,7 +105,7 @@ use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::DamageRect;
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, Error, Event, GesturePhase, MimeData, Modifiers, MouseButton, RawHandle, Selection,
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, GesturePhase, Material, MimeData, Modifiers, MouseButton, RawHandle, Selection,
     Subpixel, WheelSource, WindowDesc, WindowId,
 };
 
@@ -143,8 +143,9 @@ enum Kind {
     PrimarySource,
     Popup,
     Exported,
+    BackgroundEffect,
 }
-const KINDS: [Kind; 21] = [
+const KINDS: [Kind; 22] = [
     Kind::Registry,
     Kind::WmBase,
     Kind::Seat,
@@ -166,6 +167,7 @@ const KINDS: [Kind; 21] = [
     Kind::PrimarySource,
     Kind::Popup,
     Kind::Exported,
+    Kind::BackgroundEffect,
 ];
 
 impl Kind {
@@ -178,6 +180,15 @@ impl Kind {
             _ => None,
         }
     }
+}
+
+/// How a compositor blurs what is behind a surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlurWay {
+    /// `ext-background-effect-v1`.
+    BackgroundEffect,
+    /// KDE's `org_kde_kwin_blur`.
+    Kde,
 }
 
 /// One decoded event argument. Owns its data.
@@ -459,6 +470,7 @@ struct CoreInterfaces {
     data_device_manager: *const wl_interface,
     data_device: *const wl_interface,
     data_source: *const wl_interface,
+    region: *const wl_interface,
 }
 
 struct Output {
@@ -529,6 +541,14 @@ struct Win {
     viewport: *mut wl_proxy,
     fractional: *mut wl_proxy,
     decoration: *mut wl_proxy,
+    /// `WindowDesc::transparent`.
+    transparent: bool,
+    /// The material asked for (`Window::set_material`).
+    material: Material,
+    /// The blur behind the surface: `ext_background_effect_surface_v1`,
+    /// or `org_kde_kwin_blur`. Null without one.
+    effect: *mut wl_proxy,
+    kde_blur: *mut wl_proxy,
     /// Logical size.
     width: u32,
     height: u32,
@@ -596,6 +616,12 @@ struct Conn {
     fractional_manager: *mut wl_proxy,
     decoration_manager: *mut wl_proxy,
     cursor_manager: *mut wl_proxy,
+    /// `ext_background_effect_manager_v1`, or null, and what it can do
+    /// (its `capabilities` event).
+    effect_manager: *mut wl_proxy,
+    effect_capabilities: u32,
+    /// `org_kde_kwin_blur_manager`, or null.
+    kde_blur_manager: *mut wl_proxy,
     /// `zxdg_exporter_v2` (xdg-foreign), or null.
     exporter: *mut wl_proxy,
     pointer: *mut wl_proxy,
@@ -1060,6 +1086,15 @@ impl Conn {
                     self.announce(i);
                 }
             }
+            Kind::BackgroundEffect => {
+                if let (p::ext_background_effect_manager_v1::EV_CAPABILITIES, [Arg::Uint(flags)]) = (raw.opcode, raw.args.as_slice()) {
+                    // the compositor can blur now, or no more: every window follows
+                    self.effect_capabilities = *flags;
+                    for i in 0..self.windows.len() {
+                        self.apply_material(i);
+                    }
+                }
+            }
             Kind::DataDevice => self.on_device(Proto::Data, raw),
             Kind::DataOffer => self.on_offer(Proto::Data, raw),
             Kind::DataSource => self.on_source(Proto::Data, raw),
@@ -1137,6 +1172,13 @@ impl Conn {
                     }
                     "zxdg_decoration_manager_v1" if self.decoration_manager.is_null() => {
                         self.decoration_manager = bind(&p::zxdg_decoration_manager_v1::INTERFACE.0, 1);
+                    }
+                    "ext_background_effect_manager_v1" if self.effect_manager.is_null() => {
+                        self.effect_manager = bind(&p::ext_background_effect_manager_v1::INTERFACE.0, 1);
+                        self.listen(self.effect_manager, Kind::BackgroundEffect);
+                    }
+                    "org_kde_kwin_blur_manager" if self.kde_blur_manager.is_null() => {
+                        self.kde_blur_manager = bind(&p::org_kde_kwin_blur_manager::INTERFACE.0, 1);
                     }
                     "wp_cursor_shape_manager_v1" if self.cursor_manager.is_null() => {
                         self.cursor_manager = bind(&p::wp_cursor_shape_manager_v1::INTERFACE.0, 1);
@@ -1697,6 +1739,10 @@ impl Conn {
             viewport: ptr::null_mut(),
             fractional: ptr::null_mut(),
             decoration: ptr::null_mut(),
+            transparent: desc.transparent,
+            material: desc.material,
+            effect: ptr::null_mut(),
+            kde_blur: ptr::null_mut(),
             width,
             height,
             pending_size: None,
@@ -1770,6 +1816,7 @@ impl Conn {
             }
         }
         self.windows.push(win);
+        self.apply_material(self.windows.len() - 1);
         match parent {
             None => {
                 // A commit without a buffer asks the compositor for the first configure.
@@ -1920,9 +1967,91 @@ impl Conn {
         popup
     }
 
+    /// The way this compositor blurs what is behind a surface, if it has one.
+    fn blur_way(&self) -> Option<BlurWay> {
+        if !self.effect_manager.is_null() && self.effect_capabilities & p::ext_background_effect_manager_v1::CAPABILITY_BLUR != 0 {
+            Some(BlurWay::BackgroundEffect)
+        } else if !self.kde_blur_manager.is_null() {
+            Some(BlurWay::Kde)
+        } else {
+            None
+        }
+    }
+
+    /// The material the window shows: the compositor's blur for every
+    /// material asked for, when it has one and the window is transparent.
+    fn shown_material(&self, w: &Win) -> Material {
+        match self.blur_way() {
+            Some(_) if w.transparent => w.material.closest(&[Material::Blur]),
+            _ => Material::None,
+        }
+    }
+
+    /// Make the blur behind window `i` what its material asks for. The
+    /// compositor shows the change with the surface's next frame.
+    fn apply_material(&mut self, i: usize) {
+        let w = &self.windows[i];
+        let (surface, mut effect, mut kde_blur) = (w.surface, w.effect, w.kde_blur);
+        if surface.is_null() {
+            return;
+        }
+        let wanted = self.shown_material(w) != Material::None;
+        // the way that is not used (any more) lets go of the surface
+        let way = self.blur_way().filter(|_| wanted);
+        if way != Some(BlurWay::BackgroundEffect) && !effect.is_null() {
+            self.send_destroy(effect, p::ext_background_effect_surface_v1::REQ_DESTROY);
+            effect = ptr::null_mut();
+        }
+        if way != Some(BlurWay::Kde) && !kde_blur.is_null() {
+            // org_kde_kwin_blur_manager.unset(surface: object)
+            self.send(self.kde_blur_manager, p::org_kde_kwin_blur_manager::REQ_UNSET, &mut [obj(surface)]);
+            self.send_destroy(kde_blur, p::org_kde_kwin_blur::REQ_RELEASE);
+            kde_blur = ptr::null_mut();
+        }
+        match way {
+            Some(BlurWay::BackgroundEffect) => {
+                if effect.is_null() {
+                    // get_background_effect(id: new_id, surface: object)
+                    let args = &mut [new_id(), obj(surface)];
+                    effect = self.send_new(self.effect_manager, p::ext_background_effect_manager_v1::REQ_GET_BACKGROUND_EFFECT, &p::ext_background_effect_surface_v1::INTERFACE.0, None, args);
+                }
+                // The whole surface: a region larger than any window (the
+                // compositor cuts it to the surface), so a resize needs nothing.
+                let region = self.send_new(self.compositor, p::wl_compositor::REQ_CREATE_REGION, self.core.region, None, &mut [new_id()]);
+                self.send(region, p::wl_region::REQ_ADD, &mut [int(0), int(0), int(i32::MAX), int(i32::MAX)]);
+                // set_blur_region(region: ?object)
+                self.send(effect, p::ext_background_effect_surface_v1::REQ_SET_BLUR_REGION, &mut [obj(region)]);
+                self.send_destroy(region, p::wl_region::REQ_DESTROY);
+            }
+            Some(BlurWay::Kde) => {
+                if kde_blur.is_null() {
+                    // create(id: new_id, surface: object)
+                    let args = &mut [new_id(), obj(surface)];
+                    kde_blur = self.send_new(self.kde_blur_manager, p::org_kde_kwin_blur_manager::REQ_CREATE, &p::org_kde_kwin_blur::INTERFACE.0, None, args);
+                }
+                // set_region(region: ?object): no region is the whole surface
+                self.send(kde_blur, p::org_kde_kwin_blur::REQ_SET_REGION, &mut [obj(ptr::null_mut())]);
+                self.send(kde_blur, p::org_kde_kwin_blur::REQ_COMMIT, &mut []);
+            }
+            None => {}
+        }
+        let w = &mut self.windows[i];
+        let changed = (w.effect, w.kde_blur) != (effect, kde_blur);
+        (w.effect, w.kde_blur) = (effect, kde_blur);
+        if changed {
+            // the surface's next commit carries it
+            w.redraw = true;
+            trace!("wayland: window {} blur behind it: {:?}", w.id.0, way);
+        }
+        self.flush();
+    }
+
     /// Destroys the protocol objects of a window, children first.
     fn destroy_window_objects(&self, w: &mut Win) {
         self.free_proxy(w.frame_callback);
+        self.send_destroy(w.effect, p::ext_background_effect_surface_v1::REQ_DESTROY);
+        self.send_destroy(w.kde_blur, p::org_kde_kwin_blur::REQ_RELEASE);
+        (w.effect, w.kde_blur) = (ptr::null_mut(), ptr::null_mut());
         self.send_destroy(w.exported, p::zxdg_exported_v2::REQ_DESTROY);
         self.send_destroy(w.decoration, p::zxdg_toplevel_decoration_v1::REQ_DESTROY);
         self.send_destroy(w.fractional, p::wp_fractional_scale_v1::REQ_DESTROY);
@@ -2108,6 +2237,8 @@ impl Drop for Conn {
             self.keyboard,
             self.seat,
             self.cursor_manager,
+            self.effect_manager,
+            self.kde_blur_manager,
             self.exporter,
             self.decoration_manager,
             self.fractional_manager,
@@ -2162,6 +2293,7 @@ impl WaylandBackend {
             data_device_manager: table(c"wl_data_device_manager_interface")?,
             data_device: table(c"wl_data_device_interface")?,
             data_source: table(c"wl_data_source_interface")?,
+            region: table(c"wl_region_interface")?,
         };
         let wake = WakeFd::new()?;
         // SAFETY: null means "use WAYLAND_DISPLAY / WAYLAND_SOCKET".
@@ -2185,6 +2317,9 @@ impl WaylandBackend {
             viewporter: ptr::null_mut(),
             fractional_manager: ptr::null_mut(),
             decoration_manager: ptr::null_mut(),
+            effect_manager: ptr::null_mut(),
+            effect_capabilities: 0,
+            kde_blur_manager: ptr::null_mut(),
             cursor_manager: ptr::null_mut(),
             exporter: ptr::null_mut(),
             pointer: ptr::null_mut(),
@@ -2245,14 +2380,15 @@ impl WaylandBackend {
         }
         trace!(
             "wayland: connected (viewporter: {}, fractional scale: {}, server decorations: {}, cursor shapes: {}, \
-             clipboard: {}, primary selection: {}, text input: {})",
+             clipboard: {}, primary selection: {}, text input: {}, blur behind windows: {:?})",
             !conn.viewporter.is_null(),
             !conn.fractional_manager.is_null(),
             !conn.decoration_manager.is_null(),
             !conn.cursor_manager.is_null(),
             !conn.data_device.is_null(),
             !conn.primary_device.is_null(),
-            !conn.text_input.is_null()
+            !conn.text_input.is_null(),
+            conn.blur_way()
         );
         let appearance = Watcher::new(wake.clone());
         Ok(WaylandBackend { conn: Rc::new(RefCell::new(conn)), wake, appearance })
@@ -2348,6 +2484,25 @@ impl WindowImpl for WaylandWindow {
             conn.send(conn.windows[i].toplevel, p::xdg_toplevel::REQ_SET_TITLE, &mut [wl_argument { s: title.as_ptr() }]);
             conn.flush();
         }
+    }
+
+    fn transparent(&self) -> bool {
+        // every Wayland surface can be transparent
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| conn.windows[i].transparent)
+    }
+
+    fn set_material(&mut self, material: Material) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id) {
+            conn.windows[i].material = material;
+            conn.apply_material(i);
+        }
+    }
+
+    fn material(&self) -> Material {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map_or(Material::None, |i| conn.shown_material(&conn.windows[i]))
     }
 
     fn set_size(&mut self, width: u32, height: u32) {

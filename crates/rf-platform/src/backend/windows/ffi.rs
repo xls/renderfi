@@ -183,6 +183,10 @@ pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
 pub const WS_CLIPCHILDREN: u32 = 0x0200_0000;
 pub const WS_POPUP: u32 = 0x8000_0000;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+/// The window has no surface of its own that the desktop shows: only what
+/// DirectComposition puts on it (a swapchain with alpha). GDI drawing into
+/// such a window is not shown.
+pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
 /// The window never becomes the active window (menus, tooltips).
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 pub const GWLP_USERDATA: i32 = -21;
@@ -335,6 +339,23 @@ pub const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
 /// Dark title bar. Windows 10 before version 2004 used the number 19.
 pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 pub const DWMWA_USE_IMMERSIVE_DARK_MODE_OLD: u32 = 19;
+/// The material the desktop draws behind the window (Windows 11 version
+/// 22H2 and later; older versions give an error for it).
+pub const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+/// Values of `DWMWA_SYSTEMBACKDROP_TYPE`: none, Mica, Acrylic.
+pub const DWMSBT_NONE: i32 = 1;
+pub const DWMSBT_MAINWINDOW: i32 = 2;
+pub const DWMSBT_TRANSIENTWINDOW: i32 = 3;
+
+/// How far the window frame reaches into the client area
+/// (`DwmExtendFrameIntoClientArea`). -1 everywhere: all of it.
+#[repr(C)]
+pub struct MARGINS {
+    pub left: i32,
+    pub right: i32,
+    pub top: i32,
+    pub bottom: i32,
+}
 
 // ---- GDI ----
 pub const BI_RGB: u32 = 0;
@@ -604,6 +625,7 @@ unsafe extern "system" {
 #[link(name = "dwmapi")]
 unsafe extern "system" {
     pub fn DwmSetWindowAttribute(hwnd: HWND, attribute: u32, value: *const c_void, size: u32) -> HRESULT;
+    pub fn DwmExtendFrameIntoClientArea(hwnd: HWND, margins: *const MARGINS) -> HRESULT;
     /// `color` is 0xAARRGGBB.
     pub fn DwmGetColorizationColor(color: *mut u32, opaque: *mut BOOL) -> HRESULT;
 }

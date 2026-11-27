@@ -1,11 +1,13 @@
 //! Small helpers shared by renderfi crates, so no crate keeps its own copy.
 
 pub mod json;
+mod material;
 mod mode;
 pub mod paths;
 pub mod uri;
 
 pub use json::Json;
+pub use material::{Material, MaterialQuery};
 pub use mode::Mode;
 
 use std::collections::{HashMap, HashSet};

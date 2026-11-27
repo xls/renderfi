@@ -333,3 +333,22 @@ fn keyframes_blocks() {
     let e = rf_markup::parse_stylesheet("@keyframes x { half { opacity: 1 } }").unwrap_err();
     assert!(e[0].message.contains("from, to or a percentage"), "{e:?}");
 }
+
+#[test]
+fn media_window_material() {
+    use rf_markup::{Material, MaterialQuery, parse_media_query};
+    let s = sheet(
+        "@media (window-material: blur) { .a { x: 1 } }\n\
+         @media (min-width: 10px) and (window-material: ANY) { .b {} }\n\
+         @media (window-material: none) { .c {} }",
+    );
+    let media = |i: usize| s.rules[i].media.unwrap();
+    assert_eq!(media(0).material, Some(MaterialQuery::Is(Material::Blur)));
+    assert_eq!((media(1).material, media(1).min_width), (Some(MaterialQuery::Any), Some(10.0)));
+    assert_eq!(media(2).material, Some(MaterialQuery::Is(Material::None)));
+    assert_eq!(media(0).to_string(), "(window-material: blur)");
+    assert_eq!(media(1).to_string(), "(min-width: 10px) and (window-material: any)");
+    let e = parse_media_query("(window-material: glass)").unwrap_err();
+    assert!(e.message.contains("is not a window material"), "{}", e.message);
+    assert!(parse_media_query("(window-material: blur) and (window-material: mica)").is_err());
+}

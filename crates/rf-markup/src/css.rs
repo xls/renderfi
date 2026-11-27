@@ -4,7 +4,7 @@
 
 use crate::cursor::{Cursor, MAX_DIAGNOSTICS, diag};
 use crate::selector::parse_selector_list;
-use crate::{DeclSpan, Declaration, Diagnostic, MediaQuery, Mode, Pos, Rule, RuleSpan, SheetSpans, Span, Stylesheet};
+use crate::{DeclSpan, Declaration, Diagnostic, MaterialQuery, MediaQuery, Mode, Pos, Rule, RuleSpan, SheetSpans, Span, Stylesheet};
 
 /// Parse a whole stylesheet. `base` is the position of the first char of
 /// `src`. `spans`: keep byte spans; the number is the byte offset of `src`
@@ -514,7 +514,7 @@ fn top_level_rfind_bang(v: &str) -> Option<usize> {
 /// Parse an `@media` prelude: `[screen|all and] (feature: Npx) [and (...)]*`.
 pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
     const SUPPORTED: &str =
-        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor) joined with 'and'";
+        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'";
     let mut c = Cursor::new(src, base);
     let mut mq = MediaQuery::default();
     let mut had_type = false;
@@ -541,13 +541,14 @@ pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic
                 let name = c.src[name_start..c.i].to_ascii_lowercase();
                 c.skip_ws();
                 let is_mode = name == "renderfi-mode";
+                let is_material = name == "window-material";
                 let mut unused = None;
                 let slot = match name.as_str() {
                     "min-width" => &mut mq.min_width,
                     "max-width" => &mut mq.max_width,
                     "min-height" => &mut mq.min_height,
                     "max-height" => &mut mq.max_height,
-                    _ if is_mode => &mut unused,
+                    _ if is_mode || is_material => &mut unused,
                     _ => return Err(diag(pos, format!("unsupported media feature '({name})'; {SUPPORTED}"))),
                 };
                 if c.peek() != Some(':') {
@@ -572,6 +573,13 @@ pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic
                         return Err(diag(vpos, "two different modes in one @media never hold together"));
                     }
                     mq.mode = Some(mode);
+                } else if is_material {
+                    // what the OS draws behind the window (`Material`)
+                    let material = MaterialQuery::parse(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a window material; write none, blur, mica, acrylic, vibrancy or any")))?;
+                    if mq.material.is_some_and(|m| m != material) {
+                        return Err(diag(vpos, "two different window materials in one @media never hold together"));
+                    }
+                    mq.material = Some(material);
                 } else {
                     let px = parse_px(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)")))?;
                     // Several bounds of the same kind: keep the tightest one.

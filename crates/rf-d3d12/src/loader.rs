@@ -41,6 +41,15 @@ rf_syslib::syslib! {
 }
 
 rf_syslib::syslib! {
+    /// DirectComposition: how a swapchain with alpha gets onto a window
+    /// (Windows 8 and later). Opened only for a transparent window.
+    pub struct DcompDll {
+        dynamic: ["dcomp.dll"],
+        fn DCompositionCreateDevice(dxgi_device: *mut c_void, riid: *const GUID, device: *mut *mut c_void) -> HRESULT;
+    }
+}
+
+rf_syslib::syslib! {
     /// The HLSL compiler.
     pub struct CompilerDll {
         dynamic: ["d3dcompiler_47.dll"],

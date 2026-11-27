@@ -105,6 +105,8 @@ pub trait BackendImpl {
     /// See `Platform::inject_appearance`. Only the headless backend
     /// takes it.
     fn inject_appearance(&mut self, _appearance: Appearance) {}
+    /// See `Platform::inject_materials`. Only the headless backend takes it.
+    fn inject_materials(&mut self, _has: &[crate::Material]) {}
     /// See `Platform::inject_subpixel`. Only the headless backend takes it.
     fn inject_subpixel(&mut self, _window: WindowId, _subpixel: Subpixel) {}
     /// See `Platform::set_app_handler`.
@@ -135,6 +137,16 @@ pub trait WindowImpl {
         self.screen_position()
     }
     fn set_title(&mut self, title: &str);
+    /// See `Window::is_transparent`.
+    fn transparent(&self) -> bool {
+        false
+    }
+    /// See `Window::set_material`.
+    fn set_material(&mut self, _material: crate::Material) {}
+    /// See `Window::material`: what the window shows, not what was asked.
+    fn material(&self) -> crate::Material {
+        crate::Material::None
+    }
     /// See `Window::set_size`: logical, at least 1x1.
     fn set_size(&mut self, _width: u32, _height: u32) {}
     /// See `Window::set_min_size`.

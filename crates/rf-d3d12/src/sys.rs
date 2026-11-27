@@ -185,6 +185,7 @@ pub const DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE: i32 = 2;
 pub const DXGI_USAGE_RENDER_TARGET_OUTPUT: u32 = 0x20;
 pub const DXGI_SCALING_STRETCH: i32 = 0;
 pub const DXGI_SWAP_EFFECT_FLIP_DISCARD: i32 = 4;
+pub const DXGI_ALPHA_MODE_PREMULTIPLIED: i32 = 1;
 pub const DXGI_ALPHA_MODE_IGNORE: i32 = 3;
 pub const DXGI_MWA_NO_ALT_ENTER: u32 = 2;
 
@@ -876,12 +877,34 @@ com_interface!(IDXGIFactory4(0x1bc6ea02_ef36_464f_bf0c_21ca39e5168a) {
     8 MakeWindowAssociation(window: HWND, flags: u32) -> HRESULT;
     12 EnumAdapters1(index: u32, adapter: *mut *mut c_void) -> HRESULT;
     15 CreateSwapChainForHwnd(device: *mut c_void, window: HWND, desc: *const DXGI_SWAP_CHAIN_DESC1, fullscreen: *const c_void, restrict_to_output: *mut c_void, swapchain: *mut *mut c_void) -> HRESULT;
+    24 CreateSwapChainForComposition(device: *mut c_void, desc: *const DXGI_SWAP_CHAIN_DESC1, restrict_to_output: *mut c_void, swapchain: *mut *mut c_void) -> HRESULT;
     27 EnumWarpAdapter(riid: *const GUID, adapter: *mut *mut c_void) -> HRESULT;
 });
 
 com_interface!(IDXGIFactory6(0xc1b6694f_ff09_44a9_b03c_77900a0a1d17) {
     29 EnumAdapterByGpuPreference(index: u32, preference: i32, riid: *const GUID, adapter: *mut *mut c_void) -> HRESULT;
 });
+
+// DirectComposition (dcomp.h): a tree of visuals that the desktop
+// composes over a window. Only what a swapchain with alpha needs.
+com_interface!(IDCompositionDevice(0xc37ea93a_e7aa_450d_b16f_9746cb0407f3) {
+    3 Commit() -> HRESULT;
+    6 CreateTargetForHwnd(window: HWND, topmost: BOOL, target: *mut *mut c_void) -> HRESULT;
+    7 CreateVisual(visual: *mut *mut c_void) -> HRESULT;
+});
+
+com_interface!(IDCompositionTarget(0xeacdd04c_117e_4e17_88f4_d1b12b0e3d89) {
+    3 SetRoot(visual: *mut c_void) -> HRESULT;
+});
+
+com_interface!(
+    /// Slot 15: after the two `SetOffsetX`, `SetOffsetY`, `SetTransform`
+    /// and `SetClip` each, `SetTransformParent`, `SetEffect`,
+    /// `SetBitmapInterpolationMode` and `SetBorderMode`.
+    IDCompositionVisual(0x4d93059d_097b_4651_9a60_f0f25116e2f3) {
+        15 SetContent(content: *mut c_void) -> HRESULT;
+    }
+);
 
 com_interface!(
     /// What `CreateSwapChainForHwnd` returns.

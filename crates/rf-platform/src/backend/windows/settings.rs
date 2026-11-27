@@ -14,7 +14,7 @@ use super::ffi::*;
 use crate::backend::pacer::frame_interval;
 use crate::utf16::to_wide;
 use crate::appearance::accent_rgb;
-use crate::{Appearance, Subpixel};
+use crate::{Appearance, Material, Subpixel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -112,6 +112,34 @@ pub fn set_dark_title_bar(hwnd: HWND, dark: bool) {
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, data, size);
         }
     }
+}
+
+/// Ask the desktop to draw `material` behind the window: a system backdrop
+/// (Windows 11 version 22H2 and later). Returns what the window shows now:
+/// Mica for mica, Acrylic for every other material (it is the blurred
+/// one), and none when this Windows has no system backdrops.
+///
+/// The backdrop is drawn behind the whole window, so the frame is extended
+/// over the client area: the backdrop shows wherever the window's own
+/// pixels are transparent.
+pub fn set_backdrop(hwnd: HWND, material: Material) -> Material {
+    let (kind, shown) = match material {
+        Material::None => (DWMSBT_NONE, Material::None),
+        Material::Mica => (DWMSBT_MAINWINDOW, Material::Mica),
+        _ => (DWMSBT_TRANSIENTWINDOW, Material::Acrylic),
+    };
+    let data = (&raw const kind).cast::<c_void>();
+    // SAFETY: `data` points to an i32. An attribute number that this
+    // Windows does not know gives an error and nothing else. The margins
+    // are a valid structure.
+    unsafe {
+        if DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, data, size_of::<i32>() as u32) != S_OK {
+            return Material::None;
+        }
+        let all = if shown == Material::None { 0 } else { -1 };
+        DwmExtendFrameIntoClientArea(hwnd, &MARGINS { left: all, right: all, top: all, bottom: all });
+    }
+    shown
 }
 
 /// The work area (the screen without the taskbar) of the monitor at a

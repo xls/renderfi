@@ -37,6 +37,7 @@ mod lang;
 mod images;
 pub mod locale;
 mod markup;
+mod material;
 pub mod native;
 mod query;
 pub mod scroll;
@@ -65,6 +66,7 @@ pub use rf_markup::Diagnostic;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
+pub use material::Material;
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
@@ -110,6 +112,11 @@ pub struct Ui {
     /// Named stylesheets in cascade order (later wins). A theme is one slot.
     sheets: Vec<(String, rf_markup::Stylesheet)>,
     style_index: Option<rf_markup::StyleIndex>,
+    /// The material the window shows, the last wish of the root that the
+    /// app's loop took, and the color frames start from (material.rs).
+    window_material: rf_util::Material,
+    material_wish: rf_util::Material,
+    clear_color: u32,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
     /// Language tables and the active one (lang.rs).
@@ -163,6 +170,9 @@ impl Ui {
             threads,
             sheets: Vec::new(),
             style_index: None,
+            window_material: rf_util::Material::None,
+            material_wish: rf_util::Material::None,
+            clear_color: 0xFF00_0000,
             keyframes: HashMap::new(),
             languages: lang::Languages::default(),
             input: input::InputState::default(),
@@ -462,7 +472,7 @@ impl Ui {
         props.sort_unstable();
         props.dedup();
         self.ctx.set_selector_props(props);
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_mode(&sheets, self.ctx.mode()));
+        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_window(&sheets, self.ctx.mode(), self.window_material));
     }
 
     // ---- vector images ----------------------------------------------------
@@ -760,7 +770,7 @@ impl Ui {
     /// Update, then render into `target` with the CPU backend (fatmap).
     /// The surface size sets the viewport: `surface size / scale`.
     pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
-        self.render_with(target, scale, Draw::Full(0xFF00_0000))
+        self.render_with(target, scale, Draw::Full(self.clear_color))
     }
 
     /// Update, then render into `target`, which still shows the frame this
@@ -770,7 +780,7 @@ impl Ui {
     /// device pixels: what a window has to show again. Empty: nothing
     /// changed. A window's renderer does this for every frame.
     pub fn render_changes_into(&mut self, target: &mut Surface, scale: f32, damage: &mut Vec<PixelRect>) -> FrameStats {
-        self.render_with(target, scale, Draw::Changes(0xFF00_0000, damage))
+        self.render_with(target, scale, Draw::Changes(self.clear_color, damage))
     }
 
     /// Like [`Ui::render_into`], drawn on top of what `target` shows: an

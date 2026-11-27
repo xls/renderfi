@@ -256,6 +256,50 @@ Windows is written but not yet tested on a real machine (see `docs/platforms/win
 
 **Sizes.** Everything in the UI is in *logical pixels*. A window of `1600 x 1000` logical pixels at scale 2.0 has `3200 x 2000` device pixels. Layout uses the logical size: `needs_render(pw as f32 / scale, ph as f32 / scale)`.
 
+## Transparent windows and materials
+
+A window can let the desktop show through. The OS can also draw a material behind it: the desktop, blurred and tinted.
+
+| item | what it does |
+|---|---|
+| `WindowDesc { transparent: true, .. }` | pixels with an alpha below 1 show what is behind the window. It cannot be changed later |
+| `WindowDesc { material, .. }`, `window.set_material(Material)` | ask for `Material::Blur`, `Mica`, `Acrylic` or `Vibrancy`. `Material::None` asks for nothing. The window must be transparent |
+| `window.is_transparent()` | true when the window system can do it |
+| `window.material()` | the material the window shows now. It is what the OS gave, not what you asked for |
+
+`rf_app::Renderer` does the drawing part for you. A transparent window starts each frame from nothing, and the pixels are premultiplied alpha. Text is then smoothed in gray, because subpixel text needs an opaque background.
+
+Styles ask for the material and read the answer:
+
+```css
+:root { window-material: blur; background-color: #1b2230 }
+@media (window-material: any) {
+  :root { background-color: #1b223055 }
+}
+```
+
+The root asks with `window-material`. `rf_app` gives the wish to the window and tells the styles what the window shows. Rules inside `@media (window-material: ...)` hold only for that answer. Use `any` for every material of the OS, a name for one material, and `none` for no material.
+
+So the fallback is plain CSS. Where the OS has no material, the root keeps its opaque background. Panels can still use `backdrop-filter`, which blurs the content of your own window. No app can blur what is behind its window without the OS.
+
+What each system gives:
+
+| system | transparent | material |
+|---|---|---|
+| Wayland | always | the blur of the compositor, for every material you ask for. It needs `ext-background-effect-v1` or the KDE blur protocol. Without them: none |
+| X11 | with a compositing manager and a 32 bit visual | none |
+| Windows | with the Direct3D 12 renderer | Windows 11 version 22H2 and later: `Mica` is Mica, every other material is Acrylic. Older versions: none |
+| macOS | always | `Vibrancy` is the sidebar material. Every other material is the blur behind the window |
+| headless | as asked | none, or what a test injects with `platform.inject_materials` |
+
+Limits:
+
+- On Windows the CPU renderer cannot draw into a transparent window. Such a window shows only what Direct3D 12 presents.
+- A material covers the whole window. There is no material for a part of it.
+- A compositor may ignore the alpha of a window, for example with its own opacity rules.
+
+Try it with `cargo run --release -p rf-app --example glass`. Pass `mica`, `acrylic`, `vibrancy`, `clear` or `opaque` to see the other cases. The example prints what the window system gave. `RF_RENDER_LOG=1` also prints how the Vulkan swapchain handles alpha.
+
 ## Input mapping
 
 Window events become `Input` values. The `Ui` hit-tests against the last layout, so **update before the first input** (the loop above does, because `draw` runs after each batch of events).

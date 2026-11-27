@@ -51,6 +51,9 @@ struct WindowState {
     /// `CloseRequested` was sent by a press outside.
     close_sent: bool,
     visible: bool,
+    /// `WindowDesc::transparent`, and the material asked for.
+    transparent: bool,
+    material: crate::Material,
     min_size: Option<(u32, u32)>,
     /// While fullscreen: the size to go back to.
     windowed: Option<(u32, u32)>,
@@ -66,6 +69,8 @@ struct State {
     clipboard: MimeData,
     primary: MimeData,
     appearance: Appearance,
+    /// The materials the pretend OS has (`inject_materials`).
+    materials: Vec<crate::Material>,
     /// The window `Window::focus` gave the keyboard to.
     focused: Option<WindowId>,
 }
@@ -199,6 +204,8 @@ impl BackendImpl for HeadlessBackend {
             close_sent: false,
             position: desc.position.unwrap_or_default(),
             visible: true,
+            transparent: desc.transparent,
+            material: desc.material,
             min_size: desc.min_size,
             windowed: None,
         });
@@ -274,6 +281,10 @@ impl BackendImpl for HeadlessBackend {
         }
     }
 
+    fn inject_materials(&mut self, has: &[crate::Material]) {
+        self.state.borrow_mut().materials = has.to_vec();
+    }
+
     fn inject_appearance(&mut self, appearance: Appearance) {
         let mut st = self.state.borrow_mut();
         st.appearance = appearance;
@@ -315,6 +326,23 @@ impl WindowImpl for HeadlessWindow {
     }
 
     fn set_title(&mut self, _title: &str) {}
+
+    fn transparent(&self) -> bool {
+        self.state.borrow().windows.get(&self.id.0).is_some_and(|w| w.transparent)
+    }
+
+    fn set_material(&mut self, material: crate::Material) {
+        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            w.material = material;
+        }
+    }
+
+    fn material(&self) -> crate::Material {
+        let st = self.state.borrow();
+        // like a real window system: the closest material it has, and none
+        // for a window that is not transparent
+        st.windows.get(&self.id.0).filter(|w| w.transparent).map_or(crate::Material::None, |w| w.material.closest(&st.materials))
+    }
 
     fn set_size(&mut self, width: u32, height: u32) {
         let mut st = self.state.borrow_mut();
@@ -491,6 +519,28 @@ mod tests {
 
     fn open(p: &mut Platform, w: u32, h: u32) -> Window {
         p.create_window(&WindowDesc { width: w, height: h, ..WindowDesc::default() }).unwrap()
+    }
+
+    #[test]
+    fn a_transparent_window_gets_the_closest_material_the_system_has() {
+        use crate::{Material, Platform, WindowDesc};
+        let mut p = Platform::headless();
+        let mut plain = p.create_window(&WindowDesc { material: Material::Blur, ..Default::default() }).unwrap();
+        let mut glass = p.create_window(&WindowDesc { transparent: true, material: Material::Mica, ..Default::default() }).unwrap();
+        assert!(!plain.is_transparent() && glass.is_transparent());
+        // a system without materials gives none
+        assert_eq!((plain.material(), glass.material()), (Material::None, Material::None));
+        // a compositor that can blur gives its blur for every material
+        p.inject_materials(&[Material::Blur]);
+        assert_eq!((plain.material(), glass.material()), (Material::None, Material::Blur));
+        // Windows 11: the one asked for
+        p.inject_materials(&[Material::Acrylic, Material::Mica]);
+        assert_eq!(glass.material(), Material::Mica);
+        glass.set_material(Material::Vibrancy);
+        assert_eq!(glass.material(), Material::Acrylic);
+        glass.set_material(Material::None);
+        plain.set_material(Material::Mica);
+        assert_eq!((plain.material(), glass.material()), (Material::None, Material::None), "a window that is not transparent shows none");
     }
 
     #[test]

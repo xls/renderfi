@@ -80,6 +80,7 @@ mod keysym;
 mod utf16;
 mod vkey;
 
+pub use rf_util::Material;
 pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
 
 use backend::clipboard::Want;
@@ -110,6 +111,15 @@ pub struct WindowDesc {
     /// A title bar and a frame from the window system. False: none (a
     /// splash screen, or an app that draws its own). Popups never have one.
     pub decorations: bool,
+    /// The window can show what is behind it: pixels with an alpha below 1
+    /// let the desktop through. It cannot be changed later. Draw frames
+    /// with a transparent clear color and premultiplied alpha.
+    /// [`Window::is_transparent`] says whether the window system could do
+    /// it (X11 needs a compositing manager and a 32 bit visual).
+    pub transparent: bool,
+    /// What the OS draws behind the transparent parts: see [`Material`]
+    /// and [`Window::set_material`]. Needs `transparent`.
+    pub material: Material,
 }
 
 impl Default for WindowDesc {
@@ -124,6 +134,8 @@ impl Default for WindowDesc {
             position: None,
             min_size: None,
             decorations: true,
+            transparent: false,
+            material: Material::None,
         }
     }
 }
@@ -478,6 +490,8 @@ pub struct Platform {
 /// A window. Dropping it closes the window.
 pub struct Window {
     imp: Box<dyn WindowImpl>,
+    /// The material asked for last (`set_material` does nothing for the same one).
+    material_asked: Material,
 }
 
 /// Wakes the UI thread from any thread. Get one from [`Platform::waker`].
@@ -540,7 +554,7 @@ impl Platform {
         let id = WindowId(self.next_id);
         let imp = self.backend.create_window(id, desc)?;
         self.next_id += 1;
-        Ok(Window { imp })
+        Ok(Window { imp, material_asked: desc.material })
     }
     /// Wait up to `timeout` (None = forever) for events, then return all pending
     /// events. Returns immediately when events are already queued.
@@ -563,6 +577,12 @@ impl Platform {
     /// backends ignore the call.
     pub fn inject_appearance(&mut self, appearance: Appearance) {
         self.backend.inject_appearance(appearance);
+    }
+    /// Headless only: the pretend OS has these materials
+    /// ([`Window::set_material`] gives the closest one, as a real window
+    /// system does). Real backends ignore the call.
+    pub fn inject_materials(&mut self, has: &[Material]) {
+        self.backend.inject_materials(has);
     }
     /// Headless only: `window` is now on a screen with this stripe layout
     /// ([`Window::subpixel`]), as if the user moved it to another monitor.
@@ -643,6 +663,42 @@ impl Window {
     }
     pub fn set_title(&mut self, title: &str) {
         self.imp.set_title(title);
+    }
+    /// True when the window shows what is behind it where its pixels are
+    /// not opaque: [`WindowDesc::transparent`] was asked for and the window
+    /// system can do it. X11 cannot without a compositing manager or a
+    /// 32 bit visual. A renderer then clears to transparent and gives
+    /// premultiplied alpha.
+    pub fn is_transparent(&self) -> bool {
+        self.imp.transparent()
+    }
+    /// Ask the OS to draw `material` behind the window's transparent parts
+    /// (the desktop, blurred and tinted). Each system gives the closest it
+    /// has, or none: ask [`Window::material`] afterwards.
+    ///
+    /// - Wayland: every material is the compositor's blur, through
+    ///   `ext-background-effect-v1` or KDE's `org_kde_kwin_blur`. A
+    ///   compositor with neither gives none.
+    /// - Windows 11 (22H2 or newer): `Mica` and `Acrylic` are the system
+    ///   backdrops; `Blur` and `Vibrancy` give acrylic. Older Windows: none.
+    /// - macOS: `Blur` and `Vibrancy` are a visual effect view behind the
+    ///   content; `Mica` and `Acrylic` give the same view.
+    /// - X11 and headless: none.
+    ///
+    /// A window that is not transparent shows no material.
+    pub fn set_material(&mut self, material: Material) {
+        if material != self.material_asked {
+            self.material_asked = material;
+            self.imp.set_material(material);
+        }
+    }
+    /// The material the window shows now: what the OS gave for the last
+    /// [`Window::set_material`] (or [`WindowDesc::material`]).
+    /// `Material::None` when it has none. An app without one can still
+    /// blur its own content (CSS `backdrop-filter`), but no app can blur
+    /// what is behind its window without the OS.
+    pub fn material(&self) -> Material {
+        self.imp.material()
     }
     /// Ask for a new logical size. A `Resized` event comes when the window
     /// system agrees (a tiling window manager may not; a fullscreen window

@@ -115,7 +115,7 @@ use super::ime::Preedit;
 use super::popup::place_popup;
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
 use crate::{
-    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, RawHandle, Selection, Subpixel,
+    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, Material, MimeData, Modifiers, RawHandle, Selection, Subpixel,
     WindowDesc, WindowId,
 };
 use ffi::*;
@@ -293,6 +293,14 @@ pub(super) struct WindowState {
     /// its place (`-[NSView setLayer:]`). So the layer is always asked from
     /// the view, never kept.
     pub view: Id,
+    /// `WindowDesc::transparent`: the window is not opaque and has a
+    /// clear background.
+    transparent: bool,
+    /// `NSVisualEffectView` behind `view`, owned. Nil for a window that is
+    /// not transparent. Hidden while no material is asked for.
+    effect: Id,
+    /// The material the effect view shows.
+    material: Cell<Material>,
     /// The parent window and whether the popup holds a grab.
     pub popup: Option<(WindowId, bool)>,
     /// Logical width, logical height, scale.
@@ -386,11 +394,37 @@ impl WindowState {
 
 }
 
+impl WindowState {
+    /// Show `material` behind the window's content: the visual effect view
+    /// with the blur of what is behind the window, or with the vibrant
+    /// sidebar material. Mica and acrylic (Windows) give the blur. A window
+    /// that is not transparent has no effect view and shows none.
+    fn set_material(&self, material: Material) {
+        if self.effect.is_null() {
+            return;
+        }
+        let shown = material.closest(&[Material::Blur, Material::Vibrancy]);
+        // SAFETY: main thread; the effect view lives as long as `self`.
+        unsafe {
+            match shown {
+                Material::None => msg![(); self.effect, "setHidden:", YES],
+                _ => {
+                    let kind = if shown == Material::Vibrancy { EFFECT_MATERIAL_SIDEBAR } else { EFFECT_MATERIAL_UNDER_WINDOW };
+                    msg![(); self.effect, "setMaterial:", kind];
+                    msg![(); self.effect, "setHidden:", NO];
+                }
+            }
+        }
+        self.material.set(shown);
+    }
+}
+
 impl Drop for WindowState {
     fn drop(&mut self) {
         // SAFETY: we own one reference of each (nil is fine).
         unsafe {
             rf_objc::release(self.last_mouse.get());
+            rf_objc::release(self.effect);
             rf_objc::release(self.view);
             rf_objc::release(self.window);
         }
@@ -556,15 +590,34 @@ impl BackendImpl for MacosBackend {
             // A layer-hosting view (set the layer first, then wantsLayer):
             // we own what the layer shows, AppKit never draws into it.
             let layer = rf_objc::new(class!("CALayer"));
-            msg![(); layer, "setOpaque:", YES];
+            msg![(); layer, "setOpaque:", if desc.transparent { NO } else { YES }];
             msg![(); view, "setLayer:", layer];
             msg![(); view, "setWantsLayer:", YES];
             rf_objc::release(layer);
+
+            // A transparent window: not opaque, a clear background, and a
+            // visual effect view behind our view for the OS material. Both
+            // views fill a plain container, which is the content view (our
+            // view hosts its own layer, so it can have no views inside).
+            let mut effect = NIL;
+            if desc.transparent {
+                msg![(); window, "setOpaque:", NO];
+                msg![(); window, "setBackgroundColor:", msg![Id; class!("NSColor"), "clearColor"]];
+                effect = msg![Id; msg![Id; class!("NSVisualEffectView"), "alloc"], "initWithFrame:", rect];
+                msg![(); effect, "setAutoresizingMask:", AUTORESIZE_FILL];
+                msg![(); effect, "setBlendingMode:", EFFECT_BEHIND_WINDOW];
+                msg![(); effect, "setState:", EFFECT_STATE_ACTIVE];
+                msg![(); effect, "setHidden:", YES];
+                msg![(); view, "setAutoresizingMask:", AUTORESIZE_FILL];
+            }
 
             let st = Rc::new(WindowState {
                 id,
                 window,
                 view,
+                transparent: desc.transparent,
+                effect,
+                material: Cell::new(Material::None),
                 popup: desc.popup.map(|p| (p.parent, p.grab)),
                 size: Cell::new((0, 0, 0.0)),
                 redraw: Cell::new(false),
@@ -589,7 +642,16 @@ impl BackendImpl for MacosBackend {
             view::configure(view);
             self.shared.windows.borrow_mut().push(st.clone());
 
-            msg![(); window, "setContentView:", view];
+            if effect.is_null() {
+                msg![(); window, "setContentView:", view];
+            } else {
+                let container = msg![Id; msg![Id; class!("NSView"), "alloc"], "initWithFrame:", rect];
+                msg![(); container, "addSubview:", effect];
+                msg![(); container, "addSubview:", view];
+                msg![(); window, "setContentView:", container];
+                rf_objc::release(container);
+                st.set_material(desc.material);
+            }
             msg![Bool; window, "makeFirstResponder:", view];
             msg![(); window, "setDelegate:", view];
 
@@ -742,6 +804,18 @@ impl WindowImpl for MacWindow {
     fn set_title(&mut self, title: &str) {
         // SAFETY: live window; main thread.
         unsafe { msg![(); self.st.window, "setTitle:", nsstring(title).id()] }
+    }
+
+    fn transparent(&self) -> bool {
+        self.st.transparent
+    }
+
+    fn set_material(&mut self, material: Material) {
+        self.st.set_material(material);
+    }
+
+    fn material(&self) -> Material {
+        self.st.material.get()
     }
 
     fn set_size(&mut self, width: u32, height: u32) {

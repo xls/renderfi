@@ -161,6 +161,13 @@ impl LayerTarget {
         let _ = on;
     }
 
+    /// The window is transparent (`rf_platform::Window::is_transparent`).
+    /// Nothing to do here: the layer is opaque exactly when the clear color
+    /// of a frame is, so a frame with a transparent clear color shows what
+    /// is behind the view. The same call exists on the other backends'
+    /// targets, where the swapchain must be made for it.
+    pub fn set_transparent(&mut self, _on: bool) {}
+
     /// Give the drawables the size of the next frame.
     fn resize(&mut self, width: u32, height: u32, scale: f32, opaque: bool) {
         let layer = self.layer.id();

@@ -111,6 +111,20 @@ pub const BACKING_BUFFERED: NSUInteger = 2;
 pub const BEHAVIOR_FULL_SCREEN_PRIMARY: NSUInteger = 1 << 7;
 /// `NSPopUpMenuWindowLevel`.
 pub const LEVEL_POP_UP_MENU: isize = 101;
+/// `NSViewWidthSizable | NSViewHeightSizable`: the view keeps filling its
+/// parent.
+pub const AUTORESIZE_FILL: NSUInteger = 2 | 16;
+/// `NSVisualEffectBlendingModeBehindWindow`: the view shows what is behind
+/// the window, blurred.
+pub const EFFECT_BEHIND_WINDOW: isize = 0;
+/// `NSVisualEffectStateActive`: also while the window is not the key window.
+pub const EFFECT_STATE_ACTIVE: isize = 1;
+/// `NSVisualEffectMaterialUnderWindowBackground` (macOS 10.14): the plain
+/// blur of what is behind a window.
+pub const EFFECT_MATERIAL_UNDER_WINDOW: isize = 21;
+/// `NSVisualEffectMaterialSidebar`: the vibrant material of sidebars.
+pub const EFFECT_MATERIAL_SIDEBAR: isize = 7;
+
 /// `NSWindowAbove`.
 pub const WINDOW_ABOVE: isize = 1;
 

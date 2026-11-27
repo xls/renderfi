@@ -183,6 +183,8 @@ struct XWin {
     visible: bool,
     /// Asked for with `set_fullscreen` (the window manager does it).
     fullscreen: bool,
+    /// The window lets what is behind it through (see `transparent_now`).
+    transparent: bool,
 }
 
 struct Conn {
@@ -630,6 +632,20 @@ impl Conn {
         Ok(popup::place_popup(anchor, (px.0 as i32, px.1 as i32), area))
     }
 
+    /// Can a window let what is behind it through now? It needs the 32 bit
+    /// visual (its pixels carry alpha) and a compositing manager that
+    /// reads it: the owner of the `_NET_WM_CM_S<screen>` selection.
+    fn transparent_now(&self) -> bool {
+        if self.depth != 32 {
+            return false;
+        }
+        let name = format!("_NET_WM_CM_S{}", self.screen);
+        // SAFETY: open display, an atom of this display.
+        let owner = unsafe { (self.x.XGetSelectionOwner)(self.display, self.atom(&name)) };
+        trace!("x11: compositing manager: {}", if owner != 0 { "yes" } else { "no (windows cannot be transparent)" });
+        owner != 0
+    }
+
     /// Grabs the pointer and keyboard for a popup. The window must be
     /// mapped; the server may need a moment for that, so try a few times.
     fn grab_popup(&self, window: XID) {
@@ -795,6 +811,7 @@ impl Conn {
                 resizable: desc.resizable,
                 visible: true,
                 fullscreen: false,
+                transparent: desc.transparent && self.transparent_now(),
             });
             if desc.popup.is_some_and(|p| p.grab) {
                 self.grab_popup(window);
@@ -1143,6 +1160,11 @@ impl WindowImpl for X11Window {
 
     fn subpixel(&self) -> Subpixel {
         self.conn.borrow().subpixel
+    }
+
+    fn transparent(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| conn.windows[i].transparent)
     }
 
     fn size(&self) -> (u32, u32, f32) {
