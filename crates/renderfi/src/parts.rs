@@ -115,6 +115,11 @@ pub struct Part {
     /// The id of the matching accessibility node of the widget (0: none).
     pub access: u64,
     pub children: Vec<Part>,
+    /// Real nodes inside the widget that belong to this part
+    /// ([`InspectBuilder::node`]): a dropdown in a row, the widget of a
+    /// template cell. Tools show them under the part, and a pick on one
+    /// of them gets the node, not the part ([`Ui::pick_at`]).
+    pub nodes: Vec<NodeId>,
 }
 
 impl Part {
@@ -164,6 +169,18 @@ impl Part {
             }
         }
         parts.iter().rev().find(|p| inside(&p.rect, x, y)).map(Part::key)
+    }
+
+    /// The path of the part that holds the real node `node` in its
+    /// [`Part::nodes`].
+    pub fn holding(parts: &[Part], node: NodeId) -> Option<String> {
+        let mut found = None;
+        Part::walk(parts, "", &mut |path, p| {
+            if found.is_none() && p.nodes.contains(&node) {
+                found = Some(path.to_string());
+            }
+        });
+        found
     }
 
     fn move_by(&mut self, map: &impl Fn(Rect) -> Rect) {
@@ -344,6 +361,18 @@ impl<'a> InspectBuilder<'a> {
         }
     }
 
+    /// The real node `node` belongs to the part begun last: a dropdown or a
+    /// checkbox in a row, the widget of a template cell. The node must be
+    /// inside the widget's node (others are left out). Tools show it under
+    /// the part, and a pick on it gets the node, not the part.
+    pub fn node(&mut self, node: NodeId) {
+        if let Some(p) = self.top()
+            && !p.nodes.contains(&node)
+        {
+            p.nodes.push(node);
+        }
+    }
+
     /// The part begun last is the accessibility node `id` of the widget.
     pub fn access(&mut self, id: u64) {
         if let Some(p) = self.top() {
@@ -368,7 +397,9 @@ impl<'a> InspectBuilder<'a> {
     /// [`crate::NativeWidget::inspect`]). Bounds must be local.
     pub fn add_access(&mut self, nodes: &[crate::AccessNode]) {
         for a in nodes {
+            // a real node over the widget (the widget of a template cell)
             if a.role == crate::native::EMBED {
+                self.node(a.node);
                 continue;
             }
             let kind = match a.role.as_str() {
@@ -783,6 +814,15 @@ struct Host {
     edits: Vec<PartEdit>,
 }
 
+/// What is at a point for tools ([`Ui::pick_at`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Picked {
+    /// A real node.
+    Node(NodeId),
+    /// A part: the node with the parts and the part's path.
+    Part(NodeId, String),
+}
+
 /// What came of [`Ui::set_part_property`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartSet {
@@ -910,6 +950,80 @@ impl Ui {
     /// The path of the deepest part of `node` at a window point.
     pub fn part_at(&self, node: NodeId, x: f32, y: f32) -> Option<String> {
         Part::at(&self.parts(node)?, x, y)
+    }
+
+    /// The deepest thing at a window point, for tools (an inspector's
+    /// pick, `DOM.getNodeForLocation`): a node, or a part of a node. A
+    /// node with parts is asked for new ones (as [`Ui::parts`]).
+    ///
+    /// Real nodes and parts are compared by what is inside what:
+    ///
+    /// - Outside of nodes with parts, it is the node at the point
+    ///   ([`Ui::node_at`]).
+    /// - On the node with parts itself (none of its child nodes is
+    ///   there), it is the deepest part at the point.
+    /// - On a child node of a native widget, it is the node: the widget
+    ///   paints its parts under its child nodes.
+    /// - On a real node inside a part host (a dropdown in a timeline row),
+    ///   what the parts say comes first: when a part holds the node or a
+    ///   node around it ([`InspectBuilder::node`]), the node is inside that
+    ///   part, and only a smaller part inside that part can win over it.
+    ///   Else the rectangles decide: the deepest part at the point wins
+    ///   when it is not larger than the node (a part drawn on the node, or
+    ///   the part that is the node), and the node wins when it is smaller
+    ///   (a widget inside a row).
+    pub fn pick_at(&self, x: f32, y: f32) -> Option<Picked> {
+        self.pick_at_with(x, y, &mut |n| self.parts(n))
+    }
+
+    /// [`Ui::pick_at`] with the parts of a node from `parts` (for a tool
+    /// that keeps them its own way).
+    pub fn pick_at_with(&self, x: f32, y: f32, parts: &mut dyn FnMut(NodeId) -> Option<std::sync::Arc<Vec<Part>>>) -> Option<Picked> {
+        let at = self.node_at(x, y)?;
+        let parent = |n: NodeId| self.ctx.node(n).and_then(|n| n.parent);
+        // the nearest node with parts at or above the node at the point
+        let mut host = Some(at);
+        while let Some(h) = host.filter(|&h| !self.has_parts(h)) {
+            host = parent(h);
+        }
+        let node = Some(Picked::Node(at));
+        let Some(host) = host.filter(|&h| h == at || !self.is_native(h)) else { return node };
+        let Some(list) = parts(host) else { return node };
+        if at == host {
+            return Part::at(&list, x, y).map(|path| Picked::Part(host, path)).or(node);
+        }
+        // a part holds the node or a node around it: only the parts inside that one compete
+        let mut holder = None;
+        let mut cur = Some(at);
+        while let Some(n) = cur.filter(|&n| n != host && holder.is_none()) {
+            holder = Part::holding(&list, n);
+            cur = parent(n);
+        }
+        let path = match &holder {
+            Some(o) => Part::find(&list, o).and_then(|p| Part::at(&p.children, x, y)).map(|sub| format!("{o}/{sub}")),
+            None => Part::at(&list, x, y),
+        };
+        let Some(path) = path else { return node };
+        let (Some(part), Some(rect)) = (Part::find(&list, &path), self.screen_rect(at)) else { return node };
+        let area = |r: Rect| r.width.max(0.0) * r.height.max(0.0);
+        // (a hair of slack: a part made from the node's own rectangle is as large)
+        if area(part.rect) <= area(rect) + 0.5 { Some(Picked::Part(host, path)) } else { node }
+    }
+
+    /// The part that holds the real node `node` ([`InspectBuilder::node`]):
+    /// the node with the parts and the part's path. Looks in the parts the
+    /// nodes around `node` gave last (a part host is not asked).
+    pub fn part_holding(&self, node: NodeId) -> Option<(NodeId, String)> {
+        let mut cur = self.ctx.node(node).and_then(|n| n.parent);
+        while let Some(h) = cur {
+            if self.has_parts(h)
+                && let Some(path) = self.cached_parts(h).and_then(|list| Part::holding(&list, node))
+            {
+                return Some((h, path));
+            }
+            cur = self.ctx.node(h).and_then(|n| n.parent);
+        }
+        None
     }
 
     /// The parts that `selector` finds: a node selector, `>>`, and a part

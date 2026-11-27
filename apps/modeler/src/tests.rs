@@ -814,6 +814,25 @@ fn no_view_is_inspected_while_no_tool_asks() {
 }
 
 #[test]
+fn a_pick_in_a_view_gets_the_widgets_of_its_title_and_its_objects() {
+    let t = T::new();
+    let node = t.view("view-persp");
+    let parts = t.ui.parts(node).unwrap();
+    // on the view's picture: the deepest part there (the cube, or the gizmo on it)
+    let cube_path = format!("object:{}", t.doc().scene().roots()[0].0);
+    let (x, y) = middle(&find(&parts, &cube_path).rect);
+    let deepest = t.ui.part_at(node, x, y).unwrap();
+    assert_eq!(t.ui.pick_at(x, y), Some(renderfi::Picked::Part(node, deepest)));
+    // the shading dropdown of the title is a real node over the picture
+    let select = t.ui.find_by_class("view-shading").into_iter().find(|&n| t.ui.context().tree().is_ancestor(node, n)).unwrap();
+    let r = t.ui.screen_rect(select).unwrap();
+    match t.ui.pick_at(r.x + r.width / 2.0, r.y + r.height / 2.0) {
+        Some(renderfi::Picked::Node(n)) => assert!(t.ui.context().tree().is_ancestor(select, n), "picked {n:?}"),
+        other => panic!("picked {other:?}"),
+    }
+}
+
+#[test]
 fn a_view_shows_its_camera_objects_and_gizmo_as_parts() {
     let mut t = T::new();
     // nothing selected: no gizmo
