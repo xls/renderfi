@@ -449,6 +449,11 @@ fn selector_sheet(r: &mut Rng) -> String {
         };
         css.push_str(&format!("{sel} {{ {} }}\n", r.pick(&decls)));
     }
+    // generated nodes: they count for no position, and attr() reads an attribute
+    for _ in 0..4 {
+        let (a, b) = (c(r), c(r));
+        css.push_str(&format!("{a}::before {{ content: \"x\"; padding: 2 }} {b} > {}::after {{ content: attr(kind) }}\n", c(r)));
+    }
     css
 }
 
