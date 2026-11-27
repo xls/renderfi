@@ -67,6 +67,8 @@ mod agent;
 #[cfg(feature = "agent")]
 mod edit;
 #[cfg(feature = "agent")]
+mod lang;
+#[cfg(feature = "agent")]
 mod server;
 
 pub use client::Client;

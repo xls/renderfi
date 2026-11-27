@@ -1160,6 +1160,17 @@ impl Editor {
         Ok(self.st.langs[f].key.clone())
     }
 
+    /// "Edit only this node": `node` no longer takes property `name` from
+    /// a language key. Its `<name>-key` attribute goes, and `name` gets
+    /// `text`, in the UI and in the markup. One undo step.
+    pub fn set_own_text(&mut self, ui: &mut Ui, node: NodeId, name: &str, text: &str) -> Res<()> {
+        let key_prop = format!("{name}-key");
+        self.group(ui, &format!("Set {name}"), |ed, ui| {
+            ed.set_attribute(ui, node, &key_prop, None)?;
+            ed.set_attribute(ui, node, name, Some(text))
+        })
+    }
+
     /// The file a language's changes go to: its asset path, or
     /// `lang:<code>` when the app gave it in code (it cannot be saved;
     /// [`Editor::export`] writes it). And whether it can be written.

@@ -26,7 +26,9 @@ usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
   set-rule <styleId> <name> <value>     a live edit of a rule (styleId from 'styles')
   toggle <styleId> <name> [on|off]      switch a declaration off or on
   edits | diff | revert [editId]        list, export, take back live edits
-  set <target> <name> <value>   set a property (an attribute)
+  set <target> <name> <value>   set a property (an attribute); a text with a language
+                                key changes the key's text in the language on show
+  set <target> <name> <value> --this-node   only this node: its key goes, the text is its own
   highlight <target> | unhighlight
   click <target> | hover <target> | scroll <target> <dy>
   type <text> [target]          type text (into the element, when given)
@@ -48,6 +50,12 @@ usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
   edit palette                  what can be inserted
   edit diff | save [css-file] | revert | undo | redo
   edit export <file> <path>     write a file that cannot be saved where it came from
+  lang list                     the languages: code, file, keys, which one is on show
+  lang get <key>                the key's text in every language, and the nodes that use it
+  lang set <key> <text> [--lang <code>]   a key's text (default: the language on show);
+                                in editor mode 'edit save' writes it to the language file
+  lang keys [search]            every key in every language; missing ones are marked
+  lang use <code> | lang off    show another language, or none
   methods                       every protocol method with its parameters
   call <Method> [json]          any method, with JSON parameters
 
@@ -104,13 +112,19 @@ fn text_of(v: &Json) -> String {
     }
 }
 
-/// "ok", with the app's note when the change was made but does not show
-/// (a language key wins over the property).
+/// "ok", with what the app says about the change: a text of a language
+/// key was changed in the language, and what to look at.
 fn done(result: &Json) -> String {
-    match result.get("note").as_str() {
-        Some(note) => format!("ok, but it does not show: {note}"),
+    let mut out = match result.get("note").as_str() {
+        Some(note) => format!("ok: {note}"),
         None => "ok".into(),
+    };
+    for k in ["warning", "hint"] {
+        if let Some(w) = result.get(k).as_str() {
+            out.push_str(&format!("\n{k}: {w}"));
+        }
     }
+    out
 }
 
 /// `[x y w h]` of a bounds array.
@@ -323,9 +337,92 @@ impl Cli {
         })
     }
 
+    /// `lang <what> ...`: the languages of the app.
+    fn lang(&mut self, args: &[String]) -> Out {
+        let what = args.first().map(String::as_str).ok_or("lang: say what to do: list, get, set, keys, use, off")?;
+        let rest = &args[1..];
+        let (method, params): (&str, Json) = match what {
+            "list" => ("Language.getLanguages", Json::Null),
+            "get" | "keys" => ("Language.getTable", Json::obj([("search", rest.join(" ").into())])),
+            "set" => {
+                let mut words = rest.to_vec();
+                let mut p = Json::obj::<&str>([]);
+                if let Some(k) = words.iter().position(|w| w == "--lang") {
+                    let code = words.get(k + 1).cloned().ok_or("lang set: --lang needs a code")?;
+                    words.drain(k..k + 2);
+                    p.set("code", code);
+                }
+                let [key, text @ ..] = words.as_slice() else { return Err("lang set: give a key and a text".into()) };
+                if text.is_empty() {
+                    return Err("lang set: give a key and a text".into());
+                }
+                p.set("key", key.as_str()).set("text", text.join(" "));
+                ("Language.setTranslation", p)
+            }
+            "use" => ("Language.setLanguage", Json::obj([("code", rest.first().ok_or("lang use: give a language code")?.as_str().into())])),
+            "off" => ("Language.setLanguage", Json::obj([("code", Json::Null)])),
+            other => return Err(format!("no 'lang {other}' (see rf-inspect --help)")),
+        };
+        let mut result = self.call(method, params)?;
+        if what == "get" {
+            // the one key asked for, and who uses it
+            let key = rest.first().ok_or("lang get: give a key")?;
+            let row = result.get("keys").items().iter().find(|k| k.get("key").as_str() == Some(key.as_str())).cloned();
+            let usage = self.call("Language.getKeyUsage", Json::obj([("key", key.as_str().into())]))?;
+            if self.json {
+                return Ok(Json::obj([("key", key.as_str().into()), ("row", row.into()), ("usage", usage)]).pretty());
+            }
+            let langs: Vec<String> = result.get("languages").items().iter().map(text_of).collect();
+            let row = row.unwrap_or_default();
+            let mut out: Vec<String> = langs.iter().map(|c| match row.get("values").get(c).as_str() {
+                Some(v) => format!("{c}: {v}"),
+                None => format!("{c}: (missing)"),
+            }).collect();
+            out.extend(usage.get("nodes").items().iter().map(|n| format!("used by {} id={} ({})", text_of(n.get("description")), text_of(n.get("nodeId")), text_of(n.get("property")))));
+            return Ok(out.join("\n"));
+        }
+        if self.json {
+            return Ok(result.pretty());
+        }
+        Ok(match what {
+            "list" | "use" | "off" => {
+                let lines: Vec<String> = result.get("languages").items().iter().map(|l| {
+                    let file = match (l.get("file").as_str(), l.get("writable").as_bool() == Some(true)) {
+                        (Some(f), true) => f.to_string(),
+                        (Some(f), false) => format!("{f} (cannot be written)"),
+                        (None, _) => "from code (cannot be written)".to_string(),
+                    };
+                    format!("{}{:4}{:>5} keys  {file}", if l.get("active").as_bool() == Some(true) { "* " } else { "  " }, text_of(l.get("code")), text_of(l.get("keys")))
+                }).collect();
+                if lines.is_empty() { "no languages are loaded".into() } else { lines.join("\n") }
+            }
+            "keys" => {
+                let langs: Vec<String> = result.get("languages").items().iter().map(text_of).collect();
+                let rows: Vec<String> = result.get("keys").items().iter().map(|k| {
+                    let missing = k.get("missing").items().iter().map(text_of).collect::<Vec<_>>();
+                    let mark = if missing.is_empty() { String::new() } else { format!("  (missing in {})", missing.join(", ")) };
+                    let values = langs.iter().filter_map(|c| k.get("values").get(c).as_str().map(|v| format!("{c}={v:?}"))).collect::<Vec<_>>().join(" ");
+                    format!("{}  {values}{mark}", text_of(k.get("key")))
+                }).collect();
+                if rows.is_empty() { "no keys".into() } else { rows.join("\n") }
+            }
+            _ => {
+                let file = match (result.get("file").as_str(), result.get("writeBack").as_bool() == Some(true)) {
+                    (Some(f), true) => format!("  ({f}: 'rf-inspect edit save' writes it)"),
+                    _ => String::new(),
+                };
+                result.set("note", format!("{}={:?} in '{}'{file}", text_of(result.get("key")), text_of(result.get("text")), text_of(result.get("code"))));
+                done(&result)
+            }
+        })
+    }
+
     fn run(&mut self, command: &str, args: &[String]) -> Out {
         if command == "edit" {
             return self.edit(args);
+        }
+        if command == "lang" {
+            return self.lang(args);
         }
         let none = Json::Null;
         let arg = |i: usize, what: &str| args.get(i).map(String::as_str).ok_or_else(|| format!("{command}: {what} is missing (see rf-inspect --help)"));
@@ -350,13 +447,15 @@ impl Cli {
             "box" => ("DOM.getBoxModel", self.node_params(args)?),
             "source" => ("DOM.getSource", self.node_params(args)?),
             "set-style" | "set" => {
+                let this_node = command == "set" && args.iter().any(|a| a == "--this-node");
+                let args: Vec<String> = args.iter().filter(|a| *a != "--this-node").cloned().collect();
                 let n = args.len();
                 if n < 3 {
                     return Err(format!("{command}: give a target, a name and a value"));
                 }
                 let node = self.node(&args[..n - 2])?;
                 if command == "set" {
-                    ("DOM.setAttributeValue", Json::obj([("nodeId", node), ("name", args[n - 2].as_str().into()), ("value", args[n - 1].as_str().into())]))
+                    ("DOM.setAttributeValue", Json::obj([("nodeId", node), ("name", args[n - 2].as_str().into()), ("value", args[n - 1].as_str().into()), ("thisNode", this_node.into())]))
                 } else {
                     ("CSS.setProperty", Json::obj([("styleId", format!("node:{}", text_of(&node)).into()), ("name", args[n - 2].as_str().into()), ("value", args[n - 1].as_str().into())]))
                 }

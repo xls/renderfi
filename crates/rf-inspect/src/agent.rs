@@ -32,7 +32,7 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("DOM.querySelector", "selector, nodeId?", "The first node that matches a CSS selector (inside nodeId when given). nodeId 0 when none."),
     ("DOM.querySelectorAll", "selector, nodeId?", "All nodes that match a CSS selector, in tree order."),
     ("DOM.getAttributes", "nodeId", "The properties set on the node that are not styles, as [name, value, name, value...]."),
-    ("DOM.setAttributeValue", "nodeId, name, value", "Set a property (an attribute or a style). The value is text, a number or a boolean."),
+    ("DOM.setAttributeValue", "nodeId, name, value, thisNode?", "Set a property (an attribute or a style). The value is text, a number or a boolean. A text property that comes from a language key (text with text-key, label with label-key, title, tooltip, placeholder) while a language is active: the key's text in that language changes, for every node with the key (see Language.setTranslation); thisNode true takes the key away from this node and sets the property instead."),
     ("DOM.removeAttribute", "nodeId, name", "Reset a property to its default."),
     ("DOM.getBoxModel", "nodeId", "The content, padding, border and margin boxes on screen as quads of 8 numbers, with width and height."),
     ("DOM.getNodeForLocation", "x, y", "The topmost node at a window point (also nodes that take no pointer input)."),
@@ -64,8 +64,8 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Accessibility.getPartialAXTree", "nodeId", "The accessibility node of one UI node and the nodes inside it."),
     ("Renderfi.getTypes", "", "All node types: name, base, doc, property count."),
     ("Renderfi.describeType", "name", "One node type with its properties: name, kind, enum values, default, flags, category, doc, declaredBy."),
-    ("Renderfi.getProperties", "nodeId", "Reflection of one node: its type, whether it is a native widget, and every property with its value, whether it is set, kind, category and the type that declares it."),
-    ("Renderfi.setProperty", "nodeId, name, value", "Set a property through reflection (null resets it)."),
+    ("Renderfi.getProperties", "nodeId", "Reflection of one node: its type, whether it is a native widget, and every property with its value, whether it is set, kind, category and the type that declares it. A text property with a language key while a language is active has keyed: keyProperty, key, language, template (the language's text, null when it lacks the key), file, writable, placeholders and args (the names text-args passes); shadowedBy, shadowKey and shownValue when the language's text is what shows."),
+    ("Renderfi.setProperty", "nodeId, name, value, thisNode?", "Set a property through reflection (null resets it). A text property with a language key changes the key's text, like DOM.setAttributeValue."),
     ("Renderfi.snapshot", "nodeId?, all?", "A text snapshot of the UI for AI agents: one line per element with role, name, state and a ref (the node id), indented as a tree. all: also unnamed groups."),
     ("Renderfi.dumpTree", "", "The laid-out node tree as text: type, id, classes, rect and set properties per node."),
     ("Renderfi.getBlockedActions", "", "The actions that sandboxed documents sent and their policies dropped (the latest 256 the app did not take yet): document (the container's node id), nodeId, name, event, reason."),
@@ -88,7 +88,7 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Editor.cancel", "", "End Editor.beginInsert without inserting."),
     ("Editor.duplicate", "", "A copy of each selected element right after it. Returns nodeIds."),
     ("Editor.diff", "", "What Editor.save would write: files (file, path, writable, new, diff in the unified form), notes (changes that have no file to go to) and text (all diffs)."),
-    ("Editor.save", "file?", "Write every changed markup and CSS file that can be written; stylesheets load again by hot reload. file: the CSS file new rules go to. Returns saved and skipped (file, reason): files of a bundle or text in code are skipped."),
+    ("Editor.save", "file?", "Write every changed markup, CSS and language file that can be written; stylesheets load again by hot reload. file: the CSS file new rules go to. Returns saved and skipped (file, reason): files of a bundle or text in code are skipped."),
     ("Editor.export", "file, path", "Write one file as the editor has it now to a path on disk: for markup that cannot be saved where it came from."),
     ("Editor.revert", "", "Take back every change since the last save."),
     ("Editor.undo", "", "Take the newest editor step back. done false: there was none."),
@@ -100,6 +100,11 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("DOM.insertMarkup", "targetNodeId, insertBeforeNodeId?, markup", "Add one new element (markup text) to the target, indented like the elements beside it. Returns nodeId."),
     ("DOM.wrapNodes", "nodeId or nodeIds, container?", "Put elements that follow each other into a new container: row, column (default), grid, or an element type's name. Returns the container's nodeId."),
     ("DOM.unwrapNode", "nodeId", "Put what is inside an element in its place and take the element away. Returns nodeIds."),
+    ("Language.getLanguages", "", "The languages the app knows: code, file (the asset file it came from; null when the app gave it in code), writable (Editor.save can write it), keys (how many), active; and the active code."),
+    ("Language.getTable", "code?, search?, nodeId?", "Every key of every language side by side: key, values (code -> text; only code's when given), missing (the languages without the key), used (how many nodes use it), placeholders. search: in keys and texts. nodeId: only the keys the node and the nodes inside it use."),
+    ("Language.setTranslation", "key, text, code?", "Give a key a text in a language (default: the active one). Every node with the key shows it at once. In editor mode it is an undo step of the layout editor and Editor.save writes it to the language file (only that line; a new key goes beside the keys like it). Returns code, key, file, writable, writeBack, and warning when the text drops a {placeholder} that the markup passes."),
+    ("Language.getKeyUsage", "key", "The nodes that use a key: nodeId, property (text-key, label-key...) and description."),
+    ("Language.setLanguage", "code", "Show another loaded language (null: none, every node shows its own text). Returns what Language.getLanguages returns."),
     ("CSS.extractClass", "nodeId, className", "Make the rule .className from the element's style attribute: the element gets the class and loses the attribute. Returns the rule's styleId; Editor.save writes the rule into a stylesheet file."),
 ];
 
@@ -408,17 +413,6 @@ fn rule_json(ui: &Ui, r: &StyleRule) -> Json {
     j
 }
 
-/// The answer of a call that set property `name` of `node`, with a `note`
-/// when the change does not show: a language key wins over the property.
-pub(crate) fn shadow_note(ui: &Ui, node: NodeId, name: &str, mut answer: Json) -> Json {
-    if let Some((key_prop, key, shown)) = ui.shadowed_by(node, name) {
-        let file = ui.language_file().map(|f| format!(" ({f})")).unwrap_or_default();
-        answer.set("note", format!("{name} is set, but it does not show: {key_prop}=\"{key}\" wins, and the language{file} has \"{shown}\" for it. Change that line of the language file, or take {key_prop} away."));
-        answer.set("shadowedBy", key_prop);
-    }
-    answer
-}
-
 /// The accessibility nodes of a tree in tree order.
 fn flatten<'a>(n: &'a AccessNode, out: &mut Vec<&'a AccessNode>) {
     out.push(n);
@@ -604,6 +598,10 @@ impl Agent {
     /// Call a method. See [`Outcome`].
     pub fn dispatch(&mut self, ui: &mut Ui, method: &str, params: &Json) -> Result<Outcome, Error> {
         self.refresh(ui);
+        // the languages, and text properties that come from a language key (lang.rs)
+        if let Some(done) = self.lang_call(ui, method, params) {
+            return done;
+        }
         // the layout editor's methods, and the methods that write to the markup while it edits
         if let Some(done) = self.edit_call(ui, method, params) {
             return done;
@@ -651,7 +649,7 @@ impl Agent {
             "DOM.setAttributeValue" | "Renderfi.setProperty" => {
                 let (node, name) = (p.node(ui)?, p.str("name")?);
                 ui.set(node, name, json_value(params.get("value"))?).map_err(|e| Error::failed(format!("{name}: {e}")))?;
-                done(Ok(shadow_note(ui, node, name, empty())))
+                done(Ok(empty()))
             }
             "DOM.removeAttribute" => {
                 let (node, name) = (p.node(ui)?, p.str("name")?);
@@ -892,8 +890,14 @@ impl Agent {
                     let set = ctx.get_set(node, pi.name);
                     j.set("value", value_json(ui, &set.cloned().unwrap_or_else(|| pi.default.clone()))).set("isSet", set.is_some());
                     // a language key that wins over this property: what shows is the language's text
-                    if let Some((key_prop, key, shown)) = ctx.atom_name(pi.name).and_then(|n| ui.shadowed_by(node, &n)) {
-                        j.set("shadowedBy", key_prop).set("shadowKey", key).set("shownValue", shown);
+                    if let Some(name) = ctx.atom_name(pi.name) {
+                        if let Some((key_prop, key, shown)) = ui.shadowed_by(node, &name) {
+                            j.set("shadowedBy", key_prop).set("shadowKey", key).set("shownValue", shown);
+                        }
+                        // the language key it comes from: edits change the key's text
+                        if let Some(keyed) = Agent::keyed_json(ui, node, &name) {
+                            j.set("keyed", keyed);
+                        }
                     }
                     j
                 });

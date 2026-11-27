@@ -122,9 +122,24 @@ fn a_set_from_the_command_line_shows_in_the_app() {
     assert!(tool(&mut ui, &["set-style", "#plain", "color", "#ff0000"]).starts_with("ok"));
     assert!(ui.needs_render(300.0, 200.0));
     assert_ne!(field, picture(&mut ui));
-    // the language's text wins over `text`: the tool says so
+    // a text with a language key: the key's text in the language changes, and the tool says so
     let said = tool(&mut ui, &["set", "#keyed", "text", "Other"]);
-    assert!(said.starts_with("ok, but it does not show") && said.contains("text-key=\"greeting\" wins"), "{said}");
+    assert!(said.starts_with("ok: text shows the language key 'greeting'") && said.contains("hint: changed in the running app only"), "{said}");
+    assert_eq!(ui.translate("greeting"), Some("Other"));
+    let keyed = ui.find("keyed").unwrap();
+    assert_eq!(ui.shown_text(keyed), "Other");
+    assert!(ui.needs_render(300.0, 200.0));
+    // only this node: the key goes
+    assert_eq!(tool(&mut ui, &["set", "#keyed", "text", "Mine", "--this-node"]), "ok");
+    assert_eq!((ui.shown_text(keyed).as_str(), ui.translate("greeting")), ("Mine", Some("Other")));
+    // the lang commands
+    ui.set_language_text("de", "greeting = Hallo\nonly.de = Nur");
+    assert_eq!(tool(&mut ui, &["lang", "list"]), "en      1 keys  from code (cannot be written)\n* de      2 keys  from code (cannot be written)");
+    assert!(tool(&mut ui, &["lang", "set", "greeting", "Servus", "--lang", "de"]).starts_with("ok: greeting=\"Servus\" in 'de'"));
+    assert_eq!(tool(&mut ui, &["lang", "get", "greeting"]), "en: Other\nde: Servus");
+    assert_eq!(tool(&mut ui, &["lang", "keys"]), "greeting  en=\"Other\" de=\"Servus\"\nonly.de  de=\"Nur\"  (missing in en)");
+    assert!(tool(&mut ui, &["lang", "use", "en"]).starts_with("* en"));
+    assert_eq!(ui.language(), Some("en"));
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
