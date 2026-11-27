@@ -1,0 +1,7 @@
+shape 6 cmds [1 0 0 1 0 0] stroke currentColor 3
+shape 3 cmds [1 0 0 1 0 0] stroke currentColor 3
+shape 6 cmds [1 0 0 1 0 0] fill currentColor
+--- display list
+path stroke #ff2060c0 3
+path stroke #ff2060c0 3
+path fill #ff2060c0

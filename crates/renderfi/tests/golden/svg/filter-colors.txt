@@ -1,0 +1,17 @@
+group [2 2 20 20] opacity 1 filter [Saturate(0.0)]
+  shape 5 cmds [1 0 0 1 0 0] fill #ffee5522
+group [26 2 20 20] opacity 1 filter [HueRotate(120.0)]
+  shape 5 cmds [1 0 0 1 0 0] fill #ffee5522
+group [2 26 20 20] opacity 1 filter [Matrix([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])]
+  shape 5 cmds [1 0 0 1 0 0] fill #ffee5522
+group [26 26 20 20] opacity 1 filter [Saturate(0.5), Blur(1.0)]
+  shape 5 cmds [1 0 0 1 0 0] fill #ffee5522
+--- display list
+layer opacity 1 filter 1
+  path fill #ffee5522
+layer opacity 1 filter 1
+  path fill #ffee5522
+layer opacity 1 filter 1
+  path fill #ffee5522
+layer opacity 1 filter 2
+  path fill #ffee5522
