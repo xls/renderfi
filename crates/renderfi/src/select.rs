@@ -151,8 +151,9 @@ impl Ui {
     /// text node; Shift extends the selection there is.
     pub(crate) fn text_select_down(&mut self, hit: Option<NodeId>, x: f32, y: f32, mods: Modifiers) {
         let old = self.input.text_sel.take();
-        // a press that can start an `on-drag` drag does not select
-        let start = hit.filter(|&n| self.plain_text(n).is_some() && self.find_handler(n, atoms::ON_DRAG).is_none()).map(|n| (n, self.user_select_rule(n))).filter(|(_, r)| r.selectable());
+        // a press that can start an `on-drag` drag or a drag scroll
+        // (`scroll-drag: mouse`) does not select
+        let start = hit.filter(|&n| self.plain_text(n).is_some() && self.find_handler(n, atoms::ON_DRAG).is_none() && !self.drag_scroll_armed()).map(|n| (n, self.user_select_rule(n))).filter(|(_, r)| r.selectable());
         let Some((n, rule)) = start else {
             if old.is_some() {
                 self.apply_text_selection();

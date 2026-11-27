@@ -66,7 +66,7 @@ pub const DEMOS: &[Demo] = &[
     live("layout/filter", "Filtered grid", "cards that fold away and slide over"),
     live("layout/order", "Order", "flex items placed with order"),
     live("layout/tree", "Tree", "branches that slide open"),
-    live("scrolling/snap", "Snapping carousel", "scroll-snap-type and smooth scroll_into_view"),
+    live("scrolling/snap", "Snapping carousel", "scroll-snap-type, mouse drags (scroll-drag) and smooth scroll_into_view"),
     live("scrolling/scroll-to", "Smooth scroll_to", "scroll-behavior: smooth"),
     live("scrolling/sticky", "Sticky headers", "position: sticky in a long list"),
     live("scrolling/parallax", "Parallax", "layers at three speeds"),
