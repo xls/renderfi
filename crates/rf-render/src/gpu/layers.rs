@@ -93,7 +93,7 @@ use super::{Batch, Builder, Clip, EVERYTHING, Effect, Instance, KIND_BLUR, KIND_
 use crate::damage::{DamageTracker, LooseText, View};
 use crate::effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer};
 use crate::effect_cpu::{MIN_BLUR, backdrop_rect, blur_levels, filter_levels, filter_reach, layer_rect, layer_rect_with, shadow_matrix, shadow_offset};
-use crate::fatmap::clamp_radius;
+use crate::cpu::clamp_radius;
 use crate::styled::Radii;
 use crate::{Cmd, DisplayList, Rect};
 use rf_text::FontCollection;

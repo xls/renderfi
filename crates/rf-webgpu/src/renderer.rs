@@ -106,6 +106,10 @@ impl CanvasTarget {
     /// A browser shows frames in step with the display; there is no choice.
     pub fn set_present_mode(&mut self, _mode: PresentMode) {}
 
+    /// The canvas is opaque (`alphaMode: "opaque"`): a page has no desktop
+    /// to show through, so a transparent window is drawn like any other.
+    pub fn set_transparent(&mut self, _on: bool) {}
+
     /// True once after a frame that could not be shown. A canvas always
     /// takes the frame.
     pub fn skipped(&self) -> bool {
@@ -316,6 +320,9 @@ impl WebGpuRenderer {
             PageRef::None => self.dummies[dummy].group,
             PageRef::Target(index) => self.targets.frame_groups[index],
             PageRef::Page(index) => self.pages[index].group,
+            // effect layers (filters, blend modes, backdrops) are not drawn
+            // on the web yet: their batches read an empty texture
+            PageRef::Layer(_) => self.dummies[dummy].group,
         };
         js::begin(target.view, premultiplied_rgba(clear));
         js::set_bind_group(0, self.frame_group);
