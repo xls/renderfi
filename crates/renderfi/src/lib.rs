@@ -1006,6 +1006,7 @@ impl Default for Ui {
 mod incremental_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(test)]
 mod html_tests;
 #[cfg(test)]
 mod web_tests;

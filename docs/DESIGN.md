@@ -939,8 +939,32 @@ this work; `style_bench`, the rf-timeline `timeline` example, the vterm
 | Textarea with 10,000 lines: typing | 0.20 ms | 0.20 ms |
 
 Typing in the big textarea is the text field's own work (finding the
-changed paragraphs), not layout. The terminal's typing frame now spends
-most of its 0.28 ms of UI time in the display list (0.25 ms).
+changed paragraphs), not layout. After this work the terminal's typing
+frame spent most of its UI time in the display list; the kept pieces
+(point 4 above) took that away. Measured the same way, a list in one
+piece (`RF_PAINT_FLAT=1`) against kept pieces, medians of runs in turns
+(the table above is older: the machine and the tree sizes differ a
+little; `docs/perf-log.md` has every number and the steps that led here):
+
+| Step | One piece | Kept pieces |
+|---|---|---|
+| Terminal (3201 nodes): typing, display list | 0.403 ms | 0.015 ms |
+| Terminal: typing, all UI work of the frame | 0.457 ms | 0.071 ms |
+| Timeline (1592 nodes): hover over keys, whole step | 55 µs | 14 µs |
+| Timeline: drag a key, whole step | 129 µs | 64 µs |
+| Timeline: scrub the playhead, whole step | 216 µs | 167 µs |
+| Timeline: pan, whole step | 151 µs | 125 µs |
+| Timeline: zoom, whole step | 233 µs | 202 µs |
+| Modeler (826 nodes): hover move, with display list | 8.6 µs | 3.5 µs |
+| Modeler: click (press and release, two frames) | 83.9 µs | 30.8 µs |
+| Tree view, template rows (1350 nodes): click on a plain box | 73 µs | 26.5 µs |
+| Tree view, template rows: click to select | 155 µs | 112 µs |
+| Terminal: all rows change, 50 colors per row, display list | 0.453 ms | 0.462 ms |
+| Tree view, template rows: fling frame | 71.1 µs | 68.9 µs |
+
+The last two rows are frames where everything changes or moves: they
+cost what they did. What is left in the timeline's scrub, pan and zoom
+is layout (83, 35 and 108 µs) and the native widgets' own painting.
 
 ### 2.5.2 Restyling big trees, and memory per node
 
@@ -3590,10 +3614,19 @@ Flutter was not installed):
 - 500 moving cards with shadows: 0.70 ms per frame (egui 1.5 ms,
   Electron 3.7 ms, Qt Quick 5 ms).
 - Start: 32 to 49 ms with only the Radeon Vulkan driver installed, but
-  190 to 210 ms as the machine is: the Vulkan loader also loads the
+  190 to 210 ms as the machine was: the Vulkan loader also loaded the
   installed NVIDIA driver (about 150 ms). Slint (66 to 116 ms) and Qt
-  Quick (118 to 128 ms) start faster then. A first frame from the CPU
-  renderer while Vulkan starts would remove this.
+  Quick (118 to 128 ms) started faster then.
+  **Since then** (`docs/perf-log.md`): renderfi does not load the Vulkan
+  drivers of GPU makers with no device on the PCI bus
+  (`rf-vulkan/src/drivers.rs`), does not measure the trace clock at the
+  start and does not copy its fonts. As the machine is, from the start
+  of the process to the first frame: hello 24 ms (it was 193 ms), the
+  app shell of about 1,000 elements 32 ms (it was 196 ms).
+  `RF_STARTUP_TRACE=1` prints where the time goes: of hello's 24 ms the
+  Vulkan driver takes 17 ms, the window system and the window 3 ms, the
+  first frame 1.6 ms and the whole UI (fonts, styles, markup, layout)
+  0.4 ms.
 - Live charts are a loss: 0.92 ms per frame for 4 charts of 200 points,
   egui 0.17 ms. Each canvas drawing is rebuilt per sample.
 

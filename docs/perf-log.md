@@ -133,7 +133,7 @@ frame:
 
 ### 3. No 5 ms clock measurement at the start; fonts are not copied
 
-Commit: "Start: no clock measurement...".
+Commit: "Kept pieces: a piece is made when a subtree is recorded a second time unchanged ...; start: no 5 ms clock measurement ..." (the start part).
 
 `RF_STARTUP_TRACE=1` showed 5.3 ms in "vulkan: shaders, layouts, pools".
 It was not Vulkan: the GPU renderer makes two trace lanes, and making a
@@ -154,6 +154,7 @@ The build before against the build after, seven runs each in turns:
 | hello: `vulkan: shaders, layouts, pools` | 5.23 ms | 0.16 ms |
 | hello: fonts | 0.48 ms | 0.08 ms |
 | hello: resident memory, idle (three runs each) | 40.4 MB | 39.3 MB |
+| app shell (about 1,000 elements): process start to first frame | 34.8 ms | 32.2 ms |
 
 Where the start of hello goes now (23.9 ms): the Vulkan driver 17 ms,
 the window system 2.1 ms, the first frame 1.6 ms, the window 0.7 ms, all
@@ -165,3 +166,56 @@ driver), system libraries about 6 MB, the program 5.7 MB, heap and other
 private memory 5.1 MB. So about 11 MB is renderfi's and 26 MB is the
 Vulkan driver stack. The 30 MB target cannot be met on this driver by
 changes in renderfi; with the CPU renderer hello is 21 MB.
+
+### 4. CPU renderer: 500 moving cards held 210 MB
+
+Commit: "CPU renderer: 32 MB for text line images that are not shown any more".
+
+The suspicion was the cache of shadow images. It is not: its key is the
+size, the radius, the blur and the color, so 500 cards of one size share
+one image. What grows is the cache of **text line images**
+(`rf-render/src/fatmap_text.rs`): a run of glyphs is kept as an image
+under a key that has its place in it, so text that moves in every frame
+leaves one image per frame behind, and they were kept until 128 MB were
+full. The peak follows the number of frames (87 MB after 50 frames, 208
+MB after 200, 213 MB after 600), which is how it was found. The budget
+is now 32 MB. The runs a frame draws always stay, so text that stands
+still is not made again, whatever the budget.
+
+`rf-bench-headless`, the build before against the build after, three
+runs each in turns:
+
+| Scenario | Peak resident memory | Work per frame, median | 95th percentile |
+|---|---|---|---|
+| cards (500 moving cards with text and shadows) | 213.5 → 65.6 MB | 0.551 → 0.555 ms | 0.812 → 0.883 ms |
+| editor (100,000 lines) | 52.8 → 53.0 MB | 0.003 → 0.003 ms | 0.006 → 0.005 ms |
+| list (10,000 rows, scrolled) | 79.8 → 80.1 MB | 0.206 → 0.213 ms | 0.332 → 0.328 ms |
+| app shell | 28.3 → 26.5 MB | 0.065 → 0.062 ms | 0.072 → 0.073 ms |
+| form, dashboard, hello | no change (26.6, 26.5, 14.5 MB) | no change | no change |
+
+Next for this: a run that is new could be drawn from the glyph masks
+without making an image (an image pays from the second frame on), which
+would take the rest of the 65 MB and the work of making images for text
+that moves.
+
+## Tried, and what came of it
+
+| What | Result |
+|---|---|
+| Kept pieces made at once for every big subtree | +10 to 26% in the display list part of frames where all changes; replaced by "a piece from the second record on" (section 1, versions 1 to 5) |
+| Recording a piece straight into a list of its last size, to save the copy | about 5%; removed |
+| Building the list in one piece when half of the nodes changed | no gain for scrolling, and the timeline's zoom lost its gain; reverted (it is done when more than twice as many marks as nodes came in) |
+| Looking for hello's memory in renderfi | of 39 MB resident, 26 MB are the Vulkan driver and libLLVM; the trace rings (3 MB of address space) were never resident |
+
+## What costs the most now (measured shares)
+
+| Where | Share | Note |
+|---|---|---|
+| Start of hello, 23.9 ms | Vulkan driver 17 ms (71%) | the device could be made on a second thread while the window and the UI are made: about 6 ms less for an app shell |
+| Start of the app shell, 32 ms | Vulkan 17 ms (53%), first update 3.1 ms (10%: layout 1.7, text 0.8, styles 0.6), first frame 2.5 ms, window system 3.1 ms, markup 1.0 ms, style index 0.8 ms (built twice: once per stylesheet) | |
+| Timeline scrub, 167 µs | layout 83 µs (50%), display list 19 µs, the rest is the app's own work and the native widgets' painting | |
+| Timeline zoom, 202 µs | layout 108 µs (53%) | |
+| Terminal, all rows change (50 colors per row), 3.6 ms of UI work | layout 1.96 ms (54%: styles 0.85 of it), sync of the nodes 1.03 ms (29%), display list 0.46 ms (13%) | the CPU render of that frame is 5.7 ms |
+| Tree view with template rows, wheel step, 218 µs | style and layout of the row nodes that come into view | |
+| Live charts on the GPU, 0.92 ms per frame (`bench/`) | each of the 4 drawings is a new path of 200 points per frame; a path that is replaced is drawn into a sprite as big as its box on the CPU and uploaded, every frame | not done here. A stroked line of many points as short pieces (sprites that hug the line) or as line instances in the shader would cut it; the second needs new shaders for the three GPU backends |
+| A display list command is about 200 bytes | every pass over a list (GPU builder, damage, CPU renderer) reads it | `Cmd::Path` holds two paints and a stroke style inline; a box for them would make all commands a third of the size. It changes the shape of a public enum that five crates match on, so it was left for a time when no other work is in those files |
