@@ -98,6 +98,10 @@ fn parse_time(s: &str) -> Option<f64> {
 /// Parse a `transition` value. Unknown properties are reported in `errors`.
 pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
     let mut out = Vec::new();
+    // `none`: no transitions (a rule that turns off the ones of another)
+    if value.trim() == "none" {
+        return out;
+    }
     for part in split_top(value) {
         let mut field = None;
         let mut all = false;

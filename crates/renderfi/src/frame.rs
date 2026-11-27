@@ -82,6 +82,12 @@ pub struct NodeLayout {
     pub(crate) placed: bool,
     /// The boxes that flow in this node's text, in the order of `text.inlines`.
     pub(crate) inlines: Vec<NodeId>,
+    /// A clip around the node and what is inside it, from its border box's
+    /// top left corner: a native widget placed it with
+    /// `Children::place_clipped` (an empty one: the widget did not place
+    /// it). Paint and hit tests stop at its edges; a node cut away whole
+    /// is not in the accessibility tree.
+    pub clip: Option<Rect>,
 }
 
 /// How a CSS `transform` places a node and its children.
@@ -106,6 +112,8 @@ impl NodeLayout {
 /// What the display list does when it leaves a node (bits).
 const POP_CLIP: u8 = 1;
 const POP_TRANSFORM: u8 = 2;
+/// The clip a native widget gave a child it placed (`NodeLayout::clip`).
+const POP_OWN_CLIP: u8 = 4;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -240,6 +248,15 @@ struct Local {
     /// (they are in a hidden subtree): the children have no boxes. They
     /// are asked again in every layout.
     unplaced: FastSet<NodeId>,
+    /// The clips the widgets that placed children gave them in this
+    /// layout, from each child's own top left corner (None: no clip).
+    clips: Vec<(NodeId, Option<Rect>)>,
+    /// Nodes in this layout pass that hold a changed node inside a widget
+    /// that places its children (the child itself too). A placed child not
+    /// in it, at the size it had, keeps its layout and only moves.
+    dirty: FastSet<NodeId>,
+    /// The content size each placing widget had when it last placed.
+    placer_sizes: FastMap<NodeId, (f32, f32)>,
 }
 
 impl Local {
@@ -1177,17 +1194,31 @@ impl Adapter<'_> {
         let size = crate::native::Size::new(content.width, content.height);
         let Some(rects) = hook.layout(self.ctx, node, Some(cs), self.text_env(), self, size) else { return self.drop_boxes(node) };
         self.out.borrow_mut().unplaced.remove(&node);
+        // the same room as before: children that did not change only move
+        let same_room = self.out.borrow_mut().placer_sizes.insert(node, (content.width, content.height)) == Some((content.width, content.height));
         let (mut right, mut bottom) = (0.0f32, 0.0f32);
         let children = self.ctx.node(node).map_or(&[][..], |n| &n.children);
-        for (&child, rect) in children.iter().zip(rects) {
+        for (&child, placed) in children.iter().zip(rects) {
             let shown = self.computed(child).is_some_and(|c| c.layout.display != L::Display::None);
-            let Some(rc) = rect.filter(|rc| shown && rc.x.is_finite() && rc.y.is_finite()) else {
+            let Some((rc, clip)) = placed.filter(|(rc, _)| shown && rc.x.is_finite() && rc.y.is_finite()) else {
                 self.side(|_| self.hide(child));
+                // nothing of it shows: not for hit tests, not for screen readers
+                self.out.borrow_mut().clips.push((child, Some(Rect::new(0.0, 0.0, 0.0, 0.0))));
                 continue;
             };
-            let mut tree = self;
-            let parent = L::Size { width: Some(content.width), height: Some(content.height) };
-            self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, parent, cache));
+            // the clip from the child's own corner: it moves with the child
+            let clip = clip.map(|c| Rect::new(c.x - rc.x, c.y - rc.y, c.width.max(0.0), c.height.max(0.0)));
+            self.out.borrow_mut().clips.push((child, clip));
+            let kept = same_room && {
+                let out = self.out.borrow();
+                let had = out.rects.get(child.index().unwrap()).copied().flatten();
+                !out.dirty.contains(&child) && had.is_some_and(|l| l.rect.width == rc.width && l.rect.height == rc.height)
+            };
+            if !kept {
+                let mut tree = self;
+                let parent = L::Size { width: Some(content.width), height: Some(content.height) };
+                self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, parent, cache));
+            }
             self.out.borrow_mut().edit(child, |l| {
                 l.rect.x = content.x + rc.x;
                 l.rect.y = content.y + rc.y;
@@ -1763,6 +1794,7 @@ impl FrameState {
                     transform_animating,
                     placed: false,
                     inlines: Vec::new(),
+                    clip: None,
                 });
                 None
             }
@@ -1984,6 +2016,7 @@ impl FrameState {
         rf_trace::zone!(_phase => "ui.layout");
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
         self.local.get_mut().changed.clear();
+        self.local.get_mut().dirty.clear();
         self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
@@ -2014,7 +2047,11 @@ impl FrameState {
                     for a in std::iter::successors(Some(n), |&n| parent(n)) {
                         if owner(&a) {
                             seeds.insert(a);
-                            path.drain(..).for_each(|p: NodeId| self.cache.mark(p.index().unwrap()));
+                            let mut local = self.local.borrow_mut();
+                            path.drain(..).for_each(|p: NodeId| {
+                                self.cache.mark(p.index().unwrap());
+                                local.dirty.insert(p);
+                            });
                         }
                         path.push(a);
                     }
@@ -2092,6 +2129,12 @@ impl FrameState {
             }
             while let Some((id, x, y)) = stack.pop() {
                 self.place(&env, id, x, y, &mut rebuild, &mut stack);
+            }
+        }
+        // the clips of children placed by native widgets in this layout
+        for (id, clip) in std::mem::take(&mut self.local.get_mut().clips) {
+            if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
+                l.clip = clip;
             }
         }
         // a changed node that has no place (it is inside a span, say) gives
@@ -2486,6 +2529,9 @@ impl FrameState {
                         }
                         dl.pop_clip();
                     }
+                    if leave & POP_OWN_CLIP != 0 {
+                        dl.pop_clip();
+                    }
                     if leave & POP_TRANSFORM != 0 {
                         dl.pop_transform();
                     }
@@ -2512,6 +2558,11 @@ impl FrameState {
                 }
                 let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
                 let r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                // a clip from the native widget that placed the node
+                if let Some(c) = l.clip {
+                    dl.push_clip(Rect::new(r.x + c.x, r.y + c.y, c.width, c.height), 0.0);
+                    leave |= POP_OWN_CLIP;
+                }
                 if let Some(sh) = ps.shadow {
                     let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
                     dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
@@ -2723,6 +2774,12 @@ impl FrameState {
         let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
         let inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
         if l.style.paint.clip && !inside {
+            return None;
+        }
+        // the clip of a node placed by a native widget: nothing outside it is hit
+        if let Some(c) = l.clip
+            && !(x >= r.x + c.x && y >= r.y + c.y && x < r.x + c.x + c.width && y < r.y + c.y + c.height)
+        {
             return None;
         }
         let mut child_off = off;

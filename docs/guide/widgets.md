@@ -1258,6 +1258,8 @@ Style it with CSS: `property-grid`, `prop-search`, `prop-category` (class `close
 
 A table for a lot of data, in the class of a spreadsheet: virtual in both directions, with a sticky header, frozen columns, cell selection, editing in place, sorting, and copy and paste. It has its own page: [data-grid.md](data-grid.md).
 
+Cells can be widgets and components: a `grid-template` child (or `Column::template` in Rust) makes the cells in view of one column real nodes, each with the class `grid-cell` (markup of your own sits in a `grid-cell` node). See [Widgets and components in cells](data-grid.md#widgets-and-components-in-cells).
+
 ```html
 <box style="flex-direction: column; height: 200">
   <data-grid id="table" frozen-columns="1" footer on-change="table.edit" style="flex-grow: 1"/>

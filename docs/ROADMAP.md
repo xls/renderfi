@@ -58,6 +58,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Widget registration gaps: child layout, composite trait, C text layout, nested lists, Python widget | in progress |
 | Tree-view row templates and columns | in progress |
 | Property grid and data grid | in progress |
+| Data grid template columns: widgets, components or markup in the cells in view, pooled and reused while scrolling, changes back to the source (undoable), keys into cells and back, sorting and copying by value, cells inside their gridcells for screen readers, rows of their own heights, `rfDataGridSetColumnTemplate` | done (DESIGN.md §2.8.3, guide: data-grid.md). Later: measured auto row heights, a grid source from C |
 | Widget pack 2a: toolbar, tabs, accordion, radio, segmented, progress, spinner, breadcrumbs, search/password fields | in progress |
 | Widget pack 2b: dialogs, focus scopes, toasts, combo box, date/time pickers | in progress |
 | Undo/redo, form validation, locale number/date formatting | in progress |
