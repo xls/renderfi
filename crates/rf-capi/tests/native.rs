@@ -35,6 +35,13 @@ fn float_value(v: f64) -> RfValue {
     RfValue { r#type: RF_VALUE_TYPE_FLOAT, unit: 0, integer: 0, number: [v, 0.0, 0.0, 0.0], string: std::ptr::null(), stringLength: 0 }
 }
 
+/// A node of the type `name` (rfCreateNode with only the type).
+unsafe fn make_node(ctx: RfContext, name: &str, pNode: *mut RfNode) -> RfResult {
+    let mut ci: RfNodeCreateInfo = unsafe { std::mem::zeroed() };
+    (ci.sType, ci.typeName, ci.typeNameLength) = (RF_STRUCTURE_TYPE_NODE_CREATE_INFO, name.as_ptr() as *const std::ffi::c_char, name.len());
+    unsafe { rfCreateNode(ctx, &ci, pNode) }
+}
+
 unsafe fn log<'a>(m: *mut c_void) -> (&'a mut Meter, &'a mut Log) {
     let m = unsafe { &mut *(m as *mut Meter) };
     let l = unsafe { &mut *m.log };
@@ -352,7 +359,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
         assert_eq!(rfUpdate(ctx, 400.0, 200.0), RF_SUCCESS);
         assert_eq!(l.live, 0);
         let mut again: RfNode = 0;
-        assert_eq!(rfCreateNode(ctx, atom(ctx, "meter"), &mut again), RF_SUCCESS);
+        assert_eq!(make_node(ctx, "meter", &mut again), RF_SUCCESS);
         assert_eq!(rfAppendChild(ctx, root, again), RF_SUCCESS);
         assert_eq!(rfUpdate(ctx, 400.0, 200.0), RF_SUCCESS);
         assert_eq!(l.live, 1);

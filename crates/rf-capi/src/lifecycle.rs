@@ -96,14 +96,19 @@ pub unsafe extern "C" fn rfSetNodeUserData(context: RfContext, node: RfNode, use
         if !c.remote.is_live(NodeId(node)) {
             return RF_ERROR_INVALID_HANDLE;
         }
-        let map = &mut life(c).user_data;
-        if userData.is_null() {
-            map.remove(&node);
-        } else {
-            map.insert(node, userData as usize);
-        }
+        set_user_data(c, node, userData);
         RF_SUCCESS
     })
+}
+
+/// Keep `userData` for a node (NULL: forget it).
+pub(crate) fn set_user_data(c: &CContext, node: RfNode, userData: *mut c_void) {
+    let map = &mut life(c).user_data;
+    if userData.is_null() {
+        map.remove(&node);
+    } else {
+        map.insert(node, userData as usize);
+    }
 }
 
 #[unsafe(no_mangle)]

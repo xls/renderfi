@@ -161,6 +161,8 @@ pub const RF_STRUCTURE_TYPE_TARGET_PASS: RfStructureType = 37;
 pub const RF_STRUCTURE_TYPE_UNDO_STATE: RfStructureType = 38;
 pub const RF_STRUCTURE_TYPE_GRID_EVENT: RfStructureType = 39;
 pub const RF_STRUCTURE_TYPE_GRID_COLUMN: RfStructureType = 40;
+pub const RF_STRUCTURE_TYPE_PROPERTY_VALUE: RfStructureType = 41;
+pub const RF_STRUCTURE_TYPE_NODE_CREATE_INFO: RfStructureType = 42;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1043,6 +1045,55 @@ pub struct RfRenderToPngInfo {
     pub scale: f32,
 }
 
+/// One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfPropertyValue {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The property, as rfIntern gave it. 0: use `name` instead.
+    pub property: RfAtom,
+    /// The property name, when `property` is 0.
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// The value (string data is copied). A NULL-typed value resets the property to the default.
+    pub value: RfValue,
+}
+
+/// Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfNodeCreateInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button').
+    pub typeName: *const c_char,
+    pub typeNameLength: usize,
+    /// Not 0: the node becomes a child of this node.
+    pub parent: RfNode,
+    /// 0: the node is the last child of the parent. 1: it goes to insertIndex.
+    pub hasInsertIndex: RfBool32,
+    /// The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1.
+    pub insertIndex: u32,
+    /// The id property. NULL: none.
+    pub id: *const c_char,
+    pub idLength: usize,
+    /// The class list, separated by spaces ('card wide'). NULL: none.
+    pub classes: *const c_char,
+    pub classesLength: usize,
+    /// CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none.
+    pub style: *const c_char,
+    pub styleLength: usize,
+    /// The text property. NULL: none.
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// More properties, set after the ones above, in order. NULL when propertyCount is 0.
+    pub pProperties: *const RfPropertyValue,
+    pub propertyCount: u32,
+    /// Not NULL: the node's user data (rfSetNodeUserData). Owner thread only.
+    pub userData: *mut c_void,
+}
+
 /// What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags).
 pub type RfDocumentFlags = u32;
 /// Popups of widgets in the document (menus, lists) may leave the container.
@@ -1201,6 +1252,8 @@ pub const RF_COMMAND_DETACH_NODE: RfCommandType = 4;
 pub const RF_COMMAND_SET_ROOT: RfCommandType = 5;
 /// Set the property `name` of `node` to `value`; a NULL-typed value resets it.
 pub const RF_COMMAND_SET_PROPERTY: RfCommandType = 6;
+/// Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD.
+pub const RF_COMMAND_SET_STYLE: RfCommandType = 7;
 
 /// One change for rfApplyCommands. Zero it, set sType, then the fields its type uses.
 #[repr(C)]
@@ -1221,7 +1274,7 @@ pub struct RfCommand {
     pub otherRef: u32,
     /// INSERT_CHILD: the position.
     pub index: u32,
-    /// SET_PROPERTY: the value (string data is copied).
+    /// SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied.
     pub value: RfValue,
 }
 
@@ -2119,13 +2172,15 @@ pub type PFN_rfGetTypeInfo = unsafe extern "C" fn(RfContext, RfTypeId, *mut RfTy
 pub type PFN_rfGetPropertyInfo = unsafe extern "C" fn(RfContext, RfTypeId, u32, *mut RfPropertyInfo) -> RfResult;
 pub type PFN_rfBeginTransaction = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfCommitTransaction = unsafe extern "C" fn(RfContext) -> RfResult;
-pub type PFN_rfCreateNode = unsafe extern "C" fn(RfContext, RfAtom, *mut RfNode) -> RfResult;
+pub type PFN_rfCreateNode = unsafe extern "C" fn(RfContext, *const RfNodeCreateInfo, *mut RfNode) -> RfResult;
 pub type PFN_rfDestroyNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfAppendChild = unsafe extern "C" fn(RfContext, RfNode, RfNode) -> RfResult;
 pub type PFN_rfInsertChild = unsafe extern "C" fn(RfContext, RfNode, u32, RfNode) -> RfResult;
 pub type PFN_rfDetachNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetRoot = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const RfValue) -> RfResult;
+pub type PFN_rfSetProperties = unsafe extern "C" fn(RfContext, RfNode, *const RfPropertyValue, u32) -> RfResult;
+pub type PFN_rfSetStyle = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
 pub type PFN_rfGetProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *mut RfValue) -> RfResult;
 pub type PFN_rfUpdate = unsafe extern "C" fn(RfContext, f32, f32) -> RfResult;
 pub type PFN_rfGetLayout = unsafe extern "C" fn(RfContext, RfNode, *mut RfRect) -> RfResult;
@@ -2758,6 +2813,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfDetachNode = rfDetachNode;
         const _: $crate::generated::PFN_rfSetRoot = rfSetRoot;
         const _: $crate::generated::PFN_rfSetProperty = rfSetProperty;
+        const _: $crate::generated::PFN_rfSetProperties = rfSetProperties;
+        const _: $crate::generated::PFN_rfSetStyle = rfSetStyle;
         const _: $crate::generated::PFN_rfGetProperty = rfGetProperty;
         const _: $crate::generated::PFN_rfUpdate = rfUpdate;
         const _: $crate::generated::PFN_rfGetLayout = rfGetLayout;
@@ -3128,9 +3185,11 @@ macro_rules! rf_proc_table {
             ("rfSetNodesDestroyedCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodesDestroyedCallback, unsafe extern "C" fn()>(rfSetNodesDestroyedCallback) })),
             ("rfSetOwnerBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetOwnerBudget, unsafe extern "C" fn()>(rfSetOwnerBudget) })),
             ("rfSetPartProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPartProperty, unsafe extern "C" fn()>(rfSetPartProperty) })),
+            ("rfSetProperties", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperties, unsafe extern "C" fn()>(rfSetProperties) })),
             ("rfSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperty, unsafe extern "C" fn()>(rfSetProperty) })),
             ("rfSetPropertySchema", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPropertySchema, unsafe extern "C" fn()>(rfSetPropertySchema) })),
             ("rfSetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRoot, unsafe extern "C" fn()>(rfSetRoot) })),
+            ("rfSetStyle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStyle, unsafe extern "C" fn()>(rfSetStyle) })),
             ("rfSetStylesheet", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheet, unsafe extern "C" fn()>(rfSetStylesheet) })),
             ("rfSetStylesheetFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheetFile, unsafe extern "C" fn()>(rfSetStylesheetFile) })),
             ("rfSetSubpixelOrder", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSubpixelOrder, unsafe extern "C" fn()>(rfSetSubpixelOrder) })),
@@ -3280,6 +3339,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfDetachNode", "any"),
     ("rfSetRoot", "any"),
     ("rfSetProperty", "any"),
+    ("rfSetProperties", "any"),
+    ("rfSetStyle", "owner"),
     ("rfGetProperty", "owner"),
     ("rfUpdate", "owner"),
     ("rfGetLayout", "owner"),
@@ -3725,6 +3786,32 @@ const _: () = {
     assert!(offset_of!(RfRenderToPngInfo, width) == 32);
     assert!(offset_of!(RfRenderToPngInfo, height) == 36);
     assert!(offset_of!(RfRenderToPngInfo, scale) == 40);
+    assert!(size_of::<RfPropertyValue>() == 104 && align_of::<RfPropertyValue>() == 8);
+    assert!(offset_of!(RfPropertyValue, sType) == 0);
+    assert!(offset_of!(RfPropertyValue, pNext) == 8);
+    assert!(offset_of!(RfPropertyValue, property) == 16);
+    assert!(offset_of!(RfPropertyValue, name) == 24);
+    assert!(offset_of!(RfPropertyValue, nameLength) == 32);
+    assert!(offset_of!(RfPropertyValue, value) == 40);
+    assert!(size_of::<RfNodeCreateInfo>() == 136 && align_of::<RfNodeCreateInfo>() == 8);
+    assert!(offset_of!(RfNodeCreateInfo, sType) == 0);
+    assert!(offset_of!(RfNodeCreateInfo, pNext) == 8);
+    assert!(offset_of!(RfNodeCreateInfo, typeName) == 16);
+    assert!(offset_of!(RfNodeCreateInfo, typeNameLength) == 24);
+    assert!(offset_of!(RfNodeCreateInfo, parent) == 32);
+    assert!(offset_of!(RfNodeCreateInfo, hasInsertIndex) == 40);
+    assert!(offset_of!(RfNodeCreateInfo, insertIndex) == 44);
+    assert!(offset_of!(RfNodeCreateInfo, id) == 48);
+    assert!(offset_of!(RfNodeCreateInfo, idLength) == 56);
+    assert!(offset_of!(RfNodeCreateInfo, classes) == 64);
+    assert!(offset_of!(RfNodeCreateInfo, classesLength) == 72);
+    assert!(offset_of!(RfNodeCreateInfo, style) == 80);
+    assert!(offset_of!(RfNodeCreateInfo, styleLength) == 88);
+    assert!(offset_of!(RfNodeCreateInfo, text) == 96);
+    assert!(offset_of!(RfNodeCreateInfo, textLength) == 104);
+    assert!(offset_of!(RfNodeCreateInfo, pProperties) == 112);
+    assert!(offset_of!(RfNodeCreateInfo, propertyCount) == 120);
+    assert!(offset_of!(RfNodeCreateInfo, userData) == 128);
     assert!(size_of::<RfDocumentPolicy>() == 200 && align_of::<RfDocumentPolicy>() == 8);
     assert!(offset_of!(RfDocumentPolicy, sType) == 0);
     assert!(offset_of!(RfDocumentPolicy, pNext) == 8);

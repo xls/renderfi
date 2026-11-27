@@ -28,6 +28,7 @@ mod cpu_render;
 mod component;
 mod custom;
 mod data;
+mod declarations;
 mod clipboard;
 mod deco;
 mod edit;
@@ -67,6 +68,7 @@ pub use image_cache::ImageStats;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
+pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
@@ -372,53 +374,21 @@ impl Ui {
     /// These are set on the node itself, so they beat stylesheet rules
     /// (like an inline `style` attribute).
     pub fn set_style(&mut self, node: NodeId, decls: &str) -> Result<(), Error> {
-        for decl in decls.split(';') {
-            let decl = decl.trim();
-            if decl.is_empty() {
-                continue;
-            }
-            let (k, v) = decl.split_once(':').ok_or(Error::InvalidArgument("expected `name: value`"))?;
-            self.set_declaration(node, k.trim(), v.trim())?;
-        }
-        Ok(())
+        let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, decls).map_err(|e| e.error)?;
+        self.apply_plan(node, plan)
     }
 
     /// Set one CSS declaration on the node, the way a stylesheet reads it:
     /// a property, or one of the web's shorthands (`flex: 1`, `margin: 0
     /// auto`, `inset: 0`), which sets its longhands.
     pub fn set_declaration(&mut self, node: NodeId, k: &str, v: &str) -> Result<(), Error> {
-        match self.ctx.set(node, k, v) {
-            // the last one wins: a shorthand takes its sides back
-            Ok(()) => {
-                for side in rf_markup::family_longhands(k) {
-                    if let Some(side) = self.ctx.lookup_atom(side)
-                        && self.ctx.get_set(node, side).is_some()
-                    {
-                        self.ctx.set(node, side, Value::Null)?;
-                    }
-                }
-                Ok(())
-            }
-            // the web's shorthands (`flex: 1`, `margin: 0 auto`) and
-            // value names (`font-weight: 600`): their longhands
-            Err(e) => {
-                let mut result = Ok(());
-                let mut any = false;
-                // initial, unset and revert take the node's own value away
-                // (inherit needs a stylesheet rule)
-                if ["initial", "unset", "revert"].iter().any(|w| v.eq_ignore_ascii_case(w)) && !matches!(e, Error::UnknownProperty) {
-                    return self.ctx.set(node, k, Value::Null);
-                }
-                let expanded = rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |name, value| {
-                    any = true;
-                    if result.is_ok() {
-                        // (a part can be a shorthand again: `border-width` of `border`)
-                        result = self.set_declaration(node, name, &value);
-                    }
-                });
-                if expanded == rf_markup::Expanded::Yes && any { result } else { Err(e) }
-            }
-        }
+        let mut plan = Vec::new();
+        plan_declaration(&NodeDecls { ctx: &self.ctx, node }, k, v, &mut plan)?;
+        self.apply_plan(node, plan)
+    }
+
+    fn apply_plan(&mut self, node: NodeId, plan: Vec<(Atom, Value)>) -> Result<(), Error> {
+        plan.into_iter().try_for_each(|(prop, value)| self.ctx.set(node, prop, value))
     }
 
     /// Make `child` the last child of `parent`. The child of a component
@@ -1096,3 +1066,18 @@ mod rtl_tests;
 mod component_tests;
 #[cfg(test)]
 mod clipboard_tests;
+
+/// The declarations of a node that exists: its type tells what it takes.
+struct NodeDecls<'a> {
+    ctx: &'a rf_core::Context,
+    node: NodeId,
+}
+
+impl DeclTarget for NodeDecls<'_> {
+    fn property(&self, name: &str) -> Option<Atom> {
+        self.ctx.lookup_atom(name)
+    }
+    fn takes(&self, prop: Atom, value: &Value) -> Result<(), Error> {
+        self.ctx.convert(self.node, prop, value).map(drop)
+    }
+}

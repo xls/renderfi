@@ -92,6 +92,8 @@ public enum StructureType: Int32 {
     case undoState = 38
     case gridEvent = 39
     case gridColumn = 40
+    case propertyValue = 41
+    case nodeCreateInfo = 42
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -550,6 +552,8 @@ public enum CommandType: Int32 {
     case setRoot = 5
     /// Set the property `name` of `node` to `value`; a NULL-typed value resets it.
     case setProperty = 6
+    /// Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD.
+    case setStyle = 7
     /// The C value, for the C functions.
     public var c: RfCommandType { RfCommandType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1155,10 +1159,11 @@ public final class Context {
         return res__
     }
 
-    /// Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.
-    public func createNode(_ typeName: RfAtom) throws -> Node {
+    /// Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame.
+    public func createNode(_ pCreateInfo: RfNodeCreateInfo) throws -> Node {
+        var pCreateInfo_ = pCreateInfo
         var pNode_ = RfNode()
-        let res__ = try check(rfCreateNode(handle, typeName, &pNode_), "rfCreateNode")
+        let res__ = try check(rfCreateNode(handle, &pCreateInfo_, &pNode_), "rfCreateNode")
         _ = res__
         return Node(pNode_)
     }
@@ -1197,6 +1202,19 @@ public final class Context {
     @discardableResult public func setProperty(_ node: Node, _ property: RfAtom, _ pValue: RfValue) throws -> Int32 {
         var pValue_ = pValue
         let res__ = try check(rfSetProperty(handle, node.handle, property, &pValue_), "rfSetProperty")
+        return res__
+    }
+
+    /// Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.
+    @discardableResult public func setProperties(_ node: Node, _ pValues: [RfPropertyValue]) throws -> Int32 {
+        let res__ = try check(rfSetProperties(handle, node.handle, pValues, UInt32(truncatingIfNeeded: pValues.count)), "rfSetProperties")
+        return res__
+    }
+
+    /// Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.
+    @discardableResult public func setStyle(_ node: Node, _ pCss: String) throws -> Int32 {
+        let pCss_ = Array(pCss.utf8CString)
+        let res__ = try check(rfSetStyle(handle, node.handle, pCss_, pCss_.count - 1), "rfSetStyle")
         return res__
     }
 

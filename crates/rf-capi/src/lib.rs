@@ -13,6 +13,7 @@
 
 mod app;
 mod batch;
+mod create;
 #[cfg(feature = "code-editor")]
 mod code;
 #[cfg(feature = "widgets")]
@@ -858,28 +859,6 @@ pub unsafe extern "C" fn rfCommitTransaction(context: RfContext) -> RfResult {
             tx.commit();
             RF_QUEUED
         }
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfCreateNode(context: RfContext, typeName: RfAtom, pNode: *mut RfNode) -> RfResult {
-    guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
-        if pNode.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
-        }
-        // every thread sees the types registered so far (rfRegisterType
-        // itself is an owner call)
-        if c.remote.find_type(Atom(typeName)).is_none() {
-            return RF_ERROR_UNKNOWN_TYPE;
-        }
-        // reserve the id now so it is usable immediately, wherever the op goes
-        let mut tmp = c.remote.transaction();
-        let id = tmp.create(Atom(typeName));
-        let op = tmp.into_ops().pop().unwrap();
-        unsafe { *pNode = id.0 };
-        owner::track(c, || owner::Reg::Node(id));
-        submit(c, op)
     })
 }
 
@@ -2247,6 +2226,7 @@ pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *
 
 // The compiler rejects the build if any function differs from the spec.
 pub use batch::*;
+pub use create::*;
 pub use lifecycle::*;
 #[cfg(feature = "code-editor")]
 pub use code::*;

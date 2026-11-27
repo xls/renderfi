@@ -249,6 +249,13 @@ static int setup(RfContext ctx, RfNode* root, RfNode* button) {
     CHECK(rfSetData(ctx, "title", 5, &title));
     /* ... */
 }
+
+/* Make a node in one call. */
+RfNodeCreateInfo ni = { RF_STRUCTURE_TYPE_NODE_CREATE_INFO };
+ni.typeName = "box"; ni.typeNameLength = 3;
+ni.style = "padding: 8px 16px; color: red"; ni.styleLength = strlen(ni.style);
+RfNode box;
+rfCreateNode(ctx, &ni, &box); /* type, parent, id, classes, CSS, text and properties in one call */
 ```
 
 Actions come back from a queue: `while (rfNextAction(ctx, &a) == RF_SUCCESS) { ... }`.

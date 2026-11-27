@@ -47,6 +47,8 @@ template <> inline RfContextCreateInfo init<RfContextCreateInfo>() { RfContextCr
 template <> inline RfTypeInfo init<RfTypeInfo>() { RfTypeInfo v{}; v.sType = RF_STRUCTURE_TYPE_TYPE_INFO; return v; }
 template <> inline RfPropertyInfo init<RfPropertyInfo>() { RfPropertyInfo v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO; return v; }
 template <> inline RfRenderToPngInfo init<RfRenderToPngInfo>() { RfRenderToPngInfo v{}; v.sType = RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO; return v; }
+template <> inline RfPropertyValue init<RfPropertyValue>() { RfPropertyValue v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE; return v; }
+template <> inline RfNodeCreateInfo init<RfNodeCreateInfo>() { RfNodeCreateInfo v{}; v.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO; return v; }
 template <> inline RfDocumentPolicy init<RfDocumentPolicy>() { RfDocumentPolicy v{}; v.sType = RF_STRUCTURE_TYPE_DOCUMENT_POLICY; return v; }
 template <> inline RfDocumentInfo init<RfDocumentInfo>() { RfDocumentInfo v{}; v.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO; return v; }
 template <> inline RfNodeBox init<RfNodeBox>() { RfNodeBox v{}; v.sType = RF_STRUCTURE_TYPE_NODE_BOX; return v; }
@@ -112,8 +114,8 @@ public:
     RfResult beginTransaction() { return check(ctx_, rfBeginTransaction(ctx_), "rfBeginTransaction"); }
     /// Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.
     RfResult commitTransaction() { return check(ctx_, rfCommitTransaction(ctx_), "rfCommitTransaction"); }
-    /// Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.
-    RfNode createNode(RfAtom typeName) { RfNode pNode{}; check(ctx_, rfCreateNode(ctx_, typeName, &pNode), "rfCreateNode"); return pNode; }
+    /// Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame.
+    RfNode createNode(const RfNodeCreateInfo* pCreateInfo) { RfNode pNode{}; check(ctx_, rfCreateNode(ctx_, pCreateInfo, &pNode), "rfCreateNode"); return pNode; }
     /// Destroy a node and its subtree.
     RfResult destroyNode(RfNode node) { return check(ctx_, rfDestroyNode(ctx_, node), "rfDestroyNode"); }
     /// Move `child` to the end of `parent`'s children.
@@ -126,6 +128,10 @@ public:
     RfResult setRoot(RfNode node) { return check(ctx_, rfSetRoot(ctx_, node), "rfSetRoot"); }
     /// Set a property. A NULL-typed value resets it to the default.
     RfResult setProperty(RfNode node, RfAtom property, const RfValue* pValue) { return check(ctx_, rfSetProperty(ctx_, node, property, pValue), "rfSetProperty"); }
+    /// Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.
+    RfResult setProperties(RfNode node, const RfPropertyValue* pValues, uint32_t count) { return check(ctx_, rfSetProperties(ctx_, node, pValues, count), "rfSetProperties"); }
+    /// Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.
+    RfResult setStyle(RfNode node, std::string_view pCss) { return check(ctx_, rfSetStyle(ctx_, node, pCss.data(), pCss.size()), "rfSetStyle"); }
     /// Read a property (the default when unset). String data is valid until the node changes.
     RfValue getProperty(RfNode node, RfAtom property) { RfValue pValue{}; check(ctx_, rfGetProperty(ctx_, node, property, &pValue), "rfGetProperty"); return pValue; }
     /// Frame boundary: apply queued changes, resolve styles, lay out for a viewport.

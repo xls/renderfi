@@ -1119,6 +1119,71 @@ inline void fromC(const RfRenderToPngInfo& c, M_RfRenderToPngInfo& m) {
     m.scale = (float)(c.scale);
 }
 
+// One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`.
+struct M_RfPropertyValue {
+    RfAtom property{};
+    std::string name;
+    M_RfValue value;
+};
+inline void toC(const M_RfPropertyValue& m, RfPropertyValue& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE;
+    c.pNext = nullptr;
+    c.property = m.property;
+    c.name = m.name.data();
+    c.nameLength = m.name.size();
+    toC(m.value, c.value, s);
+}
+inline void fromC(const RfPropertyValue& c, M_RfPropertyValue& m) {
+    m.property = c.property;
+    m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
+    fromC(c.value, m.value);
+}
+
+// Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs.
+struct M_RfNodeCreateInfo {
+    std::string typeName;
+    RfNode parent{};
+    bool hasInsertIndex{};
+    uint32_t insertIndex{};
+    std::string id;
+    std::string classes;
+    std::string style;
+    std::string text;
+    // pProperties: not in scripts (a pointer to RfPropertyValue without len=)
+    uint32_t propertyCount{};
+    // userData: not in scripts (a void pointer is for native code)
+};
+inline void toC(const M_RfNodeCreateInfo& m, RfNodeCreateInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
+    c.pNext = nullptr;
+    c.typeName = m.typeName.data();
+    c.typeNameLength = m.typeName.size();
+    c.parent = m.parent;
+    c.hasInsertIndex = (RfBool32)((m.hasInsertIndex) ? 1 : 0);
+    c.insertIndex = (uint32_t)(m.insertIndex);
+    c.id = m.id.data();
+    c.idLength = m.id.size();
+    c.classes = m.classes.data();
+    c.classesLength = m.classes.size();
+    c.style = m.style.data();
+    c.styleLength = m.style.size();
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+    c.propertyCount = (uint32_t)(m.propertyCount);
+}
+inline void fromC(const RfNodeCreateInfo& c, M_RfNodeCreateInfo& m) {
+    m.typeName.assign(c.typeName ? c.typeName : "", c.typeName ? c.typeNameLength : 0);
+    m.parent = c.parent;
+    m.hasInsertIndex = (c.hasInsertIndex) != 0;
+    m.insertIndex = (uint32_t)(c.insertIndex);
+    m.id.assign(c.id ? c.id : "", c.id ? c.idLength : 0);
+    m.classes.assign(c.classes ? c.classes : "", c.classes ? c.classesLength : 0);
+    m.style.assign(c.style ? c.style : "", c.style ? c.styleLength : 0);
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.propertyCount = (uint32_t)(c.propertyCount);
+}
+
 // What a document that is not trusted may do. Zero it and set sType for the strict policy: built-in elements only, no action reaches the app, no data bindings, its CSS styles only itself, default limits. Lists are UTF-8 text with the items separated by spaces.
 struct M_RfDocumentPolicy {
     RfDocumentFlags flags{};
@@ -3068,19 +3133,11 @@ void g_rfCommitTransaction(asIScriptGeneric* gen) {
 
 void g_rfCreateNode(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfAtom v0 = (RfAtom)gen->GetArgDWord(0);
+    Scratch s;
+    RfNodeCreateInfo c0{};
+    toC(*static_cast<const M_RfNodeCreateInfo*>(gen->GetArgAddress(0)), c0, s);
     RfNode o2{};
-    RfResult r = rfCreateNode(self, v0, &o2);
-    if (r < 0) { fail("rfCreateNode", r); return; }
-    gen->SetReturnObject((void*)&(o2));
-}
-
-void g_rfCreateNode_1(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    const std::string& s0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
-    RfAtom v0 = rfIntern(self, s0.data(), s0.size());
-    RfNode o2{};
-    RfResult r = rfCreateNode(self, v0, &o2);
+    RfResult r = rfCreateNode(self, &c0, &o2);
     if (r < 0) { fail("rfCreateNode", r); return; }
     gen->SetReturnObject((void*)&(o2));
 }
@@ -3144,6 +3201,26 @@ void g_rfSetProperty_1(asIScriptGeneric* gen) {
     toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(2)), c2, s);
     RfResult r = rfSetProperty(self, v0, v1, &c2);
     if (r < 0) { fail("rfSetProperty", r); return; }
+}
+
+void g_rfSetProperties(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
+    asUINT na1 = a1 ? a1->GetSize() : 0;
+    RfPropertyValue* ca1 = s.alloc<RfPropertyValue>(na1);
+    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfPropertyValue*>(a1->At(i)), ca1[i], s);
+    RfResult r = rfSetProperties(self, v0, ca1, (uint32_t)na1);
+    if (r < 0) { fail("rfSetProperties", r); return; }
+}
+
+void g_rfSetStyle(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfResult r = rfSetStyle(self, v0, a1.data(), a1.size());
+    if (r < 0) { fail("rfSetStyle", r); return; }
 }
 
 void g_rfGetProperty(asIScriptGeneric* gen) {
@@ -5061,6 +5138,8 @@ int registerAll(asIScriptEngine* e) {
         {"StructureType", "RF_STRUCTURE_TYPE_UNDO_STATE", 38},
         {"StructureType", "RF_STRUCTURE_TYPE_GRID_EVENT", 39},
         {"StructureType", "RF_STRUCTURE_TYPE_GRID_COLUMN", 40},
+        {"StructureType", "RF_STRUCTURE_TYPE_PROPERTY_VALUE", 41},
+        {"StructureType", "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", 42},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -5208,6 +5287,7 @@ int registerAll(asIScriptEngine* e) {
         {"CommandType", "RF_COMMAND_DETACH_NODE", 4},
         {"CommandType", "RF_COMMAND_SET_ROOT", 5},
         {"CommandType", "RF_COMMAND_SET_PROPERTY", 6},
+        {"CommandType", "RF_COMMAND_SET_STYLE", 7},
         {"RendererPreference", "RF_RENDERER_PREFERENCE_AUTO", 0},
         {"RendererPreference", "RF_RENDERER_PREFERENCE_GPU", 1},
         {"RendererPreference", "RF_RENDERER_PREFERENCE_CPU", 2},
@@ -5447,6 +5527,8 @@ int registerAll(asIScriptEngine* e) {
         {"TypeInfo", (int)sizeof(M_RfTypeInfo), asOBJ_VALUE | asGetTypeTraits<M_RfTypeInfo>()},
         {"PropertyInfo", (int)sizeof(M_RfPropertyInfo), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyInfo>()},
         {"RenderToPngInfo", (int)sizeof(M_RfRenderToPngInfo), asOBJ_VALUE | asGetTypeTraits<M_RfRenderToPngInfo>()},
+        {"PropertyValue", (int)sizeof(M_RfPropertyValue), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyValue>()},
+        {"NodeCreateInfo", (int)sizeof(M_RfNodeCreateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfNodeCreateInfo>()},
         {"DocumentPolicy", (int)sizeof(M_RfDocumentPolicy), asOBJ_VALUE | asGetTypeTraits<M_RfDocumentPolicy>()},
         {"DocumentInfo", (int)sizeof(M_RfDocumentInfo), asOBJ_VALUE | asGetTypeTraits<M_RfDocumentInfo>()},
         {"NodeBox", (int)sizeof(M_RfNodeBox), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeBox>()},
@@ -5544,6 +5626,12 @@ int registerAll(asIScriptEngine* e) {
         {"RenderToPngInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfRenderToPngInfo>},
         {"RenderToPngInfo", asBEHAVE_CONSTRUCT, "void f(const RenderToPngInfo &in other)", valueCopy<M_RfRenderToPngInfo>},
         {"RenderToPngInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfRenderToPngInfo>},
+        {"PropertyValue", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPropertyValue>},
+        {"PropertyValue", asBEHAVE_CONSTRUCT, "void f(const PropertyValue &in other)", valueCopy<M_RfPropertyValue>},
+        {"PropertyValue", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPropertyValue>},
+        {"NodeCreateInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfNodeCreateInfo>},
+        {"NodeCreateInfo", asBEHAVE_CONSTRUCT, "void f(const NodeCreateInfo &in other)", valueCopy<M_RfNodeCreateInfo>},
+        {"NodeCreateInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfNodeCreateInfo>},
         {"DocumentPolicy", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfDocumentPolicy>},
         {"DocumentPolicy", asBEHAVE_CONSTRUCT, "void f(const DocumentPolicy &in other)", valueCopy<M_RfDocumentPolicy>},
         {"DocumentPolicy", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfDocumentPolicy>},
@@ -5767,6 +5855,18 @@ int registerAll(asIScriptEngine* e) {
         {"RenderToPngInfo", "uint width", asOFFSET(M_RfRenderToPngInfo, width)},
         {"RenderToPngInfo", "uint height", asOFFSET(M_RfRenderToPngInfo, height)},
         {"RenderToPngInfo", "float scale", asOFFSET(M_RfRenderToPngInfo, scale)},
+        {"PropertyValue", "Atom property_", asOFFSET(M_RfPropertyValue, property)},
+        {"PropertyValue", "string name", asOFFSET(M_RfPropertyValue, name)},
+        {"PropertyValue", "Value value", asOFFSET(M_RfPropertyValue, value)},
+        {"NodeCreateInfo", "string typeName", asOFFSET(M_RfNodeCreateInfo, typeName)},
+        {"NodeCreateInfo", "Node parent", asOFFSET(M_RfNodeCreateInfo, parent)},
+        {"NodeCreateInfo", "bool hasInsertIndex", asOFFSET(M_RfNodeCreateInfo, hasInsertIndex)},
+        {"NodeCreateInfo", "uint insertIndex", asOFFSET(M_RfNodeCreateInfo, insertIndex)},
+        {"NodeCreateInfo", "string id", asOFFSET(M_RfNodeCreateInfo, id)},
+        {"NodeCreateInfo", "string classes", asOFFSET(M_RfNodeCreateInfo, classes)},
+        {"NodeCreateInfo", "string style", asOFFSET(M_RfNodeCreateInfo, style)},
+        {"NodeCreateInfo", "string text", asOFFSET(M_RfNodeCreateInfo, text)},
+        {"NodeCreateInfo", "uint propertyCount", asOFFSET(M_RfNodeCreateInfo, propertyCount)},
         {"DocumentPolicy", "DocumentFlags flags", asOFFSET(M_RfDocumentPolicy, flags)},
         {"DocumentPolicy", "string elements", asOFFSET(M_RfDocumentPolicy, elements)},
         {"DocumentPolicy", "string actions", asOFFSET(M_RfDocumentPolicy, actions)},
@@ -5987,6 +6087,8 @@ int registerAll(asIScriptEngine* e) {
         {"TypeInfo", "TypeInfo &opAssign(const TypeInfo &in other)", valueAssign<M_RfTypeInfo>},
         {"PropertyInfo", "PropertyInfo &opAssign(const PropertyInfo &in other)", valueAssign<M_RfPropertyInfo>},
         {"RenderToPngInfo", "RenderToPngInfo &opAssign(const RenderToPngInfo &in other)", valueAssign<M_RfRenderToPngInfo>},
+        {"PropertyValue", "PropertyValue &opAssign(const PropertyValue &in other)", valueAssign<M_RfPropertyValue>},
+        {"NodeCreateInfo", "NodeCreateInfo &opAssign(const NodeCreateInfo &in other)", valueAssign<M_RfNodeCreateInfo>},
         {"DocumentPolicy", "DocumentPolicy &opAssign(const DocumentPolicy &in other)", valueAssign<M_RfDocumentPolicy>},
         {"DocumentInfo", "DocumentInfo &opAssign(const DocumentInfo &in other)", valueAssign<M_RfDocumentInfo>},
         {"NodeBox", "float get_toScreen(uint index) const property", fa_RfNodeBox_toScreen_get},
@@ -6093,8 +6195,7 @@ int registerAll(asIScriptEngine* e) {
         {"Context", "PropertyInfo getPropertyInfo(TypeId type, uint index)", g_rfGetPropertyInfo},
         {"Context", "void beginTransaction()", g_rfBeginTransaction},
         {"Context", "void commitTransaction()", g_rfCommitTransaction},
-        {"Context", "Node createNode(Atom typeName)", g_rfCreateNode},
-        {"Context", "Node createNode(const string &in typeName)", g_rfCreateNode_1},
+        {"Context", "Node createNode(const NodeCreateInfo &in createInfo)", g_rfCreateNode},
         {"Context", "void destroyNode(Node node)", g_rfDestroyNode},
         {"Context", "void appendChild(Node parent, Node child)", g_rfAppendChild},
         {"Context", "void insertChild(Node parent, uint index, Node child)", g_rfInsertChild},
@@ -6102,6 +6203,8 @@ int registerAll(asIScriptEngine* e) {
         {"Context", "void setRoot(Node node)", g_rfSetRoot},
         {"Context", "void setProperty(Node node, Atom property_, const Value &in value)", g_rfSetProperty},
         {"Context", "void setProperty(Node node, const string &in property_, const Value &in value)", g_rfSetProperty_1},
+        {"Context", "void setProperties(Node node, const array<PropertyValue>@+ values)", g_rfSetProperties},
+        {"Context", "void setStyle(Node node, const string &in css)", g_rfSetStyle},
         {"Context", "Value getProperty(Node node, Atom property_)", g_rfGetProperty},
         {"Context", "Value getProperty(Node node, const string &in property_)", g_rfGetProperty_1},
         {"Context", "void update(float width, float height)", g_rfUpdate},
@@ -6451,6 +6554,20 @@ int setArg(asIScriptContext* context, asUINT arg, const RfRenderToPngInfo & valu
     M_RfRenderToPngInfo* m = new M_RfRenderToPngInfo();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfRenderToPngInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfPropertyValue & value, Holder& holder) {
+    M_RfPropertyValue* m = new M_RfPropertyValue();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfPropertyValue*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfNodeCreateInfo & value, Holder& holder) {
+    M_RfNodeCreateInfo* m = new M_RfNodeCreateInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfNodeCreateInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

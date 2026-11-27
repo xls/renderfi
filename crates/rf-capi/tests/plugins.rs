@@ -11,6 +11,13 @@ fn s(text: &str) -> (*const c_char, usize) {
     (text.as_ptr() as *const c_char, text.len())
 }
 
+/// A node of the type `name` (rfCreateNode with only the type).
+unsafe fn make_node(ctx: RfContext, name: &str, pNode: *mut RfNode) -> RfResult {
+    let mut ci: RfNodeCreateInfo = unsafe { std::mem::zeroed() };
+    (ci.sType, ci.typeName, ci.typeNameLength) = (RF_STRUCTURE_TYPE_NODE_CREATE_INFO, name.as_ptr() as *const std::ffi::c_char, name.len());
+    unsafe { rfCreateNode(ctx, &ci, pNode) }
+}
+
 unsafe fn context() -> RfContext {
     let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 1 };
     let mut ctx: RfContext = std::ptr::null_mut();
@@ -130,7 +137,7 @@ fn an_owner_takes_what_it_registered_with_it() {
         let (tn, tnl) = s("terrain-view");
         assert_eq!(rfFindType(ctx, rfIntern(ctx, tn, tnl), &mut ty), RF_SUCCESS);
         let mut app_view = 0;
-        assert_eq!(rfCreateNode(ctx, rfIntern(ctx, tn, tnl), &mut app_view), RF_SUCCESS);
+        assert_eq!(make_node(ctx, "terrain-view", &mut app_view), RF_SUCCESS);
         assert_eq!(rfAppendChild(ctx, root, app_view), RF_SUCCESS);
         frame(ctx, root);
         assert!(counts.paints >= 1);
@@ -149,7 +156,7 @@ fn an_owner_takes_what_it_registered_with_it() {
         // the type is still known, but new nodes of it get no callbacks
         let paints = counts.paints;
         let mut late = 0;
-        assert_eq!(rfCreateNode(ctx, rfIntern(ctx, tn, tnl), &mut late), RF_SUCCESS);
+        assert_eq!(make_node(ctx, "terrain-view", &mut late), RF_SUCCESS);
         assert_eq!(rfAppendChild(ctx, root, late), RF_SUCCESS);
         frame(ctx, root);
         assert_eq!(counts.paints, paints);
@@ -172,8 +179,7 @@ fn hot_reload_keeps_what_is_registered_again() {
         let mut counts = Counts { fail: true, ..Default::default() };
         let ty = register(ctx, "gauge", &mut counts);
         let mut gauge = 0;
-        let (g, gl) = s("gauge");
-        assert_eq!(rfCreateNode(ctx, rfIntern(ctx, g, gl), &mut gauge), RF_SUCCESS);
+        assert_eq!(make_node(ctx, "gauge", &mut gauge), RF_SUCCESS);
         assert_eq!(rfSetProperty(ctx, gauge, rfIntern(ctx, "width".as_ptr() as *const c_char, 5), &RfValue { r#type: RF_VALUE_TYPE_FLOAT, unit: 0, integer: 0, number: [40.0, 0.0, 0.0, 0.0], string: std::ptr::null(), stringLength: 0 }), RF_SUCCESS);
         assert_eq!(rfSetProperty(ctx, gauge, rfIntern(ctx, "height".as_ptr() as *const c_char, 6), &RfValue { r#type: RF_VALUE_TYPE_FLOAT, unit: 0, integer: 0, number: [40.0, 0.0, 0.0, 0.0], string: std::ptr::null(), stringLength: 0 }), RF_SUCCESS);
         assert_eq!(rfAppendChild(ctx, root, gauge), RF_SUCCESS);
