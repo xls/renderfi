@@ -50,18 +50,29 @@ pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
 
+#[cfg(feature = "tools")]
 mod fps;
 mod frame_clock;
 pub mod render_thread;
+#[cfg(feature = "tools")]
 mod tools;
+// without the `tools` feature: the same names, doing nothing
+#[cfg(not(feature = "tools"))]
+#[path = "no_tools.rs"]
+mod tools;
+#[cfg(not(feature = "tools"))]
+use tools::fps;
 pub use frame_clock::{FrameClock, FrameStats};
+#[cfg(feature = "tools")]
 pub use rf_inspect;
 pub use rf_render::gpu::PresentMode;
 use render_thread::{Backend, FramePacket, GpuPass, RenderThread, TargetQueue};
 use rf_render::gpu::{RenderTargets, TargetRenderer};
+#[cfg(feature = "tools")]
 pub use rf_inspector;
+#[cfg(feature = "tools")]
 pub use rf_tool;
-pub use tools::ToolHost;
+pub use tools::{OverlayFrame, ToolHost};
 
 /// The old name of [`ToolHost`], from when the profiler was the only tool.
 pub type ProfilerHost = ToolHost;
@@ -550,7 +561,7 @@ impl CpuTarget {
 
     /// Show the frame in `surface` (its changes are in `damage`), with the
     /// tools' overlays on top.
-    fn show(&mut self, overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, scale: f32) -> Result<(), String> {
+    fn show(&mut self, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) -> Result<(), String> {
         let Some(s) = self.surface.as_ref() else { return Ok(()) };
         let (pw, ph) = (s.width(), s.height());
         if overlays.is_empty() {
@@ -569,7 +580,7 @@ impl CpuTarget {
         // the app's render time is the same with and without a tool.
         let composed = self.composed.get_or_insert_with(|| Surface::new(pw.max(1), ph.max(1)));
         composed.copy_rect(s, renderfi::PixelRect::new(0, 0, pw as i32, ph as i32));
-        for rf_tool::OverlayFrame { ui: viewer, mut lane } in overlays {
+        for OverlayFrame { ui: viewer, mut lane } in overlays {
             let _lane = lane.enter();
             rf_trace::zone!("tool.draw");
             viewer.render_over(composed, scale);
@@ -820,6 +831,7 @@ impl Renderer {
         drawn
     }
 
+    #[cfg(feature = "tools")]
     /// [`Renderer::draw`] with the profiler's viewer on top while it is
     /// open over the app. The viewer is a UI of its own: its layout and
     /// drawing are recorded as the profiler's work, not the app's.
@@ -841,7 +853,7 @@ impl Renderer {
     /// lane. With a render thread the frame is handed over and this call
     /// returns before it is on the screen ([`Renderer::finish`] takes the
     /// result).
-    pub fn draw_frame(&mut self, ui: &mut Ui, overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    pub fn draw_frame(&mut self, ui: &mut Ui, overlays: Vec<OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
@@ -850,9 +862,9 @@ impl Renderer {
         follow_screen(ui, window);
         let mut fps = fps::take(window.id(), ui);
         let drawn = {
-            let mut all: Vec<rf_tool::OverlayFrame<'_>> = overlays;
+            let mut all: Vec<OverlayFrame<'_>> = overlays;
             if let Some(f) = &mut fps {
-                all.push(rf_tool::OverlayFrame { ui: &mut f.ui, lane: f.lane.lock().unwrap_or_else(|e| e.into_inner()) });
+                all.push(OverlayFrame { ui: &mut f.ui, lane: f.lane.lock().unwrap_or_else(|e| e.into_inner()) });
             }
             self.draw_layers(ui, all, window, pw, ph, scale)
         };
@@ -863,7 +875,7 @@ impl Renderer {
     }
 
     /// [`Renderer::draw_frame`] without the frame rate line.
-    fn draw_layers(&mut self, ui: &mut Ui, overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    fn draw_layers(&mut self, ui: &mut Ui, overlays: Vec<OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         let (w, h) = (pw as f32 / scale, ph as f32 / scale);
         match self {
             Renderer::Gpu { gpu, target } => {
@@ -958,11 +970,11 @@ fn target_op(job: renderfi::TargetJob) -> render_thread::TargetOp {
 /// One display list for the tools shown over the app, in order, and the
 /// lane of the first one (its GPU time is timed apart on Vulkan). Each
 /// tool's layout is recorded as the tool's work. `None`: no tool.
-fn overlay_list<'a>(mut overlays: Vec<rf_tool::OverlayFrame<'a>>, w: f32, h: f32, scale: f32) -> Option<(renderfi::DisplayList, std::sync::MutexGuard<'a, rf_trace::Lane>)> {
+fn overlay_list<'a>(mut overlays: Vec<OverlayFrame<'a>>, w: f32, h: f32, scale: f32) -> Option<(renderfi::DisplayList, std::sync::MutexGuard<'a, rf_trace::Lane>)> {
     if overlays.is_empty() {
         return None;
     }
-    let prepare = |o: &mut rf_tool::OverlayFrame| {
+    let prepare = |o: &mut OverlayFrame| {
         let _lane = o.lane.enter();
         rf_trace::zone!("tool.prepare");
         o.ui.set_pixel_scale(scale);
@@ -989,7 +1001,7 @@ fn wait_on_swapchain(window: &mut pf::Window, waitable: Option<usize>) {
 
 /// What the render thread finished comes home (see [`Renderer::finish`]).
 /// `overlays`: tools to draw over a CPU frame.
-fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, skipped: &mut bool, overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, scale: f32) {
+fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, skipped: &mut bool, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) {
     if let Some(e) = &done.error {
         eprintln!("render failed: {e}");
     }
@@ -1177,6 +1189,7 @@ pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Ve
     s.png_bytes()
 }
 
+#[cfg(feature = "tools")]
 /// Give a window event to the profiler before the app uses it: one line at
 /// the top of the event loop,
 /// `if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }`.
@@ -1352,6 +1365,7 @@ pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
     }
 }
 
+#[cfg(feature = "tools")]
 /// The profiler's Save, Load and Export JSON through the desktop's file
 /// dialogs (rf-services) instead of the path field. Once per loop turn call
 /// [`ProfilerFiles::ask`]; give each event of `Services::take_events` to
@@ -1362,6 +1376,7 @@ pub struct ProfilerFiles {
     asked: Option<(rf_services::RequestId, rf_profiler::FileAction)>,
 }
 
+#[cfg(feature = "tools")]
 impl ProfilerFiles {
     /// Turns the profiler's path field off: it asks for files from now on.
     pub fn new(profiler: &mut rf_profiler::Profiler, parent: rf_services::ParentWindow) -> ProfilerFiles {

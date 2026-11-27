@@ -68,7 +68,7 @@ pub use rf_markup::Diagnostic;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
+pub use rf_render::{DisplayList, FatmapRenderer, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
@@ -80,6 +80,26 @@ pub use rf_text;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
+
+/// The Cargo features of renderfi and whether this build has them (see
+/// docs/guide/slim-builds.md). Image decoders are in [`rf_image::Registry`].
+pub const FEATURES: &[(&str, bool)] = &[
+    ("default-fonts", cfg!(feature = "default-fonts")),
+    ("bidi", cfg!(feature = "bidi")),
+    ("color-emoji", cfg!(feature = "color-emoji")),
+    ("system-fonts", cfg!(feature = "system-fonts")),
+    ("components", cfg!(feature = "components")),
+    ("sandbox", cfg!(feature = "sandbox")),
+    ("html-preset", cfg!(feature = "html-preset")),
+    ("inspect", cfg!(feature = "inspect")),
+    ("accessibility", cfg!(feature = "accessibility")),
+    ("animations", cfg!(feature = "animations")),
+];
+
+/// True when this build of renderfi has the Cargo feature `name`.
+pub fn has_feature(name: &str) -> bool {
+    FEATURES.iter().any(|&(n, on)| n == name && on)
+}
 
 /// Fonts used for the `font-family`, `font-weight` and `font-style`
 /// properties. Make the mono faces the same as `mono` when there are none
@@ -155,6 +175,8 @@ pub struct Ui {
     html: Option<Box<html::Html>>,
     /// The nodes `::before` and `::after` rules made (generated.rs).
     generated: generated::GeneratedNodes,
+    /// Why some element types are not there, by tag (markup.rs).
+    missing_elements: HashMap<Box<str>, Box<str>>,
 }
 
 impl Ui {
@@ -165,6 +187,7 @@ impl Ui {
 
     /// `threads`: render workers. 0 = one per core, 1 = render on the calling thread.
     pub fn with_threads(threads: u32) -> Ui {
+        #[cfg_attr(not(feature = "default-fonts"), allow(unused_mut))]
         let mut ui = Ui {
             ctx: Context::new(),
             fonts: FontCollection::new(),
@@ -198,6 +221,7 @@ impl Ui {
             sandbox: Default::default(),
             html: None,
             generated: Default::default(),
+            missing_elements: HashMap::new(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -673,7 +697,7 @@ impl Ui {
             return self.update(width, height);
         }
         // the HTML preset: list items have their markers (html.rs)
-        if self.html.is_some() && self.html_sync(&stats) {
+        if self.html_preset() && self.html_sync(&stats) {
             return self.update(width, height);
         }
         // ::before and ::after: the styled nodes have their generated children (generated.rs)

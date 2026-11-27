@@ -1,0 +1,8 @@
+<box class="demo m-clamp">
+  <text class="fluid">Resize the window: this heading follows.</text>
+  <box class="panel">
+    <box class="bar a"><text>clamp(120px, 50%, 260px)</text></box>
+    <box class="bar b"><text>min(100%, 200px)</text></box>
+    <box class="bar c"><text>max(30%, 140px)</text></box>
+  </box>
+</box>

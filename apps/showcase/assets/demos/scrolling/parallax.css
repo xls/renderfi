@@ -1,0 +1,15 @@
+/* Parallax: layers that move at different speeds. Each layer is twice
+   as wide as the view and moves by half its width, so the loop has no
+   seam. Only transforms change: the compositor does it all. */
+.s-parallax .view { width: 560; height: 220; overflow: hidden; border-radius: 10;
+                    background-color: #10183a; background-gradient-to: #3a2a6a }
+.s-parallax .layer { position: absolute; left: 0; bottom: 0; width: 1120; flex-direction: row; align-items: flex-end }
+.s-parallax .layer box { flex-shrink: 0 }
+.s-parallax .far { animation: s-parallax-slide 24s linear infinite }
+.s-parallax .far box { width: 140; height: 120; margin: 0 0 0 0; border-radius: 70; background-color: #2b2f66 }
+.s-parallax .mid { animation: s-parallax-slide 12s linear infinite }
+.s-parallax .mid box { width: 80; height: 80; margin: 0 60 0 0; border-radius: 40; background-color: #3c3f86 }
+.s-parallax .near { animation: s-parallax-slide 5s linear infinite }
+.s-parallax .near box { width: 30; height: 46; margin: 0 110 0 0; border-radius: 4; background-color: #11122a }
+.s-parallax .moon { position: absolute; right: 70; top: 30; width: 40; height: 40; border-radius: 20; background-color: #f4f1c9 }
+@keyframes s-parallax-slide { from { transform: translateX(0%) } to { transform: translateX(-50%) } }

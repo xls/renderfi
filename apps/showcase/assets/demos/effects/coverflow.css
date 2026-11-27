@@ -1,0 +1,9 @@
+/* Cover flow: the <carousel> widget places its children on a 3D arc,
+   turned and faded, and glides between them. */
+.e-cover carousel { width: 600; height: 240; perspective: 900px }
+.e-cover .cover { width: 160; height: 160; border-radius: 10; align-items: center; justify-content: center }
+.e-cover .cover text { color: #ffffff; font-size: 30; font-weight: bold }
+.e-cover .c1 { background-color: #4a8cff } .e-cover .c2 { background-color: #3fb950 }
+.e-cover .c3 { background-color: #e5534b } .e-cover .c4 { background-color: #f0b429 }
+.e-cover .c5 { background-color: #8a5cff } .e-cover .c6 { background-color: #1fb5b0 }
+.e-cover .c7 { background-color: #ff7ac6 }

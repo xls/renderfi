@@ -1,0 +1,5 @@
+<box class="demo t-springs">
+  <text class="hint">linear() lists points of the curve: springs and bounces without code.</text>
+  <box class="lane"><text class="name">spring</text><box class="track"><box class="ball spring"/></box></box>
+  <box class="lane"><text class="name">bounce</text><box class="track"><box class="ball bounce"/></box></box>
+</box>

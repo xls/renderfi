@@ -1,0 +1,6 @@
+<box class="demo e-glass">
+  <box class="scene">
+    <box class="blob a"/><box class="blob b"/><box class="blob c"/>
+    <box class="pane"><text style="font-size: 18; font-weight: bold">Frosted glass</text><text>backdrop-filter: blur(18px) saturate(1.4)</text></box>
+  </box>
+</box>

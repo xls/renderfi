@@ -6,3 +6,22 @@ license.workspace = true
 description = "renderfi image decoders (PNG, JPEG, inflate) with no dependencies, and a pluggable decoder registry"
 
 [dependencies]
+
+# One feature per decoder; PNG is always built. Animated playback follows the
+# decoders that are present (PNG for APNG, `gif`, `webp`).
+[features]
+default = ["jpeg", "webp", "gif", "tiff", "bmp", "ico", "tga", "qoi", "psd", "hdr", "dds"]
+jpeg = []
+webp = []
+gif = []
+tiff = []
+# BMP and DIB, and the BMP encoder.
+bmp = []
+# ICO and CUR hold PNG or BMP images.
+ico = ["bmp"]
+tga = []
+qoi = []
+psd = []
+hdr = []
+# DirectDraw Surface with BC1 to BC7 block textures.
+dds = []

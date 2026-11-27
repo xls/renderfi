@@ -1,0 +1,5 @@
+<box class="demo e-grad">
+  <box class="row">
+    <box class="g linear"/><box class="g radial"/><box class="g conic"/><box class="g stripes"/>
+  </box>
+</box>

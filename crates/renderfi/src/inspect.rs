@@ -238,8 +238,9 @@ impl Ui {
 
     /// True when the markup and CSS parsers keep source positions (files
     /// and byte spans): in debug and editor mode, or when asked for.
+    /// Never without the `inspect` feature: then no node has a source.
     pub fn source_positions(&self) -> bool {
-        self.tools.positions.unwrap_or(self.ctx.mode().is_debug())
+        cfg!(feature = "inspect") && self.tools.positions.unwrap_or(self.ctx.mode().is_debug())
     }
 
     /// Keep source positions or not, whatever the mode. It counts for
@@ -254,7 +255,7 @@ impl Ui {
 
     /// How markup and CSS are parsed now.
     pub(crate) fn parse_options(&self) -> ParseOptions {
-        ParseOptions { spans: self.source_positions(), html: self.html.is_some() }
+        ParseOptions { spans: self.source_positions(), html: self.html_preset() }
     }
 
     /// Remember that `node` was built from node `i` of `doc`.

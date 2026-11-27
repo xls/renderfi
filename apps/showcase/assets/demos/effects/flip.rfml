@@ -1,0 +1,6 @@
+<box class="demo e-flip">
+  <button class="switch try" on-click="toggle"><text>Flip</text></button>
+  <box class="scene">
+    <box class="card"><box class="face front"><text>Front</text></box><box class="face back"><text>Back</text></box></box>
+  </box>
+</box>

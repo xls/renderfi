@@ -78,6 +78,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Sandbox for documents that are not trusted: `Ui::load_document` with a `DocumentPolicy` (contained drawing, element and action lists, origin policy, limits while parsing and decoding, scoped style, data paths), signed bundles (Ed25519), C API, fuzz test, `examples/remote_ui` | done |
 | Sandbox, later: a time budget per document, frame limits for animations of the app's own loads, limits for fonts when documents can load them, the decoder cases listed in docs/security.md "What is left" | planned |
 | Rich text editor (styled spans, lists, links, embeds) | planned |
+| The showcase app (`apps/showcase`): every CSS animation, transition and effect as a live demo with its CSS and markup in code editors that apply as you type (parse problems inline), Replay, Reset, a speed slider (the UI clock, 0.1x to 2x), a stress switch (50 to 500 copies), reduced motion, frame rate line and profiler, skins; demos for the effects work wait behind a card until this build has their CSS; headless tests of every demo with golden frames | done (guide: showcase.md). Later: the effects demos light up as the effects work lands |
 | Native widgets can transform and fade the children they place (`Children::place_with`); `<carousel>` widget and a custom-carousel guide example | planned (with effect layers) |
 | Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap, find, editor services): `rf_widgets::code`, `rf-syntax` | done |
 | Language servers for the code editor (LSP client: diagnostics, completion, hover, signatures, definitions, references, semantic tokens, inlay hints, format, rename, code actions; restarts after crashes; C API): `rf-lsp`, the `code` app opens a folder | done (drawing inlay hints and snippet placeholders later) |
@@ -182,4 +183,5 @@ and the generated bindings must make adding one a pure extension.
 | SVG gaps: clipPath, style, text, inline svg (review 21) | later |
 | Thumbnail grid with a decode budget (review 22) | later |
 | `dist` build profile for shipping (review 15) | done |
+| Cargo features for slim builds: core switches, widget groups, image decoders, tools, a slim C library; `scripts/check_features.sh`; a game HUD example on the core alone | done |
 | fatmap through a bootstrap script instead of a submodule | done |

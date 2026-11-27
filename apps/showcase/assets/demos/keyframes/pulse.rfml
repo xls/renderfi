@@ -1,0 +1,7 @@
+<box class="demo k-pulse">
+  <text class="hint">A ring that grows and fades, and a beat with several keyframes.</text>
+  <box class="row">
+    <box class="cell"><box class="ring"/><box class="dot"/></box>
+    <box class="cell"><box class="heart"/></box>
+  </box>
+</box>

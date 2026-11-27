@@ -1,0 +1,17 @@
+<box class="demo m-has">
+  <box class="row">
+    <box class="list">
+      <box class="item try"><text>Hover a row</text></box>
+      <box class="item"><text>the others fade</text></box>
+      <box class="item"><text>with one rule:</text></box>
+      <box class="item"><text>.list:has(.item:hover)</text></box>
+    </box>
+    <box class="col">
+      <box class="task"><button class="tick" on-click="toggle"/><text class="grow">Tick the box</text><text class="done">done</text></box>
+      <box class="form">
+        <input placeholder="Click into the field"/>
+        <text class="help">The form knows that one of its fields has the focus.</text>
+      </box>
+    </box>
+  </box>
+</box>

@@ -1,0 +1,7 @@
+<box class="demo e-shadows">
+  <box class="row">
+    <box class="tile inset"><text>inset</text></box>
+    <box class="tile layers"><text>three layers</text></box>
+    <box class="tile glow"><text>glow</text></box>
+  </box>
+</box>

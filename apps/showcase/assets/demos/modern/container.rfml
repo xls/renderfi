@@ -1,0 +1,17 @@
+<box class="demo m-cq">
+  <text class="hint">Drag the bar at the right of the panel, or press the button.</text>
+  <button class="narrow try" on-click="toggle"><text>Narrow / wide</text></button>
+  <box class="frame">
+    <box id="cq-area" class="area">
+      <box class="card">
+        <box class="art"/>
+        <box class="text">
+          <text class="h">A card that fits</text>
+          <text>Its layout follows the width of the panel it is in.</text>
+          <text class="more">At 460 pixels and more it shows this line too, and a bigger title.</text>
+        </box>
+      </box>
+    </box>
+    <splitter class="handle" resizes="cq-area" axis="horizontal"/>
+  </box>
+</box>

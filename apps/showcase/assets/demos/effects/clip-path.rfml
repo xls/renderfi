@@ -1,0 +1,7 @@
+<box class="demo e-clip">
+  <box class="row">
+    <box class="pic reveal"/>
+    <box class="pic star"/>
+    <box class="pic arrow"/>
+  </box>
+</box>

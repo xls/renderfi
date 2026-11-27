@@ -5,14 +5,22 @@ edition.workspace = true
 license.workspace = true
 description = "Screen reader bridges for renderfi's accessibility tree: AT-SPI2 on Linux, others later"
 
+[features]
+default = ["bridge"]
+# The screen reader bridge of the OS. Without it `Bridge::start` gives a
+# bridge that does nothing, and the OS code is left out.
+bridge = ["renderfi/accessibility"]
+
 [dependencies]
-renderfi = { path = "../renderfi" }
+renderfi = { path = "../renderfi", default-features = false }
 rf-util = { path = "../rf-util" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-dbus = { path = "../rf-dbus" }
 
 [dev-dependencies]
+# The tests use renderfi with its default features (fonts).
+renderfi = { path = "../renderfi" }
 rf-dbus = { path = "../rf-dbus" }
 # what the widgets answer a screen reader: sliders, the data grid, tree tables
 rf-widgets = { path = "../rf-widgets" }

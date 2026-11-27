@@ -22,6 +22,15 @@ name = "fatmap-sys"
 version = "0.1.0"
 
 [[package]]
+name = "game-hud"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+]
+
+[[package]]
 name = "modeler"
 version = "0.1.0"
 dependencies = [
@@ -448,12 +457,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "showcase"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-bundle",
+ "rf-platform",
+ "rf-testkit",
+ "rf-widgets",
+]
+
+[[package]]
 name = "skins"
 version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
  "rf-bundle",
+ "rf-platform",
+ "rf-widgets",
+]
+
+[[package]]
+name = "slim-builds"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
  "rf-platform",
  "rf-widgets",
 ]

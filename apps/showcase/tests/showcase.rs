@@ -1,0 +1,278 @@
+//! The showcase, headless: every demo opens, runs without CSS warnings and
+//! changes its picture over time; a few demos have golden frames (tree
+//! text and pixel hash); editing the CSS applies it; the stress and
+//! reduced motion switches work; demos that wait for work show their card.
+
+use renderfi::{Action, Input, NodeId, Ui};
+use rf_testkit::{Driver, Golden, TestApp, css, text};
+use rf_widgets::skin::{Scheme, Skin};
+use showcase::Showcase;
+use showcase::demos::DEMOS;
+use std::collections::HashSet;
+
+/// The showcase as a test driver.
+struct App(Showcase);
+
+impl Driver for App {
+    fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        self.0.input(ui, event)
+    }
+    fn take(&mut self, ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
+        self.0.take(ui, actions)
+    }
+    fn frame(&mut self, ui: &mut Ui) -> bool {
+        self.0.frame(ui)
+    }
+    fn wake_at(&self) -> Option<f64> {
+        self.0.wake_at()
+    }
+}
+
+fn open_app() -> TestApp<App> {
+    let mut ui = showcase::new_ui(Some(1));
+    // the test clock from the start, so the demos' animations start on it
+    ui.set_time(0.0);
+    let show = showcase::load(&mut ui, Skin::Default, Scheme::Dark);
+    let mut t = TestApp::new(ui, App(show), showcase::SIZE);
+    t.settle();
+    t
+}
+
+fn open_demo(t: &mut TestApp<App>, id: &str) {
+    let i = showcase::demos::find(id).unwrap_or_else(|| panic!("no demo {id}"));
+    t.app.0.open(&mut t.ui, i);
+    t.frame();
+}
+
+fn stage_hash(t: &mut TestApp<App>) -> u64 {
+    t.screenshot_of(&css("#stage")).hash()
+}
+
+/// The `.try` element of the demo (its main control), if it has one.
+fn try_node(t: &TestApp<App>) -> Option<NodeId> {
+    t.ui.select(".copy .try").ok().and_then(|v| v.first().copied())
+}
+
+#[test]
+fn every_demo_runs_without_warnings_and_moves() {
+    let mut t = open_app();
+    let mut gated = Vec::new();
+    let mut failures = Vec::new();
+    for (i, d) in DEMOS.iter().enumerate() {
+        t.app.0.open(&mut t.ui, i);
+        t.frame();
+        if t.app.0.is_gated() {
+            assert!(d.needs.is_some(), "{}: a demo that works on master shows the gate card: {:?}", d.id, t.app.0.problems());
+            assert!(t.app.0.copies().is_none(), "{}: a gated demo builds no copies", d.id);
+            t.expect(css("#gate")).visible();
+            gated.push(d.id);
+            continue;
+        }
+        t.expect(css("#gate")).hidden();
+        let mut hashes = HashSet::new();
+        hashes.insert(stage_hash(&mut t));
+        if let Some(node) = try_node(&t) {
+            t.click(rf_testkit::node(node));
+            t.send(Input::Wheel { dx: 0.0, dy: 80.0 });
+        }
+        for _ in 0..12 {
+            t.advance(0.15);
+            hashes.insert(stage_hash(&mut t));
+        }
+        if hashes.len() < 2 {
+            failures.push(format!("{}: the picture does not change over time", d.id));
+        }
+        if !t.app.0.problems().is_empty() {
+            failures.push(format!("{}: {:?}", d.id, t.app.0.problems()));
+        }
+        let warnings = t.ui.take_warnings();
+        if !warnings.is_empty() {
+            failures.push(format!("{}: {warnings:?}", d.id));
+        }
+    }
+    println!("waiting for work: {gated:?}");
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn the_gates_follow_the_build() {
+    let t = open_app();
+    for (i, d) in DEMOS.iter().enumerate() {
+        match (d.needs, t.app.0.check(i)) {
+            (None, None) => {}
+            (Some(_), Some(c)) => {
+                // what makes it wait is named, so the card can say it
+                if !c.ok() {
+                    assert!(c.problems.iter().all(|p| !p.is_empty()), "{}", d.id);
+                }
+            }
+            (needs, check) => panic!("{}: needs {needs:?} but check {check:?}", d.id),
+        }
+    }
+    // the demos that work today pass the same check
+    for d in DEMOS.iter().filter(|d| d.needs.is_none()) {
+        let read = |p: String| String::from_utf8(t.ui.read_asset(&p).unwrap()).unwrap();
+        let c = showcase::check_demo(&read(d.css_path()), &read(d.markup_path()));
+        assert!(c.ok(), "{}: {:?}", d.id, c.problems);
+    }
+}
+
+/// A short text of the stage: each node's type, classes, place and
+/// opacity, for the goldens.
+fn stage_text(ui: &Ui, node: NodeId, depth: usize, out: &mut String) {
+    use std::fmt::Write;
+    if let Some(l) = ui.layout(node) {
+        let class = ui.get(node, "class").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let ctx = ui.context();
+        let ty = ctx.node(node).and_then(|n| ctx.registry().get(n.ty)).and_then(|t| ctx.atom_name(t.name)).map_or("?".to_string(), |n| n.to_string());
+        let r = ui.screen_rect(node).unwrap_or(l.rect);
+        let _ = writeln!(out, "{:indent$}{ty}.{class} {:.0} {:.0} {:.0}x{:.0} o{:.2}", "", r.x, r.y, r.width, r.height, l.style.paint.opacity, indent = depth * 2);
+    }
+    for k in ui.context().node(node).map(|n| n.children.clone()).unwrap_or_default() {
+        stage_text(ui, k, depth + 1, out);
+    }
+}
+
+#[test]
+fn golden_frames() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let golden = Golden::new(here.join("tests/golden"), here.join("../../out/golden/showcase"));
+    let mut t = open_app();
+    // (demo, a control to click first, the times to look at)
+    let cases: [(&str, Option<&str>, &[f64]); 4] = [
+        ("transitions/easings", None, &[0.5, 1.0]),
+        ("keyframes/spinner", None, &[0.3]),
+        ("layout/filter", Some("Red"), &[0.2, 1.0]),
+        ("modern/container", Some("Narrow / wide"), &[0.75, 2.0]),
+    ];
+    for (id, click, times) in cases {
+        open_demo(&mut t, id);
+        let start = t.now();
+        if let Some(label) = click {
+            t.click(text(label).within(css(".copy")));
+        }
+        for &at in times {
+            let now = t.now();
+            t.advance(start + at - now);
+            let mut dump = String::new();
+            let copies = t.app.0.copies().expect("the demo is on the stage");
+            stage_text(&t.ui, copies, 0, &mut dump);
+            let shot = t.screenshot_of(&css("#stage"));
+            let name = format!("{}-{at}", id.replace('/', "-"));
+            golden.check(&name).text("txt", &dump).hash(&shot).finish();
+        }
+    }
+}
+
+#[test]
+fn editing_the_css_applies_it() {
+    let mut t = open_app();
+    open_demo(&mut t, "transitions/color");
+    let swatch = |t: &TestApp<App>| t.ui.select(".copy .swatch").unwrap()[0];
+    let width = |t: &TestApp<App>| t.ui.layout(swatch(t)).unwrap().rect.width;
+    assert_eq!(width(&t), 150.0);
+    // type a rule at the end of the CSS
+    t.click(css("#css-editor"));
+    t.press("Ctrl+End");
+    t.type_text("\n.t-color .swatch { width: 210 }\n");
+    // it waits for the typing to stop, then applies
+    assert_eq!(width(&t), 150.0);
+    t.advance(showcase::DEBOUNCE + 0.05);
+    t.frame();
+    assert_eq!(width(&t), 210.0);
+    assert!(t.app.0.css().contains("width: 210"));
+    assert!(t.app.0.problems().is_empty(), "{:?}", t.app.0.problems());
+
+    // a property this build does not know: a warning in the status line
+    t.type_text(".t-color .swatch { colr: red }\n");
+    t.advance(showcase::DEBOUNCE + 0.05);
+    t.frame();
+    assert!(t.app.0.problems().iter().any(|p| p.contains("colr")), "{:?}", t.app.0.problems());
+
+    // a sheet that does not parse: the problem is shown and the last good sheet stays
+    t.type_text(".t-color .swatch {{ width: 90 }\n");
+    t.advance(showcase::DEBOUNCE + 0.05);
+    t.frame();
+    assert!(!t.app.0.problems().is_empty());
+    assert_eq!(width(&t), 210.0);
+
+    // Reset: the demo's own CSS again
+    t.click(text("Reset"));
+    t.frame();
+    assert_eq!(width(&t), 150.0);
+    assert!(t.app.0.problems().is_empty(), "{:?}", t.app.0.problems());
+}
+
+#[test]
+fn editing_the_markup_rebuilds_the_stage() {
+    let mut t = open_app();
+    open_demo(&mut t, "keyframes/shake");
+    t.click(text("Markup"));
+    t.click(css("#markup-editor"));
+    t.press("Ctrl+Home");
+    t.press("Ctrl+End");
+    // a broken document: shown as a problem, the stage keeps the old copies
+    t.type_text("<box");
+    t.advance(showcase::DEBOUNCE + 0.05);
+    t.frame();
+    assert!(t.app.0.problems().iter().any(|p| p.starts_with("markup")), "{:?}", t.app.0.problems());
+}
+
+#[test]
+fn stress_multiplies_the_demo() {
+    let mut t = open_app();
+    open_demo(&mut t, "keyframes/spinner");
+    t.click(text("x200"));
+    let copies = t.app.0.copies().unwrap();
+    assert_eq!(t.ui.context().node(copies).unwrap().children.len(), 200);
+    t.advance(0.2);
+    t.advance(0.2);
+    t.click(text("x1"));
+    let copies = t.app.0.copies().unwrap();
+    assert_eq!(t.ui.context().node(copies).unwrap().children.len(), 1);
+}
+
+#[test]
+fn reduced_motion_stops_the_demos() {
+    let mut t = open_app();
+    open_demo(&mut t, "transitions/easings");
+    t.click(text("Reduced motion"));
+    t.frame();
+    let a = stage_hash(&mut t);
+    t.advance(0.4);
+    let b = stage_hash(&mut t);
+    assert_eq!(a, b, "nothing moves with reduced motion");
+    assert!(t.ui.reduced_motion());
+    t.click(text("Reduced motion"));
+    t.advance(0.4);
+    assert_ne!(stage_hash(&mut t), b, "it moves again");
+}
+
+#[test]
+fn the_list_filters_and_opens_demos() {
+    let mut t = open_app();
+    t.click(css("demo-link").has_text("Sticky headers"));
+    assert_eq!(t.app.0.demo().id, "scrolling/sticky");
+    t.fill(css("#filter"), "spin");
+    t.settle();
+    t.expect(css("demo-link").has_text("Loading spinners")).visible();
+    t.expect(css("demo-link").has_text("Sticky headers")).hidden();
+}
+
+/// Pictures of the app with a few demos, for people to look at
+/// (out/showcase/*.png; never compared, never committed).
+#[test]
+fn pictures() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = here.join("../../out/showcase");
+    let mut t = open_app();
+    for id in ["transitions/easings", "modern/container", "effects/glass", "components/card"] {
+        open_demo(&mut t, id);
+        t.advance(0.6);
+        t.save_png(&out.join(format!("{}.png", id.replace('/', "-"))));
+    }
+    open_demo(&mut t, "keyframes/spinner");
+    t.click(text("x200"));
+    t.advance(0.3);
+    t.save_png(&out.join("stress.png"));
+}

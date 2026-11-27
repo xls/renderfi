@@ -1,0 +1,14 @@
+/* A cube: six faces placed with rotate and translateZ inside a node with
+   transform-style: preserve-3d, turning forever. */
+.e-cube .scene { width: 300; height: 260; align-items: center; justify-content: center; perspective: 700px }
+.e-cube .cube { width: 120; height: 120; transform-style: preserve-3d; animation: e-cube-turn 8s linear infinite }
+.e-cube .side { position: absolute; left: 0; top: 0; width: 120; height: 120; align-items: center; justify-content: center;
+                border: 2px solid rgba(255, 255, 255, 0.5); opacity: 0.9 }
+.e-cube .side text { color: #ffffff; font-size: 22; font-weight: bold }
+.e-cube .f1 { background-color: #4a8cff; transform: rotateY(0deg) translateZ(60px) }
+.e-cube .f2 { background-color: #3fb950; transform: rotateY(90deg) translateZ(60px) }
+.e-cube .f3 { background-color: #e5534b; transform: rotateY(180deg) translateZ(60px) }
+.e-cube .f4 { background-color: #f0b429; transform: rotateY(-90deg) translateZ(60px) }
+.e-cube .f5 { background-color: #8a5cff; transform: rotateX(90deg) translateZ(60px) }
+.e-cube .f6 { background-color: #1fb5b0; transform: rotateX(-90deg) translateZ(60px) }
+@keyframes e-cube-turn { from { transform: rotateX(-20deg) rotateY(0deg) } to { transform: rotateX(-20deg) rotateY(360deg) } }

@@ -1,0 +1,11 @@
+<box class="demo k-stagger">
+  <text class="hint">Six rows slide in one after another (80 ms apart). Press Replay to see it again.</text>
+  <box class="list">
+    <box class="item"><text>Inbox</text></box>
+    <box class="item"><text>Starred</text></box>
+    <box class="item"><text>Sent</text></box>
+    <box class="item"><text>Drafts</text></box>
+    <box class="item"><text>Archive</text></box>
+    <box class="item"><text>Trash</text></box>
+  </box>
+</box>
