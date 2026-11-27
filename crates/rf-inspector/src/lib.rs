@@ -76,9 +76,11 @@
 //! branch and a frame costs one branch.
 
 mod link;
+mod remote;
 mod view;
 
 pub use link::{Ancestor, Link, Local};
+pub use remote::{RemoteInspector, RemoteLink};
 
 pub use rf_inspect::Agent;
 pub use rf_tool::{Hotkey, Mode, OverlayFrame};

@@ -1,0 +1,405 @@
+//! The inspector for an app in another process: the same panel, with the
+//! protocol's socket in place of the agent in the same process, and the
+//! app's picture beside it.
+//!
+//! ```text
+//! +----------------------------+------------------+
+//! | the app's picture          | the inspector    |
+//! | (frames on request, only   | panel (tree,     |
+//! |  the box that changed)     |  tabs)           |
+//! +----------------------------+------------------+
+//! ```
+//!
+//! The picture comes from `Page.captureFrame`: the app draws it with the
+//! CPU renderer at the scale that fits, and sends only what changed since
+//! the frame shown. The pointer over the picture goes to the app
+//! (`Input.dispatchMouseEvent`): hover, click and scroll it, or pick an
+//! element with the Pick button. The app must serve the protocol: a debug
+//! build does, a release build only when the app allows it
+//! (`ToolHost::allow_inspection`). The socket is local only.
+//!
+//! The program `rf-inspect-ui` (tools/rf-inspect-ui) puts this into a
+//! window; tests drive it headless.
+
+use crate::link::{Ancestor, Link};
+use crate::view::View;
+use renderfi::{Error as UiError, Input, NodeId, PointerButton, Ui};
+use rf_inspect::{Client, Endpoint, Error, FrameBuffer, Json, Versions};
+use rf_tool::{Mode, Placement};
+use std::time::{Duration, Instant};
+
+/// The look of the window around the panel.
+const STYLE: &str = r#"
+.rmt-root { width: 100%; height: 100%; flex-direction: row; background-color: var(--panel, #26282d); color: var(--fg, #d8dbe0); font-size: 12 }
+.rmt-app { flex-grow: 1; flex-basis: 0; min-width: 0; flex-direction: column; background-color: #15161a }
+.rmt-bar { flex-direction: row; align-items: center; flex-shrink: 0; height: 26; gap: 8; padding: 0 10; background-color: var(--header, #2f3238); white-space: nowrap; overflow: hidden }
+.rmt-name { font-weight: bold; flex-shrink: 0 }
+.rmt-state { color: var(--muted, #9aa0aa); flex-shrink: 1; min-width: 0; overflow: hidden }
+.rmt-pane { flex-grow: 1; flex-basis: 0; min-height: 0; align-items: center; justify-content: center; overflow: hidden }
+.rmt-shot { flex-shrink: 0; box-shadow: 0 2 16 rgba(0, 0, 0, 0.5) }
+.rmt-side { width: 440; flex-shrink: 0; flex-direction: column; min-height: 0; border-left-width: 1; border-color: var(--line, #3a3d44) }
+.rmt-side .ins-detach { display: none }
+"#;
+
+const MARKUP: &str = r#"
+<box class="rmt-root">
+  <box class="rmt-app">
+    <box class="rmt-bar"><text class="rmt-name"></text><text class="rmt-state"></text></box>
+    <box class="rmt-pane"><image class="rmt-shot" src="rf-remote-app"/></box>
+  </box>
+  <box class="rmt-side"/>
+</box>"#;
+
+/// The name of the image that holds the app's picture.
+const PICTURE: &str = "rf-remote-app";
+
+/// How often the app is asked what changed, and for a new picture.
+const POLL: Duration = Duration::from_millis(50);
+/// How often the panel follows the app at most.
+const REFRESH: Duration = Duration::from_millis(100);
+
+fn failed(message: String) -> Error {
+    Error { code: -32000, message }
+}
+
+/// The protocol over the socket, as the panel's [`Link`].
+pub struct RemoteLink {
+    client: Client,
+    /// The last answer of `Inspector.getVersions`.
+    state: Json,
+}
+
+impl RemoteLink {
+    /// Connect to the app of `endpoint`. Returns the link and what the app
+    /// says about itself (`Inspector.attach`).
+    pub fn connect(endpoint: &Endpoint) -> Result<(RemoteLink, Json), String> {
+        let (client, info) = Client::connect(endpoint)?;
+        let mut link = RemoteLink { client, state: Json::Null };
+        link.poll()?;
+        Ok((link, info))
+    }
+
+    /// Ask the app what changed (`Inspector.getVersions`).
+    pub fn poll(&mut self) -> Result<(), String> {
+        self.state = self.client.call("Inspector.getVersions", Json::Null)?;
+        // (events are not used: the numbers say what changed)
+        self.client.events.clear();
+        Ok(())
+    }
+
+    /// The node picked last in the app, and the part when the pick was on a part.
+    pub fn picked(&self) -> (Option<NodeId>, Option<String>) {
+        (self.state.get("picked").as_u64().filter(|n| *n > 0).map(NodeId), self.state.get("pickedPart").as_str().map(str::to_string))
+    }
+
+    /// The connection, for calls of a tool's own.
+    pub fn client(&mut self) -> &mut Client {
+        &mut self.client
+    }
+}
+
+impl Link for RemoteLink {
+    fn call(&mut self, method: &str, params: &Json) -> Result<Json, Error> {
+        self.client.call(method, params.clone()).map_err(failed)
+    }
+    fn versions(&mut self) -> Versions {
+        let n = |k: &str| self.state.get(k).as_u64().unwrap_or(0);
+        Versions { tree: n("tree"), props: n("props"), style: n("style"), pick: n("pick"), edit: n("edit"), parts: n("parts"), log: n("log") }
+    }
+    fn pick_mode(&self) -> bool {
+        self.state.get("pickMode").as_bool() == Some(true)
+    }
+    fn set_pick_mode(&mut self, on: bool) {
+        if self.client.call("Overlay.setInspectMode", Json::obj([("mode", if on { "searchForNode" } else { "none" }.into())])).is_ok() {
+            self.state.set("pickMode", on);
+        }
+    }
+    fn editing(&self) -> bool {
+        self.state.get("editing").as_bool() == Some(true)
+    }
+    fn edit_event(&mut self, _input: &Input) -> bool {
+        // (a palette entry cannot be dragged into a picture: a click places it)
+        false
+    }
+    fn root(&mut self) -> Option<NodeId> {
+        self.state.get("root").as_u64().filter(|n| *n > 0).map(NodeId)
+    }
+    fn ancestors(&mut self, node: NodeId) -> Option<Vec<Ancestor>> {
+        let got = self.client.call("Renderfi.getAncestors", Json::obj([("nodeId", node.0.into())])).ok()?;
+        Some(got.get("nodes").items().iter().filter_map(|n| Some((NodeId(n.get("nodeId").as_u64()?), n.get("partId").as_str().map(str::to_string)))).collect())
+    }
+}
+
+/// The parts of the window.
+struct Nodes {
+    shot: NodeId,
+    pane: NodeId,
+    side: NodeId,
+    name: NodeId,
+    state: NodeId,
+}
+
+/// The inspector of an app in another process: a UI of its own with the
+/// app's picture and the inspector's panel. See the module text.
+pub struct RemoteInspector {
+    link: RemoteLink,
+    ui: Ui,
+    view: View,
+    place: Placement,
+    nodes: Nodes,
+    /// The app's picture as the tool has it.
+    picture: FrameBuffer,
+    /// The scale the picture was asked for.
+    scale: f32,
+    /// What the app said when it was attached.
+    info: Json,
+    polled: Option<Instant>,
+    refreshed: Option<Instant>,
+    /// A button is held over the picture: the app gets the pointer until it is let go.
+    holding: bool,
+    /// The connection broke: why.
+    broken: Option<String>,
+    closed: bool,
+}
+
+impl RemoteInspector {
+    /// Connect to an app and make the inspector's UI (with the bundled fonts).
+    pub fn connect(endpoint: &Endpoint) -> Result<RemoteInspector, String> {
+        let mut ui = Ui::with_threads(1);
+        ui.load_default_fonts();
+        RemoteInspector::with_ui(endpoint, ui)
+    }
+
+    /// The same in a UI the caller made (its fonts, its theme variables).
+    pub fn with_ui(endpoint: &Endpoint, mut ui: Ui) -> Result<RemoteInspector, String> {
+        let (link, info) = RemoteLink::connect(endpoint)?;
+        let ui_err = |e: UiError| e.to_string();
+        // the tool's own UI is never inspected itself
+        ui.set_mode(renderfi::Mode::Release);
+        ui.set_stylesheet("rf-inspect-remote", STYLE).map_err(|_| "the window's stylesheet does not parse".to_string())?;
+        let root = ui.load_markup(MARKUP).map_err(|_| "the window's markup does not load".to_string())?;
+        ui.set_root(root).map_err(ui_err)?;
+        let part = |class: &str| ui.find_by_class(class).first().copied().ok_or_else(|| format!("no .{class}"));
+        let nodes = Nodes { shot: part("rmt-shot")?, pane: part("rmt-pane")?, side: part("rmt-side")?, name: part("rmt-name")?, state: part("rmt-state")? };
+        let mut place = Placement::new(Mode::Panel);
+        place.mount(nodes.side);
+        place.open = true;
+        let mut view = View::default();
+        view.build(&mut ui, Some(nodes.side), false).map_err(ui_err)?;
+        let title = format!("{} (pid {}, {})", text(info.get("app")), info.get("pid").as_u64().unwrap_or(0), text(info.get("mode")));
+        ui.set(nodes.name, "text", title.as_str()).map_err(ui_err)?;
+        let mut me = RemoteInspector { link, ui, view, place, nodes, picture: FrameBuffer::default(), scale: 1.0, info, polled: None, refreshed: None, holding: false, broken: None, closed: false };
+        let root = me.link.root();
+        me.view.select(&mut me.link, root);
+        me.view.dirty = true;
+        Ok(me)
+    }
+
+    /// The inspector's UI: draw it in a window.
+    pub fn ui(&self) -> &Ui {
+        &self.ui
+    }
+
+    pub fn ui_mut(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+
+    /// The protocol connection.
+    pub fn link(&mut self) -> &mut RemoteLink {
+        &mut self.link
+    }
+
+    /// What the app said when it was attached (app, pid, mode, viewport...).
+    pub fn info(&self) -> &Json {
+        &self.info
+    }
+
+    /// The node the panel shows.
+    pub fn selected(&self) -> Option<NodeId> {
+        self.view.selected
+    }
+
+    /// The app's picture as the tool has it.
+    pub fn picture(&self) -> &FrameBuffer {
+        &self.picture
+    }
+
+    /// The connection broke: why. The window says so; the tool can end.
+    pub fn broken(&self) -> Option<&str> {
+        self.broken.as_deref()
+    }
+
+    /// The panel's close button was pressed.
+    pub fn closed(&self) -> bool {
+        self.closed
+    }
+
+    /// A part of the panel, for tests: as `Inspector::node`.
+    pub fn node(&self, part: &str) -> Option<NodeId> {
+        match part {
+            "picture" => Some(self.nodes.shot),
+            _ => self.view.node(part),
+        }
+    }
+
+    /// The app's point under a point of the picture, when it is over it.
+    fn app_point(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let r = self.ui.screen_rect(self.nodes.shot)?;
+        let inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+        let s = self.scale.max(0.01);
+        (inside || self.holding).then(|| (((x - r.x) / s).max(0.0), ((y - r.y) / s).max(0.0)))
+    }
+
+    /// Send the pointer to the app (`Input.dispatchMouseEvent`).
+    fn send_pointer(&mut self, kind: &str, (x, y): (f32, f32), button: Option<PointerButton>, delta: (f32, f32)) {
+        let mut p = Json::obj([("type", kind.into()), ("x", x.into()), ("y", y.into())]);
+        if let Some(b) = button {
+            p.set("button", match b {
+                PointerButton::Secondary => "right",
+                PointerButton::Middle => "middle",
+                _ => "left",
+            });
+        }
+        if delta != (0.0, 0.0) {
+            p.set("deltaX", delta.0).set("deltaY", delta.1);
+        }
+        if let Err(e) = self.link.call("Input.dispatchMouseEvent", &p) {
+            self.broken = Some(e.message);
+        }
+        self.polled = None; // (ask at once what the input did)
+    }
+
+    /// An input event of the tool's window. True when something used it.
+    pub fn event(&mut self, input: &Input) -> bool {
+        // the pointer over the app's picture goes to the app
+        match *input {
+            Input::PointerMove { x, y } => {
+                if let Some(at) = self.app_point(x, y) {
+                    self.send_pointer("mouseMoved", at, None, (0.0, 0.0));
+                }
+            }
+            Input::PointerDown { x, y, button, .. } => {
+                if let Some(at) = self.app_point(x, y) {
+                    self.holding = true;
+                    self.send_pointer("mousePressed", at, Some(button), (0.0, 0.0));
+                    return true;
+                }
+            }
+            Input::PointerUp { x, y, button } if self.holding => {
+                self.holding = false;
+                if let Some(at) = self.app_point(x, y) {
+                    self.send_pointer("mouseReleased", at, Some(button), (0.0, 0.0));
+                }
+                return true;
+            }
+            Input::Wheel { dx, dy } => {
+                if let Some(at) = self.ui.pointer().and_then(|(x, y)| self.app_point(x, y)) {
+                    self.send_pointer("mouseWheel", at, None, (dx, dy));
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        let actions = self.ui.input(input.clone());
+        let commands = self.view.commands(&self.ui, &actions);
+        let hovered = self.view.hover_target(&self.ui);
+        self.closed |= self.view.run(&mut self.link, &mut self.place, commands);
+        self.view.set_hover(&mut self.link, hovered);
+        true
+    }
+
+    /// Pasted text for a field of the panel.
+    pub fn insert_text(&mut self, text: &str) {
+        let actions = self.ui.insert_text(text);
+        let commands = self.view.commands(&self.ui, &actions);
+        self.closed |= self.view.run(&mut self.link, &mut self.place, commands);
+    }
+
+    /// Once per turn of the tool's loop, for a window of `width x height`
+    /// logical pixels: ask the app what changed, follow a pick, bring the
+    /// panel and the picture up to date. True when the window must be
+    /// drawn again.
+    pub fn frame(&mut self, width: f32, height: f32) -> bool {
+        self.ui.update(width, height);
+        if self.broken.is_some() {
+            return self.ui.needs_render(width, height);
+        }
+        let now = Instant::now();
+        if self.polled.is_none_or(|t| now.duration_since(t) >= POLL) {
+            self.polled = Some(now);
+            if let Err(e) = self.link.poll() {
+                self.broken = Some(e);
+                let _ = self.ui.set(self.nodes.state, "text", format!("the connection broke: {}", self.broken.as_deref().unwrap_or("")).as_str());
+                return self.ui.needs_render(width, height);
+            }
+            self.update_picture();
+        }
+        // a pick in the app selects the node
+        let versions = self.link.versions();
+        if versions.pick != self.view.pick_seen {
+            self.view.pick_seen = versions.pick;
+            let (node, part) = self.link.picked();
+            match (node, part.as_deref()) {
+                (Some(owner), Some(part)) => self.view.select_part(&mut self.link, owner, part),
+                _ => self.view.select(&mut self.link, node),
+            }
+            self.view.picked(node, part.as_deref());
+        }
+        let due = self.refreshed.is_none_or(|t| now.duration_since(t) >= REFRESH);
+        if self.view.dirty || ((versions != self.view.seen || self.view.wants_tick()) && due) {
+            self.refreshed = Some(now);
+            self.view.gather(&mut self.link, true);
+        }
+        let picking = self.link.pick_mode();
+        let state = if picking { "picking: point at an element in the picture and click" } else { "the pointer over the picture goes to the app" };
+        let _ = self.ui.set(self.nodes.state, "text", state);
+        let changed = self.view.sync(&mut self.ui, false, picking);
+        self.ui.needs_render(width, height) || changed
+    }
+
+    /// How long the tool's loop may sleep: the next look at the app.
+    pub fn timeout(&self) -> Duration {
+        self.polled.map_or(Duration::ZERO, |t| POLL.saturating_sub(t.elapsed()))
+    }
+
+    /// Ask for the app's picture: only the box that changed, at the scale
+    /// that fits the pane.
+    fn update_picture(&mut self) {
+        let Some(pane) = self.ui.screen_rect(self.nodes.pane) else { return };
+        let viewport = self.info.get("viewport").items().iter().filter_map(Json::as_f64).collect::<Vec<_>>();
+        let (aw, ah) = match (self.picture.width, viewport.as_slice()) {
+            (w, _) if w > 0 => (self.picture.width as f32 / self.scale, self.picture.height as f32 / self.scale),
+            (_, [w, h]) => (*w as f32, *h as f32),
+            _ => (pane.width, pane.height),
+        };
+        let fit = ((pane.width - 16.0) / aw.max(1.0)).min((pane.height - 16.0) / ah.max(1.0)).clamp(0.05, 1.0);
+        // (a new scale only when it is clearly another: each one is a whole new picture)
+        let scale = if (fit - self.scale).abs() > 0.02 { (fit * 100.0).floor() / 100.0 } else { self.scale };
+        let since = if scale == self.scale { self.picture.frame } else { 0 };
+        let got = match self.link.call("Page.captureFrame", &Json::obj([("scale", scale.into()), ("since", since.into())])) {
+            Ok(j) => j,
+            Err(e) => {
+                let _ = self.ui.set(self.nodes.state, "text", format!("no picture: {}", e.message).as_str());
+                return;
+            }
+        };
+        self.scale = got.get("scale").as_f64().map_or(scale, |s| s as f32);
+        match self.picture.apply(&got) {
+            Ok(true) => {
+                let (w, h) = (self.picture.width, self.picture.height);
+                self.ui.set_image(PICTURE, w, h, self.picture.pixels.clone());
+                let _ = self.ui.set(self.nodes.shot, "style", format!("width: {w}; height: {h}").as_str());
+            }
+            Ok(false) => {}
+            Err(e) => {
+                // (start again with a whole picture)
+                self.picture = FrameBuffer::default();
+                let _ = self.ui.set(self.nodes.state, "text", e.as_str());
+            }
+        }
+    }
+}
+
+fn text(v: &Json) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+}
