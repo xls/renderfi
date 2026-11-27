@@ -219,12 +219,18 @@ impl Soft3d {
         if self.size() == (width.max(1), height.max(1)) {
             return;
         }
-        self.color = Surface::new(width.max(1), height.max(1));
-        unsafe {
-            fm::fm_surface_destroy(self.depth);
-            self.depth = fm::fm_surface_create(width.max(1) as i32, height.max(1) as i32, fm::FM_FORMAT_D32F);
-        }
+        // The order matters. `fm3d_set_target` first finishes the work for
+        // the old buffers: with MSAA it copies the samples into the old
+        // color and depth buffers. So the old buffers must live until the
+        // context has the new ones. Freeing them first made fatmap write
+        // into freed memory (a crash on Windows when a 3D view changed size).
+        let old_color = std::mem::replace(&mut self.color, Surface::new(width.max(1), height.max(1)));
+        let old_depth = self.depth;
+        self.depth = unsafe { fm::fm_surface_create(width.max(1) as i32, height.max(1) as i32, fm::FM_FORMAT_D32F) };
+        assert!(!self.depth.is_null(), "out of memory");
         self.bind();
+        drop(old_color);
+        unsafe { fm::fm_surface_destroy(old_depth) };
     }
 
     /// Anti-aliasing: 1 (off), 4 or 8 samples per pixel (MSAA).
@@ -374,5 +380,34 @@ mod tests {
         r.begin(0xFF00_0000, &view, &perspective(0.9, 2.0, 0.1, 50.0));
         r.draw(&Mesh::cube(1.0), &rotate_yx(0.5, 0.2), 0xFFFF_FFFF, [0.0, -1.0, 0.0]);
         assert_eq!(r.pixels().len(), 32 * 16);
+    }
+
+    /// A 3D view that changes size every frame (a splitter drag), with MSAA
+    /// on. The old buffers were freed before fatmap copied the last samples
+    /// into them: it wrote into freed memory. That is silent on most Linux
+    /// runs and a crash on Windows; an address sanitizer build of fatmap
+    /// shows it at the first resize.
+    #[test]
+    fn a_view_that_changes_size_every_frame() {
+        let mut r = Soft3d::new(1, 1);
+        r.set_msaa(4);
+        let view = look_at([2.5, 2.0, 3.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let mut seed = 0x2545_F491u32;
+        let mut next = |most: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            1 + seed % most
+        };
+        for frame in 0..400 {
+            // sizes that grow, shrink and jump, like a drag does
+            let (w, h) = if frame % 7 == 0 { (next(900), next(700)) } else { (200 + frame % 31, 150 + frame % 17) };
+            r.resize(w, h);
+            r.begin(0xFF10_1010, &view, &perspective(0.9, w as f32 / h as f32, 0.1, 50.0));
+            r.draw(&Mesh::cube(1.0), &rotate_yx(frame as f32 * 0.1, 0.2), 0xFFCC_8844, [-0.4, -1.0, -0.6]);
+            let px = r.pixels();
+            assert_eq!(px.len(), (w * h) as usize);
+            assert_eq!(px[0], 0xFF10_1010, "frame {frame}: the corner shows the clear color");
+        }
     }
 }

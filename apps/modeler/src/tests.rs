@@ -228,3 +228,72 @@ fn the_frame_field_is_not_undone() {
     t.ui.focus(None);
     assert_eq!(t.undo_item(), None, "moving the playhead is not an edit");
 }
+
+/// Dock splitters dragged back and forth with the CPU renderer on all
+/// cores: every frame the panels and the four 3D views get new sizes, the
+/// views are drawn by soft3d (4x MSAA) and the window by fatmap. This is
+/// what crashed on Windows (heap corruption: `Soft3d::resize` freed buffers
+/// that fatmap still wrote to). A build of fatmap with an address sanitizer
+/// shows a problem of this kind at the first frame that has it.
+#[test]
+fn a_splitter_drag_with_the_cpu_renderer() {
+    use rf_widgets::dock::Dock;
+    const SCALE: f32 = 1.5;
+    let mut t = T::new();
+    let dock_node = modeler::dock_node(&t.ui);
+    let mut dock = Dock::attach(&mut t.ui, dock_node).expect("dock");
+    let mut surface = rf_render::Surface::new((W * SCALE) as u32, (H * SCALE) as u32);
+    // all cores, as an app's window has
+    let mut renderer = rf_render::FatmapRenderer::new(0);
+    let mut sizes = std::collections::HashSet::new();
+    let mut frames = 0;
+    let mut send = |t: &mut T, e: Input| {
+        let actions = t.timeline.input(&mut t.ui, &mut t.widgets, &mut t.scene, e);
+        for a in actions {
+            if !dock.handle(&mut t.ui, &a) {
+                t.app.handle(&mut t.ui, &mut t.widgets, &mut t.timeline, &mut t.scene, &a);
+            }
+        }
+        // a frame as main() draws it without a GPU
+        t.ui.update(W, H);
+        t.app.views.update(&mut t.ui, SCALE, None::<&mut rf_app::GpuRenderer>);
+        t.widgets.frame(&mut t.ui);
+        t.timeline.frame(&mut t.ui, &t.widgets, &mut t.scene);
+        dock.frame(&mut t.ui);
+        t.ui.set_pixel_scale(SCALE);
+        let (list, fonts) = t.ui.prepare_frame(W, H);
+        renderer.render(list, fonts, &mut surface, SCALE, 0xFF00_0000);
+        frames += 1;
+        let view = t.ui.find("view-persp-3d").unwrap();
+        let r = t.ui.layout(view).unwrap().rect;
+        sizes.insert(((r.width * SCALE).round() as u32, (r.height * SCALE).round() as u32));
+    };
+    // every splitter on screen, dragged far both ways in small steps
+    let splitters: Vec<NodeId> = {
+        let ctx = t.ui.context();
+        let handle = ctx.registry().find(ctx.intern("dock-handle")).unwrap();
+        ctx.tree()
+            .iter()
+            .filter(|n| n.ty == handle && t.ui.layout(n.id).is_some_and(|l| l.rect.width > 0.0 && l.rect.height > 0.0))
+            .map(|n| n.id)
+            .collect()
+    };
+    assert!(splitters.len() >= 2, "the modeler has splitters: {}", splitters.len());
+    let mods = Modifiers::default();
+    for (i, &s) in splitters.iter().enumerate() {
+        let Some(r) = t.ui.layout(s).map(|l| l.rect) else { continue };
+        let from = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        send(&mut t, Input::PointerMove { x: from.0, y: from.1 });
+        send(&mut t, Input::PointerDown { x: from.0, y: from.1, button: PointerButton::Primary, mods });
+        let mut at = from;
+        for step in 0..=48 {
+            // out and back, a different distance for each splitter
+            let d = ((step as f32 / 48.0) * std::f32::consts::TAU).sin() * (120.0 + 40.0 * i as f32);
+            at = (from.0 + d, from.1 + d * 0.7);
+            send(&mut t, Input::PointerMove { x: at.0, y: at.1 });
+        }
+        send(&mut t, Input::PointerUp { x: at.0, y: at.1, button: PointerButton::Primary });
+    }
+    assert!(frames > 100);
+    assert!(sizes.len() > 20, "the 3D view changed size while dragging: {} sizes", sizes.len());
+}
