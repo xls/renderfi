@@ -48,6 +48,7 @@ members = [
     "apps/multiwindow",
     "apps/code",
     "apps/skins",
+    "apps/effects",
 ]
 
 [workspace.package]

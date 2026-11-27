@@ -1,0 +1,100 @@
+box #root [0 0 1100x800]
+  text .title [16 16 1068x25] text="Effects"
+  box .row [16 53 1068x266]
+    box .cell [16 53 348x266]
+      text .name [29 66 322x17] text="Glass over a picture"
+      box .stage .photo [29 91 322x215]
+        box .glass [77.3 166.5 225.4x64]
+          text [90.3 179.5 199.4x17] font-weight=700 text="backdrop-filter"
+          text [90.3 200.5 199.4x17] color=#ffffffc0 text="blur and saturate what is behind"
+    box .cell [376 53 348x266]
+      text .name [389 66 322x17] text="Group opacity and blend modes"
+      box .stage .photo [389 91 322x215] gap=10
+        box .discs [495 131.5 110x70]
+          box .disc [495 131.5 70x70] background-color=#ff5a5fff
+          box .disc .b [535 131.5 70x70] background-color=#4a8cffff
+        box .swatches [433 211.5 234x54]
+          box .swatch [433 211.5 54x54] mix-blend-mode=multiply
+            text [440.5 232 39x13] text="multiply"
+          box .swatch [493 211.5 54x54] mix-blend-mode=screen
+            text [504.5 232 31x13] text="screen"
+          box .swatch [553 211.5 54x54] mix-blend-mode=overlay
+            text [563 232 34x13] text="overlay"
+          box .swatch [613 211.5 54x54] mix-blend-mode=difference
+            text [616 232 48x13] text="difference"
+    box .cell [736 53 348x266]
+      text .name [749 66 322x17] text="Masks"
+      box .stage .stripes [749 91 322x215] gap=10
+        box .fade [781.2 91 257.6x102.5]
+        box .spot [855 203.5 110x102.5]
+  box .row [16 331 1068x266]
+    box .cell [16 331 307.0588x266]
+      text .name [29 344 281.0588x17] text="3D card flip (click)"
+      box .stage [29 369 281.0588x215]
+        box .scene [94.5294 421.5 150x110]
+          box #card .card .flipped [94.5294 421.5 150x110] on-click="flip"
+            box .face .front [94.5294 421.5 150x110]
+              text [148.0294 466.5 43x20] text="Front"
+            box .face .back [94.5294 421.5 150x110]
+              text [150.0294 466.5 39x20] text="Back"
+    box .cell [335.0588 331 429.88232x266] flex-grow=1.4
+      text .name [348.0588 344 403.88232x17] text="Coverflow carousel"
+      box .stage [348.0588 369 403.88232x215]
+        carousel #flow [348.05878 401.5 403.88235x150] index=2
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #c0392b, #e67e22)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 1 of 5" role=group
+            text [531.5588 465 37x23] text="One"
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #2980b9, #6dd5fa)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 2 of 5" role=group
+            text [531.5588 465 37x23] text="Two"
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #27ae60, #a8e063)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 3 of 5" role=group
+            text [524.0588 465 52x23] text="Three"
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #8e44ad, #c471ed)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 4 of 5" role=group
+            text [529.5588 465 41x23] text="Four"
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #d35400, #f6d365)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 5 of 5" role=group
+            text [531.5588 465 37x23] text="Five"
+          carousel-arrow .prev [356.05878 468.5 16x16] part="arrow prev"
+            svg [356.05878 468.5 16x16] part="icon" src="rf-left"
+          carousel-arrow .next [727.94116 468.5 16x16] part="arrow next"
+            svg [727.94116 468.5 16x16] part="icon" src="rf-right"
+          carousel-dots [550.0588 543.5 0x0] part="dots"
+            carousel-dot [550.0588 543.5 0x0] part="dot"
+            carousel-dot [550.0588 543.5 0x0] part="dot"
+            carousel-dot .selected [550.0588 543.5 0x0] part="dot"
+            carousel-dot [550.0588 543.5 0x0] part="dot"
+            carousel-dot [550.0588 543.5 0x0] part="dot"
+    box .cell [776.94116 331 307.0588x266]
+      text .name [789.94116 344 281.0588x17] text="Morphing (click)"
+      box .stage .stripes [789.94116 369 281.0588x215]
+        box #morph .morph [904.4706 450.5 52x52] on-click="morph"
+          text #morph-label [921.4706 468 18x17] text="Go"
+  box .cell [16 609 1068x175] flex-basis=auto flex-grow=0 flex-shrink=0
+    text .name [29 622 1042x17] text="Styled boxes"
+    box .boxes [29 647 1042x124]
+      box .sample .linear [76 647 84x56]
+        text [104.5 668.5 27x13] text="linear"
+      box .sample .radial [172 647 84x56]
+        text [200.5 668.5 27x13] text="radial"
+      box .sample .rings [268 647 84x56]
+        text [287 668.5 46x13] text="repeating"
+      box .sample .tiles [364 647 84x56]
+        text [396 668.5 20x13] text="tiles"
+      box .sample .sides [460 647 84x56]
+        text [490 668.5 24x13] text="sides"
+      box .sample .tab [556 647 84x56]
+        text [580 667 36x13] text="corners"
+      box .sample .leaf [652 647 84x56]
+        text [685 668.5 18x13] text="leaf"
+      box .sample .ring [748 647 84x56]
+        text [766.5 668.5 47x13] text="focus ring"
+      box .sample .dashed [844 647 84x56]
+        text [868.5 668.5 35x13] text="dashed"
+      box .sample .pressed [940 647 84x56]
+        text [970.5 668.5 23x13] text="inset"
+      box .sample .raised [393 715 84x56]
+        text [420.5 736.5 29x13] text="raised"
+      box .sample [489 715 84x56]
+        text .glow [513.5 734 35x18] text="Glow"
+      box .weights [585 734.5 122x17]
+        text [585 734.5 23x17] font-weight=300 text="300"
+        text [618 734.5 23x17] font-weight=500 text="500"
+        text [651 734.5 23x17] font-weight=700 text="700"
+        text [684 734.5 23x17] font-weight=900 text="900"

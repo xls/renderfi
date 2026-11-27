@@ -1,0 +1,172 @@
+<!-- The effects gallery: what CSS can do to the look of a box. Glass over a
+     picture, group opacity, blend modes, masks, a card that flips in 3D, a
+     coverflow carousel, a control that morphs, and styled boxes (gradients,
+     a border per side, focus rings, inset shadows). The page's own look is
+     all in the <style> below; examples/effects/demo.rs only makes the
+     picture and switches classes. -->
+<box id="root">
+  <style>
+    box { flex-direction: column }
+    #root { width: 100%; height: 100%; padding: 16; gap: 12; color: #e8ebf2; font-size: 13;
+            background: linear-gradient(160deg, #141826, #0d1018) }
+    .title { font-size: 20; font-weight: 700; text-shadow: 0 2px 6px #000000a0 }
+    .row { flex-direction: row; gap: 12; flex-grow: 1; flex-basis: 0; min-height: 0 }
+    .cell { flex-grow: 1; flex-basis: 0; gap: 8; padding: 12; border-radius: 12; background-color: #ffffff0a;
+            border: 1px solid #ffffff14; min-height: 0 }
+    .name { font-weight: 600; color: #ffffffc0 }
+    .stage { flex-grow: 1; position: relative; border-radius: 8; overflow: hidden; min-height: 100; align-items: center; justify-content: center }
+
+    /* glass: a panel that blurs the picture behind it */
+    .photo { background: url(effects-photo) center / cover no-repeat }
+    .glass { width: 70%; padding: 12; gap: 4; border-radius: 16px 16px 16px 4px; border: 1px solid #ffffff50;
+             background-color: #ffffff22; backdrop-filter: blur(10px) saturate(1.6); box-shadow: 0 8px 24px #00000060, inset 0 1px 0 #ffffff40 }
+
+    /* group opacity: the two discs fade as one picture */
+    .discs { flex-direction: row; opacity: 0.55 }
+    .disc { width: 70; height: 70; border-radius: 35 }
+    .disc.b { margin: 0 0 0 -30 }
+
+    /* blend modes */
+    .swatches { flex-direction: row; gap: 6; flex-wrap: wrap; justify-content: center }
+    .swatch { width: 54; height: 54; border-radius: 8; align-items: center; justify-content: center; font-size: 10; color: #ffffff;
+              background: linear-gradient(135deg, #ff5a5f, #ffc145) }
+
+    /* masks */
+    .fade { width: 80%; height: 110; border-radius: 10; background: linear-gradient(90deg, #4a8cff, #3ddc97);
+            mask-image: linear-gradient(to right, #000000 55%, #00000000) }
+    .spot { width: 110; height: 110; background: repeating-linear-gradient(45deg, #ffc145, #ffc145 8px, #ff5a5f 8px, #ff5a5f 16px);
+            mask-image: radial-gradient(circle at 50% 50%, #000000 45%, #00000000 70%) }
+
+    /* a card that flips in 3D */
+    .scene { perspective: 600px; width: 150; height: 110 }
+    .card { width: 100%; height: 100%; position: relative; transform-style: preserve-3d; transition: transform 600ms ease-in-out }
+    .card.flipped { transform: rotateY(180deg) }
+    .face { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 12; backface-visibility: hidden;
+            align-items: center; justify-content: center; font-size: 16; font-weight: 700 }
+    .front { background: linear-gradient(135deg, #4a8cff, #7c3aed); box-shadow: 0 6px 18px #00000070 }
+    .back { background: linear-gradient(135deg, #3ddc97, #0e9f6e); transform: rotateY(180deg); color: #06281c }
+
+    /* coverflow */
+    #flow { width: 100%; height: 150; --carousel-effect: coverflow }
+    .slide { align-items: center; justify-content: center; border-radius: 10; font-size: 18; font-weight: 700; color: #ffffff }
+
+    /* morphing: a square control that becomes a rounded, shadowed, blurred pill */
+    .morph { width: 52; height: 52; border-radius: 8; align-items: center; justify-content: center; overflow: hidden;
+             border: 2px solid #ffffff30; background: linear-gradient(#3b82f6, #2563eb); box-shadow: 0 1px 2px #00000060;
+             outline: 0px solid #7c3aed; outline-offset: 0; font-weight: 400; color: #ffffff;
+             transition: width 400ms ease-in-out, height 400ms ease-in-out, border-radius 400ms ease-in-out, background-image 400ms linear,
+                         box-shadow 400ms ease-out, border-top-color 400ms linear, outline-width 400ms ease-out, outline-offset 400ms ease-out,
+                         font-weight 400ms linear, backdrop-filter 400ms linear }
+    .morph.open { width: 230; height: 44; border-radius: 22; border-top-color: #ffffffb0;
+                  background: linear-gradient(#a855f7c0, #7c3aedc0); backdrop-filter: blur(8px);
+                  box-shadow: 0 12px 32px #7c3aed90, inset 0 1px 0 #ffffff50; outline: 3px solid #7c3aed60; outline-offset: 4; font-weight: 700 }
+    .morph text { white-space: nowrap }
+    .stripes { background: repeating-linear-gradient(45deg, #1c2333, #1c2333 10px, #26304a 10px, #26304a 20px) }
+
+    /* styled boxes */
+    .boxes { flex-direction: row; gap: 12; flex-wrap: wrap; align-items: center; justify-content: center }
+    .sample { width: 84; height: 56; align-items: center; justify-content: center; font-size: 10; color: #ffffffd0 }
+    .linear { border-radius: 8; background: linear-gradient(to right, #ff5a5f, #ffc145 50%, #3ddc97) }
+    .radial { border-radius: 28px / 20px; background: radial-gradient(circle at 30% 30%, #ffffff, #4a8cff 40%, #1e3a8a) }
+    .rings { border-radius: 8; background: repeating-radial-gradient(circle at 50% 50%, #26304a, #26304a 6px, #3b4a70 6px, #3b4a70 12px) }
+    .tiles { border-radius: 8; background: linear-gradient(#ffffff30, #ffffff00) 0 0 / 14px 14px, #26304a }
+    .sides { background-color: #1c2333; border-top: 4px solid #ff5a5f; border-right: 2px dashed #ffc145; border-bottom: 4px dotted #3ddc97; border-left: 2px solid #4a8cff }
+    .tab { background-color: #26304a; border-radius: 12px 12px 0 0; border-bottom: 3px solid #4a8cff }
+    .leaf { background-color: #0e9f6e; border-radius: 28px 4px }
+    .ring { background-color: #26304a; border-radius: 8; border: 1px solid #4a8cff; outline: 2px solid #4a8cff80; outline-offset: 3 }
+    .dashed { border-radius: 8; border: 2px dashed #ffffff60 }
+    .pressed { background-color: #26304a; border-radius: 8; box-shadow: inset 0 3px 6px #000000a0, inset 0 -1px 0 #ffffff20 }
+    .raised { background-color: #3b4a70; border-radius: 8; box-shadow: 0 1px 2px #00000080, 0 8px 20px #00000060, inset 0 1px 0 #ffffff40 }
+    .glow { color: #ffffff; font-size: 14; font-weight: 800; text-shadow: 0 0 8px #4a8cff, 0 2px 0 #000000 }
+    .weights { flex-direction: row; gap: 10; justify-content: center }
+  </style>
+
+  <text class="title">Effects</text>
+
+  <box class="row">
+    <box class="cell">
+      <text class="name">Glass over a picture</text>
+      <box class="stage photo">
+        <box class="glass">
+          <text style="font-weight: 700">backdrop-filter</text>
+          <text style="color: #ffffffc0">blur and saturate what is behind</text>
+        </box>
+      </box>
+    </box>
+    <box class="cell">
+      <text class="name">Group opacity and blend modes</text>
+      <box class="stage photo" style="gap: 10">
+        <box class="discs">
+          <box class="disc" style="background-color: #ff5a5f"/>
+          <box class="disc b" style="background-color: #4a8cff"/>
+        </box>
+        <box class="swatches">
+          <box class="swatch" style="mix-blend-mode: multiply"><text>multiply</text></box>
+          <box class="swatch" style="mix-blend-mode: screen"><text>screen</text></box>
+          <box class="swatch" style="mix-blend-mode: overlay"><text>overlay</text></box>
+          <box class="swatch" style="mix-blend-mode: difference"><text>difference</text></box>
+        </box>
+      </box>
+    </box>
+    <box class="cell">
+      <text class="name">Masks</text>
+      <box class="stage stripes" style="gap: 10">
+        <box class="fade"/>
+        <box class="spot"/>
+      </box>
+    </box>
+  </box>
+
+  <box class="row">
+    <box class="cell">
+      <text class="name">3D card flip (click)</text>
+      <box class="stage">
+        <box class="scene">
+          <box id="card" class="card" on-click="flip">
+            <box class="face front"><text>Front</text></box>
+            <box class="face back"><text>Back</text></box>
+          </box>
+        </box>
+      </box>
+    </box>
+    <box class="cell" style="flex-grow: 1.4">
+      <text class="name">Coverflow carousel</text>
+      <box class="stage">
+        <carousel id="flow" index="2">
+          <box class="slide" style="background: linear-gradient(135deg, #c0392b, #e67e22)"><text>One</text></box>
+          <box class="slide" style="background: linear-gradient(135deg, #2980b9, #6dd5fa)"><text>Two</text></box>
+          <box class="slide" style="background: linear-gradient(135deg, #27ae60, #a8e063)"><text>Three</text></box>
+          <box class="slide" style="background: linear-gradient(135deg, #8e44ad, #c471ed)"><text>Four</text></box>
+          <box class="slide" style="background: linear-gradient(135deg, #d35400, #f6d365)"><text>Five</text></box>
+        </carousel>
+      </box>
+    </box>
+    <box class="cell">
+      <text class="name">Morphing (click)</text>
+      <box class="stage stripes">
+        <box id="morph" class="morph" on-click="morph"><text id="morph-label">Go</text></box>
+      </box>
+    </box>
+  </box>
+
+  <box class="cell" style="flex-grow: 0; flex-basis: auto; flex-shrink: 0">
+    <text class="name">Styled boxes</text>
+    <box class="boxes">
+      <box class="sample linear"><text>linear</text></box>
+      <box class="sample radial"><text>radial</text></box>
+      <box class="sample rings"><text>repeating</text></box>
+      <box class="sample tiles"><text>tiles</text></box>
+      <box class="sample sides"><text>sides</text></box>
+      <box class="sample tab"><text>corners</text></box>
+      <box class="sample leaf"><text>leaf</text></box>
+      <box class="sample ring"><text>focus ring</text></box>
+      <box class="sample dashed"><text>dashed</text></box>
+      <box class="sample pressed"><text>inset</text></box>
+      <box class="sample raised"><text>raised</text></box>
+      <box class="sample"><text class="glow">Glow</text></box>
+      <box class="weights">
+        <text style="font-weight: 300">300</text><text style="font-weight: 500">500</text><text style="font-weight: 700">700</text><text style="font-weight: 900">900</text>
+      </box>
+    </box>
+  </box>
+</box>
