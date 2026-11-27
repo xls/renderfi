@@ -40,6 +40,8 @@ impl App {
         ui.set_root(root).unwrap();
         ui.update(W as f32, H as f32);
         let mut tools = ToolHost::new(&mut ui).unwrap();
+        // (the tests run as a release build: there the app has to say yes)
+        tools.allow_inspection(true);
         tools.set_app_name("host-test");
         App { platform, renderer, window, ui, tools, actions: Vec::new() }
     }

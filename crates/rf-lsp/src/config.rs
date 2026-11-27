@@ -26,8 +26,13 @@
 //! a file come before the defaults.
 //!
 //! The workspace file (`.lsp.toml` in the opened folder) may set
-//! `languages`, `options`, `settings` and `enabled`, but not `command`
-//! or `args`: opening a folder must never run a program the folder names.
+//! `languages`, `options`, `settings` and `enabled`, but not `command`,
+//! `args` or `env`: opening a folder must never run a program the folder
+//! names (`env` could do that through `LD_PRELOAD` or `PATH`). Note that
+//! `options` and `settings` go to the server as they are, and some servers
+//! read command lines from them (rust-analyzer's `overrideCommand`): an
+//! app that opens folders it does not trust should not load their
+//! workspace file at all (pass no workspace to [`Config::load`]).
 
 use rf_util::Json;
 use std::path::{Path, PathBuf};
@@ -184,7 +189,7 @@ impl Config {
             let s = self.servers.iter_mut().find(|s| s.name == name).expect("added at its section");
             let strings = |v: &Json| v.items().iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>();
             match key {
-                "command" | "args" if !trusted => errors.push(format!("line {}: `{key}` is only read from the app's settings file", n + 1)),
+                "command" | "args" | "env" if !trusted => errors.push(format!("line {}: `{key}` is only read from the app's settings file", n + 1)),
                 "command" => s.command = v.as_str().unwrap_or("").to_string(),
                 "args" => s.args = strings(&v),
                 "languages" => s.languages = strings(&v),
@@ -266,6 +271,23 @@ settings = {"glsl": {"strict": true}}
         let picked = c.server_for("glsl", |s| s.command.starts_with('/')).unwrap();
         assert_eq!(picked.name, "my-glsl");
         assert_eq!(c.server_for("python", |_| true).unwrap().name, "pyright");
+    }
+
+    /// The workspace file could set the server's environment: with
+    /// `LD_PRELOAD` (or `PATH`) that runs a program of the folder as soon
+    /// as the folder is opened.
+    #[test]
+    fn a_workspace_cannot_set_the_environment() {
+        let mut c = Config::defaults();
+        let text = "[server.clangd]\nenv = {\"LD_PRELOAD\": \"./evil.so\", \"PATH\": \".\"}\nlanguages = [\"c\"]\n";
+        let e = c.merge(text, false).unwrap_err();
+        assert!(e.contains("`env` is only read from the app's settings file"), "{e}");
+        let clangd = c.servers.iter().find(|s| s.name == "clangd").unwrap();
+        assert!(clangd.env.is_empty());
+        assert_eq!(clangd.languages, ["c"], "the other lines still apply");
+        // the app's own file may
+        c.merge(text, true).unwrap();
+        assert_eq!(c.servers.iter().find(|s| s.name == "clangd").unwrap().env.len(), 2);
     }
 
     #[test]

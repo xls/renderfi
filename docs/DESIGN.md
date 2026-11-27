@@ -2286,6 +2286,10 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   `placeholder`). Problems are warnings with file and line.
 - **Security.** A file from a URL resolves relative paths against itself
   and may only reach its own origin; it can never name a local file.
+  Redirects of its loads must stay on that origin too (rf-http asks a
+  check about every URL and every address it connects to). Includes nest
+  32 deep at most, elements 256 deep (includes counted). Markup that is
+  not the app's own is loaded as a sandboxed document: section 6.4.
 - **Hot reload.** Files read from a source with modification times are
   watched (inotify on Linux, else polling, on one thread that wakes the
   event loop). Stylesheets, languages, SVGs and images apply in place.
@@ -2304,6 +2308,72 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
   Apple, WinHTTP on Windows; Apple and Windows untested so far; Android:
   later, through JNI). Apps with their own TLS plug in an async source.
+
+### 6.4 Documents that are not trusted (`renderfi/src/sandbox.rs`)
+
+Full text: docs/security.md (threat model, the holes the review found,
+policy reference, what is left). Guide: docs/guide/assets.md, "Loading
+remote UI safely". Example: examples/remote_ui.
+
+**The rule.** Markup the app ships is trusted and works as before.
+Markup from a server, a user or a plugin is loaded with
+`Ui::load_document(container, source, &policy)` (C: `rfLoadDocument`) and
+is then held to its `DocumentPolicy`. **Trusted markup pays nothing**:
+every hook starts with a test that is false while no document is loaded
+(an empty map, a `None`).
+
+**How each part is done.**
+
+- **Containment** is one forced flag: the container always clips
+  (`FrameState::contained`, set in `style_node`). Painting and hit tests
+  walk the tree and honor clips, and there is no z-index or top layer, so
+  nothing of the document can be outside. Popups of widgets go into the
+  container (`Ui::document_popup_scope`, used by rf-widgets). `modal` is
+  refused (attribute and CSS). The badge is drawn when the container's
+  clip is popped, so it is over the document.
+- **Style isolation reuses the component scopes** (2.8.1), not a second
+  scheme: the container is the `host` of the document's nodes, its style
+  scope is a number above every type id (`Context::set_document_scope`),
+  and the document's sheets carry that scope. `:host` and `::part()`
+  rules are dropped, so the container itself is out of reach. One
+  addition to rf-markup: `Element::outer_rules`, true inside a document
+  whose policy lets the app's styles in.
+- **Which node is in which document** is asked by walking up the parents
+  (`Ui::document_of`), only for rare things: an action that leaves, an
+  image that loads. Styling uses the host field, with no walk.
+- **Building** goes through the same `build_element` as all markup, with
+  `Sandbox::building` set: elements are checked against the built-in
+  types and the policy's list, bindings against the data paths, nodes are
+  counted, the host is set. Rows that repeats build later carry the
+  document in their template.
+- **Limits hold while the work is done.** The parser takes
+  `ParseLimits` (nodes, depth, CSS bytes) and stops at the first one
+  passed. Images decode under `DecodeOptions::max_pixels`, which every
+  decoder checks before it takes memory (a per-thread limit read by
+  `ImageBuf::pixel_count` and the allocation helper).
+- **Files.** References are resolved by `Ui::document_resolve` (the
+  policy's `OriginPolicy`), and each fetch carries a `FetchCheck` to the
+  source (`AssetSource::request_checked`): rf-http asks it about every
+  redirect and about the address of every connection, which also catches
+  a public name that points to a private address. A bundle document gets
+  a URL scheme of its own (`rfdoc<n>://`), so "its own origin" is the
+  bundle and nothing else.
+- **Actions** are filtered where they leave the Ui (`input`,
+  `take_actions`, `activate`): one pass that does nothing while no
+  document is loaded.
+- **Signed bundles** (`rf-bundle`): Ed25519 over the archive in a
+  trailer; Ed25519 and SHA-512 are written there (RFC 8032 vectors).
+
+**Bugs the review fixed for all markup**: nesting over 256 (the stack
+ran out), a selector matcher that took exponential time, redirects that
+left a remote file's origin, endless include chains, a same-origin test
+that held for unreadable origins, decompression bombs (TIFF tiles; a
+caller pixel limit), three SVG crashes, the language server
+environment from a workspace file, and the inspection socket (8.2).
+
+**Fuzzing.** `tests/fuzz_documents.rs`: random documents under random
+policies; no panic, the limits hold, the picture and the hit tests
+outside the container are those of the app without the document.
 
 ## 7. Acceptance apps
 
@@ -2562,6 +2632,16 @@ its own window (`Options::mode`).
 
 Guide: docs/guide/inspecting.md. The rule for all of it: **an app that
 does not use it pays nothing**.
+
+**Who may use the socket** (docs/security.md). It is off in a release
+build unless the app calls `ToolHost::allow_inspection(true)`: no
+environment variable alone turns a shipped app into something a client
+can read and drive. It listens only locally (a Unix socket in the user's
+folder, or 127.0.0.1), refuses peers that are not local, and answers
+nothing before `Inspector.attach` with the token (compared in constant
+time; anything else gets one error and the connection ends). A client has
+5 seconds to attach; lines and connections have limits. The folder must
+be the user's own real folder, and the endpoint file is always made new.
 
 **Modes.** An app runs in release, debug or editor mode (`Ui::mode`,
 `rf_util::Mode`; debug includes the editor, as in game engines). It comes

@@ -1482,6 +1482,7 @@ impl Ui {
     pub fn take_actions(&mut self) -> Vec<Action> {
         let mut out = std::mem::take(&mut self.input.pending);
         self.route_component_actions(&mut out);
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
 

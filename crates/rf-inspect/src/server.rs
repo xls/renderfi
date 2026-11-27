@@ -34,9 +34,33 @@ pub struct ServerOptions {
     pub tcp: bool,
 }
 
+/// The longest request line. A longer one ends the connection: a client
+/// must not make the app hold as much memory as it likes to send.
+const MAX_LINE: usize = 8 << 20;
+/// The longest first line: `Inspector.attach` with the token is short.
+const MAX_FIRST_LINE: usize = 4096;
+/// How long a new connection has to show the token.
+const ATTACH_TIME: Duration = Duration::from_secs(5);
+/// The most connections at one time (each has two threads).
+const MAX_CONNECTIONS: usize = 16;
+
+/// True when two strings are equal. The time it takes does not tell how
+/// many characters at the start are the same (a client that guesses the
+/// token cannot find it piece by piece).
+fn same_secret(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+    }
+    diff == 0
+}
+
 /// What the socket threads hand to the UI thread.
 enum Incoming {
-    Open(u64, Sender<String>),
+    /// A new connection, and the flag its reader looks at: set once the
+    /// client showed the token.
+    Open(u64, Sender<String>, Arc<AtomicBool>),
     Line(u64, String),
     Closed(u64),
 }
@@ -48,6 +72,8 @@ struct Shared {
     waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     stop: AtomicBool,
     next_conn: AtomicU64,
+    /// Connections that are open now.
+    open: AtomicU64,
 }
 
 impl Shared {
@@ -64,6 +90,8 @@ impl Shared {
 struct Conn {
     out: Sender<String>,
     attached: bool,
+    /// Tells the reader thread that the client is attached.
+    attached_flag: Arc<AtomicBool>,
     dom: bool,
     css: bool,
     /// The versions this client was last told about.
@@ -106,7 +134,9 @@ impl Listener {
         match self {
             #[cfg(unix)]
             Listener::Unix(l) => l.accept().map(|(s, _)| Stream::Unix(s)),
-            Listener::Tcp(l) => l.accept().map(|(s, _)| Stream::Tcp(s)),
+            // only this computer: the listener is bound to 127.0.0.1, and
+            // a peer from anywhere else is refused all the same
+            Listener::Tcp(l) => l.accept().and_then(|(s, peer)| if peer.ip().is_loopback() { Ok(Stream::Tcp(s)) } else { Err(io::Error::other("not a local client")) }),
         }
     }
 }
@@ -116,6 +146,7 @@ impl Server {
     pub fn start(options: ServerOptions) -> io::Result<Server> {
         let dir = options.dir.clone().unwrap_or_else(endpoint::dir);
         endpoint::make_dir(&dir)?;
+        endpoint::check_dir(&dir)?;
         let pid = std::process::id();
         // a Unix socket in the folder; TCP on the loopback interface when
         // asked for, on Windows, or when the socket cannot be made (the
@@ -141,7 +172,7 @@ impl Server {
         let app = if options.app.is_empty() { std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "app".into()) } else { options.app.clone() };
         let endpoint = Endpoint { pid, app, mode: options.mode.clone(), address, token: token(), file: dir.join(format!("{pid}.json")) };
         endpoint.write()?;
-        let shared = Arc::new(Shared { queue: Mutex::default(), pending: AtomicBool::new(false), waker: Mutex::new(None), stop: AtomicBool::new(false), next_conn: AtomicU64::new(1) });
+        let shared = Arc::new(Shared { queue: Mutex::default(), pending: AtomicBool::new(false), waker: Mutex::new(None), stop: AtomicBool::new(false), next_conn: AtomicU64::new(1), open: AtomicU64::new(0) });
         let for_thread = shared.clone();
         std::thread::Builder::new().name("rf-inspect".into()).spawn(move || accept_loop(listener, for_thread))?;
         Ok(Server { shared, endpoint, conns: HashMap::new(), waits: Vec::new(), held: None })
@@ -229,8 +260,8 @@ impl Server {
             let Some(item) = item else { break };
             worked = true;
             match item {
-                Incoming::Open(conn, out) => {
-                    self.conns.insert(conn, Conn { out, attached: false, dom: false, css: false, seen: agent.versions(ui) });
+                Incoming::Open(conn, out, attached_flag) => {
+                    self.conns.insert(conn, Conn { out, attached: false, attached_flag, dom: false, css: false, seen: agent.versions(ui) });
                 }
                 Incoming::Closed(conn) => {
                     self.conns.remove(&conn);
@@ -245,7 +276,25 @@ impl Server {
 
     /// One request line of a client.
     fn request(&mut self, agent: &mut Agent, ui: &mut Ui, conn: u64, line: &str) {
-        let message = match Json::parse(line) {
+        let parsed = Json::parse(line);
+        let Some(c) = self.conns.get_mut(&conn) else { return };
+        if !c.attached {
+            // Nothing is answered before the token was shown: the first
+            // line must be `Inspector.attach` with the right token. Anything
+            // else (a wrong token, another method, text that is no JSON,
+            // such as a request a web page sends to this port) gets one
+            // error and the connection ends.
+            let shown = parsed.as_ref().ok().filter(|m| m.get("method").as_str() == Some("Inspector.attach")).and_then(|m| m.get("params").get("token").as_str());
+            if !shown.is_some_and(|t| same_secret(t, &self.endpoint.token)) {
+                let id = parsed.as_ref().map_or(Json::Null, |m| m.get("id").clone());
+                self.answer(conn, id, Err(Error { code: -32001, message: "not attached: call Inspector.attach with the token of the endpoint file first".into() }));
+                self.conns.remove(&conn); // (dropping the sender ends the writer, which closes the socket)
+                return;
+            }
+            c.attached = true;
+            c.attached_flag.store(true, Ordering::Release);
+        }
+        let message = match parsed {
             Ok(m) => m,
             Err(e) => return self.answer(conn, Json::Null, Err(Error { code: -32700, message: e })),
         };
@@ -255,15 +304,6 @@ impl Server {
         };
         let params = message.get("params");
         let Some(c) = self.conns.get_mut(&conn) else { return };
-        if !c.attached {
-            // nothing is answered before the token was shown
-            if method != "Inspector.attach" || params.get("token").as_str() != Some(self.endpoint.token.as_str()) {
-                self.answer(conn, id, Err(Error { code: -32001, message: "not attached: call Inspector.attach with the token of the endpoint file first".into() }));
-                self.conns.remove(&conn); // (dropping the sender ends the writer, which closes the socket)
-                return;
-            }
-            c.attached = true;
-        }
         match method {
             "DOM.enable" => c.dom = true,
             "DOM.disable" => c.dom = false,
@@ -327,10 +367,16 @@ fn accept_loop(listener: Listener, shared: Arc<Shared>) {
             std::thread::sleep(Duration::from_millis(50)); // (out of file handles: try again later)
             continue;
         };
+        if shared.open.load(Ordering::Acquire) >= MAX_CONNECTIONS as u64 {
+            stream.shutdown(); // too many at once: this one has to come back later
+            continue;
+        }
         let Ok(read_half) = stream.try_clone() else { continue };
         let conn = shared.next_conn.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = channel::<String>();
-        shared.push(Incoming::Open(conn, tx));
+        let attached = Arc::new(AtomicBool::new(false));
+        shared.open.fetch_add(1, Ordering::AcqRel);
+        shared.push(Incoming::Open(conn, tx, attached.clone()));
         // the writer: ends when the server drops the connection's sender
         let mut write_half = stream;
         let _ = std::thread::Builder::new().name("rf-inspect-write".into()).spawn(move || {
@@ -343,14 +389,49 @@ fn accept_loop(listener: Listener, shared: Arc<Shared>) {
         });
         let for_reader = shared.clone();
         let _ = std::thread::Builder::new().name("rf-inspect-read".into()).spawn(move || {
-            for line in BufReader::new(read_half).lines() {
-                match line {
-                    Ok(l) if l.trim().is_empty() => {}
-                    Ok(l) => for_reader.push(Incoming::Line(conn, l)),
-                    Err(_) => break,
-                }
-            }
+            read_lines(read_half, conn, &attached, &for_reader);
+            for_reader.open.fetch_sub(1, Ordering::AcqRel);
             for_reader.push(Incoming::Closed(conn));
         });
+    }
+}
+
+/// Read the request lines of one connection until it ends. A line that is
+/// too long ends it, and so does a client that does not show the token in
+/// time.
+fn read_lines(stream: Stream, conn: u64, attached: &AtomicBool, shared: &Shared) {
+    let started = std::time::Instant::now();
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+    let closer = stream.try_clone();
+    let mut reader = BufReader::new(stream);
+    let mut line = Vec::new();
+    loop {
+        let is_attached = attached.load(Ordering::Acquire);
+        let max = if is_attached { MAX_LINE } else { MAX_FIRST_LINE };
+        // (one byte more than allowed tells a full line from a long one)
+        let mut limited = io::Read::take(&mut reader, (max + 1 - line.len().min(max)) as u64);
+        match limited.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) if line.ends_with(b"\n") => {
+                let text = String::from_utf8_lossy(&line);
+                if !text.trim().is_empty() {
+                    shared.push(Incoming::Line(conn, text.trim_end().to_string()));
+                }
+                line.clear();
+            }
+            Ok(_) if line.len() > max => break, // a line without end
+            Ok(_) => {}                           // a part of a line: read on
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+            Err(_) => break,
+        }
+        if !attached.load(Ordering::Acquire) && started.elapsed() > ATTACH_TIME {
+            break; // connected, but never showed the token
+        }
+        if shared.stop.load(Ordering::Acquire) {
+            break;
+        }
+    }
+    if let Ok(s) = closer {
+        s.shutdown();
     }
 }

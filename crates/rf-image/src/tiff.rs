@@ -251,6 +251,11 @@ impl<'a> Ifd<'a> {
             if tw == 0 || th == 0 || tw > 1 << 16 || th > 1 << 16 {
                 return Err(corrupt(FORMAT, "bad tile size"));
             }
+            // a tile much larger than the image is not a real file: it is
+            // a way to ask for a huge buffer with a few bytes
+            if (tw * th) as u64 > (4 * width as u64 * height as u64).max(1 << 20) {
+                return Err(corrupt(FORMAT, "the tile size does not fit the image size"));
+            }
             (tw, th, array(tag::TILE_OFFSETS)?, array(tag::TILE_COUNTS)?)
         } else {
             let rows = get(tag::ROWS_PER_STRIP).unwrap_or(u32::MAX).min(height);

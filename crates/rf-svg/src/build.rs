@@ -12,6 +12,10 @@ const KAPPA: f64 = 0.552_284_749_830_793_4;
 const MAX_DEPTH: usize = 300;
 const MAX_NODES: usize = 200_000;
 const MAX_ITEMS: usize = 100_000;
+/// Most path commands in all items together. `<use>` draws a shape again
+/// and again: without this, 1 KB of nested `<use>` around one long path
+/// made gigabytes of path data.
+const MAX_COMMANDS: usize = 2_000_000;
 
 struct ViewBox {
     x: f64,
@@ -63,7 +67,7 @@ fn viewbox_matrix(vb: &ViewBox, par: Option<&str>, w: f64, h: f64) -> M {
 
 fn is_align(a: &str) -> bool {
     let ok = |s: &str| matches!(s, "Min" | "Mid" | "Max");
-    a.is_ascii() && a.starts_with('x') && ok(&a[1..4]) && &a[4..5] == "Y" && ok(&a[5..8])
+    a.len() == 8 && a.is_ascii() && a.starts_with('x') && ok(&a[1..4]) && &a[4..5] == "Y" && ok(&a[5..8])
 }
 
 fn abs_len(s: Option<&str>) -> Option<f64> {
@@ -89,6 +93,8 @@ struct Builder<'a> {
     vw: f64,
     vh: f64,
     nodes: usize,
+    /// Path commands in `items`.
+    commands: usize,
 }
 
 pub(crate) fn build(root: &Element, src: &str) -> Result<Svg, Error> {
@@ -109,7 +115,7 @@ pub(crate) fn build(root: &Element, src: &str) -> Result<Svg, Error> {
     let mut ids = HashMap::new();
     collect_ids(root, &mut ids);
     let (vw, vh) = vb.as_ref().map_or((width, height), |v| (v.w, v.h));
-    let mut b = Builder { ids, items: Vec::new(), vw, vh, nodes: 0 };
+    let mut b = Builder { ids, items: Vec::new(), vw, vh, nodes: 0, commands: 0 };
     let mut ctm = match &vb {
         Some(v) => viewbox_matrix(v, root.attr("preserveAspectRatio"), width, height),
         None => IDENTITY,
@@ -152,7 +158,7 @@ impl<'a> Builder<'a> {
 
     fn walk(&mut self, el: &'a Element, parent: &Style, ctm: M, opacity: f64, depth: usize) {
         self.nodes += 1;
-        if self.nodes > MAX_NODES || depth > MAX_DEPTH || self.items.len() >= MAX_ITEMS {
+        if self.nodes > MAX_NODES || depth > MAX_DEPTH || self.items.len() >= MAX_ITEMS || self.commands >= MAX_COMMANDS {
             return;
         }
         if !matches!(
@@ -283,6 +289,7 @@ impl<'a> Builder<'a> {
         if fill.is_none() && stroke.is_none() {
             return;
         }
+        self.commands += path.len();
         self.items.push(Item {
             path,
             transform: tf::to_f32(m),

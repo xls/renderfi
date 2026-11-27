@@ -39,7 +39,25 @@
 //! client must send the token first (`Inspector.attach`); anything else
 //! closes the connection. The server is **off** unless the app runs in
 //! debug or editor mode or `RF_INSPECT` is set: then there is no socket,
-//! no thread and no file.
+//! no thread and no file. In a release build it is off whatever the
+//! environment says, unless the app turns it on in code (rf-app:
+//! `ToolHost::allow_inspection`): a shipped app must not become a remote
+//! control because of an environment variable.
+//!
+//! What protects the socket (docs/security.md has the threat model):
+//!
+//! - It never listens on a network address: a Unix socket in the user's
+//!   folder, or 127.0.0.1. Peers that are not local are refused, and an
+//!   endpoint file that names another host is ignored.
+//! - The folder must be the user's own, closed to others and no link, and
+//!   the endpoint file with the token is made new, for the user only.
+//! - The first line of a connection must be `Inspector.attach` with the
+//!   token (compared in constant time). Anything else gets one error and
+//!   the connection ends; so does a client that waits 5 seconds, sends a
+//!   first line over 4 KiB or any line over 8 MiB. At most 16 connections.
+//! - Whoever has the token can read the UI and click and type in it. That
+//!   is what the protocol is for: do not turn it on where others on the
+//!   same account are not trusted.
 
 mod client;
 mod endpoint;

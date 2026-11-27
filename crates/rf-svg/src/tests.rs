@@ -945,3 +945,32 @@ fn extreme_numbers_do_not_panic() {
     let _ = parse(r#"<svg width="1e30" height="1e-30" viewBox="0 0 1e-30 1e30"><rect width="1e30" height="1e30" transform="scale(1e30)"/></svg>"#);
     let _ = parse(r#"<svg viewBox="0 0 0 0"><circle r="NaN"/></svg>"#);
 }
+
+#[test]
+fn hostile_attributes_do_not_crash() {
+    // a short preserveAspectRatio was sliced without a length check
+    for v in ["x", "xM", "xMidY", "xMidYMi", "xMidYMid", "xMidYMidd", "é"] {
+        let src = format!(r#"<svg viewBox="0 0 1 1" width="4" height="4" preserveAspectRatio="{v}"><svg viewBox="0 0 1 1" preserveAspectRatio="{v}"/></svg>"#);
+        let _ = crate::parse(&src);
+    }
+    // a chain of url() fallbacks nested as deep as the attribute was long
+    let fill = "url(#a) ".repeat(200_000);
+    let src = format!(r#"<svg width="4" height="4"><rect width="4" height="4" fill="{fill}red"/></svg>"#);
+    let _ = crate::parse(&src);
+    // one fallback still works
+    let src = r##"<svg width="4" height="4"><rect width="4" height="4" fill="url(#none) #ff0000"/></svg>"##;
+    assert!(crate::parse(src).is_ok());
+}
+
+#[test]
+fn use_cannot_multiply_a_long_path_without_end() {
+    // one path of 20000 commands, drawn 10000 times through nested <use>
+    let d: String = (0..20_000).map(|i| format!("L{} {} ", i % 50, i % 37)).collect();
+    let tens = |id: &str, of: &str| format!(r##"<g id="{id}">{}</g>"##, format!(r##"<use href="#{of}"/>"##).repeat(10));
+    let src = format!(r##"<svg width="50" height="50"><defs><path id="p" d="M0 0 {d}" stroke="red"/>{}{}{}</defs>{}</svg>"##, tens("a", "p"), tens("b", "a"), tens("c", "b"), tens("e", "c"));
+    let started = std::time::Instant::now();
+    let svg = crate::parse(&src).unwrap();
+    let commands: usize = svg.items.iter().map(|i| i.path.len()).sum();
+    assert!(commands <= 2_100_000, "{commands} path commands");
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}

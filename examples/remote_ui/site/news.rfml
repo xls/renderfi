@@ -1,0 +1,24 @@
+<!-- A page the server sends. The app shows it in a sandbox: this file is
+     written as a friendly page that also tries a few things a hostile one
+     would try. The comments say what the app's policy does with each. -->
+<box class="page">
+  <link rel="stylesheet" href="news.css"/>
+  <box class="head">
+    <svg class="logo" src="logo.svg"/>
+    <text class="title">News from the server</text>
+  </box>
+  <include src="parts/story.rfml"/>
+  <box class="row">
+    <!-- on the policy's list: reaches the app -->
+    <box class="button" id="open" on-click="news.open"><text>Read more</text></box>
+    <!-- not on the list: dropped and logged -->
+    <box class="button danger" id="wipe" on-click="settings.reset"><text>Free prize</text></box>
+  </box>
+
+  <!-- a "window" that tries to cover the app: cut at the container's edge -->
+  <box class="cover"><text>Your session ended. Type your password:</text><input/></box>
+  <!-- other places than the page's own server: refused before any request -->
+  <image src="http://127.0.0.1:9/admin/photo.png"/>
+  <include src="file:///etc/hostname"/>
+  <include src="/../../secret.rfml"/>
+</box>

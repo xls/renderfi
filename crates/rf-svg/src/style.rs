@@ -173,6 +173,11 @@ pub(crate) fn parse_paint(s: &str) -> Option<PaintSpec> {
         let inner = s[4..close].trim().trim_matches(['"', '\'']).trim();
         let id = inner.strip_prefix('#')?;
         let rest = s[close + 1..].trim();
+        // the fallback is a color or none, never another url(): a chain of
+        // url() parts would nest as deep as the attribute is long
+        if rest.len() >= 4 && rest.is_char_boundary(4) && rest[..4].eq_ignore_ascii_case("url(") {
+            return None;
+        }
         let fb = if rest.is_empty() { None } else { parse_paint(rest).map(Box::new) };
         return Some(PaintSpec::Url(id.to_string(), fb));
     }

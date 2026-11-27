@@ -55,6 +55,11 @@ const WINDOW_FRAME: Duration = Duration::from_micros(16_667);
 /// when `RF_INSPECT` is set; `RF_INSPECT=0` keeps them off. Off, there is
 /// no socket, no thread and no file, and each call here is a branch.
 ///
+/// **Release builds.** The socket lets a client read the UI and click and
+/// type in it. A release build never opens it because of the environment
+/// alone: the app must also say so in code ([`ToolHost::allow_inspection`]),
+/// for example behind a setting of its own.
+///
 /// **Measurement.** A tool over the app or in its own window is a UI of
 /// its own: its style, layout, drawing and present run on the tool's
 /// trace lane ("profiler", "inspector"), with no frame mark; its GPU time
@@ -75,6 +80,8 @@ pub struct ToolHost {
     server: Option<rf_inspect::Server>,
     /// The server was started, or it was decided not to.
     server_decided: bool,
+    /// A release build may open the socket (`allow_inspection`).
+    release_inspection: bool,
     /// The app passes its events through [`ToolHost::events`].
     injects: bool,
 }
@@ -271,7 +278,7 @@ impl ToolHost {
     pub fn with_options(ui: &mut Ui, options: Options) -> Result<ToolHost, renderfi::Error> {
         let (profiler, inspector) = (Profiler::with_options(ui, options)?, Inspector::new(ui));
         let (window_desc, inspector_window_desc) = (window_desc(&profiler), window_desc(&inspector));
-        Ok(ToolHost { profiler, inspector, windows: [None, None], window_desc, inspector_window_desc, server: None, server_decided: false, injects: false })
+        Ok(ToolHost { profiler, inspector, windows: [None, None], window_desc, inspector_window_desc, server: None, server_decided: false, release_inspection: false, injects: false })
     }
 
     /// The name tools show for the app (`rf-inspect list`). Default: the
@@ -326,12 +333,25 @@ impl ToolHost {
         tool_event(&mut self.inspector, ui, event) || tool_event(&mut self.profiler, ui, event)
     }
 
+    /// Let a release build open the protocol's socket when the mode or
+    /// `RF_INSPECT` ask for it (debug builds always may). Call it before
+    /// the first [`ToolHost::frame`]. Without it a release build has no
+    /// socket whatever the environment says: the protocol lets a client
+    /// read and drive the app, and an environment variable must not be
+    /// enough to turn that on in a shipped app.
+    pub fn allow_inspection(&mut self, allow: bool) {
+        self.release_inspection = allow;
+    }
+
     /// Start the protocol's socket when it should be on: in debug and
     /// editor mode (not on the headless backend, where tests run), or when
     /// `RF_INSPECT` is set. `RF_INSPECT=0` keeps it off, `RF_INSPECT=tcp`
-    /// listens on TCP.
+    /// listens on TCP. A release build also needs [`ToolHost::allow_inspection`].
     fn start_server(&mut self, platform: &pf::Platform, ui: &Ui) {
         self.server_decided = true;
+        if !cfg!(debug_assertions) && !self.release_inspection {
+            return;
+        }
         let env = std::env::var("RF_INSPECT").unwrap_or_default();
         let on = match env.as_str() {
             "0" => false,

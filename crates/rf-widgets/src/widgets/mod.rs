@@ -1015,7 +1015,9 @@ impl Widgets {
         self.close_popup(ui);
         let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
         // inside an open modal dialog, the popup goes into it (outside is inert)
-        let node = ui.add(Some(ui.modal_scope().unwrap_or(root)), "popup", "")?;
+        // a widget of a sandboxed document keeps its popup inside the
+        // document's container, unless the policy lets popups out
+        let node = ui.add(Some(ui.document_popup_scope(owner).or(ui.modal_scope()).unwrap_or(root)), "popup", "")?;
         ui.set(node, atoms::CLASS, class)?;
         ui.set(node, atoms::ROLE, role)?;
         // a first guess; `place_popup` fixes it once the size is known

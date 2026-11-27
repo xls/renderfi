@@ -55,6 +55,29 @@ These hold today; keep them true when adding features.
    or by reacting to its actions. No script component model is needed:
    every host shares the same components (docs/guide/components.md).
 
+11. **Scripts of documents that are not trusted get their rights from
+   the document's policy.** Markup loaded with `Ui::load_document` (C:
+   `rfLoadDocument`) lives in a sandbox (docs/security.md). A script host
+   must keep that sandbox whole:
+   - Before it runs anything for a node, it asks which document the node
+     is in (`Ui::document_of`, C: `rfGetDocument`). Nodes of the app are
+     in none: their scripts are the app's own and trusted.
+   - A script of a document may use only the capabilities in that
+     document's policy (`DocumentPolicy::capabilities`,
+     `Ui::document_capabilities(node)`). The list is empty by default, and
+     an empty list means the host runs **no script at all** for the
+     document. The host defines the names (for example `timers`,
+     `storage:feed`, `fetch`); renderfi only stores them.
+   - No capability may give a script more than the policy gives the
+     markup. A script's tree access stays inside its container; files it
+     asks for go through the asset loader, so the origin policy and the
+     limits hold; actions it sends go through the same list as `on-*`
+     actions; it cannot register types (`rfRegisterType`), define
+     components or load other documents.
+   - A host must not find script code in markup by itself (`<script>` is
+     a parse error and stays one). Scripts are files that the document's
+     policy allows to load, named by a capability.
+
 ## Plan for the first hosts
 
 Each host is a crate `crates/rf-script-<lang>` plus a generated binding
@@ -77,7 +100,7 @@ script files through the asset system, and errors with file and line.
 
 ## Open questions for later
 
-- Sandboxing: limit which APIs a script can call (capability lists per
-  script).
+- Sandboxing: the capability list per document exists (checklist item
+  11); each host has to map its API to capability names and enforce them.
 - Debugging: breakpoints and a script console in the devtools.
 - Performance budget: script work per frame shown on its own profiler lane.
