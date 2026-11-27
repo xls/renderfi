@@ -2,8 +2,11 @@
 //! `cargo test -p rf-trace --features alloc --test alloc`.
 #![cfg(feature = "alloc")]
 
+// region: memory-alloc
+// In the program (main.rs), once: every allocation of the process is counted.
 #[global_allocator]
 static ALLOC: rf_trace::alloc::CountingAlloc = rf_trace::alloc::CountingAlloc::SYSTEM;
+// endregion
 
 #[test]
 fn heap_and_allocations_per_zone() {

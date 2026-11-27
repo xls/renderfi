@@ -110,7 +110,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | done in Rust (`rf-testkit`) and over the protocol (`rf-inspect`); other languages later |
 | App packaging: AppImage/Flatpak, MSI/MSIX, .app/.dmg; code signing notes | later |
 | Crash reporting (minidumps), auto-update | later |
-| Memory profiler (allocation counters per subsystem) | later |
+| Memory profiler: live byte counts per category (nodes, styles, layout, display lists, text, images, GPU memory per backend, CPU renderer caches, widgets), measured from capacities when asked and counted where big buffers are made; snapshots with details and their diff; leak hints from idle growth; the whole heap and allocations per frame and per zone with rf-trace's counting allocator (feature `alloc`); a Memory tab in the profiler; the `Memory` protocol domain and `rf-inspect memory`; `RF_MEMORY_LOG` | done (guide: memory.md). Later: fatmap's clip mask cache in the counts, audio, the inspector's own view |
 
 ## 5. Scripting (planned, not started on purpose)
 

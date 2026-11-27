@@ -198,3 +198,39 @@ impl MemoryLog {
         s
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The `RF_MEMORY_LOG` summary: the total and its change, a line per
+    /// category, and a leak hint after idle growth.
+    #[test]
+    fn the_log_summary_tells_totals_changes_and_hints() {
+        let mut log = MemoryLog::new(1.0);
+        let mut usage = Usage::new();
+        usage.add("nodes/tree", 1000, 10);
+        usage.add("images/decoded", 0, 0);
+        let first = log.summary(0.0, &usage, 7);
+        assert!(first.starts_with("[rf memory] 1000 B | nodes 1000 B"), "{first}");
+        assert!(first.contains("\n  nodes/tree "));
+        let mut last = String::new();
+        for i in 1..8 {
+            usage.entries[1].bytes += 256;
+            usage.entries[1].count += 1;
+            last = log.summary(i as f64, &usage, 7);
+        }
+        assert!(last.contains("(+256 B since the last)"), "{last}");
+        assert!(last.contains("leak? images/decoded grew +1.5 KB (+6 items) in 6 idle samples"), "{last}");
+        assert!(log.next > Instant::now(), "the next summary waits");
+    }
+
+    #[test]
+    fn the_log_can_be_set_in_code() {
+        let mut ui = Ui::with_threads(1);
+        ui.set_memory_log(Some(0.5));
+        assert!(ui.memory_log.as_ref().is_some_and(|l| l.every == 0.5));
+        ui.set_memory_log(None);
+        assert!(ui.memory_log.is_none());
+    }
+}

@@ -6,24 +6,27 @@
 //! ```
 //!
 //! It passes every call to the system allocator (or another one) and
-//! counts: the live heap bytes and blocks, all allocations and bytes ever,
-//! and the same per thread. With the feature on, rf-trace also records:
+//! counts: the live heap bytes and blocks, the allocations so far, and per
+//! thread the allocations and bytes. With the feature on, rf-trace also records:
 //!
 //! - per zone, the allocations made inside it ([`Capture::allocs`](crate::Capture::allocs)),
 //!   when tracing is on;
 //! - at each frame mark, the counters `heap bytes` and `allocs per frame`.
 //!
-//! The counting is a few relaxed atomic adds per allocation. Without the
+//! The counting is two relaxed atomic adds per allocation and two per free
+//! (about 14 ns more per allocation and free in a tight loop; see
+//! `cargo run --release -p rf-trace --example overhead --features alloc`). Without the
 //! feature none of this code exists, and zones are as small as before.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
+// Two atomic adds per allocation and two per free: the live bytes, and
+// the allocations and frees so far (blocks = allocations - frees).
 static LIVE: AtomicI64 = AtomicI64::new(0);
-static BLOCKS: AtomicI64 = AtomicI64::new(0);
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
-static ALLOCATED: AtomicU64 = AtomicU64::new(0);
+static FREES: AtomicU64 = AtomicU64::new(0);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
@@ -51,9 +54,7 @@ impl<A> CountingAlloc<A> {
 #[inline]
 fn made(bytes: usize) {
     LIVE.fetch_add(bytes as i64, Ordering::Relaxed);
-    BLOCKS.fetch_add(1, Ordering::Relaxed);
     ALLOCS.fetch_add(1, Ordering::Relaxed);
-    ALLOCATED.fetch_add(bytes as u64, Ordering::Relaxed);
     let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
     let _ = THREAD_BYTES.try_with(|c| c.set(c.get() + bytes as u64));
 }
@@ -61,7 +62,7 @@ fn made(bytes: usize) {
 #[inline]
 fn freed(bytes: usize) {
     LIVE.fetch_sub(bytes as i64, Ordering::Relaxed);
-    BLOCKS.fetch_sub(1, Ordering::Relaxed);
+    FREES.fetch_add(1, Ordering::Relaxed);
 }
 
 // SAFETY: every call goes to `inner` unchanged; only counters are added.
@@ -110,12 +111,7 @@ pub fn stats() -> Option<rf_util::mem::Heap> {
         return None;
     }
     INSTALLED.store(true, Ordering::Relaxed);
-    Some(rf_util::mem::Heap {
-        live: LIVE.load(Ordering::Relaxed).max(0) as u64,
-        blocks: BLOCKS.load(Ordering::Relaxed).max(0) as u64,
-        allocs,
-        allocated: ALLOCATED.load(Ordering::Relaxed),
-    })
+    Some(rf_util::mem::Heap { live: LIVE.load(Ordering::Relaxed).max(0) as u64, blocks: allocs.saturating_sub(FREES.load(Ordering::Relaxed)), allocs })
 }
 
 /// Allocations and bytes the calling thread made so far.

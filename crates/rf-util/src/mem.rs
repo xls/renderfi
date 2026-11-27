@@ -200,10 +200,8 @@ pub struct Heap {
     pub live: u64,
     /// Allocations not freed.
     pub blocks: u64,
-    /// Allocations ever made.
+    /// Allocations made so far.
     pub allocs: u64,
-    /// Bytes ever allocated.
-    pub allocated: u64,
 }
 
 /// Bytes per category. See the module text.
@@ -295,7 +293,7 @@ impl Usage {
         let entries = self.entries.iter().map(|e| Json::obj([("category", e.category.as_str().into()), ("bytes", e.bytes.into()), ("count", e.count.into())]));
         let mut j = Json::obj([("total", self.total().into()), ("entries", Json::arr(entries))]);
         if let Some(h) = self.heap {
-            j.set("heap", Json::obj([("live", h.live.into()), ("blocks", h.blocks.into()), ("allocs", h.allocs.into()), ("allocated", h.allocated.into())]));
+            j.set("heap", Json::obj([("live", h.live.into()), ("blocks", h.blocks.into()), ("allocs", h.allocs.into())]));
         }
         j
     }
@@ -313,7 +311,6 @@ impl Usage {
             live: h.get("live").as_u64().unwrap_or(0),
             blocks: h.get("blocks").as_u64().unwrap_or(0),
             allocs: h.get("allocs").as_u64().unwrap_or(0),
-            allocated: h.get("allocated").as_u64().unwrap_or(0),
         });
         Usage { entries, heap }
     }
@@ -647,6 +644,26 @@ mod tests {
         assert!(m.leak_hints().is_empty());
         assert_eq!(m.rows()[0].peak, 180);
         assert_eq!(m.history().len(), 9);
+    }
+
+    /// What owners run in every frame while nobody looks at memory: a
+    /// relaxed load, and a gauge set to what it has. Both must cost next to
+    /// nothing (about a quarter of a nanosecond in a release build; the
+    /// bound is loose for slow machines and debug builds).
+    #[test]
+    fn the_off_path_costs_next_to_nothing() {
+        static C: Counter = Counter::new("test/cost");
+        let mut gauge = Gauge::new(&C);
+        let n = 2_000_000u64;
+        let t = std::time::Instant::now();
+        let mut seen = 0u64;
+        for i in 0..n {
+            seen += std::hint::black_box(WATCHED.load(Ordering::Relaxed)) as u64;
+            gauge.set(std::hint::black_box(100 + (i == n) as usize), 1);
+        }
+        let ns = t.elapsed().as_nanos() as f64 / n as f64;
+        std::hint::black_box(seen);
+        assert!(ns < 20.0, "{ns} ns per frame's check");
     }
 
     #[test]

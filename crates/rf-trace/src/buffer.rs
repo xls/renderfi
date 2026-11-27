@@ -522,3 +522,14 @@ impl Drop for LaneScope<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Without the feature `alloc` a zone is as small as before: the start
+    /// and the name id.
+    #[test]
+    #[cfg(not(feature = "alloc"))]
+    fn a_zone_is_two_words_without_the_allocator() {
+        assert_eq!(size_of::<super::Zone>(), 16);
+    }
+}
