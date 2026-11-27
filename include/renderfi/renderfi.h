@@ -32,7 +32,7 @@ extern "C" {
 #define RF_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)
 #define RF_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)
 #define RF_API_VERSION_0_2 RF_MAKE_VERSION(0, 2, 0)
-#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 6)
+#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 7)
 
 /* Enum values from RF_EXTENSION_ENUM_BASE up are reserved for extensions: extension n uses
  * RF_EXTENSION_ENUM_BASE + (n - 1) * 1000 + i. Code that reads an enum or an sType from the
@@ -314,6 +314,30 @@ typedef struct RfDrawCommand {
     uint32_t color; /* FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB. */
     float v[6]; /* Coordinates (see RfDrawVerb). */
 } RfDrawCommand;
+
+/* How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild). */
+typedef struct RfChildPlacement {
+    float transform[16]; /* A 4 x 4 matrix in the order of CSS matrix3d(). It works around the middle of the child's rectangle, like a CSS transform with the default transform-origin, and comes on top of the child's own CSS transform. A matrix that stays in the plane takes the 2D path. */
+    float opacity; /* 0 to 1. It multiplies the child's own opacity. A child with opacity 0 is not drawn and does not get the pointer. */
+} RfChildPlacement;
+
+/* How the placed children of a native widget are drawn together (RfChildSpace.flags). */
+typedef enum RfChildSpaceFlagBits {
+    RF_CHILD_SPACE_SHARED_BIT = 0x00000001, /* The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box, and the front one gets the pointer. Planes that cross are not split. */
+    RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT = 0x00000002, /* A child that shows its back is not drawn and not hit. */
+    RF_CHILD_SPACE_ANIMATING_BIT = 0x00000004, /* The transforms change from frame to frame: the engine keeps the picture of each placed child and only moves it (text in it is gray while it moves). Clear it when the motion ends. */
+    RF_CHILD_SPACE_ORIGIN_BIT = 0x00000008, /* originX and originY are set. Without it the eye looks at the middle of the content box. */
+    RF_CHILD_SPACE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfChildSpaceFlagBits;
+typedef uint32_t RfChildSpaceFlags;
+
+/* How the placed children of a native widget are drawn together (rfChildrenSetSpace, rfWidgetSetChildSpace). */
+typedef struct RfChildSpace {
+    float perspective; /* CSS perspective for the placed children: the distance of the eye from the widget's plane in pixels. 0: no perspective. */
+    float originX; /* Where the eye looks at, in local coordinates (with RF_CHILD_SPACE_ORIGIN_BIT). */
+    float originY;
+    RfChildSpaceFlags flags;
+} RfChildSpace;
 
 /* Axis aligned rectangle in logical pixels. */
 typedef struct RfRect {
@@ -1079,6 +1103,10 @@ typedef RfResult (RF_CALL *PFN_rfWidgetGetMode)(RfWidget widget, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfWidgetRequestRepaint)(RfWidget widget);
 typedef RfResult (RF_CALL *PFN_rfWidgetRequestLayout)(RfWidget widget);
 typedef RfResult (RF_CALL *PFN_rfWidgetRequestFrame)(RfWidget widget);
+typedef RfResult (RF_CALL *PFN_rfWidgetRequestTick)(RfWidget widget);
+typedef RfResult (RF_CALL *PFN_rfWidgetRequestTickAt)(RfWidget widget, double time);
+typedef RfResult (RF_CALL *PFN_rfWidgetMoveChild)(RfWidget widget, uint32_t index, const RfChildPlacement* pPlacement);
+typedef RfResult (RF_CALL *PFN_rfWidgetSetChildSpace)(RfWidget widget, const RfChildSpace* pSpace);
 typedef RfResult (RF_CALL *PFN_rfWidgetFocus)(RfWidget widget);
 typedef RfResult (RF_CALL *PFN_rfWidgetEmit)(RfWidget widget, const char* name, size_t nameLength, const RfValue* pPayload);
 typedef RfResult (RF_CALL *PFN_rfWidgetSetProperty)(RfWidget widget, RfAtom property, const RfValue* pValue);
@@ -1089,6 +1117,8 @@ typedef RfResult (RF_CALL *PFN_rfChildrenGetCount)(RfChildren children, uint32_t
 typedef RfResult (RF_CALL *PFN_rfChildrenGetNode)(RfChildren children, uint32_t index, RfNode* pNode);
 typedef RfResult (RF_CALL *PFN_rfChildrenMeasure)(RfChildren children, uint32_t index, float availableWidth, float availableHeight, RfSize* pSize);
 typedef RfResult (RF_CALL *PFN_rfChildrenPlace)(RfChildren children, uint32_t index, const RfRect* pRect);
+typedef RfResult (RF_CALL *PFN_rfChildrenPlaceWith)(RfChildren children, uint32_t index, const RfRect* pRect, const RfChildPlacement* pPlacement);
+typedef RfResult (RF_CALL *PFN_rfChildrenSetSpace)(RfChildren children, const RfChildSpace* pSpace);
 typedef RfResult (RF_CALL *PFN_rfWidgetLayoutText)(RfWidget widget, const char* text, size_t textLength, const RfTextStyle* pStyle, float maxWidth, RfTextLayout* pLayout);
 typedef RfResult (RF_CALL *PFN_rfTextLayoutGetMetrics)(RfTextLayout layout, RfTextMetrics* pMetrics);
 typedef RfResult (RF_CALL *PFN_rfTextLayoutGetLine)(RfTextLayout layout, uint32_t index, RfTextLine* pLine);
@@ -1320,6 +1350,22 @@ RF_API RfResult RF_CALL rfWidgetRequestLayout(RfWidget widget);
 /* Ask for an RF_WIDGET_EVENT_FRAME with the next frame (animation). Ask again from that event to keep going. [thread: owner] */
 RF_API RfResult RF_CALL rfWidgetRequestFrame(RfWidget widget);
 
+/* Ask for an RF_WIDGET_EVENT_FRAME with the next frame, like rfWidgetRequestFrame, but the widget is not painted again for it: for a widget that only moves its children (rfWidgetMoveChild). [thread: owner] */
+RF_API RfResult RF_CALL rfWidgetRequestTick(RfWidget widget);
+
+/* Ask for an RF_WIDGET_EVENT_FRAME when the UI clock reaches a time: a timer. Nothing is painted for it and the app can sleep until then. A widget has one timer: a new request replaces the old one. [thread: owner]
+ * time (in): Seconds on the UI clock (rfWidgetGetTime).
+ */
+RF_API RfResult RF_CALL rfWidgetRequestTickAt(RfWidget widget, double time);
+
+/* Change how a child placed with rfChildrenPlaceWith is drawn, with no layout and no style work. Neither the widget nor the child is painted again. The child keeps its rectangle. [thread: owner]
+ * index (in): The child, in tree order.
+ */
+RF_API RfResult RF_CALL rfWidgetMoveChild(RfWidget widget, uint32_t index, const RfChildPlacement* pPlacement);
+
+/* rfChildrenSetSpace between layouts. [thread: owner] */
+RF_API RfResult RF_CALL rfWidgetSetChildSpace(RfWidget widget, const RfChildSpace* pSpace);
+
 /* Take the keyboard focus. [thread: owner] */
 RF_API RfResult RF_CALL rfWidgetFocus(RfWidget widget);
 
@@ -1365,6 +1411,12 @@ RF_API RfResult RF_CALL rfChildrenMeasure(RfChildren children, uint32_t index, f
 
 /* Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden. [thread: owner] */
 RF_API RfResult RF_CALL rfChildrenPlace(RfChildren children, uint32_t index, const RfRect* pRect);
+
+/* Like rfChildrenPlace, and draw the child through a transform with an opacity (a carousel, a card stack). Nothing is styled or laid out for it: the values go straight to painting and hit testing. Change them between layouts with rfWidgetMoveChild. [thread: owner] */
+RF_API RfResult RF_CALL rfChildrenPlaceWith(RfChildren children, uint32_t index, const RfRect* pRect, const RfChildPlacement* pPlacement);
+
+/* How the placed children are drawn together: a shared perspective, depth order, moving. It stays until it is set again. [thread: owner] */
+RF_API RfResult RF_CALL rfChildrenSetSpace(RfChildren children, const RfChildSpace* pSpace);
 
 /* Shape text with the engine's fonts. The layout is valid until the callback returns. [thread: owner]
  * text (in, len=textLength)

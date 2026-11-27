@@ -11,6 +11,17 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
+## 0.2.7
+
+Adds only (callers of 0.2.0 to 0.2.6 keep working):
+
+- Native widgets draw the children they place with a transform and an
+  opacity: `rfChildrenPlaceWith` (`RfChildPlacement`), `rfChildrenSetSpace`
+  (`RfChildSpace`, `RfChildSpaceFlags`), and between layouts
+  `rfWidgetMoveChild` and `rfWidgetSetChildSpace`.
+- Frames and timers that paint nothing: `rfWidgetRequestTick` and
+  `rfWidgetRequestTickAt`.
+
 ## 0.2.6
 
 Adds only (callers of 0.2.0 to 0.2.5 keep working):

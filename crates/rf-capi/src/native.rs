@@ -421,6 +421,41 @@ pub unsafe extern "C" fn rfWidgetRequestFrame(widget_: RfWidget) -> RfResult {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetRequestTick(widget_: RfWidget) -> RfResult {
+    unsafe { request(widget_, |cx| cx.request_tick()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetRequestTickAt(widget_: RfWidget, time: f64) -> RfResult {
+    unsafe { request(widget_, |cx| cx.request_tick_at(time)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetMoveChild(widget_: RfWidget, index: u32, pPlacement: *const RfChildPlacement) -> RfResult {
+    let Some(p) = (unsafe { pPlacement.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe { request(widget_, |cx| cx.move_child(index as usize, p.transform, p.opacity)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetSetChildSpace(widget_: RfWidget, pSpace: *const RfChildSpace) -> RfResult {
+    let Some(s) = (unsafe { pSpace.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe { request(widget_, |cx| cx.set_child_space(child_space_from_c(s))) }
+}
+
+/// An `RfChildSpace` as the engine's `ChildSpace` (the paint order is not in the C API).
+fn child_space_from_c(s: &RfChildSpace) -> renderfi::native::ChildSpace {
+    let has = |bit: u32| s.flags & bit != 0;
+    renderfi::native::ChildSpace {
+        perspective: (s.perspective > 0.0).then_some(s.perspective),
+        origin: has(RF_CHILD_SPACE_ORIGIN_BIT).then_some((s.originX, s.originY)),
+        shared: has(RF_CHILD_SPACE_SHARED_BIT),
+        backface_hidden: has(RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT),
+        order: None,
+        animating: has(RF_CHILD_SPACE_ANIMATING_BIT),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfWidgetFocus(widget_: RfWidget) -> RfResult {
     unsafe { request(widget_, |cx| cx.focus()) }
 }
@@ -797,4 +832,27 @@ pub unsafe extern "C" fn rfAccessAddAction(builder: RfAccessBuilder, action: *co
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfAccessEnd(builder: RfAccessBuilder) -> RfResult {
     unsafe { access(builder, |b| b.end()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfChildrenPlaceWith(children_: RfChildren, index: u32, pRect: *const RfRect, pPlacement: *const RfChildPlacement) -> RfResult {
+    let (Some(r), Some(p)) = (unsafe { pRect.as_ref() }, unsafe { pPlacement.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe {
+        child(children_, index, |list, i| {
+            list.place_with(i, rect_from_c(r), p.transform, p.opacity);
+            RF_SUCCESS
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfChildrenSetSpace(children_: RfChildren, pSpace: *const RfChildSpace) -> RfResult {
+    let Some(s) = (unsafe { pSpace.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    match unsafe { children(children_) } {
+        Ok(list) => {
+            list.set_space(child_space_from_c(s));
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    }
 }

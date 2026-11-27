@@ -146,8 +146,11 @@ fn a_placed_transform_goes_into_the_display_list() {
     assert!(!solid_rects(&list).iter().any(|(_, c)| *c & 0xFF_FFFF == 0xFF_0000));
 }
 
+/// A kept picture and its cache key.
+type Kept = (Arc<DisplayList>, Option<(u64, u64)>);
+
 /// The chunk of the layer of each moving child, in list order.
-fn chunks(list: &DisplayList) -> Vec<(Arc<DisplayList>, Option<(u64, u64)>)> {
+fn chunks(list: &DisplayList) -> Vec<Kept> {
     let mut out = Vec::new();
     for (i, c) in list.cmds.iter().enumerate() {
         if let (Cmd::PushLayer(l), Some(Cmd::List { list, .. })) = (c, list.cmds.get(i + 1)) {

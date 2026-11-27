@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, c_void};
 
-pub const RF_HEADER_VERSION: u32 = 0x00002006; // 0.2.6
+pub const RF_HEADER_VERSION: u32 = 0x00002007; // 0.2.7
 
 /// 0 = false, 1 = true
 pub type RfBool32 = u32;
@@ -394,6 +394,39 @@ pub struct RfDrawCommand {
     pub color: u32,
     /// Coordinates (see RfDrawVerb).
     pub v: [f32; 6],
+}
+
+/// How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfChildPlacement {
+    /// A 4 x 4 matrix in the order of CSS matrix3d(). It works around the middle of the child's rectangle, like a CSS transform with the default transform-origin, and comes on top of the child's own CSS transform. A matrix that stays in the plane takes the 2D path.
+    pub transform: [f32; 16],
+    /// 0 to 1. It multiplies the child's own opacity. A child with opacity 0 is not drawn and does not get the pointer.
+    pub opacity: f32,
+}
+
+/// How the placed children of a native widget are drawn together (RfChildSpace.flags).
+pub type RfChildSpaceFlags = u32;
+/// The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box, and the front one gets the pointer. Planes that cross are not split.
+pub const RF_CHILD_SPACE_SHARED_BIT: RfChildSpaceFlags = 1;
+/// A child that shows its back is not drawn and not hit.
+pub const RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT: RfChildSpaceFlags = 2;
+/// The transforms change from frame to frame: the engine keeps the picture of each placed child and only moves it (text in it is gray while it moves). Clear it when the motion ends.
+pub const RF_CHILD_SPACE_ANIMATING_BIT: RfChildSpaceFlags = 4;
+/// originX and originY are set. Without it the eye looks at the middle of the content box.
+pub const RF_CHILD_SPACE_ORIGIN_BIT: RfChildSpaceFlags = 8;
+
+/// How the placed children of a native widget are drawn together (rfChildrenSetSpace, rfWidgetSetChildSpace).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfChildSpace {
+    /// CSS perspective for the placed children: the distance of the eye from the widget's plane in pixels. 0: no perspective.
+    pub perspective: f32,
+    /// Where the eye looks at, in local coordinates (with RF_CHILD_SPACE_ORIGIN_BIT).
+    pub originX: f32,
+    pub originY: f32,
+    pub flags: RfChildSpaceFlags,
 }
 
 /// Axis aligned rectangle in logical pixels.
@@ -1473,6 +1506,10 @@ pub type PFN_rfWidgetGetMode = unsafe extern "C" fn(RfWidget, *mut RfMode) -> Rf
 pub type PFN_rfWidgetRequestRepaint = unsafe extern "C" fn(RfWidget) -> RfResult;
 pub type PFN_rfWidgetRequestLayout = unsafe extern "C" fn(RfWidget) -> RfResult;
 pub type PFN_rfWidgetRequestFrame = unsafe extern "C" fn(RfWidget) -> RfResult;
+pub type PFN_rfWidgetRequestTick = unsafe extern "C" fn(RfWidget) -> RfResult;
+pub type PFN_rfWidgetRequestTickAt = unsafe extern "C" fn(RfWidget, f64) -> RfResult;
+pub type PFN_rfWidgetMoveChild = unsafe extern "C" fn(RfWidget, u32, *const RfChildPlacement) -> RfResult;
+pub type PFN_rfWidgetSetChildSpace = unsafe extern "C" fn(RfWidget, *const RfChildSpace) -> RfResult;
 pub type PFN_rfWidgetFocus = unsafe extern "C" fn(RfWidget) -> RfResult;
 pub type PFN_rfWidgetEmit = unsafe extern "C" fn(RfWidget, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfWidgetSetProperty = unsafe extern "C" fn(RfWidget, RfAtom, *const RfValue) -> RfResult;
@@ -1483,6 +1520,8 @@ pub type PFN_rfChildrenGetCount = unsafe extern "C" fn(RfChildren, *mut u32) -> 
 pub type PFN_rfChildrenGetNode = unsafe extern "C" fn(RfChildren, u32, *mut RfNode) -> RfResult;
 pub type PFN_rfChildrenMeasure = unsafe extern "C" fn(RfChildren, u32, f32, f32, *mut RfSize) -> RfResult;
 pub type PFN_rfChildrenPlace = unsafe extern "C" fn(RfChildren, u32, *const RfRect) -> RfResult;
+pub type PFN_rfChildrenPlaceWith = unsafe extern "C" fn(RfChildren, u32, *const RfRect, *const RfChildPlacement) -> RfResult;
+pub type PFN_rfChildrenSetSpace = unsafe extern "C" fn(RfChildren, *const RfChildSpace) -> RfResult;
 pub type PFN_rfWidgetLayoutText = unsafe extern "C" fn(RfWidget, *const c_char, usize, *const RfTextStyle, f32, *mut RfTextLayout) -> RfResult;
 pub type PFN_rfTextLayoutGetMetrics = unsafe extern "C" fn(RfTextLayout, *mut RfTextMetrics) -> RfResult;
 pub type PFN_rfTextLayoutGetLine = unsafe extern "C" fn(RfTextLayout, u32, *mut RfTextLine) -> RfResult;
@@ -1656,6 +1695,10 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfWidgetRequestRepaint = rfWidgetRequestRepaint;
         const _: $crate::generated::PFN_rfWidgetRequestLayout = rfWidgetRequestLayout;
         const _: $crate::generated::PFN_rfWidgetRequestFrame = rfWidgetRequestFrame;
+        const _: $crate::generated::PFN_rfWidgetRequestTick = rfWidgetRequestTick;
+        const _: $crate::generated::PFN_rfWidgetRequestTickAt = rfWidgetRequestTickAt;
+        const _: $crate::generated::PFN_rfWidgetMoveChild = rfWidgetMoveChild;
+        const _: $crate::generated::PFN_rfWidgetSetChildSpace = rfWidgetSetChildSpace;
         const _: $crate::generated::PFN_rfWidgetFocus = rfWidgetFocus;
         const _: $crate::generated::PFN_rfWidgetEmit = rfWidgetEmit;
         const _: $crate::generated::PFN_rfWidgetSetProperty = rfWidgetSetProperty;
@@ -1666,6 +1709,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfChildrenGetNode = rfChildrenGetNode;
         const _: $crate::generated::PFN_rfChildrenMeasure = rfChildrenMeasure;
         const _: $crate::generated::PFN_rfChildrenPlace = rfChildrenPlace;
+        const _: $crate::generated::PFN_rfChildrenPlaceWith = rfChildrenPlaceWith;
+        const _: $crate::generated::PFN_rfChildrenSetSpace = rfChildrenSetSpace;
         const _: $crate::generated::PFN_rfWidgetLayoutText = rfWidgetLayoutText;
         const _: $crate::generated::PFN_rfTextLayoutGetMetrics = rfTextLayoutGetMetrics;
         const _: $crate::generated::PFN_rfTextLayoutGetLine = rfTextLayoutGetLine;
@@ -1842,6 +1887,8 @@ macro_rules! rf_proc_table {
             ("rfChildrenGetNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenGetNode, unsafe extern "C" fn()>(rfChildrenGetNode) })),
             ("rfChildrenMeasure", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenMeasure, unsafe extern "C" fn()>(rfChildrenMeasure) })),
             ("rfChildrenPlace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenPlace, unsafe extern "C" fn()>(rfChildrenPlace) })),
+            ("rfChildrenPlaceWith", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenPlaceWith, unsafe extern "C" fn()>(rfChildrenPlaceWith) })),
+            ("rfChildrenSetSpace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenSetSpace, unsafe extern "C" fn()>(rfChildrenSetSpace) })),
             ("rfCodeEditorApplyEdits", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorApplyEdits, unsafe extern "C" fn()>(rfCodeEditorApplyEdits) })),
             ("rfCodeEditorFold", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorFold, unsafe extern "C" fn()>(rfCodeEditorFold) })),
             ("rfCodeEditorGetLanguageServerStatus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorGetLanguageServerStatus, unsafe extern "C" fn()>(rfCodeEditorGetLanguageServerStatus) })),
@@ -1999,9 +2046,13 @@ macro_rules! rf_proc_table {
             ("rfWidgetLayoutText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetLayoutText, unsafe extern "C" fn()>(rfWidgetLayoutText) })),
             ("rfWidgetMeasureChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetMeasureChild, unsafe extern "C" fn()>(rfWidgetMeasureChild) })),
             ("rfWidgetMeasureText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetMeasureText, unsafe extern "C" fn()>(rfWidgetMeasureText) })),
+            ("rfWidgetMoveChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetMoveChild, unsafe extern "C" fn()>(rfWidgetMoveChild) })),
             ("rfWidgetRequestFrame", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestFrame, unsafe extern "C" fn()>(rfWidgetRequestFrame) })),
             ("rfWidgetRequestLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestLayout, unsafe extern "C" fn()>(rfWidgetRequestLayout) })),
             ("rfWidgetRequestRepaint", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestRepaint, unsafe extern "C" fn()>(rfWidgetRequestRepaint) })),
+            ("rfWidgetRequestTick", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestTick, unsafe extern "C" fn()>(rfWidgetRequestTick) })),
+            ("rfWidgetRequestTickAt", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestTickAt, unsafe extern "C" fn()>(rfWidgetRequestTickAt) })),
+            ("rfWidgetSetChildSpace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetChildSpace, unsafe extern "C" fn()>(rfWidgetSetChildSpace) })),
             ("rfWidgetSetImeArea", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetImeArea, unsafe extern "C" fn()>(rfWidgetSetImeArea) })),
             ("rfWidgetSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetProperty, unsafe extern "C" fn()>(rfWidgetSetProperty) })),
         ];
@@ -2026,6 +2077,10 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfWidgetRequestRepaint", "owner"),
     ("rfWidgetRequestLayout", "owner"),
     ("rfWidgetRequestFrame", "owner"),
+    ("rfWidgetRequestTick", "owner"),
+    ("rfWidgetRequestTickAt", "owner"),
+    ("rfWidgetMoveChild", "owner"),
+    ("rfWidgetSetChildSpace", "owner"),
     ("rfWidgetFocus", "owner"),
     ("rfWidgetEmit", "owner"),
     ("rfWidgetSetProperty", "owner"),
@@ -2036,6 +2091,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfChildrenGetNode", "owner"),
     ("rfChildrenMeasure", "owner"),
     ("rfChildrenPlace", "owner"),
+    ("rfChildrenPlaceWith", "owner"),
+    ("rfChildrenSetSpace", "owner"),
     ("rfWidgetLayoutText", "owner"),
     ("rfTextLayoutGetMetrics", "owner"),
     ("rfTextLayoutGetLine", "owner"),
@@ -2204,6 +2261,14 @@ const _: () = {
     assert!(offset_of!(RfDrawCommand, verb) == 0);
     assert!(offset_of!(RfDrawCommand, color) == 4);
     assert!(offset_of!(RfDrawCommand, v) == 8);
+    assert!(size_of::<RfChildPlacement>() == 68 && align_of::<RfChildPlacement>() == 4);
+    assert!(offset_of!(RfChildPlacement, transform) == 0);
+    assert!(offset_of!(RfChildPlacement, opacity) == 64);
+    assert!(size_of::<RfChildSpace>() == 16 && align_of::<RfChildSpace>() == 4);
+    assert!(offset_of!(RfChildSpace, perspective) == 0);
+    assert!(offset_of!(RfChildSpace, originX) == 4);
+    assert!(offset_of!(RfChildSpace, originY) == 8);
+    assert!(offset_of!(RfChildSpace, flags) == 12);
     assert!(size_of::<RfRect>() == 16 && align_of::<RfRect>() == 4);
     assert!(offset_of!(RfRect, x) == 0);
     assert!(offset_of!(RfRect, y) == 4);

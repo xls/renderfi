@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002006 // 0.2.6
+public let headerVersion: UInt32 = 0x00002007 // 0.2.7
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -358,6 +358,16 @@ public enum DrawVerb: Int32 {
     public var c: RfDrawVerb { RfDrawVerb(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfDrawVerb) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How the placed children of a native widget are drawn together (RfChildSpace.flags).
+public struct ChildSpaceFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let shared = ChildSpaceFlags(rawValue: 1)
+    public static let backfaceHidden = ChildSpaceFlags(rawValue: 2)
+    public static let animating = ChildSpaceFlags(rawValue: 4)
+    public static let origin = ChildSpaceFlags(rawValue: 8)
 }
 
 /// What made a pointer event.

@@ -6,7 +6,8 @@
 #[path = "../tests/common/guide.rs"]
 mod common;
 
-use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx, prop};
+use renderfi::native::{AccessBuilder, ChildSpace, Children, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx, matrix, prop};
+use renderfi::scroll::Kinetic;
 use renderfi::{Atom, Input, Key, Kind, Modifiers, PointerButton, PropDesc, Ui, Value, flags};
 
 pub fn main() {
@@ -15,6 +16,9 @@ pub fn main() {
     let (ime, text) = masonry_and_text();
     assert_eq!(text, "Hello there");
     assert!(ime.x > 220.0 && ime.y > 20.0 && ime.width == 2.0, "{ime:?}");
+    let (half_way, at_rest) = deck();
+    assert!(half_way > 0.2 && half_way < 0.5, "{half_way}");
+    assert_eq!(at_rest, (36.0, 288.0), "the second card rests in the middle");
 }
 
 // region: widget
@@ -315,5 +319,157 @@ pub fn masonry_and_text() -> (Rect, String) {
     ui.render_to_png("out/guide/native_layout.png".as_ref(), 420, 220, 1.0).expect("png");
     assert!(ui.take_warnings().is_empty());
     (ime, ui.get(tag, "text").unwrap().as_str().unwrap_or("").to_string())
+}
+// endregion
+
+// region: carousel
+/// `<deck>`: one child in the middle, its neighbours smaller and paler at
+/// the sides. A swipe moves the children; the nearest one snaps into place.
+#[derive(Default)]
+pub struct Deck {
+    /// Where the track is, in children: 1.5 is half way from child 1 to 2.
+    pos: f32,
+    /// The scroll physics of the engine: drag speed, fling, spring.
+    kinetic: Kinetic,
+    /// The x of the last pointer event while the button is down.
+    drag: Option<f32>,
+    width: f32,
+    count: usize,
+}
+
+impl Deck {
+    /// How child `i` is drawn: a transform around the middle of its box, and an opacity.
+    fn look(&self, i: usize) -> ([f32; 16], f32) {
+        let d = i as f32 - self.pos;
+        let away = d.abs().min(1.0);
+        let scale = 1.0 - 0.2 * away;
+        (matrix::mul(&matrix::translate(d * self.step(), 0.0, 0.0), &matrix::scale(scale, scale, 1.0)), 1.0 - 0.6 * away)
+    }
+
+    /// Pixels from one child to the next.
+    fn step(&self) -> f32 {
+        self.width * 0.8
+    }
+
+    /// Show the children where the track is now. This is no layout: the
+    /// engine only draws the children in other places.
+    fn show(&self, cx: &mut WidgetCx, moving: bool) {
+        for i in 0..self.count {
+            let (transform, opacity) = self.look(i);
+            cx.move_child(i, transform, opacity);
+        }
+        // moving: the engine keeps the picture of each child and moves it
+        cx.set_child_space(ChildSpace { animating: moving, ..ChildSpace::default() });
+        if moving && self.drag.is_none() {
+            cx.request_tick(); // an Event::Frame with the next frame, no repaint
+        }
+    }
+}
+
+impl NativeWidget for Deck {
+    fn places_children(&self) -> bool {
+        true
+    }
+
+    /// The pointer over a child comes to the deck too: a swipe starts on a card.
+    fn sees_child_pointers(&self) -> bool {
+        true
+    }
+
+    fn layout(&mut self, _cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        (self.width, self.count) = (size.width, children.len());
+        let card = Rect::new(size.width * 0.1, 0.0, self.step(), size.height);
+        for i in 0..children.len() {
+            let (transform, opacity) = self.look(i);
+            children.place_with(i, card, transform, opacity);
+        }
+    }
+
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+
+    fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
+        let step = self.step();
+        match *event {
+            Event::PointerDown { x, .. } => {
+                self.kinetic.stop();
+                self.drag = Some(x);
+            }
+            Event::PointerMove { x, buttons, .. } if buttons & 1 != 0 => {
+                let Some(last) = self.drag.replace(x) else { return Handled::No };
+                self.pos += (last - x) / step;
+                self.kinetic.drag(cx.time(), last - x);
+                self.show(cx, true);
+            }
+            Event::PointerUp { .. } if self.drag.take().is_some() => {
+                // fling on, and come to rest on a child
+                let last = self.count.saturating_sub(1) as f32;
+                let rest = self.kinetic.release(cx.time(), self.pos * step, cx.reduced_motion(), |rest| (rest / step).round().clamp(0.0, last) * step);
+                if !self.kinetic.is_moving() {
+                    self.pos = rest / step;
+                }
+                self.show(cx, self.kinetic.is_moving());
+            }
+            Event::Frame { time } => {
+                if let Some((px, ended)) = self.kinetic.at(time) {
+                    self.pos = px / step;
+                    self.show(cx, !ended);
+                }
+            }
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+}
+// endregion
+
+// region: carousel-use
+/// Three cards in a deck: swipe from the first to the second. Returns how
+/// far the track was when the finger left, and where the second card rests.
+pub fn deck() -> (f32, (f32, f32)) {
+    let mut ui = common::base_ui();
+    ui.register_native("deck", "box", Vec::new(), &[], |_| Box::new(Deck::default())).expect("deck");
+    let root = ui
+        .load_markup(
+            r##"
+<box style="background-color: #101214; color: #ffffff">
+  <style> .card { border-radius: 10; align-items: center; justify-content: center; font-size: 22 } </style>
+  <deck id="deck" style="width: 360; height: 160">
+    <box class="card" style="background-color: #c0392b"><text>One</text></box>
+    <box id="two" class="card" style="background-color: #2980b9"><text>Two</text></box>
+    <box class="card" style="background-color: #27ae60"><text>Three</text></box>
+  </deck>
+</box>"##,
+        )
+        .expect("markup");
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(360.0, 160.0);
+
+    // a swipe to the left, a quarter of the way: the clock runs, so the deck
+    // knows the speed and flings on to the second card
+    ui.input(Input::PointerMove { x: 300.0, y: 80.0 });
+    ui.input(Input::PointerDown { x: 300.0, y: 80.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    for (time, x) in [(0.05, 280.0), (0.10, 255.0), (0.15, 225.0)] {
+        ui.set_time(time);
+        ui.input(Input::PointerMove { x, y: 80.0 });
+    }
+    ui.update(360.0, 160.0);
+    std::fs::create_dir_all("out/guide").ok();
+    ui.render_to_png("out/guide/native_deck.png".as_ref(), 360, 160, 1.0).expect("png");
+    let half_way = ui.with_native::<Deck, _>(ui.find("deck").unwrap(), |d, _| d.pos).unwrap();
+    ui.input(Input::PointerUp { x: 225.0, y: 80.0, button: PointerButton::Primary });
+
+    // frames until the deck rests: each one only moves the kept pictures
+    let mut time = 0.15;
+    while ui.is_animating() {
+        time += 1.0 / 60.0;
+        ui.set_time(time);
+        ui.update(360.0, 160.0);
+        assert!(ui.stats().styled == 0 && !ui.stats().relayout, "no style and no layout work");
+        ui.display_list(); // the frame is shown
+    }
+    assert!(ui.take_warnings().is_empty());
+    let two = ui.screen_rect(ui.find("two").unwrap()).unwrap();
+    (half_way, (two.x.round(), two.width.round()))
 }
 // endregion

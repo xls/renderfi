@@ -2,7 +2,7 @@
 //! arrows and dots, or by itself.
 //!
 //! ```text
-//! <carousel loop="true" autoplay="5" style="width: 480; height: 270; --carousel-effect: coverflow">
+//! <carousel loop="true" autoplay="5" effect="coverflow" style="width: 480; height: 270">
 //!   <image src="a.png"/>
 //!   <image src="b.png"/>
 //!   <box>any node is a slide</box>
@@ -115,7 +115,7 @@ pub fn slide_placement(effect: Effect, d: f32, width: f32) -> Option<(Matrix, f3
     match effect {
         Effect::Slide => (d.abs() < 1.0).then(|| (matrix::translate(d * width, 0.0, 0.0), 1.0)),
         // the slide that leaves stays as it is, the next one fades in over it
-        Effect::Fade => (d > -1.0 && d < 1.0).then(|| (matrix::IDENTITY, if d <= 0.0 { 1.0 } else { 1.0 - d })),
+        Effect::Fade => (d > -1.0 && d < 1.0).then_some((matrix::IDENTITY, if d <= 0.0 { 1.0 } else { 1.0 - d })),
         Effect::Coverflow => {
             let far = d.abs();
             if far >= 2.5 {

@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 6
+RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 7
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch
@@ -225,6 +225,30 @@ class RfDrawCommand(ctypes.Structure):
         ("verb", RfDrawVerb),
         ("color", ctypes.c_uint32),
         ("v", ctypes.c_float * 6),
+    ]
+
+
+class RfChildPlacement(ctypes.Structure):
+    """How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild)."""
+    _fields_ = [
+        ("transform", ctypes.c_float * 16),
+        ("opacity", ctypes.c_float),
+    ]
+
+RfChildSpaceFlags = ctypes.c_uint32
+RF_CHILD_SPACE_SHARED_BIT = 1
+RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT = 2
+RF_CHILD_SPACE_ANIMATING_BIT = 4
+RF_CHILD_SPACE_ORIGIN_BIT = 8
+
+
+class RfChildSpace(ctypes.Structure):
+    """How the placed children of a native widget are drawn together (rfChildrenSetSpace, rfWidgetSetChildSpace)."""
+    _fields_ = [
+        ("perspective", ctypes.c_float),
+        ("originX", ctypes.c_float),
+        ("originY", ctypes.c_float),
+        ("flags", RfChildSpaceFlags),
     ]
 
 
@@ -1153,6 +1177,10 @@ _SIGNATURES = {
     "rfWidgetRequestRepaint": (RfResult, [RfWidget]),
     "rfWidgetRequestLayout": (RfResult, [RfWidget]),
     "rfWidgetRequestFrame": (RfResult, [RfWidget]),
+    "rfWidgetRequestTick": (RfResult, [RfWidget]),
+    "rfWidgetRequestTickAt": (RfResult, [RfWidget, ctypes.c_double]),
+    "rfWidgetMoveChild": (RfResult, [RfWidget, ctypes.c_uint32, ctypes.POINTER(RfChildPlacement)]),
+    "rfWidgetSetChildSpace": (RfResult, [RfWidget, ctypes.POINTER(RfChildSpace)]),
     "rfWidgetFocus": (RfResult, [RfWidget]),
     "rfWidgetEmit": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfWidgetSetProperty": (RfResult, [RfWidget, RfAtom, ctypes.POINTER(RfValue)]),
@@ -1163,6 +1191,8 @@ _SIGNATURES = {
     "rfChildrenGetNode": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.POINTER(RfNode)]),
     "rfChildrenMeasure": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.c_float, ctypes.c_float, ctypes.POINTER(RfSize)]),
     "rfChildrenPlace": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.POINTER(RfRect)]),
+    "rfChildrenPlaceWith": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.POINTER(RfRect), ctypes.POINTER(RfChildPlacement)]),
+    "rfChildrenSetSpace": (RfResult, [RfChildren, ctypes.POINTER(RfChildSpace)]),
     "rfWidgetLayoutText": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfTextStyle), ctypes.c_float, ctypes.POINTER(RfTextLayout)]),
     "rfTextLayoutGetMetrics": (RfResult, [RfTextLayout, ctypes.POINTER(RfTextMetrics)]),
     "rfTextLayoutGetLine": (RfResult, [RfTextLayout, ctypes.c_uint32, ctypes.POINTER(RfTextLine)]),

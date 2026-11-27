@@ -45,7 +45,7 @@
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
 
-api renderfi 0.2.6
+api renderfi 0.2.7
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
@@ -266,6 +266,25 @@ struct RfDrawCommand "One command of a canvas drawing, like a 2D canvas API. Log
   RfDrawVerb verb ""
   uint32_t color "FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB."
   float v[6] "Coordinates (see RfDrawVerb)."
+end
+
+struct RfChildPlacement "How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild)."
+  float transform[16] "A 4 x 4 matrix in the order of CSS matrix3d(). It works around the middle of the child's rectangle, like a CSS transform with the default transform-origin, and comes on top of the child's own CSS transform. A matrix that stays in the plane takes the 2D path."
+  float opacity "0 to 1. It multiplies the child's own opacity. A child with opacity 0 is not drawn and does not get the pointer."
+end
+
+flags RfChildSpaceFlags uint32_t "How the placed children of a native widget are drawn together (RfChildSpace.flags)."
+  RF_CHILD_SPACE_SHARED_BIT 1 "The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box, and the front one gets the pointer. Planes that cross are not split."
+  RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT 2 "A child that shows its back is not drawn and not hit."
+  RF_CHILD_SPACE_ANIMATING_BIT 4 "The transforms change from frame to frame: the engine keeps the picture of each placed child and only moves it (text in it is gray while it moves). Clear it when the motion ends."
+  RF_CHILD_SPACE_ORIGIN_BIT 8 "originX and originY are set. Without it the eye looks at the middle of the content box."
+end
+
+struct RfChildSpace "How the placed children of a native widget are drawn together (rfChildrenSetSpace, rfWidgetSetChildSpace)."
+  float perspective "CSS perspective for the placed children: the distance of the eye from the widget's plane in pixels. 0: no perspective."
+  float originX "Where the eye looks at, in local coordinates (with RF_CHILD_SPACE_ORIGIN_BIT)."
+  float originY ""
+  RfChildSpaceFlags flags ""
 end
 
 struct RfRect "Axis aligned rectangle in logical pixels."
@@ -739,6 +758,26 @@ fn rfWidgetRequestFrame -> RfResult thread=owner "Ask for an RF_WIDGET_EVENT_FRA
   in RfWidget widget ""
 end
 
+fn rfWidgetRequestTick -> RfResult thread=owner "Ask for an RF_WIDGET_EVENT_FRAME with the next frame, like rfWidgetRequestFrame, but the widget is not painted again for it: for a widget that only moves its children (rfWidgetMoveChild)."
+  in RfWidget widget ""
+end
+
+fn rfWidgetRequestTickAt -> RfResult thread=owner "Ask for an RF_WIDGET_EVENT_FRAME when the UI clock reaches a time: a timer. Nothing is painted for it and the app can sleep until then. A widget has one timer: a new request replaces the old one."
+  in RfWidget widget ""
+  in double time "Seconds on the UI clock (rfWidgetGetTime)."
+end
+
+fn rfWidgetMoveChild -> RfResult thread=owner "Change how a child placed with rfChildrenPlaceWith is drawn, with no layout and no style work. Neither the widget nor the child is painted again. The child keeps its rectangle."
+  in RfWidget widget ""
+  in uint32_t index "The child, in tree order."
+  in const RfChildPlacement* pPlacement ""
+end
+
+fn rfWidgetSetChildSpace -> RfResult thread=owner "rfChildrenSetSpace between layouts."
+  in RfWidget widget ""
+  in const RfChildSpace* pSpace ""
+end
+
 fn rfWidgetFocus -> RfResult thread=owner "Take the keyboard focus."
   in RfWidget widget ""
 end
@@ -798,6 +837,18 @@ fn rfChildrenPlace -> RfResult thread=owner "Put the border box of a child at a 
   in RfChildren children ""
   in uint32_t index ""
   in const RfRect* pRect ""
+end
+
+fn rfChildrenPlaceWith -> RfResult thread=owner "Like rfChildrenPlace, and draw the child through a transform with an opacity (a carousel, a card stack). Nothing is styled or laid out for it: the values go straight to painting and hit testing. Change them between layouts with rfWidgetMoveChild."
+  in RfChildren children ""
+  in uint32_t index ""
+  in const RfRect* pRect ""
+  in const RfChildPlacement* pPlacement ""
+end
+
+fn rfChildrenSetSpace -> RfResult thread=owner "How the placed children are drawn together: a shared perspective, depth order, moving. It stays until it is set again."
+  in RfChildren children ""
+  in const RfChildSpace* pSpace ""
 end
 
 fn rfWidgetLayoutText -> RfResult thread=owner "Shape text with the engine's fonts. The layout is valid until the callback returns."

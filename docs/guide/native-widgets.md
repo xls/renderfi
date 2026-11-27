@@ -322,6 +322,191 @@ impl NativeWidget for Masonry {
 - For the layout around it the widget is one box: give it a CSS size, let its parent stretch it, or implement `measure`. Without any of these it is 0 high.
 - Every child goes through the widget, also one with `position: absolute`.
 
+### Children with a transform: a custom carousel
+
+A widget can also say how each child is drawn: with a transform and an opacity. This is what a carousel, a card stack or a cover flow needs. The built-in [`carousel`](widgets.md#carousel) is written this way. Here is a small one of your own:
+
+```rust
+// from: crates/renderfi/examples/guide_native.rs#carousel
+/// `<deck>`: one child in the middle, its neighbours smaller and paler at
+/// the sides. A swipe moves the children; the nearest one snaps into place.
+#[derive(Default)]
+pub struct Deck {
+    /// Where the track is, in children: 1.5 is half way from child 1 to 2.
+    pos: f32,
+    /// The scroll physics of the engine: drag speed, fling, spring.
+    kinetic: Kinetic,
+    /// The x of the last pointer event while the button is down.
+    drag: Option<f32>,
+    width: f32,
+    count: usize,
+}
+
+impl Deck {
+    /// How child `i` is drawn: a transform around the middle of its box, and an opacity.
+    fn look(&self, i: usize) -> ([f32; 16], f32) {
+        let d = i as f32 - self.pos;
+        let away = d.abs().min(1.0);
+        let scale = 1.0 - 0.2 * away;
+        (matrix::mul(&matrix::translate(d * self.step(), 0.0, 0.0), &matrix::scale(scale, scale, 1.0)), 1.0 - 0.6 * away)
+    }
+
+    /// Pixels from one child to the next.
+    fn step(&self) -> f32 {
+        self.width * 0.8
+    }
+
+    /// Show the children where the track is now. This is no layout: the
+    /// engine only draws the children in other places.
+    fn show(&self, cx: &mut WidgetCx, moving: bool) {
+        for i in 0..self.count {
+            let (transform, opacity) = self.look(i);
+            cx.move_child(i, transform, opacity);
+        }
+        // moving: the engine keeps the picture of each child and moves it
+        cx.set_child_space(ChildSpace { animating: moving, ..ChildSpace::default() });
+        if moving && self.drag.is_none() {
+            cx.request_tick(); // an Event::Frame with the next frame, no repaint
+        }
+    }
+}
+
+impl NativeWidget for Deck {
+    fn places_children(&self) -> bool {
+        true
+    }
+
+    /// The pointer over a child comes to the deck too: a swipe starts on a card.
+    fn sees_child_pointers(&self) -> bool {
+        true
+    }
+
+    fn layout(&mut self, _cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        (self.width, self.count) = (size.width, children.len());
+        let card = Rect::new(size.width * 0.1, 0.0, self.step(), size.height);
+        for i in 0..children.len() {
+            let (transform, opacity) = self.look(i);
+            children.place_with(i, card, transform, opacity);
+        }
+    }
+
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+
+    fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
+        let step = self.step();
+        match *event {
+            Event::PointerDown { x, .. } => {
+                self.kinetic.stop();
+                self.drag = Some(x);
+            }
+            Event::PointerMove { x, buttons, .. } if buttons & 1 != 0 => {
+                let Some(last) = self.drag.replace(x) else { return Handled::No };
+                self.pos += (last - x) / step;
+                self.kinetic.drag(cx.time(), last - x);
+                self.show(cx, true);
+            }
+            Event::PointerUp { .. } if self.drag.take().is_some() => {
+                // fling on, and come to rest on a child
+                let last = self.count.saturating_sub(1) as f32;
+                let rest = self.kinetic.release(cx.time(), self.pos * step, cx.reduced_motion(), |rest| (rest / step).round().clamp(0.0, last) * step);
+                if !self.kinetic.is_moving() {
+                    self.pos = rest / step;
+                }
+                self.show(cx, self.kinetic.is_moving());
+            }
+            Event::Frame { time } => {
+                if let Some((px, ended)) = self.kinetic.at(time) {
+                    self.pos = px / step;
+                    self.show(cx, !ended);
+                }
+            }
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+}
+```
+
+- `children.place_with(index, rect, transform, opacity)` places the child like `place`. It also draws the child through `transform` with `opacity` (0 to 1).
+- The transform is a 4 x 4 matrix in the order of CSS `matrix3d()`. Make it with `renderfi::native::matrix`: `translate`, `scale`, `rotate`, `perspective` and `mul`. In `mul(a, b)` the matrix `b` is applied first.
+- The transform works around the middle of `rect`, like a CSS `transform` with the default `transform-origin`. It comes on top of the child's own CSS `transform` and `opacity`.
+- Nothing is styled or laid out for it. The values go straight to painting and hit testing. `ui.screen_rect` and `ui.node_to_screen_3d` follow them.
+- A matrix that stays in the plane takes the fast 2D path. A child that is only moved, and does not move right now, is drawn on the pixel grid with sharp text.
+- A child with opacity 0 is not drawn and does not get the pointer.
+- `cx.move_child(index, transform, opacity)` changes the values between layouts. It costs no layout and no style work. Neither the widget nor the child is painted again.
+- `cx.request_tick()` asks for an `Event::Frame` with the next frame, like `request_frame`. The widget is not painted again for it.
+- `cx.request_tick_at(time)` is a timer on the UI clock. The app can sleep until then (`ui.next_frame_in()`).
+- `sees_child_pointers` lets the widget see pointer events over its children, after the child handled them. The widget then also counts as under the pointer while a child is.
+- `renderfi::scroll::Kinetic` is the scroll physics of the engine for one line of motion: the speed of a drag, a fling that slows down, a spring to a snap point, a glide.
+
+`ChildSpace` says how the placed children are drawn together. Set it with `children.set_space(space)` in `layout` or with `cx.set_child_space(space)` between layouts.
+
+| field | meaning |
+|---|---|
+| `perspective` | the distance of the eye from the widget's plane in pixels, for all placed children (CSS `perspective`) |
+| `origin` | where the eye looks at, in local coordinates. `None` is the middle of the content box |
+| `shared` | the children are in one 3D space. They are painted from back to front, and the front one gets the pointer. Planes that cross are not split |
+| `backface_hidden` | a child that shows its back is not drawn and not hit |
+| `order` | the paint order: child indices from back to front. It wins over `shared` |
+| `animating` | the transforms change from frame to frame |
+
+While `animating` is true, each placed child is a kept picture. The engine records it once and then only moves or fades it. A GPU backend keeps its texture. Text in a moving child is gray, as under an animated CSS transform. Set `animating` back to false when the motion ends. The children are then drawn sharp again.
+
+The example in use: a swipe that flings on to the next card (`out/guide/native_deck.png` shows the deck during the swipe).
+
+```rust
+// from: crates/renderfi/examples/guide_native.rs#carousel-use
+/// Three cards in a deck: swipe from the first to the second. Returns how
+/// far the track was when the finger left, and where the second card rests.
+pub fn deck() -> (f32, (f32, f32)) {
+    let mut ui = common::base_ui();
+    ui.register_native("deck", "box", Vec::new(), &[], |_| Box::new(Deck::default())).expect("deck");
+    let root = ui
+        .load_markup(
+            r##"
+<box style="background-color: #101214; color: #ffffff">
+  <style> .card { border-radius: 10; align-items: center; justify-content: center; font-size: 22 } </style>
+  <deck id="deck" style="width: 360; height: 160">
+    <box class="card" style="background-color: #c0392b"><text>One</text></box>
+    <box id="two" class="card" style="background-color: #2980b9"><text>Two</text></box>
+    <box class="card" style="background-color: #27ae60"><text>Three</text></box>
+  </deck>
+</box>"##,
+        )
+        .expect("markup");
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(360.0, 160.0);
+
+    // a swipe to the left, a quarter of the way: the clock runs, so the deck
+    // knows the speed and flings on to the second card
+    ui.input(Input::PointerMove { x: 300.0, y: 80.0 });
+    ui.input(Input::PointerDown { x: 300.0, y: 80.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    for (time, x) in [(0.05, 280.0), (0.10, 255.0), (0.15, 225.0)] {
+        ui.set_time(time);
+        ui.input(Input::PointerMove { x, y: 80.0 });
+    }
+    ui.update(360.0, 160.0);
+    std::fs::create_dir_all("out/guide").ok();
+    ui.render_to_png("out/guide/native_deck.png".as_ref(), 360, 160, 1.0).expect("png");
+    let half_way = ui.with_native::<Deck, _>(ui.find("deck").unwrap(), |d, _| d.pos).unwrap();
+    ui.input(Input::PointerUp { x: 225.0, y: 80.0, button: PointerButton::Primary });
+
+    // frames until the deck rests: each one only moves the kept pictures
+    let mut time = 0.15;
+    while ui.is_animating() {
+        time += 1.0 / 60.0;
+        ui.set_time(time);
+        ui.update(360.0, 160.0);
+        assert!(ui.stats().styled == 0 && !ui.stats().relayout, "no style and no layout work");
+        ui.display_list(); // the frame is shown
+    }
+    assert!(ui.take_warnings().is_empty());
+    let two = ui.screen_rect(ui.find("two").unwrap()).unwrap();
+    (half_way, (two.x.round(), two.width.round()))
+}
+```
+
 ### Text
 
 `cx.text_layout(text, style, max_width)` shapes text with the engine's fonts (`max_width`: wrap there). The result is a `TextLayout`; shaped text is kept by the engine, so asking again for the same text is cheap.

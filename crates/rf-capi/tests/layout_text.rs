@@ -333,3 +333,66 @@ fn a_worker_creates_nodes_of_types_registered_at_runtime() {
         rfDestroyContext(ctx);
     }
 }
+
+// ---- children placed with a transform ----------------------------------------------
+
+unsafe extern "C" fn shift_layout(_instance: *mut c_void, _widget: RfWidget, _width: f32, _height: f32, children: RfChildren) {
+    unsafe {
+        // the child, moved 100 to the right and half as strong, with an eye for all children
+        let mut transform = [0.0f32; 16];
+        (transform[0], transform[5], transform[10], transform[15], transform[12]) = (1.0, 1.0, 1.0, 1.0, 100.0);
+        let placement = RfChildPlacement { transform, opacity: 0.5 };
+        let rect = RfRect { x: 0.0, y: 0.0, width: 40.0, height: 40.0 };
+        assert_eq!(rfChildrenPlaceWith(children, 0, &rect, &placement), RF_SUCCESS);
+        let space = RfChildSpace { perspective: 400.0, originX: 0.0, originY: 0.0, flags: RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT };
+        assert_eq!(rfChildrenSetSpace(children, &space), RF_SUCCESS);
+        assert_eq!(rfChildrenPlaceWith(children, 9, &rect, &placement), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfChildrenPlaceWith(children, 0, &rect, std::ptr::null()), RF_ERROR_INVALID_ARGUMENT);
+    }
+}
+
+unsafe extern "C" fn shift_event(_instance: *mut c_void, widget: RfWidget, event: *const RfWidgetEvent) -> u32 {
+    unsafe {
+        // a press moves the child back, with no layout; a tick is asked for
+        if (*event).r#type == RF_WIDGET_EVENT_POINTER_DOWN {
+            let mut transform = [0.0f32; 16];
+            (transform[0], transform[5], transform[10], transform[15]) = (1.0, 1.0, 1.0, 1.0);
+            assert_eq!(rfWidgetMoveChild(widget, 0, &RfChildPlacement { transform, opacity: 1.0 }), RF_SUCCESS);
+            assert_eq!(rfWidgetSetChildSpace(widget, &RfChildSpace { perspective: 0.0, originX: 0.0, originY: 0.0, flags: 0 }), RF_SUCCESS);
+            assert_eq!(rfWidgetRequestTickAt(widget, 100.0), RF_SUCCESS);
+            assert_eq!(rfWidgetRequestTick(widget), RF_SUCCESS);
+            return 1;
+        }
+    }
+    0
+}
+
+#[test]
+fn a_c_widget_places_a_child_with_a_transform() {
+    unsafe {
+        let ctx = context();
+        let info = RfNativeWidgetInfo { paint: Some(no_paint), layout: Some(shift_layout), event: Some(shift_event), ..table(std::ptr::null_mut()) };
+        assert_eq!(register(ctx, "shift", Some(&info), false), RF_SUCCESS);
+        let root = load(ctx, r#"<box><shift style="width: 200; height: 40"><box style="background-color: #ff0000"/></shift></box>"#);
+        let hit = |x: f32, y: f32| {
+            let mut n: RfNode = 0;
+            assert_eq!(rfHitTest(ctx, x, y, &mut n), RF_SUCCESS);
+            n
+        };
+        let mut shift: RfNode = 0;
+        assert_eq!(rfGetFirstChild(ctx, root, &mut shift), RF_SUCCESS);
+        let mut child: RfNode = 0;
+        assert_eq!(rfGetFirstChild(ctx, shift, &mut child), RF_SUCCESS);
+        // the layout box stays; the child is drawn and hit 100 further right
+        assert_eq!(layout_of(ctx, child), (0.0, 0.0, 40.0, 40.0));
+        assert_eq!((hit(20.0, 20.0), hit(120.0, 20.0)), (shift, child));
+        // a press on the widget: the child is moved back without a layout
+        let press = RfInputEvent { sType: RF_STRUCTURE_TYPE_INPUT_EVENT, r#type: RF_INPUT_POINTER_DOWN, x: 180.0, y: 20.0, ..std::mem::zeroed() };
+        let mv = RfInputEvent { r#type: RF_INPUT_POINTER_MOVE, ..press };
+        assert_eq!(rfInput(ctx, &mv), RF_SUCCESS);
+        assert_eq!(rfInput(ctx, &press), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 400.0, 300.0), RF_SUCCESS);
+        assert_eq!((hit(20.0, 20.0), hit(120.0, 20.0)), (child, shift));
+        rfDestroyContext(ctx);
+    }
+}

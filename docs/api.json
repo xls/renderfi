@@ -1,6 +1,6 @@
 {
   "api": "renderfi",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "items": [
     {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
     {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
@@ -205,6 +205,22 @@
       {"name": "verb", "type": "RfDrawVerb", "array": null, "len": null, "doc": ""},
       {"name": "color", "type": "uint32_t", "array": null, "len": null, "doc": "FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB."},
       {"name": "v", "type": "float", "array": 6, "len": null, "doc": "Coordinates (see RfDrawVerb)."}
+    ]},
+    {"kind": "struct", "name": "RfChildPlacement", "sType": null, "doc": "How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild).", "fields": [
+      {"name": "transform", "type": "float", "array": 16, "len": null, "doc": "A 4 x 4 matrix in the order of CSS matrix3d(). It works around the middle of the child's rectangle, like a CSS transform with the default transform-origin, and comes on top of the child's own CSS transform. A matrix that stays in the plane takes the 2D path."},
+      {"name": "opacity", "type": "float", "array": null, "len": null, "doc": "0 to 1. It multiplies the child's own opacity. A child with opacity 0 is not drawn and does not get the pointer."}
+    ]},
+    {"kind": "flags", "name": "RfChildSpaceFlags", "type": "uint32_t", "doc": "How the placed children of a native widget are drawn together (RfChildSpace.flags).", "values": [
+      {"name": "RF_CHILD_SPACE_SHARED_BIT", "value": 1, "doc": "The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box, and the front one gets the pointer. Planes that cross are not split."},
+      {"name": "RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT", "value": 2, "doc": "A child that shows its back is not drawn and not hit."},
+      {"name": "RF_CHILD_SPACE_ANIMATING_BIT", "value": 4, "doc": "The transforms change from frame to frame: the engine keeps the picture of each placed child and only moves it (text in it is gray while it moves). Clear it when the motion ends."},
+      {"name": "RF_CHILD_SPACE_ORIGIN_BIT", "value": 8, "doc": "originX and originY are set. Without it the eye looks at the middle of the content box."}
+    ]},
+    {"kind": "struct", "name": "RfChildSpace", "sType": null, "doc": "How the placed children of a native widget are drawn together (rfChildrenSetSpace, rfWidgetSetChildSpace).", "fields": [
+      {"name": "perspective", "type": "float", "array": null, "len": null, "doc": "CSS perspective for the placed children: the distance of the eye from the widget's plane in pixels. 0: no perspective."},
+      {"name": "originX", "type": "float", "array": null, "len": null, "doc": "Where the eye looks at, in local coordinates (with RF_CHILD_SPACE_ORIGIN_BIT)."},
+      {"name": "originY", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "flags", "type": "RfChildSpaceFlags", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfRect", "sType": null, "doc": "Axis aligned rectangle in logical pixels.", "fields": [
       {"name": "x", "type": "float", "array": null, "len": null, "doc": ""},
@@ -622,6 +638,22 @@
     {"kind": "function", "name": "rfWidgetRequestFrame", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Ask for an RF_WIDGET_EVENT_FRAME with the next frame (animation). Ask again from that event to keep going.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfWidgetRequestTick", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Ask for an RF_WIDGET_EVENT_FRAME with the next frame, like rfWidgetRequestFrame, but the widget is not painted again for it: for a widget that only moves its children (rfWidgetMoveChild).", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetRequestTickAt", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Ask for an RF_WIDGET_EVENT_FRAME when the UI clock reaches a time: a timer. Nothing is painted for it and the app can sleep until then. A widget has one timer: a new request replaces the old one.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "time", "type": "double", "dir": "in", "len": null, "optional": false, "doc": "Seconds on the UI clock (rfWidgetGetTime)."}
+    ]},
+    {"kind": "function", "name": "rfWidgetMoveChild", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Change how a child placed with rfChildrenPlaceWith is drawn, with no layout and no style work. Neither the widget nor the child is painted again. The child keeps its rectangle.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "The child, in tree order."},
+      {"name": "pPlacement", "type": "const RfChildPlacement*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetSetChildSpace", "returns": "RfResult", "thread": "owner", "read": false, "doc": "rfChildrenSetSpace between layouts.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pSpace", "type": "const RfChildSpace*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfWidgetFocus", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Take the keyboard focus.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
@@ -672,6 +704,16 @@
       {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenPlaceWith", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Like rfChildrenPlace, and draw the child through a transform with an opacity (a carousel, a card stack). Nothing is styled or laid out for it: the values go straight to painting and hit testing. Change them between layouts with rfWidgetMoveChild.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pPlacement", "type": "const RfChildPlacement*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenSetSpace", "returns": "RfResult", "thread": "owner", "read": false, "doc": "How the placed children are drawn together: a shared perspective, depth order, moving. It stays until it is set again.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pSpace", "type": "const RfChildSpace*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfWidgetLayoutText", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Shape text with the engine's fonts. The layout is valid until the callback returns.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},

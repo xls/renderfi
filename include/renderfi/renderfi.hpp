@@ -333,6 +333,10 @@ public:
     RfSize measure(uint32_t index, float availableWidth, float availableHeight) { RfSize pSize{}; check(nullptr, rfChildrenMeasure(h_, index, availableWidth, availableHeight, &pSize), "rfChildrenMeasure"); return pSize; }
     /// Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden.
     RfResult place(uint32_t index, const RfRect* pRect) { return check(nullptr, rfChildrenPlace(h_, index, pRect), "rfChildrenPlace"); }
+    /// Like rfChildrenPlace, and draw the child through a transform with an opacity (a carousel, a card stack). Nothing is styled or laid out for it: the values go straight to painting and hit testing. Change them between layouts with rfWidgetMoveChild.
+    RfResult placeWith(uint32_t index, const RfRect* pRect, const RfChildPlacement* pPlacement) { return check(nullptr, rfChildrenPlaceWith(h_, index, pRect, pPlacement), "rfChildrenPlaceWith"); }
+    /// How the placed children are drawn together: a shared perspective, depth order, moving. It stays until it is set again.
+    RfResult setSpace(const RfChildSpace* pSpace) { return check(nullptr, rfChildrenSetSpace(h_, pSpace), "rfChildrenSetSpace"); }
 
 private:
     RfChildren h_;
@@ -359,6 +363,14 @@ public:
     RfResult requestLayout() { return check(nullptr, rfWidgetRequestLayout(h_), "rfWidgetRequestLayout"); }
     /// Ask for an RF_WIDGET_EVENT_FRAME with the next frame (animation). Ask again from that event to keep going.
     RfResult requestFrame() { return check(nullptr, rfWidgetRequestFrame(h_), "rfWidgetRequestFrame"); }
+    /// Ask for an RF_WIDGET_EVENT_FRAME with the next frame, like rfWidgetRequestFrame, but the widget is not painted again for it: for a widget that only moves its children (rfWidgetMoveChild).
+    RfResult requestTick() { return check(nullptr, rfWidgetRequestTick(h_), "rfWidgetRequestTick"); }
+    /// Ask for an RF_WIDGET_EVENT_FRAME when the UI clock reaches a time: a timer. Nothing is painted for it and the app can sleep until then. A widget has one timer: a new request replaces the old one.
+    RfResult requestTickAt(double time) { return check(nullptr, rfWidgetRequestTickAt(h_, time), "rfWidgetRequestTickAt"); }
+    /// Change how a child placed with rfChildrenPlaceWith is drawn, with no layout and no style work. Neither the widget nor the child is painted again. The child keeps its rectangle.
+    RfResult moveChild(uint32_t index, const RfChildPlacement* pPlacement) { return check(nullptr, rfWidgetMoveChild(h_, index, pPlacement), "rfWidgetMoveChild"); }
+    /// rfChildrenSetSpace between layouts.
+    RfResult setChildSpace(const RfChildSpace* pSpace) { return check(nullptr, rfWidgetSetChildSpace(h_, pSpace), "rfWidgetSetChildSpace"); }
     /// Take the keyboard focus.
     RfResult focus() { return check(nullptr, rfWidgetFocus(h_), "rfWidgetFocus"); }
     /// Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.

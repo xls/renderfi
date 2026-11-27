@@ -1283,6 +1283,53 @@ A code editor for IDEs and shader editors: syntax colors, folding, many carets, 
 </box>
 ```
 
+## carousel
+
+One slide at a time. The user moves on with a swipe, the arrow keys, the arrows or the dots. The carousel can also move by itself.
+
+```html
+<carousel loop="true" autoplay="5" on-change="hero.slide" style="width: 480; height: 220">
+  <box style="background-color: #c0392b"><text>One</text></box>
+  <box style="background-color: #2980b9"><text>Two</text></box>
+  <box style="background-color: #27ae60"><button>Any node is a slide</button></box>
+</carousel>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `index` | 0 | the current slide, from 0. Set it from code or a binding and the carousel glides there |
+| `loop` | false | after the last slide comes the first one |
+| `autoplay` | 0 | seconds between slides. 0 is off |
+| `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides |
+| `arrows` | true | show the two arrows |
+| `dots` | true | show one dot per slide |
+| `lazy` | 1 | how many slides on each side of the current one have a place |
+| `on-change` | | the action sent when the current slide changes (event `emit`, the payload is the index) |
+
+- Every child is a slide: a normal node with its own style and input. The carousel gives it the size of its content box.
+- **Effects come from CSS.** Set `--carousel-effect` on the carousel or above it: a skin or a media query can change it. `slide` moves the slides. `fade` lets the next slide come in over the current one. `coverflow` shows narrower slides, with the neighbours turned at the sides. `cube` turns the slides like the sides of a cube.
+- The 3D effects take the eye distance from CSS `perspective` on the carousel. Without it the distance is three slide widths.
+- **Swipe.** A drag moves the slides with the pointer. On release they fling on with the speed of the drag and rest on a slide. This is the scroll physics of the engine ([scrolling.md](scrolling.md)). A sideways wheel or a two finger swipe works the same way. A vertical wheel scrolls the page.
+- **Keys.** Left and Right (also Page Up and Page Down) go one slide. Home and End go to the first and the last slide. Space pauses and resumes autoplay.
+- **Autoplay waits** while the pointer is over the carousel, while the keyboard focus is in it, and after Space paused it. It never runs when the user asked for less motion (`ui.set_reduced_motion`). Then glides also jump. The app can sleep between slides: `ui.next_frame_in()` gives the time of the next one.
+- **Lazy slides.** Only the slides near the current one have a place. The others are hidden and their images are not loaded or decoded. "Near" is `lazy` slides on each side (two for `coverflow`), counted from the current slide and from the slide a motion goes to.
+- **Parts.** The arrows are `carousel-arrow` nodes with the class `prev` or `next`. The dots are `carousel-dot` nodes in a `carousel-dots` row. The dot of the current slide has the class `selected`. `Widgets` makes the parts. An app without `Widgets` calls `carousel::sync(ui, node)`.
+- **Screen readers** find the buttons "Previous slide" and "Next slide", one tab per slide ("Slide 2 of 5", the current one selected) and the slides in view as groups with the same names. Give a slide a `label` of its own to name it.
+- **Cost.** While the slides move, each one is a kept picture. A frame of a swipe or a glide does no style and no layout work, and records no slide again. At rest the current slide is drawn in place with sharp text.
+
+```css
+carousel { --carousel-effect: coverflow; perspective: 900 }
+carousel-arrow { background-color: #00000080; border-radius: 4 }
+carousel-dot.selected { background-color: #ffcc00 }
+carousel::part(dots) { background-color: transparent }
+```
+
+Helpers: `carousel::index(ui, node)`, `carousel::go_to(ui, node, 2)`, `carousel::next(ui, node)`, `carousel::previous(ui, node)`, `carousel::position(ui, node)`.
+
+Limits: a drag that ends over the node it started on still counts as a click on that node. There is no live region yet.
+
+To write a carousel of your own, see [Children with a transform](native-widgets.md#children-with-a-transform-a-custom-carousel).
+
 ## chart and markdown
 
 Two content widgets live in their own crates, with their own page: [charts and Markdown](charts-and-markdown.md).
