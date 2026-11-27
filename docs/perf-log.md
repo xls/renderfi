@@ -80,7 +80,7 @@ the display list part, or the whole frame where said):
 
 | Version | Terminal, all rows change | Tree view fling (whole frame) | Timeline, waveforms | Verdict |
 |---|---|---|---|---|
-| 1. A piece for every subtree that is big enough, made at once | 0.341 → 0.431 ms (+26%) | 72.4 → 83.2 µs (+15%) | 30 → 37.5 µs (+25%) | too slow when all changes: a piece costs an allocation and a copy of its commands (a command is about 200 bytes) |
+| 1. A piece for every subtree that is big enough, made at once | 0.341 → 0.431 ms (+26%) | 72.4 → 83.2 µs (+15%) | 30 → 37.5 µs (+25%) | too slow when all changes: a piece costs an allocation and a copy of its commands (a command is 200 bytes) |
 | 2. As 1, and a piece that had a size before is recorded straight into a list of that size (no copy) | 0.496 → 0.566 ms (+14%) | not measured | 33 → 42 µs (+27%) | gave about 5%; dropped for 3 |
 | 3. No piece for a node that changed for this list | 0.431 → 0.398 ms | 72.4 → 83.2 µs (+15%) | 31 → 39 µs (+26%) | fixed the terminal; scrolling still paid, because a scrolled node got a piece in every second list |
 | 4. As 3, and nothing is kept when half of the nodes changed | 0.450 → 0.454 ms | 65.3 → 77.8 µs (+19%) | 31 → 40 µs (+29%) | no gain, and the timeline's zoom lost its gain (65 → 65 µs): reverted |
@@ -218,4 +218,4 @@ that moves.
 | Terminal, all rows change (50 colors per row), 3.6 ms of UI work | layout 1.96 ms (54%: styles 0.85 of it), sync of the nodes 1.03 ms (29%), display list 0.46 ms (13%) | the CPU render of that frame is 5.7 ms |
 | Tree view with template rows, wheel step, 218 µs | style and layout of the row nodes that come into view | |
 | Live charts on the GPU, 0.92 ms per frame (`bench/`) | each of the 4 drawings is a new path of 200 points per frame; a path that is replaced is drawn into a sprite as big as its box on the CPU and uploaded, every frame | not done here. A stroked line of many points as short pieces (sprites that hug the line) or as line instances in the shader would cut it; the second needs new shaders for the three GPU backends |
-| A display list command is about 200 bytes | every pass over a list (GPU builder, damage, CPU renderer) reads it | `Cmd::Path` holds two paints and a stroke style inline; a box for them would make all commands a third of the size. It changes the shape of a public enum that five crates match on, so it was left for a time when no other work is in those files |
+| A display list command is 200 bytes (`size_of::<Cmd>()`; a paint is 64, a stroke style 32) | every pass over a list (GPU builder, damage, CPU renderer) reads it | `Cmd::Path` holds two paints and a stroke style inline and sets the size of every command; a box for them would make all commands much smaller. It changes the shape of a public enum that five crates match on, so it was left for a time when no other work is in those files |
