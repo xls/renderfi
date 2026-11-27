@@ -99,3 +99,48 @@ fn the_gallery_drawn_in_part_equals_the_gallery_drawn_in_full_for_long() {
         run(seed, *Rng::new(seed).pick(&[1.0, 1.25, 1.5, 2.0]), (seed % 2) as u32, 1500);
     }
 }
+
+/// A window that is resized fast: between two frames the size changes one
+/// or more times, as configures come in. Each frame is drawn the way
+/// `rf_app::CpuTarget` does it: into the kept surface while the size
+/// stays, into a new one when it changed (then in full), only the changes
+/// otherwise. It must equal a full render at the size shown, bit for bit.
+#[test]
+fn a_gallery_resized_fast_equals_the_gallery_drawn_in_full() {
+    for (seed, scale) in [(5u64, 1.0f32), (6, 1.5)] {
+        let mut ui = Ui::with_threads(1);
+        ui.set_time(0.0);
+        let mut g: Gallery = demo::load(&mut ui, Skin::default(), Scheme::Dark);
+        g.settle(&mut ui);
+        let mut rng = Rng::new(seed);
+        let mut kept: Option<Surface> = None;
+        let mut damage: Vec<PixelRect> = Vec::new();
+        let (mut w, mut h) = SIZE;
+        let mut time = 2.0;
+        for frame in 0..60 {
+            // a burst of sizes: only the last one is drawn; sometimes the
+            // size stays and only the pointer moves (a frame drawn in part)
+            for _ in 0..rng.below(4) {
+                w = (w + rng.below(121) as f32 - 60.0).clamp(500.0, 1500.0);
+                h = (h + rng.below(81) as f32 - 40.0).clamp(380.0, 1000.0);
+            }
+            let (x, y) = (rng.below(w as usize) as f32, rng.below(h as usize) as f32);
+            g.input(&mut ui, Input::PointerMove { x, y });
+            time += 0.004;
+            ui.set_time(time);
+            let size = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
+            if kept.as_ref().is_none_or(|s| (s.width(), s.height()) != size) {
+                kept = Some(Surface::new(size.0, size.1));
+            }
+            let surface = kept.as_mut().expect("made above");
+            let _ = ui.needs_render(size.0 as f32 / scale, size.1 as f32 / scale);
+            g.frame(&mut ui);
+            ui.render_changes_into(surface, scale, &mut damage);
+            let mut want = Surface::new(size.0, size.1);
+            ui.render_into(&mut want, scale);
+            if let Some((px, py)) = different(surface, &want) {
+                panic!("seed {seed}, frame {frame} at {}x{}: pixel ({px}, {py}) is {:08X}, a full render gives {:08X}", size.0, size.1, surface.pixel(px, py), want.pixel(px, py));
+            }
+        }
+    }
+}

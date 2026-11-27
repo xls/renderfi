@@ -16,7 +16,13 @@
 //! With `wp_viewporter` the buffer scale stays 1 and the viewport maps any
 //! buffer to the logical size. The scale comes from `wp_fractional_scale_v1`
 //! or, without it, from the integer scale. Without a viewporter we use
-//! `wl_surface.set_buffer_scale` with the integer scale.
+//! `wl_surface.set_buffer_scale` with the integer scale. The same is done
+//! for a GPU swapchain's frames, in `will_present`.
+//!
+//! # Configures
+//!
+//! A configure that changes the size is acked with the commit of the
+//! first frame at that size, not when it comes (see `acks.rs`).
 //!
 //! # Clipboard, primary selection, drag and drop
 //!
@@ -92,6 +98,7 @@
 //! - Without `wp_cursor_shape_v1` the cursor is left as it is.
 //! - No touch.
 
+mod acks;
 mod data_device;
 mod ffi;
 mod keyboard;
@@ -108,6 +115,7 @@ use std::sync::Arc;
 use rf_util::time::Instant;
 use std::time::Duration;
 
+use self::acks::Acks;
 use self::data_device::{DragOut, DropIn, Offer, Proto, Source};
 use self::ffi::*;
 use self::keyboard::Keyboard;
@@ -581,6 +589,12 @@ struct Win {
     /// Size from the last `xdg_toplevel.configure`, used at `xdg_surface.configure`.
     pending_size: Option<(u32, u32)>,
     configured: bool,
+    /// The configure that waits for its ack: it goes with the commit of
+    /// the first frame at its size (see `acks.rs`).
+    acks: Acks,
+    /// What `before_frame` told the viewport (or the buffer scale) last:
+    /// buffer size, logical size, scale. The state stays until changed.
+    mapping: Option<[u32; 5]>,
     /// Scale from `wp_fractional_scale_v1`, in 1/120 steps.
     scale120: Option<u32>,
     /// Scale from `wl_surface.preferred_buffer_scale`.
@@ -1068,15 +1082,15 @@ impl Conn {
     }
 
     /// Sends `Resized` (and asks for a redraw) when size or scale changed
-    /// since the last time.
-    fn announce(&mut self, i: usize) {
+    /// since the last time. True when it did.
+    fn announce(&mut self, i: usize) -> bool {
         let w = &self.windows[i];
         if !w.configured {
-            return;
+            return false;
         }
         let now = (w.width, w.height, self.scale120(w));
         if w.announced == Some(now) {
-            return;
+            return false;
         }
         let (id, stale_callback) = (w.id, w.frame_callback);
         trace!("wayland: window {} is {}x{} at scale {}", id.0, now.0, now.1, now.2 as f32 / 120.0);
@@ -1089,6 +1103,7 @@ impl Conn {
         w.announced = Some(now);
         w.redraw = true;
         self.events.push(Event::Resized { window: id, width: now.0, height: now.1, scale: now.2 as f32 / 120.0 });
+        true
     }
 
     fn announce_all(&mut self) {
@@ -1799,14 +1814,51 @@ impl Conn {
     fn on_xdg_surface(&mut self, raw: Raw) {
         let Some(i) = self.win_by(|w| w.xdg_surface, raw.proxy) else { return };
         let (p::xdg_surface::EV_CONFIGURE, [Arg::Uint(serial)]) = (raw.opcode, raw.args.as_slice()) else { return };
-        self.send(raw.proxy, p::xdg_surface::REQ_ACK_CONFIGURE, &mut [uint(*serial)]);
         let w = &mut self.windows[i];
         if let Some((width, height)) = w.pending_size.take() {
             (w.width, w.height) = (width, height);
         }
         w.configured = true;
         trace!("wayland: configure serial {} for window {} -> {}x{}", serial, w.id.0, w.width, w.height);
-        self.announce(i);
+        // a new size waits for its frame; the ack goes with that frame
+        let new_size = self.announce(i);
+        if let Some(serial) = self.windows[i].acks.configure(*serial, new_size) {
+            self.send(raw.proxy, p::xdg_surface::REQ_ACK_CONFIGURE, &mut [uint(serial)]);
+        }
+    }
+
+    /// Before the commit of a frame at the window's current size: ack the
+    /// configure that waits for it (see `acks.rs`), and tell the viewport
+    /// (or the buffer scale) how the `width x height` buffer maps to the
+    /// window's logical size.
+    fn before_frame(&mut self, i: usize, width: u32, height: u32) {
+        let w = &mut self.windows[i];
+        if let Some(serial) = w.acks.frame() {
+            let xdg = w.xdg_surface;
+            trace!("wayland: window {} acks configure {} with its {}x{} frame", w.id.0, serial, width, height);
+            self.send(xdg, p::xdg_surface::REQ_ACK_CONFIGURE, &mut [uint(serial)]);
+        }
+        let w = &self.windows[i];
+        let (surface, viewport, logical_w, logical_h) = (w.surface, w.viewport, w.width, w.height);
+        let (scale120, int_scale) = (self.scale120(w), self.integer_scale(w));
+        let mapping = [width, height, logical_w, logical_h, scale120];
+        if self.windows[i].mapping.replace(mapping) == Some(mapping) {
+            return;
+        }
+        if !viewport.is_null() {
+            // The viewport shows the buffer at the logical size, whatever
+            // the buffer size is. When the app used `ceil(logical * scale)`
+            // and the compositor expects the rounded size, crop to the
+            // rounded size. Then one buffer pixel is one screen pixel.
+            let expected = crate::physical_size(logical_w, logical_h, scale120 as f32 / 120.0);
+            let (crop_w, crop_h) = (round_scale120(logical_w, scale120), round_scale120(logical_h, scale120));
+            let crop = (width, height) == expected && crop_w <= width && crop_h <= height;
+            let source = if crop { [0.0, 0.0, crop_w as f64, crop_h as f64] } else { [-1.0; 4] };
+            self.send(viewport, p::wp_viewport::REQ_SET_SOURCE, &mut source.map(fixed));
+            self.send(viewport, p::wp_viewport::REQ_SET_DESTINATION, &mut [int(logical_w as i32), int(logical_h as i32)]);
+        } else if self.version(surface) >= 3 {
+            self.send(surface, p::wl_surface::REQ_SET_BUFFER_SCALE, &mut [int(int_scale as i32)]);
+        }
     }
 
     fn on_buffer_release(&mut self, proxy: *mut wl_proxy) {
@@ -2057,6 +2109,8 @@ impl Conn {
             height,
             pending_size: None,
             configured: false,
+            acks: Acks::default(),
+            mapping: None,
             scale120: None,
             preferred_scale: None,
             outputs: Vec::new(),
@@ -2437,8 +2491,6 @@ impl Conn {
             return Ok(());
         }
         let (surface, viewport) = (w.surface, w.viewport);
-        let (logical_w, logical_h) = (w.width, w.height);
-        let scale120 = self.scale120(w);
         let int_scale = self.integer_scale(w);
 
         // Without a viewport the buffer size must be a multiple of the
@@ -2487,20 +2539,7 @@ impl Conn {
 
         // wl_surface.attach(buffer: object, x: int, y: int)
         self.send(surface, p::wl_surface::REQ_ATTACH, &mut [obj(proxy), int(0), int(0)]);
-        if !viewport.is_null() {
-            // The viewport shows the buffer at the logical size, whatever
-            // the buffer size is. When the app used `ceil(logical * scale)`
-            // and the compositor expects the rounded size, crop to the
-            // rounded size. Then one buffer pixel is one screen pixel.
-            let expected = crate::physical_size(logical_w, logical_h, scale120 as f32 / 120.0);
-            let (crop_w, crop_h) = (round_scale120(logical_w, scale120), round_scale120(logical_h, scale120));
-            let crop = (width, height) == expected && crop_w <= width && crop_h <= height;
-            let source = if crop { [0.0, 0.0, crop_w as f64, crop_h as f64] } else { [-1.0; 4] };
-            self.send(viewport, p::wp_viewport::REQ_SET_SOURCE, &mut source.map(fixed));
-            self.send(viewport, p::wp_viewport::REQ_SET_DESTINATION, &mut [int(logical_w as i32), int(logical_h as i32)]);
-        } else if self.version(surface) >= 3 {
-            self.send(surface, p::wl_surface::REQ_SET_BUFFER_SCALE, &mut [int(int_scale as i32)]);
-        }
+        self.before_frame(i, width, height);
         match damage {
             // only these boxes of the buffer differ from the last frame:
             // the compositor draws (and scans out) only them again
@@ -2988,6 +3027,11 @@ impl WindowImpl for WaylandWindow {
         {
             conn.frame_committed(i, at);
             conn.set_mapped(i);
+            // (a GPU frame without `will_present`: ack late, not never)
+            if let Some(serial) = conn.windows[i].acks.frame() {
+                let xdg = conn.windows[i].xdg_surface;
+                conn.send(xdg, p::xdg_surface::REQ_ACK_CONFIGURE, &mut [uint(serial)]);
+            }
         }
     }
 
@@ -3016,6 +3060,11 @@ impl WindowImpl for WaylandWindow {
         {
             conn.watch_frame(i);
             conn.windows[i].clock.presented(Instant::now());
+            // the frame comes at the window's size now: its commit answers
+            // the configure that waits, and the viewport maps its buffer
+            let w = &conn.windows[i];
+            let (width, height) = crate::physical_size(w.width, w.height, conn.scale120(w) as f32 / 120.0);
+            conn.before_frame(i, width, height);
         }
     }
 

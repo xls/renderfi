@@ -1063,6 +1063,16 @@ impl Renderer {
                 for job in &jobs {
                     gpu.run_target_job(job, fonts).map_err(|e| e.to_string())?;
                 }
+                // A new size: on Wayland `will_present` acks the configure
+                // for it. The compositor may still hold the last frame until
+                // the GPU has drawn it, and would then show that frame as
+                // the answer to the new size (see rf-platform's
+                // wayland/acks.rs). So the GPU finishes it first; the new
+                // swapchain waits for that anyway.
+                #[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
+                if target.size() != (pw, ph) && matches!(window.raw_handle(), pf::RawHandle::Wayland { .. }) {
+                    gpu.wait_idle();
+                }
                 // the display is told that a frame comes (the frame clock)
                 window.will_present();
                 let started = rf_util::time::Instant::now();
