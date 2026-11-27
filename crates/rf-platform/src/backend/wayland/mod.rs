@@ -71,6 +71,20 @@
 //! text, so `delete_surrounding_text` is ignored. The serial of `done` is
 //! not checked: the protocol says to apply the text anyway.
 //!
+//! # Pointer lock
+//!
+//! `zwp_pointer_constraints_v1.lock_pointer` holds the pointer, and a
+//! `zwp_relative_pointer_v1` (made for the time of the lock only, so its
+//! events wake nobody otherwise) sends the motion; we pass on the values
+//! without pointer acceleration. The lock is `oneshot`: when the
+//! compositor ends it (the window lost the focus), it stays ended, and
+//! the app gets `PointerLockChanged`. A `persistent` lock would come back
+//! by itself when the pointer returns, in the middle of whatever the user
+//! does then. The compositor does not hide the cursor of a locked
+//! pointer, so we set an empty cursor while the lock is active (only with
+//! `wp_cursor_shape_v1`: without it we could not bring the cursor back).
+//! At unlock the pointer goes where it was (`set_cursor_position_hint`).
+//!
 //! # Not done yet
 //!
 //! - No client-side decorations. We ask for server-side ones
@@ -101,12 +115,13 @@ use self::transfer::{Step, Transfer};
 use super::clipboard::Want;
 use super::ime::Preedit;
 use super::linux_appearance::Watcher;
-use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
+use super::frame_clock::{DisplayClock, FrameRecord, frame_interval};
+use super::linux_sys::{CLOCK_MONOTONIC, POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, instant_of, poll_fds, read_mapped};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::DamageRect;
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, Error, Event, GesturePhase, Material, MimeData, Modifiers, MouseButton, RawHandle, Selection,
-    Subpixel, WheelSource, WindowDesc, WindowId,
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, GesturePhase, Material, MimeData, Modifiers, MouseButton,
+    RawHandle, Selection, Subpixel, WheelSource, WindowDesc, WindowId,
 };
 
 /// `wl_shm` format code of ARGB8888.
@@ -143,9 +158,13 @@ enum Kind {
     PrimarySource,
     Popup,
     Exported,
+    LockedPointer,
+    RelativePointer,
+    Presentation,
+    Feedback,
     BackgroundEffect,
 }
-const KINDS: [Kind; 22] = [
+const KINDS: [Kind; 26] = [
     Kind::Registry,
     Kind::WmBase,
     Kind::Seat,
@@ -167,6 +186,10 @@ const KINDS: [Kind; 22] = [
     Kind::PrimarySource,
     Kind::Popup,
     Kind::Exported,
+    Kind::LockedPointer,
+    Kind::RelativePointer,
+    Kind::Presentation,
+    Kind::Feedback,
     Kind::BackgroundEffect,
 ];
 
@@ -479,6 +502,8 @@ struct Output {
     global: u32,
     scale: i32,
     subpixel: Subpixel,
+    /// The refresh rate of the current mode in 1/1000 Hz, 0 when unknown.
+    refresh_mhz: i32,
 }
 
 /// The stripe layout from a `wl_output` geometry event. The event tells the
@@ -568,6 +593,16 @@ struct Win {
     shown: Option<(u32, u32)>,
     /// Pending `wl_surface.frame` callback, or null.
     frame_callback: *mut wl_proxy,
+    /// The frame clock: frame callbacks drive it (`Window::request_frame`).
+    clock: DisplayClock,
+    /// `wp_presentation_feedback` of frames on their way to the screen,
+    /// each with the clock's record of its frame and its number.
+    feedbacks: Vec<(*mut wl_proxy, FrameRecord, u64)>,
+    /// Counts the frames that `watch_frame` was called for.
+    frame_count: u64,
+    /// `watch_frame` was called and the frame's commit has not been
+    /// seen yet: a second call for the same frame does nothing.
+    watching: bool,
     /// A `RedrawRequested` is owed.
     redraw: bool,
     cursor: CursorIcon,
@@ -596,6 +631,21 @@ struct TextInput {
     preedit: Preedit,
 }
 
+/// A pointer lock (`Window::set_pointer_lock`). One at a time: a seat has
+/// one pointer.
+struct PointerLock {
+    window: WindowId,
+    /// `zwp_locked_pointer_v1`.
+    locked: *mut wl_proxy,
+    /// `zwp_relative_pointer_v1`: the motion while locked.
+    relative: *mut wl_proxy,
+    /// The compositor holds the pointer now (`locked` came, `unlocked`
+    /// did not).
+    active: bool,
+    /// Where the pointer was in the window when the lock became active.
+    at: Option<(f32, f32)>,
+}
+
 struct Repeat {
     window: WindowId,
     keycode: u32,
@@ -613,6 +663,10 @@ struct Conn {
     wm_base: *mut wl_proxy,
     seat: *mut wl_proxy,
     viewporter: *mut wl_proxy,
+    /// `wp_presentation` (when frames were on the screen), or null.
+    presentation: *mut wl_proxy,
+    /// The system clock of the presentation times (a `clockid_t`).
+    presentation_clock: c_int,
     fractional_manager: *mut wl_proxy,
     decoration_manager: *mut wl_proxy,
     cursor_manager: *mut wl_proxy,
@@ -624,6 +678,11 @@ struct Conn {
     kde_blur_manager: *mut wl_proxy,
     /// `zxdg_exporter_v2` (xdg-foreign), or null.
     exporter: *mut wl_proxy,
+    /// `zwp_pointer_constraints_v1` and `zwp_relative_pointer_manager_v1`
+    /// (the pointer lock needs both), or null.
+    pointer_constraints: *mut wl_proxy,
+    relative_manager: *mut wl_proxy,
+    lock: Option<PointerLock>,
     pointer: *mut wl_proxy,
     keyboard: *mut wl_proxy,
     cursor_device: *mut wl_proxy,
@@ -1025,6 +1084,7 @@ impl Conn {
         self.free_proxy(stale_callback);
         let w = &mut self.windows[i];
         w.frame_callback = ptr::null_mut();
+        w.clock.reset();
         w.announced = Some(now);
         w.redraw = true;
         self.events.push(Event::Resized { window: id, width: now.0, height: now.1, scale: now.2 as f32 / 120.0 });
@@ -1058,6 +1118,12 @@ impl Conn {
                         }
                         self.announce_all();
                     }
+                    // flags (1: the current mode), width, height, refresh in mHz
+                    (p::wl_output::EV_MODE, [Arg::Uint(flags), _, _, Arg::Int(refresh)]) if flags & 1 != 0 => {
+                        if let Some(o) = output {
+                            o.refresh_mhz = *refresh;
+                        }
+                    }
                     // x, y, physical width and height, subpixel, make, model, transform
                     (p::wl_output::EV_GEOMETRY, [_, _, _, _, Arg::Int(subpixel), _, _, Arg::Int(transform)]) => {
                         if let Some(o) = output {
@@ -1075,7 +1141,14 @@ impl Conn {
                 if let Some(i) = self.win_by(|w| w.frame_callback, raw.proxy) {
                     trace!("wayland: frame callback for window {}", self.windows[i].id.0);
                     self.free_proxy(raw.proxy);
-                    self.windows[i].frame_callback = ptr::null_mut();
+                    let w = &mut self.windows[i];
+                    w.frame_callback = ptr::null_mut();
+                    // the compositor starts a new frame: the app may draw
+                    if w.clock.source() == FrameSource::Display
+                        && let Some(time) = w.clock.display_frame(Instant::now())
+                    {
+                        self.events.push(Event::Frame { window: w.id, time });
+                    }
                 }
             }
             Kind::FractionalScale => {
@@ -1103,12 +1176,225 @@ impl Conn {
             Kind::PrimarySource => self.on_source(Proto::Primary, raw),
             Kind::TextInput => self.on_text_input(raw),
             Kind::Popup => self.on_popup(raw),
+            Kind::Presentation => {
+                if let (p::wp_presentation::EV_CLOCK_ID, [Arg::Uint(clock)]) = (raw.opcode, raw.args.as_slice()) {
+                    self.presentation_clock = *clock as c_int;
+                }
+            }
+            Kind::Feedback => self.on_feedback(raw),
             Kind::Exported => {
                 if let (p::zxdg_exported_v2::EV_HANDLE, [Arg::Str(handle)]) = (raw.opcode, raw.args.as_slice())
                     && let Some(i) = self.win_by(|w| w.exported, raw.proxy)
                 {
                     self.windows[i].export_handle = Some(portal_handle(handle));
                 }
+            }
+            Kind::LockedPointer => self.on_locked_pointer(raw),
+            Kind::RelativePointer => {
+                // utime_hi, utime_lo, dx, dy, dx_unaccel, dy_unaccel
+                if let (p::zwp_relative_pointer_v1::EV_RELATIVE_MOTION, [_, _, _, _, Arg::Fixed(dx), Arg::Fixed(dy)]) = (raw.opcode, raw.args.as_slice())
+                    && let Some(lock) = self.lock.as_ref().filter(|l| l.active && l.relative == raw.proxy)
+                {
+                    self.events.push(Event::PointerDelta { window: lock.window, dx: *dx, dy: *dy });
+                }
+            }
+        }
+    }
+
+    // -- pointer lock -------------------------------------------------------
+
+    fn pointer_locked(&self, id: WindowId) -> bool {
+        self.lock.as_ref().is_some_and(|l| l.window == id)
+    }
+
+    /// See `Window::set_pointer_lock`. True when the lock is asked for (the
+    /// compositor confirms with `locked`) or held already.
+    fn lock_pointer(&mut self, id: WindowId) -> bool {
+        if self.pointer_locked(id) {
+            return true;
+        }
+        let Some(i) = self.win_index(id) else { return false };
+        if self.dead || self.pointer.is_null() || self.pointer_constraints.is_null() || self.relative_manager.is_null() {
+            return false;
+        }
+        // the lock of another window ends: there is one pointer
+        self.end_lock(true);
+        // zwp_pointer_constraints_v1.lock_pointer(id: new_id, surface: object,
+        //     pointer: object, region: ?object, lifetime: uint)
+        // No region: the whole surface.
+        let lifetime = uint(p::zwp_pointer_constraints_v1::LIFETIME_ONESHOT);
+        let args = &mut [new_id(), obj(self.windows[i].surface), obj(self.pointer), obj(ptr::null_mut()), lifetime];
+        let locked =
+            self.send_new(self.pointer_constraints, p::zwp_pointer_constraints_v1::REQ_LOCK_POINTER, &p::zwp_locked_pointer_v1::INTERFACE.0, None, args);
+        if locked.is_null() {
+            return false;
+        }
+        self.listen(locked, Kind::LockedPointer);
+        // zwp_relative_pointer_manager_v1.get_relative_pointer(id: new_id, pointer: object)
+        let relative = self.send_new(
+            self.relative_manager,
+            p::zwp_relative_pointer_manager_v1::REQ_GET_RELATIVE_POINTER,
+            &p::zwp_relative_pointer_v1::INTERFACE.0,
+            None,
+            &mut [new_id(), obj(self.pointer)],
+        );
+        self.listen(relative, Kind::RelativePointer);
+        self.lock = Some(PointerLock { window: id, locked, relative, active: false, at: None });
+        self.flush();
+        trace!("wayland: pointer lock asked for window {}", id.0);
+        true
+    }
+
+    /// Ends the pointer lock, if there is one: the pointer is free again
+    /// and the cursor shows. `by_system`: the app did not ask for it, so
+    /// it is told.
+    fn end_lock(&mut self, by_system: bool) {
+        let Some(lock) = self.lock.take() else { return };
+        if lock.active
+            && let Some((x, y)) = lock.at
+            && let Some(i) = self.win_index(lock.window)
+        {
+            // Where the pointer goes when the lock ends: where it was.
+            // The hint is surface state, so it needs a commit.
+            // zwp_locked_pointer_v1.set_cursor_position_hint(surface_x: fixed, surface_y: fixed)
+            self.send(lock.locked, p::zwp_locked_pointer_v1::REQ_SET_CURSOR_POSITION_HINT, &mut [fixed(x as f64), fixed(y as f64)]);
+            self.send(self.windows[i].surface, p::wl_surface::REQ_COMMIT, &mut []);
+        }
+        self.send_destroy(lock.relative, p::zwp_relative_pointer_v1::REQ_DESTROY);
+        self.send_destroy(lock.locked, p::zwp_locked_pointer_v1::REQ_DESTROY);
+        // the window's cursor again (`self.lock` is empty now)
+        self.apply_cursor(lock.window);
+        if by_system {
+            self.events.push(Event::PointerLockChanged { window: lock.window, locked: false });
+        }
+        self.flush();
+        trace!("wayland: pointer lock of window {} ended (by the system: {by_system})", lock.window.0);
+    }
+
+    /// Ends the lock of window `id` because the window lost the focus.
+    fn end_lock_of(&mut self, id: WindowId) {
+        if self.pointer_locked(id) {
+            self.end_lock(true);
+        }
+    }
+
+    fn on_locked_pointer(&mut self, raw: Raw) {
+        use p::zwp_locked_pointer_v1 as ev;
+        let Some(lock) = self.lock.as_mut().filter(|l| l.locked == raw.proxy) else { return };
+        let window = lock.window;
+        match raw.opcode {
+            ev::EV_LOCKED => {
+                lock.active = true;
+                lock.at = (self.pointer_focus == Some(window)).then_some(self.pointer_pos);
+                // hides the cursor
+                self.apply_cursor(window);
+                self.flush();
+                self.events.push(Event::PointerLockChanged { window, locked: true });
+                trace!("wayland: pointer locked to window {}", window.0);
+            }
+            ev::EV_UNLOCKED => {
+                // A oneshot lock is over for good now.
+                lock.active = false;
+                self.end_lock(true);
+            }
+            _ => {}
+        }
+    }
+
+    /// The compositor says what became of a frame: shown (when, and the
+    /// display's interval and frame count) or dropped.
+    fn on_feedback(&mut self, raw: Raw) {
+        use p::wp_presentation_feedback as ev;
+        if raw.opcode == ev::EV_SYNC_OUTPUT {
+            return; // more follows
+        }
+        let found = self.windows.iter().enumerate().find_map(|(i, w)| Some((i, w.feedbacks.iter().position(|f| f.0 == raw.proxy)?)));
+        self.free_proxy(raw.proxy);
+        let Some((i, at)) = found else { return };
+        let clock = self.presentation_clock;
+        let w = &mut self.windows[i];
+        let (_, record, frame) = w.feedbacks.remove(at);
+        // presented(tv_sec_hi, tv_sec_lo, tv_nsec, refresh, seq_hi, seq_lo, flags)
+        if let (ev::EV_PRESENTED, [Arg::Uint(sec_hi), Arg::Uint(sec_lo), Arg::Uint(nsec), Arg::Uint(refresh), Arg::Uint(seq_hi), Arg::Uint(seq_lo), _]) =
+            (raw.opcode, raw.args.as_slice())
+            && let Some(time) = instant_of(clock, (*sec_hi as u64) << 32 | *sec_lo as u64, *nsec)
+        {
+            // a refresh of 0: the display has no fixed interval; a count of 0: it does not count
+            let seq = (*seq_hi as u64) << 32 | *seq_lo as u64;
+            w.clock.feedback(time, Some(Duration::from_nanos(*refresh as u64)), (seq != 0).then_some(seq));
+            w.clock.shown(record, time);
+            trace!("wayland: frame {frame} of window {} is shown {:?} after its hand-over, refresh {refresh} ns", w.id.0, time.saturating_duration_since(record.committed));
+            self.events.push(Event::Presented { window: w.id, time, frame });
+        }
+        // (`discarded`: a newer frame took its place before the compositor
+        // looked. That happens to frames that were in time too, so it says
+        // nothing to the clock.)
+    }
+
+    /// Before a frame of window `i` is committed (by `present`, or by a
+    /// GPU swapchain right after `Window::will_present`): ask the
+    /// compositor to tell when it wants the next frame, and when this one
+    /// was on the screen. Both requests go with the next commit of the
+    /// surface. The frame callback also paces `request_redraw`.
+    fn watch_frame(&mut self, i: usize) {
+        if std::mem::replace(&mut self.windows[i].watching, true) {
+            return; // (a render thread: told at the hand-over and at the present)
+        }
+        self.windows[i].frame_count += 1;
+        let surface = self.windows[i].surface;
+        if self.windows[i].frame_callback.is_null() {
+            let cb = self.send_new(surface, p::wl_surface::REQ_FRAME, self.core.callback, None, &mut [new_id()]);
+            self.listen(cb, Kind::FrameCallback);
+            self.windows[i].frame_callback = cb;
+        }
+        // (a frame that is never shown still gets an answer: `discarded`;
+        // a compositor that answers nothing must not make the list grow)
+        if !self.presentation.is_null() && self.windows[i].feedbacks.len() < 8 {
+            // wp_presentation.feedback(surface: object, callback: new_id)
+            let args = &mut [obj(surface), new_id()];
+            let fb = self.send_new(self.presentation, p::wp_presentation::REQ_FEEDBACK, &p::wp_presentation_feedback::INTERFACE.0, None, args);
+            self.listen(fb, Kind::Feedback);
+            if !fb.is_null() {
+                // (the hand-over time is set again when the commit is seen)
+                let w = &mut self.windows[i];
+                w.feedbacks.push((fb, w.clock.commit(Instant::now()), w.frame_count));
+            }
+        }
+    }
+
+    /// The frame of window `i` that `watch_frame` was told about was
+    /// committed at `at` (by `present`, or by a GPU swapchain): the clock
+    /// waits for the display, and the frame's record gets the true time.
+    fn frame_committed(&mut self, i: usize, at: Instant) {
+        let w = &mut self.windows[i];
+        w.clock.presented(at);
+        if std::mem::replace(&mut w.watching, false)
+            && let Some((_, record, _)) = w.feedbacks.last_mut().filter(|f| f.2 == w.frame_count)
+        {
+            record.committed = at;
+        }
+    }
+
+    /// The frame interval of the outputs window `w` is on (the fastest
+    /// one), or of any output before the window is on one; 60 Hz when no
+    /// output told its mode.
+    fn output_interval(&self, w: Option<&Win>) -> Duration {
+        let on = |o: &&Output| w.is_none_or(|w| w.outputs.contains(&o.proxy));
+        let fastest = |all: bool| self.outputs.iter().filter(|o| all || on(o)).map(|o| o.refresh_mhz).max().unwrap_or(0);
+        let mhz = match fastest(false) {
+            0 => fastest(true),
+            mhz => mhz,
+        };
+        frame_interval((mhz.max(0) as u32 + 500) / 1000)
+    }
+
+    /// Frame events that a timer owes: the clocks that no frame callback
+    /// drives (`RF_FRAME_CLOCK=timer`), and windows the compositor has
+    /// stopped sending frame callbacks to (hidden ones).
+    fn fire_frame_timers(&mut self, now: Instant) {
+        for w in &mut self.windows {
+            if let Some(time) = w.clock.poll(now) {
+                self.events.push(Event::Frame { window: w.id, time });
             }
         }
     }
@@ -1158,11 +1444,21 @@ impl Conn {
                         let proxy = bind(self.core.output, 4);
                         if !proxy.is_null() {
                             self.listen(proxy, Kind::Output);
-                            self.outputs.push(Output { proxy, global: name, scale: 1, subpixel: Subpixel::Unknown });
+                            self.outputs.push(Output { proxy, global: name, scale: 1, subpixel: Subpixel::Unknown, refresh_mhz: 0 });
                         }
                     }
                     "zxdg_exporter_v2" if self.exporter.is_null() => {
                         self.exporter = bind(&p::zxdg_exporter_v2::INTERFACE.0, 1);
+                    }
+                    "zwp_pointer_constraints_v1" if self.pointer_constraints.is_null() => {
+                        self.pointer_constraints = bind(&p::zwp_pointer_constraints_v1::INTERFACE.0, 1);
+                    }
+                    "zwp_relative_pointer_manager_v1" if self.relative_manager.is_null() => {
+                        self.relative_manager = bind(&p::zwp_relative_pointer_manager_v1::INTERFACE.0, 1);
+                    }
+                    "wp_presentation" if self.presentation.is_null() => {
+                        self.presentation = bind(&p::wp_presentation::INTERFACE.0, 2);
+                        self.listen(self.presentation, Kind::Presentation);
                     }
                     "wp_viewporter" if self.viewporter.is_null() => {
                         self.viewporter = bind(&p::wp_viewporter::INTERFACE.0, 1);
@@ -1277,6 +1573,8 @@ impl Conn {
     }
 
     fn drop_pointer(&mut self) {
+        // the lock is on this pointer
+        self.end_lock(true);
         self.send_destroy(self.cursor_device, p::wp_cursor_shape_device_v1::REQ_DESTROY);
         self.cursor_device = ptr::null_mut();
         if self.version(self.pointer) >= 3 {
@@ -1299,6 +1597,7 @@ impl Conn {
         self.keyboard = ptr::null_mut();
         self.repeat = None;
         if let Some(window) = self.keyboard_focus.take() {
+            self.end_lock_of(window);
             self.events.push(Event::Focused { window, focused: false });
         }
     }
@@ -1416,6 +1715,9 @@ impl Conn {
                 self.repeat = None;
                 self.xkb.reset_compose();
                 if let Some(window) = self.keyboard_focus.take() {
+                    // most compositors end the lock themselves here; this
+                    // makes it the rule
+                    self.end_lock_of(window);
                     self.events.push(Event::Focused { window, focused: false });
                 }
             }
@@ -1623,6 +1925,13 @@ impl Conn {
             return;
         }
         let Some(i) = self.win_index(window) else { return };
+        if self.lock.as_ref().is_some_and(|l| l.active && l.window == window) {
+            // A locked pointer shows no cursor: a cursor without a surface.
+            // wl_pointer.set_cursor(serial: uint, surface: ?object, hotspot_x: int, hotspot_y: int)
+            let args = &mut [uint(self.enter_serial), obj(ptr::null_mut()), int(0), int(0)];
+            self.send(self.pointer, p::wl_pointer::REQ_SET_CURSOR, args);
+            return;
+        }
         // wp_cursor_shape_device_v1.set_shape(serial: uint, shape: uint)
         let args = &mut [uint(self.enter_serial), uint(cursor_shape(self.windows[i].cursor))];
         self.send(self.cursor_device, p::wp_cursor_shape_device_v1::REQ_SET_SHAPE, args);
@@ -1754,6 +2063,10 @@ impl Conn {
             buffers: Vec::new(),
             shown: None,
             frame_callback: ptr::null_mut(),
+            clock: DisplayClock::new(self.output_interval(None), clock_source()),
+            feedbacks: Vec::new(),
+            frame_count: 0,
+            watching: false,
             redraw: false,
             cursor: CursorIcon::Default,
             ime_allowed: false,
@@ -2049,6 +2362,9 @@ impl Conn {
     /// Destroys the protocol objects of a window, children first.
     fn destroy_window_objects(&self, w: &mut Win) {
         self.free_proxy(w.frame_callback);
+        for (feedback, ..) in w.feedbacks.drain(..) {
+            self.free_proxy(feedback);
+        }
         self.send_destroy(w.effect, p::ext_background_effect_surface_v1::REQ_DESTROY);
         self.send_destroy(w.kde_blur, p::org_kde_kwin_blur::REQ_RELEASE);
         (w.effect, w.kde_blur) = (ptr::null_mut(), ptr::null_mut());
@@ -2076,6 +2392,10 @@ impl Conn {
 
     fn destroy_window(&mut self, id: WindowId) {
         let Some(i) = self.win_index(id) else { return };
+        if self.pointer_locked(id) {
+            // before its surface goes; nobody is left to tell
+            self.end_lock(false);
+        }
         let mut w = self.windows.remove(i);
         self.destroy_window_objects(&mut w);
         // popups still waiting for this window never open: close them
@@ -2198,14 +2518,9 @@ impl Conn {
                 }
             }
         }
-        // Ask to be told when the compositor wants the next frame. This
-        // paces `request_redraw`.
-        if self.windows[i].frame_callback.is_null() {
-            let cb = self.send_new(surface, p::wl_surface::REQ_FRAME, self.core.callback, None, &mut [new_id()]);
-            self.listen(cb, Kind::FrameCallback);
-            self.windows[i].frame_callback = cb;
-        }
+        self.watch_frame(i);
         self.send(surface, p::wl_surface::REQ_COMMIT, &mut []);
+        self.frame_committed(i, Instant::now());
         self.windows[i].buffers[bi].busy = true;
         self.set_mapped(i);
         self.flush();
@@ -2225,7 +2540,13 @@ impl Drop for Conn {
         for proxy in self.data_proxies() {
             self.free_proxy(proxy);
         }
+        let lock = self.lock.take();
+        for proxy in lock.iter().flat_map(|l| [l.relative, l.locked]) {
+            self.free_proxy(proxy);
+        }
         let proxies = [
+            self.relative_manager,
+            self.pointer_constraints,
             self.text_input,
             self.text_input_manager,
             self.primary_device,
@@ -2315,6 +2636,8 @@ impl WaylandBackend {
             wm_base: ptr::null_mut(),
             seat: ptr::null_mut(),
             viewporter: ptr::null_mut(),
+            presentation: ptr::null_mut(),
+            presentation_clock: CLOCK_MONOTONIC,
             fractional_manager: ptr::null_mut(),
             decoration_manager: ptr::null_mut(),
             effect_manager: ptr::null_mut(),
@@ -2322,6 +2645,9 @@ impl WaylandBackend {
             kde_blur_manager: ptr::null_mut(),
             cursor_manager: ptr::null_mut(),
             exporter: ptr::null_mut(),
+            pointer_constraints: ptr::null_mut(),
+            relative_manager: ptr::null_mut(),
+            lock: None,
             pointer: ptr::null_mut(),
             keyboard: ptr::null_mut(),
             cursor_device: ptr::null_mut(),
@@ -2380,7 +2706,7 @@ impl WaylandBackend {
         }
         trace!(
             "wayland: connected (viewporter: {}, fractional scale: {}, server decorations: {}, cursor shapes: {}, \
-             clipboard: {}, primary selection: {}, text input: {}, blur behind windows: {:?})",
+             clipboard: {}, primary selection: {}, text input: {}, pointer lock: {}, blur behind windows: {:?})",
             !conn.viewporter.is_null(),
             !conn.fractional_manager.is_null(),
             !conn.decoration_manager.is_null(),
@@ -2388,6 +2714,7 @@ impl WaylandBackend {
             !conn.data_device.is_null(),
             !conn.primary_device.is_null(),
             !conn.text_input.is_null(),
+            !conn.pointer_constraints.is_null() && !conn.relative_manager.is_null(),
             conn.blur_way()
         );
         let appearance = Watcher::new(wake.clone());
@@ -2420,6 +2747,7 @@ impl BackendImpl for WaylandBackend {
             conn.collect_redraws();
             let now = Instant::now();
             conn.fire_repeat(now);
+            conn.fire_frame_timers(now);
             if !conn.events.is_empty() || woken {
                 break;
             }
@@ -2427,7 +2755,8 @@ impl BackendImpl for WaylandBackend {
             if polled && wait.is_some_and(|w| w.is_zero()) {
                 break;
             }
-            let timers = [conn.repeat.as_ref().map(|r| r.next), conn.transfer_deadline()];
+            let frames = conn.windows.iter().filter_map(|w| w.clock.deadline()).min();
+            let timers = [conn.repeat.as_ref().map(|r| r.next), conn.transfer_deadline(), frames];
             for until in timers.into_iter().flatten() {
                 let until = until.saturating_duration_since(now);
                 wait = Some(wait.map_or(until, |w| w.min(until)));
@@ -2449,6 +2778,12 @@ impl BackendImpl for WaylandBackend {
     fn appearance(&self) -> crate::Appearance {
         self.appearance.get()
     }
+}
+
+/// What drives the frame clocks: the compositor's frame callbacks, or a
+/// timer when `RF_FRAME_CLOCK=timer` asks for it.
+fn clock_source() -> FrameSource {
+    if super::timer_clock_forced() { FrameSource::Timer } else { FrameSource::Display }
 }
 
 struct WaylandWindow {
@@ -2573,6 +2908,21 @@ impl WindowImpl for WaylandWindow {
         }
     }
 
+    fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        let mut conn = self.conn.borrow_mut();
+        if lock {
+            return conn.lock_pointer(self.id);
+        }
+        if conn.pointer_locked(self.id) {
+            conn.end_lock(false);
+        }
+        false
+    }
+
+    fn pointer_locked(&self) -> bool {
+        self.conn.borrow().pointer_locked(self.id)
+    }
+
     fn request_redraw(&mut self) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id) {
@@ -2630,13 +2980,47 @@ impl WindowImpl for WaylandWindow {
         conn.win_index(self.id).is_some_and(|i| conn.windows[i].configured)
     }
 
-    fn presented(&mut self) {
+    fn presented(&mut self, at: Instant) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id)
             && conn.windows[i].configured
         {
+            conn.frame_committed(i, at);
             conn.set_mapped(i);
         }
+    }
+
+    fn frame_count(&self) -> u64 {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map_or(0, |i| conn.windows[i].frame_count)
+    }
+
+    fn request_frame(&mut self) -> Option<FrameTime> {
+        let mut conn = self.conn.borrow_mut();
+        let i = conn.win_index(self.id)?;
+        // Until the compositor reported a shown frame (with the exact
+        // interval), the interval is the refresh rate of the window's output.
+        let interval = conn.output_interval(Some(&conn.windows[i]));
+        let w = &mut conn.windows[i];
+        if !w.clock.has_phase() && w.clock.interval() != interval {
+            w.clock.set_source(interval, w.clock.source());
+        }
+        w.clock.request(Instant::now())
+    }
+
+    fn will_present(&mut self) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id)
+            && conn.windows[i].configured
+        {
+            conn.watch_frame(i);
+            conn.windows[i].clock.presented(Instant::now());
+        }
+    }
+
+    fn frame_interval(&self) -> Duration {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map_or(super::frame_clock::DEFAULT_FRAME_INTERVAL, |i| conn.windows[i].clock.interval())
     }
 }
 

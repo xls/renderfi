@@ -41,7 +41,7 @@ impl FrameState {
     fn space_of(&self, ctx: &Context, id: NodeId) -> Option<(NodeId, &NodeLayout, &ChildSpace)> {
         let parent = ctx.node(id)?.parent?;
         let pl = self.layout(parent)?;
-        Some((parent, pl, pl.child_space.as_deref()?))
+        Some((parent, pl, pl.child_space()?))
     }
 
     /// True while the widget that placed `id` moves its children.
@@ -55,7 +55,7 @@ impl FrameState {
     /// perspective, on top of the node's own CSS transform.
     #[cold]
     pub(crate) fn placement_placed(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<Placement> {
-        let p = l.placing.as_deref()?;
+        let p = l.placing()?;
         let (x, y, w, h) = (l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
         let mut m = around(x + w / 2.0, y + h / 2.0, &p.matrix);
         let space = self.space_of(ctx, id);
@@ -88,7 +88,7 @@ impl FrameState {
     /// to front. `None`: tree order.
     #[cold]
     pub(crate) fn placed_order(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<Vec<NodeId>> {
-        let space = l.child_space.as_deref()?;
+        let space = l.child_space()?;
         let children = &ctx.node(id)?.children;
         if let Some(order) = &space.order {
             let listed: Vec<NodeId> = order.iter().filter_map(|&i| children.get(i).copied()).collect();
@@ -105,15 +105,15 @@ impl FrameState {
         let children = ctx.node(node).map_or(&[][..], |n| &n.children);
         let mut changed = false;
         for (index, p) in moves {
-            if let Some(l) = children.get(*index).and_then(|&c| self.layout_mut(c)).filter(|l| l.placing.as_deref() != Some(p)) {
-                l.placing = Some(Box::new(*p));
+            if let Some(l) = children.get(*index).and_then(|&c| self.layout_mut(c)).filter(|l| l.placing() != Some(p)) {
+                l.set_placing(Some(*p));
                 changed = true;
             }
         }
         if let Some(space) = space
-            && let Some(l) = self.layout_mut(node).filter(|l| l.child_space.as_deref() != Some(&space))
+            && let Some(l) = self.layout_mut(node).filter(|l| l.child_space() != Some(&space))
         {
-            l.child_space = Some(Box::new(space));
+            l.set_child_space(space);
             changed = true;
         }
         if changed {

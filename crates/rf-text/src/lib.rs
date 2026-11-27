@@ -86,7 +86,8 @@ impl FontId {
     }
     #[inline]
     pub fn is_color(self) -> bool {
-        self.0 & Self::COLOR != 0
+        // (without colour glyphs no id is a colour one: the code that draws them is left out)
+        cfg!(feature = "color-emoji") && self.0 & Self::COLOR != 0
     }
     #[inline]
     pub fn synth_bold(self) -> bool {
@@ -122,6 +123,14 @@ pub struct FontMetrics {
     /// Font units, negative below the baseline.
     pub descender: f32,
     pub line_gap: f32,
+    /// Where the font wants its underline: the top of the line, font units
+    /// above the baseline (so mostly negative), and how thick it is.
+    /// Thickness 0: the font does not say.
+    pub underline_position: f32,
+    pub underline_thickness: f32,
+    /// The same for a line through the text (the top of the line).
+    pub strikeout_position: f32,
+    pub strikeout_thickness: f32,
 }
 
 /// Receives glyph outlines in font units, y up. Contours are closed with `close`.
@@ -342,11 +351,17 @@ pub struct TextStyle {
     pub letter_spacing: f32,
     /// Passed through to glyphs untouched (straight 0xAARRGGBB).
     pub color: u32,
+    /// Pixels the text is raised above the baseline of its line (negative:
+    /// lowered): CSS `vertical-align: super`, `sub` or a length on a span.
+    pub rise: f32,
+    /// The digits 0 to 9 all take the width of the widest one, so numbers
+    /// line up in columns (CSS `font-variant-numeric: tabular-nums`).
+    pub tabular: bool,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000 }
+        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false }
     }
 }
 
@@ -384,6 +399,28 @@ pub struct LayoutOptions {
     /// Every character runs in the paragraph direction, whatever it is
     /// (CSS `unicode-bidi: bidi-override`).
     pub bidi_override: bool,
+    /// Pixels the first line starts further in (CSS `text-indent`). Text
+    /// with right-to-left parts ignores it.
+    pub indent: f32,
+    /// Where lines may break besides the usual places.
+    pub word_break: WordBreak,
+    /// A word that is wider than the line is never cut: it sticks out
+    /// (CSS `overflow-wrap: normal`). Default: it is cut where the line ends.
+    pub keep_words: bool,
+    /// Spaces at the end of a line take room and go to the next line
+    /// instead of hanging out (CSS `white-space: break-spaces`).
+    pub break_spaces: bool,
+}
+
+/// CSS `word-break`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WordBreak {
+    #[default]
+    Normal,
+    /// A line may break between any two characters.
+    BreakAll,
+    /// No breaks between Chinese, Japanese and Korean characters.
+    KeepAll,
 }
 
 /// OpenType features applied by [`layout_with_features`].
@@ -551,6 +588,51 @@ pub struct TextLayout {
 }
 
 impl TextLayout {
+    /// This one-line layout cut to `width` with "…" at the end (CSS
+    /// `text-overflow: ellipsis`). `None` when it fits, or when it has more
+    /// than one line, right-to-left parts or boxes: then nothing is cut.
+    /// The glyphs that stay keep their clusters; the "…" has the cluster of
+    /// the first character it hides.
+    pub fn ellipsize(&self, fonts: &FontCollection, width: f32) -> Option<TextLayout> {
+        let line = *self.lines.first()?;
+        if self.lines.len() != 1 || !self.runs.is_empty() || !self.inlines.is_empty() || line.width <= width + 0.01 {
+            return None;
+        }
+        let glyphs = &self.glyphs[line.glyph_start..line.glyph_end];
+        let (term, shown) = glyphs.split_last()?;
+        let first = shown.first()?;
+        // the "…" in the font of the text (of the first glyph that goes)
+        let dots_for = |g: &PositionedGlyph| {
+            let (font, glyph) = fonts.glyph_for('\u{2026}', g.font.face());
+            let f = fonts.get(font)?;
+            Some((font, glyph, f.advance(glyph) / f.metrics().units_per_em.max(1) as f32 * g.size))
+        };
+        // keep the glyphs that end before the room for the "…" ends
+        let mut keep = 0;
+        while keep < shown.len() {
+            let g = &shown[keep];
+            let end = shown.get(keep + 1).map_or(line.x + line.width, |n| n.x);
+            let (_, _, w) = dots_for(g)?;
+            if end + w > line.x + width + 0.01 {
+                break;
+            }
+            keep += 1;
+        }
+        let cut = shown.get(keep).unwrap_or(first);
+        let (font, glyph, w) = dots_for(cut)?;
+        let mut out = TextLayout { glyphs: Vec::with_capacity(keep + 2), lines: vec![line], ..TextLayout::default() };
+        out.glyphs.extend_from_slice(&shown[..keep]);
+        out.glyphs.push(PositionedGlyph { font, glyph, ..*cut });
+        out.glyphs.push(PositionedGlyph { x: cut.x + w, ..*term });
+        out.lines[0].glyph_start = 0;
+        out.lines[0].glyph_end = out.glyphs.len();
+        out.lines[0].width = cut.x + w - line.x;
+        out.width = out.lines[0].width;
+        out.height = self.height;
+        out.text_len = self.text_len;
+        Some(out)
+    }
+
     /// Byte offset of the caret position closest to (x, y).
     ///
     /// The line is chosen by `y` (clamped to the first/last line), then the caret

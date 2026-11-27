@@ -119,6 +119,10 @@ pub enum Event {
     /// A screen reader or a test ran `action` on the virtual node `id`
     /// (see [`AccessBuilder`] and `Ui::access_action`).
     AccessAction { id: u64, action: String },
+    /// A screen reader set the number of the virtual node `id` (one with
+    /// [`AccessBuilder::range`], such as a scroll bar: scroll there). See
+    /// `Ui::access_set_value`.
+    AccessSetValue { id: u64, value: f64 },
 }
 
 /// A widget written in native code. One instance per node, made by the
@@ -457,7 +461,8 @@ pub struct WidgetCx<'a> {
     now: f64,
     focused: bool,
     focus_within: bool,
-    reduced: bool,
+    /// How scrolling feels (`Ui::scroll_config`): for the widget's own scroll bars.
+    scroll: crate::ScrollConfig,
     /// Measures child nodes; only while measuring and laying out.
     sizer: Option<&'a dyn ChildSizer>,
     out: &'a mut Outbox,
@@ -542,6 +547,19 @@ impl WidgetCx<'_> {
 
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    /// How scrolling feels (`Ui::scroll_config`): reduced motion, and
+    /// whether a click on a scroll bar's track jumps there.
+    pub fn scroll_config(&self) -> crate::ScrollConfig {
+        self.scroll
+    }
+
+    /// The look of the widget's own scroll bars from the CSS variables at
+    /// the node: `--<prefix>scrollbar-*` over `base` (see
+    /// [`crate::scrollbar::ScrollbarStyle::read`]).
+    pub fn scrollbar_style(&self, prefix: &str, base: crate::scrollbar::ScrollbarStyle) -> crate::scrollbar::ScrollbarStyle {
+        crate::scrollbar::ScrollbarStyle::read(|n| self.var(n), prefix, base)
     }
 
     /// The node's computed style (None before the first layout).
@@ -678,7 +696,7 @@ impl WidgetCx<'_> {
 
     /// The user asked for less motion (`Ui::set_reduced_motion`).
     pub fn reduced_motion(&self) -> bool {
-        self.reduced
+        self.scroll.reduced_motion
     }
 
     /// The keyboard focus is on the node or on a node inside it.
@@ -1112,6 +1130,22 @@ impl AccessBuilder {
         }
     }
 
+    /// The node begun last has a number from `min` to `max` (a scroll
+    /// bar's position); `step` is how far one step goes (0: not set). A
+    /// screen reader that sets it sends [`Event::AccessSetValue`].
+    pub fn range(&mut self, value: f64, min: f64, max: f64, step: f64) {
+        if let Some(n) = self.top() {
+            n.range = Some(crate::AccessRange { value, min, max, step });
+        }
+    }
+
+    /// The node begun last goes up and down (a vertical scroll bar).
+    pub fn vertical(&mut self, vertical: bool) {
+        if let Some(n) = self.top() {
+            n.vertical = vertical;
+        }
+    }
+
     /// The node begun last is a table or grid with this many rows and
     /// columns, also those not in view (a long grid makes only the rows
     /// it shows).
@@ -1252,8 +1286,9 @@ pub(crate) struct NativeStore {
     /// Widgets that want an `Event::Frame` without a repaint, and when
     /// (0: with the next frame): `request_tick`, `request_tick_at`.
     ticks: Vec<(NodeId, f64)>,
-    /// The user asked for less motion (`Ui::set_reduced_motion`).
-    reduced: bool,
+    /// How scrolling feels (`Ui::scroll_config`), with the user's wish for
+    /// less motion.
+    scroll: crate::ScrollConfig,
     /// A frame was built since the last `Event::Frame` round.
     shown: bool,
     /// Requests made during layout and paint, applied at the next update.
@@ -1392,14 +1427,14 @@ impl<'a> LayoutHook<'a> {
     /// sizes of children that are native widgets too.
     #[allow(clippy::too_many_arguments)]
     fn call<R>(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, size: Size, sizer: Option<&dyn ChildSizer>, f: impl FnOnce(&mut Slot, &mut WidgetCx) -> R) -> Option<(R, Outbox)> {
-        let (mut slot, reduced) = {
+        let (mut slot, scroll) = {
             let mut store = self.store.borrow_mut();
-            (store.take(node)?, store.reduced)
+            (store.take(node)?, store.scroll)
         };
         let mut out = Outbox::default();
         let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
         let focus_within = focus_within(ctx, self.focused, node);
-        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, reduced, sizer, out: &mut out };
+        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, scroll, sizer, out: &mut out };
         let r = f(&mut slot, &mut cx);
         self.store.borrow_mut().put(slot);
         Some((r, out))
@@ -1532,7 +1567,7 @@ impl<'a> PaintHook<'a> {
     pub(crate) fn paint(&self, dl: &mut DisplayList, a: PaintArgs) {
         let id = a.layout.id;
         let mut store = self.store.borrow_mut();
-        let reduced = store.reduced;
+        let scroll = store.scroll;
         let NativeStore { slots, pending, .. } = &mut *store;
         let Some(slot) = id.index().and_then(|i| slots.get_mut(i)).and_then(|s| s.as_deref_mut()).filter(|s| s.id == id) else { return };
         let l = a.layout;
@@ -1564,7 +1599,7 @@ impl<'a> PaintHook<'a> {
                 now: self.now,
                 focused: self.focused == Some(id),
                 focus_within: focus_within(a.ctx, self.focused, id),
-                reduced,
+                scroll,
                 sizer: None,
                 out: &mut out,
             };
@@ -1676,6 +1711,12 @@ impl Ui {
         self.native_event(node, &Event::AccessAction { id: virtual_id, action: action.to_string() }).is_some()
     }
 
+    /// A screen reader set the number of a virtual node of a native widget
+    /// (`Ui::access_set_value`). False: no widget.
+    pub(crate) fn native_set_value(&mut self, node: NodeId, virtual_id: u64, value: f64) -> bool {
+        self.native_event(node, &Event::AccessSetValue { id: virtual_id, value }).is_some()
+    }
+
     /// True while a native widget waits for an `Event::Frame`.
     pub(crate) fn native_animating(&self) -> bool {
         let store = self.native.borrow();
@@ -1705,14 +1746,14 @@ impl Ui {
                 node,
                 ctx: &self.ctx,
                 text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
-                style: l.map(|l| &l.style),
+                style: l.map(|l| &*l.style),
                 vars: self.frame.vars_of(node),
                 size: l.map_or(Size::default(), |l| Size::new(l.content.width, l.content.height)),
                 scale: self.frame.pixel_scale,
                 now: self.now(),
                 focused: self.input.focused == Some(node),
                 focus_within: focus_within(&self.ctx, self.input.focused, node),
-                reduced: self.input.physics.config.reduced_motion,
+                scroll: self.input.physics.config,
                 sizer: None,
                 out: &mut out,
             };
@@ -1785,7 +1826,7 @@ impl Ui {
         if !self.native.get_mut().active() {
             return;
         }
-        self.native.get_mut().reduced = self.input.physics.config.reduced_motion;
+        self.native.get_mut().scroll = self.input.physics.config;
         // requests made while measuring and painting
         for (node, out) in std::mem::take(&mut self.native.get_mut().pending) {
             self.native_apply(node, out);
@@ -1850,7 +1891,7 @@ impl Ui {
                 now: self.now(),
                 focused: false,
                 focus_within: false,
-                reduced: self.input.physics.config.reduced_motion,
+                scroll: self.input.physics.config,
                 sizer: None,
                 out: &mut out,
             };
@@ -2208,7 +2249,7 @@ impl Ui {
             now: self.now(),
             focused: self.input.focused == Some(node),
             focus_within: focus_within(&self.ctx, self.input.focused, node),
-            reduced: self.input.physics.config.reduced_motion,
+            scroll: self.input.physics.config,
             sizer: None,
             out: &mut out,
         };

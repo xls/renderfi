@@ -1,6 +1,8 @@
-//! The modeler with its four 3D views (apps/modeler/src/views.rs): drawn by
-//! the GPU into render targets, it must look like the CPU path (soft3d
-//! pixels in fatmap), and a frame must be far cheaper. Reports timings.
+//! The modeler's four 3D views in its four shading modes (wireframe,
+//! material, x-ray, solid with a selection outline), as the app draws
+//! them (apps/modeler/src/shading.rs): drawn by the GPU into render
+//! targets, they must look like the CPU path (soft3d pixels in fatmap),
+//! and a frame must be far cheaper. Reports timings.
 //! Skipped (with a note) on machines without a GPU for the backend.
 //!
 //! For real numbers run: `cargo test --release -p rf-vulkan (or rf-metal) --test views -- --nocapture`
@@ -12,14 +14,129 @@
 mod common;
 #[path = "../../../renderfi/tests/common/modeler.rs"]
 mod modeler;
+// how the modeler turns meshes into the draws of a view (app code that
+// knows only rf_render)
 #[allow(dead_code)]
-#[path = "../../../../apps/modeler/src/views.rs"]
-mod views;
+#[path = "../../../../apps/modeler/src/shading.rs"]
+mod shading;
 
 use common::{Limits, compare_surfaces, renderer};
 use crate::backend::Gpu;
+use rf_render::gpu::RenderTargets;
+use rf_render::scene3d::Scene3d;
+use rf_render::soft3d::{Mat4, Mesh, Soft3d, look_at, orthographic, perspective, rotate_yx};
+use shading::{Floor, GridPlane, Mark, Parts, Shading, Surface, ViewLook};
+use std::sync::Arc;
 use std::time::Instant;
-use views::Views;
+
+/// One view: the node in the modeler's markup, its mode, the direction
+/// it looks from (None: the perspective view) and the grid's plane.
+const VIEWS: [(&str, Shading, Option<[f32; 3]>, GridPlane); 4] = [
+    ("view-top", Shading::Wire, Some([0.0, 1.0, 0.0]), GridPlane::Xz),
+    ("view-front", Shading::Material, Some([0.0, 0.0, 1.0]), GridPlane::Xy),
+    ("view-right", Shading::Xray, Some([1.0, 0.0, 0.0]), GridPlane::Zy),
+    ("view-persp", Shading::Solid, None, GridPlane::Xz),
+];
+
+/// The meshes of an object: triangles, and their edges as lines.
+struct Object {
+    solid: Arc<Mesh>,
+    wire: Arc<Mesh>,
+    place: [f32; 3],
+    mark: Mark,
+    color: u32,
+}
+
+impl Object {
+    fn new(mesh: Mesh, place: [f32; 3], mark: Mark, color: u32) -> Object {
+        let edges = mesh.indices.chunks(3).flat_map(|t| [t[0], t[1], t[1], t[2], t[2], t[0]]).collect();
+        let wire = Mesh { positions: mesh.positions.clone(), indices: edges, ..Mesh::default() };
+        Object { solid: Arc::new(mesh), wire: Arc::new(wire), place, mark, color }
+    }
+}
+
+/// The four views of a small scene: a cube that turns with the frame and
+/// a sphere, on the grid floor.
+struct Views {
+    objects: Vec<Object>,
+    floor: Floor,
+    frame: f64,
+    /// What each view was last drawn for: its size and the frame.
+    drawn: [Option<((u32, u32), f64)>; 4],
+    soft: [Option<Soft3d>; 4],
+}
+
+impl Views {
+    fn new() -> Views {
+        Views {
+            objects: vec![Object::new(Mesh::cube(1.0), [0.0, 1.01, 0.0], Mark::Active, 0xFFB8_7333), Object::new(Mesh::sphere(0.8, 12), [2.4, 0.8, -1.0], Mark::None, 0xFF60_90C0)],
+            floor: Floor::new(6.0, 1.0),
+            frame: 1.0,
+            drawn: [None; 4],
+            soft: [None, None, None, None],
+        }
+    }
+
+    fn set_frame(&mut self, frame: f64) {
+        self.frame = frame;
+    }
+
+    fn scene(&self, view: usize, aspect: f32, scale: f32) -> Scene3d {
+        let (_, mode, from, plane) = VIEWS[view];
+        let target = [0.0, 0.6, 0.0];
+        let (v, p) = match from {
+            Some(d) => {
+                let up = if d[1] != 0.0 { [0.0, 0.0, -1.0] } else { [0.0, 1.0, 0.0] };
+                (look_at([target[0] + d[0] * 20.0, target[1] + d[1] * 20.0, target[2] + d[2] * 20.0], target, up), orthographic(3.2, aspect, 0.1, 100.0))
+            }
+            None => (look_at([5.2, 4.1, 6.1], target, [0.0, 1.0, 0.0]), perspective(0.75, aspect, 0.1, 100.0)),
+        };
+        let look = ViewLook { shading: mode, hidden_line: true, matcap: false, scale };
+        let mut scene = shading::begin(v, p, &look);
+        self.floor.draw(&mut scene, plane, &look);
+        let turn = rotate_yx(((self.frame - 1.0) / 250.0 * std::f64::consts::TAU) as f32, 0.15);
+        for o in &self.objects {
+            let mut model: Mat4 = turn;
+            (model[12], model[13], model[14]) = (o.place[0], o.place[1], o.place[2]);
+            shading::object(&mut scene, &Parts { solid: &o.solid, wire: &o.wire, outline: &o.solid }, model, &look, o.mark, Surface { color: o.color, specular: 0.4, texture: None });
+        }
+        scene
+    }
+
+    /// Draw the views that changed (size or frame): with `gpu` into render
+    /// targets, without into image pixels by the CPU. True: one changed.
+    fn update<R: RenderTargets>(&mut self, ui: &mut renderfi::Ui, scale: f32, mut gpu: Option<&mut R>) -> bool {
+        let mut changed = false;
+        for (i, (id, ..)) in VIEWS.iter().enumerate() {
+            let Some(rect) = ui.find(id).and_then(|n| ui.layout(n)).map(|l| l.rect) else { continue };
+            let size = (((rect.width * scale).round() as u32).max(1), ((rect.height * scale).round() as u32).max(1));
+            if self.drawn[i] == Some((size, self.frame)) {
+                continue;
+            }
+            self.drawn[i] = Some((size, self.frame));
+            changed = true;
+            let scene = self.scene(i, size.0 as f32 / size.1 as f32, scale);
+            let name = format!("{id}-3d");
+            match gpu.as_deref_mut() {
+                Some(gpu) => {
+                    ui.create_target(&name, size.0, size.1);
+                    gpu.set_target_scene(&name, scene);
+                }
+                None => {
+                    let soft = self.soft[i].get_or_insert_with(|| {
+                        let mut soft = Soft3d::new(1, 1);
+                        soft.set_msaa(4);
+                        soft
+                    });
+                    soft.resize(size.0, size.1);
+                    soft.render(&scene);
+                    ui.set_image(&name, size.0, size.1, soft.pixels());
+                }
+            }
+        }
+        changed
+    }
+}
 
 const CLEAR: u32 = 0xFF00_0000;
 const VIEW_COUNT: usize = 4;

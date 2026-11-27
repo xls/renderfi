@@ -1,0 +1,9 @@
+/* gap and flex-grow transition: the row lays out again in every frame. */
+.t-flex .strip { flex-direction: row; gap: 4; height: 70; width: 560;
+                 transition: gap 400ms ease }
+.t-flex:has(.spread.on) .strip { gap: 24 }
+.t-flex .bar { flex-grow: 1; flex-basis: 0; border-radius: 6; background-color: var(--panel);
+               align-items: center; justify-content: center; cursor: pointer;
+               transition: flex-grow 450ms ease, background-color 300ms ease }
+.t-flex .bar.on { flex-grow: 4; background-color: var(--accent) }
+.t-flex .bar.on text { color: var(--accent-fg) }

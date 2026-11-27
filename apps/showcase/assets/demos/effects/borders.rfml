@@ -1,0 +1,8 @@
+<box class="demo e-borders">
+  <box class="row">
+    <box class="tile sides"><text>four colours</text></box>
+    <box class="tile dashed"><text>dashed</text></box>
+    <box class="tile dotted"><text>dotted</text></box>
+    <box class="tile ring try"><text>outline</text></box>
+  </box>
+</box>

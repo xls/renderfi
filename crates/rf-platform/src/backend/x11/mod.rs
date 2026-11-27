@@ -13,11 +13,23 @@
 //! keyboard. A press in another of our windows (or, with the grab,
 //! anywhere) closes the popups it is not in (`popup::popups_to_close`).
 //!
+//! # Pointer lock
+//!
+//! `Window::set_pointer_lock` grabs the pointer for the window (confined
+//! to it, with an empty cursor) and puts it back to the middle of the
+//! window after every batch of events, so it never reaches an edge. The
+//! motion comes from XInput2 (`XI_RawMotion` selected on the root window
+//! for the time of the lock; libXi is loaded at the first lock): the
+//! device's own values, without acceleration. Without XInput2 it is the
+//! difference of the normal motion events (`pointer_lock::WarpDelta`),
+//! with acceleration. At unlock the pointer goes back where it was.
+//!
 //! # Limits
 //!
 //! - One scale for all windows: `RF_SCALE`, else `Xft.dpi / 96`, else 1.
 //!   It does not change while the app runs.
-//! - `request_redraw` is paced by a 60 Hz timer, not by the display.
+//! - `request_redraw` is paced by a 60 Hz timer. The frame clock
+//!   (`request_frame`) follows the display: see `present.rs`.
 //! - Xlib ends the process when the X server goes away. We do not
 //!   replace its error handlers for good (they are global to the
 //!   process); calls on other apps' windows catch errors for a moment
@@ -27,6 +39,7 @@
 
 mod dnd;
 mod ffi;
+mod present;
 mod selection;
 mod xdnd;
 mod xim;
@@ -45,16 +58,18 @@ use self::selection::{Atoms, OWNED, Transfers, owned_none};
 use self::xdnd::DndAtoms;
 use self::xim::{SharedPreedit, query_styles};
 use super::clipboard::Want;
+use super::frame_clock::{DEFAULT_FRAME_INTERVAL, DisplayClock, frame_interval};
 use super::ime::Preedit;
 use super::linux_appearance::Watcher;
+use super::pointer_lock::{WarpDelta, xi_raw_delta};
 use super::popup::{self, Rect};
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::DamageRect;
 use crate::keysym::{is_text, key_from_keysyms};
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
-    WheelSource, WindowDesc, WindowId,
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, MimeData, Modifiers, MouseButton, RawHandle, Selection,
+    Subpixel, WheelSource, WindowDesc, WindowId,
 };
 use std::collections::HashMap;
 
@@ -173,6 +188,11 @@ struct XWin {
     presented: Option<Instant>,
     /// The size of the last frame the window got.
     shown: Option<(u32, u32)>,
+    /// The frame clock (`Window::request_frame`).
+    clock: DisplayClock,
+    /// The screen's frame events for the clock (the Present extension);
+    /// `None`: a timer drives the clock.
+    frames: Option<present::WindowFrames>,
     /// The parent of a popup.
     popup_parent: Option<WindowId>,
     /// A popup that holds the pointer and keyboard grab.
@@ -185,6 +205,28 @@ struct XWin {
     fullscreen: bool,
     /// The window lets what is behind it through (see `transparent_now`).
     transparent: bool,
+}
+
+/// XInput2, when the server and libXi have it.
+struct Xi2 {
+    lib: Xi,
+    /// The major opcode of the extension: its events carry it.
+    opcode: c_int,
+}
+
+/// A pointer lock (`Window::set_pointer_lock`). One at a time.
+struct PointerLock {
+    window: WindowId,
+    /// Where the pointer was on the screen (root coordinates): it goes
+    /// back there.
+    start: (c_int, c_int),
+    /// The home point (the middle of the window, device pixels) and,
+    /// without XInput2, the moves between motion events.
+    warp: WarpDelta,
+    /// The motion comes from XInput2 raw events.
+    raw: bool,
+    /// The pointer left home: put it back after this batch of events.
+    moved: bool,
 }
 
 struct Conn {
@@ -231,6 +273,8 @@ struct Conn {
     /// RandR 1.5 (monitors for popups), when the library and the server
     /// have it.
     xrandr: Option<Xrandr>,
+    /// The Present extension, for the frame clocks; `None`: timers.
+    present: Option<present::Present>,
     /// The SHAPE extension 1.1 (an input shape for the drag icon), when
     /// the library and the server have it.
     xext: Option<Xext>,
@@ -241,6 +285,11 @@ struct Conn {
     events: Vec<Event>,
     /// Font cursors made so far.
     cursors: Vec<(CursorIcon, XID)>,
+    /// A cursor that shows nothing (made at the first pointer lock), or 0.
+    blank_cursor: XID,
+    /// XInput2: `None` until the first pointer lock looked for it.
+    xi2: Option<Option<Xi2>>,
+    lock: Option<PointerLock>,
     /// Keys that are down, by keycode. Used to mark repeats.
     down: [bool; 256],
     wake: Arc<WakeFd>,
@@ -375,6 +424,149 @@ impl Conn {
                 }
             }
         }
+        self.hold_pointer();
+    }
+
+    // -- pointer lock -------------------------------------------------------
+
+    fn pointer_locked(&self, id: WindowId) -> bool {
+        self.lock.as_ref().is_some_and(|l| l.window == id)
+    }
+
+    /// A cursor without a picture.
+    fn blank_cursor(&mut self) -> XID {
+        if self.blank_cursor == 0 {
+            let (bits, mut color) = ([0 as c_char; 1], XColor::default());
+            // SAFETY: open display. A 1x1 bitmap with no bit set is both
+            // the picture and the mask, so no pixel shows. The cursor
+            // keeps its own copy of the bitmap.
+            unsafe {
+                let bitmap = (self.x.XCreateBitmapFromData)(self.display, self.root, bits.as_ptr(), 1, 1);
+                self.blank_cursor = (self.x.XCreatePixmapCursor)(self.display, bitmap, bitmap, &mut color, &mut color, 0, 0);
+                (self.x.XFreePixmap)(self.display, bitmap);
+            }
+        }
+        self.blank_cursor
+    }
+
+    /// Asks for (or stops) XInput2 raw motion events. False when there is
+    /// no XInput2.
+    fn select_raw_motion(&mut self, on: bool) -> bool {
+        let (display, x) = (self.display, &self.x);
+        let Some(xi) = self.xi2.get_or_insert_with(|| load_xi2(x, display)) else { return false };
+        let mut bits = [0u8; 4];
+        if on {
+            bits[XI_RAW_MOTION as usize / 8] |= 1 << (XI_RAW_MOTION % 8);
+        }
+        let mut mask = XIEventMask { deviceid: XI_ALL_MASTER_DEVICES, mask_len: bits.len() as c_int, mask: bits.as_mut_ptr() };
+        // SAFETY: open display; the mask lives across the call. Raw
+        // events are selected on the root window. An empty mask ends it.
+        unsafe { (xi.lib.XISelectEvents)(display, self.root, &mut mask, 1) == 0 }
+    }
+
+    /// See `Window::set_pointer_lock`.
+    fn lock_pointer(&mut self, id: WindowId) -> bool {
+        if self.pointer_locked(id) {
+            return true;
+        }
+        let Some(i) = self.win_index(id) else { return false };
+        // A drag out and an open menu hold the pointer grab themselves.
+        if self.drag_out.is_some() || self.windows.iter().any(|w| w.grab) {
+            return false;
+        }
+        // the lock of another window ends: there is one pointer
+        self.end_lock(true);
+        let (xwin, px) = (self.windows[i].window, self.windows[i].px);
+        let home = (px.0 as i32 / 2, px.1 as i32 / 2);
+        let cursor = self.blank_cursor();
+        let (mut root, mut child, mut mask) = (0 as XID, 0 as XID, 0 as c_uint);
+        let (mut root_x, mut root_y, mut win_x, mut win_y) = (0 as c_int, 0 as c_int, 0 as c_int, 0 as c_int);
+        // SAFETY: open display, our window, valid out pointers. The grab
+        // sends all pointer events to the window (owner_events 0), keeps
+        // the pointer inside it (confine_to) and shows the empty cursor.
+        let grabbed = unsafe {
+            (self.x.XQueryPointer)(self.display, xwin, &mut root, &mut child, &mut root_x, &mut root_y, &mut win_x, &mut win_y, &mut mask);
+            let events = (BUTTON_PRESS_MASK | BUTTON_RELEASE_MASK | POINTER_MOTION_MASK) as c_uint;
+            (self.x.XGrabPointer)(self.display, xwin, 0, events, GRAB_MODE_ASYNC, GRAB_MODE_ASYNC, xwin, cursor, CURRENT_TIME)
+        };
+        if grabbed != GRAB_SUCCESS {
+            trace!("x11: pointer lock: the grab failed ({grabbed})");
+            return false;
+        }
+        let raw = self.select_raw_motion(true);
+        // `moved`: the pointer goes home right away
+        self.lock = Some(PointerLock { window: id, start: (root_x, root_y), warp: WarpDelta::new((win_x, win_y), home), raw, moved: true });
+        self.hold_pointer();
+        trace!("x11: pointer locked to window {} (XInput2 raw motion: {raw})", id.0);
+        true
+    }
+
+    /// Puts a locked pointer back to its home point when it moved.
+    fn hold_pointer(&mut self) {
+        let Some(lock) = &mut self.lock else { return };
+        if !std::mem::take(&mut lock.moved) {
+            return;
+        }
+        let (id, (x, y)) = (lock.window, lock.warp.home());
+        if let Some(i) = self.win_index(id) {
+            // SAFETY: open display, our window. No source window: the
+            // pointer moves from wherever it is.
+            unsafe { (self.x.XWarpPointer)(self.display, 0, self.windows[i].window, 0, 0, 0, 0, x, y) };
+            self.flush();
+        }
+    }
+
+    /// Ends the pointer lock, if there is one: the pointer is free, back
+    /// where it was, and the cursor shows. `by_system`: the app did not
+    /// ask for it, so it is told.
+    fn end_lock(&mut self, by_system: bool) {
+        let Some(lock) = self.lock.take() else { return };
+        if lock.raw {
+            self.select_raw_motion(false);
+        }
+        // SAFETY: open display. First the grab (it holds the pointer in
+        // the window), then the way back.
+        unsafe {
+            (self.x.XUngrabPointer)(self.display, CURRENT_TIME);
+            (self.x.XWarpPointer)(self.display, 0, self.root, 0, 0, 0, 0, lock.start.0, lock.start.1);
+        }
+        self.flush();
+        if by_system {
+            self.events.push(Event::PointerLockChanged { window: lock.window, locked: false });
+        }
+        trace!("x11: pointer lock of window {} ended (by the system: {by_system})", lock.window.0);
+    }
+
+    /// An extension event: XInput2 raw motion while the pointer is locked.
+    ///
+    /// SAFETY: `ev` is a `GenericEvent` that XNextEvent returned.
+    unsafe fn on_generic_event(&mut self, ev: &mut XEvent) {
+        let Some(Some(xi)) = &self.xi2 else { return };
+        // SAFETY: a GenericEvent is an `XGenericEventCookie`. After
+        // XGetEventData says so, `data` points at the event of its
+        // `evtype` (an `XIRawEvent`) until XFreeEventData. The mask has
+        // `mask_len` bytes and `raw_values` one number per set bit.
+        let delta = unsafe {
+            let cookie = &mut ev.cookie;
+            if cookie.extension != xi.opcode || cookie.evtype != XI_RAW_MOTION || (self.x.XGetEventData)(self.display, cookie) == 0 {
+                return;
+            }
+            let raw = &*(cookie.data as *const XIRawEvent);
+            let mut delta = None;
+            if raw.valuators.mask_len > 0 && !raw.valuators.mask.is_null() && !raw.raw_values.is_null() {
+                let mask = std::slice::from_raw_parts(raw.valuators.mask, raw.valuators.mask_len as usize);
+                let count: u32 = mask.iter().map(|b| b.count_ones()).sum();
+                delta = xi_raw_delta(mask, std::slice::from_raw_parts(raw.raw_values, count as usize));
+            }
+            (self.x.XFreeEventData)(self.display, cookie);
+            delta
+        };
+        if let (Some((dx, dy)), Some(lock)) = (delta, &mut self.lock)
+            && lock.raw
+        {
+            lock.moved = true;
+            self.events.push(Event::PointerDelta { window: lock.window, dx, dy });
+        }
     }
 
     /// Sends `ImePreedit` for windows whose pre-edit callbacks ran.
@@ -394,6 +586,10 @@ impl Conn {
             let kind = ev.type_;
             if kind == MAPPING_NOTIFY {
                 (self.x.XRefreshKeyboardMapping)(ev);
+                return;
+            }
+            if kind == GENERIC_EVENT {
+                self.on_generic_event(ev);
                 return;
             }
             // ConfigureNotify has the window in another field.
@@ -456,15 +652,32 @@ impl Conn {
                 }
                 MOTION_NOTIFY => {
                     let m = ev.key;
-                    self.events.push(Event::PointerMoved { window, x: m.x as f32 / s, y: m.y as f32 / s });
+                    match &mut self.lock {
+                        // Locked: no positions. Without XInput2 the
+                        // motion is the difference of these events.
+                        Some(lock) if lock.window == window => {
+                            if !lock.raw
+                                && let Some((dx, dy)) = lock.warp.motion(m.x, m.y)
+                            {
+                                lock.moved = true;
+                                self.events.push(Event::PointerDelta { window, dx: dx as f32 / s, dy: dy as f32 / s });
+                            }
+                        }
+                        _ => self.events.push(Event::PointerMoved { window, x: m.x as f32 / s, y: m.y as f32 / s }),
+                    }
                 }
-                ENTER_NOTIFY => {
+                // (the grab of a lock may make crossing events: the pointer
+                // did not really enter or leave)
+                ENTER_NOTIFY if !self.pointer_locked(window) => {
                     let c = ev.crossing;
                     self.events.push(Event::PointerMoved { window, x: c.x as f32 / s, y: c.y as f32 / s });
                 }
-                LEAVE_NOTIFY => self.events.push(Event::PointerLeft { window }),
+                LEAVE_NOTIFY if !self.pointer_locked(window) => self.events.push(Event::PointerLeft { window }),
                 FOCUS_IN | FOCUS_OUT => {
                     let focused = kind == FOCUS_IN;
+                    if !focused && self.pointer_locked(window) {
+                        self.end_lock(true);
+                    }
                     let w = &mut self.windows[i];
                     w.focused = focused;
                     if !w.ic.is_null() {
@@ -482,16 +695,23 @@ impl Conn {
                         let w = &mut self.windows[i];
                         w.redraw = true;
                         w.presented = None;
+                        w.clock.reset();
                     }
                 }
                 CONFIGURE_NOTIFY => {
                     let c = ev.configure;
                     let px = (c.width.max(1) as u32, c.height.max(1) as u32);
                     if px != self.windows[i].px {
+                        if let Some(lock) = self.lock.as_mut().filter(|l| l.window == window) {
+                            // the middle of the window is elsewhere now
+                            lock.warp.set_home((px.0 as i32 / 2, px.1 as i32 / 2));
+                            lock.moved = true;
+                        }
                         let w = &mut self.windows[i];
                         w.px = px;
                         w.redraw = true;
                         w.presented = None;
+                        w.clock.reset();
                         let (width, height) = self.logical(&self.windows[i]);
                         trace!("x11: window {} resized to {}x{} px", window.0, px.0, px.1);
                         self.events.push(Event::Resized { window, width, height, scale: s });
@@ -615,6 +835,53 @@ impl Conn {
             }
         }
         next
+    }
+
+    /// The frame interval of the screen, from RandR (60 Hz without it):
+    /// the first interval of a window's frame clock, and the timer's when
+    /// the server does not tell the screen's frames.
+    fn refresh_interval(&self) -> Duration {
+        let Some(r) = &self.xrandr else { return DEFAULT_FRAME_INTERVAL };
+        // SAFETY: open display and its root window; the configuration is
+        // freed here.
+        unsafe {
+            let config = (r.XRRGetScreenInfo)(self.display, self.root);
+            if config.is_null() {
+                return DEFAULT_FRAME_INTERVAL;
+            }
+            let hz = (r.XRRConfigCurrentRate)(config);
+            (r.XRRFreeScreenConfigInfo)(config);
+            frame_interval(hz.max(0) as u32)
+        }
+    }
+
+    /// Window `i` showed a frame: its clock waits for the screen's next
+    /// frame. The server is asked for it now, so the clock is free again
+    /// one frame later even if the app asks for nothing until then (the
+    /// first frame after a pause must not wait).
+    fn frame_shown(&mut self, i: usize) {
+        let w = &mut self.windows[i];
+        w.clock.presented(Instant::now());
+        if let (Some(present), Some(frames)) = (&self.present, &mut w.frames) {
+            present.ask(frames);
+        }
+    }
+
+    /// Queues the frame events that are due: the screen's frames that the
+    /// server told, and the ones a timer owes.
+    fn collect_frames(&mut self, now: Instant) {
+        for w in &mut self.windows {
+            let mut time = None;
+            if let (Some(present), Some(frames)) = (&self.present, &mut w.frames)
+                && let Some(f) = present.poll(frames)
+            {
+                w.clock.feedback(f.time.unwrap_or(now), Some(f.interval.unwrap_or(w.clock.interval())), Some(f.msc));
+                time = w.clock.display_frame(now);
+            }
+            if let Some(time) = time.or_else(|| w.clock.poll(now)) {
+                self.events.push(Event::Frame { window: w.id, time });
+            }
+        }
     }
 
     /// Where a popup goes (root coordinates, device pixels).
@@ -790,6 +1057,7 @@ impl Conn {
             (self.x.XMapWindow)(self.display, window);
             (self.x.XFlush)(self.display);
             trace!("x11: window {} created, {}x{} px, scale {}, input style: {ic_style:#x}", id.0, px.0, px.1, self.scale);
+            let frames = self.present.as_ref().and_then(|p| p.watch(window));
             self.windows.push(XWin {
                 id,
                 window,
@@ -805,6 +1073,8 @@ impl Conn {
                 redraw: true,
                 presented: None,
                 shown: None,
+                clock: DisplayClock::new(self.refresh_interval(), if frames.is_some() { FrameSource::Display } else { FrameSource::Timer }),
+                frames,
                 popup_parent: desc.popup.map(|p| p.parent),
                 grab: desc.popup.is_some_and(|p| p.grab),
                 accept: None,
@@ -858,7 +1128,14 @@ impl Conn {
 
     fn destroy_window(&mut self, id: WindowId) {
         let Some(i) = self.win_index(id) else { return };
-        let w = self.windows.remove(i);
+        if self.pointer_locked(id) {
+            // nobody is left to tell
+            self.end_lock(false);
+        }
+        let mut w = self.windows.remove(i);
+        if let (Some(present), Some(frames)) = (&self.present, w.frames.take()) {
+            present.unwatch(frames);
+        }
         self.forget_dnd(id);
         if w.grab {
             // SAFETY: open display.
@@ -897,6 +1174,7 @@ impl Conn {
         self.put_boxes(window, gc, pixels, width, height, stride, boxes).map_err(|e| Error(format!("present: {e}")))?;
         self.windows[i].shown = Some((width, height));
         self.windows[i].presented = Some(Instant::now());
+        self.frame_shown(i);
         trace!("x11: present {}x{} on window {}", width, height, id.0);
         Ok(())
     }
@@ -925,6 +1203,9 @@ impl Drop for Conn {
             for &(_, c) in &self.cursors {
                 (self.x.XFreeCursor)(self.display, c);
             }
+            if self.blank_cursor != 0 {
+                (self.x.XFreeCursor)(self.display, self.blank_cursor);
+            }
             if !self.im.is_null() {
                 (self.x.XCloseIM)(self.im);
             }
@@ -950,6 +1231,23 @@ fn load_xrandr(display: *mut Display) -> Option<Xrandr> {
     // SAFETY: open display, valid out pointers.
     let ok = unsafe { (r.XRRQueryExtension)(display, &mut a, &mut b) != 0 && (r.XRRQueryVersion)(display, &mut a, &mut b) != 0 };
     (ok && (a, b) >= (1, 5)).then_some(r)
+}
+
+/// libXi, when the server has XInput 2. Version 2.1 is asked for: from
+/// there on raw events come while a pointer grab is active, whoever
+/// holds it. The server answers with the version it will speak.
+fn load_xi2(x: &Xlib, display: *mut Display) -> Option<Xi2> {
+    let (mut opcode, mut event, mut error) = (0 as c_int, 0 as c_int, 0 as c_int);
+    // SAFETY: open display, valid C string and out pointers.
+    if unsafe { (x.XQueryExtension)(display, c"XInputExtension".as_ptr(), &mut opcode, &mut event, &mut error) } == 0 {
+        return None;
+    }
+    let lib = Xi::load(&["libXi.so.6", "libXi.so"]).ok()?;
+    let (mut major, mut minor) = (2 as c_int, 1 as c_int);
+    // SAFETY: open display, valid in-out pointers. 0 is `Success`.
+    let ok = unsafe { (lib.XIQueryVersion)(display, &mut major, &mut minor) } == 0;
+    trace!("x11: XInput {major}.{minor} (usable: {})", ok && major >= 2);
+    (ok && major >= 2).then_some(Xi2 { lib, opcode })
 }
 
 /// libXext, when the server has SHAPE 1.1 (input shapes).
@@ -1036,6 +1334,11 @@ impl X11Backend {
             };
             let max_property_bytes = (max_request.max(0) as usize * 4).saturating_sub(64);
             let (xrandr, xext) = (load_xrandr(display), load_xext(display));
+            let present = if super::timer_clock_forced() { Err("RF_FRAME_CLOCK=timer".to_string()) } else { present::Present::open(display) };
+            if let Err(e) = &present {
+                trace!("x11: frames are paced by a timer ({e})");
+            }
+            let present = present.ok();
             trace!("x11: RandR monitors: {}, SHAPE input: {}", xrandr.is_some(), xext.is_some());
             let conn = Conn {
                 display,
@@ -1065,12 +1368,16 @@ impl X11Backend {
                 last_root: (0, 0),
                 last_mods: Modifiers::default(),
                 xrandr,
+                present,
                 xext,
                 scale,
                 subpixel,
                 windows: Vec::new(),
                 events: Vec::new(),
                 cursors: Vec::new(),
+                blank_cursor: 0,
+                xi2: None,
+                lock: None,
                 down: [false; 256],
                 wake: wake.clone(),
                 x,
@@ -1108,6 +1415,7 @@ impl BackendImpl for X11Backend {
             conn.expire_transfer(now);
             conn.expire_drag(now);
             let next_redraw = conn.collect_redraws(now);
+            conn.collect_frames(now);
             if !conn.events.is_empty() || woken {
                 break;
             }
@@ -1118,7 +1426,8 @@ impl BackendImpl for X11Backend {
             }
             let paste = conn.transfer_deadline().map(|d| d.saturating_duration_since(now));
             let drag = conn.drag_deadline().map(|d| d.saturating_duration_since(now));
-            for r in [next_redraw, paste, drag].into_iter().flatten() {
+            let frame = conn.windows.iter().filter_map(|w| w.clock.deadline()).min().map(|d| d.saturating_duration_since(now));
+            for r in [next_redraw, paste, drag, frame].into_iter().flatten() {
                 wait = Some(wait.map_or(r, |w| w.min(r)));
             }
             conn.flush();
@@ -1287,6 +1596,21 @@ impl WindowImpl for X11Window {
         }
     }
 
+    fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        let mut conn = self.conn.borrow_mut();
+        if lock {
+            return conn.lock_pointer(self.id);
+        }
+        if conn.pointer_locked(self.id) {
+            conn.end_lock(false);
+        }
+        false
+    }
+
+    fn pointer_locked(&self) -> bool {
+        self.conn.borrow().pointer_locked(self.id)
+    }
+
     fn request_redraw(&mut self) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id) {
@@ -1296,6 +1620,36 @@ impl WindowImpl for X11Window {
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
         self.conn.borrow_mut().present(self.id, pixels, width, height, stride, None)
+    }
+
+    fn request_frame(&mut self) -> Option<FrameTime> {
+        let mut conn = self.conn.borrow_mut();
+        let conn = &mut *conn;
+        let i = conn.windows.iter().position(|w| w.id == self.id)?;
+        let w = &mut conn.windows[i];
+        let time = w.clock.request(Instant::now());
+        if time.is_none()
+            && let (Some(present), Some(frames)) = (&conn.present, &mut w.frames)
+        {
+            present.ask(frames);
+        }
+        time
+    }
+
+    fn will_present(&mut self) {
+        self.presented(Instant::now());
+    }
+
+    fn presented(&mut self, _at: Instant) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id) {
+            conn.frame_shown(i);
+        }
+    }
+
+    fn frame_interval(&self) -> Duration {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map_or(DEFAULT_FRAME_INTERVAL, |i| conn.windows[i].clock.interval())
     }
 
     fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: &[DamageRect]) -> Result<(), Error> {

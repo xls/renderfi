@@ -21,4 +21,6 @@ compile ui.frag ui.transform.frag.spv -DTRANSFORMS
 # invocation", a feature a device must turn on. For 1.2 it is a plain kill,
 # which every device runs.
 compile ui.frag ui.effects.frag.spv -DEFFECTS vulkan1.2
+# the 3D fragment shader for draws with a base color texture (see mesh3d.frag)
+compile mesh3d.frag mesh3d.textured.frag.spv -DTEXTURED
 ls -l ./*.spv

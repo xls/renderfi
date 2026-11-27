@@ -42,7 +42,7 @@ use std::process::Command;
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let root = strip_verbatim(
-        manifest.join("../../third_party/fatmap").canonicalize().expect("third_party/fatmap missing: run `git submodule update --init`"),
+        manifest.join("../../third_party/fatmap").canonicalize().expect("third_party/fatmap is missing: run scripts/bootstrap.sh (Windows cmd: scripts\\bootstrap.cmd, PowerShell: scripts\\bootstrap.ps1) once"),
     );
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
@@ -152,6 +152,7 @@ fn main() {
     }
     for f in [
         "src/core/fm_cpu.c",
+        "src/core/fm_alloc.c",
         "src/core/fm_color.c",
         "src/core/fm_surface.c",
         "src/core/fm_profile.c",

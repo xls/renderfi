@@ -1,0 +1,97 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>bench dashboard</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { display: flex; flex-direction: column; padding: 12px; gap: 12px; }
+  #tiles { display: flex; gap: 12px; }
+  .tile { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; }
+  .tile .value { font-size: 24px; }
+  #charts { flex: 1; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 12px; min-height: 0; }
+  canvas { width: 100%; height: 100%; display: block; min-height: 0; }
+</style>
+</head>
+<body>
+<div id="tiles"></div>
+<div id="charts"></div>
+<script src="bench.js"></script>
+<script>
+  const SERIES = 4, WINDOW = 200;
+  const css = getComputedStyle(document.documentElement);
+  const PANEL = css.getPropertyValue('--panel').trim();
+  const LINE = css.getPropertyValue('--line').trim();
+  const ACCENT = css.getPropertyValue('--accent').trim();
+
+  function sample(s, n) {
+    return 50 + 30 * Math.sin(0.05 * n * (s + 1)) + 10 * Math.sin(0.31 * n + s);
+  }
+
+  // Per series: a ring buffer of the last 200 samples.
+  const series = [];
+  for (let s = 0; s < SERIES; s++) {
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+    tile.innerHTML = '<div></div><div class="value"></div>';
+    tile.children[0].textContent = 'Series ' + (s + 1);
+    document.getElementById('tiles').appendChild(tile);
+    const canvas = document.createElement('canvas');
+    document.getElementById('charts').appendChild(canvas);
+    const ring = new Float64Array(WINDOW);
+    for (let n = 0; n < WINDOW; n++) ring[n] = sample(s, n);
+    series.push({ value: tile.children[1], canvas, ctx: null, ring });
+  }
+  let next = WINDOW; // the next sample number; ring[next % WINDOW] is the oldest
+
+  // Size the canvases once, after layout, in device pixels.
+  const dpr = window.devicePixelRatio || 1;
+  for (const sr of series) {
+    const r = sr.canvas.getBoundingClientRect();
+    sr.canvas.width = Math.round(r.width * dpr);
+    sr.canvas.height = Math.round(r.height * dpr);
+    sr.ctx = sr.canvas.getContext('2d');
+  }
+
+  function draw(sr) {
+    const { ctx, canvas, ring } = sr;
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = PANEL;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = LINE;
+    ctx.lineWidth = dpr;
+    ctx.beginPath();
+    for (const g of [25, 50, 75]) {
+      const y = h - (g / 100) * h;
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = ACCENT;
+    ctx.lineWidth = 2 * dpr;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    const dx = w / (WINDOW - 1);
+    for (let p = 0; p < WINDOW; p++) {
+      const v = ring[(next + p) % WINDOW];
+      const y = h - (v / 100) * h;
+      if (p === 0) ctx.moveTo(0, y);
+      else ctx.lineTo(p * dx, y);
+    }
+    ctx.stroke();
+    sr.value.textContent = ring[(next + WINDOW - 1) % WINDOW].toFixed(1);
+  }
+
+  function drawAll() {
+    for (const sr of series) draw(sr);
+  }
+  drawAll();
+
+  bench.run(600, () => {
+    for (let s = 0; s < SERIES; s++) series[s].ring[next % WINDOW] = sample(s, next);
+    next++;
+    drawAll();
+  });
+</script>
+</body>
+</html>

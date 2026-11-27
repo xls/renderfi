@@ -1,0 +1,19 @@
+/* A grid of cards that reflows smoothly when a filter hides some: the
+   hidden cards shrink to 0 wide, so the others slide into their place. */
+.l-filter .chips { flex-direction: row; gap: 6 }
+.l-filter .chip { height: 26; padding: 0 12; border-radius: 13 }
+.l-filter .chip.on { background-color: var(--accent); border-color: var(--accent) }
+.l-filter .chip.on text { color: var(--accent-fg) }
+.l-filter .cards { flex-direction: row; flex-wrap: wrap; width: 600; gap: 0 }
+.l-filter .card {
+  width: 92; height: 64; margin: 4; padding: 8; border-radius: 6; overflow: hidden;
+  align-items: flex-end; opacity: 1;
+  transition: width 400ms ease, margin 400ms ease, padding 400ms ease, opacity 300ms ease;
+}
+.l-filter .card text { color: #ffffff; white-space: nowrap }
+.l-filter .red { background-color: #c9483f }
+.l-filter .blue { background-color: #3a6fd8 }
+.l-filter .green { background-color: #2f9a4a }
+.l-filter:has(.chip.r.on) .card:not(.red),
+.l-filter:has(.chip.b.on) .card:not(.blue),
+.l-filter:has(.chip.g.on) .card:not(.green) { width: 0; margin: 4 0; padding: 8 0; opacity: 0 }

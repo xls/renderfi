@@ -1,0 +1,218 @@
+//! The HTML preset: a page written as HTML loads and lays out like one.
+
+use crate::*;
+use rf_layout as L;
+
+const PAGE: &str = r#"<!DOCTYPE html>
+<link rel="preset" href="html">
+<html lang="en">
+<head><meta charset="utf-8"><title>Demo</title></head>
+<body>
+  <style>
+    .card { padding: 10px; border-width: 1px }
+    .row { display: flex; gap: 8px }
+  </style>
+  <h1 id="title">Hello</h1>
+  <p id="intro">Some <b>bold <i>and italic</i></b> text with <a id="link" href="https://example.com">a link</a>.</p>
+  <div id="mixed" class="card">loose text <span class="x">in a span</span><div id="inner">a block</div>tail</div>
+  <ul id="list"><li id="one">One</li><li id="two">Two</li></ul>
+  <ol id="steps"><li id="s1">First</li><li id="s2">Second</li></ol>
+  <table id="table">
+    <thead><tr><th>Name</th><th>Size</th><th>Kind</th></tr></thead>
+    <tbody>
+      <tr id="r1"><td id="c1">a</td><td id="c2">1</td><td id="c3">x</td></tr>
+      <tr id="r2"><td id="wide" colspan="2">wide</td><td id="c4">y</td></tr>
+    </tbody>
+  </table>
+  <form id="form" class="row">
+    <label for="name">Name</label>
+    <input id="name" type="text" value="Ada">
+    <input id="secret" type="password">
+    <button id="send" on-click="send">Send</button>
+  </form>
+  <img id="pic" src="pic" alt="A picture" width="40" height="30">
+  <p id="lines">one<br>two</p>
+  <hr>
+</body>
+</html>"#;
+
+fn load(src: &str) -> (Ui, NodeId) {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(src).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 900.0);
+    (ui, root)
+}
+
+fn rect(ui: &Ui, id: &str) -> (f32, f32, f32, f32) {
+    let r = ui.layout(ui.find(id).unwrap_or_else(|| panic!("no #{id}"))).unwrap().rect;
+    (r.x, r.y, r.width, r.height)
+}
+
+fn type_name(ui: &Ui, node: NodeId) -> String {
+    let n = ui.context().node(node).unwrap();
+    ui.context().atom_name(ui.context().registry().get(n.ty).unwrap().name).unwrap().to_string()
+}
+
+fn kids(ui: &Ui, node: NodeId) -> Vec<String> {
+    ui.context().node(node).unwrap().children.iter().map(|&c| type_name(ui, c)).collect()
+}
+
+#[test]
+fn a_page_of_html_lays_out_like_html() {
+    let (mut ui, _) = load(PAGE);
+    let mut w = ui.take_warnings();
+    w.retain(|w| !w.contains("no image named"));
+    assert!(w.is_empty(), "{w:?}");
+    let id = |name: &str| ui.find(name).unwrap();
+    let style = |name: &str| ui.layout(id(name)).unwrap().style.clone();
+    // blocks stack and fill the width (the body has a margin of 8)
+    let (title, intro) = (rect(&ui, "title"), rect(&ui, "intro"));
+    assert_eq!((title.0, title.2), (8.0, 584.0));
+    assert!(intro.1 >= title.1 + title.3, "the paragraph is below the heading");
+    // heading sizes and margins come from the preset's sheet
+    let h1 = style("title");
+    assert_eq!((h1.text.font_size, h1.text.bold()), (26.0, true), "2em of the 13 px default");
+    assert_eq!(style("intro").layout.margin.top, L::Dimension::Px(13.0));
+    // inline elements are pieces of the paragraph's text; a span in a span comes beside it
+    assert_eq!(kids(&ui, id("intro")), ["span", "b", "i", "span", "a", "span"]);
+    let nested = ui.context().node(id("intro")).unwrap().children[2];
+    let s = ui.layout(nested).unwrap().style.text;
+    assert!(s.bold() && s.italic, "the inner span keeps the look of the outer one");
+    assert_eq!(ui.layout(id("intro")).unwrap().text.as_ref().unwrap().lines.len(), 1);
+    // the link is a box in the line: it can be clicked
+    let link = rect(&ui, "link");
+    assert!(link.2 > 10.0 && link.1 >= intro.1 && link.1 + link.3 <= intro.1 + intro.3 + 1.0, "{link:?} in {intro:?}");
+    assert_eq!(ui.get(id("link"), "href").unwrap(), Value::from("https://example.com"));
+    // text and inline elements in a block become text nodes around the inner block
+    assert_eq!(kids(&ui, id("mixed")), ["text", "div", "text"]);
+    let inner = rect(&ui, "inner");
+    assert_eq!(inner.2, rect(&ui, "mixed").2 - 22.0, "a block fills the content box");
+    // list items have markers
+    assert_eq!(kids(&ui, id("one")), ["li-marker", "text"]);
+    let marker = |li: &str| ui.get(ui.context().node(id(li)).unwrap().children[0], "text").unwrap();
+    assert_eq!((marker("one"), marker("s1"), marker("s2")), (Value::from("\u{2022}"), Value::from("1."), Value::from("2.")));
+    assert_eq!(rect(&ui, "one").0, 48.0, "list items are indented by 40");
+    // a table row is a grid: cells side by side, a colspan takes two columns
+    let (c1, c2, c3) = (rect(&ui, "c1"), rect(&ui, "c2"), rect(&ui, "c3"));
+    assert!(c1.1 == c2.1 && c2.1 == c3.1 && c1.0 < c2.0 && c2.0 < c3.0);
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    assert!(near(c1.2, c3.2) && near(c2.2, c3.2), "equal columns");
+    let (wide, c4) = (rect(&ui, "wide"), rect(&ui, "c4"));
+    assert!(near(wide.0, c1.0) && near(wide.2, c1.2 + c2.2) && near(c4.0, c3.0), "{wide:?} {c4:?}");
+    assert!(rect(&ui, "r2").1 > rect(&ui, "r1").1);
+    // a flex form: its fields are items of the row
+    let (name, send) = (rect(&ui, "name"), rect(&ui, "send"));
+    assert!(name.1 == send.1 || (name.1 - send.1).abs() < 12.0);
+    assert!(send.0 > name.0);
+    assert_eq!(ui.get(id("name"), "text").unwrap(), Value::from("Ada"));
+    assert_eq!(ui.get(id("secret"), "password").unwrap(), Value::Bool(true));
+    assert_eq!(type_name(&ui, id("pic")), "img");
+    assert_eq!(rect(&ui, "pic").2, 40.0);
+    assert_eq!(ui.layout(id("lines")).unwrap().text.as_ref().unwrap().lines.len(), 2, "<br> breaks the line");
+}
+
+#[test]
+fn clicking_a_link_sends_an_action() {
+    let (mut ui, _) = load(PAGE);
+    let link = ui.find("link").unwrap();
+    let r = ui.layout(link).unwrap().rect;
+    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    ui.input(Input::PointerMove { x, y });
+    ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+    let actions = ui.input(Input::PointerUp { x, y, button: PointerButton::Primary });
+    assert!(actions.iter().any(|a| &*a.name == "link" && a.target == link), "{actions:?}");
+}
+
+#[test]
+fn without_the_preset_nothing_changes() {
+    let mut ui = Ui::with_threads(1);
+    let e = ui.load_markup("<div><p>Hello</p></div>").unwrap_err();
+    assert!(e[0].message.contains("unknown element <div>"), "{e:?}");
+    assert!(!ui.html_preset());
+    assert!(ui.context().registry().find(ui.context().intern("div")).is_none());
+    assert!(ui.stylesheet_names().next().is_none());
+    // HTML's void elements are an error without it
+    assert!(ui.load_markup("<box><input></box>").is_err());
+    // from code
+    ui.use_html_preset();
+    let root = ui.load_markup("<div><p>Hello</p><input></div>").unwrap();
+    assert_eq!(kids(&ui, root), ["p", "input"]);
+}
+
+#[test]
+fn list_markers_follow_the_list() {
+    let (mut ui, _) = load(PAGE);
+    let (steps, list) = (ui.find("steps").unwrap(), ui.find("list").unwrap());
+    let marker = |ui: &Ui, li: NodeId| ui.context().node(li).unwrap().children.first().map(|&m| (type_name(ui, m), ui.get(m, "text").unwrap()));
+    // a new first item: the numbers move on
+    let first = ui.add(None, "li", "").unwrap();
+    ui.insert_child(steps, 0, first).unwrap();
+    ui.update(600.0, 900.0);
+    assert_eq!(marker(&ui, first), Some(("li-marker".to_string(), Value::from("1."))));
+    assert_eq!(marker(&ui, ui.find("s2").unwrap()).unwrap().1, Value::from("3."));
+    // the type from a sheet, from the list, and none
+    ui.set_stylesheet("app", "#list { list-style-type: square } #two { list-style: none }").unwrap();
+    ui.update(600.0, 900.0);
+    assert_eq!(marker(&ui, ui.find("one").unwrap()).unwrap().1, Value::from("\u{25AA}"));
+    assert_eq!(kids(&ui, ui.find("two").unwrap()), ["text"], "no marker");
+    ui.set_style(list, "list-style-type: decimal").unwrap();
+    ui.update(600.0, 900.0);
+    assert_eq!(marker(&ui, ui.find("one").unwrap()).unwrap().1, Value::from("1."));
+}
+
+/// One change to a UI and the window size.
+type Step = Box<dyn Fn(&mut Ui, &mut (f32, f32))>;
+
+/// The same changes in a UI that updates step by step and in one that
+/// starts over before every update: boxes, text and pictures are equal.
+#[test]
+fn incremental_updates_of_a_page_match_full_ones() {
+    let (mut inc, _) = load(PAGE);
+    let (mut full, _) = load(PAGE);
+    let mut size = (600.0, 900.0);
+    let steps: Vec<Step> = vec![
+        Box::new(|ui, _| {
+            let li = ui.add(None, "li", "").unwrap();
+            let t = ui.add(Some(li), "text", "").unwrap();
+            ui.set(t, "text", "A new item that is long enough to wrap in a narrow window, at least once or twice").unwrap();
+            let list = ui.find("steps").unwrap();
+            ui.insert_child(list, 1, li).unwrap();
+        }),
+        Box::new(|_, size| *size = (300.0, 900.0)),
+        Box::new(|ui, _| drop(ui.toggle_class(ui.find("mixed").unwrap(), "row"))),
+        Box::new(|ui, _| ui.destroy(ui.find("s1").unwrap()).unwrap()),
+        Box::new(|ui, _| {
+            let row = ui.add(None, "tr", "").unwrap();
+            for word in ["p", "q", "r"] {
+                let cell = ui.add(Some(row), "td", "").unwrap();
+                let t = ui.add(Some(cell), "text", "").unwrap();
+                ui.set(t, "text", word).unwrap();
+            }
+            let body = ui.context().node(ui.find("r1").unwrap()).unwrap().parent.unwrap();
+            ui.insert_child(body, 0, row).unwrap();
+        }),
+        Box::new(|ui, _| ui.destroy(ui.find("r2").unwrap()).unwrap()),
+        Box::new(|ui, _| ui.set(ui.find("wide").unwrap_or(ui.find("c1").unwrap()), "colspan", "3").unwrap()),
+        Box::new(|ui, _| ui.set_style(ui.find("list").unwrap(), "list-style-type: decimal").unwrap()),
+        Box::new(|ui, _| ui.set(ui.context().node(ui.find("title").unwrap()).map(|_| ui.find("title").unwrap()).unwrap(), "text", "A longer heading that wraps").unwrap()),
+        Box::new(|_, size| *size = (700.0, 500.0)),
+    ];
+    for (k, step) in steps.iter().enumerate() {
+        step(&mut inc, &mut size);
+        step(&mut full, &mut size);
+        inc.update(size.0, size.1);
+        full.frame.invalidate();
+        full.update(size.0, size.1);
+        for n in inc.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
+            let (a, b) = (inc.layout(n), full.layout(n));
+            assert_eq!(a.is_some(), b.is_some(), "step {k}: {n:?} has a layout");
+            if let (Some(a), Some(b)) = (a, b) {
+                assert_eq!(a.style, b.style, "step {k}: style of {n:?}");
+                assert_eq!(a.rect, b.rect, "step {k}: rect of {n:?} ({})", type_name(&inc, n));
+            }
+        }
+        assert_eq!(inc.dump_tree(), full.dump_tree(), "step {k}: dump");
+        assert!(inc.display_list() == full.display_list(), "step {k}: display lists differ");
+    }
+}

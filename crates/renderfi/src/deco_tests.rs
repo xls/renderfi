@@ -302,9 +302,10 @@ fn shorthands_in_sheets_inline_styles_and_with_variables() {
     assert_eq!((ps.border_sides()[0], ps.radii()[1]), ((2.0, 0xFFFF_0000, Line::Solid), [12.0, 12.0]));
     no_warnings(&mut ui);
 
-    // a shorthand that cannot be read is a warning
-    let mut ui = boxed("border: 1px 2px solid");
-    assert!(ui.take_warnings().iter().any(|w| w.contains("border")), "a warning");
+    // a shorthand that cannot be read is an error of the sheet
+    let mut ui = Ui::with_threads(1);
+    let errors = ui.set_stylesheet("t", "#b { border: 1px 2px solid }").unwrap_err();
+    assert!(errors[0].message.contains("is not a value of 'border'"), "{errors:?}");
 }
 
 #[test]

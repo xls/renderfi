@@ -1,112 +1,179 @@
-//! CSS shorthands: one declaration that stands for several properties
-//! (`border: 1px solid red`). The engine only knows the single properties,
-//! so a shorthand is taken apart before the cascade: where it stands in a
-//! rule, its parts stand, in the same place. A later `border-color` still
-//! wins over an earlier `border`, as in CSS.
+//! CSS shorthands, turned into their longhand declarations when a sheet
+//! is parsed (`flex: 1` becomes `flex-grow: 1; flex-shrink: 1; flex-basis:
+//! 0%`), and the web's other names for values (`font-weight: 600`,
+//! `align-items: start`).
 //!
-//! The shorthands: `border`, `border-top`, `border-right`, `border-bottom`,
-//! `border-left`, `outline`, `background`, and the forms of `border-width`,
-//! `border-style`, `border-color` and `border-radius` with more than one
-//! value. A stylesheet stays as it was written (tools show and edit the
-//! shorthand); only the rule index holds the parts.
+//! Some shorthands are properties of their own in renderfi: `margin`,
+//! `padding`, `gap`, `overflow`, and `border-width`, `border-style`,
+//! `border-color` and `border-radius` (one value for all sides or
+//! corners). They stay one declaration as long as no sheet uses one of
+//! their longhands (so old sheets cost what they did); the rule index
+//! expands them when one does (see [`families`]). The engine splits a
+//! value the property cannot hold (`margin: 0 auto`, `border-radius: 8px
+//! 0`) with [`expand`] when it reads it.
+//!
+//! `border`, `border-top` (and the other sides), `outline` and
+//! `background` are plain shorthands. `border` sets `border-width`,
+//! `border-style` and `border-color`, which the rule index may expand again.
+//!
+//! A shorthand with `var()` cannot be split before the variable is known.
+//! Each longhand then holds the whole shorthand ([`PENDING`]); the cascade
+//! splits it after the substitution ([`resolve_pending`]).
 
 use crate::Declaration;
 
-/// Which single properties the stylesheets use. A value for all sides or
-/// corners (`border-radius: 4px`) must take a value of one side or corner
-/// from a weaker rule back. That costs declarations, so it is only done
-/// when some rule sets a single side or corner at all.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Uses {
-    /// A rule sets one corner (`border-top-left-radius`, or a
-    /// `border-radius` with several values).
-    pub corners: bool,
-    /// A rule sets one side of the border (`border-top`, `border-left-width`,
-    /// or a `border-width`, `border-style` or `border-color` with several values).
-    pub sides: bool,
-}
+/// First char of a longhand value that still holds its whole shorthand:
+/// `\x01<shorthand name>\x01<shorthand value>`.
+pub(crate) const PENDING: char = '\u{1}';
 
-impl Uses {
-    /// Nothing is taken back: for keyframes, where each property stands alone.
-    pub const NONE: Uses = Uses { corners: false, sides: false };
-    /// Everything is taken back: for a value that must win over all rules
-    /// (the `style` attribute).
-    pub const ALL: Uses = Uses { corners: true, sides: true };
-
-    /// What these declarations use, added to `self`.
-    pub fn note(&mut self, decls: &[Declaration]) {
-        for d in decls {
-            let name = d.name.as_str();
-            let Some(rest) = name.strip_prefix("border-") else { continue };
-            // (a value with var() may turn into several values)
-            let many = || d.value.contains("var(") || split(&d.value).len() > 1 || d.value.contains('/');
-            match rest {
-                "radius" => self.corners |= many(),
-                "width" | "style" | "color" => self.sides |= many(),
-                _ if rest.ends_with("-radius") => self.corners = true,
-                _ if SIDES.iter().any(|s| rest == *s || rest.strip_prefix(s).is_some_and(|p| p.starts_with('-'))) => self.sides = true,
-                _ => {}
-            }
-        }
-    }
+/// What [`expand`] did with a declaration.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Expanded {
+    /// Not a shorthand: the declaration stays as it is.
+    No,
+    /// The longhands were given to the callback.
+    Yes,
+    /// A shorthand with a value that cannot be read.
+    Invalid,
 }
 
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
-const CORNERS: [&str; 4] = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
-const SIDE_WIDTHS: [&str; 4] = ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"];
-const SIDE_STYLES: [&str; 4] = ["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"];
-const SIDE_COLORS: [&str; 4] = ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"];
 
-/// The parts of a shorthand: (property, value).
-pub type Parts = Vec<(&'static str, String)>;
+/// The shorthands that are also properties of their own, with their longhands.
+const FAMILIES: [(&str, &[&str]); 8] = [
+    ("margin", &["margin-top", "margin-right", "margin-bottom", "margin-left"]),
+    ("padding", &["padding-top", "padding-right", "padding-bottom", "padding-left"]),
+    ("gap", &["row-gap", "column-gap"]),
+    ("overflow", &["overflow-x", "overflow-y"]),
+    ("border-width", &["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"]),
+    ("border-style", &["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"]),
+    ("border-color", &["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"]),
+    ("border-radius", &["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"]),
+];
+/// The first of the [`FAMILIES`] whose own property holds one value only:
+/// several values (`border-radius: 8px 0`) always need the longhands.
+const ONE_VALUE: usize = 4;
 
-/// Split on spaces that are not inside parentheses or quotes.
-fn split(s: &str) -> Vec<&str> {
-    let (mut depth, mut quote, mut start) = (0i32, None, None);
-    let mut out = Vec::new();
-    for (i, ch) in s.char_indices() {
-        match (quote, ch) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(ch),
-            (None, '(') => depth += 1,
-            (None, ')') => depth -= 1,
-            (None, c) if c.is_whitespace() && depth == 0 => {
-                if let Some(from) = start.take() {
-                    out.push(&s[from..i]);
-                }
-                continue;
+/// Which of the [`FAMILIES`] must be expanded, as bits, given every
+/// declaration of the sheets: a family whose longhand is declared
+/// somewhere. (A shorthand whose value the property itself cannot hold,
+/// like `margin: 0 auto`, is split by the engine when it reads the value:
+/// with no longhand declared anywhere the result is the same.)
+pub(crate) fn families<'a>(decls: impl Iterator<Item = &'a Declaration>) -> u8 {
+    let mut mask = 0;
+    for d in decls {
+        for (i, (_, longhands)) in FAMILIES.iter().enumerate() {
+            if longhands.contains(&d.name.as_str()) {
+                mask |= 1 << i;
             }
-            _ => {}
         }
-        start.get_or_insert(i);
     }
-    if let Some(from) = start {
-        out.push(&s[from..]);
+    mask
+}
+
+/// The family (see [`families`]) whose shorthand `name` is.
+pub(crate) fn family_of(name: &str) -> Option<usize> {
+    FAMILIES.iter().position(|(n, _)| *n == name)
+}
+
+/// The longhands of a shorthand that is also a property of its own
+/// (`margin`, `border-radius`, ...). Empty for other names.
+pub fn family_longhands(name: &str) -> &'static [&'static str] {
+    family_of(name).map_or(&[], |f| FAMILIES[f].1)
+}
+
+/// `decls` with the shorthands of the families in `mask` (see
+/// [`families`]) expanded. The other declarations stay as they are, and
+/// so does a value that cannot be split: the property reports it.
+pub(crate) fn expand_families(decls: &[Declaration], mask: u8) -> Vec<Declaration> {
+    let mut out = Vec::with_capacity(decls.len());
+    for d in decls {
+        let whole = family_of(&d.name).is_none_or(|f| mask & (1 << f) == 0);
+        if whole || expand_decl(d, &mut out) != Expanded::Yes {
+            out.push(d.clone());
+        }
     }
     out
 }
 
-/// Split on `sep` where it is not inside parentheses or quotes.
-fn split_at(s: &str, sep: char) -> Vec<&str> {
-    let (mut depth, mut quote, mut start) = (0i32, None, 0);
-    let mut out = Vec::new();
-    for (i, ch) in s.char_indices() {
-        match (quote, ch) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(ch),
-            (None, '(') => depth += 1,
-            (None, ')') => depth -= 1,
-            (None, c) if c == sep && depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + c.len_utf8();
-            }
-            _ => {}
+/// Expand the families in the frames of one `@keyframes` block. A
+/// property is blended between the frames that set it, so all frames must
+/// name it the same way: when one frame sets a longhand (or several
+/// values, for a property that holds one), every frame gets the longhands.
+pub(crate) fn expand_keyframes(frames: &mut [(f32, Vec<Declaration>)]) {
+    let decls = || frames.iter().flat_map(|(_, d)| d);
+    let mut mask = families(decls());
+    for d in decls() {
+        if let Some(f) = family_of(&d.name).filter(|f| *f >= ONE_VALUE)
+            && tokens(&d.value, "/").len() > 1
+        {
+            mask |= 1 << f;
         }
     }
-    out.push(s[start..].trim());
+    if mask != 0 {
+        frames.iter_mut().for_each(|(_, d)| *d = expand_families(d, mask));
+    }
+}
+
+/// Split on whitespace outside parentheses and quotes. Each char of
+/// `marks` (`/`, `,`) outside them is a token of its own.
+fn tokens<'a>(value: &'a str, marks: &str) -> Vec<&'a str> {
+    let (mut depth, mut quote, mut start) = (0u32, None, None);
+    let mut out = Vec::new();
+    for (i, c) in value.char_indices() {
+        let plain = depth == 0 && quote.is_none();
+        match c {
+            _ if quote == Some(c) => quote = None,
+            _ if quote.is_some() => {}
+            '"' | '\'' => quote = Some(c),
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        let mark = marks.contains(c);
+        if plain && (c.is_whitespace() || mark) {
+            if let Some(s) = start.take() {
+                out.push(&value[s..i]);
+            }
+            if mark {
+                out.push(&value[i..i + 1]);
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(s) = start {
+        out.push(&value[s..]);
+    }
     out
+}
+
+fn is_number(t: &str) -> bool {
+    t.parse::<f32>().is_ok()
+}
+
+/// The web's other names for alignment values, in renderfi's.
+fn align_value<'a>(name: &str, v: &'a str) -> &'a str {
+    match v {
+        "start" | "self-start" | "left" => "flex-start",
+        "end" | "self-end" | "right" => "flex-end",
+        "normal" => match name {
+            "justify-content" => "flex-start",
+            "align-self" | "justify-self" => "auto",
+            _ => "stretch",
+        },
+        v => v,
+    }
+}
+
+/// `font-weight` as renderfi has it: `normal`, `bold` or a hundred from
+/// 100 to 900.
+fn weight(v: &str) -> Option<String> {
+    match v {
+        "normal" | "lighter" => Some("normal".to_string()),
+        "bold" | "bolder" => Some("bold".to_string()),
+        n => n.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| (((n / 100.0).round() as u32).clamp(1, 9) * 100).to_string()),
+    }
 }
 
 fn is_length(t: &str) -> bool {
@@ -131,364 +198,662 @@ fn line_style(t: &str) -> Option<&'static str> {
 /// `width style color` in any order, each at most once. What is left out
 /// has its CSS start value: a width of 3 (`medium`) and the style `none`.
 /// The color is `None` when left out.
-fn line(property: &str, value: &str) -> Result<(String, &'static str, Option<String>), String> {
+fn line<'a>(t: &[&'a str]) -> Option<(&'a str, &'static str, Option<&'a str>)> {
     let (mut width, mut style, mut color) = (None, None, None);
-    for t in split(value) {
-        let slot_taken = if let Some(w) = line_width(t) {
-            width.replace(w.to_string()).is_some()
-        } else if let Some(s) = line_style(t) {
+    for tok in t {
+        let slot_taken = if let Some(w) = line_width(tok) {
+            width.replace(w).is_some()
+        } else if let Some(s) = line_style(tok) {
             style.replace(s).is_some()
         } else {
-            color.replace(t.to_string()).is_some()
+            color.replace(*tok).is_some()
         };
         if slot_taken {
-            return Err(format!("{property}: '{value}' is not a width, a style and a color"));
+            return None;
         }
     }
-    Ok((width.unwrap_or_else(|| "3".into()), style.unwrap_or("none"), color))
+    Some((width.unwrap_or("3"), style.unwrap_or("none"), color))
 }
 
 /// One to four values as top, right, bottom, left (or the four corners
 /// from the top left, clockwise), the CSS way.
-fn four<'a>(property: &str, tokens: &[&'a str]) -> Result<[&'a str; 4], String> {
-    match *tokens {
-        [a] => Ok([a, a, a, a]),
-        [a, b] => Ok([a, b, a, b]),
-        [a, b, c] => Ok([a, b, c, b]),
-        [a, b, c, d] => Ok([a, b, c, d]),
-        _ => Err(format!("{property}: one to four values, not {}", tokens.len())),
+fn four<'a>(t: &[&'a str]) -> Option<[&'a str; 4]> {
+    match *t {
+        [a] => Some([a, a, a, a]),
+        [a, b] => Some([a, b, a, b]),
+        [a, b, c] => Some([a, b, c, b]),
+        [a, b, c, d] => Some([a, b, c, d]),
+        _ => None,
     }
 }
 
-fn reset(parts: &mut Parts, names: &[&'static str], value: &str) {
-    parts.extend(names.iter().map(|n| (*n, value.to_string())));
-}
-
 /// `background`: layers separated by commas, each an image, a place
-/// (`/` a size) and a repeat in any order; the last layer may have the color.
-fn background(value: &str) -> Result<Parts, String> {
-    let layers = split_at(value, ',');
+/// (`/` a size) and a repeat in any order; the last layer may have the
+/// color. The values are in the order of the longhands of `background`.
+/// Without a picture the size, place and repeat are left out.
+fn background(value: &str) -> Option<[Option<String>; 6]> {
+    let t = tokens(value, ",/");
+    let layers: Vec<&[&str]> = t.split(|x| *x == ",").collect();
     let (mut images, mut sizes, mut places, mut repeats) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut color = None;
     let last = layers.len() - 1;
     for (i, layer) in layers.iter().enumerate() {
-        let bad = || format!("background: '{layer}' is not an image, a place, a size, a repeat and a color");
         let (mut image, mut repeat, mut place, mut size) = (None, Vec::new(), Vec::new(), Vec::new());
         let mut in_size = false;
-        // a `/` may stand alone or touch its neighbours
-        let mut depth = 0;
-        let spaced: String = layer
-            .chars()
-            .flat_map(|c| {
-                depth += (c == '(') as i32 - (c == ')') as i32;
-                let lone = c == '/' && depth == 0;
-                [lone.then_some(' '), Some(c), lone.then_some(' ')].into_iter().flatten()
-            })
-            .collect();
-        for t in split(&spaced) {
-            let low = t.to_ascii_lowercase();
-            if t == "/" {
+        for tok in *layer {
+            let low = tok.to_ascii_lowercase();
+            if *tok == "/" {
                 in_size = true;
             } else if low.ends_with(')') && (low.starts_with("url(") || low.contains("gradient(")) || low == "none" {
-                if image.replace(t).is_some() {
-                    return Err(bad());
+                if image.replace(*tok).is_some() {
+                    return None;
                 }
             } else if matches!(low.as_str(), "repeat" | "no-repeat" | "repeat-x" | "repeat-y") {
                 repeat.push(low);
-            } else if in_size && (is_length(t) || matches!(low.as_str(), "auto" | "cover" | "contain")) {
+            } else if in_size && (is_length(tok) || matches!(low.as_str(), "auto" | "cover" | "contain")) {
                 size.push(low);
-            } else if is_length(t) || matches!(low.as_str(), "left" | "right" | "top" | "bottom" | "center") {
+            } else if is_length(tok) || matches!(low.as_str(), "left" | "right" | "top" | "bottom" | "center") {
                 place.push(low);
             } else if i == last && color.is_none() {
-                color = Some(t.to_string());
+                color = Some(tok.to_string());
             } else {
-                return Err(bad());
+                return None;
             }
         }
-        images.push(image.unwrap_or("none").to_string());
+        images.push(image.unwrap_or("none"));
         sizes.push(if size.is_empty() { "auto".to_string() } else { size.join(" ") });
         places.push(if place.is_empty() { "0 0".to_string() } else { place.join(" ") });
         repeats.push(if repeat.is_empty() { "repeat".to_string() } else { repeat.join(" ") });
     }
-    let mut parts: Parts = vec![("background-color", color.unwrap_or_else(|| "transparent".into()))];
-    if images.iter().all(|i| i == "none") {
-        parts.push(("background-image", "none".into()));
-    } else {
-        parts.extend([("background-image", images.join(", ")), ("background-size", sizes.join(", ")), ("background-position", places.join(", ")), ("background-repeat", repeats.join(", "))]);
+    let color = Some(color.unwrap_or_else(|| "transparent".to_string()));
+    // (the old two color gradient is a background too)
+    let gradient_to = Some("transparent".to_string());
+    if images.iter().all(|i| *i == "none") {
+        return Some([color, Some("none".to_string()), None, None, None, gradient_to]);
     }
-    // the old two color gradient is a background too
-    parts.push(("background-gradient-to", "transparent".into()));
-    Ok(parts)
+    Some([color, Some(images.join(", ")), Some(sizes.join(", ")), Some(places.join(", ")), Some(repeats.join(", ")), gradient_to])
 }
 
-/// `border-radius` with several values or `a / b`.
-fn radius(value: &str) -> Result<Parts, String> {
-    let halves = split_at(value, '/');
-    if halves.len() > 2 {
-        return Err(format!("border-radius: '{value}' has more than one '/'"));
-    }
-    let across = four("border-radius", &split(halves[0]))?;
-    let down = match halves.get(1) {
-        Some(h) => four("border-radius", &split(h))?,
-        None => across,
-    };
-    Ok(CORNERS.iter().zip(across.iter().zip(down)).map(|(name, (a, d))| (*name, if *a == d { a.to_string() } else { format!("{a} {d}") })).collect())
-}
-
-/// The single properties of the declaration `name: value`.
-///
-/// - `None`: not a shorthand (also: a value for all sides or corners while
-///   `uses` says no rule sets a single one). The declaration stays.
-/// - `Some(Err(message))`: a shorthand whose value cannot be read.
-/// - `Some(Ok(parts))`: use these in its place, in this order.
-///
-/// A value with `var()` cannot be taken apart before the variables are
-/// known: call this again with the substituted value.
-pub fn expand(name: &str, value: &str, uses: Uses) -> Option<Result<Parts, String>> {
-    let value = value.trim();
-    let side = |s: &str| SIDES.iter().position(|x| *x == s);
+/// The longhands a shorthand sets, whatever its value (for a value that
+/// waits for a `var()`).
+fn longhands(name: &str) -> Option<Vec<String>> {
+    let sides = |prefix: &str| SIDES.iter().map(|s| format!("{prefix}{s}")).collect();
+    let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     Some(match name {
-        "border" => line(name, value).map(|(width, style, color)| {
-            let mut parts: Parts = vec![("border-width", width), ("border-style", style.into())];
-            parts.extend(color.map(|c| ("border-color", c)));
-            if uses.sides {
-                reset(&mut parts, &SIDE_WIDTHS, "auto");
-                reset(&mut parts, &SIDE_STYLES, "auto");
-                reset(&mut parts, &SIDE_COLORS, "");
-            }
-            parts
-        }),
-        "outline" => line(name, value).map(|(width, style, color)| vec![("outline-width", width), ("outline-style", style.into()), ("outline-color", color.unwrap_or_else(|| "transparent".into()))]),
-        "background" => background(value),
-        "border-radius" => {
-            let many = value.contains('/') || split(value).len() > 1;
-            match (many, uses.corners) {
-                (true, _) => radius(value),
-                (false, false) => return None,
-                (false, true) => {
-                    let mut parts: Parts = vec![("border-radius", value.to_string())];
-                    reset(&mut parts, &CORNERS, "");
-                    Ok(parts)
-                }
-            }
-        }
-        "border-width" | "border-style" | "border-color" => {
-            let (all, names, none): (&'static str, &[&'static str; 4], &str) = match name {
-                "border-width" => ("border-width", &SIDE_WIDTHS, "auto"),
-                "border-style" => ("border-style", &SIDE_STYLES, "auto"),
-                _ => ("border-color", &SIDE_COLORS, ""),
-            };
-            let tokens = split(value);
-            match (tokens.len() > 1, uses.sides) {
-                (true, _) => four(name, &tokens).map(|v| names.iter().zip(v).map(|(n, v)| (*n, v.to_string())).collect()),
-                (false, false) => return None,
-                (false, true) => {
-                    let mut parts: Parts = vec![(all, value.to_string())];
-                    reset(&mut parts, names, none);
-                    Ok(parts)
-                }
-            }
-        }
-        _ => {
-            let i = name.strip_prefix("border-").and_then(side)?;
-            line(name, value).map(|(width, style, color)| {
-                let mut parts: Parts = vec![(SIDE_WIDTHS[i], width), (SIDE_STYLES[i], style.into())];
-                parts.extend(color.map(|c| (SIDE_COLORS[i], c)));
-                parts
-            })
-        }
+        "margin" => sides("margin-"),
+        "padding" => sides("padding-"),
+        "inset" => sides(""),
+        "margin-inline" => list(&["margin-inline-start", "margin-inline-end"]),
+        "padding-inline" => list(&["padding-inline-start", "padding-inline-end"]),
+        "margin-block" => list(&["margin-top", "margin-bottom"]),
+        "padding-block" => list(&["padding-top", "padding-bottom"]),
+        "inset-block" => list(&["top", "bottom"]),
+        "inset-inline" => list(&["left", "right"]),
+        "flex" => list(&["flex-grow", "flex-shrink", "flex-basis"]),
+        "flex-flow" => list(&["flex-direction", "flex-wrap"]),
+        "gap" => list(&["row-gap", "column-gap"]),
+        "grid-area" => list(&["grid-row", "grid-column"]),
+        "grid-template" => list(&["grid-template-rows", "grid-template-columns"]),
+        "place-items" => list(&["align-items", "justify-items"]),
+        "place-content" => list(&["align-content", "justify-content"]),
+        "place-self" => list(&["align-self", "justify-self"]),
+        "overflow" => list(&["overflow-x", "overflow-y"]),
+        "border-width" | "border-style" | "border-color" | "border-radius" => list(family_longhands(name)),
+        "border" => list(&["border-width", "border-style", "border-color"]),
+        "border-top" | "border-right" | "border-bottom" | "border-left" => list(&["width", "style", "color"]).iter().map(|part| format!("{name}-{part}")).collect(),
+        "outline" => list(&["outline-width", "outline-style", "outline-color"]),
+        "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to"]),
+        "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family"]),
+        "list-style" => list(&["list-style-type"]),
+        "columns" => list(&["column-width", "column-count"]),
+        "container" => list(&["container-name", "container-type"]),
+        "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
+        "text-decoration" => list(&["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]),
+        _ => return None,
     })
 }
 
-/// The declarations of one `@keyframes` block with every shorthand taken
-/// apart. A property is blended between the frames that set it, so all
-/// frames must name it the same way: when one frame sets single corners
-/// or sides, a value for all corners or sides in another frame is spread
-/// over the four single properties too.
-pub fn expand_keyframes(frames: &mut [(f32, Vec<Declaration>)]) {
-    let mut uses = Uses::NONE;
-    frames.iter().for_each(|(_, decls)| uses.note(decls));
-    for (_, decls) in frames.iter_mut() {
-        let mut out = Vec::with_capacity(decls.len());
-        for d in decls.iter() {
-            let part = |name: &str, value: &str| Declaration { name: name.to_string(), value: value.to_string(), important: d.important, pos: d.pos };
-            let spread = |out: &mut Vec<Declaration>, names: &[&str; 4], value: &str| out.extend(names.iter().map(|n| part(n, value)));
-            match (d.name.as_str(), expand(&d.name, &d.value, Uses::NONE)) {
-                ("border-radius", None) if uses.corners => spread(&mut out, &CORNERS, &d.value),
-                ("border-width", None) if uses.sides => spread(&mut out, &SIDE_WIDTHS, &d.value),
-                ("border-color", None) if uses.sides => spread(&mut out, &SIDE_COLORS, &d.value),
-                ("border", Some(Ok(parts))) if uses.sides => {
-                    for (name, value) in parts {
-                        match name {
-                            "border-width" => spread(&mut out, &SIDE_WIDTHS, &value),
-                            "border-color" => spread(&mut out, &SIDE_COLORS, &value),
-                            _ => out.push(part(name, &value)),
-                        }
-                    }
-                }
-                (_, Some(Ok(parts))) => out.extend(parts.into_iter().map(|(name, value)| part(name, &value))),
-                _ => out.push(d.clone()),
+/// One name for another (the logical names of one side).
+fn alias(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "margin-block-start" => "margin-top",
+        "margin-block-end" => "margin-bottom",
+        "padding-block-start" => "padding-top",
+        "padding-block-end" => "padding-bottom",
+        "inset-block-start" => "top",
+        "inset-block-end" => "bottom",
+        "inset-inline-start" => "left",
+        "inset-inline-end" => "right",
+        // (the old name)
+        "word-wrap" => "overflow-wrap",
+        _ => return None,
+    })
+}
+
+/// Expand the declaration `name: value` (name in lowercase). The
+/// longhands go to `out` as (name, value). Also gives a value its
+/// renderfi form where the web has other names (`font-weight: 600`,
+/// `align-items: start`): then `out` gets the same name with the new value.
+///
+/// The inline directions follow left-to-right text for `inset-inline`;
+/// the block directions are top and bottom.
+pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Expanded {
+    let value = value.trim();
+    if let Some(to) = alias(name) {
+        out(to, value.to_string());
+        return Expanded::Yes;
+    }
+    if matches!(name, "align-items" | "align-self" | "align-content" | "justify-content" | "justify-items" | "justify-self") {
+        let mapped = align_value(name, value);
+        if mapped == value {
+            return Expanded::No;
+        }
+        out(name, mapped.to_string());
+        return Expanded::Yes;
+    }
+    // (`from-font` is what `auto` does here)
+    if name == "text-decoration-thickness" && value == "from-font" {
+        out(name, "auto".to_string());
+        return Expanded::Yes;
+    }
+    if name == "font-weight" {
+        return match weight(value) {
+            Some(w) if w == value => Expanded::No,
+            Some(w) => {
+                out(name, w);
+                Expanded::Yes
+            }
+            None => Expanded::No, // (a var(), or an error the property reports)
+        };
+    }
+    let Some(names) = longhands(name) else { return Expanded::No };
+    // the keywords every property takes go to every longhand, and so
+    // does a value that still waits for the shorthand above this one
+    if matches!(value, "inherit" | "initial" | "unset" | "revert") || value.starts_with(PENDING) {
+        for n in &names {
+            out(n, value.to_string());
+        }
+        return Expanded::Yes;
+    }
+    if has_var(value) {
+        for n in &names {
+            out(n, format!("{PENDING}{name}{PENDING}{value}"));
+        }
+        return Expanded::Yes;
+    }
+    match split(name, value, &names, out) {
+        Some(()) => Expanded::Yes,
+        None => Expanded::Invalid,
+    }
+}
+
+/// The values of the longhands `names` of shorthand `name`, from `value`.
+fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, String)) -> Option<()> {
+    let t = tokens(value, if matches!(name, "font" | "grid-area" | "grid-template" | "border-radius") { "/" } else { "" });
+    if t.is_empty() {
+        return None;
+    }
+    let mut set = |i: usize, v: &str| out(&names[i], v.to_string());
+    match name {
+        // one to four values: all; top-bottom, left-right; top, sides, bottom; each
+        "margin" | "padding" | "inset" | "border-width" | "border-style" | "border-color" => {
+            four(&t)?.iter().enumerate().for_each(|(i, v)| set(i, v));
+        }
+        // the corners from the top left, clockwise; after a `/` how far
+        // each goes down (a quarter of an ellipse)
+        "border-radius" => {
+            let mut halves = t.split(|x| *x == "/");
+            let across = four(halves.next()?)?;
+            let down = halves.next().map_or(Some(across), four)?;
+            if halves.next().is_some() {
+                return None;
+            }
+            for (i, (a, d)) in across.iter().zip(down).enumerate() {
+                out(&names[i], if *a == d { a.to_string() } else { format!("{a} {d}") });
             }
         }
-        *decls = out;
-    }
-}
-
-/// The single properties a shorthand can set, for a shorthand whose value
-/// is not known yet (it has a `var()`). Empty for other names.
-pub(crate) fn covers(name: &str) -> &'static [&'static str] {
-    const BORDER: [&str; 15] = [
-        "border-width",
-        "border-style",
-        "border-color",
-        SIDE_WIDTHS[0],
-        SIDE_WIDTHS[1],
-        SIDE_WIDTHS[2],
-        SIDE_WIDTHS[3],
-        SIDE_STYLES[0],
-        SIDE_STYLES[1],
-        SIDE_STYLES[2],
-        SIDE_STYLES[3],
-        SIDE_COLORS[0],
-        SIDE_COLORS[1],
-        SIDE_COLORS[2],
-        SIDE_COLORS[3],
-    ];
-    const SIDE: [[&str; 3]; 4] = [
-        [SIDE_WIDTHS[0], SIDE_STYLES[0], SIDE_COLORS[0]],
-        [SIDE_WIDTHS[1], SIDE_STYLES[1], SIDE_COLORS[1]],
-        [SIDE_WIDTHS[2], SIDE_STYLES[2], SIDE_COLORS[2]],
-        [SIDE_WIDTHS[3], SIDE_STYLES[3], SIDE_COLORS[3]],
-    ];
-    match name {
-        "border" => &BORDER,
-        "outline" => &["outline-width", "outline-style", "outline-color"],
-        "background" => &["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to"],
-        "border-radius" => &CORNERS,
-        "border-width" => &SIDE_WIDTHS,
-        "border-style" => &SIDE_STYLES,
-        "border-color" => &SIDE_COLORS,
-        _ => match name.strip_prefix("border-").and_then(|s| SIDES.iter().position(|x| *x == s)) {
-            Some(i) => &SIDE[i],
-            None => &[],
-        },
-    }
-}
-
-/// True for a shorthand that could not be taken apart: its value has a `var()`.
-pub(crate) fn is_late(d: &Declaration) -> bool {
-    d.value.contains("var(") && !covers(&d.name).is_empty()
-}
-
-/// `decls` with every shorthand taken apart (see [`expand`]). A shorthand
-/// with `var()` or a value that cannot be read stays as it is: the cascade
-/// hands it on, and its user calls [`expand`] with the final value.
-pub fn expand_all(decls: &[Declaration], uses: Uses) -> Vec<Declaration> {
-    let mut out = Vec::with_capacity(decls.len());
-    for d in decls {
-        match expand(&d.name, &d.value, uses) {
-            Some(Ok(parts)) if !d.value.contains("var(") => out.extend(parts.into_iter().map(|(name, value)| Declaration { name: name.to_string(), value, important: d.important, pos: d.pos })),
-            _ => out.push(d.clone()),
+        // a width, a style and a color; a border keeps its color when
+        // none is given, an outline then has the text color
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" => {
+            let (width, style, color) = line(&t)?;
+            set(0, width);
+            set(1, style);
+            match color {
+                Some(c) => set(2, c),
+                None if name == "outline" => set(2, "transparent"),
+                None => {}
+            }
         }
+        "background" => {
+            for (n, v) in names.iter().zip(background(value)?) {
+                if let Some(v) = v {
+                    out(n, v);
+                }
+            }
+        }
+        // one or two values: start, end
+        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" => {
+            if t.len() > 2 {
+                return None;
+            }
+            set(0, t[0]);
+            set(1, t.get(1).unwrap_or(&t[0]));
+        }
+        // row gap, then column gap
+        "gap" => {
+            if t.len() > 2 {
+                return None;
+            }
+            set(0, t[0]);
+            set(1, t.get(1).unwrap_or(&t[0]));
+        }
+        "place-items" | "place-content" | "place-self" => {
+            if t.len() > 2 {
+                return None;
+            }
+            out(&names[0], align_value(&names[0], t[0]).to_string());
+            out(&names[1], align_value(&names[1], t.get(1).unwrap_or(&t[0])).to_string());
+        }
+        "flex" => {
+            let (grow, shrink, basis) = match t[..] {
+                ["none"] => ("0", "0", "auto"),
+                ["auto"] => ("1", "1", "auto"),
+                [g] if is_number(g) => (g, "1", "0%"),
+                [b] => ("1", "1", b),
+                [g, s] if is_number(g) && is_number(s) => (g, s, "0%"),
+                [g, b] if is_number(g) => (g, "1", b),
+                [g, s, b] if is_number(g) && is_number(s) => (g, s, b),
+                _ => return None,
+            };
+            set(0, grow);
+            set(1, shrink);
+            set(2, basis);
+        }
+        "flex-flow" => {
+            let (mut direction, mut wrap) = (None, None);
+            for tok in &t {
+                match *tok {
+                    "row" | "column" | "row-reverse" | "column-reverse" if direction.is_none() => direction = Some(*tok),
+                    "nowrap" | "wrap" | "wrap-reverse" if wrap.is_none() => wrap = Some(*tok),
+                    _ => return None,
+                }
+            }
+            set(0, direction.unwrap_or("row"));
+            set(1, wrap.unwrap_or("nowrap"));
+        }
+        // row-start / column-start / row-end / column-end
+        "grid-area" => {
+            let parts: Vec<String> = t.split(|x| *x == "/").map(|p| p.join(" ")).collect();
+            if parts.len() > 4 || parts.iter().any(String::is_empty) {
+                return None;
+            }
+            let line = |start: usize, end: usize| match parts.get(end) {
+                Some(e) => format!("{} / {e}", parts[start]),
+                None => parts[start].clone(),
+            };
+            out(&names[0], line(0, 2));
+            out(&names[1], if parts.len() > 1 { line(1, 3) } else { "auto".to_string() });
+        }
+        // rows / columns
+        "grid-template" => {
+            if value == "none" {
+                set(0, "none");
+                set(1, "none");
+                return Some(());
+            }
+            let parts: Vec<String> = t.split(|x| *x == "/").map(|p| p.join(" ")).collect();
+            if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.contains(['"', '\''])) {
+                return None; // (area names in strings are not supported)
+            }
+            out(&names[0], parts[0].clone());
+            out(&names[1], parts[1].clone());
+        }
+        // [style] [variant] [weight] [stretch] size[/line-height] family
+        "font" => {
+            let (mut style, mut bold) = ("normal", "normal".to_string());
+            let mut i = 0;
+            // the words before the size, in any order
+            while i < t.len() {
+                match t[i] {
+                    "normal" | "small-caps" => {}
+                    "italic" | "oblique" => style = t[i],
+                    "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => {}
+                    w if weight(w).is_some() => bold = weight(w)?,
+                    _ => break,
+                }
+                i += 1;
+            }
+            let size = *t.get(i)?;
+            let mut line = "normal";
+            i += 1;
+            if t.get(i) == Some(&"/") {
+                line = t.get(i + 1)?;
+                i += 2;
+            }
+            let family = t.get(i..).filter(|f| !f.is_empty())?.join(" ");
+            if size == "/" || family.starts_with('/') {
+                return None;
+            }
+            set(0, style);
+            set(1, &bold);
+            set(2, size);
+            // (`normal` is the default of 1.25)
+            set(3, if line == "normal" { "1.25" } else { line });
+            set(4, &family);
+        }
+        // name [/ type]
+        "container" => {
+            let (name, kind) = match value.split_once('/') {
+                Some((n, k)) => (n.trim(), k.trim()),
+                None => (value, "normal"),
+            };
+            if name.is_empty() || kind.is_empty() {
+                return None;
+            }
+            set(0, if name == "none" { "" } else { name });
+            set(1, kind);
+        }
+        // a width and a count, in any order; a whole number is the count
+        "columns" => {
+            if t.len() > 2 {
+                return None;
+            }
+            let (mut width, mut count) = (None, None);
+            for tok in &t {
+                match *tok {
+                    "auto" => {}
+                    n if n.parse::<u32>().is_ok() && count.is_none() => count = Some(n),
+                    w if width.is_none() => width = Some(w),
+                    _ => return None,
+                }
+            }
+            set(0, width.unwrap_or("auto"));
+            set(1, count.unwrap_or("auto"));
+        }
+        // width, style and color, in any order
+        "column-rule" => {
+            if t.len() > 3 {
+                return None;
+            }
+            let (mut width, mut style, mut color) = (None, None, None);
+            for tok in &t {
+                match *tok {
+                    "none" | "hidden" | "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" if style.is_none() => style = Some(*tok),
+                    "thin" | "medium" | "thick" if width.is_none() => width = Some(*tok),
+                    w if width.is_none() && w.starts_with(|c: char| c.is_ascii_digit() || c == '.') => width = Some(w),
+                    w if width.is_none() && (w.starts_with("calc(") || w.starts_with("min(") || w.starts_with("max(") || w.starts_with("clamp(")) => width = Some(w),
+                    c if color.is_none() => color = Some(c),
+                    _ => return None,
+                }
+            }
+            set(0, width.unwrap_or("medium"));
+            set(1, style.unwrap_or("none"));
+            set(2, color.unwrap_or("currentcolor"));
+        }
+        // lines, a style, a color and a thickness, in any order
+        "text-decoration" => {
+            let (mut lines, mut style, mut color, mut thick) = (Vec::new(), None, None, None);
+            for tok in &t {
+                match *tok {
+                    "none" | "underline" | "overline" | "line-through" => lines.push(*tok),
+                    "blink" => {}
+                    "solid" | "double" | "dotted" | "dashed" | "wavy" if style.is_none() => style = Some(*tok),
+                    "auto" | "from-font" if thick.is_none() => thick = Some("auto"),
+                    w if thick.is_none() && (w.starts_with(|c: char| c.is_ascii_digit() || c == '.') || w.starts_with("calc(") || w.starts_with("min(") || w.starts_with("max(") || w.starts_with("clamp(")) => thick = Some(w),
+                    c if color.is_none() => color = Some(c),
+                    _ => return None,
+                }
+            }
+            if lines.len() > 1 && lines.contains(&"none") {
+                return None;
+            }
+            set(0, &if lines.is_empty() { "none".to_string() } else { lines.join(" ") });
+            set(1, style.unwrap_or("solid"));
+            set(2, color.unwrap_or("currentcolor"));
+            set(3, thick.unwrap_or("auto"));
+        }
+        // the marker type; the position and an image are not supported
+        "list-style" => {
+            let kind = t.iter().find(|x| !matches!(**x, "inside" | "outside") && !x.starts_with("url("));
+            set(0, kind.copied().unwrap_or("disc"));
+        }
+        _ => return None,
     }
-    out
+    Some(())
+}
+
+/// Like [`expand`] for a parsed declaration: the longhands (with the
+/// declaration's importance and position) are pushed to `out`. Returns
+/// what [`expand`] did; nothing is pushed unless it is `Yes`.
+pub(crate) fn expand_decl(d: &Declaration, out: &mut Vec<Declaration>) -> Expanded {
+    let start = out.len();
+    let r = expand(&d.name, &d.value, &mut |name, value| out.push(Declaration { name: name.to_string(), value, important: d.important, pos: d.pos }));
+    if r != Expanded::Yes {
+        out.truncate(start);
+    }
+    r
+}
+
+/// The value of longhand `name` from a pending value (see [`PENDING`])
+/// whose `var()`s are now replaced. `None`: the shorthand cannot be read.
+pub(crate) fn resolve_pending(name: &str, pending: &str) -> Option<String> {
+    let (shorthand, value) = pending.strip_prefix(PENDING)?.split_once(PENDING)?;
+    find_longhand(name, shorthand, value)
+}
+
+/// The value `shorthand: value` gives the longhand `name`. A part that is
+/// a shorthand again (`border-width` of `border`) is looked into.
+fn find_longhand(name: &str, shorthand: &str, value: &str) -> Option<String> {
+    let mut found = None;
+    let r = expand(shorthand, value, &mut |n, v| {
+        if n == name {
+            found = Some(v);
+        } else if family_longhands(n).contains(&name) {
+            found = find_longhand(name, n, &v);
+        }
+    });
+    found.filter(|_| r == Expanded::Yes)
+}
+
+/// True when `v` has a `var(` (any case).
+fn has_var(v: &str) -> bool {
+    crate::cascade::has_var(v)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn parts(name: &str, value: &str, uses: Uses) -> Vec<(String, String)> {
-        expand(name, value, uses).expect("a shorthand").expect("a good value").into_iter().map(|(n, v)| (n.to_string(), v)).collect()
-    }
-
-    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
-        list.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
-    }
-
-    #[test]
-    fn border() {
-        assert_eq!(parts("border", "1px solid #ff0000", Uses::NONE), pairs(&[("border-width", "1px"), ("border-style", "solid"), ("border-color", "#ff0000")]));
-        // any order; what is left out has the CSS start value
-        assert_eq!(parts("border", "rgba(0, 0, 0, 0.5) dashed", Uses::NONE), pairs(&[("border-width", "3"), ("border-style", "dashed"), ("border-color", "rgba(0, 0, 0, 0.5)")]));
-        assert_eq!(parts("border", "none", Uses::NONE), pairs(&[("border-width", "3"), ("border-style", "none")]));
-        assert_eq!(parts("border", "thin dotted", Uses::NONE)[0].1, "1");
-        assert!(expand("border", "1px 2px solid", Uses::NONE).unwrap().is_err());
-        // the sides are taken back when some rule sets a side
-        let all = parts("border", "2px solid red", Uses::ALL);
-        assert_eq!(all.len(), 15);
-        assert!(all.contains(&("border-left-width".into(), "auto".into())) && all.contains(&("border-top-color".into(), String::new())));
-        assert_eq!(parts("border-bottom", "2px dotted blue", Uses::ALL), pairs(&[("border-bottom-width", "2px"), ("border-bottom-style", "dotted"), ("border-bottom-color", "blue")]));
-        assert_eq!(parts("outline", "2px solid", Uses::ALL), pairs(&[("outline-width", "2px"), ("outline-style", "solid"), ("outline-color", "transparent")]));
+    fn ex(name: &str, value: &str) -> String {
+        let mut out = Vec::new();
+        match expand(name, value, &mut |n, v| out.push(format!("{n}: {v}"))) {
+            Expanded::Yes => out.join("; "),
+            Expanded::No => "no".to_string(),
+            Expanded::Invalid => "invalid".to_string(),
+        }
     }
 
     #[test]
-    fn values_for_all_sides() {
-        assert!(expand("border-width", "1px", Uses::NONE).is_none());
-        assert_eq!(parts("border-width", "1px", Uses::ALL).len(), 5);
-        assert_eq!(parts("border-width", "1px 2px", Uses::NONE), pairs(&[("border-top-width", "1px"), ("border-right-width", "2px"), ("border-bottom-width", "1px"), ("border-left-width", "2px")]));
-        assert_eq!(parts("border-color", "red rgb(0, 0, 0) blue", Uses::NONE)[3], ("border-left-color".to_string(), "rgb(0, 0, 0)".to_string()));
-        assert_eq!(parts("border-style", "solid none dashed dotted", Uses::NONE)[2].1, "dashed");
-        assert!(expand("border-width", "1 2 3 4 5", Uses::NONE).unwrap().is_err());
-        assert!(expand("border-top-width", "1px", Uses::ALL).is_none());
-        assert!(expand("color", "red", Uses::ALL).is_none());
+    fn boxes() {
+        assert_eq!(ex("margin", "0 auto"), "margin-top: 0; margin-right: auto; margin-bottom: 0; margin-left: auto");
+        assert_eq!(ex("padding", "1em"), "padding-top: 1em; padding-right: 1em; padding-bottom: 1em; padding-left: 1em");
+        assert_eq!(ex("padding", "1px 2px 3px"), "padding-top: 1px; padding-right: 2px; padding-bottom: 3px; padding-left: 2px");
+        assert_eq!(ex("inset", "0 calc(1px + 2%) 3px 4px"), "top: 0; right: calc(1px + 2%); bottom: 3px; left: 4px");
+        assert_eq!(ex("margin", "1 2 3 4 5"), "invalid");
+        assert_eq!(ex("margin-inline", "1px 2px"), "margin-inline-start: 1px; margin-inline-end: 2px");
+        assert_eq!(ex("padding-block", "3px"), "padding-top: 3px; padding-bottom: 3px");
+        assert_eq!(ex("margin-block-start", "3px"), "margin-top: 3px");
+        assert_eq!(ex("inset-inline", "1px 2px"), "left: 1px; right: 2px");
+        assert_eq!(ex("inset-block-end", "0"), "bottom: 0");
+        assert_eq!(ex("margin-top", "3px"), "no");
+        assert_eq!(ex("overflow", "hidden scroll"), "overflow-x: hidden; overflow-y: scroll");
+        assert_eq!(ex("gap", "4px 1em"), "row-gap: 4px; column-gap: 1em");
+        assert_eq!(ex("gap", "normal"), "row-gap: normal; column-gap: normal");
+        assert_eq!(ex("columns", "3"), "column-width: auto; column-count: 3");
+        assert_eq!(ex("columns", "12em 2"), "column-width: 12em; column-count: 2");
+        assert_eq!(ex("columns", "auto 200px"), "column-width: 200px; column-count: auto");
+        assert_eq!(ex("columns", "2 3 4"), "invalid");
+        assert_eq!(ex("column-rule", "1px solid red"), "column-rule-width: 1px; column-rule-style: solid; column-rule-color: red");
+        assert_eq!(ex("column-rule", "dotted"), "column-rule-width: medium; column-rule-style: dotted; column-rule-color: currentcolor");
+        assert_eq!(ex("column-rule", "thin rgb(1, 2, 3) dashed"), "column-rule-width: thin; column-rule-style: dashed; column-rule-color: rgb(1, 2, 3)");
     }
 
     #[test]
-    fn border_radius() {
-        assert!(expand("border-radius", "4px", Uses::NONE).is_none());
-        assert_eq!(parts("border-radius", "4px", Uses::ALL), pairs(&[("border-radius", "4px"), ("border-top-left-radius", ""), ("border-top-right-radius", ""), ("border-bottom-right-radius", ""), ("border-bottom-left-radius", "")]));
-        assert_eq!(parts("border-radius", "8px 0", Uses::NONE), pairs(&[("border-top-left-radius", "8px"), ("border-top-right-radius", "0"), ("border-bottom-right-radius", "8px"), ("border-bottom-left-radius", "0")]));
-        assert_eq!(parts("border-radius", "20px / 10px", Uses::NONE)[0].1, "20px 10px");
-        assert_eq!(parts("border-radius", "1 2 3 4 / 5 6", Uses::NONE), pairs(&[("border-top-left-radius", "1 5"), ("border-top-right-radius", "2 6"), ("border-bottom-right-radius", "3 5"), ("border-bottom-left-radius", "4 6")]));
-        assert!(expand("border-radius", "1 / 2 / 3", Uses::NONE).unwrap().is_err());
+    fn flex() {
+        assert_eq!(ex("flex", "1"), "flex-grow: 1; flex-shrink: 1; flex-basis: 0%");
+        assert_eq!(ex("flex", "none"), "flex-grow: 0; flex-shrink: 0; flex-basis: auto");
+        assert_eq!(ex("flex", "auto"), "flex-grow: 1; flex-shrink: 1; flex-basis: auto");
+        assert_eq!(ex("flex", "2 3"), "flex-grow: 2; flex-shrink: 3; flex-basis: 0%");
+        assert_eq!(ex("flex", "1 200px"), "flex-grow: 1; flex-shrink: 1; flex-basis: 200px");
+        assert_eq!(ex("flex", "0 0 calc(50% - 4px)"), "flex-grow: 0; flex-shrink: 0; flex-basis: calc(50% - 4px)");
+        assert_eq!(ex("flex", "30%"), "flex-grow: 1; flex-shrink: 1; flex-basis: 30%");
+        assert_eq!(ex("flex", "1 2 3 4"), "invalid");
+        assert_eq!(ex("flex-flow", "column wrap"), "flex-direction: column; flex-wrap: wrap");
+        assert_eq!(ex("flex-flow", "wrap"), "flex-direction: row; flex-wrap: wrap");
+        assert_eq!(ex("flex-flow", "wrap wrap"), "invalid");
+    }
+
+    #[test]
+    fn grid_and_place() {
+        assert_eq!(ex("grid-area", "1 / 2 / 3 / 4"), "grid-row: 1 / 3; grid-column: 2 / 4");
+        assert_eq!(ex("grid-area", "2 / span 3"), "grid-row: 2; grid-column: span 3");
+        assert_eq!(ex("grid-area", "2"), "grid-row: 2; grid-column: auto");
+        assert_eq!(ex("grid-template", "auto 1fr / repeat(3, 1fr)"), "grid-template-rows: auto 1fr; grid-template-columns: repeat(3, 1fr)");
+        assert_eq!(ex("grid-template", "\"a b\" 1fr / 1fr"), "invalid");
+        assert_eq!(ex("place-items", "center"), "align-items: center; justify-items: center");
+        assert_eq!(ex("place-content", "start space-between"), "align-content: flex-start; justify-content: space-between");
+        assert_eq!(ex("place-self", "end normal"), "align-self: flex-end; justify-self: auto");
+        assert_eq!(ex("align-items", "start"), "align-items: flex-start");
+        assert_eq!(ex("align-items", "center"), "no");
+        assert_eq!(ex("justify-content", "end"), "justify-content: flex-end");
+    }
+
+    #[test]
+    fn font_and_list() {
+        assert_eq!(ex("font", "12px Arial"), "font-style: normal; font-weight: normal; font-size: 12px; line-height: 1.25; font-family: Arial");
+        assert_eq!(
+            ex("font", "italic 600 1.2em/1.5 \"Helvetica Neue\", Arial, sans-serif"),
+            "font-style: italic; font-weight: 600; font-size: 1.2em; line-height: 1.5; font-family: \"Helvetica Neue\", Arial, sans-serif"
+        );
+        assert_eq!(ex("font", "bold 14px / 20px mono"), "font-style: normal; font-weight: bold; font-size: 14px; line-height: 20px; font-family: mono");
+        assert_eq!(ex("font", "12px"), "invalid");
+        assert_eq!(ex("font", "caption"), "invalid");
+        assert_eq!(ex("font-weight", "600"), "no");
+        assert_eq!(ex("font-weight", "350"), "font-weight: 400");
+        assert_eq!(ex("font-weight", "bolder"), "font-weight: bold");
+        assert_eq!(ex("font-weight", "bold"), "no");
+        assert_eq!(ex("list-style", "square inside"), "list-style-type: square");
+        assert_eq!(ex("list-style", "none"), "list-style-type: none");
+        assert_eq!(
+            ex("text-decoration", "underline"),
+            "text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: currentcolor; text-decoration-thickness: auto"
+        );
+        assert_eq!(
+            ex("text-decoration", "red wavy underline line-through 2px"),
+            "text-decoration-line: underline line-through; text-decoration-style: wavy; text-decoration-color: red; text-decoration-thickness: 2px"
+        );
+        assert_eq!(ex("text-decoration", "none"), "text-decoration-line: none; text-decoration-style: solid; text-decoration-color: currentcolor; text-decoration-thickness: auto");
+        assert_eq!(ex("text-decoration", "none underline"), "invalid");
+        assert_eq!(ex("text-decoration-thickness", "from-font"), "text-decoration-thickness: auto");
+        assert_eq!(ex("word-wrap", "break-word"), "overflow-wrap: break-word");
+    }
+
+    #[test]
+    fn a_var_waits() {
+        let pending = ex("flex", "var(--f)");
+        assert!(pending.starts_with("flex-grow: \u{1}flex\u{1}var(--f); flex-shrink: "), "{pending}");
+        assert_eq!(resolve_pending("flex-basis", "\u{1}flex\u{1}2 10px"), Some("10px".to_string()));
+        assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}2 10px"), Some("2".to_string()));
+        assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}1 2 3 4"), None);
+        assert_eq!(ex("margin", "inherit"), "margin-top: inherit; margin-right: inherit; margin-bottom: inherit; margin-left: inherit");
+    }
+
+    #[test]
+    fn families_expand_only_when_needed() {
+        let d = |name: &str, value: &str| Declaration { name: name.to_string(), value: value.to_string(), important: false, pos: crate::Pos::default() };
+        assert_eq!(families([d("margin", "4 8"), d("padding", "2px"), d("gap", "4"), d("overflow", "hidden")].iter()), 0);
+        assert_eq!(families([d("margin", "0 auto"), d("margin", "var(--m)")].iter()), 0, "the engine splits these");
+        assert_eq!(families([d("padding-left", "4px")].iter()), 2);
+        assert_eq!(families([d("row-gap", "4"), d("overflow-x", "hidden")].iter()), 4 | 8);
+        assert_eq!(families([d("border-radius", "4px 0"), d("border-width", "1px"), d("border-color", "red")].iter()), 0, "the engine splits several values");
+        assert_eq!(families([d("border-top-left-radius", "4px"), d("border-left-style", "none")].iter()), 128 | 32);
+        // only the families a sheet needs are expanded, in place
+        let decls = [d("color", "red"), d("border-width", "1px"), d("border-color", "blue"), d("border-radius", "1 2 3 4 5")];
+        let names = |mask: u8| expand_families(&decls, mask).iter().map(|d| d.name.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(names(0), "color border-width border-color border-radius");
+        assert_eq!(names(16 | 128), "color border-top-width border-right-width border-bottom-width border-left-width border-color border-radius");
+        assert_eq!(families([d("margin-inline-start", "4px")].iter()), 0, "the inline sides are their own properties");
+    }
+
+    #[test]
+    fn border_and_outline() {
+        assert_eq!(ex("border", "1px solid #ff0000"), "border-width: 1px; border-style: solid; border-color: #ff0000");
+        // any order; what is left out has the CSS start value, but the color stays
+        assert_eq!(ex("border", "rgba(0, 0, 0, 0.5) dashed"), "border-width: 3; border-style: dashed; border-color: rgba(0, 0, 0, 0.5)");
+        assert_eq!(ex("border", "none"), "border-width: 3; border-style: none");
+        assert_eq!(ex("border", "thin dotted"), "border-width: 1; border-style: dotted");
+        assert_eq!(ex("border", "1px 2px solid"), "invalid");
+        assert_eq!(ex("border-bottom", "2px dotted blue"), "border-bottom-width: 2px; border-bottom-style: dotted; border-bottom-color: blue");
+        assert_eq!(ex("outline", "2px solid"), "outline-width: 2px; outline-style: solid; outline-color: transparent");
+        assert_eq!(ex("border-top-width", "1px"), "no");
+    }
+
+    #[test]
+    fn values_for_all_sides_and_corners() {
+        assert_eq!(ex("border-width", "1px"), "border-top-width: 1px; border-right-width: 1px; border-bottom-width: 1px; border-left-width: 1px");
+        assert_eq!(ex("border-width", "1px 2px"), "border-top-width: 1px; border-right-width: 2px; border-bottom-width: 1px; border-left-width: 2px");
+        assert_eq!(ex("border-color", "red rgb(0, 0, 0) blue"), "border-top-color: red; border-right-color: rgb(0, 0, 0); border-bottom-color: blue; border-left-color: rgb(0, 0, 0)");
+        assert_eq!(ex("border-style", "solid none dashed dotted"), "border-top-style: solid; border-right-style: none; border-bottom-style: dashed; border-left-style: dotted");
+        assert_eq!(ex("border-width", "1 2 3 4 5"), "invalid");
+        assert_eq!(ex("border-radius", "8px 0"), "border-top-left-radius: 8px; border-top-right-radius: 0; border-bottom-right-radius: 8px; border-bottom-left-radius: 0");
+        assert!(ex("border-radius", "20px / 10px").starts_with("border-top-left-radius: 20px 10px; "));
+        assert_eq!(ex("border-radius", "1 2 3 4/5 6"), "border-top-left-radius: 1 5; border-top-right-radius: 2 6; border-bottom-right-radius: 3 5; border-bottom-left-radius: 4 6");
+        assert_eq!(ex("border-radius", "1 / 2 / 3"), "invalid");
     }
 
     #[test]
     fn background() {
-        assert_eq!(parts("background", "#123456", Uses::NONE), pairs(&[("background-color", "#123456"), ("background-image", "none"), ("background-gradient-to", "transparent")]));
-        let p = parts("background", "url(\"a b.png\") center / cover no-repeat, linear-gradient(to right, red, blue) rgba(0, 0, 0, 0.5)", Uses::NONE);
+        assert_eq!(ex("background", "#123456"), "background-color: #123456; background-image: none; background-gradient-to: transparent");
         assert_eq!(
-            p,
-            pairs(&[
-                ("background-color", "rgba(0, 0, 0, 0.5)"),
-                ("background-image", "url(\"a b.png\"), linear-gradient(to right, red, blue)"),
-                ("background-size", "cover, auto"),
-                ("background-position", "center, 0 0"),
-                ("background-repeat", "no-repeat, repeat"),
-                ("background-gradient-to", "transparent"),
-            ])
+            ex("background", "url(\"a b.png\") center / cover no-repeat, linear-gradient(to right, red, blue) rgba(0, 0, 0, 0.5)"),
+            "background-color: rgba(0, 0, 0, 0.5); background-image: url(\"a b.png\"), linear-gradient(to right, red, blue); background-size: cover, auto; \
+             background-position: center, 0 0; background-repeat: no-repeat, repeat; background-gradient-to: transparent"
         );
-        assert_eq!(parts("background", "url(x.png) 10px 20px/30px auto repeat-x", Uses::NONE)[2].1, "30px auto");
-        assert_eq!(parts("background", "none", Uses::NONE)[0].1, "transparent");
+        assert!(ex("background", "url(x.png) 10px 20px/30px auto repeat-x").contains("background-size: 30px auto; background-position: 10px 20px; background-repeat: repeat-x"));
+        assert!(ex("background", "none").starts_with("background-color: transparent; background-image: none"));
         // a color only in the last layer
-        assert!(expand("background", "red, url(a.png)", Uses::NONE).unwrap().is_err());
+        assert_eq!(ex("background", "red, url(a.png)"), "invalid");
     }
 
     #[test]
-    fn rules_are_taken_apart_in_place() {
-        let d = |name: &str, value: &str| Declaration { name: name.into(), value: value.into(), important: false, pos: crate::Pos::default() };
-        let decls = [d("color", "red"), d("border", "1px solid red"), d("border-color", "blue"), d("border-top", "var(--line)")];
-        let mut uses = Uses::NONE;
-        uses.note(&decls);
-        assert_eq!(uses, Uses { corners: false, sides: true });
-        let out = expand_all(&decls, Uses::NONE);
-        let names: Vec<&str> = out.iter().map(|d| d.name.as_str()).collect();
-        // the later border-color still comes after the one of `border`; var() stays
-        assert_eq!(names, ["color", "border-width", "border-style", "border-color", "border-color", "border-top"]);
-        // keyframes: one frame with single corners spreads the others
-        let mut frames = vec![(0.0, vec![d("border-radius", "4px"), d("border", "1px solid red")]), (1.0, vec![d("border-radius", "8px 0")])];
+    fn a_var_waits_through_two_shorthands() {
+        // `border` sets `border-width`; the rule index may split that again
+        let d = |name: &str, value: &str| Declaration { name: name.to_string(), value: value.to_string(), important: false, pos: crate::Pos::default() };
+        let mut first = Vec::new();
+        assert_eq!(expand_decl(&d("border", "var(--line)"), &mut first), Expanded::Yes);
+        assert_eq!(first[0].value, "\u{1}border\u{1}var(--line)");
+        let sides = expand_families(&first, 16);
+        let names: Vec<&str> = sides.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "border-style", "border-color"]);
+        assert!(sides.iter().all(|d| d.value == first[0].value));
+        assert_eq!(resolve_pending("border-left-width", "\u{1}border\u{1}2px solid red"), Some("2px".to_string()));
+        assert_eq!(resolve_pending("border-color", "\u{1}border\u{1}2px solid red"), Some("red".to_string()));
+        assert_eq!(resolve_pending("border-color", "\u{1}border\u{1}2px solid"), None, "a border without a color sets none");
+        assert_eq!(resolve_pending("border-top-right-radius", "\u{1}border-radius\u{1}4px 8px"), Some("8px".to_string()));
+    }
+
+    #[test]
+    fn keyframes_name_a_property_the_same_way() {
+        let d = |name: &str, value: &str| Declaration { name: name.to_string(), value: value.to_string(), important: false, pos: crate::Pos::default() };
+        // one frame with single corners: the other frames get the corners too
+        let mut frames = vec![(0.0, vec![d("border-radius", "4px"), d("border-width", "1px")]), (1.0, vec![d("border-radius", "8px 0")])];
         expand_keyframes(&mut frames);
         let names: Vec<&str> = frames[0].1.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius", "border-width", "border-style", "border-color"]);
+        assert_eq!(names, ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius", "border-width"]);
         assert!(frames[0].1[..4].iter().all(|d| d.value == "4px"));
-        let mut frames = vec![(0.0, vec![d("border-radius", "4px")]), (1.0, vec![d("border-radius", "8px")])];
+        assert_eq!(frames[1].1[1].value, "0");
+        let mut frames = vec![(0.0, vec![d("border-radius", "4px"), d("margin", "4 8")]), (1.0, vec![d("border-radius", "8px")])];
         expand_keyframes(&mut frames);
-        assert_eq!(frames[0].1[0].name, "border-radius");
-        let mut uses = Uses::NONE;
-        uses.note(&[d("border-radius", "4px"), d("border-width", "1px")]);
-        assert_eq!(uses, Uses::NONE);
-        uses.note(&[d("border-radius", "4px 0")]);
-        assert!(uses.corners && !uses.sides);
+        assert_eq!((frames[0].1[0].name.as_str(), frames[0].1[1].name.as_str()), ("border-radius", "margin"));
     }
 }

@@ -19,12 +19,19 @@ pub const ATOMS: &[&str] = &[
     "position",
     "relative",
     "absolute",
+    "fixed",
+    "sticky",
+    "static",
     "left",
     "top",
     "right",
     "bottom",
     "width",
     "height",
+    "box-sizing",
+    "border-box",
+    "content-box",
+    "aspect-ratio",
     "min-width",
     "min-height",
     "max-width",
@@ -35,6 +42,14 @@ pub const ATOMS: &[&str] = &[
     "margin-inline-end",
     "padding-inline-start",
     "padding-inline-end",
+    "margin-top",
+    "margin-right",
+    "margin-bottom",
+    "margin-left",
+    "padding-top",
+    "padding-right",
+    "padding-bottom",
+    "padding-left",
     "flex-direction",
     "row",
     "column",
@@ -43,6 +58,7 @@ pub const ATOMS: &[&str] = &[
     "flex-wrap",
     "nowrap",
     "wrap",
+    "wrap-reverse",
     "justify-content",
     "flex-start",
     "flex-end",
@@ -52,6 +68,7 @@ pub const ATOMS: &[&str] = &[
     "space-evenly",
     "align-items",
     "stretch",
+    "baseline",
     "align-self",
     "auto",
     "align-content",
@@ -59,6 +76,33 @@ pub const ATOMS: &[&str] = &[
     "flex-shrink",
     "flex-basis",
     "gap",
+    "order",
+    "row-gap",
+    "column-gap",
+    "column-count",
+    "column-width",
+    "column-fill",
+    "balance",
+    "balance-all",
+    "container-type",
+    "normal",
+    "inline-size",
+    "size",
+    "container-name",
+    "column-span",
+    "all",
+    "column-rule-width",
+    "column-rule-style",
+    "hidden",
+    "solid",
+    "dashed",
+    "dotted",
+    "double",
+    "groove",
+    "ridge",
+    "inset",
+    "outset",
+    "column-rule-color",
     "grid-template-columns",
     "grid-template-rows",
     "grid-auto-columns",
@@ -72,8 +116,10 @@ pub const ATOMS: &[&str] = &[
     "justify-self",
     "overflow",
     "visible",
-    "hidden",
     "scroll",
+    "clip",
+    "overflow-x",
+    "overflow-y",
     "background-color",
     "background-gradient-to",
     "background-image",
@@ -83,9 +129,6 @@ pub const ATOMS: &[&str] = &[
     "border-width",
     "border-color",
     "border-style",
-    "solid",
-    "dashed",
-    "dotted",
     "border-top-width",
     "border-right-width",
     "border-bottom-width",
@@ -109,6 +152,9 @@ pub const ATOMS: &[&str] = &[
     "outline-offset",
     "box-shadow",
     "opacity",
+    "visibility",
+    "collapse",
+    "z-index",
     "transform",
     "transform-origin",
     "perspective",
@@ -120,7 +166,6 @@ pub const ATOMS: &[&str] = &[
     "filter",
     "backdrop-filter",
     "mix-blend-mode",
-    "normal",
     "multiply",
     "screen",
     "overlay",
@@ -173,6 +218,28 @@ pub const ATOMS: &[&str] = &[
     "plaintext",
     "white-space",
     "pre",
+    "pre-wrap",
+    "pre-line",
+    "break-spaces",
+    "text-decoration-line",
+    "text-decoration-style",
+    "wavy",
+    "text-decoration-color",
+    "text-decoration-thickness",
+    "text-overflow",
+    "ellipsis",
+    "text-transform",
+    "uppercase",
+    "lowercase",
+    "capitalize",
+    "word-break",
+    "break-all",
+    "keep-all",
+    "break-word",
+    "overflow-wrap",
+    "anywhere",
+    "text-indent",
+    "font-variant-numeric",
     "font-smooth",
     "subpixel",
     "grayscale",
@@ -181,8 +248,11 @@ pub const ATOMS: &[&str] = &[
     "geometricPrecision",
     "optimizeSpeed",
     "vertical-align",
-    "baseline",
     "middle",
+    "sub",
+    "super",
+    "text-top",
+    "text-bottom",
     "id",
     "dir",
     "class",
@@ -190,16 +260,42 @@ pub const ATOMS: &[&str] = &[
     "part",
     "cursor",
     "default",
+    "context-menu",
+    "help",
     "pointer",
+    "progress",
+    "wait",
+    "cell",
+    "crosshair",
     "text",
+    "vertical-text",
+    "alias",
+    "copy",
     "move",
-    "ew-resize",
-    "ns-resize",
+    "no-drop",
+    "not-allowed",
     "grab",
     "grabbing",
-    "not-allowed",
-    "crosshair",
+    "all-scroll",
+    "col-resize",
+    "row-resize",
+    "n-resize",
+    "e-resize",
+    "s-resize",
+    "w-resize",
+    "ne-resize",
+    "nw-resize",
+    "se-resize",
+    "sw-resize",
+    "ew-resize",
+    "ns-resize",
+    "nesw-resize",
+    "nwse-resize",
+    "zoom-in",
+    "zoom-out",
     "pointer-events",
+    "user-select",
+    "contain",
     "disabled",
     "checked",
     "debug-only",
@@ -248,7 +344,6 @@ pub const ATOMS: &[&str] = &[
     "terminal",
     "table",
     "treegrid",
-    "cell",
     "gridcell",
     "columnheader",
     "rowheader",
@@ -290,7 +385,6 @@ pub const ATOMS: &[&str] = &[
     "scroll-behavior",
     "smooth",
     "overscroll-behavior",
-    "contain",
     "scroll-snap-type",
     "scroll-snap-align",
     "scroll-padding",
@@ -353,6 +447,7 @@ pub const ATOMS: &[&str] = &[
     "playing",
     "include",
     "canvas",
+    "currentcolor",
 ];
 
 /// Atom constants for every built-in name.
@@ -370,340 +465,435 @@ pub mod atoms {
     pub const POSITION: Atom = Atom(10);
     pub const RELATIVE: Atom = Atom(11);
     pub const ABSOLUTE: Atom = Atom(12);
-    pub const LEFT: Atom = Atom(13);
-    pub const TOP: Atom = Atom(14);
-    pub const RIGHT: Atom = Atom(15);
-    pub const BOTTOM: Atom = Atom(16);
-    pub const WIDTH: Atom = Atom(17);
-    pub const HEIGHT: Atom = Atom(18);
-    pub const MIN_WIDTH: Atom = Atom(19);
-    pub const MIN_HEIGHT: Atom = Atom(20);
-    pub const MAX_WIDTH: Atom = Atom(21);
-    pub const MAX_HEIGHT: Atom = Atom(22);
-    pub const MARGIN: Atom = Atom(23);
-    pub const PADDING: Atom = Atom(24);
-    pub const MARGIN_INLINE_START: Atom = Atom(25);
-    pub const MARGIN_INLINE_END: Atom = Atom(26);
-    pub const PADDING_INLINE_START: Atom = Atom(27);
-    pub const PADDING_INLINE_END: Atom = Atom(28);
-    pub const FLEX_DIRECTION: Atom = Atom(29);
-    pub const ROW: Atom = Atom(30);
-    pub const COLUMN: Atom = Atom(31);
-    pub const ROW_REVERSE: Atom = Atom(32);
-    pub const COLUMN_REVERSE: Atom = Atom(33);
-    pub const FLEX_WRAP: Atom = Atom(34);
-    pub const NOWRAP: Atom = Atom(35);
-    pub const WRAP: Atom = Atom(36);
-    pub const JUSTIFY_CONTENT: Atom = Atom(37);
-    pub const FLEX_START: Atom = Atom(38);
-    pub const FLEX_END: Atom = Atom(39);
-    pub const CENTER: Atom = Atom(40);
-    pub const SPACE_BETWEEN: Atom = Atom(41);
-    pub const SPACE_AROUND: Atom = Atom(42);
-    pub const SPACE_EVENLY: Atom = Atom(43);
-    pub const ALIGN_ITEMS: Atom = Atom(44);
-    pub const STRETCH: Atom = Atom(45);
-    pub const ALIGN_SELF: Atom = Atom(46);
-    pub const AUTO: Atom = Atom(47);
-    pub const ALIGN_CONTENT: Atom = Atom(48);
-    pub const FLEX_GROW: Atom = Atom(49);
-    pub const FLEX_SHRINK: Atom = Atom(50);
-    pub const FLEX_BASIS: Atom = Atom(51);
-    pub const GAP: Atom = Atom(52);
-    pub const GRID_TEMPLATE_COLUMNS: Atom = Atom(53);
-    pub const GRID_TEMPLATE_ROWS: Atom = Atom(54);
-    pub const GRID_AUTO_COLUMNS: Atom = Atom(55);
-    pub const GRID_AUTO_ROWS: Atom = Atom(56);
-    pub const GRID_AUTO_FLOW: Atom = Atom(57);
-    pub const ROW_DENSE: Atom = Atom(58);
-    pub const COLUMN_DENSE: Atom = Atom(59);
-    pub const GRID_COLUMN: Atom = Atom(60);
-    pub const GRID_ROW: Atom = Atom(61);
-    pub const JUSTIFY_ITEMS: Atom = Atom(62);
-    pub const JUSTIFY_SELF: Atom = Atom(63);
-    pub const OVERFLOW: Atom = Atom(64);
-    pub const VISIBLE: Atom = Atom(65);
-    pub const HIDDEN: Atom = Atom(66);
-    pub const SCROLL: Atom = Atom(67);
-    pub const BACKGROUND_COLOR: Atom = Atom(68);
-    pub const BACKGROUND_GRADIENT_TO: Atom = Atom(69);
-    pub const BACKGROUND_IMAGE: Atom = Atom(70);
-    pub const BACKGROUND_SIZE: Atom = Atom(71);
-    pub const BACKGROUND_POSITION: Atom = Atom(72);
-    pub const BACKGROUND_REPEAT: Atom = Atom(73);
-    pub const BORDER_WIDTH: Atom = Atom(74);
-    pub const BORDER_COLOR: Atom = Atom(75);
-    pub const BORDER_STYLE: Atom = Atom(76);
-    pub const SOLID: Atom = Atom(77);
-    pub const DASHED: Atom = Atom(78);
-    pub const DOTTED: Atom = Atom(79);
-    pub const BORDER_TOP_WIDTH: Atom = Atom(80);
-    pub const BORDER_RIGHT_WIDTH: Atom = Atom(81);
-    pub const BORDER_BOTTOM_WIDTH: Atom = Atom(82);
-    pub const BORDER_LEFT_WIDTH: Atom = Atom(83);
-    pub const BORDER_TOP_STYLE: Atom = Atom(84);
-    pub const BORDER_RIGHT_STYLE: Atom = Atom(85);
-    pub const BORDER_BOTTOM_STYLE: Atom = Atom(86);
-    pub const BORDER_LEFT_STYLE: Atom = Atom(87);
-    pub const BORDER_TOP_COLOR: Atom = Atom(88);
-    pub const BORDER_RIGHT_COLOR: Atom = Atom(89);
-    pub const BORDER_BOTTOM_COLOR: Atom = Atom(90);
-    pub const BORDER_LEFT_COLOR: Atom = Atom(91);
-    pub const BORDER_RADIUS: Atom = Atom(92);
-    pub const BORDER_TOP_LEFT_RADIUS: Atom = Atom(93);
-    pub const BORDER_TOP_RIGHT_RADIUS: Atom = Atom(94);
-    pub const BORDER_BOTTOM_RIGHT_RADIUS: Atom = Atom(95);
-    pub const BORDER_BOTTOM_LEFT_RADIUS: Atom = Atom(96);
-    pub const OUTLINE_WIDTH: Atom = Atom(97);
-    pub const OUTLINE_STYLE: Atom = Atom(98);
-    pub const OUTLINE_COLOR: Atom = Atom(99);
-    pub const OUTLINE_OFFSET: Atom = Atom(100);
-    pub const BOX_SHADOW: Atom = Atom(101);
-    pub const OPACITY: Atom = Atom(102);
-    pub const TRANSFORM: Atom = Atom(103);
-    pub const TRANSFORM_ORIGIN: Atom = Atom(104);
-    pub const PERSPECTIVE: Atom = Atom(105);
-    pub const PERSPECTIVE_ORIGIN: Atom = Atom(106);
-    pub const TRANSFORM_STYLE: Atom = Atom(107);
-    pub const FLAT: Atom = Atom(108);
-    pub const PRESERVE_3D: Atom = Atom(109);
-    pub const BACKFACE_VISIBILITY: Atom = Atom(110);
-    pub const FILTER: Atom = Atom(111);
-    pub const BACKDROP_FILTER: Atom = Atom(112);
-    pub const MIX_BLEND_MODE: Atom = Atom(113);
-    pub const NORMAL: Atom = Atom(114);
-    pub const MULTIPLY: Atom = Atom(115);
-    pub const SCREEN: Atom = Atom(116);
-    pub const OVERLAY: Atom = Atom(117);
-    pub const DARKEN: Atom = Atom(118);
-    pub const LIGHTEN: Atom = Atom(119);
-    pub const COLOR_DODGE: Atom = Atom(120);
-    pub const COLOR_BURN: Atom = Atom(121);
-    pub const HARD_LIGHT: Atom = Atom(122);
-    pub const SOFT_LIGHT: Atom = Atom(123);
-    pub const DIFFERENCE: Atom = Atom(124);
-    pub const EXCLUSION: Atom = Atom(125);
-    pub const MASK_IMAGE: Atom = Atom(126);
-    pub const CLIP_PATH: Atom = Atom(127);
-    pub const WILL_CHANGE: Atom = Atom(128);
-    pub const WINDOW_MATERIAL: Atom = Atom(129);
-    pub const BLUR: Atom = Atom(130);
-    pub const MICA: Atom = Atom(131);
-    pub const ACRYLIC: Atom = Atom(132);
-    pub const VIBRANCY: Atom = Atom(133);
-    pub const COLOR: Atom = Atom(134);
-    pub const FONT_SIZE: Atom = Atom(135);
-    pub const FONT_WEIGHT: Atom = Atom(136);
-    pub const BOLD: Atom = Atom(137);
-    pub const _100: Atom = Atom(138);
-    pub const _200: Atom = Atom(139);
-    pub const _300: Atom = Atom(140);
-    pub const _400: Atom = Atom(141);
-    pub const _500: Atom = Atom(142);
-    pub const _600: Atom = Atom(143);
-    pub const _700: Atom = Atom(144);
-    pub const _800: Atom = Atom(145);
-    pub const _900: Atom = Atom(146);
-    pub const FONT_FAMILY: Atom = Atom(147);
-    pub const FONT_STYLE: Atom = Atom(148);
-    pub const ITALIC: Atom = Atom(149);
-    pub const OBLIQUE: Atom = Atom(150);
-    pub const LINE_HEIGHT: Atom = Atom(151);
-    pub const LETTER_SPACING: Atom = Atom(152);
-    pub const TEXT_SHADOW: Atom = Atom(153);
-    pub const TEXT_ALIGN: Atom = Atom(154);
-    pub const START: Atom = Atom(155);
-    pub const END: Atom = Atom(156);
-    pub const DIRECTION: Atom = Atom(157);
-    pub const LTR: Atom = Atom(158);
-    pub const RTL: Atom = Atom(159);
-    pub const UNICODE_BIDI: Atom = Atom(160);
-    pub const EMBED: Atom = Atom(161);
-    pub const ISOLATE: Atom = Atom(162);
-    pub const BIDI_OVERRIDE: Atom = Atom(163);
-    pub const PLAINTEXT: Atom = Atom(164);
-    pub const WHITE_SPACE: Atom = Atom(165);
-    pub const PRE: Atom = Atom(166);
-    pub const FONT_SMOOTH: Atom = Atom(167);
-    pub const SUBPIXEL: Atom = Atom(168);
-    pub const GRAYSCALE: Atom = Atom(169);
-    pub const TEXT_RENDERING: Atom = Atom(170);
-    pub const OPTIMIZELEGIBILITY: Atom = Atom(171);
-    pub const GEOMETRICPRECISION: Atom = Atom(172);
-    pub const OPTIMIZESPEED: Atom = Atom(173);
-    pub const VERTICAL_ALIGN: Atom = Atom(174);
-    pub const BASELINE: Atom = Atom(175);
-    pub const MIDDLE: Atom = Atom(176);
-    pub const ID: Atom = Atom(177);
-    pub const DIR: Atom = Atom(178);
-    pub const CLASS: Atom = Atom(179);
-    pub const SLOT: Atom = Atom(180);
-    pub const PART: Atom = Atom(181);
-    pub const CURSOR: Atom = Atom(182);
-    pub const DEFAULT: Atom = Atom(183);
-    pub const POINTER: Atom = Atom(184);
-    pub const TEXT: Atom = Atom(185);
-    pub const MOVE: Atom = Atom(186);
-    pub const EW_RESIZE: Atom = Atom(187);
-    pub const NS_RESIZE: Atom = Atom(188);
-    pub const GRAB: Atom = Atom(189);
-    pub const GRABBING: Atom = Atom(190);
-    pub const NOT_ALLOWED: Atom = Atom(191);
-    pub const CROSSHAIR: Atom = Atom(192);
-    pub const POINTER_EVENTS: Atom = Atom(193);
-    pub const DISABLED: Atom = Atom(194);
-    pub const CHECKED: Atom = Atom(195);
-    pub const DEBUG_ONLY: Atom = Atom(196);
-    pub const EDITOR_ONLY: Atom = Atom(197);
-    pub const ANIMATION: Atom = Atom(198);
-    pub const TRANSITION: Atom = Atom(199);
-    pub const ROLE: Atom = Atom(200);
-    pub const BUTTON: Atom = Atom(201);
-    pub const HEADING: Atom = Atom(202);
-    pub const TEXTBOX: Atom = Atom(203);
-    pub const CHECKBOX: Atom = Atom(204);
-    pub const SWITCH: Atom = Atom(205);
-    pub const SLIDER: Atom = Atom(206);
-    pub const SPINBUTTON: Atom = Atom(207);
-    pub const COMBOBOX: Atom = Atom(208);
-    pub const LISTBOX: Atom = Atom(209);
-    pub const OPTION: Atom = Atom(210);
-    pub const LIST: Atom = Atom(211);
-    pub const LISTITEM: Atom = Atom(212);
-    pub const TAB: Atom = Atom(213);
-    pub const TABLIST: Atom = Atom(214);
-    pub const TABPANEL: Atom = Atom(215);
-    pub const MENUBAR: Atom = Atom(216);
-    pub const MENU: Atom = Atom(217);
-    pub const MENUITEM: Atom = Atom(218);
-    pub const DIALOG: Atom = Atom(219);
-    pub const ALERTDIALOG: Atom = Atom(220);
-    pub const STATUS: Atom = Atom(221);
-    pub const ALERT: Atom = Atom(222);
-    pub const TOOLTIP: Atom = Atom(223);
-    pub const IMAGE: Atom = Atom(224);
-    pub const GROUP: Atom = Atom(225);
-    pub const TOOLBAR: Atom = Atom(226);
-    pub const STATUSBAR: Atom = Atom(227);
-    pub const SPLITTER: Atom = Atom(228);
-    pub const TREE: Atom = Atom(229);
-    pub const TREEITEM: Atom = Atom(230);
-    pub const RADIO: Atom = Atom(231);
-    pub const RADIOGROUP: Atom = Atom(232);
-    pub const PROGRESSBAR: Atom = Atom(233);
-    pub const SEPARATOR: Atom = Atom(234);
-    pub const LINK: Atom = Atom(235);
-    pub const NAVIGATION: Atom = Atom(236);
-    pub const REGION: Atom = Atom(237);
-    pub const SEARCHBOX: Atom = Atom(238);
-    pub const TERMINAL: Atom = Atom(239);
-    pub const TABLE: Atom = Atom(240);
-    pub const TREEGRID: Atom = Atom(241);
-    pub const CELL: Atom = Atom(242);
-    pub const GRIDCELL: Atom = Atom(243);
-    pub const COLUMNHEADER: Atom = Atom(244);
-    pub const ROWHEADER: Atom = Atom(245);
-    pub const MATH: Atom = Atom(246);
-    pub const LABEL: Atom = Atom(247);
-    pub const LABEL_KEY: Atom = Atom(248);
-    pub const VALUE_TEXT: Atom = Atom(249);
-    pub const LEVEL: Atom = Atom(250);
-    pub const EXPANDED: Atom = Atom(251);
-    pub const TRUE: Atom = Atom(252);
-    pub const FALSE: Atom = Atom(253);
-    pub const SELECTED: Atom = Atom(254);
-    pub const INERT: Atom = Atom(255);
-    pub const MODAL: Atom = Atom(256);
-    pub const ACTIVE_DESCENDANT: Atom = Atom(257);
-    pub const LABELLED_BY: Atom = Atom(258);
-    pub const CONTROLS: Atom = Atom(259);
-    pub const CARET_OFFSET: Atom = Atom(260);
-    pub const ROW_COUNT: Atom = Atom(261);
-    pub const COL_COUNT: Atom = Atom(262);
-    pub const ROW_INDEX: Atom = Atom(263);
-    pub const COL_INDEX: Atom = Atom(264);
-    pub const FOCUSABLE: Atom = Atom(265);
-    pub const ON_CLICK: Atom = Atom(266);
-    pub const ON_PRESS: Atom = Atom(267);
-    pub const ON_RELEASE: Atom = Atom(268);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(269);
-    pub const ON_KEY: Atom = Atom(270);
-    pub const ON_HOVER: Atom = Atom(271);
-    pub const ON_DISMISS: Atom = Atom(272);
-    pub const ON_DRAG: Atom = Atom(273);
-    pub const ON_DROP: Atom = Atom(274);
-    pub const DROP_ACCEPT: Atom = Atom(275);
-    pub const VALIDITY: Atom = Atom(276);
-    pub const VALID: Atom = Atom(277);
-    pub const INVALID: Atom = Atom(278);
-    pub const USER_INVALID: Atom = Atom(279);
-    pub const DESCRIBED_BY: Atom = Atom(280);
-    pub const SCROLL_BEHAVIOR: Atom = Atom(281);
-    pub const SMOOTH: Atom = Atom(282);
-    pub const OVERSCROLL_BEHAVIOR: Atom = Atom(283);
-    pub const CONTAIN: Atom = Atom(284);
-    pub const SCROLL_SNAP_TYPE: Atom = Atom(285);
-    pub const SCROLL_SNAP_ALIGN: Atom = Atom(286);
-    pub const SCROLL_PADDING: Atom = Atom(287);
-    pub const CLICK: Atom = Atom(288);
-    pub const PRESS: Atom = Atom(289);
-    pub const RELEASE: Atom = Atom(290);
-    pub const DOUBLE_CLICK: Atom = Atom(291);
-    pub const KEY: Atom = Atom(292);
-    pub const ENTER: Atom = Atom(293);
-    pub const LEAVE: Atom = Atom(294);
-    pub const DISMISS: Atom = Atom(295);
-    pub const DRAG_START: Atom = Atom(296);
-    pub const DRAG: Atom = Atom(297);
-    pub const DRAG_END: Atom = Atom(298);
-    pub const DRAG_CANCEL: Atom = Atom(299);
-    pub const DROP_ENTER: Atom = Atom(300);
-    pub const DROP_LEAVE: Atom = Atom(301);
-    pub const DROP: Atom = Atom(302);
-    pub const BOX: Atom = Atom(303);
-    pub const TEXT_KEY: Atom = Atom(304);
-    pub const TEXT_ARGS: Atom = Atom(305);
-    pub const SVG: Atom = Atom(306);
-    pub const SRC: Atom = Atom(307);
-    pub const PLACEHOLDER: Atom = Atom(308);
-    pub const ICON: Atom = Atom(309);
-    pub const ON_LOAD: Atom = Atom(310);
-    pub const ON_ERROR: Atom = Atom(311);
-    pub const LOAD: Atom = Atom(312);
-    pub const ERROR: Atom = Atom(313);
-    pub const INPUT: Atom = Atom(314);
-    pub const PLACEHOLDER_KEY: Atom = Atom(315);
-    pub const ON_CHANGE: Atom = Atom(316);
-    pub const ON_SUBMIT: Atom = Atom(317);
-    pub const PASSWORD: Atom = Atom(318);
-    pub const REQUIRED: Atom = Atom(319);
-    pub const MIN_LENGTH: Atom = Atom(320);
-    pub const MAX_LENGTH: Atom = Atom(321);
-    pub const PATTERN: Atom = Atom(322);
-    pub const MIN: Atom = Atom(323);
-    pub const MAX: Atom = Atom(324);
-    pub const VALIDATE: Atom = Atom(325);
-    pub const CHANGE: Atom = Atom(326);
-    pub const SUBMIT: Atom = Atom(327);
-    pub const TEXTAREA: Atom = Atom(328);
-    pub const TAB_INSERTS: Atom = Atom(329);
-    pub const RESIZES: Atom = Atom(330);
-    pub const AXIS: Atom = Atom(331);
-    pub const HORIZONTAL: Atom = Atom(332);
-    pub const VERTICAL: Atom = Atom(333);
-    pub const INVERT: Atom = Atom(334);
-    pub const SPAN: Atom = Atom(335);
-    pub const B: Atom = Atom(336);
-    pub const CODE: Atom = Atom(337);
-    pub const I: Atom = Atom(338);
-    pub const REPEAT: Atom = Atom(339);
-    pub const ROW_HEIGHT: Atom = Atom(340);
-    pub const FIT: Atom = Atom(341);
-    pub const COVER: Atom = Atom(342);
-    pub const FILL: Atom = Atom(343);
-    pub const PLAYING: Atom = Atom(344);
-    pub const INCLUDE: Atom = Atom(345);
-    pub const CANVAS: Atom = Atom(346);
+    pub const FIXED: Atom = Atom(13);
+    pub const STICKY: Atom = Atom(14);
+    pub const STATIC: Atom = Atom(15);
+    pub const LEFT: Atom = Atom(16);
+    pub const TOP: Atom = Atom(17);
+    pub const RIGHT: Atom = Atom(18);
+    pub const BOTTOM: Atom = Atom(19);
+    pub const WIDTH: Atom = Atom(20);
+    pub const HEIGHT: Atom = Atom(21);
+    pub const BOX_SIZING: Atom = Atom(22);
+    pub const BORDER_BOX: Atom = Atom(23);
+    pub const CONTENT_BOX: Atom = Atom(24);
+    pub const ASPECT_RATIO: Atom = Atom(25);
+    pub const MIN_WIDTH: Atom = Atom(26);
+    pub const MIN_HEIGHT: Atom = Atom(27);
+    pub const MAX_WIDTH: Atom = Atom(28);
+    pub const MAX_HEIGHT: Atom = Atom(29);
+    pub const MARGIN: Atom = Atom(30);
+    pub const PADDING: Atom = Atom(31);
+    pub const MARGIN_INLINE_START: Atom = Atom(32);
+    pub const MARGIN_INLINE_END: Atom = Atom(33);
+    pub const PADDING_INLINE_START: Atom = Atom(34);
+    pub const PADDING_INLINE_END: Atom = Atom(35);
+    pub const MARGIN_TOP: Atom = Atom(36);
+    pub const MARGIN_RIGHT: Atom = Atom(37);
+    pub const MARGIN_BOTTOM: Atom = Atom(38);
+    pub const MARGIN_LEFT: Atom = Atom(39);
+    pub const PADDING_TOP: Atom = Atom(40);
+    pub const PADDING_RIGHT: Atom = Atom(41);
+    pub const PADDING_BOTTOM: Atom = Atom(42);
+    pub const PADDING_LEFT: Atom = Atom(43);
+    pub const FLEX_DIRECTION: Atom = Atom(44);
+    pub const ROW: Atom = Atom(45);
+    pub const COLUMN: Atom = Atom(46);
+    pub const ROW_REVERSE: Atom = Atom(47);
+    pub const COLUMN_REVERSE: Atom = Atom(48);
+    pub const FLEX_WRAP: Atom = Atom(49);
+    pub const NOWRAP: Atom = Atom(50);
+    pub const WRAP: Atom = Atom(51);
+    pub const WRAP_REVERSE: Atom = Atom(52);
+    pub const JUSTIFY_CONTENT: Atom = Atom(53);
+    pub const FLEX_START: Atom = Atom(54);
+    pub const FLEX_END: Atom = Atom(55);
+    pub const CENTER: Atom = Atom(56);
+    pub const SPACE_BETWEEN: Atom = Atom(57);
+    pub const SPACE_AROUND: Atom = Atom(58);
+    pub const SPACE_EVENLY: Atom = Atom(59);
+    pub const ALIGN_ITEMS: Atom = Atom(60);
+    pub const STRETCH: Atom = Atom(61);
+    pub const BASELINE: Atom = Atom(62);
+    pub const ALIGN_SELF: Atom = Atom(63);
+    pub const AUTO: Atom = Atom(64);
+    pub const ALIGN_CONTENT: Atom = Atom(65);
+    pub const FLEX_GROW: Atom = Atom(66);
+    pub const FLEX_SHRINK: Atom = Atom(67);
+    pub const FLEX_BASIS: Atom = Atom(68);
+    pub const GAP: Atom = Atom(69);
+    pub const ORDER: Atom = Atom(70);
+    pub const ROW_GAP: Atom = Atom(71);
+    pub const COLUMN_GAP: Atom = Atom(72);
+    pub const COLUMN_COUNT: Atom = Atom(73);
+    pub const COLUMN_WIDTH: Atom = Atom(74);
+    pub const COLUMN_FILL: Atom = Atom(75);
+    pub const BALANCE: Atom = Atom(76);
+    pub const BALANCE_ALL: Atom = Atom(77);
+    pub const CONTAINER_TYPE: Atom = Atom(78);
+    pub const NORMAL: Atom = Atom(79);
+    pub const INLINE_SIZE: Atom = Atom(80);
+    pub const SIZE: Atom = Atom(81);
+    pub const CONTAINER_NAME: Atom = Atom(82);
+    pub const COLUMN_SPAN: Atom = Atom(83);
+    pub const ALL: Atom = Atom(84);
+    pub const COLUMN_RULE_WIDTH: Atom = Atom(85);
+    pub const COLUMN_RULE_STYLE: Atom = Atom(86);
+    pub const HIDDEN: Atom = Atom(87);
+    pub const SOLID: Atom = Atom(88);
+    pub const DASHED: Atom = Atom(89);
+    pub const DOTTED: Atom = Atom(90);
+    pub const DOUBLE: Atom = Atom(91);
+    pub const GROOVE: Atom = Atom(92);
+    pub const RIDGE: Atom = Atom(93);
+    pub const INSET: Atom = Atom(94);
+    pub const OUTSET: Atom = Atom(95);
+    pub const COLUMN_RULE_COLOR: Atom = Atom(96);
+    pub const GRID_TEMPLATE_COLUMNS: Atom = Atom(97);
+    pub const GRID_TEMPLATE_ROWS: Atom = Atom(98);
+    pub const GRID_AUTO_COLUMNS: Atom = Atom(99);
+    pub const GRID_AUTO_ROWS: Atom = Atom(100);
+    pub const GRID_AUTO_FLOW: Atom = Atom(101);
+    pub const ROW_DENSE: Atom = Atom(102);
+    pub const COLUMN_DENSE: Atom = Atom(103);
+    pub const GRID_COLUMN: Atom = Atom(104);
+    pub const GRID_ROW: Atom = Atom(105);
+    pub const JUSTIFY_ITEMS: Atom = Atom(106);
+    pub const JUSTIFY_SELF: Atom = Atom(107);
+    pub const OVERFLOW: Atom = Atom(108);
+    pub const VISIBLE: Atom = Atom(109);
+    pub const SCROLL: Atom = Atom(110);
+    pub const CLIP: Atom = Atom(111);
+    pub const OVERFLOW_X: Atom = Atom(112);
+    pub const OVERFLOW_Y: Atom = Atom(113);
+    pub const BACKGROUND_COLOR: Atom = Atom(114);
+    pub const BACKGROUND_GRADIENT_TO: Atom = Atom(115);
+    pub const BACKGROUND_IMAGE: Atom = Atom(116);
+    pub const BACKGROUND_SIZE: Atom = Atom(117);
+    pub const BACKGROUND_POSITION: Atom = Atom(118);
+    pub const BACKGROUND_REPEAT: Atom = Atom(119);
+    pub const BORDER_WIDTH: Atom = Atom(120);
+    pub const BORDER_COLOR: Atom = Atom(121);
+    pub const BORDER_STYLE: Atom = Atom(122);
+    pub const BORDER_TOP_WIDTH: Atom = Atom(123);
+    pub const BORDER_RIGHT_WIDTH: Atom = Atom(124);
+    pub const BORDER_BOTTOM_WIDTH: Atom = Atom(125);
+    pub const BORDER_LEFT_WIDTH: Atom = Atom(126);
+    pub const BORDER_TOP_STYLE: Atom = Atom(127);
+    pub const BORDER_RIGHT_STYLE: Atom = Atom(128);
+    pub const BORDER_BOTTOM_STYLE: Atom = Atom(129);
+    pub const BORDER_LEFT_STYLE: Atom = Atom(130);
+    pub const BORDER_TOP_COLOR: Atom = Atom(131);
+    pub const BORDER_RIGHT_COLOR: Atom = Atom(132);
+    pub const BORDER_BOTTOM_COLOR: Atom = Atom(133);
+    pub const BORDER_LEFT_COLOR: Atom = Atom(134);
+    pub const BORDER_RADIUS: Atom = Atom(135);
+    pub const BORDER_TOP_LEFT_RADIUS: Atom = Atom(136);
+    pub const BORDER_TOP_RIGHT_RADIUS: Atom = Atom(137);
+    pub const BORDER_BOTTOM_RIGHT_RADIUS: Atom = Atom(138);
+    pub const BORDER_BOTTOM_LEFT_RADIUS: Atom = Atom(139);
+    pub const OUTLINE_WIDTH: Atom = Atom(140);
+    pub const OUTLINE_STYLE: Atom = Atom(141);
+    pub const OUTLINE_COLOR: Atom = Atom(142);
+    pub const OUTLINE_OFFSET: Atom = Atom(143);
+    pub const BOX_SHADOW: Atom = Atom(144);
+    pub const OPACITY: Atom = Atom(145);
+    pub const VISIBILITY: Atom = Atom(146);
+    pub const COLLAPSE: Atom = Atom(147);
+    pub const Z_INDEX: Atom = Atom(148);
+    pub const TRANSFORM: Atom = Atom(149);
+    pub const TRANSFORM_ORIGIN: Atom = Atom(150);
+    pub const PERSPECTIVE: Atom = Atom(151);
+    pub const PERSPECTIVE_ORIGIN: Atom = Atom(152);
+    pub const TRANSFORM_STYLE: Atom = Atom(153);
+    pub const FLAT: Atom = Atom(154);
+    pub const PRESERVE_3D: Atom = Atom(155);
+    pub const BACKFACE_VISIBILITY: Atom = Atom(156);
+    pub const FILTER: Atom = Atom(157);
+    pub const BACKDROP_FILTER: Atom = Atom(158);
+    pub const MIX_BLEND_MODE: Atom = Atom(159);
+    pub const MULTIPLY: Atom = Atom(160);
+    pub const SCREEN: Atom = Atom(161);
+    pub const OVERLAY: Atom = Atom(162);
+    pub const DARKEN: Atom = Atom(163);
+    pub const LIGHTEN: Atom = Atom(164);
+    pub const COLOR_DODGE: Atom = Atom(165);
+    pub const COLOR_BURN: Atom = Atom(166);
+    pub const HARD_LIGHT: Atom = Atom(167);
+    pub const SOFT_LIGHT: Atom = Atom(168);
+    pub const DIFFERENCE: Atom = Atom(169);
+    pub const EXCLUSION: Atom = Atom(170);
+    pub const MASK_IMAGE: Atom = Atom(171);
+    pub const CLIP_PATH: Atom = Atom(172);
+    pub const WILL_CHANGE: Atom = Atom(173);
+    pub const WINDOW_MATERIAL: Atom = Atom(174);
+    pub const BLUR: Atom = Atom(175);
+    pub const MICA: Atom = Atom(176);
+    pub const ACRYLIC: Atom = Atom(177);
+    pub const VIBRANCY: Atom = Atom(178);
+    pub const COLOR: Atom = Atom(179);
+    pub const FONT_SIZE: Atom = Atom(180);
+    pub const FONT_WEIGHT: Atom = Atom(181);
+    pub const BOLD: Atom = Atom(182);
+    pub const _100: Atom = Atom(183);
+    pub const _200: Atom = Atom(184);
+    pub const _300: Atom = Atom(185);
+    pub const _400: Atom = Atom(186);
+    pub const _500: Atom = Atom(187);
+    pub const _600: Atom = Atom(188);
+    pub const _700: Atom = Atom(189);
+    pub const _800: Atom = Atom(190);
+    pub const _900: Atom = Atom(191);
+    pub const FONT_FAMILY: Atom = Atom(192);
+    pub const FONT_STYLE: Atom = Atom(193);
+    pub const ITALIC: Atom = Atom(194);
+    pub const OBLIQUE: Atom = Atom(195);
+    pub const LINE_HEIGHT: Atom = Atom(196);
+    pub const LETTER_SPACING: Atom = Atom(197);
+    pub const TEXT_SHADOW: Atom = Atom(198);
+    pub const TEXT_ALIGN: Atom = Atom(199);
+    pub const START: Atom = Atom(200);
+    pub const END: Atom = Atom(201);
+    pub const DIRECTION: Atom = Atom(202);
+    pub const LTR: Atom = Atom(203);
+    pub const RTL: Atom = Atom(204);
+    pub const UNICODE_BIDI: Atom = Atom(205);
+    pub const EMBED: Atom = Atom(206);
+    pub const ISOLATE: Atom = Atom(207);
+    pub const BIDI_OVERRIDE: Atom = Atom(208);
+    pub const PLAINTEXT: Atom = Atom(209);
+    pub const WHITE_SPACE: Atom = Atom(210);
+    pub const PRE: Atom = Atom(211);
+    pub const PRE_WRAP: Atom = Atom(212);
+    pub const PRE_LINE: Atom = Atom(213);
+    pub const BREAK_SPACES: Atom = Atom(214);
+    pub const TEXT_DECORATION_LINE: Atom = Atom(215);
+    pub const TEXT_DECORATION_STYLE: Atom = Atom(216);
+    pub const WAVY: Atom = Atom(217);
+    pub const TEXT_DECORATION_COLOR: Atom = Atom(218);
+    pub const TEXT_DECORATION_THICKNESS: Atom = Atom(219);
+    pub const TEXT_OVERFLOW: Atom = Atom(220);
+    pub const ELLIPSIS: Atom = Atom(221);
+    pub const TEXT_TRANSFORM: Atom = Atom(222);
+    pub const UPPERCASE: Atom = Atom(223);
+    pub const LOWERCASE: Atom = Atom(224);
+    pub const CAPITALIZE: Atom = Atom(225);
+    pub const WORD_BREAK: Atom = Atom(226);
+    pub const BREAK_ALL: Atom = Atom(227);
+    pub const KEEP_ALL: Atom = Atom(228);
+    pub const BREAK_WORD: Atom = Atom(229);
+    pub const OVERFLOW_WRAP: Atom = Atom(230);
+    pub const ANYWHERE: Atom = Atom(231);
+    pub const TEXT_INDENT: Atom = Atom(232);
+    pub const FONT_VARIANT_NUMERIC: Atom = Atom(233);
+    pub const FONT_SMOOTH: Atom = Atom(234);
+    pub const SUBPIXEL: Atom = Atom(235);
+    pub const GRAYSCALE: Atom = Atom(236);
+    pub const TEXT_RENDERING: Atom = Atom(237);
+    pub const OPTIMIZELEGIBILITY: Atom = Atom(238);
+    pub const GEOMETRICPRECISION: Atom = Atom(239);
+    pub const OPTIMIZESPEED: Atom = Atom(240);
+    pub const VERTICAL_ALIGN: Atom = Atom(241);
+    pub const MIDDLE: Atom = Atom(242);
+    pub const SUB: Atom = Atom(243);
+    pub const SUPER: Atom = Atom(244);
+    pub const TEXT_TOP: Atom = Atom(245);
+    pub const TEXT_BOTTOM: Atom = Atom(246);
+    pub const ID: Atom = Atom(247);
+    pub const DIR: Atom = Atom(248);
+    pub const CLASS: Atom = Atom(249);
+    pub const SLOT: Atom = Atom(250);
+    pub const PART: Atom = Atom(251);
+    pub const CURSOR: Atom = Atom(252);
+    pub const DEFAULT: Atom = Atom(253);
+    pub const CONTEXT_MENU: Atom = Atom(254);
+    pub const HELP: Atom = Atom(255);
+    pub const POINTER: Atom = Atom(256);
+    pub const PROGRESS: Atom = Atom(257);
+    pub const WAIT: Atom = Atom(258);
+    pub const CELL: Atom = Atom(259);
+    pub const CROSSHAIR: Atom = Atom(260);
+    pub const TEXT: Atom = Atom(261);
+    pub const VERTICAL_TEXT: Atom = Atom(262);
+    pub const ALIAS: Atom = Atom(263);
+    pub const COPY: Atom = Atom(264);
+    pub const MOVE: Atom = Atom(265);
+    pub const NO_DROP: Atom = Atom(266);
+    pub const NOT_ALLOWED: Atom = Atom(267);
+    pub const GRAB: Atom = Atom(268);
+    pub const GRABBING: Atom = Atom(269);
+    pub const ALL_SCROLL: Atom = Atom(270);
+    pub const COL_RESIZE: Atom = Atom(271);
+    pub const ROW_RESIZE: Atom = Atom(272);
+    pub const N_RESIZE: Atom = Atom(273);
+    pub const E_RESIZE: Atom = Atom(274);
+    pub const S_RESIZE: Atom = Atom(275);
+    pub const W_RESIZE: Atom = Atom(276);
+    pub const NE_RESIZE: Atom = Atom(277);
+    pub const NW_RESIZE: Atom = Atom(278);
+    pub const SE_RESIZE: Atom = Atom(279);
+    pub const SW_RESIZE: Atom = Atom(280);
+    pub const EW_RESIZE: Atom = Atom(281);
+    pub const NS_RESIZE: Atom = Atom(282);
+    pub const NESW_RESIZE: Atom = Atom(283);
+    pub const NWSE_RESIZE: Atom = Atom(284);
+    pub const ZOOM_IN: Atom = Atom(285);
+    pub const ZOOM_OUT: Atom = Atom(286);
+    pub const POINTER_EVENTS: Atom = Atom(287);
+    pub const USER_SELECT: Atom = Atom(288);
+    pub const CONTAIN: Atom = Atom(289);
+    pub const DISABLED: Atom = Atom(290);
+    pub const CHECKED: Atom = Atom(291);
+    pub const DEBUG_ONLY: Atom = Atom(292);
+    pub const EDITOR_ONLY: Atom = Atom(293);
+    pub const ANIMATION: Atom = Atom(294);
+    pub const TRANSITION: Atom = Atom(295);
+    pub const ROLE: Atom = Atom(296);
+    pub const BUTTON: Atom = Atom(297);
+    pub const HEADING: Atom = Atom(298);
+    pub const TEXTBOX: Atom = Atom(299);
+    pub const CHECKBOX: Atom = Atom(300);
+    pub const SWITCH: Atom = Atom(301);
+    pub const SLIDER: Atom = Atom(302);
+    pub const SPINBUTTON: Atom = Atom(303);
+    pub const COMBOBOX: Atom = Atom(304);
+    pub const LISTBOX: Atom = Atom(305);
+    pub const OPTION: Atom = Atom(306);
+    pub const LIST: Atom = Atom(307);
+    pub const LISTITEM: Atom = Atom(308);
+    pub const TAB: Atom = Atom(309);
+    pub const TABLIST: Atom = Atom(310);
+    pub const TABPANEL: Atom = Atom(311);
+    pub const MENUBAR: Atom = Atom(312);
+    pub const MENU: Atom = Atom(313);
+    pub const MENUITEM: Atom = Atom(314);
+    pub const DIALOG: Atom = Atom(315);
+    pub const ALERTDIALOG: Atom = Atom(316);
+    pub const STATUS: Atom = Atom(317);
+    pub const ALERT: Atom = Atom(318);
+    pub const TOOLTIP: Atom = Atom(319);
+    pub const IMAGE: Atom = Atom(320);
+    pub const GROUP: Atom = Atom(321);
+    pub const TOOLBAR: Atom = Atom(322);
+    pub const STATUSBAR: Atom = Atom(323);
+    pub const SPLITTER: Atom = Atom(324);
+    pub const TREE: Atom = Atom(325);
+    pub const TREEITEM: Atom = Atom(326);
+    pub const RADIO: Atom = Atom(327);
+    pub const RADIOGROUP: Atom = Atom(328);
+    pub const PROGRESSBAR: Atom = Atom(329);
+    pub const SEPARATOR: Atom = Atom(330);
+    pub const LINK: Atom = Atom(331);
+    pub const NAVIGATION: Atom = Atom(332);
+    pub const REGION: Atom = Atom(333);
+    pub const SEARCHBOX: Atom = Atom(334);
+    pub const TERMINAL: Atom = Atom(335);
+    pub const TABLE: Atom = Atom(336);
+    pub const TREEGRID: Atom = Atom(337);
+    pub const GRIDCELL: Atom = Atom(338);
+    pub const COLUMNHEADER: Atom = Atom(339);
+    pub const ROWHEADER: Atom = Atom(340);
+    pub const MATH: Atom = Atom(341);
+    pub const LABEL: Atom = Atom(342);
+    pub const LABEL_KEY: Atom = Atom(343);
+    pub const VALUE_TEXT: Atom = Atom(344);
+    pub const LEVEL: Atom = Atom(345);
+    pub const EXPANDED: Atom = Atom(346);
+    pub const TRUE: Atom = Atom(347);
+    pub const FALSE: Atom = Atom(348);
+    pub const SELECTED: Atom = Atom(349);
+    pub const INERT: Atom = Atom(350);
+    pub const MODAL: Atom = Atom(351);
+    pub const ACTIVE_DESCENDANT: Atom = Atom(352);
+    pub const LABELLED_BY: Atom = Atom(353);
+    pub const CONTROLS: Atom = Atom(354);
+    pub const CARET_OFFSET: Atom = Atom(355);
+    pub const ROW_COUNT: Atom = Atom(356);
+    pub const COL_COUNT: Atom = Atom(357);
+    pub const ROW_INDEX: Atom = Atom(358);
+    pub const COL_INDEX: Atom = Atom(359);
+    pub const FOCUSABLE: Atom = Atom(360);
+    pub const ON_CLICK: Atom = Atom(361);
+    pub const ON_PRESS: Atom = Atom(362);
+    pub const ON_RELEASE: Atom = Atom(363);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(364);
+    pub const ON_KEY: Atom = Atom(365);
+    pub const ON_HOVER: Atom = Atom(366);
+    pub const ON_DISMISS: Atom = Atom(367);
+    pub const ON_DRAG: Atom = Atom(368);
+    pub const ON_DROP: Atom = Atom(369);
+    pub const DROP_ACCEPT: Atom = Atom(370);
+    pub const VALIDITY: Atom = Atom(371);
+    pub const VALID: Atom = Atom(372);
+    pub const INVALID: Atom = Atom(373);
+    pub const USER_INVALID: Atom = Atom(374);
+    pub const DESCRIBED_BY: Atom = Atom(375);
+    pub const SCROLL_BEHAVIOR: Atom = Atom(376);
+    pub const SMOOTH: Atom = Atom(377);
+    pub const OVERSCROLL_BEHAVIOR: Atom = Atom(378);
+    pub const SCROLL_SNAP_TYPE: Atom = Atom(379);
+    pub const SCROLL_SNAP_ALIGN: Atom = Atom(380);
+    pub const SCROLL_PADDING: Atom = Atom(381);
+    pub const CLICK: Atom = Atom(382);
+    pub const PRESS: Atom = Atom(383);
+    pub const RELEASE: Atom = Atom(384);
+    pub const DOUBLE_CLICK: Atom = Atom(385);
+    pub const KEY: Atom = Atom(386);
+    pub const ENTER: Atom = Atom(387);
+    pub const LEAVE: Atom = Atom(388);
+    pub const DISMISS: Atom = Atom(389);
+    pub const DRAG_START: Atom = Atom(390);
+    pub const DRAG: Atom = Atom(391);
+    pub const DRAG_END: Atom = Atom(392);
+    pub const DRAG_CANCEL: Atom = Atom(393);
+    pub const DROP_ENTER: Atom = Atom(394);
+    pub const DROP_LEAVE: Atom = Atom(395);
+    pub const DROP: Atom = Atom(396);
+    pub const BOX: Atom = Atom(397);
+    pub const TEXT_KEY: Atom = Atom(398);
+    pub const TEXT_ARGS: Atom = Atom(399);
+    pub const SVG: Atom = Atom(400);
+    pub const SRC: Atom = Atom(401);
+    pub const PLACEHOLDER: Atom = Atom(402);
+    pub const ICON: Atom = Atom(403);
+    pub const ON_LOAD: Atom = Atom(404);
+    pub const ON_ERROR: Atom = Atom(405);
+    pub const LOAD: Atom = Atom(406);
+    pub const ERROR: Atom = Atom(407);
+    pub const INPUT: Atom = Atom(408);
+    pub const PLACEHOLDER_KEY: Atom = Atom(409);
+    pub const ON_CHANGE: Atom = Atom(410);
+    pub const ON_SUBMIT: Atom = Atom(411);
+    pub const PASSWORD: Atom = Atom(412);
+    pub const REQUIRED: Atom = Atom(413);
+    pub const MIN_LENGTH: Atom = Atom(414);
+    pub const MAX_LENGTH: Atom = Atom(415);
+    pub const PATTERN: Atom = Atom(416);
+    pub const MIN: Atom = Atom(417);
+    pub const MAX: Atom = Atom(418);
+    pub const VALIDATE: Atom = Atom(419);
+    pub const CHANGE: Atom = Atom(420);
+    pub const SUBMIT: Atom = Atom(421);
+    pub const TEXTAREA: Atom = Atom(422);
+    pub const TAB_INSERTS: Atom = Atom(423);
+    pub const RESIZES: Atom = Atom(424);
+    pub const AXIS: Atom = Atom(425);
+    pub const HORIZONTAL: Atom = Atom(426);
+    pub const VERTICAL: Atom = Atom(427);
+    pub const INVERT: Atom = Atom(428);
+    pub const SPAN: Atom = Atom(429);
+    pub const B: Atom = Atom(430);
+    pub const CODE: Atom = Atom(431);
+    pub const I: Atom = Atom(432);
+    pub const REPEAT: Atom = Atom(433);
+    pub const ROW_HEIGHT: Atom = Atom(434);
+    pub const FIT: Atom = Atom(435);
+    pub const COVER: Atom = Atom(436);
+    pub const FILL: Atom = Atom(437);
+    pub const PLAYING: Atom = Atom(438);
+    pub const INCLUDE: Atom = Atom(439);
+    pub const CANVAS: Atom = Atom(440);
+    pub const CURRENTCOLOR: Atom = Atom(441);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -713,13 +903,15 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "Base of every UI node: CSS box model + flexbox.",
         props: &[
             BuiltinProp { name: "display", kind: PropKind::Enum(&["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex"]), default: "flex", flags: flags::LAYOUT, category: "Layout", doc: "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is." },
-            BuiltinProp { name: "position", kind: PropKind::Enum(&["relative", "absolute"]), default: "relative", flags: flags::LAYOUT, category: "Layout", doc: "" },
+            BuiltinProp { name: "position", kind: PropKind::Enum(&["relative", "absolute", "fixed", "sticky", "static"]), default: "relative", flags: flags::LAYOUT, category: "Layout", doc: "absolute: out of the flow, placed with left, top, right and bottom against its parent's padding box. fixed: the same against the window, above the page, not scrolled and not clipped by the nodes around it. sticky: in the flow, but it stays in view (at its top, bottom, left or right distance) while its scroll container scrolls, inside its parent. static is relative." },
             BuiltinProp { name: "left", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "Inset for absolute positioning." },
             BuiltinProp { name: "top", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
             BuiltinProp { name: "right", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
             BuiltinProp { name: "bottom", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
             BuiltinProp { name: "width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
             BuiltinProp { name: "height", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "box-sizing", kind: PropKind::Enum(&["border-box", "content-box"]), default: "border-box", flags: flags::LAYOUT, category: "Layout", doc: "What width, height, their min and max and flex-basis measure: the border box (the default, unlike the web's) or the content box (padding and border come on top)." },
+            BuiltinProp { name: "aspect-ratio", kind: PropKind::Float, default: "0", flags: flags::LAYOUT, category: "Layout", doc: "width / height of the box, used when one of the two is auto: '16 / 9', '1.5'. 0 or 'auto': none." },
             BuiltinProp { name: "min-width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
             BuiltinProp { name: "min-height", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
             BuiltinProp { name: "max-width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
@@ -730,16 +922,36 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "margin-inline-end", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT, category: "Layout", doc: "The margin on the side where text ends. auto: not set." },
             BuiltinProp { name: "padding-inline-start", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT, category: "Layout", doc: "The padding on the side where text starts: left, or right with direction: rtl. Replaces that side of padding. auto: not set." },
             BuiltinProp { name: "padding-inline-end", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT, category: "Layout", doc: "The padding on the side where text ends. auto: not set." },
+            BuiltinProp { name: "margin-top", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "The margin of one side. Wins over margin when both are set on the node. In CSS, margin is the shorthand of the four sides, as on the web." },
+            BuiltinProp { name: "margin-right", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "margin-bottom", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "margin-left", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "padding-top", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "The padding of one side. Wins over padding when both are set on the node. In CSS, padding is the shorthand of the four sides, as on the web." },
+            BuiltinProp { name: "padding-right", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "padding-bottom", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "padding-left", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
             BuiltinProp { name: "flex-direction", kind: PropKind::Enum(&["row", "column", "row-reverse", "column-reverse"]), default: "row", flags: flags::LAYOUT, category: "Flex", doc: "" },
-            BuiltinProp { name: "flex-wrap", kind: PropKind::Enum(&["nowrap", "wrap"]), default: "nowrap", flags: flags::LAYOUT, category: "Flex", doc: "" },
+            BuiltinProp { name: "flex-wrap", kind: PropKind::Enum(&["nowrap", "wrap", "wrap-reverse"]), default: "nowrap", flags: flags::LAYOUT, category: "Flex", doc: "wrap-reverse: the lines stack from the cross end (the bottom of a row)." },
             BuiltinProp { name: "justify-content", kind: PropKind::Enum(&["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"]), default: "flex-start", flags: flags::LAYOUT, category: "Flex", doc: "" },
-            BuiltinProp { name: "align-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center"]), default: "stretch", flags: flags::LAYOUT, category: "Flex", doc: "" },
-            BuiltinProp { name: "align-self", kind: PropKind::Enum(&["auto", "stretch", "flex-start", "flex-end", "center"]), default: "auto", flags: flags::LAYOUT, category: "Flex", doc: "" },
+            BuiltinProp { name: "align-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center", "baseline"]), default: "stretch", flags: flags::LAYOUT, category: "Flex", doc: "baseline: the items of a flex row sit with their first lines of text on one line (in a column and in a grid it is flex-start)." },
+            BuiltinProp { name: "align-self", kind: PropKind::Enum(&["auto", "stretch", "flex-start", "flex-end", "center", "baseline"]), default: "auto", flags: flags::LAYOUT, category: "Flex", doc: "" },
             BuiltinProp { name: "align-content", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center", "space-between", "space-around"]), default: "stretch", flags: flags::LAYOUT, category: "Flex", doc: "" },
             BuiltinProp { name: "flex-grow", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "" },
             BuiltinProp { name: "flex-shrink", kind: PropKind::Float, default: "1", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "" },
             BuiltinProp { name: "flex-basis", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "" },
             BuiltinProp { name: "gap", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "Space between children (flex items, grid tracks)." },
+            BuiltinProp { name: "order", kind: PropKind::Int, default: "0", flags: flags::LAYOUT, category: "Flex", doc: "Flex and grid items are laid out by rising order, then in tree order. Only the layout follows it: painting, hit tests and the Tab order stay in tree order." },
+            BuiltinProp { name: "row-gap", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "Space between rows (flex lines, grid rows). Wins over gap when both are set on the node. In CSS, gap is the shorthand of row-gap and column-gap." },
+            BuiltinProp { name: "column-gap", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "Space between columns. normal: 0, or 1em in a box with columns." },
+            BuiltinProp { name: "column-count", kind: PropKind::Int, default: "0", flags: flags::LAYOUT, category: "Layout", doc: "A block box (display: block) with a column-count or a column-width lays its children out in that many columns, one child after the other, as whole boxes. 0 or auto: as many as column-width gives." },
+            BuiltinProp { name: "column-width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT, category: "Layout", doc: "The smallest width a column should have: as many columns as fit (at most column-count). auto: column-count alone decides." },
+            BuiltinProp { name: "column-fill", kind: PropKind::Enum(&["balance", "auto", "balance-all"]), default: "balance", flags: flags::LAYOUT, category: "Layout", doc: "balance: the columns get the same height. auto: each column is filled to the height of the box before the next one starts." },
+            BuiltinProp { name: "container-type", kind: PropKind::Enum(&["normal", "inline-size", "size"]), default: "normal", flags: flags::LAYOUT, category: "Layout", doc: "Makes the node a container that @container rules of the nodes inside it can ask for its size. inline-size: its width; size: its width and height. The asked sizes of a container never come from its content: where they would, the box is sized as if it were empty (give it a width, or let its parent stretch it)." },
+            BuiltinProp { name: "container-name", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "Layout", doc: "Names (space separated) that @container rules can ask for: '@container card (min-width: 400px)'." },
+            BuiltinProp { name: "column-span", kind: PropKind::Enum(&["none", "all"]), default: "none", flags: flags::LAYOUT, category: "Layout", doc: "all: this child of a box with columns takes the whole width; the columns end above it and start again below it." },
+            BuiltinProp { name: "column-rule-width", kind: PropKind::Float, default: "3", flags: flags::PAINT, category: "Layout", doc: "Width of the line between two columns (also thin, medium, thick). The line takes no space: it is drawn in the middle of the gap." },
+            BuiltinProp { name: "column-rule-style", kind: PropKind::Enum(&["none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"]), default: "none", flags: flags::PAINT, category: "Layout", doc: "none and hidden: no line. Every other style is drawn as a solid line." },
+            BuiltinProp { name: "column-rule-color", kind: PropKind::Color, default: "currentcolor", flags: flags::PAINT, category: "Layout", doc: "Color of the line between two columns. The default is the text color." },
             BuiltinProp { name: "grid-template-columns", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "Grid", doc: "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'." },
             BuiltinProp { name: "grid-template-rows", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "Grid", doc: "Grid rows, same syntax as grid-template-columns." },
             BuiltinProp { name: "grid-auto-columns", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, category: "Grid", doc: "Size of implicit columns." },
@@ -749,7 +961,9 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "grid-row", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, category: "Grid", doc: "Grid lines of an item, like grid-column." },
             BuiltinProp { name: "justify-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center"]), default: "stretch", flags: flags::LAYOUT, category: "Grid", doc: "Inline-axis alignment of grid items." },
             BuiltinProp { name: "justify-self", kind: PropKind::Enum(&["auto", "stretch", "flex-start", "flex-end", "center"]), default: "auto", flags: flags::LAYOUT, category: "Grid", doc: "Inline-axis alignment of one grid item." },
-            BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll"]), default: "visible", flags: flags::LAYOUT | flags::PAINT, category: "Layout", doc: "hidden and scroll clip the children." },
+            BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll", "auto", "clip"]), default: "visible", flags: flags::LAYOUT | flags::PAINT, category: "Layout", doc: "hidden, scroll, auto and clip cut the children at the box. scroll and auto scroll (the bar shows only when there is more than fits); hidden and clip do not." },
+            BuiltinProp { name: "overflow-x", kind: PropKind::Enum(&["visible", "hidden", "scroll", "auto", "clip"]), default: "visible", flags: flags::LAYOUT | flags::PAINT, category: "Layout", doc: "overflow for the horizontal direction. The box has one overflow mode: the stronger of overflow-x and overflow-y (scroll, then hidden, then visible)." },
+            BuiltinProp { name: "overflow-y", kind: PropKind::Enum(&["visible", "hidden", "scroll", "auto", "clip"]), default: "visible", flags: flags::LAYOUT | flags::PAINT, category: "Layout", doc: "overflow for the vertical direction." },
             BuiltinProp { name: "background-color", kind: PropKind::Color, default: "#00000000", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "" },
             BuiltinProp { name: "background-gradient-to", kind: PropKind::Color, default: "#00000000", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "When set, background is a vertical gradient from background-color (the same as background-image: linear-gradient(background-color, this color))." },
             BuiltinProp { name: "background-image", kind: PropKind::String, default: "", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "Pictures over background-color, in layers separated by commas (the first is on top): linear-gradient([angle | to side,] color [place], ...), radial-gradient([circle | ellipse] [at x y,] color [place], ...), repeating-linear-gradient(...), repeating-radial-gradient(...) or url(image) (the same names as image src). Places are px or % of the gradient line. 'none': no picture." },
@@ -782,6 +996,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "outline-offset", kind: PropKind::Float, default: "0", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "The gap between the border box and the outline in px. Negative: the outline is inside the box." },
             BuiltinProp { name: "box-shadow", kind: PropKind::String, default: "", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "Shadows separated by commas (the first is on top): '[inset] x y [blur [spread]] [color]', e.g. '0 4px 12px rgba(0,0,0,0.4), inset 0 1px 0 #ffffff20'. inset: the shadow is inside the box, over its background. 'none' removes them." },
             BuiltinProp { name: "opacity", kind: PropKind::Float, default: "1", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "" },
+            BuiltinProp { name: "visibility", kind: PropKind::Enum(&["visible", "hidden", "collapse"]), default: "visible", flags: flags::PAINT | flags::INHERITED, category: "Appearance", doc: "hidden (and collapse): the node keeps its place but is not drawn and takes no pointer input. Inherited; a child can be visible again." },
+            BuiltinProp { name: "z-index", kind: PropKind::String, default: "auto", flags: flags::PAINT, category: "Appearance", doc: "A whole number, or auto. Nodes with a z-index are drawn in its order inside their stacking context: negative ones below the other content, 0 and positive ones above it; equal numbers in tree order. A node with a z-index, an opacity below 1, a transform or position: fixed is a stacking context." },
             BuiltinProp { name: "transform", kind: PropKind::String, default: "", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "CSS transform: up to six functions separated by spaces, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. 2D: translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle), rotateZ (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, skew(ax[, ay]), skewX, skewY, matrix(a, b, c, d, e, f). 3D: translateZ(z), translate3d(x, y, z), rotateX(angle), rotateY(angle), rotate3d(x, y, z, angle), scaleZ(s), scale3d(x, y, z), perspective(d), matrix3d(16 numbers). Changes painting and hit testing, never layout. 'none' removes it." },
             BuiltinProp { name: "transform-origin", kind: PropKind::String, default: "", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, then an optional z length, e.g. 'top left' or '0 50% 20px'. Default: the center." },
             BuiltinProp { name: "perspective", kind: PropKind::String, default: "", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "The distance of the eye from the node's plane, for the 3D transforms of its children: a length such as '600px'. Smaller is a stronger perspective. 'none' (the default) is no perspective." },
@@ -806,17 +1022,28 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "text-align", kind: PropKind::Enum(&["start", "center", "end", "left", "right"]), default: "start", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "start and end follow the direction: start is the left side, or the right side of right-to-left text. left and right are fixed sides." },
             BuiltinProp { name: "direction", kind: PropKind::Enum(&["ltr", "rtl"]), default: "ltr", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "The base direction of text and layout. rtl: paragraphs start at the right, flex rows and grid columns run from right to left, blocks and start-aligned items sit at the right, and the inline-start side is the right side. Text of the other direction inside a paragraph is still ordered by the Unicode bidirectional algorithm." },
             BuiltinProp { name: "unicode-bidi", kind: PropKind::Enum(&["normal", "embed", "isolate", "bidi-override", "plaintext"]), default: "normal", flags: flags::LAYOUT, category: "Text", doc: "For the text of a text node. bidi-override: every character runs in the node's direction, whatever it is. plaintext: each paragraph takes its direction from its first strong character (direction is used for alignment only when there is none). normal, embed and isolate: the node's direction is the paragraph direction." },
-            BuiltinProp { name: "white-space", kind: PropKind::Enum(&["normal", "nowrap", "pre"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)." },
+            BuiltinProp { name: "white-space", kind: PropKind::Enum(&["normal", "nowrap", "pre", "pre-wrap", "pre-line", "break-spaces"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap, and pre-wrap and pre-line are the same as normal). break-spaces: like normal, and spaces at the end of a line take room and wrap." },
+            BuiltinProp { name: "text-decoration-line", kind: PropKind::String, default: "none", flags: flags::PAINT | flags::INHERITED, category: "Text", doc: "Lines drawn with the text: none, or one or more of underline, overline, line-through. Children take it over (a child can set none). In CSS, text-decoration is the shorthand of the four text-decoration-* properties." },
+            BuiltinProp { name: "text-decoration-style", kind: PropKind::Enum(&["solid", "double", "dotted", "dashed", "wavy"]), default: "solid", flags: flags::PAINT | flags::INHERITED, category: "Text", doc: "How the line is drawn. wavy is drawn solid." },
+            BuiltinProp { name: "text-decoration-color", kind: PropKind::Color, default: "currentcolor", flags: flags::PAINT | flags::INHERITED, category: "Text", doc: "Color of the line. currentcolor (the default): the text color." },
+            BuiltinProp { name: "text-decoration-thickness", kind: PropKind::Length, default: "auto", flags: flags::PAINT | flags::INHERITED, category: "Text", doc: "Thickness of the line. auto: what the font says, else a fifteenth of the font size." },
+            BuiltinProp { name: "text-overflow", kind: PropKind::Enum(&["clip", "ellipsis"]), default: "clip", flags: flags::LAYOUT, category: "Text", doc: "ellipsis: one-line text (white-space: nowrap, or an input) that is wider than its box ends with '…'. For left-to-right text without boxes inside." },
+            BuiltinProp { name: "text-transform", kind: PropKind::Enum(&["none", "uppercase", "lowercase", "capitalize"]), default: "none", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "Changes the letters shown, not the text property. Not for text fields." },
+            BuiltinProp { name: "word-break", kind: PropKind::Enum(&["normal", "break-all", "keep-all", "break-word"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "break-all: a line may break between any two characters. keep-all: no breaks between Chinese, Japanese and Korean characters. break-word: the same as normal." },
+            BuiltinProp { name: "overflow-wrap", kind: PropKind::Enum(&["normal", "break-word", "anywhere"]), default: "break-word", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "What happens to a word wider than the line. break-word (the default here) and anywhere: it is cut at the end of the line. normal (the default on the web): it stays whole and sticks out." },
+            BuiltinProp { name: "text-indent", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "How far the first line starts in: a length or a percentage of the text's width. For left-to-right text." },
+            BuiltinProp { name: "font-variant-numeric", kind: PropKind::String, default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "tabular-nums: the digits all get the width of the widest digit, so numbers line up in columns. Other values change nothing." },
             BuiltinProp { name: "font-smooth", kind: PropKind::Enum(&["auto", "subpixel", "grayscale", "none"]), default: "auto", flags: flags::PAINT | flags::INHERITED, category: "Text", doc: "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque." },
             BuiltinProp { name: "text-rendering", kind: PropKind::Enum(&["auto", "optimizeLegibility", "geometricPrecision", "optimizeSpeed"]), default: "auto", flags: flags::PAINT | flags::INHERITED, category: "Text", doc: "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD." },
-            BuiltinProp { name: "vertical-align", kind: PropKind::Enum(&["baseline", "middle", "top", "bottom"]), default: "baseline", flags: flags::LAYOUT, category: "Text", doc: "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line." },
+            BuiltinProp { name: "vertical-align", kind: PropKind::Enum(&["baseline", "middle", "top", "bottom", "sub", "super", "text-top", "text-bottom"]), default: "baseline", flags: flags::LAYOUT, category: "Text", doc: "For a box or a span inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line. sub, super: lowered or raised like an index. text-top, text-bottom: at the top or bottom of the letters (from the font size). A length or a percentage of the line height raises it by that much. A span takes sub, super, a length and a percentage." },
             BuiltinProp { name: "id", kind: PropKind::String, default: "", flags: 0, category: "Identity", doc: "Name used by markup, scripts and tests to find the node." },
             BuiltinProp { name: "dir", kind: PropKind::Enum(&["auto", "ltr", "rtl"]), default: "auto", flags: flags::LAYOUT, category: "Identity", doc: "Like the HTML attribute: dir=rtl is direction: rtl for the node and all below it (dir=ltr the same for ltr). On the root it mirrors the whole UI. auto: no effect." },
             BuiltinProp { name: "class", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "Identity", doc: "Space-separated class names for CSS selectors." },
             BuiltinProp { name: "slot", kind: PropKind::String, default: "", flags: 0, category: "Identity", doc: "For a child of a markup component: the name of the component's slot it goes in (<slot name=...>). Empty: the default slot." },
             BuiltinProp { name: "part", kind: PropKind::String, default: "", flags: 0, category: "Identity", doc: "Inside a markup component's template: names (space separated) that outside CSS can style with card::part(name)." },
-            BuiltinProp { name: "cursor", kind: PropKind::Enum(&["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"]), default: "default", flags: flags::INHERITED, category: "Behavior", doc: "Mouse cursor shown over the node." },
-            BuiltinProp { name: "pointer-events", kind: PropKind::Enum(&["auto", "none"]), default: "auto", flags: 0, category: "Behavior", doc: "none: the node and its children ignore the pointer." },
+            BuiltinProp { name: "cursor", kind: PropKind::Enum(&["auto", "default", "none", "context-menu", "help", "pointer", "progress", "wait", "cell", "crosshair", "text", "vertical-text", "alias", "copy", "move", "no-drop", "not-allowed", "grab", "grabbing", "all-scroll", "col-resize", "row-resize", "n-resize", "e-resize", "s-resize", "w-resize", "ne-resize", "nw-resize", "se-resize", "sw-resize", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "zoom-in", "zoom-out"]), default: "default", flags: flags::INHERITED, category: "Behavior", doc: "Mouse cursor shown over the node: every CSS cursor keyword. The platform shows the nearest cursor it has (col-resize is the horizontal resize arrow, wait is the default arrow, and so on)." },
+            BuiltinProp { name: "pointer-events", kind: PropKind::Enum(&["auto", "none"]), default: "auto", flags: 0, category: "Behavior", doc: "none: the node and its children ignore the pointer. A child with pointer-events: auto set on it (or by a rule) takes the pointer again." },
+            BuiltinProp { name: "user-select", kind: PropKind::Enum(&["auto", "text", "none", "all", "contain"]), default: "auto", flags: flags::INHERITED, category: "Behavior", doc: "Accepted for sheets from the web. Text that is not in a text field cannot be selected, so only fields select, whatever the value." },
             BuiltinProp { name: "disabled", kind: PropKind::Bool, default: "false", flags: flags::PAINT, category: "Behavior", doc: "Disabled nodes get no input and match :disabled." },
             BuiltinProp { name: "checked", kind: PropKind::Bool, default: "false", flags: flags::PAINT, category: "Behavior", doc: "On/off state of checkboxes, toggles and menu items; matches :checked." },
             BuiltinProp { name: "debug-only", kind: PropKind::Bool, default: "false", flags: 0, category: "Behavior", doc: "In markup: the element is made only in debug and editor mode (rfGetMode). In release mode it and everything inside it are left out while loading, so they cost nothing. Setting it later changes nothing." },
@@ -942,7 +1169,7 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("input"),
         doc: "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS.",
         props: &[
-            BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll"]), default: "scroll", flags: flags::LAYOUT | flags::PAINT, category: "", doc: "Scrolls by default." },
+            BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll", "auto", "clip"]), default: "scroll", flags: flags::LAYOUT | flags::PAINT, category: "", doc: "Scrolls by default." },
             BuiltinProp { name: "tab-inserts", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)." },
         ],
         events: &[

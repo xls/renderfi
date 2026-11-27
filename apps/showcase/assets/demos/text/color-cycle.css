@@ -1,0 +1,18 @@
+/* Colour cycling: text colour and a two-stop background gradient
+   (background-color to background-gradient-to) run through the hues. */
+.x-cycle .title { font-size: 40; font-weight: bold; animation: x-cycle-text 6s linear infinite }
+.x-cycle .band { width: 520; height: 70; border-radius: 10; align-items: center; justify-content: center;
+                 animation: x-cycle-band 6s linear infinite }
+.x-cycle .band text { color: #ffffff; font-size: 18; font-weight: bold }
+.x-cycle .band.late { animation: x-cycle-band 6s linear -3s infinite }
+@keyframes x-cycle-text {
+  from { color: #ff5f6d } 20% { color: #ffc371 } 40% { color: #47e891 }
+  60% { color: #4a8cff } 80% { color: #b06bff } to { color: #ff5f6d }
+}
+@keyframes x-cycle-band {
+  from { background-color: #ff5f6d; background-gradient-to: #ffc371 }
+  25% { background-color: #ffc371; background-gradient-to: #47e891 }
+  50% { background-color: #47e891; background-gradient-to: #4a8cff }
+  75% { background-color: #4a8cff; background-gradient-to: #b06bff }
+  to { background-color: #ff5f6d; background-gradient-to: #ffc371 }
+}

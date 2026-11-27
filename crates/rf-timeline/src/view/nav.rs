@@ -117,14 +117,17 @@ impl TimelineView {
     }
 
     /// The lanes are always as far down as the layer list, and the list
-    /// never further than its rows reach (rows can go away).
+    /// never further than its rows reach (rows can go away). Either one's
+    /// scroll bar can move them: the one that moved since the last call leads.
     pub(super) fn sync_scroll(&mut self, ui: &mut Ui) {
-        let y = ui.scroll_offset(self.n.names).1;
+        let lanes = ui.scroll_offset(self.n.lanes).1;
+        let y = if lanes != self.rows_y { lanes } else { ui.scroll_offset(self.n.names).1 };
         ui.set_scroll_offset(self.n.names, 0.0, y);
         let y = ui.scroll_offset(self.n.names).1;
         if ui.scroll_offset(self.n.lanes) != (0.0, y) {
             ui.set_scroll_offset(self.n.lanes, 0.0, y);
         }
+        self.rows_y = y;
     }
 
     /// Dragging the navigator's thumb or the scrollbar pans; dragging an

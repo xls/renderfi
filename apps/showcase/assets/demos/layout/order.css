@@ -1,0 +1,14 @@
+/* `order` places flex items without moving the nodes. It does not
+   animate, so the items fade while they move. */
+.l-order .items { flex-direction: row; gap: 8 }
+.l-order .item { width: 70; height: 70; border-radius: 8; align-items: center; justify-content: center;
+                 background-color: var(--panel); animation: l-order-in 400ms ease-out }
+.l-order .item text { font-size: 20; font-weight: bold }
+.l-order:has(.flip.on) .one { order: 4 }
+.l-order:has(.flip.on) .two { order: 3 }
+.l-order:has(.flip.on) .three { order: 2 }
+.l-order:has(.flip.on) .four { order: 1 }
+.l-order:has(.flip.on) .items { flex-direction: row }
+.l-order .items { transition: gap 300ms ease }
+.l-order:has(.flip.on) .items { gap: 16 }
+@keyframes l-order-in { from { opacity: 0 } to { opacity: 1 } }

@@ -18,6 +18,7 @@ EXT = [
     (WP + "stable/xdg-shell/xdg-shell.xml", ["xdg_wm_base", "xdg_positioner", "xdg_surface", "xdg_toplevel",
                                               "xdg_popup"]),
     (WP + "stable/viewporter/viewporter.xml", ["wp_viewporter", "wp_viewport"]),
+    (WP + "stable/presentation-time/presentation-time.xml", ["wp_presentation", "wp_presentation_feedback"]),
     (WP + "staging/fractional-scale/fractional-scale-v1.xml",
      ["wp_fractional_scale_manager_v1", "wp_fractional_scale_v1"]),
     (WP + "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml",
@@ -30,6 +31,10 @@ EXT = [
      ["zwp_primary_selection_device_manager_v1", "zwp_primary_selection_device_v1",
       "zwp_primary_selection_offer_v1", "zwp_primary_selection_source_v1"]),
     (WP + "unstable/xdg-foreign/xdg-foreign-unstable-v2.xml", ["zxdg_exporter_v2", "zxdg_exported_v2"]),
+    (WP + "unstable/pointer-constraints/pointer-constraints-unstable-v1.xml",
+     ["zwp_pointer_constraints_v1", "zwp_locked_pointer_v1"]),
+    (WP + "unstable/relative-pointer/relative-pointer-unstable-v1.xml",
+     ["zwp_relative_pointer_manager_v1", "zwp_relative_pointer_v1"]),
 ]
 # Hand-written constants added to an interface's module (enum values we use).
 EXTRA = {
@@ -45,6 +50,10 @@ EXTRA = {
     pub const DND_ACTION_COPY: u32 = 1;
     pub const DND_ACTION_MOVE: u32 = 2;
     pub const DND_ACTION_ASK: u32 = 4;""",
+    "zwp_pointer_constraints_v1": """    /// `lifetime` values: the lock ends for good when the compositor ends
+    /// it, or comes back by itself.
+    pub const LIFETIME_ONESHOT: u32 = 1;
+    pub const LIFETIME_PERSISTENT: u32 = 2;""",
     "xdg_positioner": """    /// `anchor` and `gravity` values.
     pub const BOTTOM_LEFT: u32 = 6;
     pub const BOTTOM_RIGHT: u32 = 8;

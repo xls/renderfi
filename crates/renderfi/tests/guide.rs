@@ -89,6 +89,9 @@ mod guide_trouble;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_widgets.rs"]
 mod guide_widgets;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_view3d.rs"]
+mod guide_view3d;
 
 // ---- the examples run ----------------------------------------------------------
 
@@ -179,6 +182,10 @@ fn example_skins() {
 #[test]
 fn example_trouble() {
     guide_trouble::main();
+}
+#[test]
+fn example_view3d() {
+    guide_view3d::main();
 }
 
 // ---- reading the guide -----------------------------------------------------------
@@ -381,12 +388,20 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
     ui.set_root(root).unwrap();
     let types = ["box", "text", "input", "image", "svg", "canvas", "select", "slider", "number-field", "dock-panel", "menu-item", "splitter", "repeat", "tree-view", "time-ruler"];
     for (name, value) in decls {
+        // `content` is a property of the nodes ::before and ::after make
+        if name == "content" {
+            if rf_markup::content_text(&value, &|_| None).is_none() && !matches!(value.trim(), "none" | "normal") {
+                out.push(format!("CSS: content: {value}: only strings and attr() are read"));
+            }
+            continue;
+        }
         // the node types a property may belong to: take the first one that has it
         let mut result = Err(renderfi::Error::UnknownProperty);
         for ty in types {
             let probe = ui.add(Some(root), ty, "").unwrap();
-            // (through `set_style`: a shorthand sets its single properties)
-            result = ui.set_style(probe, &format!("{name}: {value}"));
+            // (inherit and the like are for rules: here the property must exist)
+            let wide = ["inherit", "initial", "unset", "revert", "revert-layer"].contains(&value.as_str());
+            result = if wide { ui.get(probe, name).map(drop) } else { ui.set_declaration(probe, name, value.as_str()) };
             if !matches!(result, Err(renderfi::Error::UnknownProperty)) {
                 break;
             }

@@ -1,0 +1,25 @@
+[package]
+name = "slim-builds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The small builds of docs/guide/slim-builds.md: hello world on the core alone, and a form with the basic widgets"
+publish = false
+
+# The "slim" preset: the core with the bundled fonts, PNG and JPEG images,
+# the basic widgets, a window through rf-app, no developer tools.
+[dependencies]
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "jpeg"] }
+rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic"] }
+rf-app = { path = "../../crates/rf-app", default-features = false }
+rf-platform = { path = "../../crates/rf-platform" }
+
+# Hello world: the core only (it does not touch rf-widgets).
+[[bin]]
+name = "hello"
+path = "hello.rs"
+
+# A settings form with the basic widgets.
+[[bin]]
+name = "slim"
+path = "slim.rs"

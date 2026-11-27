@@ -25,7 +25,7 @@ use rf_objc::{
 
 use super::ffi::*;
 use super::{WindowState, app, cg_image, pasteboard};
-use crate::keycode::{char_key, is_apple_function_char, mac_named_key};
+use crate::keycode::{char_key, is_apple_function_char, mac_named_key, mac_numpad_key};
 use crate::backend::clipboard::Answer;
 use crate::backend::trace;
 use crate::{CursorIcon, DragAction, DragIcon, Event, GesturePhase, Key, MimeData, Modifiers, MouseButton, WheelSource};
@@ -186,8 +186,59 @@ extern "C" fn mouse_moved(this: Id, _cmd: Sel, event: Id) {
         if msg![NSUInteger; class!("NSEvent"), "pressedMouseButtons"] != 0 {
             remember_mouse(&st, event);
         }
+        if st.pointer_lock.get() {
+            // The cursor stands still; the event still says how far the
+            // mouse moved (points, positive to the right and down).
+            let (dx, dy) = (msg![CGFloat; event, "deltaX"] as f32, msg![CGFloat; event, "deltaY"] as f32);
+            if dx != 0.0 || dy != 0.0 {
+                st.shared.push(Event::PointerDelta { window: st.id, dx, dy });
+            }
+            return;
+        }
         let (x, y) = event_point(&st, event);
         st.shared.push(Event::PointerMoved { window: st.id, x, y });
+    }
+}
+
+/// See `Window::set_pointer_lock`. The cursor is cut loose from the mouse
+/// (`CGAssociateMouseAndMouseCursorPosition`), so it stays where it is,
+/// and hidden. The mouse events keep coming with their deltas
+/// (`mouse_moved`).
+pub fn lock_pointer(st: &WindowState) -> bool {
+    if st.pointer_lock.get() {
+        return true;
+    }
+    // SAFETY: main thread; a live window; class methods; a C function
+    // that takes a number.
+    unsafe {
+        // The mouse events (and so the deltas) only come to the view
+        // while the pointer is over it or a button is held from a press
+        // in it. And only the key window can lose the key state, which is
+        // what ends a lock.
+        let here = st.pointer_inside.get() || msg![NSUInteger; class!("NSEvent"), "pressedMouseButtons"] != 0;
+        if !here || !msg![Bool; st.window, "isKeyWindow"].get() || CGAssociateMouseAndMouseCursorPosition(0) != 0 {
+            return false;
+        }
+        msg![(); class!("NSCursor"), "hide"];
+    }
+    st.pointer_lock.set(true);
+    true
+}
+
+/// Ends the pointer lock, if there is one: the cursor follows the mouse
+/// again and shows (one `unhide` for the one `hide`). `by_system`: the
+/// app did not ask for it, so it is told.
+pub fn unlock_pointer(st: &WindowState, by_system: bool) {
+    if !st.pointer_lock.replace(false) {
+        return;
+    }
+    // SAFETY: as in `lock_pointer`.
+    unsafe {
+        CGAssociateMouseAndMouseCursorPosition(1);
+        msg![(); class!("NSCursor"), "unhide"];
+    }
+    if by_system {
+        st.shared.push(Event::PointerLockChanged { window: st.id, locked: false });
     }
 }
 
@@ -311,7 +362,8 @@ extern "C" fn reset_cursor_rects(this: Id, _cmd: Sel) {
 // ---------------------------------------------------------------------
 
 /// The [`Key`] of a key event: a named key by its key code, else the
-/// character the key types with no modifiers on the current layout.
+/// character the key types with no modifiers on the current layout
+/// (a [`Key::Numpad`] for the digits and the decimal key of the number pad).
 unsafe fn event_key(event: Id) -> Key {
     // SAFETY: a live key NSEvent.
     unsafe {
@@ -322,7 +374,8 @@ unsafe fn event_key(event: Id) -> Key {
         // Without Shift and Option, so shortcuts see `Char('1')` plus the
         // shift modifier, like on the other backends.
         let chars = string_from(msg![Id; event, "charactersByApplyingModifiers:", 0usize]);
-        chars.chars().next().and_then(char_key).unwrap_or(Key::Unknown(code as u32))
+        let typed = chars.chars().next();
+        mac_numpad_key(code, typed).or_else(|| typed.and_then(char_key)).unwrap_or(Key::Unknown(code as u32))
     }
 }
 
@@ -554,6 +607,13 @@ extern "C" fn window_changed(this: Id, _cmd: Sel, _notification: Id) {
     }
 }
 
+/// The view's display link fired (`WindowState::run_link`).
+extern "C" fn display_frame(this: Id, _cmd: Sel, link: Id) {
+    if let Some(st) = state(this) {
+        st.display_frame(link);
+    }
+}
+
 extern "C" fn view_changed_backing(this: Id, _cmd: Sel) {
     if let Some(st) = state(this) {
         st.refresh_size();
@@ -571,6 +631,7 @@ extern "C" fn window_resigned_key(this: Id, _cmd: Sel, _notification: Id) {
     // Keys released while another window has the focus are never seen.
     st.mod_keys.set(0);
     st.mods.set(Modifiers::default());
+    unlock_pointer(&st, true);
     discard_preedit(&st);
     st.shared.push(Event::Focused { window: st.id, focused: false });
 }
@@ -793,6 +854,8 @@ fn build_class() -> Class {
         b.add_method(sel!("acceptsFirstMouse:"), imp!(answer_yes_to: FlagWithId), &[BOOL, ID]);
         b.add_method(sel!("resetCursorRects"), imp!(reset_cursor_rects: Plain), &[VOID]);
         b.add_method(sel!("viewDidChangeBackingProperties"), imp!(view_changed_backing: Plain), &[VOID]);
+        // the target of the view's CADisplayLink (the frame clock)
+        b.add_method(sel!("rfDisplayFrame:"), imp!(display_frame: WithId), &[VOID, ID]);
         b.add_method(sel!("viewDidChangeEffectiveAppearance"), imp!(view_changed_appearance: Plain), &[VOID]);
 
         // mouse

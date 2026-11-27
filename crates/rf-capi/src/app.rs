@@ -8,6 +8,12 @@
 //! - the loop waits as long as the windows allow (`AppWindow::timeout`,
 //!   `ProfilerHost::timeout`, `rf_app::auto_close`) in
 //!   `Platform::wait_events`, so an idle app uses no CPU;
+//! - frames follow the display: each window's `rf_app::FrameClock` (in
+//!   `AppWindow::draw`) makes one frame per display frame, with the UI
+//!   clock at the time the frame is on the screen, in `rfRun` and in a
+//!   loop of `rfPollEvents` and `rfRenderWindow` alike. No timer runs
+//!   while something animates. `RF_RENDER_THREAD=1` and `RF_PRESENT_MODE`
+//!   work as in every rf-app window (`rf_app::AppOptions`);
 //! - the screen reader bridge, the desktop services, the clipboard
 //!   (`rf_app::clipboard_key`, `rf_app::clipboard_action`) and the
 //!   profiler (`ProfilerHost`, `AppWindow::draw_profiled`) are rf-app's.
@@ -22,7 +28,7 @@
 //! RF_ERROR_BUSY, so a window is never changed while it is in use.
 
 use crate::generated::*;
-use crate::{CContext, after_update, before_update, ctx_ref, fail, guard, owner_ui, str_arg, ui_input, version_supported, version_text};
+use crate::{CContext, after_update, before_update, ctx_ref, fail, guard, str_arg, ui_input, version_supported, version_text};
 use renderfi::{Action, Input, Ui};
 use rf_app::{AppWindow, ProfilerHost, Renderer, WindowUi, rf_access, rf_services};
 use rf_platform as pf;
@@ -305,10 +311,11 @@ pub unsafe extern "C" fn rfDestroyApp(app: RfApp) {
     });
 }
 
+#[cfg(feature = "widgets")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
     guard(|| {
-        let (c, ui) = match unsafe { owner_ui(context) } {
+        let (c, ui) = match unsafe { crate::owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
         };
@@ -320,6 +327,7 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             rf_widgets::register(ui)?;
             ui.set_stylesheet("widgets", rf_widgets::STYLE).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
             // the code editor too, unless rfCodeEditorRegister made it already
+            #[cfg(feature = "code-editor")]
             if c.remote.find_type(c.remote.intern("code-editor")).is_none() {
                 rf_widgets::code::register(ui)?;
             }
@@ -386,7 +394,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             Err(e) => return fail(RF_ERROR_IO, format!("rfCreateWindow: {e}")),
         };
         // one GPU device for all windows: share the first window's
-        let share = st.windows.iter().find_map(|w| unsafe { (**w).win.as_ref() }.map(|w| &w.renderer)).filter(|r| matches!(r, Renderer::Gpu { .. }));
+        let share = st.windows.iter().find_map(|w| unsafe { (**w).win.as_ref() }.map(|w| &w.renderer)).filter(|r| r.is_gpu());
         let renderer = match (st.cpu, share) {
             (true, _) => Renderer::cpu(),
             (false, Some(r)) => r.for_window(&window),
@@ -491,7 +499,7 @@ pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindo
             visible: aw.window.is_visible() as RfBool32,
             focused: aw.focused as RfBool32,
             fullscreen: aw.window.is_fullscreen() as RfBool32,
-            gpu: matches!(aw.renderer, Renderer::Gpu { .. }) as RfBool32,
+            gpu: aw.renderer.is_gpu() as RfBool32,
         };
         RF_SUCCESS
     })
@@ -718,6 +726,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
         for w in &st.windows {
             if let Some(aw) = unsafe { (**w).win.as_mut() } {
                 aw.ui.ui_mut().set_reduced_motion(look.reduced_motion);
+                aw.ui.ui_mut().set_jump_to_click(look.scroll_jump);
             }
         }
     }
@@ -950,7 +959,7 @@ fn set_window(e: &mut pf::Event, id: pf::WindowId) {
         Resized { window, .. } | CloseRequested { window } | RedrawRequested { window } | Focused { window, .. } | PointerMoved { window, .. } | PointerLeft { window }
         | PointerButton { window, .. } | Wheel { window, .. } | Key { window, .. } | Text { window, .. } | ImePreedit { window, .. } | Clipboard { window, .. }
         | ClipboardData { window, .. } | DragEnter { window, .. } | DragMove { window, .. } | DragLeave { window } | Drop { window, .. } | DragEnded { window, .. }
-        | ScrollPhase { window, .. } | Pinch { window, .. } => *window = id,
+        | ScrollPhase { window, .. } | Pinch { window, .. } | Frame { window, .. } | Presented { window, .. } | PointerDelta { window, .. } | PointerLockChanged { window, .. } => *window = id,
     }
 }
 

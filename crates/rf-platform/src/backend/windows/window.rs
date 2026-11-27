@@ -37,7 +37,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::dnd::{DragOut, DropState};
 use super::ffi::*;
@@ -46,11 +46,12 @@ use super::input::InputState;
 use super::settings::{self, MonitorInfo};
 use super::{Shared, clipboard, last_error};
 use crate::backend::clipboard::Want;
+use crate::backend::frame_clock::DisplayClock;
 use crate::backend::pacer::{FramePacer, Pace};
 use crate::backend::popup::place_popup;
 use crate::backend::{WindowImpl, trace};
 use crate::utf16::to_wide;
-use crate::{CursorIcon, DamageRect, DragAction, DragIcon, Error, Event, MimeData, Popup, RawHandle, Selection, Subpixel, WindowDesc, WindowId, logical_size, physical_size};
+use crate::{CursorIcon, DamageRect, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, MimeData, Popup, RawHandle, Selection, Subpixel, WindowDesc, WindowId, logical_size, physical_size};
 
 /// The window class of all our windows.
 pub const CLASS_NAME: &str = "renderfi.window";
@@ -71,7 +72,7 @@ pub struct WindowState {
     /// 0 once the Win32 window is destroyed.
     hwnd: Cell<HWND>,
     /// Size of the client area in device pixels (at least 1x1).
-    client: Cell<(u32, u32)>,
+    pub(super) client: Cell<(u32, u32)>,
     /// The window is minimized (it keeps its `client` size for later).
     minimized: Cell<bool>,
     /// Windows asked for the window to be drawn (`WM_PAINT`: it was
@@ -85,9 +86,15 @@ pub struct WindowState {
     /// gets one event per change.
     reported: Cell<(u32, u32, f32)>,
     pacer: Cell<FramePacer>,
+    /// The frame clock (`Window::request_frame`).
+    clock: Cell<DisplayClock>,
+    /// The frame latency waitable object of the window's swapchain
+    /// (`Window::set_frame_waitable`), or 0: then a timer in step with
+    /// the desktop compositor drives the clock.
+    waitable: Cell<HANDLE>,
     monitor: Cell<MonitorInfo>,
     /// The cursor shown over the client area.
-    cursor: Cell<HCURSOR>,
+    pub(super) cursor: Cell<HCURSOR>,
     /// `Some` for a popup.
     popup: Option<PopupState>,
     pub(super) input: InputState,
@@ -142,6 +149,70 @@ impl WindowState {
         self.update_pacer(|pacer| pacer.poll(now, interval))
     }
 
+    /// Changes the frame clock (a `Copy` value in a `Cell`).
+    fn update_clock<R>(&self, f: impl FnOnce(&mut DisplayClock) -> R) -> R {
+        let mut clock = self.clock.get();
+        let result = f(&mut clock);
+        self.clock.set(clock);
+        result
+    }
+
+    /// Brings the clock in step with the display before it is asked.
+    ///
+    /// What drives it: the swapchain's waitable object when the window has
+    /// one, else a timer. Inside one of Windows' own message loops (a
+    /// window is moved, a menu is open) only timers reach us, so there it
+    /// is always the timer. The timer's frames are the desktop
+    /// compositor's frames when it tells them (and its rate is the
+    /// monitor's: with monitors of different rates it reports only one).
+    fn sync_clock(&self, now: Instant) {
+        let waits = self.waitable.get() != 0 && self.shared.modal_depth.get() == 0 && !crate::backend::timer_clock_forced();
+        let source = if waits { FrameSource::Display } else { FrameSource::Timer };
+        let interval = self.monitor.get().frame_interval;
+        let compositor = settings::compositor_frame(now).filter(|(_, period, _)| period.abs_diff(interval) < interval / 10);
+        self.update_clock(|c| match compositor {
+            Some((at, period, count)) => {
+                c.set_source(c.interval(), source);
+                c.feedback(at, Some(period), Some(count));
+            }
+            None => c.set_source(interval, source),
+        });
+    }
+
+    /// See `Window::request_frame`.
+    pub fn request_frame(&self) -> Option<FrameTime> {
+        let now = Instant::now();
+        self.sync_clock(now);
+        self.update_clock(|c| c.request(now))
+    }
+
+    /// A frame was shown: the clock waits for the display.
+    pub fn frame_shown(&self) {
+        self.update_clock(|c| c.presented(Instant::now()));
+    }
+
+    /// The frame event that a timer owes, and when to look again. See
+    /// `Shared::collect_redraws`.
+    pub fn poll_frame(&self, now: Instant) -> (Option<FrameTime>, Option<Duration>) {
+        self.update_clock(|c| (c.poll(now), c.deadline().map(|d| d.saturating_duration_since(now))))
+    }
+
+    /// The handle to wait on for this window's next frame: its
+    /// swapchain's waitable object, while the app waits for a frame event
+    /// and the swapchain drives the clock.
+    pub fn frame_waitable(&self) -> Option<HANDLE> {
+        let clock = self.clock.get();
+        (clock.source() == FrameSource::Display && clock.deadline().is_some()).then(|| self.waitable.get()).filter(|h| *h != 0)
+    }
+
+    /// The swapchain's waitable object was signaled: the display takes a
+    /// new frame.
+    pub fn display_frame(&self) {
+        if let Some(time) = self.update_clock(|c| c.display_frame(Instant::now())) {
+            self.push(Event::Frame { window: self.id, time });
+        }
+    }
+
     /// Device pixels of a mouse message to logical pixels.
     pub(super) fn to_logical(&self, x: i32, y: i32) -> (f32, f32) {
         let scale = self.scale.get();
@@ -183,6 +254,8 @@ impl WindowState {
             return;
         }
         trace!("window {}: {w}x{h} device pixels, scale {scale}", self.id.0);
+        // a new size shows at once
+        self.update_clock(DisplayClock::reset);
         self.push(Event::Resized { window: self.id, width: logical_size(w, scale), height: logical_size(h, scale), scale });
     }
 
@@ -238,11 +311,18 @@ impl WindowState {
                     self.client.set((loword(l).max(1), hiword(l).max(1)));
                     self.check_monitor(false);
                     self.report_size();
+                    self.clip_cursor();
                 }
                 Some(0)
             }
             WM_MOVE => {
                 self.check_monitor(false);
+                self.clip_cursor();
+                None
+            }
+            WM_INPUT => {
+                self.on_raw_input(lparam);
+                // DefWindowProcW frees the packet.
                 None
             }
             WM_DISPLAYCHANGE => {
@@ -282,6 +362,7 @@ impl WindowState {
                 unsafe { ValidateRect(hwnd, null()) };
                 self.lost_pixels.set(true);
                 self.update_pacer(FramePacer::request_now);
+                self.update_clock(DisplayClock::reset);
                 Some(0)
             }
             // The app draws every pixel: erasing first would only flicker.
@@ -299,12 +380,14 @@ impl WindowState {
             }
             WM_KILLFOCUS => {
                 trace!("window {}: focus out", self.id.0);
+                self.unlock_pointer(true);
                 self.input_focus_lost();
                 self.ime_focus_lost();
                 self.push(Event::Focused { window: self.id, focused: false });
                 Some(0)
             }
             WM_DESTROY => {
+                self.unlock_pointer(false);
                 self.revoke_drop_target();
                 None
             }
@@ -322,8 +405,10 @@ impl WindowState {
                 None
             }
             WM_SETCURSOR if loword(lparam as usize) == HTCLIENT => {
-                // SAFETY: the handle is a system cursor (never freed).
-                unsafe { SetCursor(self.cursor.get()) };
+                // A locked pointer shows no cursor.
+                let cursor = if self.pointer_locked() { 0 } else { self.cursor.get() };
+                // SAFETY: the handle is a system cursor (never freed), or none.
+                unsafe { SetCursor(cursor) };
                 Some(1)
             }
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
@@ -339,6 +424,7 @@ impl WindowState {
             }
             WM_EXITSIZEMOVE | WM_EXITMENULOOP => {
                 self.shared.modal_exit();
+                self.clip_cursor();
                 None
             }
             // Alt alone, or F10: Windows would enter the (missing) menu
@@ -502,6 +588,8 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
             scale: Cell::new(scale),
             reported: Cell::new((0, 0, 0.0)),
             pacer: Cell::new(FramePacer::requested()),
+            clock: Cell::new(DisplayClock::new(MonitorInfo::of(hwnd).frame_interval, FrameSource::Timer)),
+            waitable: Cell::new(0),
             monitor: Cell::new(MonitorInfo::of(hwnd)),
             cursor: Cell::new(load_cursor(CursorIcon::Default)),
             popup,
@@ -632,6 +720,7 @@ impl WindowsWindow {
         self.state.lost_pixels.set(false);
         self.state.shown.set(Some((width, height)));
         self.state.update_pacer(|pacer| pacer.presented(Instant::now()));
+        self.state.frame_shown();
         Ok(())
     }
 }
@@ -757,15 +846,47 @@ impl WindowImpl for WindowsWindow {
         let handle = load_cursor(cursor);
         self.state.cursor.set(handle);
         // WM_SETCURSOR only comes when the mouse moves: change the cursor
-        // now when the pointer is over us.
-        if self.state.input.hovered() {
+        // now when the pointer is over us (a locked pointer shows none).
+        if self.state.input.hovered() && !self.state.pointer_locked() {
             // SAFETY: a system cursor.
             unsafe { SetCursor(handle) };
         }
     }
 
+    fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        if lock {
+            return self.state.lock_pointer();
+        }
+        self.state.unlock_pointer(false);
+        false
+    }
+
+    fn pointer_locked(&self) -> bool {
+        self.state.pointer_locked()
+    }
+
     fn request_redraw(&mut self) {
         self.state.request_redraw();
+    }
+
+    fn request_frame(&mut self) -> Option<FrameTime> {
+        self.state.request_frame()
+    }
+
+    fn will_present(&mut self) {
+        self.state.frame_shown();
+    }
+
+    fn presented(&mut self, _at: Instant) {
+        self.state.frame_shown();
+    }
+
+    fn frame_interval(&self) -> Duration {
+        self.state.clock.get().interval()
+    }
+
+    fn set_frame_waitable(&mut self, handle: Option<*mut c_void>) {
+        self.state.waitable.set(handle.map_or(0, |h| h as HANDLE));
     }
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {

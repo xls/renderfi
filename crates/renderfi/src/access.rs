@@ -52,7 +52,23 @@ pub struct AccessNode {
     pub caret: Option<usize>,
     /// Tables, rows and cells: counts and positions (see [`TableInfo`]).
     pub table: TableInfo,
+    /// Scroll bars (and parts of native widgets that have a number): the
+    /// value and its range. A screen reader sets it with
+    /// [`Ui::access_set_value`].
+    pub range: Option<AccessRange>,
+    /// A scroll bar or slider that goes up and down (else across).
+    pub vertical: bool,
     pub children: Vec<AccessNode>,
+}
+
+/// A number with its range (see [`AccessNode::range`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AccessRange {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    /// How far one step goes (a page for a scroll bar); 0 when not set.
+    pub step: f64,
 }
 
 /// How a node points to another one (see [`AccessNode::relations`]).
@@ -103,6 +119,8 @@ impl AccessNode {
             relations: Vec::new(),
             caret: None,
             table: TableInfo::default(),
+            range: None,
+            vertical: false,
             children: Vec::new(),
         }
     }
@@ -110,7 +128,11 @@ impl AccessNode {
 
 impl Ui {
     /// The accessibility tree of the last update (call `update` first).
+    /// Always `None` without the `accessibility` feature.
     pub fn accessibility_tree(&self) -> Option<AccessNode> {
+        if !cfg!(feature = "accessibility") {
+            return None;
+        }
         rf_trace::zone!("ui.accessibility");
         let root = self.ctx.root()?;
         let active = self.active_descendant();
@@ -138,6 +160,12 @@ impl Ui {
             }
             if let Some(v) = &n.value {
                 let _ = write!(out, " value={v:?}");
+            }
+            if let Some(r) = &n.range {
+                let _ = write!(out, " range={}..{} at {}", r.min, r.max, r.value);
+            }
+            if n.vertical {
+                out.push_str(" vertical");
             }
             if !n.description.is_empty() {
                 let _ = write!(out, " description={:?}", n.description);
@@ -199,6 +227,8 @@ impl Ui {
     /// (`AccessBuilder::embed`) are inside that part, not after it.
     fn access_inside(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>) -> Vec<AccessNode> {
         let mut parts = self.native_access(node);
+        // a scroll container's bars (scrollbar.rs) come after what it shows
+        parts.append(&mut self.bar_access(node));
         if parts.is_empty() {
             return self.access_children(node, in_leaf, active);
         }
@@ -245,13 +275,16 @@ impl Ui {
         let scope = self.modal_scope();
         {
             // (a node a native widget placed may be cut away whole: out of view)
-            let cut = |l: &crate::NodeLayout| l.clip.is_some_and(|k| !(k.x < l.rect.width && k.y < l.rect.height && k.x + k.width > 0.0 && k.y + k.height > 0.0));
+            let cut = |l: &crate::NodeLayout| l.clip().is_some_and(|k| !(k.x < l.rect.width && k.y < l.rect.height && k.x + k.width > 0.0 && k.y + k.height > 0.0));
             let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span && !l.inert && !cut(l));
             let outside = scope.is_some_and(|s| !self.in_scope(c) && !self.ctx.tree().is_ancestor(c, s));
             if !visible || outside {
                 return;
             }
-            match self.access_role(c) {
+            // (a node hidden with `visibility` is nothing on its own; what
+            // is inside it may be visible again)
+            let hidden = self.layout(c).is_some_and(|l| l.style.text.hidden);
+            match self.access_role(c).filter(|_| !hidden) {
                 Some(role) if in_leaf && role == "text" => {}
                 Some(role) => {
                     let leaf = is_leaf(&role);

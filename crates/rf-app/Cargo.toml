@@ -5,14 +5,27 @@ edition.workspace = true
 license.workspace = true
 description = "Glue for renderfi apps in a native window: the GPU (Metal, Direct3D 12 or Vulkan) with a CPU fallback, rf-platform input to renderfi input"
 
+[features]
+# Everything, with renderfi's own default features. A slim app turns off
+# the defaults here and in renderfi and picks what it wants.
+default = ["tools", "accessibility", "renderfi/default"]
+# The developer tools: the profiler, the inspector, the layout editor and
+# the inspection protocol (`ToolHost`). Without it `ToolHost` stays, but
+# every call does nothing, so app code is the same either way.
+tools = ["dep:rf-profiler", "dep:rf-tool", "dep:rf-inspect", "dep:rf-inspector"]
+# The screen reader bridge of the OS (rf-access). Without it
+# `accessibility()` gives a bridge that does nothing.
+accessibility = ["rf-access/bridge"]
+
 [dependencies]
-renderfi = { path = "../renderfi" }
+renderfi = { path = "../renderfi", default-features = false }
 rf-trace = { path = "../rf-trace" }
-rf-profiler = { path = "../rf-profiler" }
-rf-tool = { path = "../rf-tool" }
-rf-inspect = { path = "../rf-inspect" }
-rf-inspector = { path = "../rf-inspector" }
-rf-access = { path = "../rf-access" }
+rf-render = { path = "../rf-render" }
+rf-profiler = { path = "../rf-profiler", optional = true }
+rf-tool = { path = "../rf-tool", optional = true }
+rf-inspect = { path = "../rf-inspect", optional = true }
+rf-inspector = { path = "../rf-inspector", optional = true }
+rf-access = { path = "../rf-access", default-features = false }
 rf-services = { path = "../rf-services" }
 rf-platform = { path = "../rf-platform" }
 
@@ -26,5 +39,9 @@ rf-d3d12 = { path = "../rf-d3d12" }
 [target.'cfg(not(any(target_vendor = "apple", windows)))'.dependencies]
 rf-vulkan = { path = "../rf-vulkan" }
 
+
 [dev-dependencies]
-rf-render = { path = "../rf-render" }
+rf-testkit = { path = "../rf-testkit" }
+
+[target.'cfg(not(any(target_vendor = "apple", windows)))'.dev-dependencies]
+rf-vulkan = { path = "../rf-vulkan" }

@@ -5,6 +5,7 @@
 //! (Vulkan / Metal / D3D12, later) will batch rects into instanced quads and
 //! glyphs into atlas draws.
 
+pub mod camera;
 pub mod color_glyph;
 pub mod damage;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod fatmap;
 mod fatmap_text;
 pub mod glyph;
 pub mod gpu;
+pub mod mesh3d;
 pub mod mip;
 pub mod scene3d;
 pub mod shadow;

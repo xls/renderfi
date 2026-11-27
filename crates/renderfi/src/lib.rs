@@ -19,6 +19,7 @@ mod access;
 mod assets;
 mod pool;
 pub mod canvas;
+mod anchor;
 mod animate;
 mod builder;
 mod component;
@@ -29,6 +30,8 @@ mod textfield;
 mod richtext;
 mod sandbox;
 mod frame;
+mod generated;
+mod html;
 mod input;
 mod layers;
 mod placing;
@@ -42,11 +45,13 @@ mod material;
 pub mod native;
 mod query;
 pub mod scroll;
+pub mod scrollbar;
 pub mod schema;
 mod targets;
 mod vectors;
 
-pub use access::{AccessNode, Relation, TableInfo};
+pub use access::{AccessNode, AccessRange, Relation, TableInfo};
+pub use anchor::Anchor3d;
 pub use animate::Easing;
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
@@ -68,7 +73,7 @@ pub use rf_markup::Diagnostic;
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
 pub use material::Material;
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
+pub use rf_render::{DisplayList, FatmapRenderer, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
@@ -80,6 +85,26 @@ pub use rf_text;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
+
+/// The Cargo features of renderfi and whether this build has them (see
+/// docs/guide/slim-builds.md). Image decoders are in [`rf_image::Registry`].
+pub const FEATURES: &[(&str, bool)] = &[
+    ("default-fonts", cfg!(feature = "default-fonts")),
+    ("bidi", cfg!(feature = "bidi")),
+    ("color-emoji", cfg!(feature = "color-emoji")),
+    ("system-fonts", cfg!(feature = "system-fonts")),
+    ("components", cfg!(feature = "components")),
+    ("sandbox", cfg!(feature = "sandbox")),
+    ("html-preset", cfg!(feature = "html-preset")),
+    ("inspect", cfg!(feature = "inspect")),
+    ("accessibility", cfg!(feature = "accessibility")),
+    ("animations", cfg!(feature = "animations")),
+];
+
+/// True when this build of renderfi has the Cargo feature `name`.
+pub fn has_feature(name: &str) -> bool {
+    FEATURES.iter().any(|&(n, on)| n == name && on)
+}
 
 /// Fonts used for the `font-family`, `font-weight` and `font-style`
 /// properties. Make the mono faces the same as `mono` when there are none
@@ -120,6 +145,8 @@ pub struct Ui {
     clear_color: u32,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
+    /// `@property` rules of all stylesheets.
+    registered: frame::Registered,
     /// Language tables and the active one (lang.rs).
     languages: lang::Languages,
     input: input::InputState,
@@ -138,6 +165,8 @@ pub struct Ui {
     /// Fixed time set by `set_time` (tests, recording); None = real time.
     fixed_time: Option<f64>,
     started: std::time::Instant,
+    /// The time of the frame being made, on the UI clock (`set_present_time`).
+    present_time: f64,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
@@ -152,6 +181,12 @@ pub struct Ui {
     components: component::Components,
     /// Documents that are not trusted and their policies (sandbox.rs).
     sandbox: sandbox::Sandbox,
+    /// The HTML preset, when it is on (html.rs).
+    html: Option<Box<html::Html>>,
+    /// The nodes `::before` and `::after` rules made (generated.rs).
+    generated: generated::GeneratedNodes,
+    /// Why some element types are not there, by tag (markup.rs).
+    missing_elements: HashMap<Box<str>, Box<str>>,
 }
 
 impl Ui {
@@ -162,6 +197,7 @@ impl Ui {
 
     /// `threads`: render workers. 0 = one per core, 1 = render on the calling thread.
     pub fn with_threads(threads: u32) -> Ui {
+        #[cfg_attr(not(feature = "default-fonts"), allow(unused_mut))]
         let mut ui = Ui {
             ctx: Context::new(),
             fonts: FontCollection::new(),
@@ -175,6 +211,7 @@ impl Ui {
             material_wish: rf_util::Material::None,
             clear_color: 0xFF00_0000,
             keyframes: HashMap::new(),
+            registered: frame::Registered::default(),
             languages: lang::Languages::default(),
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
@@ -187,6 +224,7 @@ impl Ui {
             viewport: (0.0, 0.0),
             fixed_time: None,
             started: std::time::Instant::now(),
+            present_time: 0.0,
             rendered: None,
             native: Default::default(),
             schemas: Default::default(),
@@ -194,6 +232,9 @@ impl Ui {
             tools: Default::default(),
             components: Default::default(),
             sandbox: Default::default(),
+            html: None,
+            generated: Default::default(),
+            missing_elements: HashMap::new(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -310,17 +351,47 @@ impl Ui {
                 continue;
             }
             let (k, v) = decl.split_once(':').ok_or(Error::InvalidArgument("expected `name: value`"))?;
-            // a shorthand (`border: 1px solid red`) sets its single properties
-            match rf_markup::shorthand::expand(k.trim(), v, rf_markup::shorthand::Uses::ALL) {
-                Some(parts) => {
-                    for (name, value) in parts.map_err(|_| Error::InvalidArgument("a shorthand value that cannot be read"))? {
-                        self.ctx.set(node, name, value.as_str())?;
-                    }
-                }
-                None => self.ctx.set(node, k.trim(), v.trim())?,
-            }
+            self.set_declaration(node, k.trim(), v.trim())?;
         }
         Ok(())
+    }
+
+    /// Set one CSS declaration on the node, the way a stylesheet reads it:
+    /// a property, or one of the web's shorthands (`flex: 1`, `margin: 0
+    /// auto`, `inset: 0`), which sets its longhands.
+    pub fn set_declaration(&mut self, node: NodeId, k: &str, v: &str) -> Result<(), Error> {
+        match self.ctx.set(node, k, v) {
+            // the last one wins: a shorthand takes its sides back
+            Ok(()) => {
+                for side in rf_markup::family_longhands(k) {
+                    if let Some(side) = self.ctx.lookup_atom(side)
+                        && self.ctx.get_set(node, side).is_some()
+                    {
+                        self.ctx.set(node, side, Value::Null)?;
+                    }
+                }
+                Ok(())
+            }
+            // the web's shorthands (`flex: 1`, `margin: 0 auto`) and
+            // value names (`font-weight: 600`): their longhands
+            Err(e) => {
+                let mut result = Ok(());
+                let mut any = false;
+                // initial, unset and revert take the node's own value away
+                // (inherit needs a stylesheet rule)
+                if ["initial", "unset", "revert"].iter().any(|w| v.eq_ignore_ascii_case(w)) && !matches!(e, Error::UnknownProperty) {
+                    return self.ctx.set(node, k, Value::Null);
+                }
+                let expanded = rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |name, value| {
+                    any = true;
+                    if result.is_ok() {
+                        // (a part can be a shorthand again: `border-width` of `border`)
+                        result = self.set_declaration(node, name, &value);
+                    }
+                });
+                if expanded == rf_markup::Expanded::Yes && any { result } else { Err(e) }
+            }
+        }
     }
 
     /// Make `child` the last child of `parent`. The child of a component
@@ -473,15 +544,44 @@ impl Ui {
         let is_doc = |s: &&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
         self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
         // properties the selectors read: a change of one restyles the subtree
-        let attrs = sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors).flat_map(|s| &s.parts).flat_map(|c| &c.attrs);
-        let mut props: Vec<Atom> = attrs.map(|a| match a {
-            rf_markup::AttrMatch::Exists(name) | rf_markup::AttrMatch::Equals(name, _) => self.ctx.intern(name),
-        }).collect();
+        // (also the ones inside :not(), :is(), :has() ...)
+        let mut props: Vec<Atom> = Vec::new();
+        for selector in sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors) {
+            selector.visit(&mut |c| props.extend(c.attrs.iter().map(|a| self.ctx.intern(a.name()))));
+        }
+        // `@supports (name: value)`: a property some node type has, with
+        // a value it takes; or a shorthand whose longhands all do
+        let ctx = &self.ctx;
+        let takes = |name: &str, value: &str| {
+            let wide = ["inherit", "initial", "unset", "revert"].iter().any(|k| value.eq_ignore_ascii_case(k));
+            ((wide || value.contains("var(")) && ctx.lookup_atom(name).is_some()) || ctx.accepts(name, value)
+        };
+        let supports = |name: &str, value: &str| {
+            let (mut any, mut all) = (false, true);
+            takes(name, value)
+                || (rf_markup::expand_shorthand(name, value, &mut |n, v| {
+                    any = true;
+                    all &= takes(n, &v);
+                }) == rf_markup::Expanded::Yes
+                    && any
+                    && all)
+        };
+        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_window(&sheets, self.ctx.mode(), self.window_material, &supports));
+        // (what the frame kept by rule number is for the old index)
+        self.frame.new_style_index();
+        // (a new sheet may be the first that uses :focus-within)
+        self.sync_focus_within();
+        // :placeholder-shown reads the text of a field
+        if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder) {
+            props.push(atoms::TEXT);
+        }
+        // ::before and ::after: the attributes their content reads (generated.rs)
+        self.generated_setup(&mut props);
         props.sort_unstable();
         props.dedup();
         self.ctx.set_selector_props(props);
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_window(&sheets, self.ctx.mode(), self.window_material));
     }
 
     // ---- vector images ----------------------------------------------------
@@ -566,6 +666,7 @@ impl Ui {
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
+            registered: &self.registered,
             index: self.style_index.as_ref(),
             states: &self.input.states,
             language: self.languages.active_table(),
@@ -592,6 +693,16 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        // the HTML preset: list items have their markers (html.rs)
+        if self.html_preset() && self.html_sync(&stats) {
+            return self.update(width, height);
+        }
+        // ::before and ::after: the styled nodes have their generated children (generated.rs)
+        if self.frame.keep_styled && self.sync_generated() && self.generated.depth < generated::PASSES {
+            self.generated.depth += 1;
+            return self.update(width, height);
+        }
+        self.generated.depth = 0;
         self.edit_autoscroll();
         self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
         self.input.focus_seen = self.input.focused;
@@ -599,9 +710,26 @@ impl Ui {
     }
 
 
-    /// Seconds since the UI was created, or the time given to `set_time`.
+    /// The UI clock in seconds: the time given to `set_time`, else the
+    /// seconds since the UI was created, or the time of the frame being
+    /// made when that is later ([`Ui::set_present_time`]).
     pub fn now(&self) -> f64 {
-        self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64())
+        self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64().max(self.present_time))
+    }
+
+    /// The frame that is made next will be on the screen at `at` (the
+    /// frame clock's `FrameTime::present`). Until the real time gets
+    /// there, the UI clock shows that time: transitions, animations and
+    /// scroll motions show the state the frame is seen in, and move by the
+    /// same amount in every frame, at any refresh rate. The clock never
+    /// goes back, and input that comes later reads the real time again.
+    /// A window host calls this before each update (`rf_app::FrameClock`
+    /// does). Nothing changes while `set_time` holds the clock.
+    pub fn set_present_time(&mut self, at: std::time::Instant) {
+        // (a frame time far ahead would freeze the clock: a display has
+        // no frame that is a second away)
+        let ahead = at.saturating_duration_since(std::time::Instant::now()).min(std::time::Duration::from_secs(1));
+        self.present_time = self.present_time.max(self.started.elapsed().as_secs_f64() + ahead.as_secs_f64());
     }
 
     /// Use a fixed clock (seconds) for transitions. For tests and recordings.
@@ -800,13 +928,10 @@ impl Ui {
 
     fn render_with(&mut self, target: &mut Surface, scale: f32, draw: Draw) -> FrameStats {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
+        self.set_pixel_scale(scale);
+        self.fill_cpu_targets();
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
-        self.set_pixel_scale(scale);
-        if !self.target_jobs.is_empty() {
-            rf_trace::zone!("targets.fill");
-            self.run_target_jobs(&mut renderer);
-        }
         let (dl, fonts) = self.prepare_frame(w, h);
         match draw {
             Draw::Full(clear) => renderer.render(dl, fonts, target, scale, clear),
@@ -820,6 +945,28 @@ impl Ui {
         self.frame.stats.glyphs = renderer.stats().glyphs;
         self.renderer = Some(renderer);
         self.frame.stats
+    }
+
+    /// The CPU path: draw the waiting render-target lists
+    /// (`Ui::render_node_to_target`) into the pixels of their targets now.
+    /// `render_into` does this by itself. A host that draws the display
+    /// list with its own `FatmapRenderer` (rf-app's render thread) calls
+    /// it before `prepare_frame`, on the UI thread: the targets' pixels
+    /// are images of the UI.
+    pub fn fill_cpu_targets(&mut self) {
+        if self.target_jobs.is_empty() {
+            return;
+        }
+        rf_trace::zone!("targets.fill");
+        let threads = self.threads;
+        let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
+        self.run_target_jobs(&mut renderer);
+        self.renderer = Some(renderer);
+    }
+
+    /// The thread count of the CPU renderer (`Ui::with_threads`; 0: all cores).
+    pub fn render_threads(&self) -> u32 {
+        self.threads
     }
 
     /// Update, then render to a new surface (`width x height` logical pixels).
@@ -893,9 +1040,17 @@ mod placing_tests;
 #[cfg(test)]
 mod space3d_tests;
 #[cfg(test)]
+mod html_tests;
+#[cfg(test)]
+mod web_tests;
+#[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]
+mod invalidation_tests;
+#[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod scrollbar_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

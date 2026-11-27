@@ -5,7 +5,9 @@
 //! second. New formats are new providers; an app can add its own or replace
 //! a built-in one (same id).
 //!
-//! Built-in decoders ([`Registry::standard`]):
+//! Built-in decoders ([`Registry::standard`]). PNG is always built; each
+//! other format has a Cargo feature of the same name (all on by default),
+//! so an app can leave out the decoders it does not need:
 //!
 //! | id | formats |
 //! |---|---|
@@ -36,29 +38,53 @@
 //! (github.com/xls/pandite, same author, MIT). PNG, JPEG, GIF, WebP, TIFF,
 //! BC6H/BC7, inflate and QOI are written for rf-image.
 
+// Shared helpers that only some decoders use are unused when those
+// decoders are left out; the linker drops them.
+#![cfg_attr(
+    not(all(
+        feature = "jpeg", feature = "webp", feature = "gif", feature = "tiff", feature = "bmp", feature = "ico",
+        feature = "tga", feature = "qoi", feature = "psd", feature = "hdr", feature = "dds"
+    )),
+    allow(dead_code, unused_imports)
+)]
+
 mod anim;
+#[cfg(feature = "bmp")]
 mod bmp;
+#[cfg(feature = "dds")]
 mod bptc;
 pub mod color;
+#[cfg(feature = "dds")]
 mod dds;
 mod deep;
 mod exif;
+#[cfg(feature = "gif")]
 mod gif;
+#[cfg(feature = "hdr")]
 mod hdr;
+#[cfg(feature = "ico")]
 mod ico;
 mod image;
 pub mod inflate;
+#[cfg(feature = "jpeg")]
 pub mod jpeg;
+#[cfg(feature = "jpeg")]
 mod ljpeg;
 mod orient;
 pub mod png;
 mod provider;
+#[cfg(feature = "psd")]
 mod psd;
+#[cfg(feature = "qoi")]
 mod qoi;
+#[cfg(feature = "dds")]
 mod texture;
+#[cfg(feature = "tga")]
 mod tga;
+#[cfg(feature = "tiff")]
 mod tiff;
 mod util;
+#[cfg(feature = "webp")]
 mod webp;
 
 pub use anim::{AnimFrame, AnimatedImage, AnimationDecoder};
@@ -73,22 +99,34 @@ pub use provider::{
 
 /// The built-in encoders.
 pub mod encoders {
+    #[cfg(feature = "bmp")]
     pub use crate::bmp::BmpEncoder;
 }
 
 /// The built-in decoders, one value per format.
 pub mod decoders {
+    #[cfg(feature = "bmp")]
     pub use crate::bmp::BmpDecoder;
+    #[cfg(feature = "dds")]
     pub use crate::dds::DdsDecoder;
+    #[cfg(feature = "gif")]
     pub use crate::gif::GifDecoder;
+    #[cfg(feature = "hdr")]
     pub use crate::hdr::HdrDecoder;
+    #[cfg(feature = "ico")]
     pub use crate::ico::IcoDecoder;
+    #[cfg(feature = "jpeg")]
     pub use crate::jpeg::JpegDecoder;
     pub use crate::png::PngDecoder;
+    #[cfg(feature = "psd")]
     pub use crate::psd::PsdDecoder;
+    #[cfg(feature = "qoi")]
     pub use crate::qoi::QoiDecoder;
+    #[cfg(feature = "tga")]
     pub use crate::tga::TgaDecoder;
+    #[cfg(feature = "tiff")]
     pub use crate::tiff::TiffDecoder;
+    #[cfg(feature = "webp")]
     pub use crate::webp::WebpDecoder;
 }
 

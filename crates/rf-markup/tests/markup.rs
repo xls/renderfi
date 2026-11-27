@@ -365,8 +365,10 @@ fn unterminated_constructs() {
 
 #[test]
 fn declarations_and_bad_close_tags() {
-    let e = one_error("<!DOCTYPE html><a/>");
+    let e = one_error("<!ENTITY x><a/>");
     assert!(e.message.starts_with("'<!' declarations"));
+    // (the doctype of HTML is skipped: pasted pages start with it)
+    assert_eq!(rf_markup::parse_document("<!DOCTYPE html><a/>").unwrap().roots.len(), 1);
     let e = one_error("<a></a x>");
     assert_eq!(e.message, "expected '>' to end </a>; closing tags take no attributes");
     // The bad close tag is skipped, so <a> stays open.
@@ -418,7 +420,7 @@ fn bad_links_are_reported() {
     assert_eq!(
         msgs,
         [
-            "1:6: <link> needs rel=\"stylesheet\" or rel=\"component\" (other links are not supported)",
+            "1:6: <link> needs rel=\"stylesheet\", rel=\"component\" or rel=\"preset\" (other links are not supported)",
             "1:26: <link> needs href=\"file.css\"",
             "1:82: unknown attribute 'media' in <link>; it takes rel, href, on-load and on-error",
         ]

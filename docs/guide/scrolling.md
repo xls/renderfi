@@ -7,15 +7,56 @@ A node with `overflow: scroll` is a **scroll container**: its children can be la
 - **Rubber band.** A touchpad can pull the view a little past its edge; it springs back when the fingers leave. A fling that hits an edge bounces. This is on by default on macOS and off elsewhere.
 - **Snapping.** A container can come to rest where an item lines up (photos, pages, rows).
 - **Keys.** Arrows, Page Up, Page Down, Space, Home and End glide the scroll container around the focused node (unless an `on-key` handler is nearer).
+- **Scroll bars.** Drag the thumb, or click the track to page. See [Scroll bars](#scroll-bars).
 - **Reduced motion.** When the user asks the system for less motion, nothing glides, flings or bounces: the view jumps.
 
 A scroll only changes the scroll offset. It never restyles or lays out anything, so a scroll frame costs only a new display list, and virtual lists (`repeat` with `row-height`, `tree-view`) build only the rows that come into view. When nothing moves, `ui.is_animating()` is false and the app loop sleeps.
 
-The scroll bar is a thin thumb at the edge. A stylesheet sets its look with three variables, on `:root` or on one container: `--scrollbar-color` (default `#ffffff66`), `--scrollbar-size` (the thickness, default `5`, and `0` hides it) and `--scrollbar-radius` (default: half the size).
+## Scroll bars
+
+A scroll container shows a bar on each side it can scroll: a vertical bar at the right edge (the left edge when the container is right to left) and a horizontal bar at the bottom edge. A bar shows only when the content is larger than the view. It is a thin thumb that floats over the content, as overlay scroll bars do on macOS and in browsers.
+
+What the user can do with a bar:
+
+- **Drag the thumb.** A press on the thumb holds it. The thumb follows the pointer at the place where it was grabbed, also when the pointer leaves the bar, and the content moves with it at once (no glide). When the button goes up, a container with `scroll-snap-type` snaps.
+- **Click the track.** A press beside the thumb scrolls one page towards the pointer (a page is 87.5% of the view, as for Page Down). It glides, or jumps with reduced motion. While the button is held, the bar pages again after 0.35 s and then every 0.06 s, until the thumb reaches the pointer.
+- **Jump.** Shift+click on the track puts the middle of the thumb at the pointer, and the thumb is then held, so the user can go on dragging. macOS users who chose "Click in the scroll bar to: Jump to the spot" in the system settings get this with a plain click (and page with Shift+click). `RF_SCROLLBAR_JUMP=1` does the same on any system; in code it is `ScrollConfig::jump_to_click` (`ui.set_jump_to_click`).
+- **Hover.** While the pointer is over a bar, the thumb gets thicker and a faint track shows. The thumb has its own color under the pointer and while it is held.
+
+A bar is on top of the content under it: a press there never reaches a row or a button below, and the pointer shows the default arrow. The strip that takes the pointer is as wide as the thickest thumb plus a small gap on both sides (14 px by default). A hidden bar (`--scrollbar-size: 0`) takes nothing; the wheel, touchpads and keys still scroll.
+
+A stylesheet sets the look with variables, on `:root` or on one container:
+
+| variable | default | what |
+|---|---|---|
+| `--scrollbar-color` | `#ffffff66` | the thumb |
+| `--scrollbar-size` | `5` | the thumb's thickness; `0` hides the bars |
+| `--scrollbar-radius` | half the thickness | the corners |
+| `--scrollbar-hover-size` | the size + 3 | the thickness under the pointer and while held |
+| `--scrollbar-hover-color`, `--scrollbar-active-color` | the color, stronger | the thumb under the pointer, and held |
+| `--scrollbar-track-color` | the color, faint | the track under the pointer |
 
 ```css
-:root { --scrollbar-color: #00000055; --scrollbar-size: 8; --scrollbar-radius: 4 }
+:root { --scrollbar-color: #00000055; --scrollbar-size: 6; --scrollbar-hover-size: 10 }
 ```
+
+Screen readers see each bar as a `scrollbar` with the scroll position as its value, from 0 to the largest offset; setting the value (AT-SPI `SetCurrentValue`) scrolls there. In code: the bars are children of the container in `ui.accessibility_tree()` (virtual ids `scrollbar::ACCESS_VERTICAL` and `ACCESS_HORIZONTAL`), and `ui.access_set_value(container, id, value)` scrolls.
+
+### Scroll bars in native widgets
+
+A native widget that scrolls on its own (the data grid, the code editor) uses the same bars through `renderfi::scrollbar`. It keeps a `Scrollbar` per bar, and describes the bar's place and range with a `BarGeom` at each call:
+
+| call | when |
+|---|---|
+| `bar.widget_press(cx, &geom, &style, x, y, mods, pos)` | a primary press; `Some(new position)` when the bar took it (keep sending it the moves) |
+| `bar.widget_drag(cx, &geom, &style, x, y, pos)` | a move while the bar holds the pointer |
+| `bar.release()` | the button went up |
+| `bar.widget_hover(cx, Some(&geom), &style, Some((x, y)))` | a move without a press, or a leave (`None`) |
+| `bar.widget_frame(cx, Some(&geom), &style, pos)` | `Event::Frame`: the glide of a page and the pages of a held track |
+| `bar.paint(&geom, &style).rects()` | the rectangles to draw: the track, then the thumb |
+| `geom.describe(builder, id)` | the bar for screen readers; their new value comes as `Event::AccessSetValue` |
+
+`cx.scrollbar_style("grid-", base)` reads the look from the `--grid-scrollbar-*` variables, and `cx.scroll_config()` tells about reduced motion and jumping. The widget only stores the position it gets back. The code editor's bar also shows marks for find matches and problems: a click on a mark jumps there, as Shift+click does.
 
 ## The CSS
 

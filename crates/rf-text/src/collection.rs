@@ -105,7 +105,7 @@ impl FontCollection {
     #[inline]
     pub fn get(&self, id: FontId) -> Option<&Font> {
         if id.0 & FontId::SYSTEM != 0 {
-            return self.system.as_ref()?.font(id.face().0 & !FontId::SYSTEM);
+            return self.system()?.font(id.face().0 & !FontId::SYSTEM);
         }
         self.fonts.get(id.face().0 as usize)
     }
@@ -127,9 +127,10 @@ impl FontCollection {
     /// Use the fonts installed on this system: for characters the added
     /// fonts lack, and for families asked for by name
     /// ([`FontCollection::match_family`]). Cheap: nothing is read until it
-    /// is needed.
+    /// is needed. Without the `system-fonts` feature this does nothing:
+    /// only the fonts added by the app are used.
     pub fn enable_system_fonts(&mut self) {
-        if self.system.is_none() {
+        if cfg!(feature = "system-fonts") && self.system.is_none() {
             self.system = Some(Arc::new(System::new(None)));
             self.forget();
         }
@@ -137,13 +138,30 @@ impl FontCollection {
     /// Like [`FontCollection::enable_system_fonts`] with a given index (a
     /// scan of chosen folders: tests, or fonts an app ships as files).
     pub fn set_system_fonts(&mut self, index: FontIndex) {
-        self.system = Some(Arc::new(System::new(Some(index))));
+        if cfg!(feature = "system-fonts") {
+            self.system = Some(Arc::new(System::new(Some(index))));
+        }
         self.forget();
     }
+    /// The system fonts, when they are on. Without the `system-fonts`
+    /// feature always `None`, so the code that reads them is left out.
+    #[inline]
+    fn system(&self) -> Option<&Arc<System>> {
+        if cfg!(feature = "system-fonts") { self.system.as_ref() } else { None }
+    }
+
     /// True after [`FontCollection::enable_system_fonts`].
     pub fn has_system_fonts(&self) -> bool {
-        self.system.is_some()
+        self.system().is_some()
     }
+    /// True when `other` is a clone of this collection (or the other way
+    /// round) and neither changed since: they give the same font for
+    /// every id. Cheap. A render thread uses it to keep one clone for many
+    /// frames.
+    pub fn same_as(&self, other: &FontCollection) -> bool {
+        Arc::ptr_eq(&self.memo, &other.memo) && self.fonts.len() == other.fonts.len() && self.fallbacks == other.fallbacks
+    }
+
     /// Drop the remembered answers (the fonts changed). Clones made before
     /// keep theirs.
     fn forget(&mut self) {
@@ -277,7 +295,7 @@ impl FontCollection {
     /// The index of installed fonts, when system fonts are on. The first
     /// call reads it (from its cache file when that is up to date).
     pub fn system_index(&self) -> Option<&FontIndex> {
-        self.system.as_ref().map(|s| s.index())
+        self.system().map(|s| s.index())
     }
 
     /// The outline of a glyph as `id` asks for it: fitted to the pixel grid
@@ -327,7 +345,7 @@ impl FontCollection {
 
     /// The glyph of `ch` in the best system font for text that wants `want`.
     fn system_glyph(&self, ch: char, want: &Want) -> Option<(FontId, GlyphId)> {
-        let system = self.system.as_ref()?;
+        let system = self.system()?;
         let face = system.pick(ch, want)?;
         let font = system.font(face)?;
         let glyph = font.glyph_id(ch)?;
@@ -354,7 +372,7 @@ impl FontCollection {
                 return (Self::tagged(font, id.with(preferred.0 & SYNTH), g), g);
             }
         }
-        if self.system.is_some()
+        if self.system().is_some()
             && let Some(found) = self.system_glyph(ch, &self.traits(preferred))
         {
             return found;
@@ -378,7 +396,7 @@ impl FontCollection {
         if let Some(found) = chain(false) {
             return found;
         }
-        if self.system.is_some()
+        if self.system().is_some()
             && let Some(found) = self.system_glyph(ch, &Want { emoji: true, ..self.traits(preferred) })
             && self.get(found.0).is_some_and(Font::has_color)
         {

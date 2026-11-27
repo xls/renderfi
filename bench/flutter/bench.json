@@ -1,0 +1,11 @@
+{
+  "toolkit": "flutter",
+  "version": ["flutter", "--version"],
+  "check": ["build/linux/x64/release/bundle/bench_flutter"],
+  "build": [["flutter", "build", "linux", "--release"]],
+  "run": ["build/linux/x64/release/bundle/bench_flutter", "{scenario}"],
+  "env": {},
+  "env_vsync_off": {},
+  "size": ["build/linux/x64/release/bundle"],
+  "scenarios": ["hello", "list", "form", "dashboard", "editor", "cards", "app"]
+}

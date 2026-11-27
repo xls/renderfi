@@ -167,7 +167,21 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         ascender: hhea_asc as f32,
         descender: hhea_desc as f32,
         line_gap: hhea_gap as f32,
+        ..FontMetrics::default()
     };
+    // where the font wants an underline (post) and a line through (OS/2)
+    if let Some(post) = find(b"post").map(|t| t.get(data))
+        && let (Some(pos), Some(thick)) = (i16_at(post, 8), i16_at(post, 10))
+        && thick > 0
+    {
+        (metrics.underline_position, metrics.underline_thickness) = (pos as f32, thick as f32);
+    }
+    if let Some(os2) = find(b"OS/2").map(|t| t.get(data))
+        && let (Some(size), Some(pos)) = (i16_at(os2, 26), i16_at(os2, 28))
+        && size > 0
+    {
+        (metrics.strikeout_position, metrics.strikeout_thickness) = (pos as f32, size as f32);
+    }
     if let Some(os2) = find(b"OS/2").map(|t| t.get(data))
         && let (Some(sel), Some(a), Some(d), Some(g)) =
             (u16_at(os2, 62), i16_at(os2, 68), i16_at(os2, 70), i16_at(os2, 72))
@@ -204,7 +218,8 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         sbix: find(b"sbix"),
         svg: find(b"SVG "),
     };
-    let has_color = color.any();
+    // without the `color-emoji` feature colour fonts draw their outlines, in one colour
+    let has_color = cfg!(feature = "color-emoji") && color.any();
 
     Ok(FontInfo {
         metrics,

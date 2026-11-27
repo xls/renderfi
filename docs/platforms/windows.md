@@ -218,7 +218,7 @@ Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
      picks one when the program starts. `RF_PLATFORM_LOG=1` (or
      `RF_RENDER_LOG=1`) prints the choice and the number of CPU cores when
      the first CPU renderer is made, for example
-     `fatmap 0.12.0, SIMD avx2 (best for this CPU: avx2), 32 CPU cores, threads on`.
+     `fatmap 0.13.0, SIMD avx2 (best for this CPU: avx2), 32 CPU cores, threads on`.
    - `fatmap.lib` is about 4 MB: `/Z7` puts the debug information into the
      object files. It is not linked into the program.
    - A new `CC` or `AR` makes cargo build fatmap again.
@@ -227,7 +227,7 @@ Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
 3. **Build and run.**
 
    ```bat
-   git submodule update --init
+   scripts\bootstrap.cmd
    cargo run --release -p modeler
    cargo run --release -p multiwindow
    cargo run --release -p rf-platform --example window
@@ -295,6 +295,7 @@ The module documentation has the details; start with
 | clipboard | text, HTML ("HTML Format"), PNG ("PNG"), files (`CF_HDROP`), own formats by MIME name (`formats.rs`) |
 | drag and drop | OLE: an `IDropTarget` per window, `DoDragDrop` for drags out; COM by hand (`dnd.rs`, `com.rs`) |
 | popups | owned windows that never become active; a menu gets the keys of its parent (`window.rs`) |
+| pointer lock | `Window::set_pointer_lock`: `ClipCursor` holds the cursor on one pixel (set again after a move or resize), no cursor is shown, and raw mouse input (`RegisterRawInputDevices`, `WM_INPUT`) gives the moves as `PointerDelta`; `WM_KILLFOCUS` ends it (`input.rs`) |
 | dark mode | the title bar follows the system (`DWMWA_USE_IMMERSIVE_DARK_MODE`); `Platform::appearance()` has dark or light, the accent color, less motion and high contrast (`settings.rs`) |
 | LCD text | `Window::subpixel()` from the ClearType settings and the monitor's rotation |
 
@@ -372,6 +373,16 @@ fails, run again with `RF_PLATFORM_LOG=1` and keep the output.
       the right way.
 - [ ] Cursors: the text cursor over text fields, resize cursors on
       splitters, the hand on links.
+- [ ] Pointer lock (the `window` example, key L): the cursor goes away,
+      `PointerDelta` events come and no `PointerMoved`, the gradient
+      follows the mouse without end in both directions, clicks and the
+      wheel still print. L again: the cursor is back where it was.
+- [ ] While locked, Alt+Tab away: `PointerLockChanged { locked: false }`
+      is printed and the cursor is free and visible in the other program.
+      The same with the Windows key and with Win+Left (the window moves:
+      the cursor stays hidden and held).
+- [ ] Over a remote desktop session (positions instead of moves): the
+      deltas are small and follow the hand, with no jump at the start.
 
 **Keyboard**
 
@@ -380,7 +391,7 @@ fails, run again with `RF_PLATFORM_LOG=1` and keep the output.
       Down, Insert, Escape, F1 to F12 arrive as keys.
 - [ ] Shortcuts: Ctrl+C, Ctrl+V, Ctrl+Z work and type no character.
 - [ ] Key repeat: holding a key gives `repeat: true` events.
-- [ ] The keypad with Num Lock on (digits) and off (arrows).
+- [ ] The keypad with Num Lock on (digits, as `Key::Numpad`) and off (arrows).
 - [ ] A layout with AltGr (German: AltGr+Q is `@`, AltGr+E is `€`): the
       character is typed and no Ctrl+Alt shortcut runs. The example
       prints the key events with `ctrl: false, alt: false`.
@@ -449,6 +460,18 @@ says how the renderer works.
 
 ### What is done
 
+- **fatmap 0.13: no large allocations per frame, and a scissor.** A round
+  clip had a mask of the size of the window, allocated and freed in every
+  pass; the Windows heap gives such blocks back to the system, so every
+  frame paid page faults for them (67,000 per frame in the modeler's
+  slider drag at 4K, measured on the Windows PC with fatmap 0.12). Now a
+  mask is as large as its clip and fatmap keeps masks and buffers for the
+  next frame (`RF_CPU_CACHE_MB`, 96 MB by default). Changed boxes are
+  drawn in place with `fm2d_set_scissor`; the second surface and the copy
+  are gone. On Linux with a heap that gives memory back like the Windows
+  one, the slider drag at 4K went from 23 ms and 17,000 page faults to
+  1 ms and 17. Not measured on Windows yet: run `cpu_bench` there and
+  compare the page faults per frame.
 - **A crash is fixed.** `Soft3d::resize` (the CPU 3D views of the modeler)
   freed its color and depth buffers before fatmap copied the last MSAA
   samples into them: fatmap wrote into freed memory each time a 3D view
@@ -490,22 +513,23 @@ says how the renderer works.
    `cargo clean --release -p fatmap-sys`): which compiler was used. Then
    the bench once with `cl` and once with clang-cl (`CC` picks one).
 4. In the app with the profiler: the zones `cpu.render`, `cpu.damage`,
-   `cpu.record`, `cpu.flush`, `cpu.copy`, `cpu.text`, `cpu.shadow`,
+   `cpu.record`, `cpu.flush`, `cpu.text`, `cpu.shadow`,
    `cpu.image` and `cpu.present`. `RF_SHOW_DAMAGE=1` tints what is drawn
    again: a hover should tint a button, not the window.
 
 ### Allocations per frame (Linux, modeler at 3840x2160 scale 2)
 
 - Rust side: 2 to 4 allocations for a hover or a click (0.5 to 0.9 KB,
-  from the damage list and the tracker). The first frame that draws a
-  changed box allocates the work surface once (lazy memory).
+  from the damage list and the tracker).
 - fatmap surfaces: 0 for a hover, a click and an animation; one or two
   per line of text that changed (a slider that shows its value: about 9).
-- Not counted by the bench: fatmap's own `malloc` calls. The known large
-  ones are the clip masks (one of the size of the target per round clip
-  that is still drawn as a mask, in every pass) and the pattern copy of a
-  picture that fills a round clip (once per picture version). Count them
-  on Windows with a heap profiler (WPA "Heap" or VS "Memory Usage").
+- Not counted by the bench: fatmap's own `malloc` calls. Since fatmap
+  0.13 a frame that draws what the last one drew makes none: clip masks
+  are as large as their clip and are kept for the next frame, like the
+  command list and the workers' buffers. What is left is the pattern copy
+  of a picture that fills a round clip (once per picture version) and the
+  paths and gradients renderfi makes per frame (small). The bench prints
+  page faults per frame: near 0 for a hover, a click and an animation.
 
 ### Not done
 
@@ -519,19 +543,6 @@ says how the renderer works.
   that could only be type-checked here. Measure `cpu.present` first; GDI
   with small boxes may be fast enough.
 - **macOS** still gives the layer a new image of the whole frame.
-- **The mask of a round clip in fatmap.** `fm_clip_impl` (fm2d_ctx.c)
-  makes `fm_surface_create(target width, target height, A8)` for every
-  clip that is not a whole-pixel rectangle: a `malloc` and a `memset` of
-  the whole target, though only the clip's box is used. Making the mask
-  as large as the clip's box, or keeping the buffers in the context,
-  removes the last large per-frame allocation. This is a change in
-  fatmap itself (the user's project), not in renderfi.
-- **A scissor in fatmap.** fatmap cuts shapes at the clip before it
-  computes coverage, so a shape under a smaller clip can differ in the
-  last bit. That is why changed boxes are drawn into a second surface
-  and copied. A scissor that only limits where pixels are written (the
-  strips already do this for rows) would make the second surface
-  unnecessary.
 - **GPU backends** do not use the damage yet. `Renderer::damage` and
   `rf_render::DamageTracker` are there for them.
 

@@ -266,7 +266,8 @@ impl Bridge {
     /// Starts the bridge for this OS. `wake` is called from the bridge's
     /// threads when there is something for the UI thread (a request, or a
     /// screen reader started); it should wake the event loop (with
-    /// rf-platform: `Waker::wake`).
+    /// rf-platform: `Waker::wake`). Without the `bridge` feature this is
+    /// [`Bridge::off`].
     pub fn start(options: Options, wake: impl Fn() + Send + Sync + 'static) -> Bridge {
         let off = match std::env::var("RF_ACCESSIBILITY").as_deref() {
             Ok("0") => true,
@@ -275,7 +276,8 @@ impl Bridge {
         };
         let force = options.force || std::env::var("RF_ACCESSIBILITY").as_deref() == Ok("1");
         let mut b = Bridge::with_wake(Arc::new(wake), &options);
-        if !off {
+        // (without the `bridge` feature the OS code is left out)
+        if cfg!(feature = "bridge") && !off {
             b.post = backend::start(Options { force, ..options }, b.link.clone());
         }
         b
@@ -496,6 +498,14 @@ pub fn apply(ui: &mut Ui, request: Request) -> Vec<Action> {
             let mut out = ui.input(Input::Key { key: Key::Char('a'), pressed: true, mods: ctrl });
             out.extend(ui.insert_text(&text));
             out
+        }
+        // a scroll bar (or a native widget's part with a number) takes the value itself
+        Request::SetValue(id, v) if id.part != 0 => {
+            if ui.access_set_value(id.node, id.part, v) {
+                ui.take_actions()
+            } else {
+                Vec::new()
+            }
         }
         Request::SetValue(id, v) => {
             let handler = |p: &str| ui.get(id.node, p).ok().and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(Arc::<str>::from));

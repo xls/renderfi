@@ -137,19 +137,20 @@ mod target;
 
 pub use atlas::{Atlas, Page, PageFormat, Region};
 pub use backend::{
-    Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, draw_count, draws, mipmap_quads,
-    clear_color, pipelines_needed, plan_uploads, read_back,
+    Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, PresentMode, clear_color, draw_count, draws,
+    mipmap_quads, pipelines_needed, plan_uploads, read_back,
 };
 pub use backend::{
-    CachedMesh, FrameStats, LayerTextures, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, mesh_vertices,
-    premultiplied_rgba, straight_rgba,
+    ArcCache, CachedMesh, FrameStats, LayerTextures, MeshCache, PipelineKind, ReadSource, TargetFill, TargetRead, TargetReads, TargetState, TargetTable, TargetWork, TextureCache,
+    premultiplied_rgba, straight_pixels, straight_rgba,
 };
 pub use boxes::{BOX_BORDER, BOX_FILL_MASK, BOX_PATTERN, BOX_REPEAT, BOX_SIDE_COLORS, KIND_BOX, KIND_BOX_SHADOW, SHADOW_INSIDE, SHADOW_OUTSIDE};
+pub use crate::mesh3d::{MESH_VERTEX_SIZE, MeshPush, MeshState};
 pub use layers::{
     Clear, FLAG_BACKDROP, FLAG_BLEND_MASK, FLAG_CLAMP, FLAG_DEVICE, FLAG_DOWN, FLAG_MASK, FLAG_MATRIX, FLAG_RADII, FLAG_REPLACE, KEEP_FRAMES, LAYER_PAGE, LayerTexture,
     MAX_LAYER_TEXTURES, Step,
 };
-pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
+pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer};
 
 use crate::fatmap::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
@@ -369,7 +370,7 @@ pub struct Frame<'a> {
 
 /// View plain `repr(C)` data as bytes for an upload.
 pub fn as_bytes<T: Copy>(data: &[T]) -> &[u8] {
-    // SAFETY: only used with `Instance` and `Clip`, which have no padding.
+    // SAFETY: only used with plain data without padding (`Instance`, `Clip`, `MeshVertex`, indices).
     unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, std::mem::size_of_val(data)) }
 }
 

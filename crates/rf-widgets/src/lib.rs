@@ -32,18 +32,60 @@
 //! - [`skin`]: whole looks for all of the above as plain CSS files, to
 //!   switch at run time.
 
+// Helpers that only some groups use are unused when those groups are off.
+#![cfg_attr(
+    not(all(
+        feature = "basic", feature = "tree-view", feature = "data-grid", feature = "property-grid", feature = "dock", feature = "pickers",
+        feature = "code-editor", feature = "node-graph", feature = "skins"
+    )),
+    allow(dead_code, unused_imports)
+)]
+
+#[cfg(feature = "basic")]
 pub mod carousel;
+#[cfg(feature = "code-editor")]
 pub mod code;
+#[cfg(feature = "data-grid")]
 pub mod datagrid;
+#[cfg(feature = "dock")]
 pub mod dock;
+mod missing;
+#[cfg(feature = "basic")]
+mod off;
+#[cfg(all(feature = "basic", not(feature = "data-grid")))]
+use off::datagrid;
+#[cfg(feature = "node-graph")]
 pub mod nodegraph;
+#[cfg(any(feature = "tree-view", feature = "data-grid"))]
 mod reuse;
 pub mod skin;
 pub mod tree;
+#[cfg(feature = "basic")]
 pub mod widgets;
 
+#[cfg(feature = "basic")]
 pub use widgets::{
-    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, TOOLTIP_DELAY, Widgets, accordion, breadcrumbs, check, color, combo, date,
-    date_picker, dialog, menu, number, password, property_grid, progress, radio, register, ruler, search, select, shortcut, slider, snap, tabs, time_picker, toast, toolbar,
-    tree_view,
+    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, TOOLTIP_DELAY, Widgets, accordion, breadcrumbs, check, combo, dialog, menu, number,
+    password, progress, radio, ruler, search, select, shortcut, slider, snap, tabs, toast, toolbar,
 };
+#[cfg(feature = "pickers")]
+pub use widgets::{color, date, date_picker, time_picker};
+#[cfg(feature = "property-grid")]
+pub use widgets::property_grid;
+#[cfg(feature = "tree-view")]
+pub use widgets::tree_view;
+
+/// Register the node types and icons of every widget group this build has
+/// (see the crate's Cargo features). Call it once, before loading markup
+/// that uses them. Markup that uses a widget of a group that is off gets
+/// an error that names the feature to turn on.
+pub fn register(ui: &mut renderfi::Ui) -> Result<(), renderfi::Error> {
+    #[cfg(feature = "basic")]
+    widgets::register(ui)?;
+    #[cfg(feature = "data-grid")]
+    datagrid::register(ui)?;
+    #[cfg(feature = "code-editor")]
+    code::register(ui)?;
+    missing::explain(ui);
+    Ok(())
+}

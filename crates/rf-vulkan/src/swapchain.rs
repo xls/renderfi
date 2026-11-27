@@ -2,18 +2,29 @@
 //!
 //! The host gives raw window handles (Wayland, Xlib or Win32). The swapchain is made
 //! on the first `present` and made again when the size changes or the window
-//! system says it is out of date. Present mode is FIFO (vsync), or with
-//! `set_vsync(false)` a mode that never waits for the display (mailbox,
-//! else immediate).
+//! system says it is out of date. The present mode is the target's
+//! [`PresentMode`]: FIFO by default.
+//!
+//! A present never blocks without limit: when the window system gives no
+//! image within [`ACQUIRE_TIMEOUT`] (a hidden Wayland window with FIFO
+//! never gives one), the frame is left out ([`SwapchainTarget::skipped`])
+//! and the caller draws again at its next frame.
 
 use crate::gpu::{Error, Gpu, check, enumerate};
 use crate::vk::*;
 use crate::{Attachment, VulkanRenderer};
+use rf_render::gpu::PresentMode;
 use rf_render::{DisplayList, Overlay};
 use rf_text::FontCollection;
 use std::ffi::{c_ulong, c_void};
 use std::ptr::null;
 use std::sync::Arc;
+
+/// The longest wait for the window's next image, in nanoseconds: 100 ms.
+/// An app that draws on its frame clock never waits here at all (the
+/// display said that it takes a frame); this only bounds the wait when
+/// the window system holds every image back.
+pub const ACQUIRE_TIMEOUT: u64 = 100_000_000;
 
 /// A window the renderer presents to. Drop it before the window is destroyed.
 pub struct SwapchainTarget {
@@ -34,13 +45,14 @@ pub struct SwapchainTarget {
     drawn: Vec<VkSemaphore>,
     /// The swapchain no longer fits the window: make a new one next frame.
     stale: bool,
-    /// Wait for the display (FIFO). Off: a present never blocks.
-    vsync: bool,
     /// The window is transparent: ask for a swapchain whose alpha the
     /// window system reads (premultiplied).
     transparent: bool,
     /// The swapchain's alpha is read by the window system.
     alpha: bool,
+    mode: PresentMode,
+    /// The last present left its frame out: no image came in time.
+    skipped: bool,
 }
 
 // SAFETY: as for the renderer: plain handles, used through `&mut`.
@@ -102,9 +114,10 @@ impl VulkanRenderer {
             acquired: Vec::new(),
             drawn: Vec::new(),
             stale: true,
-            vsync: true,
             transparent: false,
             alpha: false,
+            mode: PresentMode::default(),
+            skipped: false,
         };
         let fns = gpu.surface_fns.as_ref().ok_or_else(|| missing("VK_KHR_surface"))?;
         gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
@@ -133,7 +146,9 @@ impl VulkanRenderer {
     /// Draw `list` into the window and show it. `width` and `height` are the
     /// window size in device pixels; a change makes a new swapchain.
     /// `scale` = device pixels per logical pixel; `clear` is straight alpha
-    /// 0xAARRGGBB. Blocks for vsync when the GPU is more than two frames behind.
+    /// 0xAARRGGBB. Waits for the GPU when it is two frames behind, and for
+    /// the window's next image at most [`ACQUIRE_TIMEOUT`] (then the frame
+    /// is left out: [`SwapchainTarget::skipped`]).
     #[allow(clippy::too_many_arguments)]
     pub fn present(
         &mut self,
@@ -177,8 +192,15 @@ impl VulkanRenderer {
             if target.stale || target.requested != (width, height) {
                 target.recreate(width, height)?;
             }
-            let result =
-                unsafe { (fns.vkAcquireNextImageKHR)(gpu.device, target.swapchain, u64::MAX, target.acquired[slot], VK_NULL_HANDLE, &mut index) };
+            let result = unsafe {
+                (fns.vkAcquireNextImageKHR)(gpu.device, target.swapchain, ACQUIRE_TIMEOUT, target.acquired[slot], VK_NULL_HANDLE, &mut index)
+            };
+            target.skipped = result == VK_TIMEOUT || result == VK_NOT_READY;
+            if target.skipped {
+                // No image in time: nothing was recorded and the slot's
+                // semaphore is untouched. The caller draws again later.
+                return Ok(());
+            }
             if result == VK_ERROR_OUT_OF_DATE_KHR && attempt == 0 {
                 target.stale = true;
                 continue;
@@ -223,14 +245,11 @@ impl SwapchainTarget {
         (self.width, self.height)
     }
 
-    /// Show frames in step with the display (the default: FIFO), or as soon
-    /// as they are drawn (mailbox, else immediate, else FIFO when the window
-    /// system has nothing else). Off, a present never waits for the display:
-    /// a tool window (the profiler's) uses it, so that a hidden or covered
-    /// window cannot hold up the app's loop.
-    pub fn set_vsync(&mut self, on: bool) {
-        if self.vsync != on {
-            self.vsync = on;
+    /// How frames go to the display (see [`PresentMode`]; the default is
+    /// `Vsync`: FIFO). A change makes a new swapchain at the next frame.
+    pub fn set_present_mode(&mut self, mode: PresentMode) {
+        if self.mode != mode {
+            self.mode = mode;
             self.stale = true;
         }
     }
@@ -254,16 +273,29 @@ impl SwapchainTarget {
         self.alpha
     }
 
-    /// The present mode for `vsync`, from the ones the surface has.
-    fn present_mode(&self) -> i32 {
-        if self.vsync {
-            return VK_PRESENT_MODE_FIFO_KHR;
-        }
+    pub fn present_mode(&self) -> PresentMode {
+        self.mode
+    }
+
+    /// True when the last present left its frame out because the window
+    /// system gave no image in time: draw the frame again later.
+    pub fn skipped(&self) -> bool {
+        self.skipped
+    }
+
+    /// The Vulkan present mode for the target's mode, from the ones the
+    /// surface has. FIFO is always there.
+    fn vk_present_mode(&self) -> i32 {
+        let wanted: &[i32] = match self.mode {
+            PresentMode::Vsync => return VK_PRESENT_MODE_FIFO_KHR,
+            PresentMode::LowLatency => &[VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_FIFO_RELAXED_KHR],
+            PresentMode::Immediate => &[VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR],
+        };
         let Some(fns) = self.gpu.surface_fns.as_ref() else { return VK_PRESENT_MODE_FIFO_KHR };
         let modes: Vec<i32> =
             enumerate("vkGetPhysicalDeviceSurfacePresentModesKHR", |n, p| unsafe { (fns.vkGetPhysicalDeviceSurfacePresentModesKHR)(self.gpu.physical_device, self.surface, n, p) })
                 .unwrap_or_default();
-        [VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR].into_iter().find(|m| modes.contains(m)).unwrap_or(VK_PRESENT_MODE_FIFO_KHR)
+        wanted.iter().copied().find(|m| modes.contains(m)).unwrap_or(VK_PRESENT_MODE_FIFO_KHR)
     }
 
     fn semaphore(&self) -> Result<VkSemaphore, Error> {
@@ -343,7 +375,7 @@ impl SwapchainTarget {
             imageSharingMode: VK_SHARING_MODE_EXCLUSIVE,
             preTransform: caps.currentTransform,
             compositeAlpha: alpha,
-            presentMode: self.present_mode(), // FIFO is always supported
+            presentMode: self.vk_present_mode(),
             clipped: 1,
             oldSwapchain: old,
             ..Default::default()

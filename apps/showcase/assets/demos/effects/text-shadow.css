@@ -1,0 +1,8 @@
+/* text-shadow: a soft drop shadow, a neon glow that flickers, and a hard
+   offset shadow. */
+.e-tshadow .soft { font-size: 32; font-weight: bold; text-shadow: 0 3px 6px rgba(0, 0, 0, 0.6) }
+.e-tshadow .neon { font-size: 36; font-weight: bold; color: #c9f5ff;
+                   text-shadow: 0 0 4px #4ad8ff, 0 0 12px #4ad8ff, 0 0 24px #1a7fff;
+                   animation: e-tshadow-flicker 3s linear infinite }
+.e-tshadow .hard { font-size: 32; font-weight: bold; color: #f0b429; text-shadow: 3px 3px 0 #8f2a24 }
+@keyframes e-tshadow-flicker { from { opacity: 1 } 45% { opacity: 1 } 47% { opacity: 0.4 } 49% { opacity: 1 } to { opacity: 1 } }

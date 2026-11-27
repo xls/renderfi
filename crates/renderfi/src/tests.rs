@@ -601,9 +601,17 @@ fn a_property_change_restyles_only_what_it_can_reach() {
     ui.set(p, "color", "#ff0000").unwrap();
     assert_eq!(ui.update(300.0, 100.0).styled, 4);
     assert_eq!(ui.layout(a).unwrap().style.text.color, 0xFFFF_0000);
-    // a new child: its parent's subtree (first-child and last-child may change)
+    // a new child: the child and its parent (no rule looks at positions)
     ui.add(Some(p), "box", "").unwrap();
-    assert_eq!(ui.update(300.0, 100.0).styled, 5);
+    assert_eq!(ui.update(300.0, 100.0).styled, 2);
+    // with a rule that does, the children that became or stopped being
+    // the first too: the parent, the moved child and the old first child
+    // (no rule has :last-child: the new last child keeps its style)
+    ui.set_stylesheet("s", ".leaf:first-child { width: 12 }").unwrap();
+    ui.update(300.0, 100.0);
+    ui.insert_child(p, 0, ui.context().node(p).unwrap().children[3]).unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 3);
+    assert_eq!(ui.layout(a).unwrap().rect.width, 0.0);
 }
 
 #[test]
@@ -692,7 +700,7 @@ fn rich_text_spans() {
     let t = ui.find("t").unwrap();
     let l = ui.layout(t).unwrap();
     // "Hello ", "bold", " and ", "red", " ", "x = 1": the space between </span> and <code> is kept
-    assert_eq!(l.spans.len(), 6, "{:?}", l.spans);
+    assert_eq!(l.spans().len(), 6, "{:?}", l.spans());
     let text = l.text.as_ref().unwrap();
     assert_eq!(text.lines.len(), 1);
     // the red span is drawn red
@@ -1509,7 +1517,7 @@ fn boxes_flow_in_text() {
     let text = t.text.clone().unwrap();
     assert_eq!(text.lines.len(), 1);
     assert_eq!(text.inlines.len(), 3);
-    assert_eq!(t.spans.len(), 4, "the text around the boxes: {:?}", t.spans);
+    assert_eq!(t.spans().len(), 4, "the text around the boxes: {:?}", t.spans());
     // in text order, each between the letters around it
     let (ctrl, key, save) = (node(&ui, "ctrl").rect, node(&ui, "s").rect, node(&ui, "save").rect);
     let glyph_x = |cluster: usize| t.content.x + text.glyphs.iter().find(|g| g.cluster == cluster).unwrap().x;
@@ -3430,4 +3438,39 @@ fn focus_visible_matches_keyboard_focus_and_text_fields() {
     let a = ui.find("a");
     ui.focus(a);
     assert_eq!(ring(&mut ui, "a"), 2.0);
+    // focus given again to the focused node (a widget does that after a
+    // click) keeps how it shows
+    click(&mut ui, 10.0, 30.0);
+    assert_eq!(ring(&mut ui, "b"), 0.0);
+    let b = ui.find("b");
+    ui.focus(b);
+    assert_eq!(ring(&mut ui, "b"), 0.0);
+}
+
+/// A sharp box-shadow right under a see-through box (a focus ring) is
+/// drawn only around the box, as in CSS: a ring, not a filled box under
+/// the text.
+#[test]
+fn a_focus_ring_shadow_is_a_ring() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r##"<box style="padding: 10">
+                 <box id="ring" style="width: 80; height: 20; border-radius: 4; box-shadow: 0 0 0 2px #ffffff"/>
+                 <box id="soft" style="width: 80; height: 20; box-shadow: 0 4px 8px #00000080"/>
+               </box>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    let cmds = ui.display_list().flatten().cmds;
+    let shadows: Vec<&rf_render::BoxShadow> = cmds.iter().filter_map(|c| if let rf_render::Cmd::BoxShadow(s) = c { Some(&**s) } else { None }).collect();
+    assert_eq!(shadows.len(), 2);
+    // the ring: the box grown by the spread, sharp, with the box cut out
+    let ring = shadows.iter().find(|s| s.color == 0xFFFF_FFFF).expect("the ring");
+    assert_eq!((ring.rect, ring.blur, ring.radii.as_uniform()), (rf_render::Rect::new(8.0, 8.0, 84.0, 24.0), 0.0, Some(6.0)));
+    // (the soft shadow of a see-through box is cut out too)
+    for s in shadows {
+        assert!(matches!(s.cut, rf_render::ShadowCut::Outside { rect, .. } if rect.width == 80.0 && rect.height == 20.0), "{s:?}");
+    }
 }

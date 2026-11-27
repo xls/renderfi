@@ -5,12 +5,37 @@ edition.workspace = true
 license.workspace = true
 description = "renderfi widgets built only on the public renderfi API: docking, menus, select, checkbox, toggle, slider, number field, color picker, tooltips"
 
+# Widget groups. `default` has them all; an app that wants fewer turns the
+# defaults off and lists the groups it uses. Markup that uses a widget of a
+# group that is off gets an error that names the feature.
+[features]
+default = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "code-editor", "node-graph", "skins"]
+# The `Widgets` router, popups and tooltips, and the form widgets: buttons,
+# select, menus, checkbox, toggle, radio, slider, number field, combo-box,
+# tabs, toolbar, dialogs, toasts, progress, accordion, breadcrumbs, search
+# and password fields, time ruler, shortcut field.
+basic = []
+tree-view = ["basic"]
+# The data-grid; its colour cells edit with the colour picker.
+data-grid = ["basic", "pickers"]
+# The property-grid; its colour rows use the colour picker.
+property-grid = ["basic", "pickers"]
+dock = []
+# The date, time and colour pickers.
+pickers = ["basic"]
+code-editor = ["dep:rf-syntax"]
+node-graph = []
+# The built-in skins (harbor, mono, slate) and skin switching.
+skins = ["basic"]
+
 [dependencies]
-renderfi = { path = "../renderfi" }
-rf-syntax = { path = "../rf-syntax" }
+renderfi = { path = "../renderfi", default-features = false }
+rf-syntax = { path = "../rf-syntax", optional = true }
 rf-trace = { path = "../rf-trace" }
 
 [dev-dependencies]
+# The tests and examples use renderfi with its default features (fonts).
+renderfi = { path = "../renderfi" }
 # The examples load the modeler, which has a timeline panel.
 rf-timeline = { path = "../rf-timeline" }
 # The UI test driver (the widget tests).

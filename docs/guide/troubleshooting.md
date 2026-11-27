@@ -63,7 +63,7 @@ Attribute names are property names. There is no `data-*`, `hidden`, `tabindex`, 
 An unknown property **inside** `style="..."` is reported as `unknown attribute 'style'`. Look at the declarations in it:
 
 ```html bad
-<box style="width: 20; text-decoration: underline"/>
+<box style="width: 20; float: left"/>
 ```
 
 ```text
@@ -73,7 +73,7 @@ An unknown property **inside** `style="..."` is reported as `unknown attribute '
 ### wrong value
 
 ```html bad
-<box style="width: 2em; flex-direction: diagonal"/>
+<box style="width: wide; flex-direction: row"/>
 ```
 
 ```text
@@ -151,13 +151,12 @@ pub fn braces_in_text_are_text() {
 A bad value is skipped and reported once. The rest of the rule still works.
 
 ```css bad
-.card { text-decoration: underline; width: 2em; gap: 4 8 }
+.card { border-image: none; width: wide; gap: 4 8 }
 ```
 
 ```text
-CSS: unknown property 'text-decoration'
-CSS: width: 2em: expected a length value, got string
-CSS: gap: 4 8: expected a float value, got string
+CSS: unknown property 'border-image'
+CSS: width: wide: expected a length value, got string
 ```
 
 The full list of what is and is not supported is in [CSS](css.md#what-is-not-supported).
@@ -239,8 +238,8 @@ Row keys become parts of data paths, so they must be letters, digits, `_` and `-
 pub fn stylesheet_errors_change_nothing() {
     let mut ui = Ui::new();
     ui.set_stylesheet("theme", ".a { color: #ff0000 }").unwrap();
-    let problems = ui.set_stylesheet("theme", ".a:not(.b) { color: blue }").unwrap_err();
-    assert_eq!(problems[0].to_string(), "1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :focus-visible, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host; the rule was skipped");
+    let problems = ui.set_stylesheet("theme", ".a::first-line { color: blue }").unwrap_err();
+    assert_eq!(problems[0].to_string(), "1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped");
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme"]); // the old sheet is still in place
 }
 ```
@@ -346,10 +345,10 @@ profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale)?;
 The CPU renderer (`RF_RENDERER=cpu`, or a machine without a usable GPU) draws only what changed since the last frame. A hover or a click costs well under a millisecond at any window size. If it is slow:
 
 - **Look at what is drawn again.** `RF_SHOW_DAMAGE=1` tints the boxes that each frame draws. A hover should tint one button. If the whole window is tinted in every frame, something changes everywhere: an animation on a large node, a new size, or a background that changes. More than 60% of the window is drawn as a full frame.
-- **Look at the zones** in the profiler: `cpu.render` is the whole render. Inside it, `cpu.damage` finds the changes, `cpu.record` gives the commands to the renderer, `cpu.flush` draws them (on all cores), `cpu.copy` copies the changed boxes, `cpu.text`, `cpu.shadow` and `cpu.image` make new text lines, shadows and pictures. `cpu.present` is the copy to the window.
-- **Round clips cost the most.** A node with `overflow: hidden` (or `scroll`) and a `border-radius` clips with round corners. Such a clip is free while everything inside is well inside it, and when a background or a picture covers it. It costs a mask of the size of the window when something inside crosses a corner. Use it where it shows, not on every container.
+- **Look at the zones** in the profiler: `cpu.render` is the whole render. Inside it, `cpu.damage` finds the changes, `cpu.record` gives the commands to the renderer, `cpu.flush` draws them (on all cores), `cpu.text`, `cpu.shadow` and `cpu.image` make new text lines, shadows and pictures. `cpu.present` is the copy to the window.
+- **Round clips cost the most.** A node with `overflow: hidden` (or `scroll`) and a `border-radius` clips with round corners. Such a clip is free while everything inside is well inside it, and when a background or a picture covers it. It costs a mask as large as the clip when something inside crosses a corner. Use it where it shows, not on every container.
 - **Large shadows that change size** are made again for each size: a panel with a `box-shadow` that is resized in every frame is slow.
-- **Check the build.** `RF_PLATFORM_LOG=1` prints one line when the renderer starts, like `fatmap 0.12.0, SIMD avx2 (best for this CPU: avx2), 32 CPU cores, threads on`. `SIMD scalar` on a modern CPU, or one core, is wrong. On Windows, the build prints a line when it uses `cl`: add the Visual Studio component "C++ Clang Compiler for Windows", which makes faster code and is then used by itself. `RF_BUILD_VERBOSE=1` shows the compiler and its flags. `fatmap.lib` is about 4 MB because `/Z7` keeps debug information in it; that is not linked into the program. A new `CC` or `AR` builds fatmap again; `cargo clean -p fatmap-sys` cleans only the dev profile (add `--release`).
+- **Check the build.** `RF_PLATFORM_LOG=1` prints one line when the renderer starts, like `fatmap 0.13.0, SIMD avx2 (best for this CPU: avx2), 32 CPU cores, threads on`. `SIMD scalar` on a modern CPU, or one core, is wrong. On Windows, the build prints a line when it uses `cl`: add the Visual Studio component "C++ Clang Compiler for Windows", which makes faster code and is then used by itself. `RF_BUILD_VERBOSE=1` shows the compiler and its flags. `fatmap.lib` is about 4 MB because `/Z7` keeps debug information in it; that is not linked into the program. A new `CC` or `AR` builds fatmap again; `cargo clean -p fatmap-sys` cleans only the dev profile (add `--release`).
 - **Measure without a window:** `cargo run --release -p renderfi --example cpu_bench` prints a full frame, each kind of command alone and the frames of a hover, a click, a drag, a scroll and an animation at three window sizes.
 
 ### the profiler's own window
@@ -358,6 +357,23 @@ The CPU renderer (`RF_RENDERER=cpu`, or a machine without a usable GPU) draws on
 - **It does not come back where it was.** On Wayland an app cannot place its windows: the compositor decides. The size comes back everywhere, the place on X11, Windows and macOS.
 - **The app's frame times jump when it opens.** They should not: its work is on the "profiler" lane. If your own zones show the viewer's work, check that you draw with `profiler.draw` (or `Renderer::draw_profiled`), not by hand, and that `profiler.frame` runs once per loop turn.
 - **It does not update.** It is paused (the dot is yellow), or the app's loop does not wake: add `profiler.timeout(&ui)` to the loop's timeout.
+
+## Motion stutters, or input feels late
+
+Look first: `RF_SHOW_FPS=1` shows the frame rate, the time between the last two frames, the frames the display took without a new frame of the app ("missed") and the time from input to the screen. The profiler has the lane "frame clock" and the counters `frame work ms`, `frame slack ms`, `present error ms` and `input latency ms`.
+
+| what you see | likely cause | what to do |
+|---|---|---|
+| "missed" grows while something animates, `frame work ms` is near the frame interval | a frame costs more than the display gives (4 ms at 240 Hz) | look at the frame in the profiler; on the CPU renderer see [the CPU renderer is slow](#the-cpu-renderer-is-slow); try `RF_RENDER_THREAD=1` when the renderer's part is the large one |
+| motion is uneven but nothing is missed | the animation is driven by your own time (`Instant::now()` in app code) | use `ui.now()`: inside a frame it is the time the frame is on the screen |
+| the frame rate is half the display's | the loop draws without the clock and with FIFO, or the app asks for a frame only every second display frame | use `FrameClock` (or `AppWindow`); do not sleep in the loop |
+| animations run at about 4 frames per second | the window system sends no frame events (a hidden or covered window gets none; that is right), or its events never come | `RF_FRAME_CLOCK=timer` uses a timer instead: if that fixes a visible window, report the window system and its version |
+| a frame is late now and then, right after the app started to animate | the clock finds how late a frame can start (one or two late frames, once) | nothing; `RF_FRAME_CLOCK=early` turns late starts off |
+| input feels a frame late on a slow display (60 Hz) | the compositor adds a frame; the clock already starts frames as late as it can where the window system reports (Wayland) | check `input to screen ms` in the profiler; compare with `RF_FRAME_CLOCK=off` and `RF_PRESENT_MODE=vsync` |
+| the picture tears | `RF_PRESENT_MODE=immediate` is set | use `low-latency` (the default) or `vsync` |
+| an idle app wakes up | something asks for frames: an animation that never ends (`animation: ... infinite` on a hidden node counts), a timer of your own | `ui.is_animating()` in the loop says so; the frame clock itself asks for nothing while it is false |
+
+To measure on your machine: `cargo run --release -p rf-app --example latency_bench` (it opens a window for three seconds), with the variables of [The frame clock](app-loop.md#the-frame-clock) to compare.
 
 ## Still stuck
 

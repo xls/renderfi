@@ -29,33 +29,145 @@ const CSS: &str = "
     [kind=note] { border-width: 2 }
     span.em { font-weight: bold }
     @media (min-width: 500px) { .wide { width: 40% } .col { gap: 6 } }
+    .units { width: calc(10vw + 2em); min-height: 2rem; max-width: min(100%, 300px); font-size: 1.2em; gap: 0.5em }
+    .units text { color: navy; border-color: currentColor; letter-spacing: 0.05em }
+    .short { flex: 1 2 30px; margin: 0 auto; padding: 1px 0.5em; gap: 2px 6px; inset: 1px 2px; overflow: hidden visible }
+    .short > box { padding-left: 7px; margin-block: 3px; flex-flow: column wrap; place-items: center end; row-gap: 5px }
+    .col .short { margin-top: 9px; overflow-y: scroll; font: italic 600 15px/1.4 mono }
+    .cols { display: block; columns: 2; column-rule: 2px solid #80c0ff }
+    .cols3 { display: block; column-width: 60px; column-count: 3; column-gap: 6px; column-fill: auto; max-height: 90px }
+    .cols > .big, .span { column-span: all }
+    .pin { position: fixed; right: 8px; bottom: 6px; width: 70px; height: 30px; background-color: #703030 }
+    .stick { position: sticky; top: 4px; left: 2px; background-color: #307030 }
+    .over { z-index: 3; background-color: #303070 }
+    .under { z-index: -1; position: absolute; left: 20px; top: 10px; width: 50px; height: 50px; background-color: #505050 }
+    .ghost { visibility: hidden }
+    .ghost > text { visibility: visible }
+    .auto { overflow: auto; max-height: 60px }
+    .clipped { overflow: clip; opacity: 0.8 }
+    .row + .col { border-width: 3 }
+    .grow ~ box { min-height: 7px }
+    .row:hover + box { background-color: #503030 }
+    box:nth-child(3n+1) > text { color: #a0ffa0 }
+    .col > :nth-last-child(2) { min-width: 21px }
+    box:nth-child(2 of .row) { border-radius: 3 }
+    box:not(.row, .col) > text:first-child { font-size: 12 }
+    :is(.grid, .block) > box { min-height: 9px }
+    :where(.big) span:last-of-type { color: #ff8800 }
+    .col:has(> .fixed) { background-color: #203020 }
+    box:has(text:hover) { border-color: #ff00ff }
+    .row:has(+ .hide) { opacity: 0.9 }
+    .grid:has(.var ~ .wide) > box { min-width: 17px }
+    box:empty { min-width: 14px }
+    text:only-child { letter-spacing: 1 }
+    text:first-of-type { text-align: center }
+    [class^=gr] { border-radius: 2 }
+    [class*=ID i] { max-height: 300px }
+    [class~=fixed] > box { min-height: 4px }
+    box:focus-within { border-color: #00ffff }
+    input:focus-visible { border-width: 2 }
+    input:placeholder-shown { min-width: 31px }
+    box:enabled:focus { opacity: 0.8 }
+    .base { flex-direction: row; align-items: baseline; width: 260px; height: 70px; gap: 3px }
+    .base > box { width: 60px; height: 30px; padding-top: 4px }
+    .base > text:last-child { align-self: baseline; font-size: 19px; order: -1 }
+    .revwrap { flex-flow: row wrap-reverse; width: 150px; align-content: flex-start }
+    .revwrap > * { order: 2; min-width: 40px }
+    .revwrap > :first-child { order: 3; aspect-ratio: 2 / 1; width: 50px }
+    .cbox { box-sizing: content-box; width: 80px; height: 24px; padding: 5px; border-width: 2; flex-basis: 30px }
+    .fit { width: fit-content; height: max-content; max-width: 200px }
+    .fit > text { width: min-content }
+    .col > .fit { width: max-content; flex-basis: min-content }
+    .deco { text-decoration: underline dotted #ff8800 2px; text-transform: uppercase; text-indent: 12px }
+    .deco span { text-decoration: line-through; vertical-align: super; text-transform: none }
+    .deco:hover { text-decoration-color: #00ff88; text-decoration-line: overline underline }
+    .dots { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70px; font-variant-numeric: tabular-nums }
+    .brk { word-break: break-all; overflow-wrap: normal; white-space: break-spaces; text-indent: 10% }
+    .brk > box { vertical-align: sub }
+    @layer low, high;
+    @layer high { .row { min-height: 3px } .grow { color: #aabbcc } }
+    @layer low { .row.col, .grow { min-height: 6px; color: #ccbbaa !important } }
+    @supports (display: grid) { .wide { min-height: 4px } }
+    @supports (float: left) { .wide { min-height: 40px } }
+    .cq { container-type: inline-size; container-name: box }
+    .cqs { container: side / size; width: 40% }
+    @container (min-width: 150px) { text { letter-spacing: 1px } .row { gap: 9px } }
+    @container box (max-width: 100px) { box { padding: 1 } }
+    @container side (min-height: 60px) { .col { flex-direction: row } }
+    .inh > box { width: inherit; color: inherit; padding-left: inherit; cursor: inherit }
+    .inh text { font-size: initial; color: unset; white-space: inherit }
+    .rev { margin: revert; color: revert }
+    @property --pad2 { syntax: '<length>'; inherits: false; initial-value: 2px }
+    @property --tint { syntax: '<color>'; inherits: true; initial-value: #808080 }
+    .reg { --pad2: 7px; --tint: #204060; padding-top: var(--pad2) }
+    .regc { padding-bottom: var(--pad2); border-color: var(--tint) }
+    .gen::before { content: '<'; color: #ff8800 }
+    .gen::after { content: attr(kind) '!'; font-size: 0.8em }
+    .row:hover::after { content: 'h'; color: #00ff00 }
+    text.gen::before { content: '*' }
+    .gen:empty::before { content: 'e' }
+    .big > .gen::after { content: none }
+    .gen + .gen::before { content: '+' }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em"];
+const CLASSES: &[&str] = &["gen", "row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
-    ("width", &["auto", "30", "120", "50%"]),
-    ("height", &["auto", "20", "75"]),
+    ("container-type", &["normal", "inline-size", "size"]),
+    ("pointer-events", &["auto", "none"]),
+    ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)", "min-content", "max-content", "fit-content"]),
+    ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)", "max-content"]),
+    ("align-items", &["stretch", "baseline", "center", "flex-start"]),
+    ("align-self", &["auto", "baseline", "flex-end"]),
+    ("flex-wrap", &["nowrap", "wrap", "wrap-reverse"]),
+    ("order", &["0", "1", "-2"]),
+    ("aspect-ratio", &["auto", "2", "3 / 4"]),
+    ("box-sizing", &["border-box", "content-box"]),
+    ("flex-basis", &["auto", "40px", "max-content"]),
     ("min-width", &["auto", "40"]),
     ("max-height", &["auto", "50"]),
-    ("margin", &["0", "3", "5 1 0 8"]),
-    ("padding", &["0", "4"]),
+    ("margin", &["0", "3", "5 1 0 8", "0 auto", "1em 2%"]),
+    ("padding", &["0", "4", "2px 1em"]),
+    ("margin-left", &["0", "auto", "6px"]),
+    ("padding-top", &["0", "5px", "10%"]),
+    ("flex", &["1", "none", "0 0 40px"]),
+    ("gap", &["0", "3", "2px 8px"]),
+    ("inset", &["auto", "4px 8px"]),
+    ("overflow-x", &["visible", "hidden"]),
+    ("column-count", &["auto", "2", "4"]),
+    ("column-width", &["auto", "50px", "8em"]),
+    ("column-span", &["none", "all"]),
+    ("column-fill", &["balance", "auto"]),
+    ("column-rule", &["none", "1px solid red", "thick dotted"]),
+    ("columns", &["auto", "3", "40px 2"]),
     ("flex-grow", &["0", "1"]),
     ("flex-shrink", &["1", "0"]),
     ("left", &["auto", "5", "40"]),
     ("top", &["auto", "9"]),
-    ("position", &["relative", "absolute"]),
+    ("position", &["relative", "absolute", "fixed", "sticky"]),
+    ("z-index", &["auto", "0", "2", "-1"]),
+    ("visibility", &["visible", "hidden", "collapse"]),
+    ("bottom", &["auto", "3"]),
     ("display", &["flex", "block", "none", "grid"]),
-    ("overflow", &["visible", "hidden", "scroll"]),
+    ("overflow", &["visible", "hidden", "scroll", "auto", "clip"]),
     ("color", &["#ff0000", "#00ff00", "#8080ff"]),
     ("background-color", &["#202020", "#404060"]),
-    ("font-size", &["11", "16"]),
+    ("font-size", &["11", "16", "1.5em", "90%", "1.1rem"]),
     ("font-family", &["sans", "mono", "\"Noto Serif\", serif", "monospace", "no-such-font, sans-serif"]),
     ("font-style", &["normal", "italic", "oblique"]),
     ("font-weight", &["normal", "bold"]),
     ("letter-spacing", &["0", "1.5", "-0.5"]),
-    ("white-space", &["normal", "nowrap"]),
+    ("white-space", &["normal", "nowrap", "pre-wrap", "break-spaces"]),
+    ("text-decoration", &["none", "underline", "line-through overline double", "underline wavy red 3px"]),
+    ("text-decoration-color", &["currentcolor", "#3366ff"]),
+    ("text-overflow", &["clip", "ellipsis"]),
+    ("text-transform", &["none", "uppercase", "capitalize", "lowercase"]),
+    ("word-break", &["normal", "break-all", "keep-all"]),
+    ("overflow-wrap", &["break-word", "normal", "anywhere"]),
+    ("text-indent", &["0", "15px", "20%", "1em"]),
+    ("vertical-align", &["baseline", "middle", "sub", "super", "text-top", "text-bottom", "4px", "-20%"]),
+    ("font-variant-numeric", &["normal", "tabular-nums"]),
     ("text-align", &["start", "center", "end"]),
     ("opacity", &["1", "0.5"]),
     ("vertical-align", &["baseline", "middle", "top"]),
@@ -131,7 +243,8 @@ fn live(ui: &Ui) -> Vec<NodeId> {
     let mut out = vec![ui.context().root().unwrap()];
     let mut i = 0;
     while i < out.len() {
-        out.extend(ui.context().node(out[i]).unwrap().children.iter().copied());
+        // (the nodes of ::before and ::after are the engine's: the test leaves them alone)
+        out.extend(ui.context().node(out[i]).unwrap().children.iter().copied().filter(|&c| !ui.is_generated(c)));
         i += 1;
     }
     out
@@ -150,7 +263,17 @@ fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
     let to = *r.pick(&nodes);
     let can_move = n != nodes[0] && !uis[0].context().tree().is_ancestor(n, to);
     let mut all = |f: &dyn Fn(&mut Ui)| uis.iter_mut().for_each(|ui| f(ui));
-    match r.below(16) {
+    match r.below(18) {
+        // a scroll offset (sticky nodes follow it)
+        17 => {
+            let (x, y) = (r.below(40) as f32, r.below(80) as f32);
+            all(&|ui| ui.set_scroll_offset(n, x, y));
+        }
+        // the focus
+        16 => {
+            let to = if r.below(4) == 0 { None } else { Some(n) };
+            all(&|ui| ui.focus(to));
+        }
         // a new node: what can go where follows the types
         0..=3 => {
             let kinds: &[&str] = match ty.as_str() {
@@ -211,6 +334,32 @@ fn text_shape(t: &rf_text::TextLayout) -> impl PartialEq + std::fmt::Debug + use
     (glyphs, t.lines.clone(), t.inlines.clone(), t.width.to_bits(), t.height.to_bits())
 }
 
+/// The two texts are the same but for numbers that differ by less than a
+/// thousandth (the printed forms of two commands).
+fn nearly(a: &str, b: &str) -> bool {
+    let number = |c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | 'e');
+    let (mut a, mut b) = (a, b);
+    loop {
+        let (i, j) = (a.find(number).unwrap_or(a.len()), b.find(number).unwrap_or(b.len()));
+        if a[..i] != b[..j] {
+            return false;
+        }
+        (a, b) = (&a[i..], &b[j..]);
+        if a.is_empty() || b.is_empty() {
+            return a.is_empty() && b.is_empty();
+        }
+        let (i, j) = (a.find(|c| !number(c)).unwrap_or(a.len()), b.find(|c| !number(c)).unwrap_or(b.len()));
+        let close = match (a[..i].parse::<f64>(), b[..j].parse::<f64>()) {
+            (Ok(x), Ok(y)) => (x - y).abs() < 1e-3,
+            _ => a[..i] == b[..j],
+        };
+        if !close {
+            return false;
+        }
+        (a, b) = (&a[i..], &b[j..]);
+    }
+}
+
 /// The display list with nested lists copied in and without the cache
 /// numbers of layers (those count recordings, not what is drawn).
 fn picture(ui: &mut Ui) -> rf_render::DisplayList {
@@ -240,16 +389,31 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
         assert_eq!(la.content_size, lb.content_size, "{name}: content size");
         assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
         assert_eq!((la.inert, la.modal), (lb.inert, lb.modal), "{name}: inert, modal");
-        assert_eq!(la.spans, lb.spans, "{name}: spans");
+        assert_eq!(la.spans(), lb.spans(), "{name}: spans");
+        assert_eq!(la.decorations, lb.decorations, "{name}: text decorations");
+        assert_eq!(la.clip(), lb.clip(), "{name}: clip from a placing widget");
         assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
         assert_eq!(la.field.as_ref().map(|f| (f.width, f.height)), lb.field.as_ref().map(|f| (f.width, f.height)), "{name}: field");
     }
     assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
     assert_eq!(a.frame.modals, b.frame.modals, "{what}: focus scopes");
     let (pa, pb) = (picture(a), picture(b));
-    if pa != pb {
-        let i = pa.cmds.iter().zip(&pb.cmds).position(|(x, y)| x != y).unwrap_or(pa.len().min(pb.len()));
+    // A kept layer that moved has its commands from the old place plus
+    // the move: inside a layer the last bits of a coordinate can differ
+    // from a new recording.
+    let mut depth = 0;
+    let same = |x: &rf_render::Cmd, y: &rf_render::Cmd, depth: i32| x == y || ((depth > 0 || matches!(x, rf_render::Cmd::PushLayer(_))) && nearly(&format!("{x:?}"), &format!("{y:?}")));
+    let differ = pa.cmds.iter().zip(&pb.cmds).position(|(x, y)| {
+        let ok = same(x, y, depth);
+        depth += matches!(x, rf_render::Cmd::PushLayer(_)) as i32 - matches!(x, rf_render::Cmd::PopLayer) as i32;
+        !ok
+    });
+    if let Some(i) = differ.or((pa.len() != pb.len()).then_some(pa.len().min(pb.len()))) {
         panic!("{what}: display lists differ at command {i} of {} and {}:\n{:?}\n{:?}", pa.len(), pb.len(), pa.cmds.get(i), pb.cmds.get(i));
+    }
+    // what is on top where (z-index, fixed and sticky nodes change it)
+    for (x, y) in [(5.0, 5.0), (40.0, 30.0), (120.0, 60.0), (250.0, 90.0), (60.0, 150.0), (290.0, 190.0)] {
+        assert_eq!(a.hit_test(x, y), b.hit_test(x, y), "{what}: hit test at {x} {y}");
     }
 }
 
@@ -257,6 +421,7 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
 fn random_changes_match_a_full_update() {
     let mut r = Rng::new(0x9E37_79B9_7F4A_7C15);
     let mut relayouts = 0;
+    let mut generated = 0;
     for case in 0..150 {
         let (mut inc, mut full) = (new_ui(), new_ui());
         let mut size = (480.0, 600.0);
@@ -268,9 +433,183 @@ fn random_changes_match_a_full_update() {
             full.frame.invalidate();
             full.update(size.0, size.1);
             assert_same(&mut inc, &mut full, &format!("case {case}, round {round}"));
+            generated += inc.context().tree().iter().filter(|n| inc.is_generated(n.id)).count();
         }
     }
     assert!(relayouts > 5000, "the changes must lay out often ({relayouts})");
+    assert!(generated > 5000, "::before and ::after nodes must be there often ({generated})");
+}
+
+// ---- selectors: classes, ids, attributes and states on deep trees ------------------
+
+/// Classes, ids and kinds the selector rules and the changes use.
+const SEL_CLASSES: &[&str] = &["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
+const SEL_IDS: &[&str] = &["i0", "i1", "i2", "i3"];
+const SEL_KINDS: &[&str] = &["", "a", "b"];
+
+/// Many rules of every kind the invalidation follows: subjects, ancestors
+/// left of descendant and child combinators (two and three levels),
+/// attributes, ids, states, `:first-child` and `:last-child`, inherited
+/// values and variables.
+fn selector_sheet(r: &mut Rng) -> String {
+    let mut css = String::from("box { padding: 1 } text { font-size: 12 } ");
+    let c = |r: &mut Rng| format!(".{}", r.pick(SEL_CLASSES));
+    let compound = |r: &mut Rng| match r.below(15) {
+        0 => format!("#{}", r.pick(SEL_IDS)),
+        1 => format!("[kind={}]", r.pick(&["a", "b"])),
+        2 => r.pick(&["[kind]", "[kind^=a]", "[class~=k3]", "[kind|=b]"]).to_string(),
+        3 => format!("{}:hover", c(r)),
+        4 => format!("{}:focus", c(r)),
+        5 => format!("{}{}", r.pick(&["box", "text", "tagged"]), c(r)),
+        6 => format!("{}{}", c(r), r.pick(&[":checked", ":disabled", ":first-child", ":last-child", ":only-child", ":empty", ":first-of-type", ":focus-within"])),
+        7 => format!("{}:not({})", c(r), c(r)),
+        8 => format!(":is({}, #{})", c(r), r.pick(SEL_IDS)),
+        // :has() below, among the children, and after the node
+        9 => format!("{}:has({}{})", c(r), r.pick(&["", "> ", "+ ", "~ "]), c(r)),
+        10 | 13 => format!("{}{}", c(r), r.pick(&[":nth-child(2n+1)", ":nth-child(odd of .k1)", ":nth-last-child(2)", ":nth-of-type(2)", ":last-of-type"])),
+        11 => format!(":where({} {})", c(r), c(r)),
+        12 => format!("{}:not({} > {})", c(r), c(r), c(r)),
+        _ => c(r),
+    };
+    let decls = [
+        "color: #ff4040",
+        "color: #40ff40",
+        "background-color: #303050",
+        "padding: 3",
+        "margin: 2",
+        "font-size: 15",
+        "width: 40",
+        "flex-direction: column",
+        "--pad: 5",
+        "padding: var(--pad, 2)",
+        "border-width: 1",
+        "display: none",
+        "font-weight: bold",
+    ];
+    for _ in 0..160 {
+        let sel = match r.below(9) {
+            0 | 1 => compound(r),
+            2 => format!("{} {}", compound(r), compound(r)),
+            3 => format!("{} > {}", compound(r), compound(r)),
+            4 => format!("{} {} > {}", compound(r), compound(r), compound(r)),
+            5 => format!("{} > {} {}", compound(r), compound(r), compound(r)),
+            // siblings: right after, anywhere after, and below a sibling
+            6 => format!("{} + {}", compound(r), compound(r)),
+            7 => format!("{} ~ {}", compound(r), compound(r)),
+            _ => format!("{} ~ {} {}", compound(r), compound(r), compound(r)),
+        };
+        css.push_str(&format!("{sel} {{ {} }}\n", r.pick(&decls)));
+    }
+    // generated nodes: they count for no position, and attr() reads an attribute
+    for _ in 0..4 {
+        let (a, b) = (c(r), c(r));
+        css.push_str(&format!("{a}::before {{ content: \"x\"; padding: 2 }} {b} > {}::after {{ content: attr(kind) }}\n", c(r)));
+    }
+    css
+}
+
+fn selector_ui(css: &str) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    ui.context_mut().add_type("tagged", "box", "", &[], vec![native::prop("kind", Kind::String, "")]).unwrap();
+    ui.set_stylesheet("main", css).unwrap();
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    ui
+}
+
+/// One random change that selectors can see, made the same way in every UI.
+fn selector_change(r: &mut Rng, uis: &mut [&mut Ui], size: (f32, f32)) {
+    let nodes = live(uis[0]);
+    let n = *r.pick(&nodes);
+    let to = *r.pick(&nodes);
+    let can_move = n != nodes[0] && !uis[0].context().tree().is_ancestor(n, to);
+    let is_text = type_name(uis[0], n) == "text";
+    let mut all = |f: &dyn Fn(&mut Ui)| uis.iter_mut().for_each(|ui| f(ui));
+    match r.below(20) {
+        // a small subtree, mostly under a node deep down
+        0..=3 if !is_text => {
+            let shape: Vec<(usize, &str, &str)> = (0..1 + r.below(4)).map(|_| (r.below(8), *r.pick(&["box", "tagged", "text"]), *r.pick(SEL_CLASSES))).collect();
+            let kind = *r.pick(SEL_KINDS);
+            all(&|ui| {
+                let mut made: Vec<NodeId> = vec![n];
+                for &(at, ty, class) in &shape {
+                    let c = ui.context_mut().create(ty).unwrap();
+                    ui.set(c, "class", class).unwrap();
+                    if ty == "text" {
+                        ui.set(c, "text", "label").unwrap();
+                    } else if ty == "tagged" {
+                        ui.set(c, "kind", kind).unwrap();
+                    }
+                    // under the last box made, or under `n`
+                    let parent = *made.iter().rev().find(|&&p| type_name(ui, p) != "text").unwrap();
+                    ui.insert_child(parent, at, c).unwrap();
+                    made.push(c);
+                }
+            });
+        }
+        4..=6 => {
+            let class = *r.pick(SEL_CLASSES);
+            all(&|ui| drop(ui.toggle_class(n, class)));
+        }
+        7 => {
+            let classes = format!("{} {}", r.pick(SEL_CLASSES), r.pick(SEL_CLASSES));
+            all(&|ui| drop(ui.set(n, "class", classes.as_str())));
+        }
+        8 => {
+            let id = if r.one_in(3) { "" } else { *r.pick(SEL_IDS) };
+            all(&|ui| drop(ui.set(n, "id", id)));
+        }
+        9 => {
+            let kind = *r.pick(SEL_KINDS);
+            all(&|ui| drop(ui.set(n, "kind", kind)));
+        }
+        10 => {
+            let (prop, on) = (*r.pick(&["checked", "disabled"]), r.one_in(2));
+            all(&|ui| drop(ui.set(n, prop, on)));
+        }
+        11 | 12 => {
+            let (x, y) = (r.below(size.0 as usize) as f32, r.below(size.1 as usize) as f32);
+            all(&|ui| drop(ui.input(Input::PointerMove { x, y })));
+        }
+        13 => all(&|ui| ui.focus(Some(n))),
+        14 => all(&|ui| ui.focus(None)),
+        15 if n != nodes[0] => all(&|ui| ui.destroy(n).unwrap()),
+        16 | 17 if can_move => {
+            let at = r.below(8);
+            all(&|ui| ui.insert_child(to, at, n).unwrap());
+        }
+        18 => {
+            let color = *r.pick(&["#102030", "#ffffff"]);
+            all(&|ui| drop(ui.set_style(n, &format!("color: {color}"))));
+        }
+        _ => all(&|ui| drop(ui.input(Input::PointerLeave))),
+    }
+}
+
+/// Restyling only what the selectors can see a change from gives the
+/// same styles, boxes and pictures as restyling everything.
+#[test]
+fn selector_changes_match_a_full_restyle() {
+    let mut r = Rng::new(0x51EC_7012_A11C_E5ED);
+    let (mut matched, mut styled) = (0, 0);
+    for case in 0..60 {
+        let css = selector_sheet(&mut r);
+        let (mut inc, mut full) = (selector_ui(&css), selector_ui(&css));
+        let size = (420.0, 900.0);
+        for round in 0..60 {
+            for _ in 0..1 + r.below(if round < 15 { 8 } else { 3 }) {
+                selector_change(&mut r, &mut [&mut inc, &mut full], size);
+            }
+            let st = inc.update(size.0, size.1);
+            (matched, styled) = (matched + st.matched, styled + st.styled);
+            full.frame.invalidate();
+            full.update(size.0, size.1);
+            assert_same(&mut inc, &mut full, &format!("case {case}, round {round}"));
+        }
+    }
+    // (the incremental updates did match selectors, but not everywhere)
+    assert!(matched > 2000 && matched < styled, "matched {matched}, styled {styled}");
 }
 
 /// A change in one row of a big list costs that row, not the list.

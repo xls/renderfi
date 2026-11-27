@@ -151,10 +151,34 @@ fn is_invisible(c: char) -> bool {
     matches!(c, '\u{0}'..='\u{8}' | '\u{B}'..='\u{C}' | '\u{E}'..='\u{1F}' | '\u{7F}'..='\u{9F}' | '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}')
 }
 
+/// The breaking rules of a layout, in the form the line breaker reads.
+#[derive(Clone, Copy)]
+struct Rules {
+    /// The flags that allow a break between two items when either has
+    /// one: `F_CJK`; none with `keep-all`; every item with `break-all`.
+    between: u16,
+    /// Every item may be broken before (`break-all`).
+    all: bool,
+    keep_words: bool,
+    break_spaces: bool,
+}
+
+impl Rules {
+    fn new(options: &LayoutOptions) -> Rules {
+        let (between, all) = match options.word_break {
+            WordBreak::Normal => (F_CJK, false),
+            WordBreak::BreakAll => (0, true),
+            WordBreak::KeepAll => (0, false),
+        };
+        Rules { between, all, keep_words: options.keep_words, break_spaces: options.break_spaces }
+    }
+}
+
 #[inline]
-fn can_break_before(prev: &Item, cur: &Item) -> bool {
+fn can_break_before(rules: Rules, prev: &Item, cur: &Item) -> bool {
     if cur.flags & (F_SPACE | F_NO_BREAK_BEFORE | F_TERM | INNER_MASK) != 0 {
-        return false;
+        // (with `break-spaces` a line may break after every space)
+        return rules.break_spaces && prev.flags & F_SPACE != 0 && cur.flags & (F_TERM | INNER_MASK) == 0;
     }
     if prev.flags & F_SPACE != 0 {
         return true;
@@ -162,7 +186,7 @@ fn can_break_before(prev: &Item, cur: &Item) -> bool {
     if prev.flags & F_BREAK_AFTER != 0 && cur.flags & F_DIGIT == 0 {
         return true;
     }
-    (prev.flags | cur.flags) & F_CJK != 0
+    (prev.flags | cur.flags) & rules.between != 0 || rules.all
 }
 
 struct Ctx<'a> {
@@ -175,6 +199,9 @@ struct Ctx<'a> {
     gsub_mask: u8,
     missing: FontData<'a>,
     default_style: TextStyle,
+    /// `LayoutOptions`: the first line's indent and the breaking rules.
+    indent: f32,
+    rules: Rules,
 }
 
 impl<'a> Ctx<'a> {
@@ -252,7 +279,7 @@ pub(crate) fn layout(
     features: &Features,
 ) -> TextLayout {
     let gsub_mask = features.gsub_mask();
-    let ctx = Ctx {
+    let mut ctx = Ctx {
         fonts,
         spans,
         inlines,
@@ -261,11 +288,20 @@ pub(crate) fn layout(
         gsub_mask,
         missing: FontData::new(None, 0),
         default_style: TextStyle::default(),
+        indent: 0.0,
+        rules: Rules::new(options),
     };
     let text_len: usize = spans.iter().map(|s| s.text.len()).sum();
     let mut items: Vec<Item> = Vec::with_capacity(text_len + 1);
     // Right-to-left or mixed text.
-    let bidi_on = options.direction == Direction::Rtl || spans.iter().any(|s| bidi::has_rtl(s.text));
+    // Without the `bidi` feature all text is laid out left to right, and
+    // Arabic letters keep their isolated forms (the tables are left out).
+    let bidi_on = cfg!(feature = "bidi") && (options.direction == Direction::Rtl || spans.iter().any(|s| bidi::has_rtl(s.text)));
+    if options.indent != 0.0 && !bidi_on && options.indent.is_finite() {
+        ctx.indent = options.indent;
+    }
+    // The width of the widest digit, for tabular numbers: (font, size bits, width).
+    let mut tabular = (u32::MAX, 0u32, 0.0f32);
     // Some item is a combining mark (see `clusters` for the other marks).
     let mut marks = false;
     // Item index one past each paragraph's terminator.
@@ -402,6 +438,9 @@ pub(crate) fn layout(
                     font = f;
                     glyph = g;
                     advance = units * st.size;
+                    if st.tabular && ch.is_ascii_digit() {
+                        advance = tabular_width(&ctx, &st, &mut tabular);
+                    }
                 } else {
                     // from U+231A on a character can show as emoji by default
                     let emoji = ch >= '\u{231A}' && grapheme::is_emoji_presentation(ch);
@@ -490,6 +529,18 @@ pub(crate) fn layout(
         }
     }
     out
+}
+
+/// The width of the widest digit in a style, for tabular numbers.
+/// `cache`: (font, size bits, width) of the style asked for last.
+#[cold]
+#[inline(never)]
+fn tabular_width(ctx: &Ctx, st: &TextStyle, cache: &mut (u32, u32, f32)) -> f32 {
+    if (cache.0, cache.1) != (st.font.0, st.size.to_bits()) {
+        let widest = ('0'..='9').map(|d| ctx.fonts.glyph_for(d, st.font)).map(|(f, g)| ctx.advance_px(f.0, g.0, st.size)).fold(0.0, f32::max);
+        *cache = (st.font.0, st.size.to_bits(), widest);
+    }
+    cache.2
 }
 
 /// The item of a later character of a cluster: it shares the cluster of the
@@ -583,7 +634,7 @@ fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8, forms: &[u8]) {
             if c.font != first.font
                 || c.style != first.style
                 || c.flags & NOSUB_MASK != 0
-                || can_break_before(&items[e - 1], c)
+                || can_break_before(ctx.rules, &items[e - 1], c)
             {
                 break;
             }
@@ -719,21 +770,25 @@ fn apply_kerning(ctx: &Ctx, items: &mut [Item], cache: &mut KernCache) {
 }
 
 fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Option<f32>, out: &mut TextLayout, visual: &mut Option<Visual>) {
+    let rules = ctx.rules;
     let mut ls = ps;
     let mut last_brk = 0usize;
-    let mut x = 0.0f32;
+    // (the first line of the text starts further in)
+    let mut x = if out.lines.is_empty() { ctx.indent } else { 0.0 };
     let mut i = ps;
     while i < pe {
         let it = &items[i];
-        if i > ls && can_break_before(&items[i - 1], it) {
+        if i > ls && can_break_before(rules, &items[i - 1], it) {
             last_brk = i;
         }
         let kern = if i > ls { items[i - 1].kern } else { 0.0 };
         let nx = x + kern + it.advance;
         if let Some(mw) = max_w
-            && i > ls && it.flags & F_SPACE == 0 && nx > mw + 1e-3 {
+            && i > ls && (it.flags & F_SPACE == 0 || (rules.break_spaces && it.flags & F_TERM == 0)) && nx > mw + 1e-3 {
                 let brk = if last_brk > ls {
                     last_brk
+                } else if rules.keep_words {
+                    ls // the word stays whole and sticks out
                 } else {
                     // Emergency break at a character (unit) boundary.
                     let mut b = i;
@@ -816,8 +871,8 @@ impl LineBox {
             let a = fd.asc * st.size;
             let d = fd.desc * st.size;
             let hl = (st.size * st.line_height - (a + d)) * 0.5;
-            self.max_top = self.max_top.max(hl + a);
-            self.max_bottom = self.max_bottom.max(hl + d);
+            self.max_top = self.max_top.max(hl + a + st.rise);
+            self.max_bottom = self.max_bottom.max(hl + d - st.rise);
         }
     }
 
@@ -856,7 +911,7 @@ impl LineBox {
 
 #[inline]
 fn glyph_of(it: &Item, st: &TextStyle, x: f32) -> PositionedGlyph {
-    PositionedGlyph { font: FontId(it.font), glyph: GlyphId(it.glyph), x, y: 0.0, size: st.size, color: st.color, cluster: it.cluster }
+    PositionedGlyph { font: FontId(it.font), glyph: GlyphId(it.glyph), x, y: -st.rise, size: st.size, color: st.color, cluster: it.cluster }
 }
 
 fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &mut TextLayout, visual: &mut Option<Visual>) {
@@ -864,7 +919,7 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
     if let Some(v) = visual.as_mut() {
         return emit_visual(ctx, items, ls, le, pe, out, v, lb);
     }
-    let mut x = 0.0f32;
+    let mut x = if out.lines.is_empty() { ctx.indent } else { 0.0 };
     let mut width = 0.0f32;
     for j in ls..le {
         let it = &items[j];

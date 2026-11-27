@@ -179,9 +179,29 @@ What the widgets' code needs to know is a CSS variable. The code reads it when s
 | `--toast-close-time` | `160ms` | the same for `toast.closing` |
 | `--dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
 | `--tree-expand-time`, `--tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
-| `--scrollbar-color`, `--scrollbar-size`, `--scrollbar-radius` | `#ffffff66`, `5`, half the size | the scroll bar of every scroll container (`overflow: scroll`). Size 0 hides it |
+| `--scrollbar-color`, `--scrollbar-size`, `--scrollbar-radius` | `#ffffff66`, `5`, half the thickness | the thumb of every scroll container's bars (`overflow: scroll`) at rest. Size 0 hides the bars |
+| `--scrollbar-hover-size` | the size + 3 | the thickness of the thumb and the track while the pointer is over the bar or holds it |
+| `--scrollbar-hover-color`, `--scrollbar-active-color` | the color, stronger | the thumb under the pointer, and the thumb while it is held |
+| `--scrollbar-track-color` | the color, faint | the track while the pointer is over the bar (`transparent`: no track) |
 
 Times are `120ms` or `0.12s`. Lengths are pixels (`12` or `12px`).
+
+### Scroll bars
+
+A scroll bar is not a node: the engine draws it on top of its scroll container, and native widgets draw theirs the same way. So it has no `::part()` name and no `:hover` rule. Its parts and states are variables instead, one per part and state:
+
+| part | at rest | pointer over the bar | held |
+|---|---|---|---|
+| thumb | `--scrollbar-color`, `--scrollbar-size` | `--scrollbar-hover-color`, `--scrollbar-hover-size` | `--scrollbar-active-color`, `--scrollbar-hover-size` |
+| track | not drawn | `--scrollbar-track-color`, `--scrollbar-hover-size` | the same |
+
+`--scrollbar-radius` rounds both. Set them on `:root` for every bar, or on one container. The data grid and the code editor read the same names with their prefix (`--grid-scrollbar-hover-size`, `--code-scrollbar-active-color`). How the bars work for the user is in [scrolling](scrolling.md#scroll-bars).
+
+```css
+:root { --scrollbar-size: 4; --scrollbar-hover-size: 10; --scrollbar-color: #ffffff40;
+        --scrollbar-hover-color: #ffffff80; --scrollbar-active-color: #4a8cff; --scrollbar-track-color: #ffffff14 }
+.log { --scrollbar-size: 0 } /* no bar here: the wheel and the keys still scroll */
+```
 
 The shadows and a few colors of the default look are variables too, so a skin can set them without a new rule: `--popup-shadow`, `--dialog-shadow`, `--toast-shadow`, `--tooltip-shadow`, `--slider-thumb-shadow`, `--slider-halo`, `--slider-halo-active`, `--slider-thumb-hover`, `--color-cursor`, `--color-cursor-shadow`. The theme variables are listed in [themes](themes-and-languages.md#themes).
 
@@ -195,7 +215,7 @@ The data grid, the node graph and the code editor paint in code. A skin reaches 
 ```css
 data-grid { font-size: 12; --grid-row-height: 22; --grid-header-bg: #ffffff; --grid-cell-line: transparent; --grid-stripe: #00000009 }
 node-graph { --graph-node-radius: 0; --graph-wire-width: 1; --graph-node-line: #141414 }
-code-editor { font-family: mono; font-size: 13; --code-scrollbar-size: 10; --code-popup-radius: 8 }
+code-editor { font-family: mono; font-size: 13; --code-scrollbar-size: 8; --code-popup-radius: 8 }
 ```
 
 **data-grid**
@@ -214,7 +234,7 @@ code-editor { font-family: mono; font-size: 13; --code-scrollbar-size: 10; --cod
 | `--grid-row-height`, `--grid-header-height` | the attributes (24, 28) | an attribute on the node wins |
 | `--grid-cell-padding` | `8` | room left and right of a cell's text |
 | `--grid-check-size`, `--grid-check-radius` | `14`, `3` | the check box of a yes/no cell |
-| `--grid-scrollbar-size`, `--grid-scrollbar-radius`, `--grid-scrollbar-thumb`, `--grid-scrollbar-thumb-active` | `10`, `3`, muted at 50% and 82% | the scroll bars |
+| `--grid-scrollbar-color`, `--grid-scrollbar-active-color`, `--grid-scrollbar-size`, `--grid-scrollbar-radius` | muted at 50% and 82%, `5`, `3` | the scroll bars: the thumb at rest and held, its thickness and corners. The bars take a band of the size + 5 px at the edges. The other [scroll bar variables](#scroll-bars) work with the `grid-` prefix. The old names `--grid-scrollbar-thumb` and `--grid-scrollbar-thumb-active` still work |
 | `--grid-icon-check`, `--grid-icon-sort-asc`, `--grid-icon-sort-desc`, `--grid-icon-group-open`, `--grid-icon-group-closed` | built-in shapes | icons: inline SVG in single quotes, or a registered name |
 
 The editor over a cell is a node with the class `.grid-editor` (an `input`, a `select` or a `color-picker`): style it with rules.
@@ -239,7 +259,7 @@ The colors are the `--code-*` variables of [the code editor](code-editor.md) (ba
 | variable | default | meaning |
 |---|---|---|
 | `--code-marker-width`, `--code-fold-width`, `--code-change-width` | `14`, `14`, `4` | the columns left of the text: markers, fold arrows, changed lines |
-| `--code-scrollbar-size`, `--code-scrollbar-radius` | `12`, `3` | the scroll bar |
+| `--code-scrollbar-size`, `--code-scrollbar-radius` | `6`, `3` | the scroll bars: the thumb's thickness and corners (its color is `--code-scrollbar`). The vertical bar's column, with the marks of find matches and problems, is the size + 6 px wide. The other [scroll bar variables](#scroll-bars) work with the `code-` prefix |
 | `--code-popup-radius` | `4` | the corners of the completion list and the other popups |
 | `--code-icon-fold-open`, `--code-icon-fold-closed` | built-in arrows | the fold arrows: inline SVG in single quotes, or a registered name |
 
@@ -410,7 +430,7 @@ When a look needs another structure of the whole widget, write the widget as a [
 
 ## Limits
 
-- The paint model is what [CSS](css.md#properties) has today: one border for all sides, one radius, a vertical two-color gradient (`background-gradient-to`), one shadow, `font-weight` normal or bold. The built-in skins use only these. A focus ring is a shadow with spread and no blur (`box-shadow: 0 0 0 3px color`). A control has one shadow, so it shows no drop shadow while it has the ring.
+- The built-in skins use a small paint model: one border for all sides, one radius, a vertical two-color gradient (`background-gradient-to`), one shadow, `font-weight` normal or bold. [CSS](css.md#properties) has more (a border per side, a radius per corner, gradients, several shadows), and your skin can use it. A focus ring is a shadow with spread and no blur (`box-shadow: 0 0 0 3px color`). A control has one shadow, so it shows no drop shadow while it has the ring.
 - There is no `backdrop-filter` yet: the `.sidebar` class of Harbor is a half-transparent color.
 - The "open" state is the class `.open`, not a pseudo-class.
 - A part template is made when the part is made. Parts that exist do not get a template that is defined later.

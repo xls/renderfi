@@ -43,13 +43,21 @@ members = [
     "crates/rf-http",
     "tools/rf-inspect",
     "apps/modeler",
+    "apps/modeler/crates/mesh",
     "apps/vterm",
     "apps/nodegraph",
     "apps/multiwindow",
     "apps/code",
     "apps/skins",
     "apps/effects",
+    "apps/showcase",
+    "examples/game_hud",
+    "examples/slim",
+    "bench/renderfi",
 ]
+# The competitor benchmarks are separate Cargo projects with crates.io
+# dependencies: never part of this workspace.
+exclude = ["bench/egui", "bench/slint"]
 
 [workspace.package]
 version = "0.1.0"
@@ -62,3 +70,13 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# For shipping apps: `cargo build --profile dist`. Whole-program optimization
+# and no symbols make binaries smaller and a little faster, but builds are much
+# slower, so tests and day-to-day work keep the normal release profile.
+# Panics still unwind: the C API catches them at its boundary.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

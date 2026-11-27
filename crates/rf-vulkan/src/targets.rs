@@ -14,16 +14,20 @@
 //!   during that time and is read by the UI pass afterwards.
 //! - A display list is drawn into a target as a small frame of its own,
 //!   with the same code that draws a window frame.
+//! - Pixels of a target are read back without a wait
+//!   (`request_target_pixels`): the next frame copies them into a buffer
+//!   after the fills, and they are handed out when the fence of that frame
+//!   has signaled (`take_target_pixels` asks the fence, it does not wait).
 //!
 //! A renderer without targets holds an empty map and no Vulkan objects.
 
-use crate::gpu::{COLOR_LAYERS, Error, Gpu, Image, level_range};
-use crate::mesh3d::Mesh3d;
+use crate::gpu::{COLOR_LAYERS, Error, Gpu, HostBuffer, Image, level_range};
+use crate::mesh3d::{Mesh3d, sample_class};
 use crate::vk::*;
 use crate::{Attachment, VulkanRenderer};
 use rf_render::gpu::FRAMES_IN_FLIGHT;
 use rf_render::DisplayList;
-use rf_render::gpu::{RenderTargets, TargetFill, TargetTable, TargetWork};
+use rf_render::gpu::{FillJob, ReadSource, RenderTargets, TargetFill, TargetPixels, TargetReads, TargetTable, TargetWork, straight_pixels};
 use rf_render::scene3d::Scene3d;
 use rf_text::FontCollection;
 use std::ffi::c_void;
@@ -135,7 +139,14 @@ pub(crate) struct Targets {
     /// The set to bind for each target the current frame shows, by index
     /// into `Builder::targets`.
     pub frame_sets: Vec<VkDescriptorSet>,
+    /// Pixels on their way back to the app (`request_target_pixels`).
+    pub reads: TargetReads<HostBuffer>,
+    /// Buffers of finished reads, to use again (a few at most).
+    read_buffers: Vec<HostBuffer>,
 }
+
+/// How many buffers of finished reads are kept for the next reads.
+const KEEP_READ_BUFFERS: usize = 4;
 
 impl Targets {
     /// Free everything. The GPU must be idle.
@@ -148,8 +159,75 @@ impl Targets {
         if let Some(mut mesh3d) = self.mesh3d.take() {
             mesh3d.destroy(gpu);
         }
+        let flying: Vec<HostBuffer> = self.reads.drain().collect();
+        for mut buffer in flying.into_iter().chain(self.read_buffers.drain(..)) {
+            gpu.destroy_host_buffer(&mut buffer);
+        }
         unsafe { (gpu.fns.vkDestroySampler)(gpu.device, self.sampler, null()) };
     }
+
+    /// The pixels a finished read copied into `buffer`; the buffer is kept
+    /// for a later read or freed.
+    fn finish_read(gpu: &Gpu, read_buffers: &mut Vec<HostBuffer>, mut buffer: HostBuffer, pixels: usize) -> Vec<u32> {
+        let colors = straight_pixels(&buffer.bytes()[..pixels * 4]);
+        if read_buffers.len() < KEEP_READ_BUFFERS {
+            read_buffers.push(buffer);
+        } else {
+            gpu.destroy_host_buffer(&mut buffer);
+        }
+        colors
+    }
+
+    /// The GPU finished the last frame of `slot`, and the slot starts a new
+    /// frame: the reads of that frame are done.
+    pub fn slot_free(&mut self, gpu: &Gpu, slot: usize) {
+        let Targets { reads, read_buffers, .. } = self;
+        reads.slot_free(slot, |buffer, pixels| Self::finish_read(gpu, read_buffers, buffer, pixels));
+    }
+}
+
+/// Record the pass that fills one target (its scene or its custom
+/// renderer), or the commands that make its mipmaps.
+fn do_target_work(gpu: &Gpu, timing: &mut crate::timing::Timing, mesh3d: &mut Option<Mesh3d>, slot: usize, cmd: VkCommandBuffer, job: FillJob<Texture, TargetPass>) -> Result<(), Error> {
+    let image = job.texture.image;
+    let fill = match job.work {
+        TargetWork::Fill(fill) => fill,
+        TargetWork::Mipmaps => {
+            timing.begin(gpu, slot, cmd, rf_trace::site!("gpu.mipmaps"));
+            job.texture.make_mipmaps(gpu, cmd);
+            timing.end(gpu, slot, cmd);
+            return Ok(());
+        }
+    };
+    let pass = TargetPass {
+        instance: gpu.instance,
+        physical_device: gpu.physical_device,
+        device: gpu.device,
+        queue_family: gpu.queue_family,
+        command_buffer: cmd,
+        image: image.image,
+        view: job.texture.first_level,
+        format: TARGET_FORMAT,
+        width: job.width,
+        height: job.height,
+        frame_index: slot as u32,
+        frames_in_flight: FRAMES_IN_FLIGHT as u32,
+    };
+    let old = if job.ready { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
+    gpu.transition(cmd, image.image, old, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    let site = if matches!(fill, TargetFill::Scene(_)) { rf_trace::site!("gpu.mesh3d") } else { rf_trace::site!("gpu.target") };
+    timing.begin(gpu, slot, cmd, site);
+    let drawn = match fill {
+        TargetFill::Scene(scene) => mesh3d.as_mut().expect("made by prepare_targets").draw(gpu, &pass, scene),
+        TargetFill::Custom(renderer) => {
+            renderer(&pass);
+            Ok(())
+        }
+        TargetFill::None => Ok(()),
+    };
+    gpu.transition(cmd, image.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    timing.end(gpu, slot, cmd);
+    drawn
 }
 
 impl VulkanRenderer {
@@ -244,7 +322,26 @@ impl VulkanRenderer {
         self.targets.table.mark_dirty(name);
     }
 
-    /// Fill the target with a 3D scene: 4x MSAA, depth tested, the same
+    /// Ask for pixels of a target (`RenderTargets::request_target_pixels`):
+    /// `rect` is x, y, width, height. Does not wait; the next frame copies
+    /// them. `None`: there is no such target.
+    pub fn request_target_pixels(&mut self, name: &str, rect: [u32; 4]) -> Option<u64> {
+        self.targets.table.size(name)?;
+        Some(self.targets.reads.request(name, rect))
+    }
+
+    /// The reads that are done (`RenderTargets::take_target_pixels`). Asks
+    /// the fences of the frames in flight; does not wait.
+    pub fn take_target_pixels(&mut self) -> Vec<TargetPixels> {
+        let gpu = self.gpu.clone();
+        let fences: Vec<VkFence> = self.slots.iter().map(|s| s.fence).collect();
+        let finished = |slot: usize| unsafe { (gpu.fns.vkWaitForFences)(gpu.device, 1, &fences[slot], 1, 0) } == VK_SUCCESS;
+        let Targets { reads, read_buffers, .. } = &mut self.targets;
+        reads.collect(finished, |buffer, pixels| Targets::finish_read(&gpu, read_buffers, buffer, pixels));
+        reads.take()
+    }
+
+    /// Fill the target with a 3D scene: 4x MSAA (or none, `Scene3d::samples`), depth tested, the same
     /// picture as `Soft3d::render`. Marks the target dirty. The texture may
     /// be made later (by `create_target` or by the first frame that shows it).
     pub fn set_target_scene(&mut self, name: &str, scene: Scene3d) {
@@ -283,7 +380,8 @@ impl VulkanRenderer {
     }
 
     /// Before the frame's command buffer is begun: make or resize the
-    /// textures of the targets the frame shows, and the shared 3D images.
+    /// textures of the targets the frame shows, and the shared 3D images
+    /// for the scenes the frame draws (of the targets it shows or reads).
     pub(crate) fn prepare_targets(&mut self) -> Result<(), Error> {
         for i in 0..self.builder.targets().len() {
             let image = self.builder.targets()[i].clone();
@@ -291,17 +389,82 @@ impl VulkanRenderer {
                 self.create_target(name, image.width, image.height)?;
             }
         }
-        // the largest dirty scene of this frame
-        let shown = self.builder.targets().iter().filter_map(|image| image.target_name().map(|name| &**name));
-        let scene_size = self.targets.table.scene_size(shown);
-        if let Some((width, height)) = scene_size {
+        // the largest dirty scene of this frame, for each sample count
+        let Targets { table, reads, .. } = &self.targets;
+        let drawn = || self.builder.targets().iter().filter_map(|image| image.target_name().map(|name| &**name)).chain(reads.waiting_names());
+        let sizes = [0, 1].map(|class| table.scene_size_where(drawn(), |scene| sample_class(scene) == class));
+        if sizes.iter().any(Option::is_some) {
             let gpu = self.gpu.clone();
             if self.targets.mesh3d.is_none() {
                 self.targets.mesh3d = Some(Mesh3d::new(&gpu)?);
             }
-            self.targets.mesh3d.as_mut().expect("made above").prepare(&gpu, width, height)?;
+            self.targets.mesh3d.as_mut().expect("made above").prepare(&gpu, sizes)?;
         }
         Ok(())
+    }
+
+    /// Inside the frame's command buffer, after `fill_targets`: record the
+    /// copies of the waiting reads. A dirty target that the frame did not
+    /// show is filled first. `attachment` is the image the frame draws
+    /// into. Returns how many targets were filled.
+    pub(crate) fn read_targets(&mut self, slot: usize, cmd: VkCommandBuffer, attachment: VkImage) -> Result<usize, Error> {
+        let gpu = self.gpu.clone();
+        let Targets { table, mesh3d, reads, read_buffers, .. } = &mut self.targets;
+        let timing = &mut self.timing;
+        let (read_layout, copy_layout) = (VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        let mut filled = 0;
+        let mut waiting = reads.take_waiting().into_iter();
+        let mut result = Ok(());
+        for read in waiting.by_ref() {
+            let usable = |texture: &Texture| texture.image.image != attachment;
+            let source = table.fill_for_read(&read.name, usable, &mut filled, |job| do_target_work(&gpu, timing, mesh3d, slot, cmd, job));
+            let (texture, rect) = match source {
+                Ok(ReadSource::Ready { texture, width, height }) => (texture.image.image, read.clamped(width, height)),
+                Ok(ReadSource::Later) => {
+                    reads.wait_more(read);
+                    continue;
+                }
+                Ok(ReadSource::Gone) => {
+                    reads.answer_empty(read);
+                    continue;
+                }
+                Err(e) => {
+                    reads.wait_more(read);
+                    result = Err(e);
+                    break;
+                }
+            };
+            let bytes = rect[2] as usize * rect[3] as usize * 4;
+            // a buffer of an earlier read that is large enough, or a new one
+            let buffer = match read_buffers.iter().position(|b| b.size >= bytes) {
+                Some(i) => Ok(read_buffers.swap_remove(i)),
+                None => gpu.create_host_buffer(bytes.max(4), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true),
+            };
+            let buffer = match buffer {
+                Ok(buffer) => buffer,
+                Err(e) => {
+                    reads.wait_more(read);
+                    result = Err(e);
+                    break;
+                }
+            };
+            if bytes > 0 {
+                let copy = VkBufferImageCopy {
+                    imageSubresource: COLOR_LAYERS,
+                    imageOffset: VkOffset3D { x: rect[0] as i32, y: rect[1] as i32, z: 0 },
+                    imageExtent: VkExtent3D { width: rect[2], height: rect[3], depth: 1 },
+                    ..Default::default()
+                };
+                // the first mip level is what was drawn
+                gpu.transition_range(cmd, texture, level_range(0, 1), read_layout, copy_layout);
+                unsafe { (gpu.fns.vkCmdCopyImageToBuffer)(cmd, texture, copy_layout, buffer.buffer, 1, &copy) };
+                gpu.transition_range(cmd, texture, level_range(0, 1), copy_layout, read_layout);
+            }
+            reads.recorded(read, rect, buffer, slot);
+        }
+        // after an error: the reads that were not looked at wait for the next frame
+        waiting.for_each(|read| reads.wait_more(read));
+        result.map(|()| filled)
     }
 
     /// Inside the frame's command buffer, before the UI pass: run the scenes
@@ -321,47 +484,7 @@ impl VulkanRenderer {
             empty,
             |texture| texture.image.image != attachment,
             |texture| texture.set,
-            |job| {
-                let image = job.texture.image;
-                let fill = match job.work {
-                    TargetWork::Fill(fill) => fill,
-                    TargetWork::Mipmaps => {
-                        timing.begin(&gpu, slot, cmd, rf_trace::site!("gpu.mipmaps"));
-                        job.texture.make_mipmaps(&gpu, cmd);
-                        timing.end(&gpu, slot, cmd);
-                        return Ok(());
-                    }
-                };
-                let pass = TargetPass {
-                    instance: gpu.instance,
-                    physical_device: gpu.physical_device,
-                    device: gpu.device,
-                    queue_family: gpu.queue_family,
-                    command_buffer: cmd,
-                    image: image.image,
-                    view: job.texture.first_level,
-                    format: TARGET_FORMAT,
-                    width: job.width,
-                    height: job.height,
-                    frame_index: slot as u32,
-                    frames_in_flight: FRAMES_IN_FLIGHT as u32,
-                };
-                let old = if job.ready { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
-                gpu.transition(cmd, image.image, old, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-                let site = if matches!(fill, TargetFill::Scene(_)) { rf_trace::site!("gpu.mesh3d") } else { rf_trace::site!("gpu.target") };
-                timing.begin(&gpu, slot, cmd, site);
-                let drawn = match fill {
-                    TargetFill::Scene(scene) => mesh3d.as_mut().expect("made by prepare_targets").draw(&gpu, &pass, scene),
-                    TargetFill::Custom(renderer) => {
-                        renderer(&pass);
-                        Ok(())
-                    }
-                    TargetFill::None => Ok(()),
-                };
-                gpu.transition(cmd, image.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                timing.end(&gpu, slot, cmd);
-                drawn
-            },
+            |job| do_target_work(&gpu, timing, mesh3d, slot, cmd, job),
         )
     }
 }
@@ -390,6 +513,12 @@ impl RenderTargets for VulkanRenderer {
     }
     fn set_target_renderer(&mut self, name: &str, renderer: Option<TargetRenderer>) {
         VulkanRenderer::set_target_renderer(self, name, renderer)
+    }
+    fn request_target_pixels(&mut self, name: &str, rect: [u32; 4]) -> Option<u64> {
+        VulkanRenderer::request_target_pixels(self, name, rect)
+    }
+    fn take_target_pixels(&mut self) -> Vec<TargetPixels> {
+        VulkanRenderer::take_target_pixels(self)
     }
 }
 

@@ -32,7 +32,7 @@ extern "C" {
 #define RF_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)
 #define RF_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)
 #define RF_API_VERSION_0_2 RF_MAKE_VERSION(0, 2, 0)
-#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 7)
+#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 10)
 
 /* Enum values from RF_EXTENSION_ENUM_BASE up are reserved for extensions: extension n uses
  * RF_EXTENSION_ENUM_BASE + (n - 1) * 1000 + i. Code that reads an enum or an sType from the
@@ -94,6 +94,7 @@ typedef enum RfResult {
     RF_ERROR_INTERNAL = -11, /* An internal error (a bug was caught at the API boundary). */
     RF_ERROR_PARSE = -12, /* Markup, CSS or SVG could not be parsed; rfGetLastError has the details. */
     RF_ERROR_BUSY = -13, /* Called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback. */
+    RF_ERROR_FEATURE_NOT_PRESENT = -14, /* The library was built without the Cargo feature this function needs (a slim build); rfGetFeatures says what is in. */
     RF_RESULT_MAX_ENUM = 0x7FFFFFFF
 } RfResult;
 
@@ -252,6 +253,18 @@ typedef enum RfLengthUnit {
     RF_LENGTH_UNIT_PERCENT = 1, /* Percent of the containing block (50 = 50%). */
     RF_LENGTH_UNIT_AUTO = 2, /* Automatic (number ignored). */
     RF_LENGTH_UNIT_CALC = 3, /* calc(): number[0] percent plus number[1] px. */
+    RF_LENGTH_UNIT_EM = 4, /* Times the node's font size. */
+    RF_LENGTH_UNIT_REM = 5, /* Times the root node's font size. */
+    RF_LENGTH_UNIT_VW = 6, /* Percent of the window's width. */
+    RF_LENGTH_UNIT_VH = 7, /* Percent of the window's height. */
+    RF_LENGTH_UNIT_VMIN = 8, /* Percent of the smaller side of the window. */
+    RF_LENGTH_UNIT_VMAX = 9, /* Percent of the larger side of the window. */
+    RF_LENGTH_UNIT_CH = 10, /* The width of a '0' (taken as half an em). */
+    RF_LENGTH_UNIT_EX = 11, /* The height of an 'x' (taken as half an em). */
+    RF_LENGTH_UNIT_EXPR = 12, /* A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value. */
+    RF_LENGTH_UNIT_MIN_CONTENT = 13, /* min-content: the smallest size the content can take (number ignored). */
+    RF_LENGTH_UNIT_MAX_CONTENT = 14, /* max-content: the size of the content without wrapping (number ignored). */
+    RF_LENGTH_UNIT_FIT_CONTENT = 15, /* fit-content: the content's size, within the space offered (number ignored). */
     RF_LENGTH_UNIT_MAX_ENUM = 0x7FFFFFFF
 } RfLengthUnit;
 
@@ -849,6 +862,37 @@ typedef struct RfExtensionProperties {
     uint32_t specVersion; /* The version of the extension. */
 } RfExtensionProperties;
 
+/* The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT. */
+typedef enum RfFeatureFlagBits {
+    RF_FEATURE_WIDGETS_BIT = 0x00000001, /* rf-widgets: rfEnableWidgets, the data grid (feature widgets). */
+    RF_FEATURE_CODE_EDITOR_BIT = 0x00000002, /* The code editor: the rfCodeEditor functions (feature code-editor). */
+    RF_FEATURE_LANGUAGE_SERVER_BIT = 0x00000004, /* Language servers for the code editor (feature lsp). */
+    RF_FEATURE_TOOLS_BIT = 0x00000008, /* The profiler and the inspector of RF_APP_PROFILER_BIT (feature tools). */
+    RF_FEATURE_ACCESSIBILITY_BIT = 0x00000010, /* Screen readers: the accessibility tree and the bridge of the OS (feature accessibility). */
+    RF_FEATURE_SANDBOX_BIT = 0x00000020, /* Documents that are not trusted: rfLoadDocument (feature sandbox). */
+    RF_FEATURE_COMPONENTS_BIT = 0x00000040, /* Markup components: rfLoadComponents, <component> (feature components). */
+    RF_FEATURE_HTML_PRESET_BIT = 0x00000080, /* The HTML preset (feature html-preset). */
+    RF_FEATURE_INSPECT_BIT = 0x00000100, /* Source positions of nodes and rules for tools (feature inspect). */
+    RF_FEATURE_ANIMATIONS_BIT = 0x00000200, /* CSS transition and animation (feature animations). */
+    RF_FEATURE_BIDI_BIT = 0x00000400, /* Right-to-left and mixed text, Arabic joining (feature bidi). Without it text is left to right. */
+    RF_FEATURE_COLOR_EMOJI_BIT = 0x00000800, /* Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour. */
+    RF_FEATURE_SYSTEM_FONTS_BIT = 0x00001000, /* The fonts installed on the system (feature system-fonts). */
+    RF_FEATURE_DEFAULT_FONTS_BIT = 0x00002000, /* The bundled Noto Sans fonts (feature default-fonts). */
+    RF_FEATURE_JPEG_BIT = 0x00004000, /* JPEG images. PNG is always in. */
+    RF_FEATURE_WEBP_BIT = 0x00008000, /* WebP images. */
+    RF_FEATURE_GIF_BIT = 0x00010000, /* GIF images. */
+    RF_FEATURE_TIFF_BIT = 0x00020000, /* TIFF images. */
+    RF_FEATURE_BMP_BIT = 0x00040000, /* BMP images. */
+    RF_FEATURE_ICO_BIT = 0x00080000, /* ICO and CUR images. */
+    RF_FEATURE_TGA_BIT = 0x00100000, /* TGA images. */
+    RF_FEATURE_QOI_BIT = 0x00200000, /* QOI images. */
+    RF_FEATURE_PSD_BIT = 0x00400000, /* PSD images. */
+    RF_FEATURE_HDR_BIT = 0x00800000, /* Radiance HDR images. */
+    RF_FEATURE_DDS_BIT = 0x01000000, /* DDS textures. */
+    RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfFeatureFlagBits;
+typedef uint32_t RfFeatureFlags;
+
 /* Which renderer the windows of an app use. */
 typedef enum RfRendererPreference {
     RF_RENDERER_PREFERENCE_AUTO = 0, /* The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one. */
@@ -1229,6 +1273,7 @@ typedef RfResult (RF_CALL *PFN_rfSetNodeUserData)(RfContext context, RfNode node
 typedef RfResult (RF_CALL *PFN_rfGetNodeUserData)(RfContext context, RfNode node, void** ppUserData);
 typedef RfResult (RF_CALL *PFN_rfApplyCommands)(RfContext context, const RfCommand* pCommands, uint32_t commandCount, RfNode* pNodes);
 typedef RfVoidFunction (RF_CALL *PFN_rfGetProcAddress)(const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfGetFeatures)(RfFeatureFlags* pFeatures);
 typedef RfResult (RF_CALL *PFN_rfEnumerateExtensions)(uint32_t* pCount, RfExtensionProperties* pProperties);
 typedef RfResult (RF_CALL *PFN_rfCreateApp)(const RfAppCreateInfo* pCreateInfo, RfApp* pApp);
 typedef void (RF_CALL *PFN_rfDestroyApp)(RfApp app);
@@ -1611,13 +1656,13 @@ RF_API RfResult RF_CALL rfSetAssetBundle(RfContext context, const uint8_t* pByte
  */
 RF_API RfResult RF_CALL rfSetAssetBundleSigned(RfContext context, const uint8_t* pBytes, size_t byteCount, const uint8_t* pPublicKey);
 
-/* Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md. [thread: owner] */
+/* Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md. [thread: owner] [feature: sandbox] */
 RF_API RfResult RF_CALL rfLoadDocument(RfContext context, RfNode container, const RfDocumentInfo* pInfo);
 
-/* Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document. [thread: owner] */
+/* Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document. [thread: owner] [feature: sandbox] */
 RF_API RfResult RF_CALL rfUnloadDocument(RfContext context, RfNode container);
 
-/* The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node. [thread: owner, read]
+/* The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node. [thread: owner, read] [feature: sandbox]
  * pContainer (out)
  */
 RF_API RfResult RF_CALL rfGetDocument(RfContext context, RfNode node, RfNode* pContainer);
@@ -1633,17 +1678,17 @@ RF_API RfResult RF_CALL rfSetAssetDirectory(RfContext context, const char* path,
  */
 RF_API RfResult RF_CALL rfLoadMarkupFile(RfContext context, const char* path, size_t pathLength, RfNode* pRoot);
 
-/* Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template. [thread: owner]
+/* Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template. [thread: owner] [feature: components]
  * source (in, len=sourceLength): Markup with <component> elements.
  */
 RF_API RfResult RF_CALL rfLoadComponents(RfContext context, const char* source, size_t sourceLength);
 
-/* Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing. [thread: owner]
+/* Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing. [thread: owner] [feature: components]
  * path (in, len=pathLength): Path in the assets, like 'ui/card.rfml'.
  */
 RF_API RfResult RF_CALL rfLoadComponentsFile(RfContext context, const char* path, size_t pathLength);
 
-/* The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo. [thread: owner]
+/* The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo. [thread: owner] [feature: components]
  * pCount (inout)
  * pTypes (out, len=pCount, optional)
  */
@@ -1766,7 +1811,7 @@ RF_API RfResult RF_CALL rfGetImeArea(RfContext context, RfRect* pRect);
  */
 RF_API RfResult RF_CALL rfDumpTree(RfContext context, const char** pText, size_t* pLength);
 
-/* The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call. [thread: owner, read]
+/* The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call. [thread: owner, read] [feature: accessibility]
  * pText (out)
  * pLength (out)
  */
@@ -1953,6 +1998,11 @@ RF_API RfResult RF_CALL rfApplyCommands(RfContext context, const RfCommand* pCom
  */
 RF_API RfVoidFunction RF_CALL rfGetProcAddress(const char* name, size_t nameLength);
 
+/* The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT. [thread: free, read]
+ * pFeatures (out)
+ */
+RF_API RfResult RF_CALL rfGetFeatures(RfFeatureFlags* pFeatures);
+
 /* The extensions this library has. Two-call idiom. There are none yet: the count is 0. [thread: free, read]
  * pCount (inout)
  * pProperties (out, len=pCount, optional)
@@ -1967,10 +2017,10 @@ RF_API RfResult RF_CALL rfCreateApp(const RfAppCreateInfo* pCreateInfo, RfApp* p
 /* Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. [thread: owner] */
 RF_API void RF_CALL rfDestroyApp(RfApp app);
 
-/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing. [thread: owner] */
+/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfEnableWidgets(RfContext context);
 
-/* Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read. [thread: owner]
+/* Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read. [thread: owner] [feature: widgets]
  * grid (in): A data-grid node.
  * column (in): The source column, from 0.
  * type (in, len=typeLength, optional): The node type of a cell; NULL: no template.
@@ -2055,81 +2105,81 @@ RF_API RfResult RF_CALL rfWakeApp(RfApp app);
 /* End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread. [thread: free] */
 RF_API RfResult RF_CALL rfQuit(RfApp app);
 
-/* Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. [thread: owner] */
+/* Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. [thread: owner] [feature: code-editor] */
 RF_API RfResult RF_CALL rfCodeEditorRegister(RfContext context);
 
-/* Give a code editor a new text (undo, folds and diagnostics start over). [thread: owner]
+/* Give a code editor a new text (undo, folds and diagnostics start over). [thread: owner] [feature: code-editor]
  * text (in, len=textLength)
  */
 RF_API RfResult RF_CALL rfCodeEditorSetText(RfContext context, RfNode node, const char* text, size_t textLength);
 
-/* The whole text of a code editor. Valid until the next call of this function or a dump call. [thread: owner, read]
+/* The whole text of a code editor. Valid until the next call of this function or a dump call. [thread: owner, read] [feature: code-editor]
  * pText (out)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfCodeEditorGetText(RfContext context, RfNode node, const char** pText, size_t* pLength);
 
-/* Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text. [thread: owner]
+/* Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text. [thread: owner] [feature: code-editor]
  * language (in, len=languageLength)
  */
 RF_API RfResult RF_CALL rfCodeEditorSetLanguage(RfContext context, RfNode node, const char* language, size_t languageLength);
 
-/* Set the diagnostics of a code editor (they replace the ones before). [thread: owner]
+/* Set the diagnostics of a code editor (they replace the ones before). [thread: owner] [feature: code-editor]
  * pDiagnostics (in, len=diagnosticCount, optional)
  */
 RF_API RfResult RF_CALL rfCodeEditorSetDiagnostics(RfContext context, RfNode node, const RfCodeDiagnostic* pDiagnostics, uint32_t diagnosticCount);
 
-/* Set the gutter markers of a code editor (they replace the ones before). [thread: owner]
+/* Set the gutter markers of a code editor (they replace the ones before). [thread: owner] [feature: code-editor]
  * pMarkers (in, len=markerCount, optional)
  */
 RF_API RfResult RF_CALL rfCodeEditorSetMarkers(RfContext context, RfNode node, const RfCodeMarker* pMarkers, uint32_t markerCount);
 
-/* Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation). [thread: owner]
+/* Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation). [thread: owner] [feature: code-editor]
  * pRanges (in, len=rangeCount, optional)
  */
 RF_API RfResult RF_CALL rfCodeEditorSetFoldRanges(RfContext context, RfNode node, const RfCodeFoldRange* pRanges, uint32_t rangeCount);
 
-/* Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed. [thread: owner]
+/* Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed. [thread: owner] [feature: code-editor]
  * fold (in): 1 folds, 0 unfolds.
  */
 RF_API RfResult RF_CALL rfCodeEditorFold(RfContext context, RfNode node, uint32_t line, RfBool32 fold);
 
-/* Paste text at every caret (one line per caret when the counts match). [thread: owner]
+/* Paste text at every caret (one line per caret when the counts match). [thread: owner] [feature: code-editor]
  * text (in, len=textLength)
  */
 RF_API RfResult RF_CALL rfCodeEditorPaste(RfContext context, RfNode node, const char* text, size_t textLength);
 
-/* Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step. [thread: owner]
+/* Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step. [thread: owner] [feature: code-editor]
  * pEdits (in, len=editCount)
  */
 RF_API RfResult RF_CALL rfCodeEditorApplyEdits(RfContext context, RfNode node, const RfCodeTextEdit* pEdits, uint32_t editCount);
 
-/* Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives. [thread: owner]
+/* Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives. [thread: owner] [feature: code-editor]
  * pEvent (out)
  */
 RF_API RfResult RF_CALL rfCodeEditorNextEvent(RfContext context, RfNode node, RfCodeEvent* pEvent);
 
-/* Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where). [thread: owner]
+/* Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where). [thread: owner] [feature: lsp]
  * configPath (in, len=configPathLength, optional): A config file, or NULL for the built-in servers only.
  * workspace (in, len=workspaceLength, optional): The workspace folder, or NULL.
  */
 RF_API RfResult RF_CALL rfLanguageServerConfigure(RfContext context, const char* configPath, size_t configPathLength, const char* workspace, size_t workspaceLength);
 
-/* Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run. [thread: owner]
+/* Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run. [thread: owner] [feature: lsp]
  * callback (in, optional)
  * userData (in, optional): Given back to the callback.
  */
 RF_API RfResult RF_CALL rfLanguageServerSetWakeCallback(RfContext context, RfWakeFn callback, void* userData);
 
-/* Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found). [thread: owner]
+/* Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found). [thread: owner] [feature: lsp]
  * path (in, len=pathLength)
  */
 RF_API RfResult RF_CALL rfCodeEditorStartLanguageServer(RfContext context, RfNode node, const char* path, size_t pathLength);
 
-/* The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it. [thread: owner] */
+/* The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it. [thread: owner] [feature: lsp] */
 RF_API RfResult RF_CALL rfCodeEditorStopLanguageServer(RfContext context, RfNode node);
 
-/* The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function. [thread: owner]
+/* The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function. [thread: owner] [feature: lsp]
  * pText (out)
  * pLength (out)
  */

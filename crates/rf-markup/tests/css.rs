@@ -63,12 +63,12 @@ fn important() {
 
 #[test]
 fn strings_and_nested_brackets() {
-    let s = sheet(r#".a { content: "a;}b" ; font: 'x\'y'; width: calc(100% - (2 * 3px)); grid: [a] 1fr [b] }"#);
+    let s = sheet(r#".a { content: "a;}b" ; font-family: 'x\'y'; width: calc(100% - (2 * 3px)); grid: [a] 1fr [b] }"#);
     assert_eq!(
         decls(&s.rules[0].declarations),
         vec![
             ("content", "\"a;}b\"", false),
-            ("font", r#"'x\'y'"#, false),
+            ("font-family", r#"'x\'y'"#, false),
             ("width", "calc(100% - (2 * 3px))", false),
             ("grid", "[a] 1fr [b]", false),
         ]
@@ -132,7 +132,7 @@ fn parse_declarations_inline() {
 
 #[test]
 fn recovery_per_declaration_and_rule() {
-    let (s, e) = partial(".a { color: ; width: 10px; height 5px; top: 1px }\n.b + .c { x: 1 }\n.d { y: 2 }");
+    let (s, e) = partial(".a { color: ; width: 10px; height 5px; top: 1px }\n.b::first-line { x: 1 }\n.d { y: 2 }");
     assert_eq!(s.rules.len(), 2);
     assert_eq!(decls(&s.rules[0].declarations), vec![("width", "10px", false), ("top", "1px", false)]);
     assert_eq!(decls(&s.rules[1].declarations), vec![("y", "2", false)]);
@@ -142,7 +142,7 @@ fn recovery_per_declaration_and_rule() {
         vec![
             "1:6: missing value for 'color'; write 'color: <value>'",
             "1:35: expected ':' after property name 'height', found '5'",
-            "2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped",
+            "2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped",
         ]
     );
 }
@@ -153,7 +153,7 @@ fn unknown_at_rules_are_skipped() {
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 2);
     assert_eq!(e[0].pos, pos(1, 1));
-    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import");
+    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property");
     assert_eq!(e[1].pos, pos(2, 1));
     assert!(e[1].message.starts_with("unsupported at-rule '@font-face' was skipped"));
 }
@@ -295,16 +295,12 @@ fn selector_display_round_trips() {
 
 #[test]
 fn unsupported_selectors() {
-    assert!(sel_err("a ~ b").starts_with("the '~' (subsequent-sibling) combinator is not supported"));
-    assert!(sel_err("a+b").starts_with("the '+' (next-sibling) combinator is not supported"));
-    assert!(sel_err("a::before").starts_with("pseudo-elements like '::before' are not supported"));
-    assert!(sel_err("a:after").starts_with("pseudo-elements like ':after' are not supported"));
-    assert!(sel_err("a:not(.b)").starts_with("the pseudo-class ':not()' is not supported; supported: :hover"));
-    assert!(sel_err(":nth-child(2)").starts_with("the pseudo-class ':nth-child()' is not supported"));
+    assert!(sel_err("a::first-letter").starts_with("the pseudo-element '::first-letter' is not supported"));
+    assert!(sel_err("a:first-line").starts_with("the pseudo-element ':first-line' is not supported"));
+    assert!(sel_err("a:lang(en)").starts_with("the pseudo-class ':lang()' is not supported; supported: :hover"));
     assert!(sel_err(":visited").starts_with("unsupported pseudo-class ':visited'"));
-    assert_eq!(sel_err("[a^=b]"), "the '^=' attribute operator is not supported; use [attr] or [attr=value]");
-    assert!(sel_err("[a=b i]").starts_with("expected ']'"));
-    assert_eq!(sel_err("a >"), "expected a selector after '>'");
+    assert!(sel_err("[a=b x]").starts_with("expected ']'"));
+    assert_eq!(sel_err("a >"), "expected a selector after the combinator");
     assert_eq!(sel_err("> a"), "a selector cannot start with '>'");
     assert_eq!(sel_err("a,"), "expected a selector, found nothing");
     assert_eq!(sel_err(""), "expected a selector, found nothing");
@@ -316,8 +312,8 @@ fn unsupported_selectors() {
 
 #[test]
 fn selector_error_positions() {
-    let e = parse_selectors("a,\n  b ~ c").unwrap_err();
-    assert_eq!(e.pos, pos(2, 5));
+    let e = parse_selectors("a,\n  b ~ :c()").unwrap_err();
+    assert_eq!(e.pos, pos(2, 7));
 }
 
 #[test]

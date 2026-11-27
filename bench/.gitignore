@@ -1,0 +1,11 @@
+# Build outputs and downloaded packages of the competitor apps: never in git.
+node_modules/
+target/
+build/
+dist/
+out/
+.dart_tool/
+*.png
+*.log
+# Results are kept (bench/results/*.md); raw runs are not.
+results/raw/

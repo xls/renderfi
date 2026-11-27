@@ -13,10 +13,16 @@
 
 mod app;
 mod batch;
+#[cfg(feature = "code-editor")]
 mod code;
+#[cfg(feature = "widgets")]
 mod grid;
 pub mod generated;
 mod lifecycle;
+#[cfg(feature = "lsp")]
+mod lsp;
+#[cfg(not(feature = "lsp"))]
+#[path = "no_lsp.rs"]
 mod lsp;
 mod native;
 mod reads;
@@ -32,6 +38,15 @@ use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread::ThreadId;
+
+/// rf-widgets of a context (rfEnableWidgets).
+#[cfg(feature = "widgets")]
+type Widgets = rf_widgets::Widgets;
+/// Without the `widgets` feature a context never has widgets.
+#[cfg(not(feature = "widgets"))]
+type Widgets = no_widgets::NoWidgets;
+#[cfg(not(feature = "widgets"))]
+mod no_widgets;
 
 const MAGIC: u64 = 0x7266_6374_7830_3031; // "rfctx001"
 
@@ -113,7 +128,7 @@ struct CContext {
     /// and tree changes are queued.
     busy: Arc<std::sync::atomic::AtomicU32>,
     /// rf-widgets, after rfEnableWidgets. Owner thread only.
-    widgets: UnsafeCell<Option<Box<rf_widgets::Widgets>>>,
+    widgets: UnsafeCell<Option<Box<Widgets>>>,
     /// The window that shows this context (app.rs), or null.
     window: std::cell::Cell<*mut app::CWindow>,
 }
@@ -228,6 +243,22 @@ unsafe fn str_arg<'a>(p: *const c_char, len: usize) -> Option<&'a str> {
     std::str::from_utf8(unsafe { std::slice::from_raw_parts(p as *const u8, len) }).ok()
 }
 
+/// The length units after `calc`, with their C values (in the order of the C enum).
+const RELATIVE_UNITS: [(LengthUnit, RfLengthUnit); 12] = [
+    (LengthUnit::Em, RF_LENGTH_UNIT_EM),
+    (LengthUnit::Rem, RF_LENGTH_UNIT_REM),
+    (LengthUnit::Vw, RF_LENGTH_UNIT_VW),
+    (LengthUnit::Vh, RF_LENGTH_UNIT_VH),
+    (LengthUnit::Vmin, RF_LENGTH_UNIT_VMIN),
+    (LengthUnit::Vmax, RF_LENGTH_UNIT_VMAX),
+    (LengthUnit::Ch, RF_LENGTH_UNIT_CH),
+    (LengthUnit::Ex, RF_LENGTH_UNIT_EX),
+    (LengthUnit::Expr, RF_LENGTH_UNIT_EXPR),
+    (LengthUnit::MinContent, RF_LENGTH_UNIT_MIN_CONTENT),
+    (LengthUnit::MaxContent, RF_LENGTH_UNIT_MAX_CONTENT),
+    (LengthUnit::FitContent, RF_LENGTH_UNIT_FIT_CONTENT),
+];
+
 fn value_from_c(v: &RfValue) -> Option<Value> {
     Some(match v.r#type {
         RF_VALUE_TYPE_NULL => Value::Null,
@@ -241,6 +272,7 @@ fn value_from_c(v: &RfValue) -> Option<Value> {
             RF_LENGTH_UNIT_PERCENT => Length::percent(v.number[0] as f32),
             RF_LENGTH_UNIT_AUTO => Length::AUTO,
             RF_LENGTH_UNIT_CALC => Length::calc(v.number[0] as f32, v.number[1] as f32),
+            unit @ RF_LENGTH_UNIT_EM..=RF_LENGTH_UNIT_FIT_CONTENT => Length { value: v.number[0] as f32, unit: RELATIVE_UNITS[(unit - RF_LENGTH_UNIT_EM) as usize].0, offset: 0.0 },
             _ => return None,
         }),
         RF_VALUE_TYPE_EDGES => Value::Edges([v.number[0] as f32, v.number[1] as f32, v.number[2] as f32, v.number[3] as f32]),
@@ -296,6 +328,7 @@ fn value_to_c(v: &Value) -> RfValue {
                 LengthUnit::Percent => RF_LENGTH_UNIT_PERCENT,
                 LengthUnit::Auto => RF_LENGTH_UNIT_AUTO,
                 LengthUnit::Calc => RF_LENGTH_UNIT_CALC,
+                unit => RELATIVE_UNITS.iter().find(|(u, _)| *u == unit).map_or(RF_LENGTH_UNIT_AUTO, |(_, c)| *c),
             };
         }
         Value::Edges(e) => {
@@ -1043,6 +1076,7 @@ pub unsafe extern "C" fn rfSetAssetBundleSigned(context: RfContext, pBytes: *con
 }
 
 /// The policy of an `RfDocumentPolicy` (None: the strict default).
+#[cfg(feature = "sandbox")]
 unsafe fn document_policy(p: *const RfDocumentPolicy) -> Result<renderfi::DocumentPolicy, &'static str> {
     use renderfi::{DocumentPolicy, OriginPolicy, PayloadKind};
     let mut policy = DocumentPolicy::untrusted();
@@ -1109,6 +1143,7 @@ unsafe fn document_policy(p: *const RfDocumentPolicy) -> Result<renderfi::Docume
     Ok(policy)
 }
 
+#[cfg(feature = "sandbox")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadDocument(context: RfContext, container: RfNode, pInfo: *const RfDocumentInfo) -> RfResult {
     guard(|| {
@@ -1156,6 +1191,7 @@ pub unsafe extern "C" fn rfLoadDocument(context: RfContext, container: RfNode, p
     })
 }
 
+#[cfg(feature = "sandbox")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfUnloadDocument(context: RfContext, container: RfNode) -> RfResult {
     guard(|| {
@@ -1171,6 +1207,7 @@ pub unsafe extern "C" fn rfUnloadDocument(context: RfContext, container: RfNode)
     })
 }
 
+#[cfg(feature = "sandbox")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetDocument(context: RfContext, node: RfNode, pContainer: *mut RfNode) -> RfResult {
     guard(|| {
@@ -1221,6 +1258,7 @@ pub unsafe extern "C" fn rfLoadMarkupFile(context: RfContext, path: *const c_cha
 
 // ---- markup components ----------------------------------------------------------
 
+#[cfg(feature = "components")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadComponents(context: RfContext, source: *const c_char, sourceLength: usize) -> RfResult {
     unsafe {
@@ -1231,6 +1269,7 @@ pub unsafe extern "C" fn rfLoadComponents(context: RfContext, source: *const c_c
     }
 }
 
+#[cfg(feature = "components")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadComponentsFile(context: RfContext, path: *const c_char, pathLength: usize) -> RfResult {
     unsafe {
@@ -1242,6 +1281,7 @@ pub unsafe extern "C" fn rfLoadComponentsFile(context: RfContext, path: *const c
     }
 }
 
+#[cfg(feature = "components")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnumerateComponents(context: RfContext, pCount: *mut u32, pTypes: *mut RfTypeId) -> RfResult {
     guard(|| {
@@ -1712,6 +1752,7 @@ pub unsafe extern "C" fn rfDumpTree(context: RfContext, pText: *mut *const c_cha
     unsafe { dump(context, pText, pLength, Ui::dump_tree) }
 }
 
+#[cfg(feature = "accessibility")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDumpAccessibility(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
     unsafe { dump(context, pText, pLength, Ui::dump_accessibility) }
@@ -1992,6 +2033,59 @@ pub unsafe extern "C" fn rfGetProcAddress(name: *const c_char, nameLength: usize
     PROC_TABLE.binary_search_by_key(&name, |(n, _)| n).ok().and_then(|i| PROC_TABLE[i].1)
 }
 
+/// The parts of this build (see RfFeatureFlags): the library's own
+/// features, renderfi's, and the image decoders that are in.
+fn features() -> RfFeatureFlags {
+    let own = [
+        (cfg!(feature = "widgets"), RF_FEATURE_WIDGETS_BIT),
+        (cfg!(feature = "code-editor"), RF_FEATURE_CODE_EDITOR_BIT),
+        (cfg!(feature = "lsp"), RF_FEATURE_LANGUAGE_SERVER_BIT),
+        (cfg!(feature = "tools"), RF_FEATURE_TOOLS_BIT),
+        // (these gate functions of the library, so its own features count)
+        (cfg!(feature = "accessibility"), RF_FEATURE_ACCESSIBILITY_BIT),
+        (cfg!(feature = "sandbox"), RF_FEATURE_SANDBOX_BIT),
+        (cfg!(feature = "components"), RF_FEATURE_COMPONENTS_BIT),
+    ];
+    let core = [
+        ("html-preset", RF_FEATURE_HTML_PRESET_BIT),
+        ("inspect", RF_FEATURE_INSPECT_BIT),
+        ("animations", RF_FEATURE_ANIMATIONS_BIT),
+        ("bidi", RF_FEATURE_BIDI_BIT),
+        ("color-emoji", RF_FEATURE_COLOR_EMOJI_BIT),
+        ("system-fonts", RF_FEATURE_SYSTEM_FONTS_BIT),
+        ("default-fonts", RF_FEATURE_DEFAULT_FONTS_BIT),
+    ];
+    let images = [
+        ("jpeg", RF_FEATURE_JPEG_BIT),
+        ("webp", RF_FEATURE_WEBP_BIT),
+        ("gif", RF_FEATURE_GIF_BIT),
+        ("tiff", RF_FEATURE_TIFF_BIT),
+        ("bmp", RF_FEATURE_BMP_BIT),
+        ("ico", RF_FEATURE_ICO_BIT),
+        ("tga", RF_FEATURE_TGA_BIT),
+        ("qoi", RF_FEATURE_QOI_BIT),
+        ("psd", RF_FEATURE_PSD_BIT),
+        ("hdr", RF_FEATURE_HDR_BIT),
+        ("dds", RF_FEATURE_DDS_BIT),
+    ];
+    let decoders = renderfi::rf_image::Registry::standard();
+    let own = own.into_iter().filter(|(on, _)| *on).map(|(_, bit)| bit);
+    let core = core.into_iter().filter(|(name, _)| renderfi::has_feature(name)).map(|(_, bit)| bit);
+    let images = images.into_iter().filter(|(id, _)| decoders.decoder_by_id(id).is_some()).map(|(_, bit)| bit);
+    own.chain(core).chain(images).fold(0, |all, bit| all | bit)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetFeatures(pFeatures: *mut RfFeatureFlags) -> RfResult {
+    match unsafe { pFeatures.as_mut() } {
+        Some(f) => {
+            *f = features();
+            RF_SUCCESS
+        }
+        None => RF_ERROR_INVALID_ARGUMENT,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *mut RfExtensionProperties) -> RfResult {
     // no extensions yet: the count is always 0
@@ -2007,8 +2101,11 @@ pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *
 // The compiler rejects the build if any function differs from the spec.
 pub use batch::*;
 pub use lifecycle::*;
+#[cfg(feature = "code-editor")]
 pub use code::*;
+#[cfg(feature = "widgets")]
 pub use grid::rfDataGridSetColumnTemplate;
+#[cfg(feature = "lsp")]
 pub use lsp::{rfCodeEditorGetLanguageServerStatus, rfCodeEditorStartLanguageServer, rfCodeEditorStopLanguageServer, rfLanguageServerConfigure, rfLanguageServerSetWakeCallback};
 pub use native::*;
 pub use reads::*;

@@ -64,6 +64,7 @@
 //! Every part also answers to `widget::part(name)`: `slider::part(thumb)`.
 //! A whole other look is a skin: see [`crate::skin`].
 
+#[cfg(feature = "pickers")]
 mod color_popup;
 mod composite;
 mod field;
@@ -77,17 +78,30 @@ mod tooltip;
 pub mod accordion;
 pub mod breadcrumbs;
 pub mod check;
+#[cfg(feature = "pickers")]
 pub mod color;
 pub mod combo;
+#[cfg(feature = "pickers")]
 pub mod date;
+#[cfg(feature = "pickers")]
 pub mod date_picker;
 pub mod dialog;
 pub mod menu;
+#[cfg(feature = "pickers")]
 pub mod time_picker;
 pub mod toast;
 pub use lang::{LANG_DE, LANG_EN};
 pub mod number;
+#[cfg(feature = "property-grid")]
 pub mod property_grid;
+#[cfg(not(feature = "property-grid"))]
+#[path = "off/property_grid.rs"]
+mod property_grid;
+#[cfg(not(feature = "pickers"))]
+#[path = "off/pickers.rs"]
+mod pickers_off;
+#[cfg(not(feature = "pickers"))]
+use pickers_off::{color, color_popup, date_picker, time_picker};
 pub mod password;
 pub mod progress;
 pub mod radio;
@@ -98,7 +112,11 @@ pub mod shortcut;
 pub mod slider;
 pub mod tabs;
 pub mod toolbar;
+#[cfg(feature = "tree-view")]
 pub mod tree_view;
+#[cfg(not(feature = "tree-view"))]
+#[path = "off/tree_view.rs"]
+mod tree_view;
 
 pub use composite::{Composite, CompositeCx};
 pub use list::ListSpec;
@@ -190,13 +208,14 @@ const ICONS: &[(&str, &str)] = &[
     ("rf-error", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M5.8 5.8 L10.2 10.2 M10.2 5.8 L5.8 10.2"/></svg>"#),
 ];
 
-/// Register the widget node types and icons. Call it once, before loading
-/// markup that uses them.
+/// Register the node types and icons of the basic widgets and of the
+/// groups on top of them (tree-view, property-grid, pickers). The crate's
+/// [`crate::register`] calls it.
 ///
 /// Everything a widget type always has (its handlers, cursor, role, the
 /// styles its parts need) is a default of the type, so the nodes carry only
 /// what differs, and stylesheets can still change the styles.
-pub fn register(ui: &mut Ui) -> Result<(), Error> {
+pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     for (name, src) in ICONS {
         ui.add_svg(name, src).map_err(|_| Error::InvalidArgument("widget icon does not parse"))?;
     }
@@ -307,15 +326,18 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
         &[("pointer-events", "none"), ("flex-grow", "1"), ("text-align", "center"), ("white-space", "nowrap")], vec![])?;
     add_type(ctx, "number-editor", "input", "The text field for typing a number. Made by the widget.", &[("on-submit", action::NUMBER_SUBMIT), ("display", "none"), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
 
-    // color picker
-    add_type(ctx, "color-picker", "box", "A color swatch; a click opens a picker (saturation/value square, hue strip, hex field).",
-        &both(&widget("button", "pointer"), &[("on-click", action::COLOR), ("flex-direction", "row")]),
-        with(vec![prop("value", Kind::Color, Value::Color(0xFF80_8080), "The color."), change()], tip()))?;
-    add_type(ctx, "color-swatch", "box", "Shows the color of a color-picker. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1")], vec![])?;
-    add_type(ctx, "color-sv", "box", "The saturation (x) / value (y) square of the picker. Made by the widget.", &[("on-press", action::COLOR_SV), ("on-drag", action::COLOR_SV), ("flex-direction", "row"), ("overflow", "hidden"), ("cursor", "crosshair"), ("width", "160"), ("height", "120")], vec![])?;
-    add_type(ctx, "color-hue", "box", "The hue strip of the picker. Made by the widget.", &[("on-press", action::COLOR_HUE), ("on-drag", action::COLOR_HUE), ("flex-direction", "column"), ("cursor", "crosshair"), ("width", "16")], vec![])?;
-    add_type(ctx, "color-cursor", "box", "Marks the picked point. Made by the widget.", &[("position", "absolute"), ("pointer-events", "none")], vec![])?;
-    add_type(ctx, "color-hex", "input", "The hex field of the picker. Made by the widget.", &[("on-change", action::COLOR_HEX), ("on-submit", action::COLOR_HEX)], vec![])?;
+    // color picker (the `pickers` feature)
+    #[cfg(feature = "pickers")]
+    {
+        add_type(ctx, "color-picker", "box", "A color swatch; a click opens a picker (saturation/value square, hue strip, hex field).",
+            &both(&widget("button", "pointer"), &[("on-click", action::COLOR), ("flex-direction", "row")]),
+            with(vec![prop("value", Kind::Color, Value::Color(0xFF80_8080), "The color."), change()], tip()))?;
+        add_type(ctx, "color-swatch", "box", "Shows the color of a color-picker. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1")], vec![])?;
+        add_type(ctx, "color-sv", "box", "The saturation (x) / value (y) square of the picker. Made by the widget.", &[("on-press", action::COLOR_SV), ("on-drag", action::COLOR_SV), ("flex-direction", "row"), ("overflow", "hidden"), ("cursor", "crosshair"), ("width", "160"), ("height", "120")], vec![])?;
+        add_type(ctx, "color-hue", "box", "The hue strip of the picker. Made by the widget.", &[("on-press", action::COLOR_HUE), ("on-drag", action::COLOR_HUE), ("flex-direction", "column"), ("cursor", "crosshair"), ("width", "16")], vec![])?;
+        add_type(ctx, "color-cursor", "box", "Marks the picked point. Made by the widget.", &[("position", "absolute"), ("pointer-events", "none")], vec![])?;
+        add_type(ctx, "color-hex", "input", "The hex field of the picker. Made by the widget.", &[("on-change", action::COLOR_HEX), ("on-submit", action::COLOR_HEX)], vec![])?;
+    }
 
     // popups and tooltips
     add_type(ctx, "popup", "box", "A list or panel on top of everything (select lists, menus, the color picker). Made by the widgets.",
@@ -333,11 +355,12 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     time_picker::register(ctx)?;
     pack::register(ctx)?;
     // markup keeps the children of a tree-template for the rows
-    let template = type_id(ui, "tree-template")?;
-    ui.add_template_type(template);
-    crate::datagrid::register(ui)?; // data-grid
-    crate::carousel::register(ui)?; // carousel
-    crate::code::register(ui).map(|_| ()) // code-editor
+    #[cfg(feature = "tree-view")]
+    {
+        let template = type_id(ui, "tree-template")?;
+        ui.add_template_type(template);
+    }
+    crate::carousel::register(ui).map(drop)
 }
 
 /// The widget types that take part in input and syncing.
@@ -449,8 +472,9 @@ impl Names {
             ticks_to: a("ticks-to"),
             number: ty("number-field")?,
             number_arrow: ty("number-arrow")?,
-            color: ty("color-picker")?,
-            color_swatch: ty("color-swatch")?,
+            // (none without the `pickers` feature)
+            color: type_id(ui, "color-picker").unwrap_or(crate::off::NO_TYPE),
+            color_swatch: type_id(ui, "color-swatch").unwrap_or(crate::off::NO_TYPE),
             value: a("value"),
             min: a("min"),
             max: a("max"),

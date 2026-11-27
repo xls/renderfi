@@ -9,13 +9,18 @@ use super::tsv;
 use super::{CellRange, GridEvent, INTERNAL_ACTION, Selection};
 use crate::reuse::Window;
 use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
+use renderfi::scrollbar::{Axis, BarGeom, Scrollbar, ScrollbarStyle};
 use renderfi::{Atom, Key, Modifiers, PathVerb, PointerButton};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Room left and right of a cell's text (`--grid-cell-padding`).
 const PAD: f32 = 8.0;
-/// Thickness of the scroll bars (`--grid-scrollbar-size`).
+/// The scroll bars at rest: the thumb's thickness (`--grid-scrollbar-size`)
+/// and the room between it and the edge. With the hover size (the size + 3)
+/// the bars take a band of 10 px.
+const BAR_SIZE: f32 = 5.0;
+const BAR_GAP: f32 = 1.0;
 const BAR: f32 = 10.0;
 /// How near a column's edge a press starts a resize.
 const EDGE: f32 = 4.0;
@@ -124,9 +129,8 @@ enum Drag {
     /// A press on a column header: a click sorts, a drag moves the column
     /// to before position `to`.
     Header { col: usize, start_x: f32, to: Option<usize> },
-    /// The thumb of the vertical bar, held `grab` pixels below its top.
-    VBar { grab: f32 },
-    HBar { grab: f32 },
+    /// A scroll bar holds the pointer (0 vertical, 1 horizontal).
+    Bar(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,10 +177,8 @@ struct Skin {
     /// The selection behind the cells, with and without the focus.
     selection: (u32, u32),
     pad: f32,
-    bar: f32,
-    bar_radius: f32,
-    /// The scroll thumb, at rest and while dragged.
-    thumb: (u32, u32),
+    /// The scroll bars (the shared look, see renderfi::scrollbar).
+    scrollbar: ScrollbarStyle,
     check_size: f32,
     check_radius: f32,
     header_bold: bool,
@@ -217,9 +219,12 @@ impl Skin {
             stripe: color_or(cx, &["--grid-stripe"], if light { 0x0600_0000 } else { 0x06FF_FFFF }),
             selection: (color_or(cx, &["--grid-selection"], alpha(accent, 0x38)), color_or(cx, &["--grid-selection-inactive"], alpha(accent, 0x22))),
             pad: px_or(cx, "--grid-cell-padding", PAD).max(0.0),
-            bar: px_or(cx, "--grid-scrollbar-size", BAR).max(2.0),
-            bar_radius: px_or(cx, "--grid-scrollbar-radius", 3.0).max(0.0),
-            thumb: (color_or(cx, &["--grid-scrollbar-thumb"], alpha(muted, 0x80)), color_or(cx, &["--grid-scrollbar-thumb-active"], alpha(muted, 0xD0))),
+            scrollbar: {
+                // (`--grid-scrollbar-thumb` and `-thumb-active` are the old names of the colors)
+                let mut base = ScrollbarStyle::from_color_size(color_or(cx, &["--grid-scrollbar-thumb"], alpha(muted, 0x80)), BAR_SIZE, Some(3.0), BAR_GAP, 24.0);
+                base.active_color = color_or(cx, &["--grid-scrollbar-thumb-active"], alpha(muted, 0xD0));
+                cx.scrollbar_style("grid-", base)
+            },
             check_size: px_or(cx, "--grid-check-size", 14.0).max(4.0),
             check_radius: px_or(cx, "--grid-check-radius", 3.0).max(0.0),
             header_bold: bold(cx, "--grid-header-font-weight", true),
@@ -258,10 +263,13 @@ pub struct DataGrid {
 
     row_h: f32,
     header_h: f32,
-    /// Room at the sides of a cell's text and the thickness of the scroll
-    /// bars: from the skin.
+    /// Room at the sides of a cell's text and the band the scroll bars
+    /// take: from the skin.
     pad: f32,
     bar: f32,
+    bar_style: ScrollbarStyle,
+    /// The vertical and the horizontal scroll bar.
+    bars: [Scrollbar; 2],
     skin: crate::skin::Kept<Skin>,
     row_headers: bool,
     frozen: usize,
@@ -322,6 +330,8 @@ impl DataGrid {
             header_h: 28.0,
             pad: PAD,
             bar: BAR,
+            bar_style: ScrollbarStyle::from_color_size(0x80_9AA0AA, BAR_SIZE, Some(3.0), BAR_GAP, 24.0),
+            bars: [Scrollbar::default(); 2],
             skin: Default::default(),
             row_headers: true,
             frozen: 0,
@@ -369,7 +379,9 @@ impl DataGrid {
         let (skin_row, skin_header) = skin.map_or((None, None), |s| (s.row_h, s.header_h));
         self.row_h = skin_row.filter(|_| !set(0)).unwrap_or_else(|| cx.prop_f32("row-height")).max(8.0);
         self.header_h = skin_header.filter(|_| !set(1)).unwrap_or_else(|| cx.prop_f32("header-height")).max(0.0);
-        (self.pad, self.bar) = skin.map_or((PAD, BAR), |s| (s.pad, s.bar));
+        if let Some(s) = skin {
+            (self.pad, self.bar, self.bar_style) = (s.pad, s.scrollbar.strip(), s.scrollbar);
+        }
         self.row_headers = cx.prop_bool("row-headers");
         self.frozen = cx.prop_f32("frozen-columns").max(0.0) as usize;
         self.footer = cx.prop_bool("footer");
@@ -596,38 +608,65 @@ impl DataGrid {
         (first.min(self.ncols()), last.min(self.ncols()))
     }
 
-    /// The vertical scroll bar: its track and its thumb.
-    fn vbar(&self) -> Option<(Rect, Rect)> {
-        let max = self.max_scroll_y();
-        if max <= 0.0 {
-            return None;
+    /// Scroll bar `i` (0 vertical, 1 horizontal), when there is something
+    /// to scroll that way. With both, the vertical one stops above the
+    /// horizontal one.
+    fn bar_geom(&self, i: usize) -> Option<BarGeom> {
+        let (my, mx) = (self.max_scroll_y(), self.max_scroll_x());
+        let w = self.size.width;
+        if i == 0 {
+            if my <= 0.0 {
+                return None;
+            }
+            let h = self.body_h() - if mx > 0.0 { self.bar } else { 0.0 };
+            BarGeom::new(Axis::Vertical, Rect::new(w - self.bar, self.header_h, self.bar, h), false, self.body_h() as f64, my, self.scroll_y)
+        } else {
+            if mx <= 0.0 {
+                return None;
+            }
+            let x0 = self.scroll_left();
+            let width = (w - x0 - if my > 0.0 { self.bar } else { 0.0 }).max(0.0);
+            let room = (w - x0).max(0.0);
+            BarGeom::new(Axis::Horizontal, Rect::new(x0, self.header_h + self.body_h() - self.bar, width, self.bar), false, room as f64, mx as f64, self.scroll_x as f64)
         }
-        let track = Rect::new(self.size.width - self.bar, self.header_h, self.bar, self.body_h());
-        let content = self.content_h();
-        let len = ((track.height as f64 * track.height as f64 / content) as f32).max(24.0).min(track.height);
-        let y = track.y + (track.height - len) * (self.scroll_y / max) as f32;
-        Some((track, Rect::new(track.x, y, self.bar, len)))
     }
 
-    fn hbar(&self) -> Option<(Rect, Rect)> {
-        let max = self.max_scroll_x();
-        if max <= 0.0 {
-            return None;
+    fn vbar(&self) -> Option<BarGeom> {
+        self.bar_geom(0)
+    }
+
+    fn hbar(&self) -> Option<BarGeom> {
+        self.bar_geom(1)
+    }
+
+    /// The scroll position bar `i` moves.
+    fn bar_pos(&self, i: usize) -> f64 {
+        if i == 0 { self.scroll_y } else { self.scroll_x as f64 }
+    }
+
+    fn set_bar_pos(&mut self, i: usize, p: f64) {
+        if i == 0 {
+            self.scroll_y = p;
+        } else {
+            self.scroll_x = p as f32;
         }
-        let x0 = self.scroll_left();
-        let width = (self.size.width - x0 - if self.max_scroll_y() > 0.0 { self.bar } else { 0.0 }).max(0.0);
-        let track = Rect::new(x0, self.header_h + self.body_h() - self.bar, width, self.bar);
-        let len = (width * width / (width + max)).max(24.0).min(width);
-        let x = track.x + (width - len) * (self.scroll_x / max);
-        Some((track, Rect::new(x, track.y, len, self.bar)))
+        self.clamp_scroll();
+    }
+
+    /// The pointer moved to `at` (None: it left): the bar under it is drawn hovered.
+    fn hover_bars(&mut self, cx: &mut WidgetCx, at: Option<(f32, f32)>) {
+        for i in 0..2 {
+            let g = self.bar_geom(i);
+            self.bars[i].widget_hover(cx, g.as_ref(), &self.bar_style, at);
+        }
     }
 
     fn hit(&self, x: f32, y: f32) -> Hit {
         let inside = |r: Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
-        if self.vbar().is_some_and(|b| inside(b.0)) {
+        if self.vbar().is_some_and(|b| inside(b.area)) {
             return Hit::VBar;
         }
-        if self.hbar().is_some_and(|b| inside(b.0)) {
+        if self.hbar().is_some_and(|b| inside(b.area)) {
             return Hit::HBar;
         }
         if y < self.header_h {
@@ -1282,24 +1321,13 @@ impl DataGrid {
 
     fn pointer_down(&mut self, cx: &mut WidgetCx, x: f32, y: f32, mods: Modifiers) {
         match self.hit(x, y) {
-            Hit::VBar => {
-                let Some((_, thumb)) = self.vbar() else { return };
-                if y < thumb.y || y >= thumb.y + thumb.height {
-                    // a press on the track: one page
-                    let page = self.body_h() as f64 * if y < thumb.y { -1.0 } else { 1.0 };
-                    self.scroll_y += page;
-                    self.clamp_scroll();
-                } else {
-                    self.drag = Drag::VBar { grab: y - thumb.y };
-                }
-            }
-            Hit::HBar => {
-                let Some((_, thumb)) = self.hbar() else { return };
-                if x < thumb.x || x >= thumb.x + thumb.width {
-                    self.scroll_x += (self.size.width - self.scroll_left()) * if x < thumb.x { -1.0 } else { 1.0 };
-                    self.clamp_scroll();
-                } else {
-                    self.drag = Drag::HBar { grab: x - thumb.x };
+            // the scroll bars (renderfi::scrollbar): drag the thumb, page on the track
+            hit @ (Hit::VBar | Hit::HBar) => {
+                let i = (hit == Hit::HBar) as usize;
+                let Some(g) = self.bar_geom(i) else { return };
+                if let Some(p) = self.bars[i].widget_press(cx, &g, &self.bar_style, x, y, mods, self.bar_pos(i)) {
+                    self.drag = Drag::Bar(i);
+                    self.set_bar_pos(i, p);
                 }
             }
             Hit::Edge(c) => self.drag = Drag::Resize { col: c, start_x: x, start_w: self.col_w(c) },
@@ -1398,16 +1426,11 @@ impl DataGrid {
                 let target = (0..self.ncols()).find(|&c| x < self.col_x(c) + self.col_w(c) / 2.0).unwrap_or(self.ncols());
                 self.drag = Drag::Header { col, start_x, to: Some(target) };
             }
-            Drag::VBar { grab } => {
-                if let Some((track, thumb)) = self.vbar() {
-                    let room = (track.height - thumb.height).max(1.0);
-                    self.scroll_y = ((y - grab - track.y) / room).clamp(0.0, 1.0) as f64 * self.max_scroll_y();
-                }
-            }
-            Drag::HBar { grab } => {
-                if let Some((track, thumb)) = self.hbar() {
-                    let room = (track.width - thumb.width).max(1.0);
-                    self.scroll_x = ((x - grab - track.x) / room).clamp(0.0, 1.0) * self.max_scroll_x();
+            Drag::Bar(i) => {
+                if let Some(g) = self.bar_geom(i)
+                    && let Some(p) = self.bars[i].widget_drag(cx, &g, &self.bar_style, x, y, self.bar_pos(i))
+                {
+                    self.set_bar_pos(i, p);
                 }
             }
         }
@@ -1416,6 +1439,9 @@ impl DataGrid {
 
     fn pointer_up(&mut self, cx: &mut WidgetCx) {
         match std::mem::replace(&mut self.drag, Drag::None) {
+            Drag::Bar(i) => {
+                self.bars[i].release();
+            }
             Drag::Resize { col, .. } => {
                 let column = self.order[col];
                 self.notify(cx, "on-column", "resize", GridEvent::ColumnResize { column, width: self.widths[column] });
@@ -1867,10 +1893,11 @@ impl NativeWidget for DataGrid {
             p.rect(Rect::new(0.0, edge, w, 1.0), c.line);
         }
         // ---- scroll bars
-        for (bar, held) in [(self.vbar(), matches!(self.drag, Drag::VBar { .. })), (self.hbar(), matches!(self.drag, Drag::HBar { .. }))] {
-            if let Some((_, thumb)) = bar {
-                let inner = Rect::new(thumb.x + 2.0, thumb.y + 2.0, thumb.width - 4.0, thumb.height - 4.0);
-                p.rounded_rect(inner, c.bar_radius, if held { c.thumb.1 } else { c.thumb.0 });
+        for i in 0..2 {
+            if let Some(g) = self.bar_geom(i) {
+                for (r, radius, color) in self.bars[i].paint(&g, &c.scrollbar).rects() {
+                    p.rounded_rect(r, radius, color);
+                }
             }
         }
 
@@ -1903,12 +1930,39 @@ impl NativeWidget for DataGrid {
                 self.pointer_move(cx, *x, *y);
                 Handled::Yes
             }
+            // the scroll bar under the pointer is drawn hovered
+            Event::PointerMove { x, y, .. } => {
+                self.hover_bars(cx, Some((*x, *y)));
+                Handled::No
+            }
+            Event::PointerLeave => {
+                self.hover_bars(cx, None);
+                Handled::No
+            }
+            Event::Frame { .. } => {
+                for i in 0..2 {
+                    let g = self.bar_geom(i);
+                    if let Some(p) = self.bars[i].widget_frame(cx, g.as_ref(), &self.bar_style, self.bar_pos(i)) {
+                        self.set_bar_pos(i, p);
+                        self.changed(cx);
+                    }
+                }
+                Handled::Yes
+            }
+            Event::AccessSetValue { id, value } if matches!(*id, ACCESS_VBAR | ACCESS_HBAR) => {
+                let i = (*id == ACCESS_HBAR) as usize;
+                self.bars[i].stop();
+                self.set_bar_pos(i, *value);
+                self.changed(cx);
+                Handled::Yes
+            }
             Event::PointerUp { button: PointerButton::Primary, .. } => {
                 self.pointer_up(cx);
                 Handled::Yes
             }
             Event::Wheel { dx, dy, mods, .. } => {
                 let before = (self.scroll_x, self.scroll_y);
+                self.bars.iter_mut().for_each(Scrollbar::stop);
                 // Shift turns the wheel sideways
                 let (dx, dy) = if mods.shift && *dx == 0.0 { (*dy, 0.0) } else { (*dx, *dy) };
                 self.scroll_x += dx;
@@ -1962,6 +2016,7 @@ impl NativeWidget for DataGrid {
             (Drag::Resize { .. }, _) | (Drag::None, Hit::Edge(_)) => Some("ew-resize"),
             (Drag::Header { to: Some(_), .. }, _) => Some("grabbing"),
             (_, Hit::Header(c)) if self.column_at(c).sortable => Some("pointer"),
+            (Drag::Bar(_), _) | (_, Hit::VBar | Hit::HBar) => Some("default"),
             _ => None,
         }
     }
@@ -2037,12 +2092,20 @@ impl NativeWidget for DataGrid {
                 }
             }
         }
+        // the scroll bars: a screen reader can set where they are
+        for (i, id) in [ACCESS_VBAR, ACCESS_HBAR].into_iter().enumerate() {
+            if let Some(g) = self.bar_geom(i) {
+                g.describe(b, id);
+            }
+        }
         b.end();
     }
 }
 
-/// Accessibility ids: column headers, then rows and cells
+/// Accessibility ids: the scroll bars, column headers, then rows and cells
 /// (`ACCESS_CELLS + shown row * (columns + 1) + position + 1`).
+const ACCESS_VBAR: u64 = 3;
+const ACCESS_HBAR: u64 = 4;
 const ACCESS_HEADERS: u64 = 16;
 const ACCESS_CELLS: u64 = 1 << 20;
 

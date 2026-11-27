@@ -26,6 +26,7 @@ cargo run --release -p rf-timeline --example timeline   # the timeline editor: P
 cargo run --release -p rf-charts --example charts       # every chart kind, dark and light, and 1M points zoomed
 cargo run --release -p rf-markdown --example markdown   # the guide's README as Markdown, and a 5,000-line edit timing
 cargo run --release -p rf-platform --example window     # raw window + input test
+cargo run --release -p showcase                         # every CSS animation, transition and effect, with its CSS to edit live
 cargo run --release -p vterm                            # a terminal emulator running your shell
 cargo run --release -p vterm --example headless         # PNGs of canned terminal output -> out/vterm.png
 cargo run --release -p vterm --example bench            # frame cost of 200x60 full-screen updates
@@ -67,7 +68,7 @@ tables, icons); the app logic is `apps/modeler/src/main.rs`.
 ## Try it
 
 ```sh
-git submodule update --init
+sh scripts/bootstrap.sh    # once: clones fatmap (Windows cmd: scripts\bootstrap.cmd; PowerShell: scripts\bootstrap.ps1)
 cargo test --workspace
 cargo run --release -p renderfi --example modeler     # -> out/modeler.png
 scripts/build_c_example.sh                            # C API demo -> out/hello_c.png
@@ -122,13 +123,14 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-charts` | `<chart>`: line, area, bar, stacked bar, scatter, pie, donut and sparkline charts; zoom, tooltips, a million points per series |
 | `crates/rf-markdown` | `<markdown>`: a CommonMark subset parser and a viewer that rebuilds only the changed blocks |
 | `apps/modeler` | the modeler demo app |
+| `apps/showcase` | the showcase: every CSS animation, transition and effect, live, with its CSS and markup in editors ([guide](docs/guide/showcase.md)) |
 | `crates/rf-term` | terminal emulation: VT parser, screen model, key encoding, Linux pty |
 | `crates/rf-app` | glue for apps in a native window: Vulkan with CPU fallback, input mapping |
 | `apps/vterm` | a terminal emulator on renderfi (one text node per row, spans per color run) |
 | `crates/fatmap-sys` | builds vendored fatmap with the system C compiler |
 | `crates/renderfi` | Rust API: frame loop, CSS-style declarations, headless rendering |
 | `crates/rf-capi` | C ABI (`librenderfi_c`), signatures checked against the spec at compile time |
-| `third_party/fatmap` | git submodule |
+| `third_party/fatmap` | fatmap (the CPU renderer), cloned by `scripts/bootstrap.sh` at the commit in `third_party/fatmap.lock` |
 
 There are no third-party Rust crates in the dependency graph.
 
@@ -155,6 +157,27 @@ a `DecoderProvider`; apps add their own with
 about 55 ms (progressive: about 170 ms).
 
     cargo run --release -p renderfi --example photo -- path/to/file.jpg
+
+## Benchmarks
+
+`bench/` compares renderfi with Electron, Flutter, Qt Quick, Slint and
+egui in seven scenarios, measured from outside the process
+([bench/README.md](bench/README.md)). First run, 2026-11-27, on an AMD
+Ryzen AI Max+ 395 laptop (Linux, Wayland, vsync off; Flutter not
+installed), [full tables](bench/results/2026-11-27-ryzen-ai-max-395.md):
+
+| hello window | renderfi | egui | Slint | Qt Quick | Electron |
+|---|---|---|---|---|---|
+| resident memory | 43 MB | 111 MB | 135 MB | 201 MB | 717 MB |
+| file to ship | 7.2 MB | 11 MB | 20 MB | (system Qt) | 287 MB |
+| start to first frame (warm) | 190 ms (33 ms *) | 243 ms (63 ms *) | 116 ms | 118 ms | 240 ms |
+
+\* with only the Radeon Vulkan driver: the installed NVIDIA driver costs
+every Vulkan app on this machine about 150 ms at start.
+
+Typing in a 100,000-line editor: 0.21 ms per key (egui 41 ms, Qt Quick
+47 ms, Electron 99 ms, Slint 1.9 s). Live charts are slower than egui
+and Electron (0.92 ms per frame against 0.17 and 0.30 ms).
 
 ## License
 

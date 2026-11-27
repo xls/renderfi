@@ -53,17 +53,35 @@ pub enum Dimension {
     Percent(f32),
     /// `calc()` reduced to percent + px: `Calc(100.0, -24.0)` == `calc(100% - 24px)`.
     Calc(f32, f32),
+    /// `min()`, `max()` or `clamp()` with a percentage inside: the number of
+    /// a [`DimExpr`] in the shared table (made by [`DimExpr::dimension`]).
+    Expr(u32),
+    /// The smallest size the content can take (for a width: the longest
+    /// word). For a height: the height of the content.
+    MinContent,
+    /// The size of the content without wrapping. For a height: the height
+    /// of the content.
+    MaxContent,
+    /// The content's size, but no more than the space offered and no less
+    /// than `MinContent`. For a height: the height of the content.
+    FitContent,
 }
 
 impl Dimension {
     /// Percent and px parts (`None` for auto). Used to mix units, e.g. in animations.
     pub fn linear(self) -> Option<(f32, f32)> {
         match self {
-            Dimension::Auto => None,
+            Dimension::Auto | Dimension::Expr(_) | Dimension::MinContent | Dimension::MaxContent | Dimension::FitContent => None,
             Dimension::Px(v) => Some((0.0, v)),
             Dimension::Percent(p) => Some((p, 0.0)),
             Dimension::Calc(p, v) => Some((p, v)),
         }
+    }
+    /// `MinContent`, `MaxContent` or `FitContent`: a size taken from the
+    /// content. Only `size` and `flex_basis` read these; in `min_size`,
+    /// `max_size`, margins, padding and insets they count as `Auto`.
+    pub fn is_intrinsic(self) -> bool {
+        matches!(self, Dimension::MinContent | Dimension::MaxContent | Dimension::FitContent)
     }
     /// The simplest dimension for percent + px.
     pub fn from_linear(percent: f32, px: f32) -> Dimension {
@@ -93,6 +111,18 @@ pub enum Position {
     Relative,
     /// Out of flow, placed by `inset` against the parent's padding box.
     Absolute,
+    /// Out of flow, placed by `inset` against the space the root was given
+    /// (the window). Its rect is relative to that space's corner, not to
+    /// its parent, and it adds nothing to its parent's content size. With
+    /// such a node in the tree, a new root space lays out everything again.
+    Fixed,
+}
+
+impl Position {
+    /// Absolute or fixed: the node takes no part in its parent's flow.
+    pub fn out_of_flow(self) -> bool {
+        self != Position::Relative
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -109,6 +139,9 @@ pub enum FlexWrap {
     #[default]
     NoWrap,
     Wrap,
+    /// Like `Wrap`, with the lines stacked from the cross end (the bottom
+    /// of a row container) and cross start and end swapped for the items.
+    WrapReverse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -129,6 +162,10 @@ pub enum AlignItems {
     Center,
     #[default]
     Stretch,
+    /// Flex rows: the items of a line sit with their first baselines on one
+    /// line ([`LayoutTree::baseline`]). In a flex column and in a grid it
+    /// is `FlexStart`.
+    Baseline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -139,6 +176,8 @@ pub enum AlignSelf {
     FlexEnd,
     Center,
     Stretch,
+    /// See [`AlignItems::Baseline`].
+    Baseline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -265,25 +304,115 @@ pub struct Style {
     pub rtl: bool,
     /// width / height
     pub aspect_ratio: Option<f32>,
+    /// CSS `order` of a flex or grid item: items are laid out by rising
+    /// order, then in tree order. Only the layout follows it.
+    pub order: i32,
+    /// CSS `box-sizing: content-box`: `size`, `min_size`, `max_size` and
+    /// `flex_basis` are sizes of the content box (padding and border come
+    /// on top). The default is the border box.
+    pub content_box: bool,
+    /// `column-count`, `column-width` and `column-fill` of a block
+    /// container: with a count or a width its children go into columns
+    /// (`gap.width` is the space between two columns).
+    pub columns: Columns,
+    /// `column-span: all` on a child of a multi-column box: it takes the
+    /// whole width, and the columns start again below it.
+    pub column_span: bool,
+    /// Size containment (CSS `container-type`): bit 1, the width never
+    /// comes from the content; bit 2, nor does the height. Where the
+    /// content would give the size, the box is sized as if it were empty.
+    /// The size of such a box does not depend on anything inside it.
+    pub contain: u8,
 
-    // --- Grid (used when `display` is `Grid`) ---------------------------------
-    /// Explicit column tracks (`grid-template-columns`), see [`parse_tracks`].
-    pub grid_template_columns: Vec<TrackSize>,
-    /// Explicit row tracks (`grid-template-rows`), see [`parse_tracks`].
-    pub grid_template_rows: Vec<TrackSize>,
-    /// Size of implicit columns (`grid-auto-columns`).
-    pub grid_auto_columns: TrackSize,
-    /// Size of implicit rows (`grid-auto-rows`).
-    pub grid_auto_rows: TrackSize,
-    pub grid_auto_flow: GridAutoFlow,
+    // --- Grid ----------------------------------------------------------------
+    /// The grid container's properties (used when `display` is `Grid`).
+    /// `None` (most nodes): all of them at their defaults, see
+    /// [`Style::grid`]. Kept apart so that every other style stays small.
+    pub grid: Option<Box<GridTemplate>>,
     /// Placement of this node when it is a grid item (`grid-column`).
     pub grid_column: GridPlacement,
     /// Placement of this node when it is a grid item (`grid-row`).
     pub grid_row: GridPlacement,
-    /// Grid: default inline-axis alignment of the items in their areas.
-    pub justify_items: AlignItems,
     /// Grid item: overrides the parent's `justify_items`.
     pub justify_self: AlignSelf,
+}
+
+/// The properties of a grid container ([`Style::grid`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridTemplate {
+    /// Explicit column tracks (`grid-template-columns`), see [`parse_tracks`].
+    pub columns: Vec<TrackSize>,
+    /// Explicit row tracks (`grid-template-rows`), see [`parse_tracks`].
+    pub rows: Vec<TrackSize>,
+    /// Size of implicit columns (`grid-auto-columns`).
+    pub auto_columns: TrackSize,
+    /// Size of implicit rows (`grid-auto-rows`).
+    pub auto_rows: TrackSize,
+    pub auto_flow: GridAutoFlow,
+    /// Default inline-axis alignment of the items in their areas.
+    pub justify_items: AlignItems,
+}
+
+impl GridTemplate {
+    pub const DEFAULT: GridTemplate = GridTemplate {
+        columns: Vec::new(),
+        rows: Vec::new(),
+        auto_columns: TrackSize::Auto,
+        auto_rows: TrackSize::Auto,
+        auto_flow: GridAutoFlow::Row,
+        justify_items: AlignItems::Stretch,
+    };
+}
+
+impl Default for GridTemplate {
+    fn default() -> Self {
+        GridTemplate::DEFAULT
+    }
+}
+
+impl Style {
+    /// The grid container's properties (the defaults when none is set).
+    pub fn grid(&self) -> &GridTemplate {
+        static DEFAULT: GridTemplate = GridTemplate::DEFAULT;
+        self.grid.as_deref().unwrap_or(&DEFAULT)
+    }
+
+    /// The grid container's properties, to change them.
+    pub fn grid_mut(&mut self) -> &mut GridTemplate {
+        self.grid.get_or_insert_default()
+    }
+}
+
+/// The multi-column properties of a block container.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Columns {
+    /// `column-count`; 0 is `auto`.
+    pub count: u16,
+    /// `column-width` in px: the smallest width a column should have; 0 is `auto`.
+    pub width: f32,
+    /// `column-fill: auto`: fill the columns one after the other (to the
+    /// height of the box) and do not balance them.
+    pub fill_auto: bool,
+}
+
+impl Columns {
+    /// True when the box lays its children out in columns.
+    pub fn any(&self) -> bool {
+        self.count > 0 || self.width > 0.0
+    }
+
+    /// The number of columns and the width of one, for a content box
+    /// `inner` px wide with `gap` px between two columns (as CSS: as many
+    /// columns of at least `width` as fit, at most `count`).
+    pub fn resolve(&self, inner: f32, gap: f32) -> (usize, f32) {
+        let n = if self.width > 0.0 {
+            let fit = (((inner + gap) / (self.width + gap)).floor() as usize).max(1);
+            if self.count > 0 { fit.min(self.count as usize) } else { fit }
+        } else {
+            self.count.max(1) as usize
+        };
+        (n, ((inner - gap * (n - 1) as f32) / n as f32).max(0.0))
+    }
 }
 
 impl Default for Style {
@@ -311,14 +440,14 @@ impl Default for Style {
             overflow: Overflow::Visible,
             rtl: false,
             aspect_ratio: None,
-            grid_template_columns: Vec::new(),
-            grid_template_rows: Vec::new(),
-            grid_auto_columns: TrackSize::Auto,
-            grid_auto_rows: TrackSize::Auto,
-            grid_auto_flow: GridAutoFlow::Row,
+            order: 0,
+            content_box: false,
+            columns: Columns::default(),
+            column_span: false,
+            contain: 0,
+            grid: None,
             grid_column: GridPlacement::AUTO,
             grid_row: GridPlacement::AUTO,
-            justify_items: AlignItems::Stretch,
             justify_self: AlignSelf::Auto,
         }
     }
@@ -363,6 +492,24 @@ pub trait LayoutTree {
         available: Size<AvailableSpace>,
     ) -> Option<Size<f32>>;
 
+    /// False when [`LayoutTree::measure`] always returns `None` for this
+    /// node (a plain box: no text, image or widget of its own). Its size as
+    /// a leaf then comes from its style and the constraints alone: it is
+    /// worked out at once, without asking `measure` and without keeping it
+    /// in the [`LayoutCache`] (that costs less than the cache entry).
+    /// Default: true.
+    fn has_content(&self, node: Self::NodeId) -> bool {
+        let _ = node;
+        true
+    }
+    /// The first baseline of a leaf whose content box is `size`: the
+    /// distance from the top of the content box to the baseline of its
+    /// first line of text. `None` (the default): it has none, and the
+    /// bottom of its border box is used. Asked only for nodes under
+    /// `AlignItems::Baseline`.
+    fn baseline(&self, _node: Self::NodeId, _size: Size<f32>) -> Option<f32> {
+        None
+    }
     fn set_layout(&mut self, node: Self::NodeId, layout: Layout);
     /// The layout last given to `set_layout` (`None`: never laid out).
     fn layout(&self, node: Self::NodeId) -> Option<Layout>;
@@ -373,7 +520,14 @@ pub trait LayoutTree {
 ///
 /// Behaviour notes:
 /// - Box sizing is **border-box** in every mode: `size`, `min_size`, `max_size` and
-///   `flex_basis` include padding and border (as in Yoga / Taffy / React Native).
+///   `flex_basis` include padding and border (as in Yoga / Taffy / React Native),
+///   unless the node has [`Style::content_box`]. The aspect ratio is always
+///   that of the border box.
+/// - `Dimension::MinContent`, `MaxContent` and `FitContent` in `size` take
+///   the size from the content (such a box is not stretched or filled); as a
+///   `flex_basis` they are the content size (`FitContent` as `MaxContent`).
+/// - A baseline ([`AlignItems::Baseline`]) of a container is that of its
+///   first item (flex, block) or the bottom of its box (grid, no items).
 /// - Root: an `Auto` width fills a `Definite` available width (like a CSS
 ///   block); an `Auto` height is the content height. A specified size (Px, or
 ///   Percent of a `Definite` available size) always wins. Root margins and
@@ -452,6 +606,7 @@ pub fn measure_node<T: LayoutTree>(
 
 /// Lay out the subtree under `root` with the root's border box exactly
 /// `size` (CSS sizes of the root do not change it), placed at (0, 0).
+/// `Position::Fixed` nodes below are placed against that box.
 /// `parent` is the percentage base for the root's own padding and margins.
 /// `cache` as for [`compute_layout_cached`].
 pub fn compute_layout_sized<T: LayoutTree>(
@@ -471,6 +626,8 @@ pub use parse::{parse_placement, parse_track, parse_tracks};
 const MAX_TRACKS: usize = 1000;
 
 mod algo;
+mod expr;
 mod parse;
+pub use expr::DimExpr;
 #[cfg(test)]
 mod tests;

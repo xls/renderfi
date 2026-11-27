@@ -3,6 +3,18 @@
 renderfi follows current CSS and supports a documented subset. If you know CSS, write what you know and check this page for what is missing.
 Bad input never crashes: a bad rule is skipped and reported, a bad value is reported once as a warning (`ui.take_warnings()`).
 
+The differences from the web that matter most:
+
+- Sizes are border-box unless `box-sizing: content-box` says otherwise ([sizes](#sizes)).
+- The default `display` is `flex` (a row). The [HTML preset](porting-from-the-web.md) gives `div`, `p` and the other HTML names their HTML defaults.
+- No tables and no floats: Grid and Flex ([what is not supported](#what-is-not-supported)).
+- `z-index` works on every node; a positioned node without one stays in tree order ([position and stacking](#position-and-stacking)).
+- A column break comes only between children ([columns](#columns)).
+- A box has one overflow mode for both directions ([shorthands](#shorthands)).
+- `inherit` copies the computed value for the text properties and re-applies the parent's declared value for the rest ([keywords](#inherit-initial-unset-revert)).
+- `@container` styles use the sizes of the last layout and settle in the same update ([@container](#container)).
+- `::before` and `::after` are real child nodes ([generated content](#before-and-after)).
+
 ## Where CSS comes from
 
 | source | how | strength |
@@ -14,7 +26,7 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 | `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
 | `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
 
-Inside the sheets, the normal cascade applies: `!important`, then specificity (ids, then classes/attributes/states, then types), then source order.
+Inside the sheets, the normal cascade applies: `!important`, then the [`@layer`](#layer), then specificity (ids, then classes/attributes/states, then types), then source order.
 Values set on the node itself (inline style, attributes, code) beat all sheet rules and cannot use `var()`.
 
 `ui.set_stylesheet` returns `Err(Vec<Diagnostic>)` for a bad sheet and changes nothing. `ui.remove_stylesheet(name)` removes one.
@@ -31,6 +43,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | class | `.card` | one name from the `class` list. Several: `.a.b` |
 | attribute exists | `[disabled]` | the property is set on the node (a flag or a non-empty value) |
 | attribute equals | `[role=button]`, `[axis="row"]` | matches values set on the node, not type defaults |
+| attribute operators | `[href^=http]`, `[src$=".png"]`, `[class*=btn]`, `[rel~=next]`, `[lang\|=en]` | starts with, ends with, has, has the word, is it or starts with it and `-`. The flag `i` matches letters in any case: `[type=text i]` |
 | `:hover` | `.btn:hover` | the pointer is over the node or a child |
 | `:active` | `.btn:active` | the primary button is down on the node or a child |
 | `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
@@ -40,16 +53,29 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
 | `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
 | `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
-| `:first-child`, `:last-child` | `.row:last-child` | |
+| `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
+| `:focus-visible` | `.btn:focus-visible` | the node has the focus and should show a ring: the focus came from the keyboard or from code, or the node is a text field |
+| `:enabled` | `input:enabled` | not `:disabled` |
+| `:placeholder-shown` | `input:placeholder-shown` | a field with a `placeholder` and no text |
+| `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
+| `:nth-child()`, `:nth-last-child()` | `.row:nth-child(odd)`, `:nth-child(3n+1)`, `:nth-child(-n+3)`, `:nth-child(2 of .on)` | a number, `odd`, `even` or `an+b`, counted from 1; `of S` counts only the siblings `S` matches |
+| `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()` | `text:first-of-type` | like the `child` forms, counting only siblings of the node's type |
+| `:empty` | `.list:empty` | no child nodes (text is a property of a node, so a `text` node is empty) |
+| `:not()` | `.btn:not(.primary, :disabled)` | none of the selectors match |
+| `:is()`, `:where()` | `:is(.card, .panel) > text` | one of the selectors matches; `:where()` adds no specificity |
+| `:has()` | `.card:has(.error)`, `.row:has(> input:focus)`, `.title:has(+ .body)` | a node below matches (with `>`: a child; with `+` or `~`: a sibling after it). See [the cost of :has()](#what-selectors-cost) |
 | `:root` | `:root { --accent: red }` | the node without a parent |
 | `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |
 | `:host`, `:host(.x)` | `:host(.wide) .title` | in a component's `<style scoped>`: the component node ([components](components.md#scoped-style)) |
 | `::part(name)` | `card::part(subtitle)` | a node inside a component with `part="name"`, styled from outside ([components](components.md#scoped-style)) |
 | descendant | `.panel text` | |
 | child | `.toolbar > .btn` | |
+| next sibling | `.label + input` | the node right after, under the same parent |
+| later sibling | `.title ~ .row` | every node after, under the same parent |
 | list | `.a, .b` | |
 
 Compound selectors combine them: `button.primary:hover`, `#save[disabled]`.
+Specificity is the web's: ids, then classes, attributes and pseudo-classes, then types. `:is()`, `:not()` and `:has()` count as their most specific argument.
 
 ```css
 :root { --accent: #4a8cff }
@@ -67,25 +93,94 @@ input:user-invalid { border-color: #e5534b }
 .toolbar > .btn { height: 24 }
 .panel text, .panel input { color: #d8dbe0 }
 .btn.primary:hover { background-color: #6aa0ff }
+.label + input { margin: 0 0 0 8 }
+.row:nth-child(even) { background-color: #2a2c31 }
+.btn:not(.primary, :disabled):hover { opacity: 0.9 }
+:is(.card, .panel) > text:first-of-type { font-weight: bold }
+.field:has(input:user-invalid) { border-color: #e5534b }
+.field:focus-within { border-color: #4a8cff }
+[src$=".svg" i] { opacity: 0.8 }
 ```
 
-**Not supported** (the rule is skipped and reported): `+` and `~` combinators, `:not()`, `:is()`, `:nth-child()`, `:first-of-type`, pseudo-elements other than `::part()` (`::before`, `::after`: use a real child node), attribute operators (`^=`, `$=`, `*=`, `~=`, `|=`), the `i` flag, escapes, CSS nesting.
+### What selectors cost
+
+After a change, only the nodes that a rule can see the change from get a new style. The style index notes where the rules use each class, id, attribute and state (as Blink and WebKit do). A change then restyles:
+
+| the class, id, attribute or state is | a change restyles |
+|---|---|
+| in the last compound of a rule (`.on`, `.btn:hover`) | the node itself |
+| left of a space or `>` (`.on .label`, `.list > .row`) | the nodes below it that can match: only those with the rule's last id, class, tag or attribute (`.label`, `.row`), and only as deep as the `>` reach |
+| left of `+` or `~` (`.on + .row`) | the siblings after it that can match |
+| inside `:is()`, `:where()`, `:not()` | as if it were in the compound around it |
+| inside `:has()` | the nodes above it (and before it, with `+` or `~` inside the `:has()`) that fit the compound the `:has()` is written on |
+| inside `:nth-child(... of S)` | all siblings |
+| in a rule with `::before`, `::after` or `::part()` | the node, its subtree and the siblings after it |
+
+For a state (`:hover`, `:focus`, `:checked`), the rest of the compound must fit the node too. For example, `.btn:hover` restyles nothing for a box that is not a `.btn`.
+
+A new, moved or removed child restyles its own subtree and its parent. Rules that look at positions also restyle other children:
+
+- `:first-child`, `:last-child`: the children that became or stopped being first or last.
+- `:nth-child()` and the `-of-type` forms: all children.
+- `:empty`: the parent.
+- `:has()`: the nodes above.
+
+A node whose inherited values (`color`, `font-*`, variables) stay the same stops the restyle. Its children keep their styles.
+
+What this means for big UIs (`cargo run --release -p renderfi --example selector_bench`: 51,026 nodes, 2,003 rules):
+
+- A class that no rule uses costs nothing. A class in the last compound of a rule restyles one node.
+- A class that rules use left of a space restyles the nodes below that have the last class, id or tag of those rules. On the root of 50,000 nodes, `.hot .label` restyles the 10,000 labels. A rule like `.hot text` (a tag at the end) restyles every `text` below. End such rules with a class.
+- `>` costs less than a space: `.list > .row` reaches only the children.
+- Positions (`:first-child`, `:nth-child()`), `+` and `~` make child list changes and sibling changes cost more.
+- `:has()` costs a walk up the tree for every change below. Each restyle of the node also searches below it. Write `:has()` on a narrow compound (`.card:has(.error)`, not `:has(.error)`).
+- An ancestor filter (a bloom filter of the tags, ids and classes above the node) rejects descendant rules fast. For a label with no `.panel` above it, `.panel .label` is rejected at once, without a walk up the tree.
+- Nodes of one type that match the same rules share their matched values and their computed style. The rows of a list keep one copy.
+
+### ::before and ::after
+
+`x::before` and `x::after` (also written `:before`, `:after`) put a piece of text before or after what is in a node. The `content` property says what:
+
+| `content` | shows |
+|---|---|
+| `"text"`, `'text'` | the text; several strings and `attr()` in a row are joined; `\201C` is the character with that hex number |
+| `attr(name)` | the value of the node's property `name` (`attr(name, "fallback")` when it is not set) |
+| `""` | nothing, but the node is made: size it and give it a background for a drawn mark |
+| `none`, `normal`, no `content` | no node |
+
+```css
+.quote::before { content: "\201C"; color: #8a8f98 }
+.quote::after { content: "\201D" }
+.field.required::after { content: " *"; color: #e5484d }
+.badge::after { content: attr(label) }
+.item::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background-color: #4a8cff }
+.row:hover::after { content: "open" }
+```
+
+How it works, and what differs from the web:
+
+- The generated node is a **real node**: a text node of the type `pseudo-before` or `pseudo-after`, kept as the first or the last child of the node the rule fits. The rule's declarations style it, and it inherits from that node like any child. Code that reads the node's children sees it (`Ui::is_generated(node)` tells); leave it alone: do not move, change or destroy it.
+- **Selectors do not count it**: `:empty`, `:first-child`, `:last-child`, `:nth-child()`, `+` and `~` see only the other children. A rule for the type name (`pseudo-before { ... }`) matches it, as any type selector does.
+- In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
+- In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
+- Spans (`span`, `b`, `i`, `code`) and text fields get none.
+- `content` reads strings and `attr()` only: `counter()`, `counters()`, `url()`, `open-quote` and images make no node. `::marker`, `::first-line`, `::first-letter`, `::placeholder` and `::selection` are not supported.
+
+What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
+
+**Not supported** (the rule is skipped and reported): pseudo-elements other than `::before`, `::after` and `::part()`, `:lang()`, `:dir()`, `:visited`, `:target`, escapes, CSS nesting.
 
 ```css bad
-.a:not(.b) { color: #ff0000 }
-.a + .b { color: #ff0000 }
-.a::before { color: #ff0000 }
-.a[href^=http] { color: #ff0000 }
+.a:lang(en) { color: #ff0000 }
+.a::first-line { color: #ff0000 }
 @import url(theme.css);
 @font-face { font-family: x }
 ```
 
 ```text
-1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :focus-visible, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host; the rule was skipped
-2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
-3:3: pseudo-elements like '::before' are not supported (only ::part(name)); use a real child element; the rule was skipped
-4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped
-6:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import; it is not supported yet
+1:3: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
+2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped
+4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
 ```
 
 ## Properties
@@ -98,16 +193,21 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | property | values | default |
 |---|---|---|
 | `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex` | `flex` |
-| `position` | `relative`, `absolute` | `relative` |
+| `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
 | `left`, `top`, `right`, `bottom` | length | `auto` |
-| `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length | `auto` |
+| `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
+| `container-name` | names for `@container name (...)`, space separated | empty |
+| `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length; `width`, `height` and `flex-basis` also `min-content`, `max-content`, `fit-content` (see [Sizes](#sizes)) | `auto` |
+| `box-sizing` | `border-box`, `content-box` | `border-box` |
+| `aspect-ratio` | `auto`, a number, `16 / 9` | `auto` |
 | `margin`, `padding` | edges: 1 to 4 numbers (top right bottom left) | `0` |
 | `margin-inline-start`, `margin-inline-end`, `padding-inline-start`, `padding-inline-end` | length. One side of `margin` or `padding`: the side where text starts (left, or right with `direction: rtl`) or ends. `auto` means not set. See [Right to left](#right-to-left) | `auto` |
 | `flex-direction` | `row`, `column`, `row-reverse`, `column-reverse` | `row` |
-| `flex-wrap` | `nowrap`, `wrap` | `nowrap` |
+| `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` | `nowrap` |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
-| `align-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
-| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
+| `align-items` | `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `stretch` |
+| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `auto` |
+| `order` | whole number | `0` |
 | `align-content` | `stretch`, `flex-start`, `flex-end`, `center`, `space-between`, `space-around` | `stretch` |
 | `flex-grow`, `flex-shrink` | number | `0`, `1` |
 | `flex-basis` | length | `auto` |
@@ -118,8 +218,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `grid-column`, `grid-row` | placement text | `auto` |
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
 | `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
-| `overflow` | `visible`, `hidden`, `scroll` | `visible` |
-| `vertical-align` | `baseline`, `middle`, `top`, `bottom` (for a box inside a `text`) | `baseline` |
+| `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
+| `vertical-align` | `baseline`, `middle`, `top`, `bottom`, `sub`, `super`, `text-top`, `text-bottom`, a length or a percentage of the line height (for a box or a span inside a `text`; see [Text extras](#text-extras)) | `baseline` |
 
 ### Paint
 
@@ -148,6 +248,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `outline` | shorthand: a width, a style and a color in any order | |
 | `box-shadow` | shadows separated by commas: `[inset] x y [blur [spread]] [color]`, or `none` (see [Box shadow](#box-shadow)) | none |
 | `opacity` | number 0 to 1. A node with more than one child fades as one picture (see [Effects](#effects)) | `1` |
+| `visibility` | `visible`, `hidden`, `collapse` (inherited) | `visible` |
+| `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion` | `normal` |
@@ -175,7 +277,17 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-align` | `start`, `center`, `end`, `left`, `right`. `start` is left, or right for right-to-left text | `start` | yes |
 | `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
-| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line) | `normal` | yes |
+| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line), `pre-wrap`, `pre-line`, `break-spaces` (see [Text extras](#text-extras)) | `normal` | yes |
+| `text-decoration-line` | `none`, or one or more of `underline`, `overline`, `line-through` | `none` | yes |
+| `text-decoration-style` | `solid`, `double`, `dotted`, `dashed`, `wavy` (drawn solid) | `solid` | yes |
+| `text-decoration-color` | color | `currentcolor` | yes |
+| `text-decoration-thickness` | `auto`, `from-font`, a length | `auto` | yes |
+| `text-overflow` | `clip`, `ellipsis` | `clip` | no |
+| `text-transform` | `none`, `uppercase`, `lowercase`, `capitalize` | `none` | yes |
+| `word-break` | `normal`, `break-all`, `keep-all`, `break-word` | `normal` | yes |
+| `overflow-wrap` (old name: `word-wrap`) | `normal`, `break-word`, `anywhere` | `break-word` | yes |
+| `text-indent` | a length, or a percentage of the text's width | `0` | yes |
+| `font-variant-numeric` | `normal`, `tabular-nums` | `normal` | yes |
 | `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
 | `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
 
@@ -185,8 +297,9 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 |---|---|---|
 | `id`, `class` | text | empty |
 | `dir` | `auto` (no effect), `ltr`, `rtl`: sets `direction` for the node and all below it, like the HTML attribute | `auto` |
-| `cursor` | `default`, `pointer`, `text`, `move`, `ew-resize`, `ns-resize`, `grab`, `grabbing`, `not-allowed`, `crosshair` (inherited) | `default` |
-| `pointer-events` | `auto`, `none` (the node and its children ignore the pointer) | `auto` |
+| `cursor` | every CSS cursor keyword (inherited): `default`, `pointer`, `text`, `move`, `grab`, `grabbing`, `not-allowed`, `crosshair`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `col-resize`, `row-resize`, `help`, `wait`, `zoom-in` ... A keyword the platform has no cursor for shows the nearest one (`col-resize` the horizontal arrows, `wait` the default arrow); `rf_app::cursor_for` has the table | `default` |
+| `pointer-events` | `auto`, `none` (the node and its children ignore the pointer; a child with `pointer-events: auto` takes it again, as on the web). `disabled` and `inert` switch the pointer off for everything below, whatever `pointer-events` says | `auto` |
+| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited). Accepted for sheets from the web: only text fields select text, whatever the value | `auto` |
 | `disabled`, `checked` | true or false | false |
 | `focusable` | true or false | false |
 | `transition` | see below | none |
@@ -210,17 +323,32 @@ The handler properties (`on-click` ...) and the accessibility properties (`role`
 
 | form | where | examples |
 |---|---|---|
-| number | lengths, floats | `8`, `8px`, `0.5` |
-| length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `calc(100% - 24px)` |
+| number | lengths, floats | `8`, `8px`, `0.5`, `1.5em`, `50%` (for `opacity`, `font-size`, `line-height`) |
+| length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `2em`, `1.5rem`, `10vw`, `calc(100% - 2rem)`, `min(100%, 40rem)`, `clamp(1rem, 2.5vw, 2rem)` |
 | edges | `margin`, `padding` | `8`, `4 8`, `4 8 2`, `4 8 2 1` |
-| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `transparent`, `black`, `white`, `red`, `green`, `blue`, `gray`, `grey`, `orange`, `yellow` |
+| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `color-mix(in srgb, red 30%, blue)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
 | keyword | enums | `column`, `space-between` |
 | `var()` | any value | `var(--accent)`, `var(--accent, #4a8cff)` |
 
-Units are pixels (logical pixels, the same on every screen) and percent. A bare number is pixels.
-Percent is of the containing block. `em`, `rem`, `vw`, `vh` and `ch` are not supported.
+A bare number is pixels (logical pixels, the same on every screen). Percent is of the containing block.
+The other units are the web's:
 
-Sizes are **border-box** everywhere: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
+| unit | means |
+|---|---|
+| `em` | the node's font size (for `font-size` itself: the parent's) |
+| `rem` | the root node's font size |
+| `vw`, `vh` | 1% of the window's width, height |
+| `vmin`, `vmax` | 1% of the window's smaller, larger side |
+| `ch`, `ex` | half an em (the font is not measured for them) |
+
+These units become pixels when the style is computed, so layout pays nothing for them.
+A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
+
+`currentColor` is the node's text color (for `color` itself: the parent's). `color-mix()` mixes in sRGB only.
+`line-height: 1.4` is a multiple of the font size; `line-height: 20px` is 20 pixels.
+
+Sizes are **border-box** by default: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
+This is not the web's default (`content-box`), but it is what nearly every web page sets; the HTML preset keeps it too. See [Sizes](#sizes) for `box-sizing: content-box`.
 The root fills the window unless it is sized.
 
 ```css
@@ -246,8 +374,12 @@ The root fills the window unless it is sized.
 
 ### calc()
 
-`calc()` takes pixels, percents and plain numbers with `+ - * /` and parentheses. `*` and `/` need a plain number on one side.
+`calc()` takes lengths in any unit and plain numbers with `+ - * /` and parentheses. `*` and `/` need a plain number on one side.
 The result is kept as percent plus pixels, so it costs nothing extra in layout, and `px`, `%` and `calc()` animate into each other.
+
+`min()`, `max()` and `clamp(min, value, max)` take two or more lengths (three for `clamp`) and nest with `calc()`.
+Without a percentage inside they are a plain number of pixels when the style is computed.
+With one (`min(100%, 600px)`) layout works the value out where it uses it; such a length does not animate smoothly (it jumps at the end).
 
 ```css
 .calc {
@@ -255,6 +387,9 @@ The result is kept as percent plus pixels, so it costs nothing extra in layout, 
   height: calc((50% + 10px) * 2);
   margin: 0 8;
   flex-basis: calc(100% / 3);
+  max-width: min(100%, 40rem);
+  font-size: clamp(1rem, 2.5vw, 2rem);
+  min-height: calc(100vh - 3em);
 }
 ```
 
@@ -321,7 +456,91 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 ```
 
-Not supported: comma lists, `not`, `or`, `orientation`, `prefers-color-scheme`, nested `@media`, `@supports`, `@import`, `@font-face`, `@container`.
+The range form works too: `(width >= 600px)`, `(height < 400px)`, with `<`, `<=`, `>`, `>=` and `=`.
+
+`@media` can stand inside `@layer`, `@supports` and `@container` blocks, and they inside it.
+
+Not supported: comma lists, `not`, `or`, `orientation`, `prefers-color-scheme`, `@media` inside `@media`, `@font-face`.
+
+### inherit, initial, unset, revert
+
+Every property takes the four keywords in a stylesheet rule.
+
+| keyword | the value is |
+|---|---|
+| `inherit` | the parent's value |
+| `initial` | the default of the base type `node` (the property's initial value) |
+| `unset` | `inherit` for an inherited property, else `initial` |
+| `revert`, `revert-layer` | as if no rule had set it: the node type's own default, or what is inherited |
+
+For `color`, `font-size`, `font-weight`, `font-style`, `font-family`, `line-height`, `letter-spacing`, `text-align` and `visibility`, `inherit` copies the parent's computed value, also where the node's type has a default of its own (a link type with its own color).
+For every other property, `inherit` reads what the parent declares (set on it, from a rule, or its type's default) and applies that value at the node. A parent width of `50%` or `2em` is then worked out again at the child, where the web would copy the parent's result. The child is styled again whenever its parent is.
+
+On a node (`set_style`, the `style` attribute), `initial`, `unset` and `revert` take the node's own value away; `inherit` there is an error: write it in a rule.
+
+```css
+.field { font: inherit; color: inherit }
+.plain { margin: revert; width: initial }
+```
+
+### @layer
+
+`@layer reset, base, theme;` names cascade layers in their order; `@layer base { ... }` puts rules in one. A later layer wins over an earlier one, whatever the specificity. Rules in no layer win over every layer. With `!important` the order is the other way round, as in CSS.
+`@layer a { @layer b { ... } }` and `@layer a.b { ... }` are the layer `b` inside `a`: it comes before `a`'s own rules. `@layer { ... }` without a name is a layer of its own.
+Layers are the same across all stylesheets of the UI. They cost nothing when rules are matched: the layer is part of the number rules are sorted by.
+
+```css
+@layer reset, theme;
+@layer theme { .btn { background-color: #2b6cb0 } }
+@layer reset { box.btn#main { background-color: transparent } }
+.btn.danger { background-color: #c53030 }
+```
+
+### @supports
+
+`@supports (property: value) { ... }` keeps its rules only when the engine takes the declaration: some node type has the property and the value is valid for it (a shorthand: all its longhands). `not`, `and`, `or` and parentheses work; `selector(a:has(> b))` asks if a selector can be read.
+The answer is found once, when the sheets are indexed. Rules that fail are dropped there and cost nothing afterwards.
+
+```css
+@supports (display: grid) and (not (float: left)) {
+  .gallery { display: grid; grid-template-columns: repeat(3, 1fr) }
+}
+```
+
+### @container
+
+`container-type: inline-size` (or `size`) makes a node a container. `@container (min-width: 400px) { ... }` rules then hold for the nodes inside it while its content box fits; `@container card (...)` asks the nearest container named `card` (`container-name: card`, or the shorthand `container: card / inline-size`).
+The conditions are those of `@media` for the size: `min-width`, `max-width`, `min-height`, `max-height`, the range form, `inline-size` and `block-size`, joined with `and`. An `inline-size` container answers only for its width.
+
+A container's asked sizes never come from its content: where the content would give the width (the height too for `size`), the box is sized as if it were empty. Give a container a width, or let its parent stretch it. This is what makes the queries safe: the size of a container does not depend on the styles inside it.
+
+How it works, and what it costs:
+- Styles are computed with the container sizes of the last layout. After a layout the engine looks at the containers. When a new size changes what some `@container` rule says, the nodes inside that container are styled again and the layout runs again, in the same `update`. A container inside a container can need one more round; after 8 rounds the update stops and keeps what it has.
+- A size change that crosses no threshold costs one comparison per container. A sheet without `@container` rules pays nothing, and neither does a UI without containers.
+- A new container knows its size only after its first layout, so the first `update` of a UI with containers lays out twice.
+
+Not supported: `@container` inside `@container`, `not`, `or`, style queries, and the units `cqw`, `cqh`.
+
+```css
+.card { container: card / inline-size }
+.card .body { flex-direction: column }
+@container card (min-width: 400px) {
+  .card .body { flex-direction: row }
+}
+```
+
+### @property
+
+`@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }` registers a custom property. It then has its initial value everywhere it is not set, and with `inherits: false` a value set on a node does not reach the node's children.
+`syntax` can be `"<length>"`, `"<color>"`, `"<number>"`, `"<integer>"`, `"<percentage>"`, `"<length-percentage>"`, `"<angle>"`, `"<time>"` or `"*"`; `initial-value` is needed unless the syntax is `"*"`.
+
+Limits: the syntax is noted but values are not checked against it, and registered properties do not animate yet (a transition of `--name` is not run; animate the property that uses it).
+
+```css
+@property --card-gap { syntax: "<length>"; inherits: false; initial-value: 8px }
+.card { gap: var(--card-gap) }
+.card.roomy { --card-gap: 24px }
+```
 
 ### Grid
 
@@ -333,6 +552,120 @@ Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
 .wide { grid-column: 1 / 4 }
 .tall { grid-row: span 2 }
 .repeat { display: grid; grid-template-columns: repeat(3, 1fr) }
+```
+
+### Sizes
+
+`box-sizing: content-box` makes `width`, `height`, their `min-` and `max-` forms and `flex-basis` the size of the content box: padding and border come on top. The default is `border-box` (see [Value forms](#value-forms)).
+
+`aspect-ratio: 16 / 9` (or one number, width divided by height) gives the other size of a box that has one size set and the other `auto`. It works in flex, block and grid layout and for absolute boxes, and stays inside `min-` and `max-` sizes. The ratio is that of the border box, also with `content-box`. An `image` or `svg` keeps the ratio of its picture unless the property is set.
+
+`width` and `height` take three sizes that come from the content:
+
+| value | the box is |
+|---|---|
+| `min-content` | as narrow as its content can get (the longest word) |
+| `max-content` | as wide as its content on one line |
+| `fit-content` | as wide as its content, but not wider than the room it has, and not narrower than `min-content` |
+
+For a `height` the three mean the same: the height of the content. A box with such a size is not stretched by `align-items: stretch` and does not fill a block parent.
+As a `flex-basis` they are the content size (`fit-content` counts as `max-content`).
+In `min-width`, `max-width`, `min-height` and `max-height` they are read but do nothing (they count as `auto`). `fit-content(length)` is not supported.
+A box sized by its content is laid out again when its content changes, like any box with an `auto` size.
+
+```css
+.thumb { width: 160px; aspect-ratio: 16 / 9 }
+.tag { width: fit-content; padding: 2px 8px }
+.legacy { box-sizing: content-box; width: 200px; padding: 12px }
+```
+
+### Flex extras
+
+`order` changes where a flex or grid item is laid out: items go by rising `order`, then in tree order. Only the layout follows it. Painting, hit tests, the Tab order and screen readers stay in tree order (on the web, painting follows `order` too).
+With no `order` in a container nothing is sorted.
+
+`align-items: baseline` and `align-self: baseline` put the items of a flex row with their first lines of text on one line. The baseline of a box is that of its first item (in a flex or block box); a box without text, a grid and an image use their bottom edge. In a flex column and in a grid, `baseline` means `flex-start`.
+A text change inside a baseline item lays the row out again, also when the item has a fixed size.
+
+`flex-wrap: wrap-reverse` wraps like `wrap` and stacks the lines from the other side: in a row the first line is at the bottom, and `flex-start` in a line is its bottom.
+
+```css
+.toolbar { display: flex; align-items: baseline; gap: 8px }
+.toolbar .title { font-size: 20px; order: -1 }
+.shelf { display: flex; flex-wrap: wrap-reverse }
+```
+
+### Columns
+
+A block box (`display: block`) with `column-count` or `column-width` lays its children out in columns, as on the web (`columns: 3`, `columns: 12em`, `columns: 12em 3`).
+
+| property | values | default |
+|---|---|---|
+| `column-count` | a whole number, `auto` | `auto` |
+| `column-width` | a length (the smallest width of a column), `auto` | `auto` |
+| `columns` | shorthand: a width and a count, in any order | |
+| `column-gap` | a length; `normal` is `1em` between columns | `normal` |
+| `column-fill` | `balance`, `auto` | `balance` |
+| `column-span` | `none`, `all` (on a child) | `none` |
+| `column-rule-width` | a length, `thin`, `medium`, `thick` | `medium` (3 px) |
+| `column-rule-style` | `none`, `solid` and the other border styles | `none` |
+| `column-rule-color` | a color | `currentColor` |
+| `column-rule` | shorthand: width, style and color | |
+
+With a `column-width`, the box has as many columns of at least that width as fit, and at most `column-count` of them. The columns share the width of the box evenly.
+The columns are balanced: they get the same height, as small as the content allows. With a set `height` (or `max-height`) no column is taller than the box, and the columns that do not fit go on to the right and overflow (`overflow: auto` scrolls to them). `column-fill: auto` with a set height fills each column to the bottom before the next one starts.
+A child with `column-span: all` takes the whole width; the columns end above it and start again below it.
+`column-rule` draws a line in the middle of each gap between two columns that have content. It takes no space. Every style but `none` and `hidden` is a solid line.
+
+**Each child stays whole in one column.** A column break comes only between two children of the box, as if every child had `break-inside: avoid`. So a run of paragraphs (one `text` node each) flows from column to column, and one long `text` node does not: it stays in one column. Put each paragraph in its own node. The `break-before`, `break-after` and `break-inside` properties are not supported.
+
+Inside a column the margins between two children collapse. The margin above the first child of a column and below the last one is left out, so the column tops line up.
+A change in one child balances the columns of the whole box again; the cost is one pass over its children.
+
+```css
+.article { display: block; columns: 16em 3; column-gap: 2em; column-rule: 1px solid #3a3d44 }
+.article > .headline { column-span: all; font-size: 1.6em }
+.article > text { margin: 0 0 0.8em }
+```
+
+### Position and stacking
+
+`position: absolute` takes a node out of the flow and places it with `left`, `top`, `right` and `bottom` against its parent's padding box (any parent, positioned or not).
+`relative` and `static` are the same here: the node is in the flow, and the four distances do nothing.
+
+`position: fixed` places the node against the window: it does not scroll, and no node above it clips it or moves it with a transform.
+It still fades with the opacity of the nodes above it and goes away with their `display: none`. It is drawn above the page (in the root's stacking context).
+With a fixed node in the tree, a new window size lays out the whole tree again.
+
+`position: sticky` keeps the node in the flow. While its scroll container (the nearest node above with an `overflow` other than `visible`) scrolls, the node stays at its `top` distance from the top of the view (or `bottom`, `left`, `right`), but never leaves its parent's content box. `top` wins over `bottom`, `left` over `right`.
+The move is made when the picture is drawn: scrolling lays out nothing. A sticky node is drawn above the content that scrolls under it.
+
+`z-index` puts a node in another paint order than the tree's. Inside a stacking context the order is:
+
+1. nodes with a negative `z-index`, lowest first;
+2. everything without a `z-index`, in tree order (a later node is on top);
+3. nodes with `z-index: 0` and sticky nodes, then positive numbers, lowest first. Equal numbers keep the tree order.
+
+A node is a stacking context when it has a `z-index`, is `fixed` or `sticky`, has an `opacity` below 1 or a `transform`; the root is one. A node with a `z-index` belongs to the nearest stacking context above it, so a menu deep in a header shows above the content after the header. The nodes between still clip it and scroll it.
+Hit tests use the same order, backwards.
+
+Where this is not the web's rule:
+
+- `z-index` works on every node, not only on positioned nodes and flex or grid items.
+- A positioned node without a `z-index` stays in tree order: it is not lifted above later nodes that are not positioned. Give it `z-index: 0` (or more) for that.
+- A `transform` or `filter` above a fixed node does not hold it: fixed is always against the window.
+- Without any `z-index`, `fixed` or `sticky` node, painting and hit tests are a plain walk of the tree, as before; the sorting is paid only for the nodes that ask for it.
+
+`visibility: hidden` (and `collapse`) keeps the node's box but draws nothing of it and gives it no pointer input, no place in the Tab order and no accessible node. It is inherited; a child with `visibility: visible` shows again.
+
+`overflow: auto` is `scroll`: the scroll bar lies over the content and shows only when there is more than fits, so the two look the same. `overflow: clip` is `hidden`: both cut the content, and the wheel does not scroll them.
+
+```css
+.toast { position: fixed; right: 16px; bottom: 16px; z-index: 100 }
+.list-header { position: sticky; top: 0 }
+.menu { position: absolute; top: 100%; left: 0; z-index: 10 }
+.placeholder { visibility: hidden }
+.panel { overflow: auto; max-height: 50vh }
 ```
 
 ### Box shadow
@@ -437,6 +770,45 @@ Things to know:
 - `backdrop-filter` follows the corners too, each with its own radius.
 - Not supported: `border-image`, the styles `double`, `groove`, `ridge`, `inset` and `outset`, percentages in `border-radius`, and `outline` with a different width per side.
 
+### Text extras
+
+```css
+a, .link { text-decoration: underline }
+.link:hover { text-decoration: underline dotted #4a8cff 2px }
+.old-price { text-decoration: line-through; color: #888 }
+.title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.label { text-transform: uppercase; letter-spacing: 0.08em }
+.url { word-break: break-all }
+.code { overflow-wrap: normal }
+p { text-indent: 1.5em }
+.amount { font-variant-numeric: tabular-nums }
+sup, .sup { vertical-align: super; font-size: 0.75em }
+```
+
+**`text-decoration`** is the shorthand of the four `text-decoration-*` properties (lines, style, color, thickness, in any order).
+The lines are drawn per text line, at the place and with the thickness the font asks for (else a tenth and a fifteenth of the font size).
+`dotted`, `dashed` and `double` are drawn as such; `wavy` is drawn solid.
+Where this differs from the web: the decoration is an inherited property here. A text node and its spans take it from the box around them, as on the web, but a child can switch it off with `text-decoration: none`, and each piece of text draws its own line in its own font size.
+Text fields (`input`, `textarea`) draw no decoration. The lines are made with the text: a change of the decoration (also of its own color or thickness) lays that text node out again, which is cheap. A change of the text color alone does not.
+
+**`text-overflow: ellipsis`** ends a line that is too wide with "…". As on the web it needs one-line text (`white-space: nowrap`) and a box that clips (`overflow: hidden` or another value that is not `visible`).
+It works for left-to-right text without boxes inside; other text is clipped. `line-clamp` is not supported.
+
+**`text-transform`** changes the letters shown; the `text` property keeps what was written. `capitalize` makes the first letter of every word upper case. Text fields show what was typed.
+
+**`white-space`**: text nodes always keep the spaces and line breaks of their `text` (markup collapses white space when it reads loose text, as HTML does; a `text="..."` attribute is kept as written).
+So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line break like `nowrap`. With `break-spaces`, spaces at the end of a line take room and wrap instead of hanging out of the line.
+
+**`overflow-wrap`** says what happens to a word wider than the line. The default here is `break-word`: the word is cut at the end of the line (this was always so in renderfi; the web's default is `normal`).
+`normal` keeps the word whole: it sticks out of the box. **`word-break: break-all`** lets a line break between any two characters; `keep-all` stops breaks between Chinese, Japanese and Korean characters.
+
+**`text-indent`** moves the start of the first line. It works for left-to-right text.
+
+**`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
+On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
+
+**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 the width of the widest digit, so numbers line up in columns. This works with every font; the font's own `tnum` glyphs are not used. The built-in fonts already have digits of one width.
+
 ### Crisp text
 
 Text is fitted to the pixel rows (light hinting): the baseline, the height of small and capital letters and thin horizontal strokes land on whole pixels. Only heights move, so widths and the layout stay exactly the same. Light text on a dark background is strengthened a little, and the strokes of small text are made a little wider. Two inherited properties change this:
@@ -535,7 +907,7 @@ pub fn fonts_and_emoji() {
 }
 ```
 
-Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter), font weights other than normal and bold, `@font-face`, variable font axes. On Windows and macOS only the font folders are scanned.
+Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter), `@font-face`, variable font axes. On Windows and macOS only the font folders are scanned.
 
 ### Right to left
 
@@ -831,44 +1203,127 @@ Only animatable properties change. The core runs the animation. No script runs p
 .once { animation: pulse 300ms 2 forwards }
 ```
 
+## Shorthands
+
+A shorthand is split into its longhands when the sheet is parsed, as on the web, so shorthands and longhands mix in the cascade the usual way: the stronger rule wins per longhand.
+
+| shorthand | longhands |
+|---|---|
+| `margin` (1 to 4 values) | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` |
+| `padding` (1 to 4 values) | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` |
+| `margin-inline`, `padding-inline` | `*-inline-start`, `*-inline-end` (they follow `direction`) |
+| `margin-block`, `padding-block`, `margin-block-start` ... | the top and bottom sides |
+| `inset`, `inset-block`, `inset-inline` | `top`, `right`, `bottom`, `left` (`inset-inline` is left then right: it does not follow `direction`) |
+| `flex` | `flex-grow`, `flex-shrink`, `flex-basis` (`flex: 1` is `1 1 0%`, `auto` is `1 1 auto`, `none` is `0 0 auto`) |
+| `flex-flow` | `flex-direction`, `flex-wrap` |
+| `gap` (1 or 2 values) | `row-gap`, `column-gap` |
+| `grid-area: row / column / row-end / column-end` | `grid-row`, `grid-column` |
+| `grid-template: rows / columns` | `grid-template-rows`, `grid-template-columns` |
+| `place-items`, `place-content`, `place-self` | `align-*` then `justify-*` |
+| `overflow` (1 or 2 values) | `overflow-x`, `overflow-y` |
+| `font: [style] [weight] size[/line-height] family` | `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` |
+| `list-style` | `list-style-type` |
+| `text-decoration` | `text-decoration-line`, `text-decoration-style`, `text-decoration-color`, `text-decoration-thickness` |
+| `columns` | `column-width`, `column-count` |
+| `column-rule` | `column-rule-width`, `column-rule-style`, `column-rule-color` |
+| `border` (a width, a style, a color) | `border-width`, `border-style`, `border-color` |
+| `border-top`, `border-right`, `border-bottom`, `border-left` | the width, style and color of that side |
+| `border-width`, `border-style`, `border-color` (1 to 4 values) | the property of each side, such as `border-top-width` |
+| `border-radius` (1 to 4 values, `a / b`) | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` |
+| `outline` | `outline-width`, `outline-style`, `outline-color` |
+| `background` | `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` |
+| `transition`, `animation` | properties of their own (no longhands) |
+
+The alignment properties also take the web's `start`, `end` and `normal`. `font-weight` also takes `bolder` and `lighter` (they are `bold` and `normal`), and a number between two hundreds is the nearest hundred.
+A shorthand with `var()` is split when the variable is known.
+
+A box has one overflow mode: the stronger of `overflow-x` and `overflow-y` (`scroll` or `auto`, then `hidden` or `clip`, then `visible`).
+
+`margin`, `padding`, `gap` and `overflow` are also properties of their own (for code and markup attributes: `ui.set(node, "padding", "4 8")`). On a node, a longhand set next to them wins for its side; `set_style` and the `style` attribute keep the web's rule, the last one wins.
+A stylesheet that uses none of their longhands pays nothing for the split.
+
+```css
+.card { margin: 0 auto; padding: 1em 2em; flex: 1 1 20rem; inset: 0; gap: 8px 16px }
+.card { margin-top: 2rem; padding-inline: 12px; overflow: hidden scroll; font: italic 600 1.2em/1.5 sans }
+.grid > .wide { grid-area: 1 / 1 / 2 / 4; place-self: center stretch }
+```
+
 ## What is not supported
+
+renderfi follows modern CSS. Legacy layout (tables, floats) is left out on purpose: Grid and Flex do that work.
+Each row says what you may write, what happens, and what to use.
+
+**Layout**
+
+| you may write | what happens | use instead |
+|---|---|---|
+| `float`, `clear` | unknown property | flex or grid; an inline box in a `text` node for a picture in text |
+| `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid`; the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid; the data-grid widget for big tables |
+| `display: contents`, `inline-grid`, `flow-root`, `list-item` | error | a real box; `inline-flex` or `inline-block` inside text |
+| `grid-template-areas`, `grid-area: name`, `grid-row-start` and the other single grid lines, `subgrid` | unknown property / error | `grid-row` and `grid-column` with line numbers |
+| `break-inside`, `break-before`, `break-after`, text that flows across columns | unknown property; a child stays whole in one column | one node per paragraph (see [columns](#columns)) |
+| `min-content`, `max-content`, `fit-content` in `min-width`, `max-width`, `min-height`, `max-height` | accepted, counts as `auto` | a length; the content sizes work in `width`, `height`, `flex-basis` |
+| `fit-content(200px)` | error | `max-width` with `width: fit-content` |
+| `writing-mode`, `inset-inline` that follows `direction` | unknown property; `inset-inline` is left then right | `left` and `right`; `margin-inline` and `padding-inline` do follow `direction` |
+| `position: fixed` under a transformed node | placed against the window, as without the transform | see [position and stacking](#position-and-stacking) |
+| `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
+
+**Selectors and at-rules**
+
+| you may write | what happens | use instead |
+|---|---|---|
+| `::marker`, `::first-line`, `::first-letter`, `::placeholder`, `::selection` | the rule is skipped with an error | `::before`, `::after`, `::part(name)`; a real child |
+| `:lang()`, `:dir()`, `:visited`, `:target`, `:link` | the rule is skipped with an error | a class or an attribute selector |
+| nested rules (`.a { .b { } }`, `&`) | error | write the full selector |
+| `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings; `ol` markers of the HTML preset |
+| `@font-face`, `@namespace`, `@page`, `@scope` | the rule is skipped with an error | `ui.add_font` and system fonts (see [fonts](#fonts-emoji-and-other-scripts)) |
+| `@media` with `prefers-color-scheme`, `orientation`, `not`, `or`, comma lists | the block is skipped with an error | size queries; a theme stylesheet picked by the app |
+| `@container` style queries, `cqw`, `cqh`, `@container` inside `@container` | the block is skipped with an error / error | size queries on one container |
+| `@property` with a transition on the variable | the value jumps | animate the property that uses the variable |
+
+**Paint, text and motion**
 
 | you may write | what happens | use instead |
 |---|---|---|
 | `border-radius: 50%` | error | a number in px: `999` makes a pill |
 | `border-style: double`, `border-image` | error / unknown | `solid`, `dashed`, `dotted` |
 | `conic-gradient(...)` | error | `linear-gradient`, `radial-gradient` |
-| `flex: 1` | **silently ignored** | `flex-grow: 1` (and `flex-basis: 0` if needed) |
-| `flex-flow`, `inset`, `overflow-x`, `overflow-y` | unknown property | the longhand properties |
-| `margin: 0 auto`, `margin-left` | error / unknown | `align-self`, `justify-content`, a spacer `box` with `flex-grow: 1` |
-| `padding-left` and other per-side forms | unknown property | `padding: t r b l`, or `padding-inline-start` and `padding-inline-end` |
-| `em`, `rem`, `vw`, `vh`, `calc()` with other units | error | `px`, `%` |
-| `font-weight: 550`, `bolder`, `lighter` | error | `100` to `900` in steps of 100 |
+| `mask`, `background-clip`, `background-attachment` | unknown property | `mask-image`; the others are not supported |
+| `transition-duration` and the other transition and animation longhands | unknown property | the `transition` and `animation` properties |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
-| `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | not supported |
-| `color: navy`, `hsl()`, `currentColor` | error | hex or `rgb()` |
-| `opacity: 50%` | error | `0.5` |
-| `position: fixed`, `sticky` | error | `absolute` in the root |
-| `z-index` | unknown property | paint order is tree order: a later node paints on top |
-| `visibility` | unknown property | `display: none` or `opacity: 0` |
-| `overflow: auto` | error | `scroll` |
-| `align-items: baseline`, `order`, `wrap-reverse` | error / unknown | not supported |
-| `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
+| `line-clamp`, `hyphens`, `word-spacing`, `text-align: justify`, `font-feature-settings` | unknown property / error | not supported |
+| `text-decoration-style: wavy` | drawn solid | `solid`, `double`, `dotted`, `dashed` |
+| `user-select: none` | accepted; plain text is never selectable, text fields always are | nothing to do |
+| `em` and `rem` inside `@keyframes` | measured with a 13 px font | px or percent in keyframes |
+
+Properties and values that are not supported give warnings:
 
 ```css bad
-.card { border-image: none; width: 2em; color: navy; margin: 0 auto; flex: 1; font-weight: 550; opacity: 50% }
+.card { border-image: none; float: left; display: table; grid-row-start: 2; width: fit-content(200px) }
 ```
 
 ```text
 CSS: unknown property 'border-image'
-CSS: width: 2em: expected a length value, got string
-CSS: color: navy: expected a color value, got string
-CSS: margin: 0 auto: expected a edges value, got string
-CSS: unknown property 'flex'
-CSS: font-weight: 550: expected a enum value, got string
-CSS: opacity: 50%: expected a float value, got string
+CSS: unknown property 'float'
+CSS: display: table: expected a enum value, got string
+CSS: unknown property 'grid-row-start'
+CSS: width: fit-content(200px): expected a length value, got string
 ```
 
-(`flex: 1` in a real stylesheet gives no warning at all. The check above is stricter on purpose.)
+Selectors and at-rules that are not supported are errors when the sheet is parsed:
 
-Two traps with numbers: `line-height: 20px` is read as `20` times the font size. `gap` takes one number, not two.
+```css bad
+.card::marker { color: red }
+.card:lang(en) { color: red }
+.card { .title { color: red } }
+@font-face { font-family: x }
+@media (prefers-color-scheme: dark) { .card { color: white } }
+```
+
+```text
+1:6: the pseudo-element '::marker' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped
+2:6: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
+3:9: expected a property name, found '.'
+4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
+5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'; the @media block was skipped
+```

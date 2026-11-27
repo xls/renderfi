@@ -325,6 +325,9 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     let Some(b) = &l.field else {
         if let Some(t) = &l.text {
             paint_glyphs(frame, dl, l, &t.glyphs, (cx, cy), 0, false, op);
+            if let Some(lines) = &l.decorations {
+                paint_decorations(frame, dl, l, lines, (cx, cy), op);
+            }
         }
         return;
     };
@@ -420,6 +423,37 @@ fn paint_range(dl: &mut DisplayList, b: &TextBlock, range: (usize, usize), band:
     range_rects(b, range, band, full, |r| dl.rect(shape(Rect::new(ox + r.x, oy + r.y, r.width, r.height)), 0.0, fill));
 }
 
+/// Draw the lines of `text-decoration` of a text node whose text starts at
+/// (x, y). The color is read now: the line's own, else the text color of
+/// the node or span it belongs to.
+fn paint_decorations(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, lines: &[crate::frame::Decoration], (x, y): (f32, f32), op: f32) {
+    for d in lines {
+        let st = if d.node == l.id { &l.style.text } else { frame.layout(d.node).map_or(&l.style.text, |s| &s.style.text) };
+        let own = st.rare().decoration_color;
+        let color = if own >> 24 != 0 { own } else { st.color };
+        let fill = Fill::Solid(with_opacity(color, op));
+        let r = Rect::new(x + d.rect.x, y + d.rect.y, d.rect.width, d.rect.height);
+        match d.style {
+            // double: two lines with a gap of one line
+            1 => {
+                dl.rect(r, 0.0, fill);
+                dl.rect(Rect::new(r.x, r.y + 2.0 * r.height, r.width, r.height), 0.0, fill);
+            }
+            // dotted and dashed: pieces of 1 or 3 times the thickness
+            2 | 3 => {
+                let (on, step) = if d.style == 2 { (r.height, 2.0 * r.height) } else { (3.0 * r.height, 5.0 * r.height) };
+                let mut at = r.x;
+                while at < r.x + r.width {
+                    dl.rect(Rect::new(at, r.y, on.min(r.x + r.width - at), r.height), 0.0, fill);
+                    at += step;
+                }
+            }
+            // solid (and wavy, which is drawn solid)
+            _ => dl.rect(r, 0.0, fill),
+        }
+    }
+}
+
 /// Underline the underlined and linked runs of a rich field in the band
 /// `top..bottom`.
 fn paint_underlines(dl: &mut DisplayList, b: &TextBlock, doc: &TextBuffer, band: (f32, f32), (ox, oy): (f32, f32), color: u32, op: f32) {
@@ -446,7 +480,7 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
             dl.text_shadow(color, &all, frame.text_render(&l.style.text, color), s.dx, s.dy, s.blur);
         }
     }
-    if l.spans.is_empty() && !colored {
+    if l.spans().is_empty() && !colored {
         // one style: its current color (no new layout needed when it changes)
         let color = with_opacity(l.style.text.color, op);
         dl.glyphs_with(color, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color));
@@ -456,8 +490,9 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
         if colored {
             return if g.color == 0 { l.style.text.color } else { g.color };
         }
-        let i = l.spans.partition_point(|&(end, _)| end <= base + g.cluster).min(l.spans.len() - 1);
-        frame.layout(l.spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
+        let spans = l.spans();
+        let i = spans.partition_point(|&(end, _)| end <= base + g.cluster).min(spans.len() - 1);
+        frame.layout(spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
     };
     let flush = |dl: &mut DisplayList, color: u32, run: Vec<GlyphInstance>| dl.glyphs_with(color, run, frame.text_render(&l.style.text, color));
     let mut run = Vec::new();

@@ -1,0 +1,11 @@
+/* A card that flips in 3D: perspective on the parent, rotateY on the
+   card, and backface-visibility so each side shows only from the front. */
+.e-flip .scene { width: 220; height: 150; perspective: 800px }
+.e-flip .card { width: 220; height: 150; transform-style: preserve-3d; transform: rotateY(0deg);
+                transition: transform 700ms ease-in-out }
+.e-flip .scene:hover .card, .e-flip:has(.switch.on) .card { transform: rotateY(180deg) }
+.e-flip .face { position: absolute; left: 0; top: 0; width: 220; height: 150; border-radius: 12;
+                align-items: center; justify-content: center; backface-visibility: hidden }
+.e-flip .front { background-color: #4a8cff }
+.e-flip .back { background-color: #e5534b; transform: rotateY(180deg) }
+.e-flip .face text { color: #ffffff; font-size: 20; font-weight: bold }

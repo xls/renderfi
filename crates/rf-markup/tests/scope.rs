@@ -117,7 +117,7 @@ fn host_and_part_parse_and_print() {
     assert_eq!(s[0].to_string(), ".big:hover:host > .title");
     assert_eq!(parse_selectors(&s[0].to_string()).unwrap()[0], s[0]);
     assert_eq!(s[1].to_string(), "card::part(subtitle)");
-    for bad in ["card::part(subtitle) text", "::part(a).x", "::before", ":host(:host)", "::part()"] {
+    for bad in ["card::part(subtitle) text", "::part(a).x", "::marker", "card::part(a)::before", ":host(:host)", "::part()"] {
         assert!(parse_selectors(bad).is_err(), "{bad}");
     }
 }

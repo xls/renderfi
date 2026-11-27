@@ -41,7 +41,7 @@ pub(crate) struct Space {
 /// (`transform-style: preserve-3d`, and nothing that makes it flat).
 pub(crate) fn shares(l: &NodeLayout) -> bool {
     let p = &l.style.paint;
-    p.transform.as_ref().is_some_and(|t| t.preserve_3d) && !p.clip && p.opacity >= 1.0 && p.effects.is_none() && l.clip.is_none()
+    p.transform.as_ref().is_some_and(|t| t.preserve_3d) && !p.clip && p.opacity >= 1.0 && p.effects.is_none() && l.clip().is_none()
 }
 
 /// The matrix of a child in `space`, or on its own when it is flattened.
@@ -58,7 +58,7 @@ impl FrameState {
     #[inline]
     pub(crate) fn placement(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<Placement> {
         // a native widget placed it with a transform (placing.rs)
-        if l.placing.is_some() {
+        if l.placing().is_some() {
             return self.placement_placed(ctx, scroll, id, l, off);
         }
         let t = l.style.paint.transform.as_deref()?;

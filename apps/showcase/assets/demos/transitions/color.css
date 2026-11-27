@@ -1,0 +1,14 @@
+/* Colours: background-color, color and border-color, each with its own
+   time. The button toggles the class `on` on itself; :has() lets the
+   whole demo follow it. */
+.t-color .swatch {
+  width: 150; height: 90; align-items: center; justify-content: center;
+  border-radius: 8; border-width: 3; border-color: var(--line);
+  background-color: var(--panel); color: var(--fg);
+  transition: background-color 700ms ease, color 700ms ease, border-color 700ms ease;
+}
+.t-color:has(.switch.on) .bg { background-color: #e5534b }
+.t-color:has(.switch.on) .fg { color: #3fb950 }
+.t-color:has(.switch.on) .line { border-color: #4a8cff }
+.t-color:has(.switch.on) .all { background-color: #f0b429; color: #1d1f23; border-color: #8f5f00 }
+.t-color .swatch:hover { border-color: var(--accent) }

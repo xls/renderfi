@@ -12,9 +12,10 @@ use crate::atom::{Atom, Interner};
 use crate::builtin::atoms;
 use crate::error::Error;
 use crate::tree::{HandleAllocator, Node, NodeId, Tree, dirty};
-use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce, flags};
+use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce_prop, flags};
 use crate::value::Value;
-use std::sync::{Arc, Mutex, RwLock};
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::thread::ThreadId;
 
 /// A queued change.
@@ -45,6 +46,60 @@ struct Shared {
     /// The type registry as other threads see it: the owner swaps in a new
     /// snapshot after every registration.
     registry: RwLock<Arc<Registry>>,
+}
+
+/// How many node ids a thread reserves at once for its transactions.
+const ID_BLOCK: usize = 64;
+
+/// Node ids one thread reserved from one context and has not handed out
+/// yet. A worker that builds transactions takes ids from here without
+/// locking; it locks the allocator once per `ID_BLOCK` ids.
+struct IdBlock {
+    shared: Weak<Shared>,
+    /// Handed out from the end.
+    ids: Vec<NodeId>,
+}
+
+impl Drop for IdBlock {
+    /// The thread ends: ids it never handed out are free again.
+    fn drop(&mut self) {
+        if let Some(shared) = self.shared.upgrade()
+            && let Ok(mut alloc) = shared.alloc.lock()
+        {
+            self.ids.iter().for_each(|&id| alloc.unreserve(id));
+        }
+    }
+}
+
+thread_local! {
+    static ID_BLOCKS: RefCell<Vec<IdBlock>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A new node id for a transaction, from this thread's block of ids
+/// for `shared` (a new block when it is empty). The id is a normal
+/// generational handle: valid at once, stale after the node is destroyed.
+fn block_id(shared: &Arc<Shared>) -> NodeId {
+    let from_block = ID_BLOCKS.try_with(|blocks| {
+        let mut blocks = blocks.borrow_mut();
+        let mine = |b: &IdBlock| b.shared.strong_count() > 0 && std::ptr::eq(b.shared.as_ptr(), Arc::as_ptr(shared));
+        let i = match blocks.iter().position(mine) {
+            Some(i) => i,
+            None => {
+                // (blocks of contexts that are gone are dropped here)
+                blocks.retain(|b| b.shared.strong_count() > 0);
+                blocks.push(IdBlock { shared: Arc::downgrade(shared), ids: Vec::new() });
+                blocks.len() - 1
+            }
+        };
+        let block = &mut blocks[i];
+        if block.ids.is_empty() {
+            shared.alloc.lock().unwrap().reserve_block(ID_BLOCK, &mut block.ids);
+            block.ids.reverse(); // hand out in the order they were reserved
+        }
+        block.ids.pop()
+    });
+    // (while the thread ends, its blocks are gone: lock for each id)
+    from_block.ok().flatten().unwrap_or_else(|| shared.alloc.lock().unwrap().reserve())
 }
 
 /// Anything that names an atom: an `Atom` or a `&str` (interned on use).
@@ -93,6 +148,9 @@ pub struct Context {
     /// Containers of sandboxed documents: (style scope, app styles reach in).
     /// See `set_document_scope`. Empty in apps without such documents.
     document_scopes: std::collections::HashMap<NodeId, (u32, bool)>,
+    /// Class lists in use: nodes with the same `class` share one string
+    /// (the rows of a list have the same few).
+    class_lists: rf_util::FastSet<Arc<str>>,
 }
 
 impl Context {
@@ -119,6 +177,7 @@ impl Context {
             mode: rf_util::Mode::from_env(cfg!(debug_assertions)),
             destroyed: None,
             document_scopes: Default::default(),
+            class_lists: Default::default(),
         }
     }
 
@@ -251,9 +310,10 @@ impl Context {
     }
 
     /// Tell which properties the stylesheets' attribute selectors
-    /// (`[axis=row]`) look at. Setting one of them restyles the node's
-    /// whole subtree, like a class change; other properties that children
-    /// do not inherit restyle only the node itself.
+    /// (`[axis=row]`) look at. A change of one of them is noted with its
+    /// old value (`Tree::selector_changes`), like a class change, so the
+    /// frame restyles the nodes the rules can see it from; other
+    /// properties that children do not inherit restyle only the node.
     pub fn set_selector_props(&mut self, props: Vec<Atom>) {
         self.selector_props = props;
     }
@@ -435,18 +495,21 @@ impl Context {
         }
         let v = {
             let mut interner = self.shared.interner.write().unwrap();
-            coerce(&value, &pinfo.kind, &mut interner)?
+            coerce_prop(prop, &value, &pinfo.kind, &mut interner)?
         };
         let (pflags, declared_by) = (pinfo.flags, pinfo.declared_by);
+        let v = if prop == atoms::CLASS { self.shared_class_list(v) } else { v };
         // can stylesheet selectors see the change?
         let selectors = matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::VALIDITY) || self.selector_props.contains(&prop);
         // can the change reach the styles of the nodes below?
-        let subtree = selectors || pflags & flags::INHERITED != 0 || matches!(prop, atoms::POINTER_EVENTS | atoms::INERT);
-        if self.tree.get_mut(node).unwrap().store(prop, v) {
-            // (these change how the node's picture is shown, not the picture)
-            // (a type's own property of such a name, like the `filter` text
-            // of a tree view, is content)
-            let composite = matches!(prop, atoms::OPACITY | atoms::TRANSFORM | atoms::TRANSFORM_ORIGIN | atoms::FILTER | atoms::BACKDROP_FILTER | atoms::MIX_BLEND_MODE) && Some(declared_by) == self.registry.node_type();
+        let subtree = pflags & flags::INHERITED != 0 || matches!(prop, atoms::POINTER_EVENTS | atoms::INERT);
+        // (these change how the node's picture is shown, not the picture)
+        // (a type's own property of such a name, like the `filter` text
+        // of a tree view, is content)
+        let composite = matches!(prop, atoms::OPACITY | atoms::TRANSFORM | atoms::TRANSFORM_ORIGIN | atoms::FILTER | atoms::BACKDROP_FILTER | atoms::MIX_BLEND_MODE) && Some(declared_by) == self.registry.node_type();
+        let n = self.tree.get_mut(node).unwrap();
+        let old = if selectors { n.get_set(prop).cloned().unwrap_or(Value::Null) } else { Value::Null };
+        if n.store(prop, v) {
             let mut bits = if composite { dirty::COMPOSITE } else { dirty::PAINT };
             if pflags & flags::LAYOUT != 0 {
                 bits |= dirty::LAYOUT;
@@ -455,13 +518,36 @@ impl Context {
             if subtree {
                 bits |= dirty::SUBTREE;
             }
-            if selectors {
-                bits |= dirty::SELECTORS;
-            }
             self.tree.mark(node, bits);
+            if selectors {
+                // the frame restyles what some rule can see the change from
+                self.tree.note_selector_change(node, prop, old);
+            }
             self.paint_version += 1;
         }
         Ok(())
+    }
+
+    /// The same class list as a string some node already has, if there is one.
+    fn shared_class_list(&mut self, v: Value) -> Value {
+        let Value::String(s) = v else { return v };
+        if let Some(have) = self.class_lists.get(&*s) {
+            return Value::String(have.clone());
+        }
+        if self.class_lists.len() >= 4096 {
+            self.class_lists.clear();
+        }
+        self.class_lists.insert(s.clone());
+        Value::String(s)
+    }
+
+    /// True when some node type has a property `name` that takes `value`
+    /// (CSS text). For `@supports`.
+    pub fn accepts(&self, name: &str, value: &str) -> bool {
+        let Some(prop) = self.lookup_atom(name) else { return false };
+        let value = Value::from(value);
+        let mut interner = self.shared.interner.write().unwrap();
+        self.registry.ids().filter_map(|t| self.registry.get(t)?.property(prop)).any(|p| coerce_prop(prop, &value, &p.kind, &mut interner).is_ok())
     }
 
     /// Convert `value` to the kind of `prop` on `node`'s type, without setting it.
@@ -471,7 +557,12 @@ impl Context {
         let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
         let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
         let mut interner = self.shared.interner.write().unwrap();
-        coerce(value, &pinfo.kind, &mut interner)
+        coerce_prop(prop, value, &pinfo.kind, &mut interner)
+    }
+
+    /// How many atoms there are (atoms are never taken away).
+    pub fn atom_count(&self) -> usize {
+        self.shared.interner.read().unwrap().len()
     }
 
     /// All atom strings, indexed by atom id (a snapshot; cheap Arc clones).
@@ -657,10 +748,12 @@ pub struct Transaction {
 }
 
 impl Transaction {
-    /// Create a node. The id is valid immediately for use in this and later transactions.
+    /// Create a node. The id is valid immediately for use in this and later
+    /// transactions. Ids come from a block the thread reserved, so worker
+    /// loops that create many nodes do not lock for each one.
     pub fn create(&mut self, ty: impl IntoAtom) -> NodeId {
         let ty = ty.into_atom(&self.shared.interner);
-        let id = self.shared.alloc.lock().unwrap().reserve();
+        let id = block_id(&self.shared);
         self.ops.push(Op::Create { id, ty });
         id
     }

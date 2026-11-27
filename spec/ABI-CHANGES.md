@@ -11,9 +11,9 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
-## 0.2.7
+## 0.2.10
 
-Adds only (callers of 0.2.0 to 0.2.6 keep working):
+Adds (callers of 0.2.0 to 0.2.9 keep working):
 
 - Native widgets draw the children they place with a transform and an
   opacity: `rfChildrenPlaceWith` (`RfChildPlacement`), `rfChildrenSetSpace`
@@ -21,6 +21,39 @@ Adds only (callers of 0.2.0 to 0.2.6 keep working):
   `rfWidgetMoveChild` and `rfWidgetSetChildSpace`.
 - Frames and timers that paint nothing: `rfWidgetRequestTick` and
   `rfWidgetRequestTickAt`.
+
+## 0.2.9
+
+Adds (callers of 0.2.0 to 0.2.8 keep working):
+
+- `RF_ERROR_FEATURE_NOT_PRESENT` (-14): the library was built without the
+  Cargo feature a function needs (a slim build, see
+  docs/guide/slim-builds.md). The function is still exported; it returns
+  this code.
+- `rfGetFeatures` and `RfFeatureFlags`: the parts this build has
+  (widgets, code editor, language servers, tools, accessibility, sandbox,
+  components, HTML preset, inspect, animations, bidi, colour emoji, system
+  fonts, bundled fonts, and each image decoder).
+- The functions of the widgets, the code editor, language servers, the
+  sandbox, components and the accessibility dump are marked with their
+  feature in the header (`[feature: ...]`) and in docs/api.json.
+
+## 0.2.8
+
+Adds (callers of 0.2.0 to 0.2.7 keep working):
+
+- `RfLengthUnit` values 13 to 15: `MIN_CONTENT`, `MAX_CONTENT` and
+  `FIT_CONTENT`, the sizes a box takes from its content.
+
+## 0.2.7
+
+Adds (callers of 0.2.0 to 0.2.6 keep working):
+
+- `RfLengthUnit` values 4 to 12 for the web's length units: `EM`, `REM`,
+  `VW`, `VH`, `VMIN`, `VMAX`, `CH`, `EX`, and `EXPR` (a math expression such
+  as `min(100%, 40rem)`; to set one, pass the CSS text as a
+  string value). A length property can now come back with one of
+  these when the app or a stylesheet set it so.
 
 ## 0.2.6
 

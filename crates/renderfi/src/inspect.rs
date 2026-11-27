@@ -13,7 +13,7 @@
 //! - the highlight, the box model and picking ([`Ui::set_highlight`],
 //!   [`Ui::box_model`], [`Ui::node_at`]).
 
-use crate::frame::{BoxModel, DebugOverlay, El, Highlight, Mark, fmt_value, type_names};
+use crate::frame::{BoxModel, DebugOverlay, El, ElEnv, Highlight, Mark, fmt_value};
 use crate::{Diagnostic, Error, Mode, NodeId, Ui, Value, flags};
 use rf_markup::{AttrSpan, DeclSpan, Declaration, Document, NodeKind, NodeSpan, ParseOptions, Pos, Rule, RuleSpan, Stylesheet};
 use rf_util::FastMap;
@@ -238,8 +238,9 @@ impl Ui {
 
     /// True when the markup and CSS parsers keep source positions (files
     /// and byte spans): in debug and editor mode, or when asked for.
+    /// Never without the `inspect` feature: then no node has a source.
     pub fn source_positions(&self) -> bool {
-        self.tools.positions.unwrap_or(self.ctx.mode().is_debug())
+        cfg!(feature = "inspect") && self.tools.positions.unwrap_or(self.ctx.mode().is_debug())
     }
 
     /// Keep source positions or not, whatever the mode. It counts for
@@ -254,7 +255,7 @@ impl Ui {
 
     /// How markup and CSS are parsed now.
     pub(crate) fn parse_options(&self) -> ParseOptions {
-        ParseOptions { spans: self.source_positions() }
+        ParseOptions { spans: self.source_positions(), html: self.html_preset() }
     }
 
     /// Remember that `node` was built from node `i` of `doc`.
@@ -450,8 +451,9 @@ impl Ui {
     /// properties `keep` lets through.
     fn rules_of(&self, node: NodeId, keep: &dyn Fn(&str) -> bool) -> Vec<StyleRule> {
         let Some(index) = self.style_index.as_ref() else { return Vec::new() };
-        let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
-        let el = El { ctx: &self.ctx, id: node, type_names: &types, atom_names: &names, states: &self.input.states };
+        let tables = self.frame.names(&self.ctx);
+        let (types, names) = (&tables.types, &tables.atoms);
+        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated } };
         index.matched_rules(el, self.viewport).iter().filter_map(|m| self.style_rule(m.sheet as usize, m.rule as usize, keep)).collect()
     }
 
@@ -660,7 +662,7 @@ impl Ui {
     pub fn add_style_rule(&mut self, selectors: &str) -> Result<StyleTarget, Diagnostic> {
         let parsed = rf_markup::parse_selectors(selectors)?;
         let mut sheet = self.sheets.iter().find(|(n, _)| n == TOOL_SHEET).map(|(_, s)| s.clone()).unwrap_or_default();
-        sheet.rules.push(Rule { selectors: parsed, declarations: Vec::new(), media: None, pos: Pos::default() });
+        sheet.rules.push(Rule { selectors: parsed, ..Rule::default() });
         let index = sheet.rules.len() - 1;
         // (the tool sheet stays the last one: it is made when first used)
         self.sheets.retain(|(n, _)| n != TOOL_SHEET);

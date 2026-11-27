@@ -334,6 +334,26 @@ pub mod wp_viewport {
         []);
 }
 
+/// `wp_presentation` version 2.
+pub mod wp_presentation {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_FEEDBACK: u32 = 1;
+    pub const EV_CLOCK_ID: u32 = 0;
+    super::interface!(c"wp_presentation", 2,
+        [(c"destroy", c""), (c"feedback", c"on")],
+        [(c"clock_id", c"u")]);
+}
+
+/// `wp_presentation_feedback` version 2.
+pub mod wp_presentation_feedback {
+    pub const EV_SYNC_OUTPUT: u32 = 0;
+    pub const EV_PRESENTED: u32 = 1;
+    pub const EV_DISCARDED: u32 = 2;
+    super::interface!(c"wp_presentation_feedback", 2,
+        [],
+        [(c"sync_output", c"o"), (c"presented", c"uuuuuuu"), (c"discarded", c"")]);
+}
+
 /// `wp_fractional_scale_manager_v1` version 1.
 pub mod wp_fractional_scale_manager_v1 {
     pub const REQ_DESTROY: u32 = 0;
@@ -526,4 +546,48 @@ pub mod zxdg_exported_v2 {
     super::interface!(c"zxdg_exported_v2", 1,
         [(c"destroy", c"")],
         [(c"handle", c"s")]);
+}
+
+/// `zwp_pointer_constraints_v1` version 1.
+pub mod zwp_pointer_constraints_v1 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_LOCK_POINTER: u32 = 1;
+    pub const REQ_CONFINE_POINTER: u32 = 2;
+    /// `lifetime` values: the lock ends for good when the compositor ends
+    /// it, or comes back by itself.
+    pub const LIFETIME_ONESHOT: u32 = 1;
+    pub const LIFETIME_PERSISTENT: u32 = 2;
+    super::interface!(c"zwp_pointer_constraints_v1", 1,
+        [(c"destroy", c""), (c"lock_pointer", c"noo?ou"), (c"confine_pointer", c"noo?ou")],
+        []);
+}
+
+/// `zwp_locked_pointer_v1` version 1.
+pub mod zwp_locked_pointer_v1 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_SET_CURSOR_POSITION_HINT: u32 = 1;
+    pub const REQ_SET_REGION: u32 = 2;
+    pub const EV_LOCKED: u32 = 0;
+    pub const EV_UNLOCKED: u32 = 1;
+    super::interface!(c"zwp_locked_pointer_v1", 1,
+        [(c"destroy", c""), (c"set_cursor_position_hint", c"ff"), (c"set_region", c"?o")],
+        [(c"locked", c""), (c"unlocked", c"")]);
+}
+
+/// `zwp_relative_pointer_manager_v1` version 1.
+pub mod zwp_relative_pointer_manager_v1 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_GET_RELATIVE_POINTER: u32 = 1;
+    super::interface!(c"zwp_relative_pointer_manager_v1", 1,
+        [(c"destroy", c""), (c"get_relative_pointer", c"no")],
+        []);
+}
+
+/// `zwp_relative_pointer_v1` version 1.
+pub mod zwp_relative_pointer_v1 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const EV_RELATIVE_MOTION: u32 = 0;
+    super::interface!(c"zwp_relative_pointer_v1", 1,
+        [(c"destroy", c"")],
+        [(c"relative_motion", c"uuffff")]);
 }

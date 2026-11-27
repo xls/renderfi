@@ -1,0 +1,8 @@
+<box class="demo m-aspect">
+  <box class="shelf">
+    <box class="shape wide"><text>16 / 9</text></box>
+    <box class="shape square"><text>1</text></box>
+    <box class="shape photo"><text>4 / 3</text></box>
+    <box class="shape tall"><text>9 / 16</text></box>
+  </box>
+</box>

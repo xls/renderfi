@@ -306,8 +306,14 @@ fn edges_px(e: &Edges<Dimension>) -> [f32; 4] {
     [p(e.top), p(e.right), p(e.bottom), p(e.left)]
 }
 
+/// Set the px sides; a side that is auto or a percentage stays (the
+/// fields of the single sides animate those).
 fn set_edges_px(e: &mut Edges<Dimension>, v: [f32; 4]) {
-    *e = Edges { top: Dimension::Px(v[0]), right: Dimension::Px(v[1]), bottom: Dimension::Px(v[2]), left: Dimension::Px(v[3]) };
+    for (side, v) in [&mut e.top, &mut e.right, &mut e.bottom, &mut e.left].into_iter().zip(v) {
+        if matches!(side, Dimension::Px(_)) {
+            *side = Dimension::Px(v);
+        }
+    }
 }
 
 macro_rules! field {
@@ -542,7 +548,26 @@ static FIELDS: &[Field] = &[
     field!("top", D, layout.inset.top),
     field!("right", D, layout.inset.right),
     field!("bottom", D, layout.inset.bottom),
-    field!("gap", F, layout.gap.width),
+    // (both gaps; reads the column gap)
+    Field {
+        name: "gap",
+        get: |s| Val::F(s.layout.gap.width),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.layout.gap = rf_layout::Size { width: x, height: x };
+            }
+        },
+    },
+    field!("row-gap", F, layout.gap.height),
+    field!("column-gap", F, layout.gap.width),
+    field!("margin-top", D, layout.margin.top),
+    field!("margin-right", D, layout.margin.right),
+    field!("margin-bottom", D, layout.margin.bottom),
+    field!("margin-left", D, layout.margin.left),
+    field!("padding-top", D, layout.padding.top),
+    field!("padding-right", D, layout.padding.right),
+    field!("padding-bottom", D, layout.padding.bottom),
+    field!("padding-left", D, layout.padding.left),
     Field {
         name: "border-width",
         get: |s| Val::F(s.paint.border_width),
@@ -699,7 +724,11 @@ pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation>
 fn parse_val(like: &Val, text: &str) -> Option<Val> {
     let t = text.trim();
     Some(match like {
-        Val::F(_) => Val::F(t.strip_suffix("px").unwrap_or(t).parse().ok()?),
+        // (a percentage is a share of one: `opacity: 50%`)
+        Val::F(_) => match t.strip_suffix('%') {
+            Some(p) => Val::F(p.trim().parse::<f32>().ok()? / 100.0),
+            None => Val::F(t.strip_suffix("px").unwrap_or(t).parse().ok()?),
+        },
         Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
         Val::D(_) => Val::D(rf_core::style::dimension(rf_core::Length::parse(t)?)),
         Val::E(_) => Val::E(rf_core::value::parse_edges(t)?),
@@ -908,13 +937,12 @@ impl Animator {
         running
     }
 
-    /// The nodes with a running transition or keyframe animation, and
-    /// whether it can change the styles of the nodes below: a transition
-    /// does so only through a property that children inherit (an opacity,
-    /// transform or filter transition restyles one node per frame).
-    pub fn active(&self) -> impl Iterator<Item = (NodeId, bool)> + '_ {
-        let inherited = |tracks: &Vec<Track>| tracks.iter().any(|t| matches!(FIELDS[t.field].name, "color" | "font-size" | "font-weight" | "text-shadow"));
-        self.tracks.iter().map(move |(id, tracks)| (*id, inherited(tracks))).chain(self.playing.keys().map(|id| (*id, true)))
+    /// The nodes with a running transition or keyframe animation. (The
+    /// style pass goes on to their children only when what those inherit
+    /// changed: an opacity, transform or filter transition restyles one
+    /// node per frame.)
+    pub fn active(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.tracks.keys().chain(self.playing.keys()).copied()
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {

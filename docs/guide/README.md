@@ -20,7 +20,7 @@ This guide is written for an AI model that builds apps with renderfi, and for hu
 renderfi is not on crates.io. Use path dependencies, and fetch the CPU renderer once:
 
 ```sh
-git submodule update --init            # fatmap, the CPU renderer
+sh scripts/bootstrap.sh                # fatmap, the CPU renderer (Windows cmd: scripts\bootstrap.cmd)
 ```
 
 ```toml
@@ -155,15 +155,32 @@ pub fn run_window() -> Result<(), pf::Error> {
     let desc = pf::WindowDesc { title: "Hello renderfi".into(), width: 480, height: 170, ..Default::default() };
     let mut window = platform.create_window(&desc)?;
     let mut app = Hello::new();
+    // The display's last frame is still on its way: its next frame event wakes us.
+    let mut waiting = false;
     loop {
-        // Sleep until an event arrives. While a transition runs, wake up every few ms.
-        let timeout = app.ui.is_animating().then(|| std::time::Duration::from_millis(8));
-        for event in platform.wait_events(timeout) {
-            if !app.event(event) {
+        // Sleep until an event arrives. No timer: while a transition runs,
+        // the display's frame events wake the loop, one per display frame.
+        for event in platform.wait_events(None) {
+            if let pf::Event::Frame { .. } = event {
+                waiting = false; // the display takes a new frame
+            } else if !app.event(event) {
                 return Ok(());
             }
         }
+        if waiting {
+            continue;
+        }
+        // Ask to draw. At once when nothing is on its way to the screen;
+        // else the answer comes as `Event::Frame`.
+        let Some(time) = window.request_frame() else {
+            waiting = true;
+            continue;
+        };
+        // Transitions show the state at the time the frame is on the screen.
+        app.ui.set_present_time(time.present);
         app.draw(&mut window)?;
+        // While something animates, ask for the next frame right away.
+        waiting = app.ui.is_animating() && window.request_frame().is_none();
     }
 }
 ```
@@ -175,13 +192,15 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | page | read it when you need |
 |---|---|
 | [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model |
+| [showcase.md](showcase.md) | the showcase app: every CSS animation, transition and effect, live, with its CSS to edit; how to add a demo |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
+| [porting-from-the-web.md](porting-from-the-web.md) | the HTML preset (`div`, `p`, `h1`, `a`, `ul`, `table` as elements), a web page and its renderfi version side by side, what differs from a browser |
 | [components.md](components.md) | reusable markup components: `<component>`, props, `{prop}` bindings, slots, scoped style, `::part`, actions, files and hot reload |
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
 | [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
 | [math.md](math.md) | `rf-math`: formulas from MathML or TeX, in a line of text or on their own, laid out with the font's MATH table |
-| [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion |
-| [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
+| [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion, scroll bars (drag, page, jump, hover) and their look |
+| [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, pointer lock, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [skinning.md](skinning.md) | skins: a whole look for every widget as one CSS file (macOS-inspired, Windows-11-inspired, flat), parts, icons, metrics, how to write a skin |
 | [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
@@ -191,10 +210,12 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [code-editor.md](code-editor.md) | `code-editor`: a code editor with syntax colors, folding, many carets, find, a minimap and editor services for language servers |
 | [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
+| [custom-widgets-modeler.md](custom-widgets-modeler.md) | building a large widget of your own, shown on the modeler's 3D view: the picture, overlays, input, the gizmo, picking, undo by snapshot, a shared document, pointer lock, tests |
 | [cookbook.md](cookbook.md) | 34 complete recipes: forms, validation, undo, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests, a single binary |
 | [testing.md](testing.md) | `rf-testkit`: drive your app in tests like a user (locators, clicks, keys, waiting, checks, screenshots, goldens) |
 | [inspecting.md](inspecting.md) | look into a running app: the inspector (pick, styles, live edits), the inspection protocol, and `rf-inspect` for scripts and AI agents |
 | [editing-layouts.md](editing-layouts.md) | the layout editor: select, move, resize and insert elements in the running app, with write-back into the `.rfml` and `.css` files, a diff, undo, and save as component |
+| [slim-builds.md](slim-builds.md) | a smaller program: the Cargo features of each crate, presets for a slim app and a game, a size table, the game HUD example |
 | [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |
 
 More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and `docs/api.json` (the API as data), `examples/modeler` and `apps/modeler` (a real app: markup, CSS, themes, languages, a full loop), `apps/vterm` and `crates/rf-term` (a terminal emulator).

@@ -1,0 +1,41 @@
+box.copies 220 81 1060x434 o1.00
+  box.copy 220 81 1060x434 o1.00
+    box.copy-in 220 81 1060x434 o1.00
+      box.demo t-easings 220 81 1060x434 o1.00
+        text.hint 238 99 1024x15 o1.00
+        box.lane 238 128 1024x18 o1.00
+          text.name 238 130 90x15 o1.00
+          box.track 340 128 520x18 o1.00
+            box.ball e0 743 128 18x18 o1.00
+        box.lane 238 160 1024x18 o1.00
+          text.name 238 162 90x15 o1.00
+          box.track 340 160 520x18 o1.00
+            box.ball e1 591 160 18x18 o1.00
+        box.lane 238 192 1024x18 o1.00
+          text.name 238 194 90x15 o1.00
+          box.track 340 192 520x18 o1.00
+            box.ball e2 498 192 18x18 o1.00
+        box.lane 238 224 1024x18 o1.00
+          text.name 238 226 90x15 o1.00
+          box.track 340 224 520x18 o1.00
+            box.ball e3 684 224 18x18 o1.00
+        box.lane 238 256 1024x18 o1.00
+          text.name 238 258 90x15 o1.00
+          box.track 340 256 520x18 o1.00
+            box.ball e4 591 256 18x18 o1.00
+        box.lane 238 288 1024x18 o1.00
+          text.name 238 290 90x15 o1.00
+          box.track 340 288 520x18 o1.00
+            box.ball e5 639 288 18x18 o1.00
+        box.lane 238 320 1024x18 o1.00
+          text.name 238 322 90x15 o1.00
+          box.track 340 320 520x18 o1.00
+            box.ball e6 886 320 18x18 o1.00
+        box.lane 238 352 1024x18 o1.00
+          text.name 238 354 90x15 o1.00
+          box.track 340 352 520x18 o1.00
+            box.ball e7 591 352 18x18 o1.00
+        box.lane 238 384 1024x18 o1.00
+          text.name 238 386 90x15 o1.00
+          box.track 340 384 520x18 o1.00
+            box.ball e8 591 384 18x18 o1.00

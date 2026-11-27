@@ -1,0 +1,44 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>bench editor</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  textarea {
+    display: block; width: 1280px; height: 800px; margin: 0; padding: 4px;
+    border: 0; border-radius: 0; outline: none; resize: none;
+    background: var(--bg);
+    font-family: monospace; font-size: 13px; line-height: 16px;
+    white-space: pre; overflow: auto;
+  }
+</style>
+</head>
+<body>
+<textarea id="ed" wrap="off" spellcheck="false" autocomplete="off"></textarea>
+<script src="bench.js"></script>
+<script>
+  const LINES = 100000, START_LINE = 50000, LINE_H = 16;
+  const TAIL = '  The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs.';
+  const parts = new Array(LINES);
+  for (let i = 0; i < LINES; i++) parts[i] = String(i + 1).padStart(6, '0') + TAIL;
+
+  const ed = document.getElementById('ed');
+  ed.value = parts.join('\n');
+
+  // Caret at the start of line 50,000 (every line has the same length), in view.
+  const caret = (START_LINE - 1) * (6 + TAIL.length + 1);
+  ed.focus();
+  ed.setSelectionRange(caret, caret);
+  ed.scrollTop = (START_LINE - 1) * LINE_H - ed.clientHeight / 2;
+
+  const TEXT = 'hello world ';
+  bench.run(600, (k) => {
+    const ch = k % 40 === 39 ? '\n' : TEXT[k % 12];
+    // The browser's own typing path: inserts into the text at the caret and
+    // moves the caret after it. setRangeText does the same but replaces the
+    // whole 9 MB value each time, about 18 times slower (see README).
+    document.execCommand('insertText', false, ch);  });
+</script>
+</body>
+</html>

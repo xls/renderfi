@@ -1,0 +1,7 @@
+<box class="demo k-bounce">
+  <text class="hint">Two balls, the second 0.3 s behind. Fast at the floor, slow at the top.</text>
+  <box class="floor">
+    <box class="slot"><box class="ball"/><box class="shadow"/></box>
+    <box class="slot"><box class="ball late"/><box class="shadow late"/></box>
+  </box>
+</box>
