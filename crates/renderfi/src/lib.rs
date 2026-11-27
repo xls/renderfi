@@ -534,6 +534,16 @@ impl Ui {
         self.frame.invalidate_style();
     }
 
+    /// `@media (prefers-reduced-motion: ...)` rules are left out of the
+    /// index when they do not fit: a new setting needs a new index (only
+    /// when a sheet asks for it).
+    pub(crate) fn reduced_motion_changed(&mut self) {
+        let asks = |m: &rf_markup::MediaQuery| m.reduced_motion.is_some();
+        if self.sheets.iter().any(|(_, s)| s.rules.iter().any(|r| r.media.as_ref().is_some_and(asks))) {
+            self.rebuild_style_index();
+        }
+    }
+
     /// Make the style index from the sheets (with the live style edits of
     /// tools applied, inspect.rs). The caller says which nodes to restyle.
     fn index_styles(&mut self) {
@@ -570,7 +580,7 @@ impl Ui {
                     && all)
         };
         self.style_index = (!sheets.is_empty()).then(|| {
-            let mut index = rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports);
+            let mut index = rf_markup::StyleIndex::with_supports(&sheets, rf_markup::MediaEnv { mode: self.ctx.mode(), reduced_motion: self.reduced_motion() }, &supports);
             index.check_values(custom::fits);
             index
         });

@@ -318,15 +318,21 @@ impl Ui {
     }
 
     pub fn set_scroll_config(&mut self, config: ScrollConfig) {
-        self.input.physics.config = config;
+        let was = std::mem::replace(&mut self.input.physics.config, config);
         if config.reduced_motion {
             self.finish_motions();
+        }
+        if config.reduced_motion != was.reduced_motion {
+            self.reduced_motion_changed();
         }
     }
 
     /// Follow the system's "reduce motion" setting
     /// (`rf_platform::Appearance::reduced_motion`): scrolls jump instead of
-    /// gliding, flinging and bouncing. rf-app's `AppWindow` sets it.
+    /// gliding, flinging and bouncing, and the rules in
+    /// `@media (prefers-reduced-motion: reduce)` blocks hold. CSS animations
+    /// and transitions keep running: a stylesheet stops or changes them in
+    /// such a block, like on the web. rf-app's `AppWindow` sets it.
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         let config = ScrollConfig { reduced_motion: reduced, ..self.input.physics.config };
         self.set_scroll_config(config);

@@ -421,6 +421,20 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 ```
 
+`(prefers-reduced-motion: reduce)` holds when the user asked the system for less motion, and `(prefers-reduced-motion: no-preference)` holds when they did not. The value comes from `ui.set_reduced_motion` (rf-app's `AppWindow` sets it from the system). When it changes, the rules turn on or off and the UI is styled again. Like on the web, renderfi does not stop CSS animations and transitions by itself: the stylesheet says what to do in such a block. Stop large motion (slides, bounces, parallax), or turn it into a fade. Let small signs of work, like a spinner, go on, perhaps slower. Scroll glides and the built-in widgets (a tree that slides open) follow the setting without CSS.
+
+```css
+@keyframes spin { to { transform: rotate(360deg) } }
+@keyframes slide-in { from { transform: translateX(-40px) } }
+@keyframes fade-in { from { opacity: 0 } }
+.spinner { animation: spin 0.9s linear infinite }
+.toast { animation: slide-in 300ms ease-out }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 1.8s }
+  .toast { animation-name: fade-in }
+}
+```
+
 The range form works too: `(width >= 600px)`, `(height < 400px)`, with `<`, `<=`, `>`, `>=` and `=`.
 
 `@media` can stand inside `@layer`, `@supports` and `@container` blocks, and they inside it.
@@ -1056,5 +1070,5 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 2:6: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
 3:9: expected a property name, found '.'
 4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
-5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor) joined with 'and'; the @media block was skipped
+5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (prefers-reduced-motion: reduce|no-preference) joined with 'and'; the @media block was skipped
 ```
