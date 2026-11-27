@@ -767,12 +767,6 @@ impl Ui {
         Some((key_prop, key.to_string(), shown.to_string()))
     }
 
-    /// The asset file of the active language, when it came from one
-    /// ([`Ui::load_language_file`]).
-    pub fn language_file(&self) -> Option<&str> {
-        self.assets.language_path()
-    }
-
     // ---- highlight, box model, picking -----------------------------------------------
 
     /// Mark a node in the app's picture as an inspector does: its margin,

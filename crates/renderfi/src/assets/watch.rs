@@ -129,10 +129,10 @@ impl Ui {
         match what {
             Use::Sheet(slot) => self.assemble(&slot),
             Use::Language(code) => {
-                if self.assets.language.as_ref().is_some_and(|(c, p)| *c == code && p == path)
+                if self.language_is_from(&code, path)
                     && let Some(b) = src.read(path)
                 {
-                    self.set_language_text(&code, &String::from_utf8_lossy(&b));
+                    self.put_language_file(&code, &String::from_utf8_lossy(&b), path, false);
                 }
             }
             Use::Svg(name) => {

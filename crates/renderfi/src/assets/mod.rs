@@ -529,8 +529,6 @@ pub(crate) struct Assets {
     failed: HashSet<String>,
     /// Stylesheet slots put together from files (refs.rs).
     pub(crate) sheets: HashMap<String, SheetSource>,
-    /// The latest `load_language_file`: (code, path).
-    language: Option<(String, String)>,
     /// Markup roots loaded from files, for hot reload: root -> path.
     pub(crate) markup: HashMap<NodeId, String>,
     /// `<include>` nodes made while building, waiting for their file.
@@ -683,11 +681,6 @@ impl Assets {
         self.events.push(e);
     }
 
-    /// The file of the language that was loaded last from a file.
-    pub(crate) fn language_path(&self) -> Option<&str> {
-        self.language.as_ref().map(|(_, path)| path.as_str())
-    }
-
     /// The local source, when it can tell modification times (hot reload).
     pub(crate) fn local(&self) -> Option<&Arc<dyn AssetSource>> {
         self.local.as_ref()
@@ -832,18 +825,35 @@ impl Ui {
 
     // ---- loading files ---------------------------------------------------------
 
-    /// Load a language table (`key = value` lines) from an asset file. A
-    /// file from the network applies when it arrives.
+    /// Load a language table (`key = value` lines) from an asset file and
+    /// make it the active language. A file from the network applies when
+    /// it arrives. The language keeps its file: a change of the file on
+    /// disk loads it again (hot reload), and tools write their changes of
+    /// its texts back to it (rf-editor).
     pub fn load_language_file(&mut self, code: &str, path: &str) -> Result<(), String> {
+        self.read_language_file(code, path, true)
+    }
+
+    /// Like [`Ui::load_language_file`], but the active language stays: a
+    /// language the app can switch to ([`Ui::use_language`]) and tools
+    /// can show and edit beside the active one.
+    pub fn add_language_file(&mut self, code: &str, path: &str) -> Result<(), String> {
+        self.read_language_file(code, path, false)
+    }
+
+    fn read_language_file(&mut self, code: &str, path: &str, activate: bool) -> Result<(), String> {
         let path = resolve(None, path)?;
-        self.assets.language = Some((code.to_string(), path.clone()));
         match self.assets.fetch(&path, Waiter::Language(code.to_string())) {
             Got::Now(b) => {
-                self.set_language_text(code, &String::from_utf8_lossy(&b));
+                self.put_language_file(code, &String::from_utf8_lossy(&b), &path, activate);
                 self.watch_file(&path, Use::Language(code.to_string()));
                 Ok(())
             }
-            Got::Later => Ok(()),
+            Got::Later => {
+                // (empty until it arrives)
+                self.put_language_file(code, "", &path, activate);
+                Ok(())
+            }
             Got::Err(e) => Err(e),
         }
     }
@@ -930,10 +940,10 @@ impl Ui {
             Waiter::Sheet(slot) => self.sheet_part_arrived(&slot, path, result),
             Waiter::Components => self.components_arrived(path, result),
             Waiter::Language(code) => {
-                if self.assets.language.as_ref().is_some_and(|(c, p)| *c == code && p == path) {
+                if self.language_is_from(&code, path) {
                     match result {
                         Ok(b) => {
-                            self.set_language_text(&code, &String::from_utf8_lossy(b));
+                            self.put_language_file(&code, &String::from_utf8_lossy(b), path, false);
                             self.assets.event(AssetEvent::Loaded { path: path.to_string() });
                         }
                         Err(e) => {

@@ -30,6 +30,7 @@ mod sandbox;
 mod frame;
 mod input;
 mod inspect;
+mod lang;
 mod images;
 pub mod locale;
 mod markup;
@@ -46,6 +47,7 @@ pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, 
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
+pub use lang::{LanguageInfo, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
@@ -107,7 +109,8 @@ pub struct Ui {
     style_index: Option<rf_markup::StyleIndex>,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
-    language: Option<(String, HashMap<String, String>)>,
+    /// Language tables and the active one (lang.rs).
+    languages: lang::Languages,
     input: input::InputState,
     vectors: vectors::VectorStore,
     /// App images by name (set_image).
@@ -158,7 +161,7 @@ impl Ui {
             sheets: Vec::new(),
             style_index: None,
             keyframes: HashMap::new(),
-            language: None,
+            languages: lang::Languages::default(),
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
             images: HashMap::new(),
@@ -521,54 +524,6 @@ impl Ui {
         }
     }
 
-    // ---- languages --------------------------------------------------------
-
-    /// Use `table` (key -> text) for text nodes with a `text-key`.
-    pub fn set_language(&mut self, code: &str, table: HashMap<String, String>) {
-        self.language = Some((code.to_string(), table));
-        self.frame.invalidate();
-    }
-
-    /// Like [`Ui::set_language`], from `key = value` lines (`#` starts a comment).
-    pub fn set_language_text(&mut self, code: &str, text: &str) {
-        let table = text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .filter_map(|l| l.split_once('='))
-            .map(|(k, v)| (k.trim().to_string(), v.trim().replace("\\n", "\n")))
-            .collect();
-        self.set_language(code, table);
-    }
-
-    /// Back to the plain `text` of every node.
-    pub fn clear_language(&mut self) {
-        self.language = None;
-        self.frame.invalidate();
-    }
-
-    pub fn language(&self) -> Option<&str> {
-        self.language.as_ref().map(|(c, _)| c.as_str())
-    }
-
-    /// The text of `key` in the active language. None when no language is
-    /// set or the table has no such key.
-    pub fn translate(&self, key: &str) -> Option<&str> {
-        self.language.as_ref()?.1.get(key).map(String::as_str)
-    }
-
-    /// How the active language writes numbers and dates (its `locale.*`
-    /// keys; English without a language). See [`locale`].
-    pub fn locale(&self) -> locale::Locale<'_> {
-        self.language.as_ref().map(|(_, t)| locale::Locale::from_table(t)).unwrap_or_default()
-    }
-
-    /// The text a node shows: its `text-key` translated (else its `text`),
-    /// with the `text-args` placeholders filled in.
-    pub fn shown_text(&self, node: NodeId) -> String {
-        frame::resolve_text(&self.ctx, node, self.language.as_ref().map(|(_, t)| t)).into_owned()
-    }
-
     // ---- frames -----------------------------------------------------------
 
     /// Frame boundary: apply queued changes, cascade, style and lay out.
@@ -591,7 +546,7 @@ impl Ui {
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
             states: &self.input.states,
-            language: self.language.as_ref().map(|(_, t)| t),
+            language: self.languages.active_table(),
             vectors: &self.vectors,
             images: &self.images,
             now: self.now(),
@@ -864,7 +819,7 @@ impl Ui {
     /// classes, rect and the properties set on it. For tests, diffs, and AI
     /// agents checking their UI without looking at pixels.
     pub fn dump_tree(&self) -> String {
-        self.frame.dump(&self.ctx, self.language.as_ref().map(|(_, t)| t))
+        self.frame.dump(&self.ctx, self.languages.active_table())
     }
 }
 
