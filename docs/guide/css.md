@@ -659,7 +659,7 @@ So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line 
 **`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
 On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
 
-**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 the width of the widest digit, so numbers line up in columns. This works with every font; the font's own `tnum` glyphs are not used. The built-in fonts already have digits of one width.
+**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 one width, so numbers line up in columns. When the font has tabular digits (the OpenType feature `tnum`), its own digit shapes are used. When it has none, each digit gets the width of the widest digit and keeps its shape. This works with every font. The built-in fonts already have digits of one width.
 
 ### Crisp text
 

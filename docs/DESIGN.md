@@ -1060,8 +1060,10 @@ renderfi.
   font's own metrics), `text-overflow: ellipsis`, `text-transform`,
   `white-space: pre-wrap | pre-line | break-spaces`, `word-break`,
   `overflow-wrap`, `text-indent`, `vertical-align` (`sub`, `super`,
-  lengths), `font-variant-numeric: tabular-nums` (digits get the width of
-  the widest digit; the font's `tnum` glyphs are not used yet).
+  lengths), `font-variant-numeric: tabular-nums` (the font's `tnum`
+  single substitutions, kept apart from the other GSUB lookups and asked
+  only for digits with the flag; a font without them gets each digit
+  widened to the widest digit).
   `TextStyle` is copied and compared for every node, so the rare values
   (indent, decoration color and thickness) sit in a shared table behind a
   `u16` (`TextStyle::rare()`).

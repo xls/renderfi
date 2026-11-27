@@ -299,6 +299,12 @@ impl Font {
             None => glyph,
         }
     }
+    /// The tabular form of `glyph` from the font's `tnum` feature; `None`
+    /// when the font has none for it.
+    pub(crate) fn gsub_tabular(&self, glyph: u16) -> Option<u16> {
+        let (tab, g) = self.info.gsub.as_ref()?;
+        g.tabular(tab.get(&self.data), glyph)
+    }
     /// Whether the font places marks on other glyphs (GPOS `mark`, `mkmk`).
     pub(crate) fn has_marks(&self) -> bool {
         !self.info.marks.is_empty()
@@ -353,8 +359,10 @@ pub struct TextStyle {
     /// Pixels the text is raised above the baseline of its line (negative:
     /// lowered): CSS `vertical-align: super`, `sub` or a length on a span.
     pub rise: f32,
-    /// The digits 0 to 9 all take the width of the widest one, so numbers
-    /// line up in columns (CSS `font-variant-numeric: tabular-nums`).
+    /// Digits of one width, so numbers line up in columns (CSS
+    /// `font-variant-numeric: tabular-nums`): the font's tabular digits
+    /// (`tnum`) when it has them, else the digits 0 to 9 all take the width
+    /// of the widest one.
     pub tabular: bool,
 }
 
