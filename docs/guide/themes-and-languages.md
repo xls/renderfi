@@ -36,6 +36,7 @@ ui.set_stylesheet("theme", light_css)  a switch: the sheet keeps its place in th
 
 - The widgets' default look (`rf_widgets::STYLE`) reads these names, with fallbacks: `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`. Define them in your theme and the widgets follow.
 - A theme switch is a restyle, not a relayout, as long as the variables only hold colors. It is fast.
+- A theme sets colors. A **skin** changes the whole look of the widgets (shapes, icons, sizes, fonts) and has a dark and a light side: see [skinning](skinning.md).
 - Variables are inherited. You can set `--accent` on one panel to recolor only that panel.
 - `var()` does not work in `style="..."`, attributes or `ui.set`. Put such values in a stylesheet and give the node a class.
 - A theme can also be a **class** on the root (`.light { --bg: ... }`) if you prefer `ui.set_class(root, "light", true)`.

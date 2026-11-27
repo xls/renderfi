@@ -11,6 +11,12 @@ A node with `overflow: scroll` is a **scroll container**: its children can be la
 
 A scroll only changes the scroll offset. It never restyles or lays out anything, so a scroll frame costs only a new display list, and virtual lists (`repeat` with `row-height`, `tree-view`) build only the rows that come into view. When nothing moves, `ui.is_animating()` is false and the app loop sleeps.
 
+The scroll bar is a thin thumb at the edge. A stylesheet sets its look with three variables, on `:root` or on one container: `--scrollbar-color` (default `#ffffff66`), `--scrollbar-size` (the thickness, default `5`, and `0` hides it) and `--scrollbar-radius` (default: half the size).
+
+```css
+:root { --scrollbar-color: #00000055; --scrollbar-size: 8; --scrollbar-radius: 4 }
+```
+
 ## The CSS
 
 | property | on | values | default |
