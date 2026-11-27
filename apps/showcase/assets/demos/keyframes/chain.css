@@ -15,3 +15,7 @@
 @keyframes k-chain-spin { from { transform: rotate(0deg) scale(1) } to { transform: rotate(180deg) scale(0.6) } }
 @keyframes k-chain-color { from { background-color: #3fb950 } 33% { background-color: #4a8cff }
                            66% { background-color: #e5534b } to { background-color: #3fb950 } }
+/* with reduced motion the box is at its end place at once */
+@media (prefers-reduced-motion: reduce) {
+  .k-chain .box:not(.box2) { animation: none; left: 340; top: 120; transform: rotate(180deg) scale(0.6) }
+}

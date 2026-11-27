@@ -1,0 +1,43 @@
+# Showcase bugs
+
+Bugs found with the showcase: by the user, by the game HUD, and by an
+audit of every live demo (`tests/audit.rs`: each demo in the dark and the
+light scheme, through its control, Replay, stress x50 and reduced motion,
+with every frame drawn from kept pieces and compared with a frame drawn
+from scratch).
+
+Status: **fixed** (the commit), or **open** (why).
+
+## Reported by the user
+
+| # | bug | status |
+|---|---|---|
+| 1 | Accordion: the first item opens too far, then shrinks back | **open**. Not seen headless: the heights only grow and land on the measured end (test `the_accordion_opens_without_overshoot`, also with the system fonts). Needs a look in the window (GPU, frame clock). |
+| 2 | Box properties: the radius tile shows a round ring around a square box | **fixed** (c82b0dc5). Not the shadow ring: the tile's own 1px border, with radius 55, around an inner box that was not clipped. Browsers draw the same; the tile now clips its inside (`overflow: hidden`). |
+| 3 | Font size: the text aliases while its size animates | **open**. Plan: draw text unhinted on a subpixel grid while its layout animates, sharp at rest. |
+| 4 | Every easing: mark the back curves as overshooting on purpose | **fixed** (c82b0dc5) |
+| 5 | Reduced motion stops all CSS animations (the spinners) | **fixed** (merge of the reduced-motion branch). The stop came from the showcase's own rule. Now `@media (prefers-reduced-motion: reduce \| no-preference)` follows `Ui::set_reduced_motion`, and each demo says what it does with less motion. |
+| 6 | Pulse: the ring is not centred on the dot | **fixed** (rf-layout: an absolute child with no insets sits where its flex parent aligns it, CSS Flexbox 4.1) |
+| 7 | Buttons: the ripple is a circle fading in the middle | **open**. Needs the press point as CSS variables (`--press-x`, `--press-y`). |
+| 8 | Filtered grid: cards fly around | **fixed** (merge of the layout glide branch): `transition: layout 250ms` glides a node to its new place (paint only); the demo fades cards out in place, then the rest glide. |
+| 9 | Snapping carousel: no mouse drag | **fixed** (merge of the scroll-drag branch): `scroll-drag: mouse` on any scroll container, with fling and snapping, and a 4 px threshold so clicks still work. |
+| 10 | Sticky headers draw over the scroll bar | **fixed** (92af8209): a sticky node without a z-index is drawn in its scroll container, before the bar. |
+| 11 | aspect-ratio: centred text jitters while the box animates | **open**. Same plan as 3: subpixel text while the layout animates. |
+| 12 | Card component: the text is blurry when scaled up | **open**. Headless, the transform is marked still at rest (test `a_transform_at_rest_is_drawn_sharp`), so text goes through the sharp path. Text at scale(1.02) is unhinted, which may be what looks soft. |
+
+## Found by the game HUD
+
+| bug | status |
+|---|---|
+| A blurred or spread box-shadow on a box with no background | **fixed** (621240dc): a see-through box shows its shadow only outside (CSS), drawn on the four sides around the box. |
+| `background-gradient-to` with a transparent end turned the gradient off | **fixed** (621240dc and the next commit): `transparent` is a gradient to transparent, `none` turns it off (the Harbor skin uses `none` now). |
+| An opaque tooltip showed the slot text of a panel that ran a transform animation | **open**: not reproduced on the CPU renderer: the test `an_opaque_tooltip_covers_a_panel_that_ran_a_transform_animation` (kept pieces and damage, every frame) passes, and the HUD's own `--shots` inventory scene with the panel's `rise-in` animation put back shows the tooltip whole. If it is real, it is in the GPU path or the window's frame order. |
+
+## Found by the audit
+
+| bug | status |
+|---|---|
+| Transform demo: the scale shape is a tall bar | **fixed** (c82b0dc5): its class `grow` is also a class of the app's sheet (`flex-grow: 1`). |
+| Gap and flex-grow: the bars are 24 high, not 70 | **fixed** (c82b0dc5): the skin gives buttons a height; the bars take `height: auto` (as in CSS). |
+| Stale pixels | none found: on the CPU renderer, the frames drawn from kept pieces and with damage match frames drawn from scratch in all 38 live demos, both schemes. |
+| Typewriter: the caret blinks between full and half | open (demo): `steps(2)` from 1 to 0 gives 1 and 0.5, as in CSS. |

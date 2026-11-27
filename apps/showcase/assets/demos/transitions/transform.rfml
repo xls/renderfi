@@ -4,7 +4,7 @@
   <box class="row">
     <box class="cell"><box class="shape move"/><text class="label">translate</text></box>
     <box class="cell"><box class="shape turn"/><text class="label">rotate</text></box>
-    <box class="cell"><box class="shape grow"/><text class="label">scale</text></box>
+    <box class="cell"><box class="shape scale"/><text class="label">scale</text></box>
     <box class="cell"><box class="shape all"/><text class="label">all three</text></box>
   </box>
 </box>

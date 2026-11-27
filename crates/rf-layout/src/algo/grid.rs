@@ -572,7 +572,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // The tracks themselves count as content too (for scrolling).
         let end = |tracks: &[Track]| tracks.last().map_or(0.0, |t| t.pos + t.base);
         ext.add(left, top, Size { width: end(&g.tracks[0]), height: end(&g.tracks[1]) }, 0.0, 0.0);
-        let content = self.finish(ext, abs, hidden, size, bx);
+        let content = self.finish(ext, abs, hidden, size, bx, None);
         Output { size, content, ..Output::ZERO }
     }
 

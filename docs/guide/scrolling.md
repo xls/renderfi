@@ -6,6 +6,7 @@ A node with `overflow: scroll` is a **scroll container**: its children can be la
 - **Touchpads follow the fingers exactly.** When the fingers leave, the view **flings** on with the speed they had and slows down. A new touch stops it.
 - **Rubber band.** A touchpad can pull the view a little past its edge; it springs back when the fingers leave. A fling that hits an edge bounces. This is on by default on macOS and off elsewhere.
 - **Snapping.** A container can come to rest where an item lines up (photos, pages, rows).
+- **Mouse drags.** With `scroll-drag: mouse` a container also follows a mouse drag, and flings on when you let go. See [Dragging with the mouse](#dragging-with-the-mouse).
 - **Keys.** Arrows, Page Up, Page Down, Space, Home and End glide the scroll container around the focused node (unless an `on-key` handler is nearer).
 - **Scroll bars.** Drag the thumb, or click the track to page. See [Scroll bars](#scroll-bars).
 - **Reduced motion.** When the user asks the system for less motion, nothing glides, flings or bounces: the view jumps.
@@ -67,6 +68,7 @@ A native widget that scrolls on its own (the data grid, the code editor) uses th
 | `scroll-snap-type` | the container | `none`, or `x`, `y`, `both` (also `inline`, `block`), then `mandatory` or `proximity` | `none` |
 | `scroll-snap-align` | an item | `none`, `start`, `center`, `end`; two values: vertical, then horizontal | `none` |
 | `scroll-padding` | the container | edges (top right bottom left): space at the edges of the view that snapping and `scroll_into_view` leave free, such as under a header | `0` |
+| `scroll-drag` | the container | `none` (the wheel, touchpads and touch screens scroll it), `mouse` (a mouse drag scrolls it too) | `none` |
 
 With `mandatory` the view always comes to rest on a snap position. With `proximity` it snaps only when one is near (within 30% of the view). It snaps after a fling, after a burst of wheel notches (150 ms after the last one), and keys go to the next snap position.
 
@@ -124,6 +126,26 @@ pub fn show_photo(ui: &mut Ui, strip: NodeId) {
 ```
 
 In C it is `rfScrollTo(context, node, &info)` with an `RfScrollToInfo` and `rfScrollIntoView(context, node, block, inline, behavior)`.
+
+## Dragging with the mouse
+
+On the desktop a mouse does not scroll by dragging: a drag selects text. A carousel or a map is different: people expect to grab it and throw it. Give such a container `scroll-drag: mouse`:
+
+```css
+.strip { overflow: scroll; scroll-snap-type: x mandatory; scroll-drag: mouse; cursor: grab }
+```
+
+- **Press and move.** The drag starts when the pointer has moved 4 px from the press. Then the content follows the pointer exactly, and the cursor is `grabbing`.
+- **Let go.** The view flings on with the speed of the last 100 ms, slows down, and snaps when the container has `scroll-snap-type`. When the pointer stood still before the release, the view stays where it is (or snaps).
+- **Clicks still work.** A press that moves less than 4 px is a click, as always. A drag is never a click: when the button goes up after a drag, no `on-click` runs.
+- **A press stops a fling.** A press on a container that still moves holds it there. That press is not a click.
+- **Children keep their own drags.** A press on a text field, a slider (any node with `on-drag`), a splitter or a native widget does what it always does; the container does not move.
+- **No text selection.** Plain text in the container cannot be selected with the mouse, because a drag scrolls.
+- **Edges.** With the rubber band on (`ScrollConfig::rubber_band`), a drag can pull the view a little past its edge, and it springs back when you let go. `overscroll-behavior: none` turns this off for the container.
+- **Reduced motion.** Nothing flings: the view stays where you let go, or jumps to the snap position.
+- **Nested containers.** When containers inside each other both have `scroll-drag: mouse`, the drag takes the innermost one that can scroll in the direction of the first move. A carousel (`x`) in a page (`y`) moves sideways, and the page moves up and down.
+
+Touchpads and touch screens scroll every container, with or without `scroll-drag`.
 
 ## Input from the platform
 

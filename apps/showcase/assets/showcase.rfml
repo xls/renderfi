@@ -52,10 +52,6 @@
     .demo .col { flex-direction: column; gap: 8 }
     .demo .label { color: var(--muted); font-size: 11 }
     .demo .hint { color: var(--muted); font-size: 12 }
-
-    /* the reduced motion switch: no motion in the demos, unless a demo
-       says what it does instead (a rule with more weight and !important) */
-    .reduce-motion .copy * { animation: none !important; transition: none !important }
   </style>
 
   <box class="bar">

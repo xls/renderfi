@@ -281,3 +281,23 @@ fn a_hidden_bar_takes_nothing() {
     assert_eq!(ui.scroll_offset(l), (0.0, 0.0));
     assert!(ui.accessibility_tree().unwrap().children.iter().all(|n| n.role != "scrollbar"));
 }
+
+/// The scroll bar is drawn above a sticky header of its own container
+/// (the header used to be drawn after the whole container, over the bar).
+#[test]
+fn the_scroll_bar_is_drawn_above_a_sticky_header() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("bar", "box { --scrollbar-color: #00ff00 }").unwrap();
+    let (l, items) = scroller(&mut ui, false, "");
+    ui.set_style(items[0], "position: sticky; top: 0; background-color: #ff0000").unwrap();
+    let thumb = |ui: &mut Ui| {
+        let s = ui.render(200, 200, 1.0);
+        let (px, stride) = s.pixels();
+        (0..100).flat_map(|x| (0..30).map(move |y| (x, y))).any(|(x, y)| px[(y * stride + x) as usize] & 0xFF_FFFF == 0x00_FF00)
+    };
+    assert!(thumb(&mut ui), "the thumb shows over the header");
+    // scrolled: the header sticks at the top, still under the thumb
+    ui.scroll_to(l, ScrollOptions { y: Some(30.0), behavior: ScrollBehavior::Instant, ..Default::default() });
+    ui.update(200.0, 200.0);
+    assert!(thumb(&mut ui));
+}

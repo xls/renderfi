@@ -227,7 +227,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | property | values | default |
 |---|---|---|
 | `background-color` | color | transparent |
-| `background-gradient-to` | color. With it, the background is a vertical gradient from `background-color` (top) to this color (bottom) | transparent |
+| `background-gradient-to` | color, or `none`. With a color, the background is a vertical gradient from `background-color` (top) to this color (bottom). `transparent` (or any color with no alpha) fades the top color out. `none` turns the gradient off | none |
 | `border-width` | number (all four sides) | `0` |
 | `border-color` | color | transparent |
 | `border-radius` | one number | `0` |
@@ -290,6 +290,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `scroll-snap-type` | `none`, or `x`, `y`, `both`, then `mandatory` or `proximity` | `none` |
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
+| `scroll-drag` | `none`, `mouse` (a mouse drag scrolls the container, and it flings on) | `none` |
 
 They are explained in [Scrolling](scrolling.md).
 
@@ -418,6 +419,20 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 @media (renderfi-mode: editor) and (min-width: 900px) {
   .handle { width: 8 }
+}
+```
+
+`(prefers-reduced-motion: reduce)` holds when the user asked the system for less motion, and `(prefers-reduced-motion: no-preference)` holds when they did not. The value comes from `ui.set_reduced_motion` (rf-app's `AppWindow` sets it from the system). When it changes, the rules turn on or off and the UI is styled again. Like on the web, renderfi does not stop CSS animations and transitions by itself: the stylesheet says what to do in such a block. Stop large motion (slides, bounces, parallax), or turn it into a fade. Let small signs of work, like a spinner, go on, perhaps slower. Scroll glides and the built-in widgets (a tree that slides open) follow the setting without CSS.
+
+```css
+@keyframes spin { to { transform: rotate(360deg) } }
+@keyframes slide-in { from { transform: translateX(-40px) } }
+@keyframes fade-in { from { opacity: 0 } }
+.spinner { animation: spin 0.9s linear infinite }
+.toast { animation: slide-in 300ms ease-out }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 1.8s }
+  .toast { animation-name: fade-in }
 }
 ```
 
@@ -921,6 +936,26 @@ Animatable properties: `background-color`, `background-gradient-to`, `border-col
 
 A transition starts at the first `update` that sees the change. The core runs it. While it runs, `ui.is_animating()` is true and the app loop should draw again soon.
 
+#### Layout glides
+
+`layout` is not a real property. Put it in the transition list to make a node glide when the layout moves it:
+
+```css
+.card { transition: opacity 200ms ease, layout 300ms ease }
+```
+
+When a change elsewhere gives the node a new place in its parent (a sibling goes away, the list is sorted again, the window gets narrower), the node is first drawn at its old place. Then it glides to the new place over the duration, with the easing and the delay. This is often called FLIP.
+
+- The layout is done once, at the new place. Each frame only moves the drawing of the node and of everything in it, like a `translate` transform. A glide costs no layout.
+- The place is measured in the parent. When the parent moves, its children go with it. A child glides by itself only when its place in the parent changes.
+- A box that had no size before, or has none after (0 wide, 0 high or `display: none`), does not glide. There is nothing to see at its old place.
+- When the node moves again during a glide, the new glide starts from where the node is drawn now. It does not wait for the delay again.
+- When the user asks for less motion (`ui.set_reduced_motion(true)`), nodes jump to their new place.
+- Hit tests and `ui.layout()` use the new place, also during the glide.
+- `all` does not include `layout`: write it by name. Nodes without it cost nothing.
+
+To let an item leave without a jump, keep its space while it fades, then take the space away after a delay. The others then glide into it. The showcase's "Filtered grid" demo (`apps/showcase/assets/demos/layout/filter.css`) does this.
+
 ### Keyframes and animation
 
 `@keyframes name { from { ... } 50% { ... } to { ... } }` and `animation: name duration [easing] [delay] [count|infinite] [direction] [fill-mode] [play-state]`.
@@ -1056,5 +1091,5 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 2:6: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
 3:9: expected a property name, found '.'
 4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
-5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor) joined with 'and'; the @media block was skipped
+5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (prefers-reduced-motion: reduce|no-preference) joined with 'and'; the @media block was skipped
 ```

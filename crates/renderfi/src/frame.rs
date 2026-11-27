@@ -419,6 +419,8 @@ pub(crate) struct StyleInputs<'a> {
     pub native: Option<&'a RefCell<crate::native::NativeStore>>,
     /// The focused node (native widgets ask for it).
     pub focused: Option<NodeId>,
+    /// The user asked for less motion: layout glides jump.
+    pub reduced_motion: bool,
 }
 
 #[derive(Default)]
@@ -509,6 +511,8 @@ pub(crate) struct FrameState {
     animator: Animator,
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
+    /// Nodes that glide to a new place (`transition: layout ...`).
+    glides: crate::animate::Glides,
     /// A transition is running: the next update must restyle.
     animating: bool,
     /// Every style may have changed (stylesheets): restyle all nodes.
@@ -2374,6 +2378,7 @@ impl FrameState {
         self.styled_at.clear();
         self.root = None;
         self.count = 0;
+        self.glides.clear();
         self.kept.drop_all();
     }
 
@@ -2394,6 +2399,7 @@ impl FrameState {
             if self.layouts.get(i).is_some_and(|l| l.as_ref().is_some_and(|l| l.id == n)) {
                 self.layouts[i] = None;
                 self.kept.forget(n);
+                self.glides.forget(n);
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
@@ -3037,8 +3043,16 @@ impl FrameState {
                 let r = self.animator.apply(id, &mut cs, &specs, now, last);
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
+                if self.glides.set(id, crate::animate::layout_glide(&specs)) {
+                    self.kept.touch(id);
+                }
             }
-            _ => self.animator.clear(id),
+            _ => {
+                self.animator.clear(id);
+                if self.glides.set(id, None) {
+                    self.kept.touch(id);
+                }
+            }
         }
         match &animation {
             Some(a) => {
@@ -3534,6 +3548,7 @@ impl FrameState {
             if !self.lifted.is_empty() || !self.layers.is_empty() {
                 self.build_layers(ctx, root);
             }
+            self.step_glides(inputs.now);
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, ..Default::default() };
             return self.stats;
@@ -3683,6 +3698,7 @@ impl FrameState {
         if !self.lifted.is_empty() || !self.layers.is_empty() {
             self.build_layers(ctx, root);
         }
+        self.step_glides(inputs.now);
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
         if rf_trace::startup::on() {
@@ -3695,11 +3711,18 @@ impl FrameState {
         self.stats
     }
 
+    /// Move the layout glides on to `now` (paint only: nothing is laid out).
+    fn step_glides(&mut self, now: f64) {
+        let kept = &mut self.kept;
+        self.animating |= self.glides.step(now, |n| kept.touch(n));
+    }
+
     /// The lifted nodes of every stacking context, in paint order. A node
     /// is a stacking context when it is lifted itself (it has a z-index or
     /// is fixed), has an opacity below 1 or a transform; the root is one.
     /// A node with a z-index belongs to the nearest context above it; a
-    /// fixed node to the root.
+    /// fixed node to the root; a sticky node without a z-index to its
+    /// scroll container, if that comes first.
     fn build_layers(&mut self, ctx: &Context, root: NodeId) {
         let mut layers = std::mem::take(&mut self.layers);
         layers.clear();
@@ -3708,6 +3731,11 @@ impl FrameState {
             let Some(l) = self.layout(n) else { continue };
             let fixed = l.style.layout.position == L::Position::Fixed;
             let z = l.style.z_index.unwrap_or(0);
+            // A sticky node without a z-index stays in its scroll container
+            // (the nearest clipping node above it): drawn above the rest of
+            // the container's content, but below the container's scroll
+            // bar, which is drawn when the container is left.
+            let in_scroller = l.style.z_index.is_none() && self.sticky.contains(&n);
             let (mut context, mut opacity, mut shown) = (root, 1.0, n != root);
             let mut cur = ctx.node(n).and_then(|x| x.parent);
             while let Some(p) = cur {
@@ -3719,7 +3747,7 @@ impl FrameState {
                     // nothing above a fixed node holds it, but it fades and hides with them
                     opacity *= pl.paint.opacity;
                     shown &= pl.layout.display != L::Display::None;
-                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() {
+                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || (in_scroller && pl.paint.clip) {
                     context = p;
                     break;
                 }
@@ -3831,6 +3859,10 @@ impl FrameState {
         // (a node that was a span in a text has nothing of a box yet)
         let full = rebuild.remove(&id) || !nl.placed || nl.is_span;
         let moved = !nl.placed || (rect.x, rect.y) != (nl.rect.x, nl.rect.y);
+        // (a node with `transition: layout`: a new place in its parent starts a glide)
+        if !self.glides.is_empty() && self.glides.moved(id, [l.rect.x, l.rect.y, l.rect.width, l.rect.height], inputs.now, inputs.reduced_motion) {
+            self.kept.touch(id);
+        }
         if !full && !moved {
             self.layouts[i] = Some(nl);
             return;
@@ -4001,6 +4033,7 @@ impl FrameState {
             let Some(l) = n.index().and_then(|i| self.layouts.get_mut(i)).and_then(|l| l.as_mut()).filter(|l| l.id == n && l.placed) else { continue };
             l.placed = false;
             self.kept.touch(n);
+            self.glides.unplaced(n);
             if let Some(n) = ctx.node(n) {
                 stack.extend(n.children.iter().copied());
             }
@@ -4382,6 +4415,11 @@ impl FrameState {
                 if !self.sticky.is_empty() && self.sticky.contains(&id) {
                     off = self.sticky_off(ctx, scroll, id, l, off);
                 }
+                // a layout glide: drawn this far from its place (animate.rs)
+                // (the top of a subtree list stays at 0,0)
+                if let Some(g) = self.glides.offset(id).filter(|_| self.paint_root != Some(id)) {
+                    off = (off.0 - g.0, off.1 - g.1);
+                }
                 match l.placement(off) {
                     None => {}
                     Some(Placement::Offset(moved)) => off = moved,
@@ -4413,12 +4451,36 @@ impl FrameState {
                             if sh.spread > 0.0 {
                                 dl.border(sr, radius, sh.spread, with_opacity(sh.color, op));
                             }
-                        } else {
+                        } else if ps.background >> 24 == 0xFF && (ps.gradient_to == 0 || ps.gradient_to >> 24 == 0xFF) {
+                            // the box hides what is under it
                             dl.shadow(sr, radius, sh.blur, with_opacity(sh.color, op));
+                        } else {
+                            // A see-through box: CSS shows an outer shadow only
+                            // outside the box. Drawn four times, clipped to the
+                            // four sides around the box. (The small corners of
+                            // a rounded box, between its curve and its bounding
+                            // box, get no shadow.)
+                            let m = 2.0 * sh.blur + sh.spread.abs() + sh.dx.abs() + sh.dy.abs() + 1.0;
+                            let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
+                            let sides = [
+                                Rect::new(x0 - m, y0 - m, r.width + 2.0 * m, m),
+                                Rect::new(x0 - m, y1, r.width + 2.0 * m, m),
+                                Rect::new(x0 - m, y0, m, r.height),
+                                Rect::new(x1, y0, m, r.height),
+                            ];
+                            for side in sides {
+                                dl.push_clip(side, 0.0);
+                                dl.shadow(sr, radius, sh.blur, with_opacity(sh.color, op));
+                                dl.pop_clip();
+                            }
                         }
                     }
-                    let fill = if ps.gradient_to >> 24 != 0 {
-                        Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))
+                    let fill = if ps.gradient_to != 0 {
+                        // a transparent end is the other end's color with no
+                        // alpha, so the fade does not pass through gray
+                        let clear = |c: u32, other: u32| if c >> 24 == 0 { other & 0x00FF_FFFF } else { c };
+                        let (top, bottom) = (clear(ps.background, ps.gradient_to), clear(ps.gradient_to, ps.background));
+                        Fill::VerticalGradient(with_opacity(top, op), with_opacity(bottom, op))
                     } else {
                         Fill::Solid(with_opacity(ps.background, op))
                     };
