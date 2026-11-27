@@ -271,11 +271,23 @@ impl Ui {
             self.input.serial += 1;
         }
         // native widgets (native.rs) get captured moves, the wheel and keys first
-        let native_after = match self.native_before(&event) {
+        let mut native_after = match self.native_before(&event) {
             Ok(after) => after,
             Err(used) => return used,
         };
         let mut actions = Vec::new();
+        // a held scroll bar (scrollbar.rs) takes the moves and the release
+        let bar_held = match event {
+            Input::PointerMove { x, y } => {
+                self.input.pointer = Some((x, y));
+                self.bar_drag(x, y)
+            }
+            Input::PointerUp { button: PointerButton::Primary, .. } | Input::PointerCancel => self.bar_release(),
+            _ => false,
+        };
+        if bar_held {
+            return std::mem::take(&mut self.input.pending);
+        }
         if let Input::Key { mods, .. } = event {
             self.input.mods = mods;
         }
@@ -284,6 +296,7 @@ impl Ui {
                 self.input.pointer = Some((x, y));
                 let hit = self.hit_test(x, y);
                 self.set_hovered(hit);
+                self.bar_hover(hit, x, y);
                 self.edit_drag(x, y);
                 self.split_drag(x, y);
                 self.drag_move(x, y, hit, &mut actions);
@@ -291,6 +304,7 @@ impl Ui {
             Input::PointerLeave => {
                 self.input.pointer = None;
                 self.set_hovered(None);
+                self.bar_leave();
             }
             Input::PointerDown { x, y, button, mods } => {
                 self.input.mods = mods;
@@ -298,7 +312,11 @@ impl Ui {
                 let hit = self.hit_test(x, y);
                 self.dismiss_outside(hit, (x, y), &mut actions);
                 self.set_hovered(hit);
-                if button == PointerButton::Primary {
+                // a scroll container's bar is on top of its content: it takes the press
+                let bar_took = button == PointerButton::Primary && self.bar_press(hit, x, y, mods.shift);
+                if bar_took {
+                    native_after = None;
+                } else if button == PointerButton::Primary {
                     self.set_state_chain(self.input.pressed, hit, state::ACTIVE);
                     self.input.pressed = hit;
                     // a press on inert content (outside a focus scope) keeps the focus
@@ -312,7 +330,7 @@ impl Ui {
                     self.split_start(hit, x, y);
                     self.input.press_pos = Some((x, y));
                 }
-                if let Some(t) = hit {
+                if let Some(t) = hit.filter(|_| !bar_took) {
                     self.bubble(t, atoms::ON_PRESS, "press", (x, y), &mut actions);
                     if let Some(a) = actions.last_mut().filter(|a| a.event == "press") {
                         a.button = button_index(button);
@@ -513,6 +531,10 @@ impl Ui {
 
     /// The mouse cursor for the hovered node (`cursor` property, inherited).
     pub fn cursor(&self) -> Atom {
+        // the arrow over a scroll container's bar (scrollbar.rs)
+        if self.bar_active() {
+            return atoms::DEFAULT;
+        }
         // a native widget (native.rs) may choose the cursor by position
         if let Some(c) = self.native_cursor() {
             return c;

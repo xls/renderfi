@@ -8,6 +8,7 @@ description = "Glue for renderfi apps in a native window: the GPU (Metal, Direct
 [dependencies]
 renderfi = { path = "../renderfi" }
 rf-trace = { path = "../rf-trace" }
+rf-render = { path = "../rf-render" }
 rf-profiler = { path = "../rf-profiler" }
 rf-tool = { path = "../rf-tool" }
 rf-inspect = { path = "../rf-inspect" }
@@ -26,5 +27,9 @@ rf-d3d12 = { path = "../rf-d3d12" }
 [target.'cfg(not(any(target_vendor = "apple", windows)))'.dependencies]
 rf-vulkan = { path = "../rf-vulkan" }
 
+
 [dev-dependencies]
-rf-render = { path = "../rf-render" }
+rf-testkit = { path = "../rf-testkit" }
+
+[target.'cfg(not(any(target_vendor = "apple", windows)))'.dev-dependencies]
+rf-vulkan = { path = "../rf-vulkan" }

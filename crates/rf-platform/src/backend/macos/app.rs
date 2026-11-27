@@ -105,11 +105,15 @@ pub unsafe fn read_appearance() -> Appearance {
         });
 
         let workspace = msg![Id; class!("NSWorkspace"), "sharedWorkspace"];
+        // "Click in the scroll bar to: Jump to the spot" (a public user default)
+        let defaults = msg![Id; class!("NSUserDefaults"), "standardUserDefaults"];
+        let key = rf_objc::nsstring("AppleScrollerPagingBehavior");
         Appearance {
             dark,
             accent,
             reduced_motion: msg![Bool; workspace, "accessibilityDisplayShouldReduceMotion"].get(),
             high_contrast: msg![Bool; workspace, "accessibilityDisplayShouldIncreaseContrast"].get(),
+            scroll_jump: msg![Bool; defaults, "boolForKey:", key.id()].get(),
         }
     }
 }

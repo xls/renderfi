@@ -186,6 +186,8 @@ impl NativeWidget for CWidget {
             Event::FocusOut => empty_event(RF_WIDGET_EVENT_FOCUS_OUT),
             Event::Frame { time } => RfWidgetEvent { time: *time, ..empty_event(RF_WIDGET_EVENT_FRAME) },
             Event::AccessAction { id, action } => RfWidgetEvent { accessId: *id, ..text(RF_WIDGET_EVENT_ACCESS_ACTION, action) },
+            // (C widgets cannot describe parts with a number yet: no part has one)
+            Event::AccessSetValue { .. } => return Handled::No,
         };
         let used = self.with_handle(cx, true, |handle| unsafe { f(self.instance, handle, &e) });
         if used != 0 { Handled::Yes } else { Handled::No }

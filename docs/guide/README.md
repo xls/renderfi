@@ -155,15 +155,32 @@ pub fn run_window() -> Result<(), pf::Error> {
     let desc = pf::WindowDesc { title: "Hello renderfi".into(), width: 480, height: 170, ..Default::default() };
     let mut window = platform.create_window(&desc)?;
     let mut app = Hello::new();
+    // The display's last frame is still on its way: its next frame event wakes us.
+    let mut waiting = false;
     loop {
-        // Sleep until an event arrives. While a transition runs, wake up every few ms.
-        let timeout = app.ui.is_animating().then(|| std::time::Duration::from_millis(8));
-        for event in platform.wait_events(timeout) {
-            if !app.event(event) {
+        // Sleep until an event arrives. No timer: while a transition runs,
+        // the display's frame events wake the loop, one per display frame.
+        for event in platform.wait_events(None) {
+            if let pf::Event::Frame { .. } = event {
+                waiting = false; // the display takes a new frame
+            } else if !app.event(event) {
                 return Ok(());
             }
         }
+        if waiting {
+            continue;
+        }
+        // Ask to draw. At once when nothing is on its way to the screen;
+        // else the answer comes as `Event::Frame`.
+        let Some(time) = window.request_frame() else {
+            waiting = true;
+            continue;
+        };
+        // Transitions show the state at the time the frame is on the screen.
+        app.ui.set_present_time(time.present);
         app.draw(&mut window)?;
+        // While something animates, ask for the next frame right away.
+        waiting = app.ui.is_animating() && window.request_frame().is_none();
     }
 }
 ```
@@ -181,7 +198,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
 | [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
 | [math.md](math.md) | `rf-math`: formulas from MathML or TeX, in a line of text or on their own, laid out with the font's MATH table |
-| [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion |
+| [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion, scroll bars (drag, page, jump, hover) and their look |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [skinning.md](skinning.md) | skins: a whole look for every widget as one CSS file (macOS-inspired, Windows-11-inspired, flat), parts, icons, metrics, how to write a skin |

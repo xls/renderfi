@@ -416,6 +416,10 @@ dylib! {
         fn XRRQueryVersion(*mut Display, *mut c_int, *mut c_int) -> c_int;
         fn XRRGetMonitors(*mut Display, XID, c_int, *mut c_int) -> *mut XRRMonitorInfo;
         fn XRRFreeMonitors(*mut XRRMonitorInfo);
+        // the screen configuration (freed with XRRFreeScreenConfigInfo), and its rate in Hz
+        fn XRRGetScreenInfo(*mut Display, XID) -> *mut std::ffi::c_void;
+        fn XRRConfigCurrentRate(*mut std::ffi::c_void) -> std::ffi::c_short;
+        fn XRRFreeScreenConfigInfo(*mut std::ffi::c_void);
     }
 }
 

@@ -23,6 +23,7 @@ pub const ROLE_PANEL: u32 = 39;
 pub const ROLE_PROGRESS_BAR: u32 = 42;
 pub const ROLE_PUSH_BUTTON: u32 = 43;
 pub const ROLE_RADIO_BUTTON: u32 = 44;
+pub const ROLE_SCROLL_BAR: u32 = 48;
 pub const ROLE_SEPARATOR: u32 = 50;
 pub const ROLE_SLIDER: u32 = 51;
 pub const ROLE_SPIN_BUTTON: u32 = 52;
@@ -59,6 +60,7 @@ pub fn role(item: &Item) -> u32 {
         "checkbox" => ROLE_CHECK_BOX,
         "switch" => ROLE_TOGGLE_BUTTON,
         "slider" => ROLE_SLIDER,
+        "scrollbar" => ROLE_SCROLL_BAR,
         "spinbutton" => ROLE_SPIN_BUTTON,
         "combobox" => ROLE_COMBO_BOX,
         "listbox" => ROLE_LIST_BOX,
@@ -119,6 +121,7 @@ pub fn role_name(role: u32) -> &'static str {
         ROLE_PUSH_BUTTON => "push button",
         ROLE_PROGRESS_BAR => "progress bar",
         ROLE_RADIO_BUTTON => "radio button",
+        ROLE_SCROLL_BAR => "scroll bar",
         ROLE_SEPARATOR => "separator",
         ROLE_SLIDER => "slider",
         ROLE_SPIN_BUTTON => "spin button",
@@ -164,6 +167,7 @@ pub const SELECTED: u32 = 23;
 pub const SENSITIVE: u32 = 24;
 pub const SHOWING: u32 = 25;
 pub const SINGLE_LINE: u32 = 26;
+pub const VERTICAL: u32 = 29;
 pub const VISIBLE: u32 = 30;
 pub const SELECTABLE_TEXT: u32 = 38;
 pub const CHECKABLE: u32 = 41;
@@ -218,8 +222,8 @@ pub fn states(item: &Item) -> u64 {
             s |= bit(EDITABLE);
         }
     }
-    if item.role == "slider" {
-        s |= bit(HORIZONTAL);
+    if matches!(item.role.as_str(), "slider" | "scrollbar") {
+        s |= bit(if item.vertical { VERTICAL } else { HORIZONTAL });
     }
     s
 }

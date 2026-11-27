@@ -1,0 +1,11 @@
+{
+  "toolkit": "renderfi-headless",
+  "version": ["git", "log", "-1", "--format=renderfi %h (%cs), release profile, CPU renderer, no window"],
+  "check": ["../../target/release/rf-bench-headless"],
+  "build": [["cargo", "build", "--release", "-p", "rf-bench", "--bin", "rf-bench-headless"]],
+  "run": ["../../target/release/rf-bench-headless", "{scenario}"],
+  "env": {},
+  "env_vsync_off": {},
+  "size": ["../../target/release/rf-bench-headless"],
+  "scenarios": ["hello", "list", "form", "dashboard", "editor", "cards", "app"]
+}

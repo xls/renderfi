@@ -4,6 +4,7 @@
 
 use crate::FontSet;
 use crate::animate::Animator;
+use crate::scrollbar::{Axis, BarGeom, ContainerBar, Scrollbar, ScrollbarStyle};
 use crate::vectors::{Graphic, VectorStore, fit_rect};
 use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle, VerticalAlign};
 use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
@@ -95,7 +96,7 @@ pub struct NodeLayout {
 struct Rare {
     image: Option<Graphic>,
     icon: Option<Arc<str>>,
-    bar: ScrollBar,
+    bar: ScrollbarStyle,
     spans: Vec<(usize, NodeId)>,
     inlines: Vec<NodeId>,
     clip: Option<Rect>,
@@ -103,7 +104,7 @@ struct Rare {
 
 impl Default for Rare {
     fn default() -> Self {
-        Rare { image: None, icon: None, bar: ScrollBar::DEFAULT, spans: Vec::new(), inlines: Vec::new(), clip: None }
+        Rare { image: None, icon: None, bar: ScrollbarStyle::DEFAULT, spans: Vec::new(), inlines: Vec::new(), clip: None }
     }
 }
 
@@ -132,9 +133,10 @@ impl NodeLayout {
         self.rare.as_ref()?.icon.as_ref()
     }
 
-    /// The look of the scroll bar of a scroll container.
-    pub(crate) fn bar(&self) -> ScrollBar {
-        self.rare.as_ref().map_or(ScrollBar::DEFAULT, |r| r.bar)
+    /// The look of the scroll bars of a scroll container (the skin's
+    /// `--scrollbar-*` variables).
+    pub(crate) fn bar(&self) -> ScrollbarStyle {
+        self.rare.as_ref().map_or(ScrollbarStyle::DEFAULT, |r| r.bar)
     }
 
     /// The boxes that flow in this node's text, in the order of `text.inlines`.
@@ -492,6 +494,9 @@ pub(crate) struct FrameState {
     /// contrast (`None`: the default): see `text_render`.
     pub(crate) subpixel_order: Option<rf_render::SubpixelOrder>,
     pub(crate) text_contrast: Option<f32>,
+    /// The scroll bar of a scroll container that is under the pointer or
+    /// held (input.rs): it is drawn hovered or held.
+    pub(crate) bar: Option<ContainerBar>,
 }
 
 /// The local layouts and what the running layout changed in them.
@@ -1851,28 +1856,6 @@ pub(crate) enum NoImage {
 }
 
 /// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
-/// How the scroll bar of a scroll container looks. A skin sets it with
-/// the variables `--scrollbar-color`, `--scrollbar-size` (the thickness
-/// of the thumb; 0 hides it) and `--scrollbar-radius`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ScrollBar {
-    color: u32,
-    size: f32,
-    radius: f32,
-}
-
-impl ScrollBar {
-    const DEFAULT: ScrollBar = ScrollBar { color: 0x66FF_FFFF, size: 5.0, radius: 2.5 };
-
-    /// From the variables at a scroll container.
-    fn read(vars: &Vars) -> ScrollBar {
-        let d = ScrollBar::DEFAULT;
-        let px = |name: &str, d: f32| vars.get(name).and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(d, |v| v.max(0.0));
-        let size = px("--scrollbar-size", d.size);
-        ScrollBar { color: vars.get("--scrollbar-color").and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(d.color), size, radius: px("--scrollbar-radius", size / 2.0) }
-    }
-}
-
 /// The graphic a CSS `icon` value names: `none` and "" are no icon,
 /// `url(a.svg)` is the file `a.svg`, anything else (a registered name or
 /// inline SVG) is used as it is.
@@ -2841,7 +2824,7 @@ impl FrameState {
             _ => None,
         };
         // the scroll bar of a scroll container: from the skin's variables
-        let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollBar::read(&vars) } else { ScrollBar::DEFAULT };
+        let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollbarStyle::read(|n| vars.get(n).map(String::as_str), "", ScrollbarStyle::DEFAULT) } else { ScrollbarStyle::DEFAULT };
         let cs = self.share_style(ctx.node(id).map_or(TypeId(0), |n| n.ty), sheet.as_ref(), cs);
         let edges = match ctx.node(id).and_then(|n| n.parent).and_then(|p| ctx.node(p)) {
             Some(p) => edge_bits(p.children.first() == Some(&id), p.children.last() == Some(&id)),
@@ -2851,7 +2834,7 @@ impl FrameState {
         let before = self.inherited(id);
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
-                l.edit_rare(bar == ScrollBar::DEFAULT, |r| r.bar = bar);
+                l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
                 if l.icon() != icon.as_ref() {
                     // another graphic: another size, another picture
                     l.edit_rare(icon.is_none(), |r| r.icon = icon);
@@ -2889,7 +2872,7 @@ impl FrameState {
                     placed: false,
                     rare: None,
                 };
-                l.edit_rare(bar == ScrollBar::DEFAULT && icon.is_none(), |r| (r.bar, r.icon) = (bar, icon));
+                l.edit_rare(bar == ScrollbarStyle::DEFAULT && icon.is_none(), |r| (r.bar, r.icon) = (bar, icon));
                 *slot = Some(l);
                 None
             }
@@ -4064,29 +4047,48 @@ impl FrameState {
         flush(&mut row);
     }
 
+    /// Draw the scroll bars of a scroll container (on top of its content).
     fn scrollbar(&self, dl: &mut DisplayList, id: NodeId, off: (f32, f32), scroll: &HashMap<NodeId, (f32, f32)>) {
         let Some(l) = self.layout(id) else { return };
-        if l.style.layout.overflow != L::Overflow::Scroll {
-            return;
+        let pos = scroll.get(&id).copied().unwrap_or((0.0, 0.0));
+        for g in self.bars(l, pos).into_iter().flatten() {
+            let state = self.bar.filter(|b| b.node == id && b.axis == g.axis).map_or(Scrollbar::default(), |b| b.bar);
+            for (r, radius, color) in state.paint(&g, &l.bar()).rects() {
+                dl.rect(Rect::new(l.rect.x - off.0 + r.x, l.rect.y - off.1 + r.y, r.width, r.height), radius, Fill::Solid(color));
+            }
         }
-        let (_, max_y) = self.max_scroll(id);
-        if max_y <= 0.5 {
-            return;
+    }
+
+    /// The scroll bars of a scroll container, vertical then horizontal,
+    /// in the coordinates of its border box (0, 0 is its top left corner).
+    /// `pos`: its scroll offset. None for a bar that does not show (no
+    /// overflow that way, `--scrollbar-size: 0`, not a scroll container).
+    pub(crate) fn bars(&self, l: &NodeLayout, pos: (f32, f32)) -> [Option<BarGeom>; 2] {
+        let t = l.bar().strip();
+        if l.style.layout.overflow != L::Overflow::Scroll || t <= 0.0 {
+            return [None, None];
         }
-        let sy = scroll.get(&id).map_or(0.0, |s| s.1);
-        // a rubber band past an edge squeezes the thumb
-        let over = (-sy).max(sy - max_y).max(0.0);
-        let sy = sy.clamp(0.0, max_y);
-        let h = l.rect.height;
-        let thumb = ((h * h / l.content_size.1).max(24.0).min(h) - over).max(8.0);
-        let y = l.rect.y - off.1 + (h - thumb) * (sy / max_y);
+        let (mx, my) = ((l.content_size.0 - l.rect.width).max(0.0), (l.content_size.1 - l.rect.height).max(0.0));
+        let (w, h, rtl) = (l.rect.width, l.rect.height, l.style.text.rtl);
+        let (has_v, has_h) = (my > 0.5, mx > 0.5);
+        // with both bars, each stops at the corner where the other one runs
+        let corner = |other: bool| if other { t } else { 0.0 };
         // at the end of the lines: the left edge in a right-to-left node
-        let bar = l.bar();
-        if bar.size <= 0.0 {
-            return;
+        let v = has_v.then(|| BarGeom::new(Axis::Vertical, Rect::new(if rtl { 0.0 } else { w - t }, 0.0, t, h - corner(has_h)), rtl, h as f64, my as f64, pos.1 as f64)).flatten();
+        let hx = if rtl { corner(has_v) } else { 0.0 };
+        let hb = has_h.then(|| BarGeom::new(Axis::Horizontal, Rect::new(hx, h - t, w - corner(has_v), t), false, w as f64, mx as f64, pos.0 as f64)).flatten();
+        [v, hb]
+    }
+
+    /// The scroll bar of a scroll container at (x, y), a point in the
+    /// coordinates of its border box (only the place counts, not the
+    /// scroll offset).
+    pub(crate) fn bar_at(&self, l: &NodeLayout, x: f32, y: f32) -> Option<Axis> {
+        // (cheap: most nodes are not scroll containers)
+        if l.style.layout.overflow != L::Overflow::Scroll {
+            return None;
         }
-        let x = l.rect.x - off.0 + if l.style.text.rtl { 3.0 } else { l.rect.width - 3.0 - bar.size };
-        dl.rect(Rect::new(x, y + 2.0, bar.size, thumb - 4.0), bar.radius, Fill::Solid(bar.color));
+        self.bars(l, (0.0, 0.0)).into_iter().flatten().find(|g| g.contains(x, y)).map(|g| g.axis)
     }
 
     /// The topmost node under (x, y) that takes pointer input.
@@ -4213,6 +4215,10 @@ impl FrameState {
             && !(x >= r.x + c.x && y >= r.y + c.y && x < r.x + c.x + c.width && y < r.y + c.y + c.height)
         {
             return None;
+        }
+        // a scroll bar is on top of the content under it
+        if inside && (all || !l.ignores_pointer) && self.bar_at(l, x - r.x, y - r.y).is_some() {
+            return Some(id);
         }
         let mut child_off = off;
         if l.style.paint.clip

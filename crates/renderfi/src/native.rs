@@ -115,6 +115,10 @@ pub enum Event {
     /// A screen reader or a test ran `action` on the virtual node `id`
     /// (see [`AccessBuilder`] and `Ui::access_action`).
     AccessAction { id: u64, action: String },
+    /// A screen reader set the number of the virtual node `id` (one with
+    /// [`AccessBuilder::range`], such as a scroll bar: scroll there). See
+    /// `Ui::access_set_value`.
+    AccessSetValue { id: u64, value: f64 },
 }
 
 /// A widget written in native code. One instance per node, made by the
@@ -371,6 +375,8 @@ pub struct WidgetCx<'a> {
     scale: f32,
     now: f64,
     focused: bool,
+    /// How scrolling feels (`Ui::scroll_config`): for the widget's own scroll bars.
+    scroll: crate::ScrollConfig,
     /// Measures child nodes; only while measuring and laying out.
     sizer: Option<&'a dyn ChildSizer>,
     out: &'a mut Outbox,
@@ -455,6 +461,19 @@ impl WidgetCx<'_> {
 
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    /// How scrolling feels (`Ui::scroll_config`): reduced motion, and
+    /// whether a click on a scroll bar's track jumps there.
+    pub fn scroll_config(&self) -> crate::ScrollConfig {
+        self.scroll
+    }
+
+    /// The look of the widget's own scroll bars from the CSS variables at
+    /// the node: `--<prefix>scrollbar-*` over `base` (see
+    /// [`crate::scrollbar::ScrollbarStyle::read`]).
+    pub fn scrollbar_style(&self, prefix: &str, base: crate::scrollbar::ScrollbarStyle) -> crate::scrollbar::ScrollbarStyle {
+        crate::scrollbar::ScrollbarStyle::read(|n| self.var(n), prefix, base)
     }
 
     /// The node's computed style (None before the first layout).
@@ -984,6 +1003,22 @@ impl AccessBuilder {
         }
     }
 
+    /// The node begun last has a number from `min` to `max` (a scroll
+    /// bar's position); `step` is how far one step goes (0: not set). A
+    /// screen reader that sets it sends [`Event::AccessSetValue`].
+    pub fn range(&mut self, value: f64, min: f64, max: f64, step: f64) {
+        if let Some(n) = self.top() {
+            n.range = Some(crate::AccessRange { value, min, max, step });
+        }
+    }
+
+    /// The node begun last goes up and down (a vertical scroll bar).
+    pub fn vertical(&mut self, vertical: bool) {
+        if let Some(n) = self.top() {
+            n.vertical = vertical;
+        }
+    }
+
     /// The node begun last is a table or grid with this many rows and
     /// columns, also those not in view (a long grid makes only the rows
     /// it shows).
@@ -1258,7 +1293,7 @@ impl<'a> LayoutHook<'a> {
         let mut slot = self.store.borrow_mut().take(node)?;
         let mut out = Outbox::default();
         let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
-        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), sizer, out: &mut out };
+        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), scroll: crate::ScrollConfig::default(), sizer, out: &mut out };
         let r = f(&mut slot, &mut cx);
         self.store.borrow_mut().put(slot);
         Some((r, out))
@@ -1409,6 +1444,7 @@ impl<'a> PaintHook<'a> {
                 scale: a.scale,
                 now: self.now,
                 focused: self.focused == Some(id),
+                scroll: crate::ScrollConfig::default(),
                 sizer: None,
                 out: &mut out,
             };
@@ -1520,6 +1556,12 @@ impl Ui {
         self.native_event(node, &Event::AccessAction { id: virtual_id, action: action.to_string() }).is_some()
     }
 
+    /// A screen reader set the number of a virtual node of a native widget
+    /// (`Ui::access_set_value`). False: no widget.
+    pub(crate) fn native_set_value(&mut self, node: NodeId, virtual_id: u64, value: f64) -> bool {
+        self.native_event(node, &Event::AccessSetValue { id: virtual_id, value }).is_some()
+    }
+
     /// True while a native widget waits for an `Event::Frame`.
     pub(crate) fn native_animating(&self) -> bool {
         !self.native.borrow().frames.is_empty()
@@ -1547,6 +1589,7 @@ impl Ui {
                 scale: self.frame.pixel_scale,
                 now: self.now(),
                 focused: self.input.focused == Some(node),
+                scroll: self.input.physics.config,
                 sizer: None,
                 out: &mut out,
             };
@@ -1662,6 +1705,7 @@ impl Ui {
                 scale: self.frame.pixel_scale,
                 now: self.now(),
                 focused: false,
+                scroll: self.input.physics.config,
                 sizer: None,
                 out: &mut out,
             };
@@ -1988,6 +2032,7 @@ impl Ui {
             scale: self.frame.pixel_scale,
             now: self.now(),
             focused: self.input.focused == Some(node),
+            scroll: self.input.physics.config,
             sizer: None,
             out: &mut out,
         };

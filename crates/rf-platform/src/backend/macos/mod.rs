@@ -14,7 +14,17 @@
 //!   the clipboard and for drag and drop.
 //! - `ffi.rs`: framework links and constants.
 //! - this file: the backend and window objects, the event loop, redraw
-//!   pacing and the CPU present path.
+//!   pacing, the frame clock and the CPU present path.
+//!
+//! # The frame clock
+//!
+//! `Window::request_frame` follows the display with a `CADisplayLink` of
+//! the window's view (`-[NSView displayLinkWithTarget:selector:]`, macOS
+//! 14): it follows the screen the window is on and its refresh rate
+//! (ProMotion too), and it gives the time the next frame will be on the
+//! screen. The link is paused while nobody waits for a frame, so an idle
+//! app has no wake-ups. Before macOS 14 (and with `RF_FRAME_CLOCK=timer`)
+//! a timer at the screen's refresh rate stands in.
 //!
 //! # Pixels
 //!
@@ -111,18 +121,16 @@ use std::time::{Duration, Instant};
 use rf_objc::{Bool, CGFloat, Id, NIL, NO, NSPoint, NSRect, NSSize, NSUInteger, Pool, YES, class, msg, msg_stret, nsstring};
 
 use super::clipboard::{Answer, Want};
+use super::frame_clock::{DEFAULT_FRAME_INTERVAL, DisplayClock};
 use super::ime::Preedit;
 use super::popup::place_popup;
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
 use crate::{
-    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, RawHandle, Selection, Subpixel,
-    WindowDesc, WindowId,
+    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, MimeData, Modifiers, RawHandle,
+    Selection, Subpixel, WindowDesc, WindowId,
 };
 use ffi::*;
 
-/// The gap between two `RedrawRequested` of a window when the screen does
-/// not tell its refresh rate.
-const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 
 /// Wakes the event loop. `woken` is the request; `posted` says that a wake
 /// event is (probably) in the AppKit queue, so a burst of wake-ups posts
@@ -260,11 +268,20 @@ impl Shared {
         self.windows.borrow().iter().rev().find(|w| w.grab()).cloned()
     }
 
-    /// Queues the `RedrawRequested` events that are due. Returns how long
-    /// to wait for the next one that is not due yet.
+    /// Queues the `RedrawRequested` events that are due, and the `Frame`
+    /// events that a timer owes. Returns how long to wait for the next
+    /// one that is not due yet.
     fn collect_redraws(&self, now: Instant) -> Option<Duration> {
         let mut next: Option<Duration> = None;
         for w in self.windows.borrow().iter() {
+            let mut clock = w.clock.get();
+            if let Some(time) = clock.poll(now) {
+                self.events.borrow_mut().push(Event::Frame { window: w.id, time });
+            }
+            w.clock.set(clock);
+            if let Some(wait) = clock.deadline().map(|d| d.saturating_duration_since(now)) {
+                next = Some(next.map_or(wait, |n| n.min(wait)));
+            }
             if !w.redraw.get() {
                 continue;
             }
@@ -301,6 +318,11 @@ pub(super) struct WindowState {
     redraw: Cell<bool>,
     last_redraw: Cell<Option<Instant>>,
     frame_interval: Cell<Duration>,
+    /// The frame clock (`Window::request_frame`).
+    clock: Cell<DisplayClock>,
+    /// The view's `CADisplayLink` (owned), or nil: not made yet, or this
+    /// macOS has none (then a timer drives the clock).
+    link: Cell<Id>,
     pub shared: Rc<Shared>,
 
     // input (used by view.rs)
@@ -365,6 +387,10 @@ impl WindowState {
                 msg![(); layer, "setContentsGravity:", kCAGravityTopLeft];
             });
             self.shared.push_resized(self.id, size.0, size.1, size.2);
+            // a new size shows at once
+            let mut clock = self.clock.get();
+            clock.reset();
+            self.clock.set(clock);
             self.want_redraw();
         }
     }
@@ -384,6 +410,96 @@ impl WindowState {
         }
     }
 
+}
+
+impl WindowState {
+    /// See `Window::request_frame`.
+    fn request_frame(&self) -> Option<FrameTime> {
+        let mut clock = self.clock.get();
+        if clock.source() == FrameSource::Timer {
+            // (the window may be on a screen with another rate now)
+            clock.set_source(self.frame_interval.get(), FrameSource::Timer);
+        }
+        let time = clock.request(Instant::now());
+        self.clock.set(clock);
+        if time.is_none() {
+            self.run_link();
+        }
+        time
+    }
+
+    /// A frame was shown: the clock waits for the display's next frame.
+    /// The link runs until then, so the clock is free again one frame
+    /// later even if the app asks for nothing (the first frame after a
+    /// pause must not wait).
+    fn frame_shown(&self) {
+        let mut clock = self.clock.get();
+        clock.presented(Instant::now());
+        self.clock.set(clock);
+        self.run_link();
+    }
+
+    /// Lets the display link fire at the display's next frame (it pauses
+    /// itself again there). Makes the link at the first call. Without
+    /// `-[NSView displayLinkWithTarget:selector:]` (before macOS 14) the
+    /// clock goes to its timer for good.
+    fn run_link(&self) {
+        if self.clock.get().source() != FrameSource::Display {
+            return;
+        }
+        // SAFETY: live view; main thread. The selector is checked first.
+        // The link retains its target (the view) until `stop_link`.
+        unsafe {
+            if self.link.get().is_null() {
+                if !rf_objc::responds_to(self.view, rf_objc::sel!("displayLinkWithTarget:selector:")) {
+                    let mut clock = self.clock.get();
+                    clock.set_source(self.frame_interval.get(), FrameSource::Timer);
+                    self.clock.set(clock);
+                    return;
+                }
+                let link = msg![Id; self.view, "displayLinkWithTarget:selector:", self.view, rf_objc::sel!("rfDisplayFrame:")];
+                if link.is_null() {
+                    return;
+                }
+                msg![(); link, "addToRunLoop:forMode:", msg![Id; class!("NSRunLoop"), "mainRunLoop"], NSRunLoopCommonModes];
+                self.link.set(rf_objc::retain(link));
+            }
+            msg![(); self.link.get(), "setPaused:", NO];
+        }
+    }
+
+    /// The display link fired (`rfDisplayFrame:` of the view): the display
+    /// takes a new frame, and says when that frame will be on the screen.
+    pub fn display_frame(&self, link: Id) {
+        let now = Instant::now();
+        // SAFETY: AppKit gives the live link; main thread. The times are
+        // seconds of the clock that `CACurrentMediaTime` reads.
+        let (target, duration, media_now) = unsafe {
+            // one event per request: an idle app has no wake-ups
+            msg![(); link, "setPaused:", YES];
+            (msg![f64; link, "targetTimestamp"], msg![f64; link, "duration"], CACurrentMediaTime())
+        };
+        let ahead = target - media_now;
+        let shown = if ahead >= 0.0 { now + Duration::from_secs_f64(ahead.min(1.0)) } else { now.checked_sub(Duration::from_secs_f64((-ahead).min(1.0))).unwrap_or(now) };
+        let mut clock = self.clock.get();
+        if duration.is_finite() && duration > 0.0 {
+            clock.feedback(shown, Some(Duration::from_secs_f64(duration.min(1.0))), None);
+        }
+        let frame = clock.display_frame(now);
+        self.clock.set(clock);
+        if let Some(time) = frame {
+            self.shared.push(Event::Frame { window: self.id, time });
+        }
+    }
+
+    /// The window closes: the link lets go of the view.
+    fn stop_link(&self) {
+        // SAFETY: the link is ours (or nil); main thread.
+        unsafe {
+            msg![(); self.link.get(), "invalidate"];
+            rf_objc::release(self.link.replace(NIL));
+        }
+    }
 }
 
 impl Drop for WindowState {
@@ -570,6 +686,8 @@ impl BackendImpl for MacosBackend {
                 redraw: Cell::new(false),
                 last_redraw: Cell::new(None),
                 frame_interval: Cell::new(DEFAULT_FRAME_INTERVAL),
+                clock: Cell::new(DisplayClock::new(DEFAULT_FRAME_INTERVAL, if super::timer_clock_forced() { FrameSource::Timer } else { FrameSource::Display })),
+                link: Cell::new(NIL),
                 shared: self.shared.clone(),
                 mods: Cell::default(),
                 mod_keys: Cell::new(0),
@@ -815,6 +933,22 @@ impl WindowImpl for MacWindow {
         self.st.want_redraw();
     }
 
+    fn request_frame(&mut self) -> Option<FrameTime> {
+        self.st.request_frame()
+    }
+
+    fn will_present(&mut self) {
+        self.st.frame_shown();
+    }
+
+    fn presented(&mut self, _at: Instant) {
+        self.st.frame_shown();
+    }
+
+    fn frame_interval(&self) -> Duration {
+        self.st.clock.get().interval()
+    }
+
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
         let _pool = Pool::new();
         // CoreGraphics wants rows without padding.
@@ -836,6 +970,7 @@ impl WindowImpl for MacWindow {
             without_animation(|| msg![(); layer, "setContents:", image as Id]);
             CGImageRelease(image);
         }
+        self.st.frame_shown();
         Ok(())
     }
 
@@ -897,6 +1032,7 @@ impl Drop for MacWindow {
         // SAFETY: live objects; main thread. After `detach` no callback
         // reaches the state any more.
         unsafe {
+            st.stop_link();
             view::detach(st);
             msg![(); st.window, "setDelegate:", NIL];
             let parent = msg![Id; st.window, "parentWindow"];

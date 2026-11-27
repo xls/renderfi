@@ -1,0 +1,32 @@
+import { Button } from "std-widgets.slint";
+import { Theme, BenchWindow } from "common.slint";
+
+export component App inherits BenchWindow {
+    title: "bench hello";
+    in-out property <int> count: 0;
+    callback clicked();
+    clicked => { count += 1; }
+
+    VerticalLayout {
+        alignment: start;
+        padding: 24px;
+        spacing: 12px;
+        Text {
+            text: "Hello, world";
+            font-size: 24px;
+            font-weight: 700;
+            color: Theme.text;
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Click me";
+                clicked => { root.clicked(); }
+            }
+        }
+        Text {
+            text: "Clicked \{root.count} times";
+            color: Theme.text;
+        }
+    }
+}

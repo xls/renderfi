@@ -39,11 +39,12 @@ mod markup;
 pub mod native;
 mod query;
 pub mod scroll;
+pub mod scrollbar;
 pub mod schema;
 mod targets;
 mod vectors;
 
-pub use access::{AccessNode, Relation, TableInfo};
+pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use animate::Easing;
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
@@ -131,6 +132,8 @@ pub struct Ui {
     /// Fixed time set by `set_time` (tests, recording); None = real time.
     fixed_time: Option<f64>,
     started: std::time::Instant,
+    /// The time of the frame being made, on the UI clock (`set_present_time`).
+    present_time: f64,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
@@ -182,6 +185,7 @@ impl Ui {
             viewport: (0.0, 0.0),
             fixed_time: None,
             started: std::time::Instant::now(),
+            present_time: 0.0,
             rendered: None,
             native: Default::default(),
             schemas: Default::default(),
@@ -670,9 +674,26 @@ impl Ui {
     }
 
 
-    /// Seconds since the UI was created, or the time given to `set_time`.
+    /// The UI clock in seconds: the time given to `set_time`, else the
+    /// seconds since the UI was created, or the time of the frame being
+    /// made when that is later ([`Ui::set_present_time`]).
     pub fn now(&self) -> f64 {
-        self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64())
+        self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64().max(self.present_time))
+    }
+
+    /// The frame that is made next will be on the screen at `at` (the
+    /// frame clock's `FrameTime::present`). Until the real time gets
+    /// there, the UI clock shows that time: transitions, animations and
+    /// scroll motions show the state the frame is seen in, and move by the
+    /// same amount in every frame, at any refresh rate. The clock never
+    /// goes back, and input that comes later reads the real time again.
+    /// A window host calls this before each update (`rf_app::FrameClock`
+    /// does). Nothing changes while `set_time` holds the clock.
+    pub fn set_present_time(&mut self, at: std::time::Instant) {
+        // (a frame time far ahead would freeze the clock: a display has
+        // no frame that is a second away)
+        let ahead = at.saturating_duration_since(std::time::Instant::now()).min(std::time::Duration::from_secs(1));
+        self.present_time = self.present_time.max(self.started.elapsed().as_secs_f64() + ahead.as_secs_f64());
     }
 
     /// Use a fixed clock (seconds) for transitions. For tests and recordings.
@@ -853,13 +874,10 @@ impl Ui {
 
     fn render_with(&mut self, target: &mut Surface, scale: f32, draw: Draw) -> FrameStats {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
+        self.set_pixel_scale(scale);
+        self.fill_cpu_targets();
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
-        self.set_pixel_scale(scale);
-        if !self.target_jobs.is_empty() {
-            rf_trace::zone!("targets.fill");
-            self.run_target_jobs(&mut renderer);
-        }
         let (dl, fonts) = self.prepare_frame(w, h);
         match draw {
             Draw::Full(clear) => renderer.render(dl, fonts, target, scale, clear),
@@ -873,6 +891,28 @@ impl Ui {
         self.frame.stats.glyphs = renderer.stats().glyphs;
         self.renderer = Some(renderer);
         self.frame.stats
+    }
+
+    /// The CPU path: draw the waiting render-target lists
+    /// (`Ui::render_node_to_target`) into the pixels of their targets now.
+    /// `render_into` does this by itself. A host that draws the display
+    /// list with its own `FatmapRenderer` (rf-app's render thread) calls
+    /// it before `prepare_frame`, on the UI thread: the targets' pixels
+    /// are images of the UI.
+    pub fn fill_cpu_targets(&mut self) {
+        if self.target_jobs.is_empty() {
+            return;
+        }
+        rf_trace::zone!("targets.fill");
+        let threads = self.threads;
+        let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
+        self.run_target_jobs(&mut renderer);
+        self.renderer = Some(renderer);
+    }
+
+    /// The thread count of the CPU renderer (`Ui::with_threads`; 0: all cores).
+    pub fn render_threads(&self) -> u32 {
+        self.threads
     }
 
     /// Update, then render to a new surface (`width x height` logical pixels).
@@ -947,6 +987,8 @@ mod inspect_tests;
 mod invalidation_tests;
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod scrollbar_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

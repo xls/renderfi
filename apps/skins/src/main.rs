@@ -59,16 +59,22 @@ fn main() {
         eprintln!("skin file: {e}");
     }
 
+    // frames follow the display (no timer while something animates)
+    let mut clock = rf_app::FrameClock::new();
     let mut force = true;
     let mut last_cursor = pf::CursorIcon::Default;
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
 
     'run: loop {
-        // wake up for animations and waiting tooltips; otherwise sleep until an event
+        // wake up for waiting tooltips; otherwise sleep until an event
+        // (animations: the display's frame events wake the loop)
         let tooltip = gallery.widgets.wake_at().map(|t| Duration::from_secs_f64((t - ui.now()).max(0.0)));
-        let timeout = if ui.is_animating() { Some(Duration::from_millis(4)) } else { [tooltip, auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min() };
+        let timeout = [clock.timeout(), tooltip, auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min();
         for event in platform.wait_events(timeout) {
+            if clock.event(window.id(), &event) {
+                continue;
+            }
             match &event {
                 pf::Event::CloseRequested { .. } => break 'run,
                 pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => force = true,
@@ -89,6 +95,11 @@ fn main() {
         if auto_close.is_some_and(|after| started.elapsed() >= after) {
             break;
         }
+        // may the window draw now? (else the display's next frame event
+        // wakes the loop)
+        if !clock.begin(&mut window, &mut renderer, &mut ui) {
+            continue;
+        }
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
@@ -97,12 +108,15 @@ fn main() {
         let drew = gallery.frame(&mut ui) || changed || force;
         rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
+            clock.end(&mut window, &mut renderer, &ui, false);
             continue;
         }
         force = false;
         if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
+        clock.end(&mut window, &mut renderer, &ui, true);
+        force |= renderer.take_skipped();
         window.set_ime_allowed(ui.editing().is_some() || ui.native_focused());
         let cursor = cursor_icon(&ui);
         if cursor != last_cursor {

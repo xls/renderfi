@@ -52,11 +52,17 @@ fn main() {
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
     let mut frames = 0u32;
+    // frames follow the display (no timer while something animates)
+    let mut clock = rf_app::FrameClock::new();
 
     'run: loop {
-        // wake up for animations; otherwise sleep until an event
-        let timeout = if ui.is_animating() { Some(Duration::from_millis(4)) } else { auto_close.map(|_| Duration::from_millis(50)) };
+        // sleep until an event; the display's frame events wake the loop
+        // while something animates
+        let timeout = [clock.timeout(), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min();
         for event in platform.wait_events(timeout) {
+            if clock.event(window.id(), &event) {
+                continue;
+            }
             match &event {
                 pf::Event::CloseRequested { .. } => break 'run,
                 pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => force = true,
@@ -89,12 +95,18 @@ fn main() {
         if auto_close.is_some_and(|after| started.elapsed() >= after) {
             break;
         }
+        // may the window draw now? (else the display's next frame event
+        // wakes the loop)
+        if !clock.begin(&mut window, &mut renderer, &mut ui) {
+            continue;
+        }
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let drew = ui.needs_render(pw as f32 / scale, ph as f32 / scale) || force;
         rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
+            clock.end(&mut window, &mut renderer, &ui, false);
             continue;
         }
         force = false;
@@ -102,6 +114,8 @@ fn main() {
         if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
+        clock.end(&mut window, &mut renderer, &ui, true);
+        force |= renderer.take_skipped();
         frames += 1;
         if std::env::var("RF_VERBOSE").is_ok() {
             let (st, n) = (ui.stats(), ui.native_stats(graph).unwrap_or_default());

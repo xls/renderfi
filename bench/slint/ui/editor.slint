@@ -1,0 +1,26 @@
+import { TextEdit } from "std-widgets.slint";
+import { BenchWindow } from "common.slint";
+
+export component App inherits BenchWindow {
+    title: "bench editor";
+    default-font-family: "monospace";
+    // The whole text. Slint has no public "insert at caret" call, so Rust
+    // sets the whole text for every typed character.
+    in-out property <string> content;
+
+    // Put the caret at a byte offset (also scrolls it into view).
+    public function set-caret(offset: int) {
+        editor.set-selection-offsets(offset, offset);
+    }
+    public function focus-editor() {
+        editor.focus();
+    }
+
+    editor := TextEdit {
+        width: 100%;
+        height: 100%;
+        font-size: 13px;
+        wrap: no-wrap;
+        text <=> root.content;
+    }
+}
