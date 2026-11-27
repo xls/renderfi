@@ -207,6 +207,9 @@ pub(crate) struct FrameState {
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
+    /// Containers of sandboxed documents (sandbox.rs): they always clip,
+    /// and may show a badge. Empty in apps without such documents.
+    contained: HashMap<NodeId, Option<Badge>>,
     pub(crate) fields: crate::textfield::FieldCache,
     /// Debug overlay: outline and label of one node.
     pub(crate) debug: Option<DebugOverlay>,
@@ -370,6 +373,12 @@ fn snap(r: Rect, scale: f32) -> Rect {
 }
 
 #[derive(Clone, Default)]
+/// The label of a sandboxed document's frame, shaped once.
+pub(crate) struct Badge {
+    glyphs: Vec<GlyphInstance>,
+    size: (f32, f32),
+}
+
 pub(crate) struct DebugOverlay {
     pub node: Option<NodeId>,
     pub font_set: Option<FontSet>,
@@ -832,14 +841,26 @@ impl Element for El<'_> {
         let h = self.node().host;
         (!h.is_null() && self.ctx.node(h).is_some()).then_some(El { id: h, ..*self })
     }
-    /// A component type's id: the scope of its instances' insides.
+    /// A component type's id: the scope of its instances' insides. The
+    /// container of a sandboxed document has the document's scope.
     fn type_scope(&self) -> u32 {
         let ty = self.node().ty;
-        if self.ctx.registry().get(ty).is_some_and(|t| t.component) { ty.0 } else { 0 }
+        if self.ctx.registry().get(ty).is_some_and(|t| t.component) { ty.0 } else { self.ctx.document_scope(self.id).map_or(0, |s| s.0) }
     }
     fn scope(&self) -> u32 {
         let h = self.node().host;
-        if h.is_null() { 0 } else { self.ctx.node(h).map_or(0, |n| n.ty.0) }
+        if h.is_null() {
+            return 0;
+        }
+        match self.ctx.document_scope(h) {
+            Some((scope, _)) => scope,
+            None => self.ctx.node(h).map_or(0, |n| n.ty.0),
+        }
+    }
+    /// Inside a sandboxed document that lets the app's styles in.
+    fn outer_rules(&self) -> bool {
+        let h = self.node().host;
+        !h.is_null() && self.ctx.document_scope(h).is_some_and(|s| s.1)
     }
     fn state(&self) -> u32 {
         let mut s = self.states.get(&self.id).copied().unwrap_or(0);
@@ -1350,7 +1371,15 @@ impl FrameState {
     }
 
     pub(crate) fn warn(&mut self, w: String) {
+        // (content from outside can make any number of different warnings:
+        // neither list grows without end)
+        if self.warned.len() >= 4096 {
+            self.warned.clear();
+        }
         if self.warned.insert(w.clone()) {
+            if self.warnings.len() >= 4096 {
+                self.warnings.drain(..2048);
+            }
             self.warnings.push(w);
         }
     }
@@ -1514,6 +1543,11 @@ impl FrameState {
         let values: &[(Atom, Value)] = values.as_deref().unwrap_or(&[]);
         let lookup = |a: Atom| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
         let mut cs = style::compute_layered(ctx, id, &parent.text, values, &mut pass.warnings);
+        if !self.contained.is_empty() && self.contained.contains_key(&id) {
+            // the container of a sandboxed document: nothing of it is
+            // drawn or hit outside this box, whatever the styles say
+            cs.paint.clip = true;
+        }
         if let Some(set) = &pass.font_set {
             remember_family(ctx, pass.fonts, set, &cs.text);
         }
@@ -1575,7 +1609,9 @@ impl FrameState {
         let text = cs.text;
         // a span in a text node has no box of its own to point at
         let span = is_kind(ctx, id, pass.types.span) && ctx.node(id).and_then(|n| n.parent).is_some_and(|p| is_kind(ctx, p, pass.types.text));
-        let modal = !span && matches!(explicit(atoms::MODAL), Some(Value::Bool(true)));
+        // (a node of a sandboxed document cannot make the app around it inert)
+        let sandboxed = ctx.node(id).is_some_and(|n| !n.host.is_null() && ctx.document_scope(n.host).is_some());
+        let modal = !span && !sandboxed && matches!(explicit(atoms::MODAL), Some(Value::Bool(true)));
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 l.cursor = cursor;
@@ -2134,6 +2170,26 @@ impl FrameState {
         dl.glyphs(0xFFFF_FFFF, glyphs);
     }
 
+    /// Make `node` the container of a sandboxed document (or a plain node
+    /// again): it clips, and shows `badge` when there is one.
+    pub(crate) fn set_contained(&mut self, node: NodeId, on: bool, badge: Option<Badge>) {
+        if on {
+            self.contained.insert(node, badge);
+        } else {
+            self.contained.remove(&node);
+        }
+        self.invalidate();
+    }
+
+    /// Shape the label of a document's badge.
+    pub(crate) fn badge(&self, fonts: &FontCollection, set: FontSet, label: &str) -> Badge {
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
+        let piece = [Piece { text: Cow::Owned(label.to_string()), style, node: NodeId(0) }];
+        let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
+        let glyphs = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: g.x, y: g.y, size: g.size }).collect();
+        Badge { glyphs, size: (t.width, t.height) }
+    }
+
     /// Largest scroll offset of a scroll container (0 when content fits).
     pub fn max_scroll(&self, node: NodeId) -> (f32, f32) {
         match self.layout(node) {
@@ -2225,6 +2281,11 @@ impl FrameState {
                     if leave & POP_CLIP != 0 {
                         // leaving a clipping node: draw its scrollbar on top, then pop the clip
                         self.scrollbar(&mut dl, id, off, scroll);
+                        if !self.contained.is_empty()
+                            && let Some(Some(badge)) = self.contained.get(&id)
+                        {
+                            badge.draw(&mut dl, Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                        }
                         dl.pop_clip();
                     }
                     if leave & POP_TRANSFORM != 0 {
@@ -2520,5 +2581,19 @@ pub(crate) fn fmt_value(ctx: &Context, v: &Value) -> String {
         Value::Edges(e) => format!("{} {} {} {}", e[0], e[1], e[2], e[3]),
         Value::Atom(a) => ctx.atom_name(*a).map(|s| s.to_string()).unwrap_or_default(),
         Value::Node(n) => format!("node:{:x}", n.0),
+    }
+}
+
+impl Badge {
+    /// A frame around `r` (the container's box) and the label in its top
+    /// right corner, over the document's own drawing.
+    fn draw(&self, dl: &mut DisplayList, r: Rect) {
+        const COLOR: u32 = 0xFFD9_7706;
+        dl.border(r, 0.0, 2.0, COLOR);
+        let (w, h) = (self.size.0 + 10.0, self.size.1 + 4.0);
+        let bg = Rect::new(r.x + r.width - w, r.y, w, h);
+        dl.rect(bg, 0.0, Fill::Solid(COLOR));
+        let glyphs = self.glyphs.iter().map(|g| GlyphInstance { x: bg.x + 5.0 + g.x, y: bg.y + 2.0 + g.y, ..*g }).collect();
+        dl.glyphs(0xFFFF_FFFF, glyphs);
     }
 }

@@ -26,6 +26,7 @@ mod data;
 mod edit;
 mod textfield;
 mod richtext;
+mod sandbox;
 mod frame;
 mod input;
 mod images;
@@ -39,7 +40,8 @@ mod targets;
 mod vectors;
 
 pub use access::{AccessNode, Relation, TableInfo};
-pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
+pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
+pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
 pub use frame::{FrameStats, NodeLayout};
@@ -125,6 +127,8 @@ pub struct Ui {
     assets: assets::Assets,
     /// Markup components: definitions and instances (component.rs).
     components: component::Components,
+    /// Documents that are not trusted and their policies (sandbox.rs).
+    sandbox: sandbox::Sandbox,
 }
 
 impl Ui {
@@ -162,6 +166,7 @@ impl Ui {
             schemas: Default::default(),
             assets: Default::default(),
             components: Default::default(),
+            sandbox: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -355,6 +360,11 @@ impl Ui {
 
     /// All nodes that have `class`, in tree order.
     pub fn find_by_class(&self, class: &str) -> Vec<NodeId> {
+        if self.sandbox.active() {
+            // not the nodes of sandboxed documents: the app must not take
+            // a node that a document named like one of its own
+            return self.own_nodes().into_iter().filter(|&n| self.has_class(n, class)).collect();
+        }
         let mut out = Vec::new();
         let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
         while let Some(n) = stack.pop() {
@@ -368,8 +378,13 @@ impl Ui {
         out
     }
 
-    /// The node whose `id` property is `id`.
+    /// The node whose `id` property is `id`. Nodes of sandboxed documents
+    /// are never found (see `find_in_document`): a document cannot pass
+    /// one of its nodes off as a node of the app.
     pub fn find(&self, id: &str) -> Option<NodeId> {
+        if self.sandbox.active() {
+            return self.own_nodes().into_iter().find(|&n| self.ctx.get_set(n, atoms::ID).and_then(Value::as_str) == Some(id));
+        }
         self.ctx.find_by_id(id)
     }
 
@@ -407,7 +422,10 @@ impl Ui {
 
     fn rebuild_style_index(&mut self) {
         let sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
-        self.keyframes = sheets.iter().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        // (keyframes of sandboxed documents first: a name the app uses stays the app's)
+        let is_doc = |s: &&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
+        let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
+        self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         // properties the selectors read: a change of one restyles the subtree
         let attrs = sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors).flat_map(|s| &s.parts).flat_map(|c| &c.attrs);
         let mut props: Vec<Atom> = attrs.map(|a| match a {
@@ -538,6 +556,9 @@ impl Ui {
         rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
+        if self.sandbox.active() {
+            self.sandbox_before_update(); // documents whose container is gone
+        }
         self.assets_before_update(); // files that arrived or changed (assets/)
         self.apply_loaded_images();
         self.sync_components(); // markup components (component.rs): new instances, changed props

@@ -529,3 +529,21 @@ fn components_from_the_network_upgrade_their_nodes() {
     let more = ui.load_markup(r#"<card title="Venus"/>"#).unwrap();
     assert_eq!(first_text(&ui, more), "Venus");
 }
+
+/// The same-origin rule compared origins that could not be read as equal:
+/// from a file of an app's own URL scheme, `file:///etc/passwd` and other
+/// hosts passed as "the same origin" and went to the app's fetcher.
+#[test]
+fn a_file_of_a_custom_scheme_stays_on_its_origin() {
+    assert_eq!(resolve(Some("app://ui/page.rfml"), "part.rfml").unwrap(), "app://ui/part.rfml");
+    assert_eq!(resolve(Some("app://ui/a/page.rfml"), "/img/x.png").unwrap(), "app://ui/img/x.png");
+    for bad in ["file:///etc/passwd", "app://other/x.rfml", "other://ui/x.rfml", "http://ui/x.rfml", "//other/x.rfml"] {
+        let e = resolve(Some("app://ui/page.rfml"), bad).unwrap_err();
+        assert!(e.contains("same origin"), "{bad}: {e}");
+    }
+    // http as before
+    assert!(resolve(Some("https://a.example/x/page.rfml"), "../y.png").is_ok());
+    assert!(resolve(Some("https://a.example/page.rfml"), "https://b.example/y.png").is_err());
+    assert!(resolve(Some("https://a.example/page.rfml"), "file:///etc/passwd").is_err());
+    assert!(resolve(Some("https://a.example/page.rfml"), "http://a.example/y.png").is_err(), "another scheme is another origin");
+}
