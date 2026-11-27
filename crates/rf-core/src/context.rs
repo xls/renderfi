@@ -724,6 +724,24 @@ impl Remote {
         self.shared.registry.read().unwrap().find(name)
     }
 
+    /// Look up an atom without creating it (any thread).
+    pub fn lookup_atom(&self, s: &str) -> Option<Atom> {
+        self.shared.interner.read().unwrap().lookup(s)
+    }
+
+    /// Check that `value` can be set as `prop` on a node of type `ty`
+    /// without setting anything: the property exists, is not read-only
+    /// and takes the value (any thread, on the registry snapshot).
+    pub fn check_value(&self, ty: TypeId, prop: Atom, value: &Value) -> Result<(), Error> {
+        let registry = self.registry();
+        let pinfo = registry.get(ty).ok_or(Error::UnknownType)?.property(prop).ok_or(Error::UnknownProperty)?;
+        if pinfo.flags & flags::READ_ONLY != 0 {
+            return Err(Error::ReadOnly);
+        }
+        let mut interner = self.shared.interner.write().unwrap();
+        coerce_prop(prop, value, &pinfo.kind, &mut interner).map(drop)
+    }
+
     /// True while a node handle is valid: the node exists, or its creation
     /// is queued. Any thread.
     pub fn is_live(&self, id: NodeId) -> bool {

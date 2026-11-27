@@ -87,9 +87,11 @@ fn main() {
         // making nodes: create + append per node against one batch
         let parent = nodes[0];
         let mut made = vec![0u64; N];
+        let mut info: RfNodeCreateInfo = std::mem::zeroed();
+        (info.sType, info.typeName, info.typeNameLength) = (RF_STRUCTURE_TYPE_NODE_CREATE_INFO, b"box".as_ptr() as *const c_char, 3);
         let create_single = best(|| {
             for m in made.iter_mut() {
-                assert_eq!(create(ctx, bx, m), RF_SUCCESS);
+                assert_eq!(create(ctx, &info, m), RF_SUCCESS);
                 assert_eq!(append(ctx, parent, *m), RF_SUCCESS);
             }
         });

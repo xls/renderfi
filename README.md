@@ -100,8 +100,11 @@ at the next frame boundary.
 RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
 RfContext ctx;
 rfCreateContext(&ci, &ctx);
+RfNodeCreateInfo ni = { RF_STRUCTURE_TYPE_NODE_CREATE_INFO };
+ni.typeName = "box"; ni.typeNameLength = 3;
+ni.style = "padding: 8px 16px; color: red"; ni.styleLength = strlen(ni.style);
 RfNode box;
-rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
+rfCreateNode(ctx, &ni, &box); /* type, parent, id, classes, CSS, text and properties in one call */
 ```
 
 ## Layout
