@@ -13,7 +13,7 @@
 //! - the highlight, the box model and picking ([`Ui::set_highlight`],
 //!   [`Ui::box_model`], [`Ui::node_at`]).
 
-use crate::frame::{BoxModel, DebugOverlay, El, ElEnv, Highlight, Mark, fmt_value, type_names};
+use crate::frame::{BoxModel, DebugOverlay, El, ElEnv, Highlight, Mark, fmt_value};
 use crate::{Diagnostic, Error, Mode, NodeId, Ui, Value, flags};
 use rf_markup::{AttrSpan, DeclSpan, Declaration, Document, NodeKind, NodeSpan, ParseOptions, Pos, Rule, RuleSpan, Stylesheet};
 use rf_util::FastMap;
@@ -450,8 +450,9 @@ impl Ui {
     /// properties `keep` lets through.
     fn rules_of(&self, node: NodeId, keep: &dyn Fn(&str) -> bool) -> Vec<StyleRule> {
         let Some(index) = self.style_index.as_ref() else { return Vec::new() };
-        let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
-        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: &types, atom_names: &names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated } };
+        let tables = self.frame.names(&self.ctx);
+        let (types, names) = (&tables.types, &tables.atoms);
+        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated } };
         index.matched_rules(el, self.viewport).iter().filter_map(|m| self.style_rule(m.sheet as usize, m.rule as usize, keep)).collect()
     }
 

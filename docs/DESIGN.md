@@ -1092,35 +1092,63 @@ renderfi.
   - List markers are real children (`li-marker`).
   - No root font size or colors are set: the page takes the app's theme.
 
-Measured (release, `style_bench`: the markup modeler; the other benches
-as in §2.5.1; best of several runs, on a machine that other builds were
-loading, so differences below about 5% are noise):
+Three things keep the style pass cheap with all of this in it:
+
+- **Shared cascade results.** Nodes of one type that match the same rules
+  under the same variables get the same values. The frame finds the
+  matching rules of a node (`StyleIndex::matching_into`), and looks the
+  list up before it sorts declarations, replaces `var()` and converts
+  values (`StyleIndex::cascade_matched`). A toolbar of buttons or the
+  rows of a list do that work once. Nodes with their own variables then
+  share one variable map, so their children share results too. A value
+  read from a node above (`inherit` on a property that is re-read) is
+  never shared. The table is emptied when the style index is made again.
+- **Name lists are kept.** Selector matching needs the names of types
+  and atoms by number. They were collected again for every update and
+  every state change (about 3 us each, more than a hover costs); now
+  they are made again only when a type or an atom is new.
+- **One pass for the properties every node is asked for** (`transition`,
+  `animation`, `cursor`, `inert`, `pointer-events`, `disabled`, `modal`):
+  one walk over the sheet's values and the node's own, and the type's
+  defaults kept per type.
+
+Measured (release; `before` is the commit before the web layer, built as
+a second binary; old and new binaries run in turns, best of 5 to 8
+rounds each; the machine was loaded by other builds, so about 3% is
+noise):
 
 | Step | Before the web layer | After |
 |---|---|---|
-| Modeler: everything again | 1.36 ms | 1.45 ms |
-| of which cascade and styles | 1.02 ms | 1.10 ms |
-| Modeler: window one pixel wider | 0.048 ms | 0.045 ms |
-| Modeler: hover move, with display list | 0.013 ms | 0.014 ms |
-| Modeler: click | 0.105 ms | 0.111 ms |
-| Timeline: scrub the playhead (layout / display list) | 77 / 58 us | 84 / 55 us |
-| Timeline: pan | 59 / 69 us | 57 / 61 us |
-| Timeline: zoom | 162 / 74 us | 159 / 62 us |
-| Timeline: drag a key | 8 / 65 us | 8 / 61 us |
-| Terminal, colorful: layout | 1.71 ms | 1.73 ms |
-| Terminal, typing: layout | 0.045 ms | 0.027 ms |
-| Tree view: wheel step | 0.26 ms | 0.28 ms |
-| Tree view: click to select | 0.22 ms | 0.21 ms |
+| Modeler: everything again | 1.338 ms | 1.319 ms |
+| of which cascade and styles / flex / text | 1008 / 186 / 122 us | 975 / 191 / 131 us |
+| Modeler: window one pixel wider | 47.6 us | 37.3 us |
+| Modeler: hover move, with display list | 12.8 us | 7.8 us |
+| Modeler: click | 104.8 us | 71.8 us |
+| Timeline: hover over keys (whole step) | 63 us | 48 us |
+| Timeline: scrub the playhead (layout / display list / step) | 77 / 57 / 197 us | 74 / 54 / 191 us |
+| Timeline: pan | 53 / 62 / 165 us | 48 / 60 / 157 us |
+| Timeline: zoom | 148 / 62 / 262 us | 142 / 60 / 258 us |
+| Timeline: drag a key | 7 / 61 / 124 us | 3 / 60 / 120 us |
+| Terminal, full lines: flex / text / display list | 333 / 21 / 75 us | 325 / 20 / 80 us |
+| Terminal, typing: UI CPU | 365 us | 339 us |
+| Tree view: wheel step | 63.9 us | 52.2 us |
+| Tree view: click on a plain box | 21.7 us | 8.3 us |
+| Tree view: click to select | 68.2 us | 40.3 us |
+| Tree view: key down/up | 49.4 us | 41.8 us |
 
-The machine was under load from other builds when these were measured, so
-differences under about 5% are noise. What looks really slower: the full
-restyle, by about 5 to 7% (the computed style of a node grew: columns,
-containment, order, text extras; and each node pays a few more checks in
-the cascade); the hover and click steps of `style_bench` (13.0 to about
-14.3 us, 104 to about 114 us); and the tree view's wheel step and plain
-click, by about 6%. Layout-only steps (a resize, the timeline, typing in
-the terminal) are equal or faster. These numbers must be taken again on
-a quiet machine, and the hover, click and tree view rows looked into.
+What is still slower than before the web layer:
+
+- Flex and text inside a full restyle: about 3% and 7% (5 and 9 us of
+  1.3 ms). The cause was not found; the style part more than pays for it.
+- The terminal with 50 color runs per row (3201 nodes, every row new in
+  every frame): in the bench, where a CPU render of the whole window
+  runs between two frames, text is about 14% and the display list about
+  20% slower (238 to 272 us, 341 to 414 us). In a long run of the same
+  frames without the render in between they are 3.7% and 2% slower
+  (187 to 194 us, 228 to 233 us). So the cost shows when the caches are
+  cold: a node's layout record grew (the computed style from 536 to 584
+  bytes, the whole record from 728 to 792). Making the record smaller
+  is the open work.
 
 ### 2.7 The timeline (rf-timeline)
 

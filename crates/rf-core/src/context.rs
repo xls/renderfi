@@ -479,6 +479,11 @@ impl Context {
         coerce_prop(prop, value, &pinfo.kind, &mut interner)
     }
 
+    /// How many atoms there are (atoms are never taken away).
+    pub fn atom_count(&self) -> usize {
+        self.shared.interner.read().unwrap().len()
+    }
+
     /// All atom strings, indexed by atom id (a snapshot; cheap Arc clones).
     pub fn atom_names(&self) -> Vec<Arc<str>> {
         let it = self.shared.interner.read().unwrap();

@@ -81,8 +81,9 @@ impl Ui {
         // 1. what each styled node should have
         let mut wanted: Vec<(NodeId, usize, Option<String>)> = Vec::new();
         {
-            let (types, names) = (frame::type_names(&self.ctx), self.ctx.atom_names());
-            let env = ElEnv { type_names: &types, atom_names: &names, states: &self.input.states, containers: &self.frame.containers, generated: base };
+            let tables = self.frame.names(&self.ctx);
+        let (types, names) = (&tables.types, &tables.atoms);
+            let env = ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: base };
             let registry = self.ctx.registry();
             let is = |ty: TypeId, base: Atom| registry.find(base).is_some_and(|b| registry.is_a(ty, b));
             let no_vars = rf_markup::Vars::new();

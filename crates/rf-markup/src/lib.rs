@@ -1118,4 +1118,20 @@ impl StyleIndex {
     ) -> Option<Vars> {
         self.inner.cascade_into(element, viewport, inline, parent_vars, out)
     }
+
+    /// The first step of [`StyleIndex::cascade_into`] alone: the rules
+    /// that match `element`, in cascade order, as (sort key, rule number)
+    /// into `matched` (cleared first). The numbers mean something only
+    /// for this index.
+    pub fn matching_into<E: Element>(&self, element: E, viewport: (f32, f32), matched: &mut Vec<(u64, u32)>) {
+        self.inner.matching_into(element, viewport, matched)
+    }
+
+    /// The rest of [`StyleIndex::cascade_into`] for the rules found by
+    /// [`StyleIndex::matching_into`]. Elements with the same matched
+    /// rules, inline declarations and parent variables get the same
+    /// result, so an engine can keep it and skip this step for them.
+    pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> Option<Vars> {
+        self.inner.cascade_matched(matched, inline, parent_vars, out)
+    }
 }

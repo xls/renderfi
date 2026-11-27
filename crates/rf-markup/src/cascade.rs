@@ -409,12 +409,21 @@ impl Index {
         parent_vars: &Vars,
         out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
     ) -> Option<Vars> {
+        let mut matched = Vec::with_capacity(16);
+        self.matching_into(el, viewport, &mut matched);
+        self.cascade_matched(&matched, inline, parent_vars, out)
+    }
+
+    /// Steps 2 and 3 of the cascade for the rules `matched` (from
+    /// [`Index::matching_into`]): see [`Index::cascade_into`]. Two elements
+    /// with the same matched rules, inline declarations and parent
+    /// variables get the same result.
+    pub(crate) fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> Option<Vars> {
         out.clear();
-        let matched = self.matching(el, viewport);
 
         // 2. Apply in increasing priority; later writes win.
         let mut props = PropMap::default();
-        for &(_, r) in &matched {
+        for &(_, r) in matched {
             props.apply(&self.rules[r as usize].declarations, false);
         }
         props.apply(inline, false);
@@ -427,7 +436,7 @@ impl Index {
                 props.apply(&self.rules[r as usize].declarations, true);
             }
         } else {
-            for &(_, r) in &matched {
+            for &(_, r) in matched {
                 let rule = &self.rules[r as usize];
                 if rule.has_important {
                     props.apply(&rule.declarations, true);
@@ -464,39 +473,45 @@ impl Index {
     /// (sort key, rule index).
     fn matching<E: Element>(&self, el: E, viewport: (f32, f32)) -> Vec<(u64, u32)> {
         let mut matched: Vec<(u64, u32)> = Vec::with_capacity(16);
+        self.matching_into(el, viewport, &mut matched);
+        matched
+    }
+
+    /// [`Index::matching`] into `matched` (cleared first).
+    pub(crate) fn matching_into<E: Element>(&self, el: E, viewport: (f32, f32), matched: &mut Vec<(u64, u32)>) {
+        matched.clear();
         if let Some(id) = el.id()
             && let Some(list) = self.by_id.get(id)
         {
-            self.collect(el, viewport, list, &mut matched);
+            self.collect(el, viewport, list, matched);
         }
         if !self.by_class.is_empty() {
             match el.attr("class") {
                 Some(classes) => {
                     for class in classes.split_ascii_whitespace() {
                         if let Some(list) = self.by_class.get(class) {
-                            self.collect(el, viewport, list, &mut matched);
+                            self.collect(el, viewport, list, matched);
                         }
                     }
                 }
                 None => {
                     for (class, list) in &self.by_class {
                         if el.has_class(class) {
-                            self.collect(el, viewport, list, &mut matched);
+                            self.collect(el, viewport, list, matched);
                         }
                     }
                 }
             }
         }
         if let Some(list) = self.by_tag.get(el.tag()) {
-            self.collect(el, viewport, list, &mut matched);
+            self.collect(el, viewport, list, matched);
         }
-        self.collect(el, viewport, &self.universal, &mut matched);
+        self.collect(el, viewport, &self.universal, matched);
         if !self.parts.is_empty() && el.attr("part").is_some() {
-            self.collect(el, viewport, &self.parts, &mut matched);
+            self.collect(el, viewport, &self.parts, matched);
         }
         matched.sort_unstable();
         matched.dedup(); // a class listed twice finds its rules twice
-        matched
     }
 }
 

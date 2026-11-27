@@ -529,6 +529,8 @@ impl Ui {
                     && all)
         };
         self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports));
+        // (what the frame kept by rule number is for the old index)
+        self.frame.new_style_index();
         // (a new sheet may be the first that uses :focus-within)
         self.sync_focus_within();
         // :placeholder-shown reads the text of a field

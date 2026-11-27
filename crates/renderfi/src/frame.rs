@@ -347,6 +347,16 @@ pub(crate) struct FrameState {
     /// Keep the nodes each update styles in `styled_nodes` (generated.rs).
     pub(crate) keep_styled: bool,
     pub(crate) styled_nodes: Vec<NodeId>,
+    /// Cascade results that nodes share, by a hash of what they depend
+    /// on (see [`Shared`]). Emptied when the style index is made again
+    /// (the rules get other numbers) and when every node is styled again.
+    shared: FastMap<u64, Vec<Shared>>,
+    /// Scratch: the matched rules of the node being styled.
+    matched: Vec<(u64, u32)>,
+    /// The name lists of the last use, see [`Names`].
+    name_tables: RefCell<Option<Arc<Names>>>,
+    /// Per node type: the type's defaults of [`OWN_PROPS`].
+    type_defaults: Vec<Option<Arc<[Option<Value>; OWN_PROPS.len()]>>>,
     /// The root node's font size: what `rem` means.
     root_font: f32,
     /// Which relative units the styles use (`LenEnv::VIEWPORT`, `LenEnv::REM`).
@@ -483,6 +493,43 @@ fn split_shorthand(ctx: &Context, node: NodeId, name: &str, value: &str) -> Opti
     (expanded == rf_markup::Expanded::Yes && ok && !out.is_empty()).then(|| out.into())
 }
 
+/// The cascade's result for the nodes of one type that match the same
+/// rules under the same variables (see `FrameState::cascade`).
+struct Shared {
+    ty: TypeId,
+    parent_vars: Arc<Vars>,
+    /// The matched rules, in cascade order (numbers of the style index).
+    rules: Box<[u32]>,
+    values: Arc<[(Atom, Value)]>,
+    /// The node's own variables, when its rules define some.
+    vars: Option<Arc<Vars>>,
+}
+
+/// The properties `style_node` reads for every node (see there).
+const OWN_PROPS: [Atom; 7] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL];
+const OWN_TRANSITION: usize = 0;
+const OWN_ANIMATION: usize = 1;
+const OWN_CURSOR: usize = 2;
+const OWN_INERT: usize = 3;
+const OWN_POINTER_EVENTS: usize = 4;
+const OWN_DISABLED: usize = 5;
+const OWN_MODAL: usize = 6;
+
+/// The place of `a` in [`OWN_PROPS`].
+#[inline]
+fn own_prop(a: Atom) -> Option<usize> {
+    Some(match a {
+        atoms::TRANSITION => OWN_TRANSITION,
+        atoms::ANIMATION => OWN_ANIMATION,
+        atoms::CURSOR => OWN_CURSOR,
+        atoms::INERT => OWN_INERT,
+        atoms::POINTER_EVENTS => OWN_POINTER_EVENTS,
+        atoms::DISABLED => OWN_DISABLED,
+        atoms::MODAL => OWN_MODAL,
+        _ => return None,
+    })
+}
+
 /// What the stylesheets give one node: the cascade's values, converted.
 /// Valid while the node matches the same rules under the same variables.
 struct Sheet {
@@ -512,8 +559,8 @@ struct Inherited {
 /// What one style pass shares between its nodes.
 struct StylePass<'a, 'i> {
     inputs: &'a StyleInputs<'i>,
-    type_names: Vec<Arc<str>>,
-    atom_names: Vec<Arc<str>>,
+    /// Type and atom names by number.
+    names: Arc<Names>,
     types: TextTypes,
     viewport: (f32, f32),
     root: NodeId,
@@ -1113,8 +1160,18 @@ fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<S
     (t, false)
 }
 
+/// The names of the types and of the atoms by their numbers, for selector
+/// matching. Kept between updates (see `FrameState::names`): making the
+/// lists costs more than a small restyle.
+pub(crate) struct Names {
+    pub types: Vec<Arc<str>>,
+    pub atoms: Vec<Arc<str>>,
+    /// How many types and atoms there were (both only grow).
+    key: (usize, usize),
+}
+
 /// Type names by type id, for selector matching.
-pub(crate) fn type_names(ctx: &Context) -> Vec<Arc<str>> {
+fn type_names(ctx: &Context) -> Vec<Arc<str>> {
     std::iter::once(Arc::<str>::from(""))
         .chain(ctx.registry().ids().map(|t| ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))))
         .collect()
@@ -1122,13 +1179,13 @@ pub(crate) fn type_names(ctx: &Context) -> Vec<Arc<str>> {
 
 /// Of the nodes whose `bits` states changed, the ones some style rule can
 /// react to (see `StyleIndex::reacts_to_state`). The others need no restyle.
-pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32, generated: u32) -> Vec<NodeId> {
-    let (type_names, atom_names) = (type_names(ctx), ctx.atom_names());
+pub(crate) fn state_sensitive(ctx: &Context, names: &Names, index: &rf_markup::StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32, generated: u32) -> Vec<NodeId> {
+    let (type_names, atom_names) = (&names.types, &names.atoms);
     nodes
         .iter()
         .copied()
         .filter(|&id| ctx.node(id).is_some())
-        .filter(|&id| index.reacts_to_state(El { ctx, id, env: &ElEnv { type_names: &type_names, atom_names: &atom_names, states, containers: &NO_CONTAINERS, generated } }, bits))
+        .filter(|&id| index.reacts_to_state(El { ctx, id, env: &ElEnv { type_names, atom_names, states, containers: &NO_CONTAINERS, generated } }, bits))
         .collect()
 }
 
@@ -1916,6 +1973,11 @@ impl FrameState {
         self.restyle = true;
     }
 
+    /// The style index was made again: its rules have new numbers.
+    pub(crate) fn new_style_index(&mut self) {
+        self.shared.clear();
+    }
+
     /// Recompute the styles of these nodes and their subtrees only.
     pub fn invalidate_style_of(&mut self, nodes: &[NodeId]) {
         self.style_dirty.extend(nodes.iter().copied());
@@ -2055,6 +2117,21 @@ impl FrameState {
         }
     }
 
+    /// The names of the types and atoms by number; made again only when
+    /// there is a new type or atom.
+    pub(crate) fn names(&self, ctx: &Context) -> Arc<Names> {
+        let key = (ctx.registry().len(), ctx.atom_count());
+        let mut slot = self.name_tables.borrow_mut();
+        match &*slot {
+            Some(n) if n.key == key => n.clone(),
+            _ => {
+                let n = Arc::new(Names { types: type_names(ctx), atoms: ctx.atom_names(), key });
+                *slot = Some(n.clone());
+                n
+            }
+        }
+    }
+
     /// What the children of a styled node inherit from it.
     fn inherited(&self, node: NodeId) -> Option<Inherited> {
         let i = node.index()?;
@@ -2093,11 +2170,33 @@ impl FrameState {
     /// What the stylesheets give `node`: the cascade's winning values,
     /// converted to their property kinds, and the node's variables.
     fn cascade<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, parent_vars: &Arc<Vars>) -> Sheet {
-        let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.type_names, atom_names: &pass.atom_names, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
-        let mut decls = std::mem::take(&mut pass.decls);
-        let own_vars = index.cascade_into(el, pass.viewport, &[], parent_vars, &mut decls);
-        let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
+        let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
         let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
+        // Nodes of one type that match the same rules under the same
+        // variables get the same values: they are made once and shared
+        // (a toolbar of buttons, the rows of a list).
+        let mut matched = std::mem::take(&mut self.matched);
+        index.matching_into(el, pass.viewport, &mut matched);
+        let key = {
+            use std::hash::Hasher;
+            let mut h = rf_util::FastHasher::default();
+            h.write_u32(ty.0);
+            h.write_usize(Arc::as_ptr(parent_vars) as usize);
+            matched.iter().for_each(|m| h.write_u32(m.1));
+            h.finish()
+        };
+        let same = |e: &Shared| e.ty == ty && Arc::ptr_eq(&e.parent_vars, parent_vars) && e.rules.len() == matched.len() && e.rules.iter().zip(&matched).all(|(a, b)| *a == b.1);
+        if let Some(e) = self.shared.get(&key).and_then(|list| list.iter().find(|e| same(e))) {
+            let sheet = Sheet { values: e.values.clone(), parent_vars: parent_vars.clone(), vars: e.vars.clone().unwrap_or_else(|| parent_vars.clone()) };
+            self.matched = matched;
+            if !self.inheriting.is_empty() {
+                self.inheriting.remove(&node);
+            }
+            return sheet;
+        }
+        let mut decls = std::mem::take(&mut pass.decls);
+        let own_vars = index.cascade_matched(&matched, &[], parent_vars, &mut decls);
+        let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
         let mut inherits = false;
         for (name, value) in decls.drain(..) {
             let atom = match self.names.get(name) {
@@ -2154,8 +2253,19 @@ impl FrameState {
         } else if !self.inheriting.is_empty() {
             self.inheriting.remove(&node);
         }
+        let values: Arc<[(Atom, Value)]> = vals.into();
+        let own_vars = own_vars.map(Arc::new);
+        // (a value read from a node above is this node's alone)
+        if !inherits {
+            if self.shared.len() > 4096 {
+                self.shared.clear();
+            }
+            let rules = matched.iter().map(|m| m.1).collect();
+            self.shared.entry(key).or_default().push(Shared { ty, parent_vars: parent_vars.clone(), rules, values: values.clone(), vars: own_vars.clone() });
+        }
+        self.matched = matched;
         // a node without its own variables shares its parent's map
-        Sheet { values: vals.into(), parent_vars: parent_vars.clone(), vars: own_vars.map_or_else(|| parent_vars.clone(), Arc::new) }
+        Sheet { values, parent_vars: parent_vars.clone(), vars: own_vars.unwrap_or_else(|| parent_vars.clone()) }
     }
 
     /// The value a CSS-wide keyword (see `css_wide`) stands for at `node`.
@@ -2288,12 +2398,36 @@ impl FrameState {
         }
         // set on the node, else CSS, else the node type's own default
         let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
+        // The properties every node is asked for, found in one pass over
+        // the sheet's values and one over the node's own (which win); the
+        // type's defaults are kept per type.
+        let mut own: [Option<&Value>; OWN_PROPS.len()] = [None; OWN_PROPS.len()];
+        let node_props = ctx.node(id).map_or(&[][..], |n| &n.props);
+        for (a, v) in values.iter().chain(node_props) {
+            if let Some(k) = own_prop(*a) {
+                own[k] = Some(v);
+            }
+        }
+        let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
+        let defaults = match self.type_defaults.get(ty.0 as usize).and_then(Option::as_ref) {
+            Some(d) => d.clone(),
+            None => {
+                let d: Arc<[Option<Value>; OWN_PROPS.len()]> = Arc::new(OWN_PROPS.map(|a| ctx.type_default(id, a)));
+                if self.type_defaults.len() <= ty.0 as usize {
+                    self.type_defaults.resize(ty.0 as usize + 1, None);
+                }
+                self.type_defaults[ty.0 as usize] = Some(d.clone());
+                d
+            }
+        };
+        // (set on the node, else CSS, else the type's default)
+        let prop = |k: usize| own[k].or(defaults[k].as_ref());
         let now = pass.inputs.now;
         let (mut transform_animating, mut origin_animated) = (false, false);
         let no_transform = cs.paint.transform.is_none();
-        match explicit(atoms::TRANSITION) {
+        match prop(OWN_TRANSITION) {
             Some(Value::String(t)) if !t.is_empty() => {
-                let specs = self.animator.specs(&t, &mut pass.warnings);
+                let specs = self.animator.specs(t, &mut pass.warnings);
                 let last = self.layout(id).map(|l| (l.rect.width, l.rect.height));
                 let r = self.animator.apply(id, &mut cs, &specs, now, last);
                 pass.any_running |= r.any;
@@ -2301,9 +2435,9 @@ impl FrameState {
             }
             _ => self.animator.clear(id),
         }
-        match explicit(atoms::ANIMATION) {
+        match prop(OWN_ANIMATION) {
             Some(Value::String(a)) if !a.is_empty() => {
-                let r = self.animator.animate(id, &mut cs, &a, pass.inputs.keyframes, now, &mut pass.warnings);
+                let r = self.animator.animate(id, &mut cs, a, pass.inputs.keyframes, now, &mut pass.warnings);
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
                 origin_animated = r.origin;
@@ -2344,22 +2478,22 @@ impl FrameState {
             // the rules that asked for it no longer hold for the nodes inside
             self.style_dirty.insert(id);
         }
-        let cursor = match explicit(atoms::CURSOR) {
-            Some(Value::Atom(c)) => c,
+        let cursor = match prop(OWN_CURSOR) {
+            Some(Value::Atom(c)) => *c,
             _ => parent.cursor,
         };
-        let inert = parent.inert || matches!(explicit(atoms::INERT), Some(Value::Bool(true)));
+        let inert = parent.inert || matches!(prop(OWN_INERT), Some(Value::Bool(true)));
         // `pointer-events` is inherited, and a node can set `auto` again;
         // `disabled` and `inert` hold for everything below
         let mut pointer = parent.pointer;
-        match ctx.get_set(id, atoms::POINTER_EVENTS).cloned().or_else(|| lookup(atoms::POINTER_EVENTS)) {
+        match own[OWN_POINTER_EVENTS] {
             Some(Value::Atom(atoms::NONE)) => pointer |= POINTER_NONE,
             Some(Value::Atom(_)) => pointer &= !POINTER_NONE,
             // (a type whose default is `none`)
-            _ if parent.pointer & POINTER_NONE == 0 && matches!(ctx.type_default(id, atoms::POINTER_EVENTS), Some(Value::Atom(atoms::NONE))) => pointer |= POINTER_NONE,
+            _ if parent.pointer & POINTER_NONE == 0 && matches!(defaults[OWN_POINTER_EVENTS], Some(Value::Atom(atoms::NONE))) => pointer |= POINTER_NONE,
             _ => {}
         }
-        if inert || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true))) {
+        if inert || matches!(prop(OWN_DISABLED), Some(Value::Bool(true))) {
             pointer |= POINTER_OFF;
         }
         let ignores = pointer != 0;
@@ -2381,7 +2515,7 @@ impl FrameState {
         let span = is_kind(ctx, id, pass.types.span) && ctx.node(id).and_then(|n| n.parent).is_some_and(|p| is_kind(ctx, p, pass.types.text));
         // (a node of a sandboxed document cannot make the app around it inert)
         let sandboxed = ctx.node(id).is_some_and(|n| !n.host.is_null() && ctx.document_scope(n.host).is_some());
-        let modal = !span && !sandboxed && matches!(explicit(atoms::MODAL), Some(Value::Bool(true)));
+        let modal = !span && !sandboxed && matches!(prop(OWN_MODAL), Some(Value::Bool(true)));
         // `icon` (svg nodes): from the sheet, else the type's default
         let icon = match lookup(atoms::ICON).or_else(|| if is_kind(ctx, id, pass.types.svg) { ctx.type_default(id, atoms::ICON) } else { None }) {
             Some(Value::String(s)) => icon_source(&s),
@@ -2551,6 +2685,9 @@ impl FrameState {
         if all {
             // what the styles use is found again
             self.units_used = 0;
+            // (a type may have been made again with other defaults)
+            self.type_defaults.clear();
+            self.shared.clear();
             // (the sheets may be new: what the containers' sizes fit is asked again)
             if let Some(index) = inputs.index.filter(|_| !self.containers.is_empty()) {
                 for c in self.containers.values_mut() {
@@ -2599,8 +2736,7 @@ impl FrameState {
         //    variables flow from parent to child.
         let mut pass = StylePass {
             inputs,
-            type_names: type_names(ctx),
-            atom_names: ctx.atom_names(),
+            names: self.names(ctx),
             types: TextTypes::of(ctx, self.generated),
             viewport: (width, height),
             root,
@@ -2628,7 +2764,7 @@ impl FrameState {
             // selectors that look past a node's subtree widen the restyle
             // (sheets without `+`, `~`, `:has()`, `:nth-child(of)`: nothing)
             if let Some(index) = inputs.index.filter(|i| i.reach().siblings || i.reach().nth_of || i.reach().has) {
-                let el = El { ctx, id: root, env: &ElEnv { type_names: &pass.type_names, atom_names: &pass.atom_names, states: inputs.states, containers: &self.containers, generated: self.generated } };
+                let el = El { ctx, id: root, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: inputs.states, containers: &self.containers, generated: self.generated } };
                 let by_props = ctx.tree().changed().iter().filter(|&&id| ctx.node(id).is_some_and(|n| n.dirty & rf_core::tree::dirty::SELECTORS != 0)).map(|&id| (id, true));
                 let wider = wider_restyle(el, index, by_props.chain(pass.states.iter().map(|&id| (id, false))));
                 pass.states.extend(wider);
