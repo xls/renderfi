@@ -1332,6 +1332,35 @@ pub unsafe extern "C" fn rfAssetsPending(context: RfContext, pCount: *mut u32) -
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetImageBudget(context: RfContext, bytes: u64) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        ui.set_image_budget(usize::try_from(bytes).unwrap_or(usize::MAX));
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetImageStats(context: RfContext, pBytes: *mut u64, pPeakBytes: *mut u64, pDecodes: *mut u64, pEvictions: *mut u64) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let s = ui.image_stats();
+        for (p, v) in [(pBytes, s.bytes as u64), (pPeakBytes, s.peak_bytes as u64), (pDecodes, s.decodes), (pEvictions, s.evictions)] {
+            if !p.is_null() {
+                unsafe { *p = v };
+            }
+        }
+        RF_SUCCESS
+    })
+}
+
 /// Shared body of the functions that take two strings.
 unsafe fn two_strings(context: RfContext, a: (*const c_char, usize), b: (*const c_char, usize), f: impl FnOnce(&mut Ui, &str, &str) -> RfResult) -> RfResult {
     guard(|| {

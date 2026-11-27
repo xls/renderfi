@@ -80,7 +80,10 @@ impl Graphic {
     pub fn natural_size(&self) -> (f32, f32) {
         match self {
             Graphic::Vector(v) => (v.width, v.height),
-            Graphic::Pixels(p) => (p.width as f32, p.height as f32),
+            Graphic::Pixels(p) => {
+                let (w, h) = p.natural_size();
+                (w as f32, h as f32)
+            }
         }
     }
 

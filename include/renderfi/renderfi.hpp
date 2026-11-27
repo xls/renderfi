@@ -158,6 +158,8 @@ public:
     RfResult loadLanguageFile(std::string_view code, std::string_view path) { return check(ctx_, rfLoadLanguageFile(ctx_, code.data(), code.size(), path.data(), path.size()), "rfLoadLanguageFile"); }
     /// How many asset files are still loading (from the network or decoding).
     uint32_t assetsPending() { uint32_t pCount{}; check(ctx_, rfAssetsPending(ctx_, &pCount), "rfAssetsPending"); return pCount; }
+    /// The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
+    RfResult setImageBudget(uint64_t bytes) { return check(ctx_, rfSetImageBudget(ctx_, bytes), "rfSetImageBudget"); }
     /// Register an SVG under a name for <svg src='name'/>.
     RfResult addSvg(std::string_view name, std::string_view source) { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
     /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.

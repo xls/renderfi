@@ -1152,6 +1152,13 @@ public final class Context {
         return pCount_
     }
 
+    /// The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
+    @discardableResult public func setImageBudget(_ bytes: UInt64) throws -> Int32 {
+        let res__ = try check(rfSetImageBudget(handle, bytes), "rfSetImageBudget")
+        return res__
+    }
+
+    // rfGetImageStats: not wrapped by the rules, call the C function.
     /// Register an SVG under a name for <svg src='name'/>.
     @discardableResult public func addSvg(_ name: String, _ source: String) throws -> Int32 {
         let name_ = Array(name.utf8CString)

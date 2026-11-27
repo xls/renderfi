@@ -1145,6 +1145,17 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfSetImageBudget", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "bytes", "type": "uint64_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetImageStats", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pBytes", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pPeakBytes", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pDecodes", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pEvictions", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfAddSvg", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Register an SVG under a name for <svg src='name'/>.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},

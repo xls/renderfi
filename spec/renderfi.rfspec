@@ -1353,6 +1353,19 @@ fn rfAssetsPending -> RfResult thread=owner read "How many asset files are still
   out uint32_t* pCount ""
 end
 
+fn rfSetImageBudget -> RfResult thread=owner "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back."
+  in RfContext context ""
+  in uint64_t bytes ""
+end
+
+fn rfGetImageStats -> RfResult thread=owner read "Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL."
+  in RfContext context ""
+  out uint64_t* pBytes ""
+  out uint64_t* pPeakBytes ""
+  out uint64_t* pDecodes ""
+  out uint64_t* pEvictions ""
+end
+
 fn rfAddSvg -> RfResult thread=owner "Register an SVG under a name for <svg src='name'/>."
   in RfContext context ""
   in const char* name len=nameLength ""

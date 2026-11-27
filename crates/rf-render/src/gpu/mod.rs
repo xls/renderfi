@@ -381,7 +381,10 @@ pub struct BuilderOptions {
     /// Width and height of an atlas page in texels.
     pub page_size: u32,
     /// When the atlas pages use more CPU bytes than this at the start of a
-    /// frame, all sprites are dropped and drawn again as needed.
+    /// frame, all sprites are dropped and drawn again as needed. Pictures
+    /// (`Cmd::Image`) have half of it: past that, a new picture takes the
+    /// page drawn least recently instead (`Sprites::set_image_budget`), so
+    /// scrolling through many photos does not reset the atlas.
     pub atlas_budget: usize,
 }
 
@@ -468,7 +471,13 @@ impl Builder {
         assert!((16..=16384).contains(&options.page_size), "atlas page size out of range");
         Builder {
             options,
-            sprites: Sprites::new(options.page_size),
+            sprites: {
+                // pictures may use half of the atlas; the least recently
+                // drawn page makes room for new ones before a full reset
+                let mut s = Sprites::new(options.page_size);
+                s.set_image_budget(options.atlas_budget / 2);
+                s
+            },
             instances: Vec::new(),
             clips: Vec::new(),
             batches: Vec::new(),

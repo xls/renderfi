@@ -215,7 +215,7 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, r: &Rect, inner: &Rect, ra
         },
         _ => None,
     };
-    let tile = tile(layer, inner, picture.map(|i| (i.width as f32, i.height as f32)));
+    let tile = tile(layer, inner, picture.map(|i| (i.natural_size().0 as f32, i.natural_size().1 as f32)));
     if tile.is_empty() {
         return;
     }

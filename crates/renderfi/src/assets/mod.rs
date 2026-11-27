@@ -528,6 +528,8 @@ pub(crate) struct Assets {
     images: HashMap<String, ImageLoad>,
     /// srcs that failed: not tried again (until `set_assets`).
     failed: HashSet<String>,
+    /// Image nodes that show `:broken`.
+    broken: HashSet<NodeId>,
     /// Stylesheet slots put together from files (refs.rs).
     pub(crate) sheets: HashMap<String, SheetSource>,
     /// Markup roots loaded from files, for hot reload: root -> path.
@@ -806,8 +808,10 @@ impl Ui {
     }
 
     /// How many files are still loading (requests, image decodes, stylesheet parts).
+    /// Pictures far from the screen that the image cache holds back do
+    /// not count (`Ui::image_stats` has them).
     pub fn assets_pending(&self) -> usize {
-        let decoding = self.assets.images.values().filter(|l| !l.svg && !self.assets.pending.contains_key(&l.path)).count();
+        let decoding = self.assets.images.iter().filter(|(src, l)| !l.svg && !self.assets.pending.contains_key(&l.path) && !self.loader.cache.is_deferred(src)).count();
         self.assets.pending.len() + decoding
     }
 
@@ -882,6 +886,9 @@ impl Ui {
         if !self.assets.images.is_empty() {
             self.prune_image_loads();
         }
+        if !self.assets.broken.is_empty() {
+            self.check_broken();
+        }
         if self.assets.watch.is_dirty() {
             self.check_assets();
         }
@@ -925,9 +932,12 @@ impl Ui {
             Waiter::Image(src) => match result {
                 // decode on a worker; `asset_image_done` follows
                 Ok(b) => {
-                    let max_pixels = self.assets.images.get(&src).and_then(|l| l.max_pixels);
-                    self.loader.submit(&src, crate::images::Input::Bytes(b.to_vec()), max_pixels)
+                    if !self.image_bytes_arrived(&src, b.to_vec()) {
+                        let max_pixels = self.assets.images.get(&src).and_then(|l| l.max_pixels);
+                        self.loader.submit(&src, crate::images::Input::Bytes(b.to_vec()), crate::images::Job::app(max_pixels))
+                    }
                 }
+                Err(e) if self.loader.cache.entries.contains_key(&src) => self.image_failed(&src, e.to_string()),
                 Err(e) => {
                     self.image_load_done(&src, Err(e.to_string()), true);
                 }
@@ -962,8 +972,12 @@ impl Ui {
     /// An `svg` or `image` node wants `src`, which is not registered.
     /// Returns true when it was loaded at once.
     fn load_image_src(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
-        if src.is_empty() || self.assets.failed.contains(src) {
-            return false; // (an empty src: a reference that was refused)
+        if src.is_empty() {
+            return false; // (a reference that was refused)
+        }
+        if self.assets.failed.contains(src) {
+            self.set_broken(node, true);
+            return false;
         }
         if let Some(l) = self.assets.images.get_mut(src) {
             if !l.nodes.contains(&node) {
@@ -1011,28 +1025,29 @@ impl Ui {
         self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, path: path.clone(), max_pixels });
         self.set_loading(node, true);
         if !svg && self.assets.is_sync(&path) && doc.is_none() {
-            // read and decode on a worker
+            // read and decode on a worker, at the size and in the order the
+            // screen needs (image_cache.rs)
             let local = self.assets.local.clone().expect("a local source");
             if !local.exists(&path) {
                 self.image_load_done(src, Err(format!("{path}: not found in the assets")), true);
                 return false;
             }
-            self.loader.submit(src, crate::images::Input::Asset(local, path.clone()), max_pixels);
+            self.loader.cache.manage(src, crate::image_cache::Origin::Asset(local, path.clone()), max_pixels);
             self.watch_file(&path, Use::Image(src.to_string()));
             return false;
         }
-        let waiter = if svg { Waiter::Svg(src.to_string()) } else { Waiter::Image(src.to_string()) };
-        match self.assets.fetch_with(&path, waiter, check) {
-            Got::Now(b) if svg => {
+        if !svg {
+            // the cache asks for the file when the screen needs it
+            self.loader.cache.manage(src, crate::image_cache::Origin::Fetch { path, check }, max_pixels);
+            return false;
+        }
+        match self.assets.fetch_with(&path, Waiter::Svg(src.to_string()), check) {
+            Got::Now(b) => {
                 let r = self.put_svg(src, &b);
                 if r.is_ok() && self.assets.is_sync(&path) {
                     self.watch_file(&path, Use::Svg(src.to_string()));
                 }
                 self.image_load_done(src, r, true)
-            }
-            Got::Now(b) => {
-                self.loader.submit(src, crate::images::Input::Bytes(b), max_pixels);
-                false
             }
             Got::Later => false,
             Got::Err(e) => self.image_load_done(src, Err(e), true),
@@ -1049,6 +1064,11 @@ impl Ui {
         if self.assets.images.contains_key(name) {
             self.image_load_done(name, r, false); // finish_load warned already
         }
+    }
+
+    /// The nodes that wait for the first load of image `src`, if it loads.
+    pub(crate) fn image_load_nodes(&self, src: &str) -> Option<Vec<NodeId>> {
+        self.assets.images.get(src).map(|l| l.nodes.clone())
     }
 
     /// The load of `src` ended: clear `:loading`, send `on-load` /
@@ -1068,6 +1088,9 @@ impl Ui {
         });
         for n in nodes {
             self.set_loading(n, false);
+            if r.is_err() && !svg {
+                self.set_broken(n, true);
+            }
             self.send_load_action(n, &path, r.as_ref().err().map(|e| e.as_str()));
             if r.is_ok()
                 && let Some(d) = self.document_for(n)
@@ -1107,10 +1130,39 @@ impl Ui {
 
     /// Set or clear `:loading` on a node.
     pub(crate) fn set_loading(&mut self, node: NodeId, on: bool) {
+        self.set_state_bit(node, rf_markup::state::LOADING, on);
+    }
+
+    /// Set or clear `:broken` on an image node (its file could not be
+    /// loaded). It goes when the node shows another `src` (see
+    /// `check_broken`).
+    pub(crate) fn set_broken(&mut self, node: NodeId, on: bool) {
+        self.set_state_bit(node, rf_markup::state::BROKEN, on);
+        if on {
+            self.assets.broken.insert(node);
+        } else {
+            self.assets.broken.remove(&node);
+        }
+    }
+
+    /// Clear `:broken` from nodes that are gone or show another `src`.
+    fn check_broken(&mut self) {
+        let stale: Vec<NodeId> = self
+            .assets
+            .broken
+            .iter()
+            .copied()
+            .filter(|&n| self.ctx.get_set(n, atoms::SRC).and_then(Value::as_str).is_none_or(|s| !self.assets.failed.contains(s)))
+            .collect();
+        for n in stale {
+            self.set_broken(n, false);
+        }
+    }
+
+    fn set_state_bit(&mut self, node: NodeId, bit: u32, on: bool) {
         if self.ctx.node(node).is_none() {
             return;
         }
-        let bit = rf_markup::state::LOADING;
         let (old, new) = if on { (vec![], vec![node]) } else { (vec![node], vec![]) };
         let changed = self.update_bits(old, new, bit);
         self.restyle(&changed, bit);

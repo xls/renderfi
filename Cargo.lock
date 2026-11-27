@@ -516,6 +516,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "thumbnails"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+]
+
+[[package]]
 name = "vterm"
 version = "0.1.0"
 dependencies = [

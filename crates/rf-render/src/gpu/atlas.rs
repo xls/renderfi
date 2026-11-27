@@ -40,10 +40,23 @@ struct Shelf {
     x: u32,
 }
 
+/// What the regions of a page are for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pool {
+    /// Sprites kept until the atlas is reset (glyphs, paths).
+    Kept,
+    /// Sprites that live for one frame only.
+    Transient,
+    /// Pictures kept while they are drawn: a page that was not drawn for
+    /// a while is cleared for new ones (`Sprites::image`).
+    Images,
+}
+
 pub struct Page {
     format: PageFormat,
-    /// Holds sprites that live for one frame only.
-    transient: bool,
+    pool: Pool,
+    /// The last frame that drew from this page (`Pool::Images`).
+    last_used: u64,
     size: u32,
     pixels: Vec<u8>,
     shelves: Vec<Shelf>,
@@ -54,9 +67,9 @@ pub struct Page {
 }
 
 impl Page {
-    fn new(format: PageFormat, transient: bool, size: u32) -> Page {
+    fn new(format: PageFormat, pool: Pool, size: u32) -> Page {
         let bytes = size as usize * size as usize * format.bytes_per_pixel();
-        Page { format, transient, size, pixels: vec![0; bytes], shelves: Vec::new(), y: 0, dirty: None }
+        Page { format, pool, last_used: 0, size, pixels: vec![0; bytes], shelves: Vec::new(), y: 0, dirty: None }
     }
 
     pub fn format(&self) -> PageFormat {
@@ -141,19 +154,58 @@ impl Atlas {
     /// when no page of this kind has room, so it cannot fail. A `transient`
     /// region is only valid until `recycle_transient`.
     pub fn alloc(&mut self, format: PageFormat, width: u32, height: u32, transient: bool) -> Region {
-        assert!(width <= self.page_size && height <= self.page_size, "region larger than an atlas page");
-        for (i, page) in self.pages.iter_mut().enumerate() {
-            if page.format == format
-                && page.transient == transient
-                && let Some((x, y)) = page.alloc(width, height)
-            {
-                return Region { page: i as u32, x, y, width, height };
-            }
+        self.alloc_in(format, width, height, if transient { Pool::Transient } else { Pool::Kept })
+    }
+
+    /// `alloc` in the pages of `pool`.
+    pub fn alloc_in(&mut self, format: PageFormat, width: u32, height: u32, pool: Pool) -> Region {
+        if let Some(r) = self.try_alloc(format, width, height, pool) {
+            return r;
         }
-        let mut page = Page::new(format, transient, self.page_size);
+        let mut page = Page::new(format, pool, self.page_size);
         let (x, y) = page.alloc(width, height).expect("an empty page fits one region");
         self.pages.push(page);
         Region { page: self.pages.len() as u32 - 1, x, y, width, height }
+    }
+
+    /// Reserve a region in a page of `pool` that has room, without adding a page.
+    pub fn try_alloc(&mut self, format: PageFormat, width: u32, height: u32, pool: Pool) -> Option<Region> {
+        assert!(width <= self.page_size && height <= self.page_size, "region larger than an atlas page");
+        for (i, page) in self.pages.iter_mut().enumerate() {
+            if page.format == format
+                && page.pool == pool
+                && let Some((x, y)) = page.alloc(width, height)
+            {
+                return Some(Region { page: i as u32, x, y, width, height });
+            }
+        }
+        None
+    }
+
+    /// CPU bytes of the pages of `pool`.
+    pub fn pool_bytes(&self, pool: Pool) -> usize {
+        self.pages.iter().filter(|p| p.pool == pool).map(|p| p.pixels.len()).sum()
+    }
+
+    /// Note that `frame` draws from page `page`.
+    pub fn touch(&mut self, page: u32, frame: u64) {
+        if let Some(p) = self.pages.get_mut(page as usize) {
+            p.last_used = frame;
+        }
+    }
+
+    /// The page of `pool` drawn from least recently, before `frame`.
+    pub fn least_used(&self, pool: Pool, frame: u64) -> Option<u32> {
+        self.pages.iter().enumerate().filter(|(_, p)| p.pool == pool && p.last_used < frame).min_by_key(|(_, p)| p.last_used).map(|(i, _)| i as u32)
+    }
+
+    /// Free every region of one page: they may be handed out again (the
+    /// page and its texture stay).
+    pub fn clear_page(&mut self, page: u32) {
+        if let Some(p) = self.pages.get_mut(page as usize) {
+            p.shelves.clear();
+            p.y = 0;
+        }
     }
 
     /// Copy pixels into a region and mark it for upload. `src` holds one `u32`
@@ -191,7 +243,7 @@ impl Atlas {
 
     /// Free all transient regions (call once per frame, before any alloc).
     pub fn recycle_transient(&mut self) {
-        for p in self.pages.iter_mut().filter(|p| p.transient) {
+        for p in self.pages.iter_mut().filter(|p| p.pool == Pool::Transient) {
             p.shelves.clear();
             p.y = 0;
         }

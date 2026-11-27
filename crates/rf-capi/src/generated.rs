@@ -1770,6 +1770,8 @@ pub type PFN_rfEnumerateComponents = unsafe extern "C" fn(RfContext, *mut u32, *
 pub type PFN_rfSetStylesheetFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfLoadLanguageFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfAssetsPending = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
+pub type PFN_rfSetImageBudget = unsafe extern "C" fn(RfContext, u64) -> RfResult;
+pub type PFN_rfGetImageStats = unsafe extern "C" fn(RfContext, *mut u64, *mut u64, *mut u64, *mut u64) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
 pub type PFN_rfCreateTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32) -> RfResult;
@@ -2214,6 +2216,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetStylesheetFile = rfSetStylesheetFile;
         const _: $crate::generated::PFN_rfLoadLanguageFile = rfLoadLanguageFile;
         const _: $crate::generated::PFN_rfAssetsPending = rfAssetsPending;
+        const _: $crate::generated::PFN_rfSetImageBudget = rfSetImageBudget;
+        const _: $crate::generated::PFN_rfGetImageStats = rfGetImageStats;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetImage = rfSetImage;
         const _: $crate::generated::PFN_rfCreateTarget = rfCreateTarget;
@@ -2398,6 +2402,7 @@ macro_rules! rf_proc_table {
             ("rfGetEventInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetEventInfo, unsafe extern "C" fn()>(rfGetEventInfo) })),
             ("rfGetFeatures", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFeatures, unsafe extern "C" fn()>(rfGetFeatures) })),
             ("rfGetFirstChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFirstChild, unsafe extern "C" fn()>(rfGetFirstChild) })),
+            ("rfGetImageStats", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetImageStats, unsafe extern "C" fn()>(rfGetImageStats) })),
             ("rfGetImeArea", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetImeArea, unsafe extern "C" fn()>(rfGetImeArea) })),
             ("rfGetLastChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetLastChild, unsafe extern "C" fn()>(rfGetLastChild) })),
             ("rfGetLastError", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetLastError, unsafe extern "C" fn()>(rfGetLastError) })),
@@ -2476,6 +2481,7 @@ macro_rules! rf_proc_table {
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
             ("rfSetDrawing", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDrawing, unsafe extern "C" fn()>(rfSetDrawing) })),
             ("rfSetImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImage, unsafe extern "C" fn()>(rfSetImage) })),
+            ("rfSetImageBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImageBudget, unsafe extern "C" fn()>(rfSetImageBudget) })),
             ("rfSetLanguageText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetLanguageText, unsafe extern "C" fn()>(rfSetLanguageText) })),
             ("rfSetList", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetList, unsafe extern "C" fn()>(rfSetList) })),
             ("rfSetMode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetMode, unsafe extern "C" fn()>(rfSetMode) })),
@@ -2640,6 +2646,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetStylesheetFile", "owner"),
     ("rfLoadLanguageFile", "owner"),
     ("rfAssetsPending", "owner"),
+    ("rfSetImageBudget", "owner"),
+    ("rfGetImageStats", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetImage", "owner"),
     ("rfCreateTarget", "owner"),

@@ -1302,6 +1302,8 @@ typedef RfResult (RF_CALL *PFN_rfEnumerateComponents)(RfContext context, uint32_
 typedef RfResult (RF_CALL *PFN_rfSetStylesheetFile)(RfContext context, const char* name, size_t nameLength, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfLoadLanguageFile)(RfContext context, const char* code, size_t codeLength, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfAssetsPending)(RfContext context, uint32_t* pCount);
+typedef RfResult (RF_CALL *PFN_rfSetImageBudget)(RfContext context, uint64_t bytes);
+typedef RfResult (RF_CALL *PFN_rfGetImageStats)(RfContext context, uint64_t* pBytes, uint64_t* pPeakBytes, uint64_t* pDecodes, uint64_t* pEvictions);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
 typedef RfResult (RF_CALL *PFN_rfCreateTarget)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
@@ -1851,6 +1853,17 @@ RF_API RfResult RF_CALL rfLoadLanguageFile(RfContext context, const char* code, 
  * pCount (out)
  */
 RF_API RfResult RF_CALL rfAssetsPending(RfContext context, uint32_t* pCount);
+
+/* The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back. [thread: owner] */
+RF_API RfResult RF_CALL rfSetImageBudget(RfContext context, uint64_t bytes);
+
+/* Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. [thread: owner, read]
+ * pBytes (out)
+ * pPeakBytes (out)
+ * pDecodes (out)
+ * pEvictions (out)
+ */
+RF_API RfResult RF_CALL rfGetImageStats(RfContext context, uint64_t* pBytes, uint64_t* pPeakBytes, uint64_t* pDecodes, uint64_t* pEvictions);
 
 /* Register an SVG under a name for <svg src='name'/>. [thread: owner]
  * name (in, len=nameLength)

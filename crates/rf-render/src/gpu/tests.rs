@@ -588,3 +588,28 @@ fn a_nested_list_is_not_copied_and_an_offset_moves_everything() {
     assert_eq!(f.instances[0].rect, [220.0, 440.0, 280.0, 520.0]);
     assert_eq!(f.clips[f.instances[0].clip as usize].bounds, [200.0, 400.0, 300.0, 500.0], "the clip moved with it");
 }
+
+#[test]
+fn photos_scrolled_through_reuse_the_least_recently_drawn_pages() {
+    // 64 x 64 pages, a budget of 8 pages: pictures may take 4 of them
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: 8 * 64 * 64 * 4 });
+    let photo = |n: u32| Arc::new(crate::Image::new(30, 30, vec![0xFF00_0000 | n; 900]));
+    let photos: Vec<Arc<crate::Image>> = (0..80).map(photo).collect();
+    // each frame shows four photos (one page), then the next four
+    for first in (0..80).step_by(4) {
+        let mut dl = DisplayList::new();
+        for (i, p) in photos[first..first + 4].iter().enumerate() {
+            dl.image(Rect::new(i as f32 * 32.0, 0.0, 30.0, 30.0), p.clone());
+        }
+        b.build(&dl, &FontCollection::new(), 200, 40, 1.0);
+        assert_eq!(b.stats().atlas_resets, 0, "no full reset");
+        assert!(b.atlas().pages().len() <= 5, "frame {first}: {} pages", b.atlas().pages().len());
+    }
+    // the photos of the last frame are kept: drawing them again draws nothing new
+    let mut dl = DisplayList::new();
+    for (i, p) in photos[76..80].iter().enumerate() {
+        dl.image(Rect::new(i as f32 * 32.0, 0.0, 30.0, 30.0), p.clone());
+    }
+    b.build(&dl, &FontCollection::new(), 200, 40, 1.0);
+    assert_eq!(b.stats().sprites_drawn, 0);
+}
