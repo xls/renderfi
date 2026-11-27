@@ -44,7 +44,7 @@
 
 /* the tabs */
 .ins-tabs { flex-direction: row; flex-shrink: 0; height: 26; padding: 0 4; gap: 1; align-items: center; background-color: var(--header, #2f3238) }
-.ins-tab { height: 20; padding: 0 6; border-radius: 4; justify-content: center; align-items: center; color: var(--muted, #9aa0aa); cursor: pointer; white-space: nowrap }
+.ins-tab { height: 20; padding: 0 4; border-radius: 4; justify-content: center; align-items: center; color: var(--muted, #9aa0aa); cursor: pointer; white-space: nowrap }
 .ins-tab:hover { color: var(--fg, #d8dbe0) }
 .ins-tab.on { background-color: var(--button, #383b42); color: var(--fg, #d8dbe0) }
 .ins-panel { flex-direction: column; flex-grow: 3; flex-basis: 0; min-height: 80; overflow: scroll; padding: 6 0 }
@@ -101,8 +101,33 @@
 .ins-diff.note { color: var(--muted, #9aa0aa) }
 .ins-actions { flex-direction: row; gap: 6; padding: 6 10; flex-shrink: 0 }
 
-/* a property that does not show: a language key wins over it */
-.ins-shadow { color: #f3b86b; padding: 0 10 2 168; font-size: 11; flex-shrink: 0 }
+/* a text of a language key: which key and language the field edits */
+.ins-value.keyed { color: #f3b86b }
+.ins-keyed { flex-direction: column; align-items: flex-start; flex-shrink: 0; gap: 2; padding: 0 10 4 168 }
+.ins-keyed-text { color: #f3b86b; font-size: 11; flex-shrink: 1; min-width: 0 }
+.ins-own { height: 18; font-size: 11 }
+.ins-tpl { flex-direction: row; flex-wrap: wrap; flex-shrink: 0; padding: 0 10 2 168; font-family: mono; font-size: 11; white-space: pre }
+.ins-tpl-text { color: var(--muted, #9aa0aa) }
+.ins-param { color: #1b1d21; background-color: #8fc7ff; border-radius: 3; padding: 0 2 }
+.ins-warn { color: var(--danger, #e5534b); padding: 0 10 2 168; font-size: 11; flex-shrink: 0 }
+.ins-note { color: var(--muted, #9aa0aa); padding: 0 10 2 168; font-size: 11; flex-shrink: 0 }
+
+/* the Lang tab */
+.ins-menu { flex-direction: column; flex-shrink: 0; margin: 0 10 6 10; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21) }
+.ins-option { flex-direction: row; align-items: center; flex-shrink: 0; height: 22; gap: 10; padding: 0 8; cursor: pointer; white-space: nowrap }
+.ins-option:hover { background-color: var(--button, #383b42) }
+.ins-option.on { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
+.ins-option-code { font-family: mono; font-size: 11; min-width: 40; flex-shrink: 0 }
+.ins-option-file { color: var(--muted, #9aa0aa); font-size: 11; flex-shrink: 0 }
+.ins-option.on > text { color: var(--accent-fg, #ffffff) }
+.ins-kv.missing > .ins-key { color: var(--danger, #e5534b) }
+.ins-lkey { flex-direction: row; align-items: center; flex-shrink: 0; height: 20; gap: 8; padding: 0 10; cursor: pointer; white-space: nowrap; overflow: hidden; font-size: 11 }
+.ins-lkey:hover { background-color: var(--button, #383b42) }
+.ins-lkey.on { background-color: var(--button-hover, #454953) }
+.ins-lkey-name { font-family: mono; color: #8fc7ff; flex-shrink: 0; min-width: 120 }
+.ins-lkey-text { color: var(--fg, #d8dbe0); flex-shrink: 1; min-width: 0; overflow: hidden }
+.ins-lkey-missing { color: var(--danger, #e5534b); flex-shrink: 0 }
+.ins-lkey.missing > .ins-lkey-name { color: var(--danger, #e5534b) }
 
 /* the layout editor */
 .ins-flash { color: var(--danger, #e5534b); padding: 4 10; flex-shrink: 0 }

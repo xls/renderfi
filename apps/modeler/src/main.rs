@@ -406,8 +406,9 @@ impl App {
     }
 
     fn switch_language(&mut self, ui: &mut Ui) {
-        self.lang = if self.lang == "en" { "de" } else { "en" };
-        ui.load_language_file(self.lang, &format!("lang/{}.lang", self.lang)).expect("language file");
+        // (every language is loaded with its file: modeler::open; the inspector's Lang tab switches too)
+        self.lang = if ui.language() == Some("en") { "de" } else { "en" };
+        ui.use_language(self.lang).expect("the modeler loads its languages");
     }
 
     /// Show a frame of the animation: the timeline, the Frame field and the 3D views.

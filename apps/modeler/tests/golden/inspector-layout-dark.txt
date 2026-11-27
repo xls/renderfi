@@ -97,18 +97,20 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text .ins-class [1031 311 66x14] text=".statusbar"
     box .ins-rule-line [981 369.8 418x1]
     box .ins-tabs [981 370.8 418x26] role=tablist
-      box #ins-r32 .ins-tab [985 373.8 45x20] on-click="rf-inspector:do" role=tab
-        text [991 376.3 33x15] text="Styles"
-      box #ins-r33 .ins-tab [1031 373.8 72x20] on-click="rf-inspector:do" role=tab
-        text [1037 376.3 60x15] text="Computed"
-      box #ins-r34 .ins-tab .on [1104 373.8 51x20] on-click="rf-inspector:do" role=tab
-        text [1110 376.3 39x15] text="Layout"
-      box #ins-r35 .ins-tab [1156 373.8 50x20] on-click="rf-inspector:do" role=tab
-        text [1162 376.3 38x15] text="Access"
-      box #ins-r36 .ins-tab [1207 373.8 45x20] on-click="rf-inspector:do" role=tab
-        text [1213 376.3 33x15] text="Props"
-      box #ins-r37 .ins-tab [1253 373.8 62x20] on-click="rf-inspector:do" role=tab
-        text [1259 376.3 50x15] text="Changes"
+      box #ins-r32 .ins-tab [985 373.8 41x20] on-click="rf-inspector:do" role=tab
+        text [989 376.3 33x15] text="Styles"
+      box #ins-r33 .ins-tab [1027 373.8 68x20] on-click="rf-inspector:do" role=tab
+        text [1031 376.3 60x15] text="Computed"
+      box #ins-r34 .ins-tab .on [1096 373.8 47x20] on-click="rf-inspector:do" role=tab
+        text [1100 376.3 39x15] text="Layout"
+      box #ins-r35 .ins-tab [1144 373.8 46x20] on-click="rf-inspector:do" role=tab
+        text [1148 376.3 38x15] text="Access"
+      box #ins-r36 .ins-tab [1191 373.8 41x20] on-click="rf-inspector:do" role=tab
+        text [1195 376.3 33x15] text="Props"
+      box #ins-r37 .ins-tab [1233 373.8 36x20] on-click="rf-inspector:do" role=tab
+        text [1237 376.3 28x15] text="Lang"
+      box #ins-r38 .ins-tab [1270 373.8 58x20] on-click="rf-inspector:do" role=tab
+        text [1274 376.3 50x15] text="Changes"
     box .ins-panel [981 396.8 418x502.2]
       box .ins-box .margin [991 408.8 398x165]
         text .ins-box-name [1000 411.8 33x12] text="margin"
@@ -134,7 +136,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           text .ins-box-num [1294 490.3 16x14] text="0"
         text .ins-box-num [1182 556.8 16x14] text="0"
       box .ins-actions [981 579.8 418x34]
-        box #ins-r38 .ins-btn [991 585.8 128x22] on-click="rf-inspector:do" role=button
+        box #ins-r39 .ins-btn [991 585.8 128x22] on-click="rf-inspector:do" role=button
           text [999 589.3 112x15] text="Keep the overlay on"
       text .ins-head [981 613.8 418x22] text="Flex and grid"
       box .ins-kv [981 635.8 418x20]

@@ -46,12 +46,17 @@ pub(crate) enum Tab {
     Layout,
     Access,
     Props,
+    /// The texts of the language keys in every language (Translations).
+    Lang,
     /// What can be inserted (only while the layout editor is on).
     Palette,
     Changes,
 }
 
-const TABS: [(Tab, &str); 7] = [(Tab::Styles, "Styles"), (Tab::Computed, "Computed"), (Tab::Layout, "Layout"), (Tab::Access, "Access"), (Tab::Props, "Props"), (Tab::Palette, "Palette"), (Tab::Changes, "Changes")];
+const TABS: [(Tab, &str); 8] = [(Tab::Styles, "Styles"), (Tab::Computed, "Computed"), (Tab::Layout, "Layout"), (Tab::Access, "Access"), (Tab::Props, "Props"), (Tab::Lang, "Lang"), (Tab::Palette, "Palette"), (Tab::Changes, "Changes")];
+
+/// Most keys the Lang tab lists.
+const MAX_KEYS: usize = 400;
 
 
 /// What a node of the panel does when it is clicked or edited. The node's
@@ -95,6 +100,20 @@ enum Ref {
     PaletteFilter,
     /// The "export to" field of a file that cannot be saved.
     Export { file: String },
+    /// "Edit only this node": the property stops taking its text from its
+    /// language key (the key goes, the text is the node's own).
+    OwnText { node: u64, name: String },
+    /// The language button: open or close the list of languages.
+    LangMenu,
+    /// Show this language in the app.
+    UseLang(String),
+    /// A key's text in one language (Lang tab): Enter sets it.
+    Trans { code: String, key: String },
+    /// A key in the list: show it at the top of the Lang tab.
+    LangKey(String),
+    LangSearch,
+    /// Only the keys that the selected node and the nodes inside it use.
+    LangSubtree,
 }
 
 /// One thing the user did in the panel: what, how ("click", "change",
@@ -188,6 +207,36 @@ pub(crate) struct View {
     tree_drop: Option<(u64, u8)>,
     /// What an editor operation said when it could not be done.
     flash: Option<String>,
+    /// The Lang tab: the languages (`Language.getLanguages`), the key on
+    /// top with its row and the nodes that use it, the filter, and
+    /// whether the list of languages is open.
+    langs: Json,
+    lang_key: Option<String>,
+    lang_row: Json,
+    lang_users: usize,
+    /// The node whose own key was put on top last.
+    lang_node: Option<u64>,
+    lang_search: String,
+    lang_subtree: bool,
+    lang_open: bool,
+}
+
+/// A text with `{name}` placeholders as pieces: (text, is a placeholder).
+fn template_pieces(text: &str) -> Vec<(&str, bool)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        let Some(close) = rest[open..].find('}').map(|c| open + c) else { break };
+        if open > 0 {
+            out.push((&rest[..open], false));
+        }
+        out.push((&rest[open..=close], true));
+        rest = &rest[close + 1..];
+    }
+    if !rest.is_empty() {
+        out.push((rest, false));
+    }
+    out
 }
 
 /// Where a drop on a tree row goes, from how far down the row the pointer is.
@@ -450,7 +499,7 @@ impl View {
                     let set = agent.call(app, "Renderfi.setProperty", &obj(&[("nodeId", (*node).into()), ("name", name.as_str().into()), ("value", c.text.as_str().into())]));
                     (self.typing, self.bad) = match set {
                         Ok(done) => {
-                            self.flash = done.get("note").as_str().map(str::to_string);
+                            self.flash = done.get("warning").as_str().map(str::to_string);
                             (None, None)
                         }
                         Err(_) => (Some((field.clone(), c.text)), Some(field)),
@@ -466,6 +515,52 @@ impl View {
                     self.keep = !self.keep;
                     self.mark(agent, app);
                 }
+                // ---- translations ----
+                ("do", Some(Ref::OwnText { node, name }), "click") => {
+                    // the text in the field (being typed, or the language's)
+                    let text = match &self.typing {
+                        Some((Ref::Prop { node: n, name: m } | Ref::Attr { node: n, name: m }, t)) if *n == node && *m == name => t.trim().to_string(),
+                        _ => self.data.get("properties").items().iter().find(|p| p.get("name").as_str() == Some(name.as_str())).map(|p| text_of(p.get("keyed").get("template")).to_string()).unwrap_or_default(),
+                    };
+                    let params = obj(&[("nodeId", node.into()), ("name", name.as_str().into()), ("value", text.into()), ("thisNode", true.into())]);
+                    if let Err(e) = agent.call(app, "DOM.setAttributeValue", &params) {
+                        self.flash = Some(e.message);
+                    }
+                    self.typing = None;
+                }
+                ("do", Some(Ref::LangMenu), "click") => self.lang_open = !self.lang_open,
+                ("do", Some(Ref::UseLang(code)), "click") => {
+                    let code = if code.is_empty() { Json::Null } else { code.into() };
+                    if let Err(e) = agent.call(app, "Language.setLanguage", &obj(&[("code", code)])) {
+                        self.flash = Some(e.message);
+                    }
+                    self.lang_open = false;
+                    self.lang_node = None;
+                }
+                ("do", Some(field @ Ref::Trans { .. }), event @ ("change" | "submit")) => {
+                    let Ref::Trans { code, key } = &field else { unreachable!() };
+                    if event == "change" {
+                        self.typing = Some((field, c.text));
+                        continue;
+                    }
+                    let set = agent.call(app, "Language.setTranslation", &obj(&[("key", key.as_str().into()), ("text", c.text.as_str().into()), ("code", code.as_str().into())]));
+                    (self.typing, self.bad) = match set {
+                        Ok(done) => {
+                            self.flash = done.get("warning").as_str().map(str::to_string);
+                            (None, None)
+                        }
+                        Err(e) => {
+                            self.flash = Some(e.message);
+                            (Some((field.clone(), c.text)), Some(field))
+                        }
+                    };
+                }
+                ("do", Some(Ref::LangKey(key)), "click") => self.lang_key = Some(key),
+                ("do", Some(field @ Ref::LangSearch), "change") => {
+                    self.lang_search = c.text.clone();
+                    self.typing = Some((field, c.text));
+                }
+                ("do", Some(Ref::LangSubtree), "click") => self.lang_subtree = !self.lang_subtree,
                 _ => {}
             }
         }
@@ -476,9 +571,9 @@ impl View {
     fn edit_call(&mut self, agent: &mut Agent, app: &mut Ui, method: &str, params: &[(&str, Json)]) -> Option<Json> {
         match agent.call(app, method, &obj(params)) {
             Ok(j) => {
-                // (the change was made, but something else is what shows)
-                if let Some(note) = j.get("note").as_str() {
-                    self.flash = Some(note.to_string());
+                // (the change was made, but something may be lost: a placeholder)
+                if let Some(warning) = j.get("warning").as_str() {
+                    self.flash = Some(warning.to_string());
                 }
                 Some(j)
             }
@@ -721,6 +816,31 @@ impl View {
             }
             Tab::Access => call("Accessibility.getPartialAXTree", &id),
             Tab::Props => call("Renderfi.getProperties", &id),
+            Tab::Lang => {
+                self.langs = call("Language.getLanguages", &Json::Null).unwrap_or_default();
+                // a newly selected node with a language key: its key goes on top
+                if self.lang_node != Some(node.0) {
+                    self.lang_node = Some(node.0);
+                    let props = call("Renderfi.getProperties", &id).unwrap_or_default();
+                    if let Some(key) = props.get("properties").items().iter().find_map(|p| p.get("keyed").get("key").as_str()) {
+                        self.lang_key = Some(key.to_string());
+                    }
+                }
+                (self.lang_row, self.lang_users) = match &self.lang_key {
+                    Some(key) => {
+                        let rows = call("Language.getTable", &obj(&[("search", key.as_str().into())])).unwrap_or_default();
+                        let row = rows.get("keys").items().iter().find(|r| r.get("key").as_str() == Some(key.as_str())).cloned().unwrap_or_default();
+                        let users = call("Language.getKeyUsage", &obj(&[("key", key.as_str().into())])).map_or(0, |u| u.get("nodes").items().len());
+                        (row, users)
+                    }
+                    None => (Json::Null, 0),
+                };
+                let mut params = obj(&[("search", self.lang_search.trim().into())]);
+                if self.lang_subtree {
+                    params.set("nodeId", node.0);
+                }
+                call("Language.getTable", &params)
+            }
             Tab::Changes => call("CSS.getEdits", &Json::Null).and_then(|mut edits| {
                 edits.set("diff", call("CSS.exportDiff", &Json::Null)?.get("text").clone());
                 Ok(edits)
@@ -810,6 +930,7 @@ impl View {
             (None, Tab::Layout) => self.layout(b, &mut refs, j),
             (None, Tab::Access) => access(b, j),
             (None, Tab::Props) => self.props(b, &mut refs, j),
+            (None, Tab::Lang) => self.translations(b, &mut refs, j),
             (None, Tab::Changes) => changes(b, &mut refs, j),
             }
         });
@@ -991,20 +1112,148 @@ impl View {
         for p in j.get("properties").items().iter().filter(|p| !STYLE_CATEGORIES.contains(&p.get("category").as_str().unwrap_or(""))) {
             let name = text_of(p.get("name"));
             let set = p.get("isSet").as_bool() == Some(true);
+            // a text of a language key: the field holds the language's text
+            let value = shown_value(p);
             b.node("box").key(&name).class("ins-kv").children(|b| {
                 b.text(&name).key("name").class(if set { "ins-key set" } else { "ins-key" });
-                self.field(b, refs, Ref::Prop { node, name: name.clone() }, "ins-value", &text_of(p.get("value")), &text_of(p.get("kind")));
+                self.field(b, refs, Ref::Prop { node, name: name.clone() }, if p.get("keyed").is_null() { "ins-value" } else { "ins-value keyed" }, &value, &text_of(p.get("kind")));
             });
-            shadow_row(b, p, &name);
+            self.keyed_rows(b, refs, node, p, &name, Ref::Prop { node, name: name.clone() });
         }
     }
 }
 
-/// Under a property that a language key wins over: what shows instead,
-/// and why a change of the property is not seen.
-fn shadow_row(b: &mut Builder, p: &Json, name: &str) {
-    if let Some(key_prop) = p.get("shadowedBy").as_str() {
-        b.text(&format!("shows {:?}: {key_prop}={:?} wins over {name} while the language has the key", text_of(p.get("shownValue")), text_of(p.get("shadowKey")))).key(format!("{name}-shadow")).class("ins-shadow");
+/// What the field of a property shows: for a text of a language key,
+/// the language's text (its template, with the `{placeholders}`); else
+/// the property's value.
+fn shown_value(p: &Json) -> String {
+    match p.get("keyed").get("template").as_str() {
+        Some(t) => t.to_string(),
+        None => text_of(p.get("value")),
+    }
+}
+
+impl View {
+    /// Under a text property that comes from a language key: which key
+    /// and language the field edits, "edit only this node", the
+    /// placeholders of the text, and a warning when the text being typed
+    /// drops a placeholder that the node passes.
+    fn keyed_rows(&self, b: &mut Builder, refs: &mut Vec<Ref>, node: u64, p: &Json, name: &str, field: Ref) {
+        let k = p.get("keyed");
+        if k.is_null() {
+            return;
+        }
+        let (key, code) = (text_of(k.get("key")), text_of(k.get("language")));
+        let file = match (k.get("file").as_str(), k.get("writable").as_bool() == Some(true)) {
+            (Some(f), true) => format!(": {f}"),
+            (Some(f), false) => format!(": {f}, which cannot be written"),
+            (None, _) => ": given in code, Changes can export it".to_string(),
+        };
+        let what = if k.get("template").is_null() { format!("adds translation `{key}` ({code}){file}") } else { format!("editing translation `{key}` ({code}){file}") };
+        b.node("box").key(format!("{name}-keyed")).class("ins-keyed").children(|b| {
+            b.text(&what).key("what").class("ins-keyed-text");
+            button(b, refs, "own", Ref::OwnText { node, name: name.to_string() }, "edit only this node", "ins-btn ins-own");
+        });
+        let text = self.field_text(&field, &shown_value(p)).to_string();
+        if text.contains('{') {
+            b.node("box").key(format!("{name}-tpl")).class("ins-tpl").children(|b| {
+                for (i, (piece, param)) in template_pieces(&text).into_iter().enumerate() {
+                    b.text(piece).key(i).class(if param { "ins-param" } else { "ins-tpl-text" });
+                }
+            });
+        }
+        let shown = renderfi::placeholders(&text);
+        let lost: Vec<String> = k.get("args").items().iter().filter_map(Json::as_str).filter(|a| !shown.contains(a)).map(|a| format!("{{{a}}}")).collect();
+        if !lost.is_empty() {
+            b.text(&format!("the text drops {}, which the markup passes (text-args)", lost.join(", "))).key(format!("{name}-lost")).class("ins-warn");
+        }
+    }
+
+    /// The Lang tab: the language on show (a list to pick another), the
+    /// key on top in every language side by side, and every key with a
+    /// search, the keys of the selected subtree, and the languages that
+    /// miss a key.
+    fn translations(&self, b: &mut Builder, refs: &mut Vec<Ref>, j: &Json) {
+        let active = self.langs.get("active").as_str().unwrap_or("");
+        let languages = self.langs.get("languages").items();
+        if languages.is_empty() {
+            b.text("The app has no language tables. Load one with Ui::load_language_file: then its texts can be edited here.").key("none").class("ins-empty");
+            return;
+        }
+        // the language on show: a button that opens the list
+        b.node("box").key("which").class("ins-actions").children(|b| {
+            b.text("Language").class("ins-label");
+            let title = if active.is_empty() { "none (own texts) \u{25BE}".to_string() } else { format!("{active} \u{25BE}") };
+            button(b, refs, "menu", Ref::LangMenu, &title, if self.lang_open { "ins-btn ins-lang on" } else { "ins-btn ins-lang" });
+        });
+        if self.lang_open {
+            b.node("box").key("menu").class("ins-menu").set("role", "listbox").children(|b| {
+                for l in languages.iter().map(|l| (text_of(l.get("code")), l)).chain([(String::new(), &Json::Null)]) {
+                    let (code, info) = l;
+                    let file = match (info.get("file").as_str(), info.is_null()) {
+                        (_, true) => "every node shows its own text".to_string(),
+                        (Some(f), _) => format!("{f}  {} keys", text_of(info.get("keys"))),
+                        (None, _) => format!("from code  {} keys", text_of(info.get("keys"))),
+                    };
+                    let on = code == active;
+                    refs.push(Ref::UseLang(code.clone()));
+                    b.node("box").key(format!("use-{code}")).class(if on { "ins-option on" } else { "ins-option" }).id(&format!("ins-r{}", refs.len() - 1)).set("role", "option").set("selected", on).on_click("rf-inspector:do").children(|b| {
+                        b.text(if code.is_empty() { "none" } else { &code }).key("code").class("ins-option-code");
+                        b.text(&file).key("file").class("ins-option-file");
+                    });
+                }
+            });
+        }
+        // the key on top, in every language
+        if let Some(key) = &self.lang_key {
+            b.text(&format!("`{key}`  used by {} node{}", self.lang_users, if self.lang_users == 1 { "" } else { "s" })).key("key-head").class("ins-head");
+            for l in languages {
+                let code = text_of(l.get("code"));
+                let value = self.lang_row.get("values").get(&code).as_str();
+                let class = if value.is_none() { "ins-kv missing" } else { "ins-kv" };
+                b.node("box").key(format!("tr-{code}")).class(class).children(|b| {
+                    b.text(&code).key("code").class(if code == active { "ins-key set" } else { "ins-key" });
+                    let field = Ref::Trans { code: code.clone(), key: key.clone() };
+                    self.field(b, refs, field, "ins-value", value.unwrap_or(""), "missing: type the text and press Enter");
+                });
+                if l.get("file").is_null() {
+                    b.text(&format!("{code} was given in code: its changes cannot be saved to a file (Changes can export it)")).key(format!("code-{code}")).class("ins-note");
+                }
+            }
+        }
+        // every key
+        b.text("Keys").key("keys-head").class("ins-head");
+        b.node("box").key("filter").class("ins-line").children(|b| {
+            self.field(b, refs, Ref::LangSearch, "ins-field", &self.lang_search, "search keys and texts");
+            button(b, refs, "subtree", Ref::LangSubtree, "selected subtree", if self.lang_subtree { "ins-btn on" } else { "ins-btn" });
+        });
+        let keys = j.get("keys").items();
+        if keys.is_empty() {
+            b.text(if self.lang_subtree { "The selected node and the nodes inside it use no language key." } else { "No key fits the search." }).key("no-keys").class("ins-empty");
+        }
+        for row in keys.iter().take(MAX_KEYS) {
+            let key = text_of(row.get("key"));
+            let missing: Vec<String> = row.get("missing").items().iter().map(text_of).collect();
+            let shown = row.get("values").get(active).as_str().or_else(|| row.get("values").pairs().first().and_then(|(_, v)| v.as_str())).unwrap_or("");
+            let mut class = String::from("ins-lkey");
+            if !missing.is_empty() {
+                class.push_str(" missing");
+            }
+            if self.lang_key.as_deref() == Some(key.as_str()) {
+                class.push_str(" on");
+            }
+            refs.push(Ref::LangKey(key.clone()));
+            b.node("box").key(format!("k-{key}")).class(&class).id(&format!("ins-r{}", refs.len() - 1)).set("role", "button").on_click("rf-inspector:do").children(|b| {
+                b.text(&key).key("key").class("ins-lkey-name");
+                b.text(shown).key("text").class("ins-lkey-text");
+                if !missing.is_empty() {
+                    b.text(&format!("missing: {}", missing.join(", "))).key("missing").class("ins-lkey-missing");
+                }
+            });
+        }
+        if keys.len() > MAX_KEYS {
+            b.text(&format!("... {} more: search to find them", keys.len() - MAX_KEYS)).key("more").class("ins-more");
+        }
     }
 }
 
@@ -1068,7 +1317,7 @@ impl View {
                 continue;
             }
             let set = p.get("isSet").as_bool() == Some(true);
-            let value = text_of(p.get("value"));
+            let value = shown_value(p);
             let kind = text_of(p.get("kind"));
             let attr = |value: Option<String>| Ref::AttrSet { node, name: name.clone(), value };
             b.node("box").key(&name).class("ins-kv").children(|b| {
@@ -1108,7 +1357,7 @@ impl View {
                     button(b, refs, "reset", attr(None), "×", "ins-x");
                 }
             });
-            shadow_row(b, p, &name);
+            self.keyed_rows(b, refs, node, p, &name, Ref::Attr { node, name: name.clone() });
         }
     }
 

@@ -97,25 +97,27 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text .ins-class [1031 311 66x14] text=".statusbar"
     box .ins-rule-line [981 369.8 418x1]
     box .ins-tabs [981 370.8 418x26] role=tablist
-      box #ins-r32 .ins-tab [985 373.8 45x20] on-click="rf-inspector:do" role=tab
-        text [991 376.3 33x15] text="Styles"
-      box #ins-r33 .ins-tab [1031 373.8 72x20] on-click="rf-inspector:do" role=tab
-        text [1037 376.3 60x15] text="Computed"
-      box #ins-r34 .ins-tab [1104 373.8 51x20] on-click="rf-inspector:do" role=tab
-        text [1110 376.3 39x15] text="Layout"
-      box #ins-r35 .ins-tab [1156 373.8 50x20] on-click="rf-inspector:do" role=tab
-        text [1162 376.3 38x15] text="Access"
-      box #ins-r36 .ins-tab [1207 373.8 45x20] on-click="rf-inspector:do" role=tab
-        text [1213 376.3 33x15] text="Props"
-      box #ins-r37 .ins-tab .on [1253 373.8 79x20] on-click="rf-inspector:do" role=tab
-        text [1259 376.3 67x15] text="Changes (1)"
+      box #ins-r32 .ins-tab [985 373.8 41x20] on-click="rf-inspector:do" role=tab
+        text [989 376.3 33x15] text="Styles"
+      box #ins-r33 .ins-tab [1027 373.8 68x20] on-click="rf-inspector:do" role=tab
+        text [1031 376.3 60x15] text="Computed"
+      box #ins-r34 .ins-tab [1096 373.8 47x20] on-click="rf-inspector:do" role=tab
+        text [1100 376.3 39x15] text="Layout"
+      box #ins-r35 .ins-tab [1144 373.8 46x20] on-click="rf-inspector:do" role=tab
+        text [1148 376.3 38x15] text="Access"
+      box #ins-r36 .ins-tab [1191 373.8 41x20] on-click="rf-inspector:do" role=tab
+        text [1195 376.3 33x15] text="Props"
+      box #ins-r37 .ins-tab [1233 373.8 36x20] on-click="rf-inspector:do" role=tab
+        text [1237 376.3 28x15] text="Lang"
+      box #ins-r38 .ins-tab .on [1270 373.8 75x20] on-click="rf-inspector:do" role=tab
+        text [1274 376.3 67x15] text="Changes (1)"
     box .ins-panel [981 396.8 418x502.2]
       box .ins-actions [981 402.8 418x34]
-        box #ins-r38 .ins-btn [991 408.8 69x22] on-click="rf-inspector:do" role=button
+        box #ins-r39 .ins-btn [991 408.8 69x22] on-click="rf-inspector:do" role=button
           text [999 412.3 53x15] text="Revert all"
       box .ins-kv [981 436.8 418x22]
         text .ins-val [991 440.8 334x14] text="element.style { width: 120 }"
-        box #ins-r39 .ins-btn [1333 436.8 56x22] on-click="rf-inspector:do" role=button
+        box #ins-r40 .ins-btn [1333 436.8 56x22] on-click="rf-inspector:do" role=button
           text [1341 440.8 40x14] text="Revert"
       text .ins-head [981 458.8 418x22] text="As a CSS diff"
       text .ins-diff .note [981 480.8 418x14] text="/* modeler.rfml:57 */"

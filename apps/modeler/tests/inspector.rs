@@ -228,26 +228,36 @@ fn an_edit_in_the_panel_shows_in_the_app_without_more_input() {
     let red = app.app_pixels();
     assert_ne!(after, red, "the new color is not in the app's picture");
 
-    // a text with a language key: the language's text is what shows, and
-    // the panel says so instead of changing nothing without a word
+    // a text with a language key: the field holds the language's text, and
+    // an edit changes the key's text in the language, for every node with it
     let keyed = app.ui.select(".toolbar button text").unwrap()[0];
     app.inspector.select(&app.ui, Some(keyed));
     app.turn();
     app.click_part("ins-tab", Some("Props"));
-    assert!(app.texts("ins-shadow").iter().any(|t| t.contains("shows \"Select\"") && t.contains("text-key=\"tool.select\"")), "{:?}", app.texts("ins-shadow"));
+    assert!(app.texts("ins-keyed-text").iter().any(|t| t.contains("editing translation `tool.select` (en): lang/en.lang")), "{:?}", app.texts("ins-keyed-text"));
+    let users = app.ui.key_usage("tool.select");
+    assert!(users.len() >= 3, "{users:?}");
     let before = app.app_pixels();
     app.edit_value("text", "Pick");
-    assert_eq!(app.ui.get(keyed, "text").unwrap().as_str(), Some("Pick"));
-    assert_eq!(app.ui.shown_text(keyed), "Select");
-    let note = app.texts("ins-flash").join(" ");
-    assert!(note.contains("text-key=\"tool.select\" wins") && note.contains("lang/en.lang"), "{note}");
-    // without the key, the text that was typed shows
-    app.edit_value("text-key", "");
-    app.turn();
-    assert_eq!(app.ui.shown_text(keyed), "Pick");
+    assert_eq!(app.ui.translate("tool.select"), Some("Pick"));
+    assert_eq!(app.ui.get(keyed, "text").unwrap().as_str(), Some("Select"), "the node's own text stays");
+    for (node, prop) in &users {
+        if prop == "text-key" {
+            assert_eq!(app.ui.shown_text(*node), "Pick");
+        }
+    }
     assert_ne!(before, app.app_pixels(), "the new text is not in the app's picture");
-    assert!(app.texts("ins-shadow").is_empty());
+    assert!(app.texts("ins-flash").is_empty(), "{:?}", app.texts("ins-flash"));
+    // "edit only this node": the key goes, the node keeps the text as its own
+    app.click_part("ins-own", None);
+    assert_eq!(app.ui.language_key_of(keyed, "text"), None);
+    assert_eq!(app.ui.shown_text(keyed), "Pick");
+    app.edit_value("text", "Mine");
+    assert_eq!((app.ui.shown_text(keyed).as_str(), app.ui.translate("tool.select")), ("Mine", Some("Pick")));
+    assert!(app.texts("ins-keyed-text").iter().all(|t| !t.contains("tool.select")));
     assert_eq!(app.inspector.take_warnings(), Vec::<String>::new());
+    // (the app draws what it has now)
+    let red = app.app_pixels();
 
     // through the protocol: the app's loop sees that it must draw (it asks
     // `needs_render` after the tools' frame), with no input at all
@@ -256,4 +266,79 @@ fn an_edit_in_the_panel_shows_in_the_app_without_more_input() {
     assert!(set.get("note").is_null());
     assert!(app.ui.needs_render(W, H), "a property set through the protocol asks for no frame");
     assert_ne!(red, app.app_pixels());
+}
+
+/// The Props panel shows a text's placeholders; the Lang tab has every
+/// language side by side, a list to switch the app's language, the keys
+/// that some language misses, and the keys of the selected subtree.
+#[test]
+fn the_lang_tab_edits_every_language() {
+    let mut app = App::new();
+    app.inspector.open(&mut app.ui).unwrap();
+    // the status text: a template whose placeholders the markup passes
+    let status = app.ui.select(".statusbar text").unwrap().into_iter().find(|n| app.ui.language_key_of(*n, "text").is_some_and(|(_, k)| k == "status.selection")).expect("the status text");
+    app.inspector.select(&app.ui, Some(status));
+    app.turn();
+    app.click_part("ins-tab", Some("Props"));
+    assert_eq!(app.texts("ins-param"), ["{name}", "{verts}"]);
+    app.edit_value("text", "{name}: {verts} points");
+    assert_eq!(app.ui.shown_text(status), "Cube: 8 points");
+    assert!(app.texts("ins-warn").is_empty());
+    // a text that drops a placeholder the markup passes: it is said
+    app.edit_value("text", "{name} only");
+    assert_eq!(app.ui.shown_text(status), "Cube only");
+    assert!(app.texts("ins-flash").join(" ").contains("{verts}"), "{:?}", app.texts("ins-flash"));
+    assert!(app.texts("ins-warn").join(" ").contains("drops {verts}"), "{:?}", app.texts("ins-warn"));
+
+    // the Lang tab: the key of the selected node on top, in every language
+    app.click_part("ins-tab", Some("Lang"));
+    assert!(app.texts("ins-head").iter().any(|t| t.contains("`status.selection`  used by 1 node")), "{:?}", app.texts("ins-head"));
+    let field = |app: &App, code: &str| app.inspector.ui().unwrap().get(app.value_field(code), "text").unwrap().as_str().unwrap_or_default().to_string();
+    assert_eq!((field(&app, "en"), field(&app, "de")), ("{name} only".to_string(), "{name} ausgewählt · {verts} Eckpunkte".to_string()));
+    // a language that is not on show is edited beside the active one
+    app.edit_value("de", "{name} gewählt");
+    assert_eq!(app.ui.language_table("de").unwrap()["status.selection"], "{name} gewählt");
+    assert_eq!(app.ui.shown_text(status), "Cube only");
+    // the language list switches the app's language
+    app.scroll_to_top();
+    app.click_part("ins-lang", None);
+    app.click_part("ins-option", Some("lang/de.lang"));
+    assert_eq!(app.ui.language(), Some("de"));
+    assert_eq!(app.ui.shown_text(status), "Cube gewählt");
+    // right to left: Arabic
+    app.scroll_to_top();
+    app.click_part("ins-lang", None);
+    app.click_part("ins-option", Some("lang/ar.lang"));
+    app.edit_value("ar", "تم تحديد {name} فقط");
+    assert_eq!(app.ui.shown_text(status), "تم تحديد Cube فقط");
+    assert_eq!(field(&app, "ar"), "تم تحديد {name} فقط");
+    // a key that some languages miss is marked in the list
+    let set = app.inspector.agent.call(&mut app.ui, "Language.setTranslation", &rf_app::rf_inspect::Json::obj([("key", "extra.hint".into()), ("text", "Only in English".into()), ("code", "en".into())])).unwrap();
+    assert_eq!(set.get("key").as_str(), Some("extra.hint"));
+    app.scroll_to_top();
+    let search = app.part("ins-field", None);
+    let (x, y) = app.panel_point(search);
+    app.click(x, y);
+    app.send(Input::Text("extra".into()));
+    assert_eq!(app.texts("ins-lkey-name"), ["extra.hint"]);
+    assert_eq!(app.texts("ins-lkey-missing"), ["missing: ar, de"]);
+    // a click puts a key on top; only the keys of the selected subtree
+    app.click_part("ins-lkey", Some("extra.hint"));
+    assert!(app.texts("ins-head").iter().any(|t| t.contains("`extra.hint`  used by 0 nodes")));
+    // (the key on top moved the search field down)
+    let (x, y) = app.panel_point(app.part("ins-field", None));
+    app.click(x, y);
+    app.send(Input::Key { key: Key::Char('a'), pressed: true, mods: Modifiers { ctrl: true, ..Modifiers::default() } });
+    app.send(Input::Key { key: Key::Backspace, pressed: true, mods: Modifiers::default() });
+    let search = app.part("ins-field", None);
+    assert_eq!(app.inspector.ui().unwrap().get(search, "text").unwrap().as_str(), Some(""));
+    app.click_part("ins-btn", Some("selected subtree"));
+    assert_eq!(app.texts("ins-lkey-name"), ["status.selection"]);
+    // no language at all: every node shows its own text
+    app.scroll_to_top();
+    app.click_part("ins-lang", None);
+    app.click_part("ins-option", Some("none"));
+    assert_eq!(app.ui.language(), None);
+    assert_eq!(app.ui.shown_text(status), "Cube selected · 8 vertices");
+    assert_eq!(app.inspector.take_warnings(), Vec::<String>::new());
 }

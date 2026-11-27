@@ -144,6 +144,17 @@ impl App {
         self.send(Input::Key { key: Key::Enter, pressed: true, mods: Modifiers::default() });
     }
 
+    /// Turn the wheel over the panel's content until its top shows.
+    pub fn scroll_to_top(&mut self) {
+        let content = self.inspector.node("content").expect("the panel is open");
+        let ui = self.inspector.ui().unwrap_or(&self.ui);
+        let area = ui.box_model(content).unwrap().border;
+        self.send(Input::PointerMove { x: area.x + 20.0, y: area.y + 20.0 });
+        for _ in 0..10 {
+            self.send(Input::Wheel { dx: 0.0, dy: -400.0 });
+        }
+    }
+
     /// The app's own picture (without the inspector over it) as a number
     /// that changes when a pixel changes.
     pub fn app_pixels(&mut self) -> u64 {
