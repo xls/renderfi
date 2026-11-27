@@ -811,14 +811,17 @@ impl Ui {
         !hosts.hosts.is_empty() && hosts.hosts.get(&node).is_some_and(|h| h.wanted)
     }
 
-    /// Give the parts of the part host `node`. Rectangles are window
-    /// coordinates (`Ui::screen_rect` of the nodes the host made).
-    /// `CSS variables` given with [`InspectBuilder::var`] are read at `node`.
-    pub fn put_parts(&mut self, node: NodeId, build: impl FnOnce(&mut InspectBuilder)) {
-        let vars = self.frame.vars_of(node).cloned();
-        let mut b = InspectBuilder::new(vars.as_deref());
-        build(&mut b);
-        let parts = b.finish();
+    /// Give the parts of the part host `node`: `build` gets the UI to read
+    /// and the builder. Rectangles are window coordinates
+    /// (`Ui::screen_rect` of the nodes the host made). CSS variables given
+    /// with [`InspectBuilder::var`] are read at `node`.
+    pub fn put_parts(&mut self, node: NodeId, build: impl FnOnce(&Ui, &mut InspectBuilder)) {
+        let parts = {
+            let ui: &Ui = self;
+            let mut b = InspectBuilder::new(ui.frame.vars_of(node).map(|v| &**v));
+            build(ui, &mut b);
+            b.finish()
+        };
         let hosts = self.tools.hosts.get_mut();
         let host = hosts.hosts.entry(node).or_default();
         host.wanted = false;
@@ -972,3 +975,7 @@ pub fn parts_text(parts: &[Part]) -> String {
     lines(parts, 0, &mut out);
     out
 }
+
+#[cfg(test)]
+#[path = "parts_tests.rs"]
+mod tests;

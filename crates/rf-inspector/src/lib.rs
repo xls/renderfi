@@ -431,7 +431,7 @@ impl Inspector {
 
     /// After input went to the UI the panel is in: do what its actions ask
     /// for, and mark the node of the tree row under the pointer.
-    fn after_input(&mut self, app: &mut Ui, commands: Vec<view::Command>, hovered: Option<u64>) {
+    fn after_input(&mut self, app: &mut Ui, commands: Vec<view::Command>, hovered: Option<String>) {
         // (what the panel did to the app shows in the app's next frame)
         self.place.app_redraw |= self.agent.editing() && !commands.is_empty();
         if self.view.run(&mut self.agent, &mut self.place, app, commands) {
@@ -527,8 +527,12 @@ impl Inspector {
         if pick != self.view.pick_seen {
             self.view.pick_seen = pick;
             let picked = self.agent.picked();
-            self.view.select(app, picked);
-            self.view.picked(picked);
+            // a pick on a part of a native widget selects the part
+            match (picked, self.agent.picked_part()) {
+                (Some(owner), Some(part)) => self.view.select_part(app, owner, part),
+                _ => self.view.select(app, picked),
+            }
+            self.view.picked(picked, self.agent.picked_part());
             if !self.place.open {
                 let _ = self.open(app);
             }
