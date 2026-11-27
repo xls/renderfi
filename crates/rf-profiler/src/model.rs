@@ -93,6 +93,8 @@ pub struct Model {
     pub rows: Vec<ZoneStat>,
     /// Counts changes the widgets and the toolbar have to show.
     pub version: u64,
+    /// The memory pane (memory.rs).
+    pub memory: crate::memory::MemoryModel,
 }
 
 impl Model {
@@ -112,6 +114,7 @@ impl Model {
             filter: String::new(),
             rows: Vec::new(),
             version: 0,
+            memory: Default::default(),
         }
     }
 
