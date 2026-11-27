@@ -7,7 +7,7 @@
 //! map) the first time one of its glyphs is used. Text that the app's fonts
 //! cover never touches any of this.
 
-use crate::system::{FontIndex, Want};
+use crate::system::{FontIndex, Want, weight_distance};
 use crate::{Fit, Font, FontBytes, FontId, GlyphId, GlyphKind, OutlineSink};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -86,6 +86,8 @@ pub struct FontCollection {
 struct Memo {
     styled: HashMap<(u32, bool, bool), FontId>,
     families: HashMap<(u32, bool, bool), FontId>,
+    /// `styled_weight` so far: (font, weight, italic) -> face.
+    weighted: HashMap<(u32, u16, bool), FontId>,
 }
 
 impl FontCollection {
@@ -172,6 +174,60 @@ impl FontCollection {
             m.styled.insert(key, id);
         }
         id
+    }
+
+    /// The face of `base`'s family for a CSS `font-weight` (100 to 900) and
+    /// style. The family's face with the nearest weight by the CSS rule
+    /// ([`weight_distance`]) is used: an added font, else an installed one.
+    /// When 600 or more is wanted and the nearest face is lighter than 600,
+    /// the face is made bold by drawing ([`FontId::BOLD`]), as browsers do;
+    /// italic likewise ([`FontId::OBLIQUE`]). Lighter weights that a family
+    /// lacks are not made: the nearest face is used as it is. A variable
+    /// font counts as one face with its default weight (its `wght` axis is
+    /// not read). Remembered, so cheap to call often.
+    pub fn styled_weight(&self, base: FontId, weight: u16, italic: bool) -> FontId {
+        let key = (base.0, weight, italic);
+        if let Some(id) = self.memo.read().ok().and_then(|m| m.weighted.get(&key).copied()) {
+            return id;
+        }
+        let face = FontId(base.0 & !SYNTH);
+        let traits = self.get(face).map(Font::traits).unwrap_or_default();
+        // the base itself, made bold or slanted as far as it must be
+        let flags = if weight >= 600 && traits.weight < 600 { FontId::BOLD } else { 0 } | if italic && !traits.italic { FontId::OBLIQUE } else { 0 };
+        let made = face.with(flags);
+        let named = self.names.get(face.face().0 as usize).filter(|n| !n.is_empty() && base.0 & FontId::SYSTEM == 0);
+        let id = match named.and_then(|name| self.match_family(name, weight, italic)) {
+            // another face of the family: when it is nearer to the wanted weight, or needs less making up
+            Some(other) => {
+                let other_weight = self.get(other).map_or(400, |f| f.traits().weight);
+                let nearer = weight_distance(other_weight, weight) < weight_distance(traits.weight, weight);
+                let less_made = (other.0 & SYNTH).count_ones() < flags.count_ones();
+                if nearer || less_made { other } else { made }
+            }
+            None => made,
+        };
+        if let Ok(mut m) = self.memo.write() {
+            m.weighted.insert(key, id);
+        }
+        id
+    }
+
+    /// [`FontCollection::match_css`] for a CSS `font-weight` (100 to 900).
+    pub fn match_css_weight(&self, list: &str, weight: u16, italic: bool, sans: FontId, mono: FontId) -> FontId {
+        for name in list.split(',') {
+            let name = name.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+            match name.to_ascii_lowercase().as_str() {
+                "" => {}
+                "sans" | "sans-serif" | "system-ui" | "ui-sans-serif" => return self.styled_weight(sans, weight, italic),
+                "mono" | "monospace" | "ui-monospace" => return self.styled_weight(mono, weight, italic),
+                _ => {
+                    if let Some(id) = self.match_family(name, weight, italic) {
+                        return id;
+                    }
+                }
+            }
+        }
+        self.styled_weight(sans, weight, italic)
     }
 
     /// The font for a CSS `font-family` list (`"Noto Sans", sans-serif`),
@@ -335,10 +391,10 @@ impl FontCollection {
     pub fn match_family(&self, family: &str, weight: u16, italic: bool) -> Option<FontId> {
         let want = Want { weight, italic, ..Want::default() };
         let name = family.to_lowercase();
-        // an added font: the nearest weight, the wanted slant first
+        // an added font: the wanted slant first, then the nearest weight by the CSS rule
         let own = (0..self.fonts.len()).filter(|&i| self.names[i] == name).min_by_key(|&i| {
             let t = self.fonts[i].traits();
-            (t.italic != italic, t.weight.abs_diff(weight))
+            (t.italic != italic, weight_distance(t.weight, weight))
         });
         let own = own.map(|i| {
             let t = self.fonts[i].traits();

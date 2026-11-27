@@ -444,12 +444,297 @@ vec4 blend_onto(uint mode, vec4 src, vec4 dst) {
     return vec4(color, src.a + dst.a - src.a * dst.a);
 }
 
+// ---- styled boxes and box shadows ---------------------------------------------
+// A box with a radius per corner (quarter ellipses), a gradient fill and a
+// border per side, and a box shadow with such corners. The numbers are in
+// the clip table (see rf-render/src/gpu/boxes.rs); the shapes are the ones
+// of rf-render/src/styled.rs.
+
+const uint KIND_BOX = 8u;         // a box with a radius per corner, a gradient, a border per side
+const uint KIND_BOX_SHADOW = 9u;  // a box shadow with a radius per corner, outside or inside
+const uint BOX_FILL_MASK = 3u;    // 0: v_color0, 1: linear gradient, 2: radial gradient
+const uint BOX_REPEAT = 4u;       // the gradient repeats
+const uint BOX_SIDE_COLORS = 8u;  // the next entry has a color per side (else v_border)
+const uint BOX_PATTERN = 16u;     // a side is dashed or dotted
+const uint BOX_BORDER = 32u;      // there is a border
+const uint SHADOW_INSIDE = 1u;    // an inset shadow: only inside the cut box
+const uint SHADOW_OUTSIDE = 2u;   // nothing under the cut box
+
+// The pixel center in the pixels of the instance's shape. Sets `inverse`.
+vec2 box_space(vec2 p) {
+    if ((v_kind & KIND_LOCAL) != 0u) {
+        return to_local(p, clips[v_kind >> CLIP_SHIFT]);
+    }
+    inverse = vec4(1.0, 0.0, 0.0, 1.0);
+    return p;
+}
+
+// The part of the pixel the clips leave. Call it last: it changes `inverse`.
+float box_clip(vec2 p, vec2 q) {
+    if ((v_kind & KIND_LOCAL) != 0u) {
+        return transformed_clip(p, q, clips[v_kind >> CLIP_SHIFT]);
+    }
+    return min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+}
+
+// Part of the pixel inside a box whose corners are quarter ellipses. `rx`
+// and `ry` are the radii across and down: top left, top right, bottom
+// right, bottom left. Exact on the straight edges, very close on the curves.
+float radii_coverage(vec2 q, vec4 r, vec4 rx, vec4 ry) {
+    vec2 half_size = (r.zw - r.xy) * 0.5;
+    if (half_size.x <= 0.0 || half_size.y <= 0.0) {
+        return 0.0;
+    }
+    vec2 d = q - (r.xy + r.zw) * 0.5;
+    float box = local_slab(vec2(1.0, 0.0), half_size.x, d.x) * local_slab(vec2(0.0, 1.0), half_size.y, d.y);
+    for (int i = 0; i < 4; i++) {
+        vec2 rad = vec2(rx[i], ry[i]);
+        // which way the corner points, and the pixel seen from the center of its ellipse
+        vec2 dir = vec2((i == 1 || i == 2) ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0);
+        vec2 corner = vec2(dir.x > 0.0 ? r.z : r.x, dir.y > 0.0 ? r.w : r.y);
+        vec2 c = (q - corner) * dir + rad;
+        if (rad.x > 0.0 && rad.y > 0.0 && c.x > 0.0 && c.y > 0.0) {
+            vec2 k = c / rad; // on the unit circle when the pixel is on the ellipse
+            vec2 g = k / rad;
+            float len = length(k);
+            float dist = (len - 1.0) * len / length(g); // to the ellipse, positive outside
+            return min(box, local_half_plane(normalize(g) * dir, -dist));
+        }
+    }
+    return box;
+}
+
+// The premultiplied color of stop `i` of a gradient. Five stops sit in
+// each clip table entry from `base` on.
+vec4 box_stop(uint base, int i) {
+    Clip s = clips[base + uint(i / 5)];
+    int k = i - (i / 5) * 5;
+    return k == 0 ? s.bounds : (k == 1 ? s.round : (k == 2 ? s.local : (k == 3 ? s.transform : s.round_space)));
+}
+
+// The position of stop `i` of a gradient.
+float box_stop_at(uint base, int i) {
+    Clip s = clips[base + uint(i / 5)];
+    int k = i - (i / 5) * 5;
+    return k == 4 ? s.round_rest.x : s.rest[k];
+}
+
+// The fill of a box at `q`: premultiplied. `e` is the box's first entry
+// and `base` the entry of its first stops.
+vec4 box_fill(vec2 q, Clip e, uint base, uint flags) {
+    uint kind = flags & BOX_FILL_MASK;
+    if (kind == 0u) {
+        return v_color0;
+    }
+    float t;
+    if (kind == 1u) {
+        vec2 along = e.rest.zw - e.rest.xy; // from the first point to the second
+        t = dot(q - e.rest.xy, along) / max(dot(along, along), 1e-12);
+    } else {
+        t = length((q - e.rest.xy) / max(e.rest.zw, vec2(1e-6)));
+    }
+    int count = int(e.round_rest.x);
+    float o0 = box_stop_at(base, 0);
+    vec4 c0 = box_stop(base, 0);
+    if ((flags & BOX_REPEAT) != 0u) {
+        float span = box_stop_at(base, count - 1) - o0;
+        if (span > 0.0) {
+            t = o0 + (t - o0) - span * floor((t - o0) / span);
+        }
+    }
+    if (t <= o0) {
+        return c0;
+    }
+    for (int i = 1; i < 20; i++) {
+        if (i >= count) {
+            break;
+        }
+        float o1 = box_stop_at(base, i);
+        vec4 c1 = box_stop(base, i);
+        if (t <= o1) {
+            return mix(c0, c1, (t - o0) / max(o1 - o0, 1e-6));
+        }
+        c0 = c1;
+        o0 = o1;
+    }
+    return c0;
+}
+
+// How much of a dashed (style 1) or dotted (style 2) side shows at `q`:
+// 0 to 1. `side`: 0 top, 1 right, 2 bottom, 3 left; `width` is its width.
+float side_pattern(int side, float style, vec2 q, vec4 r, float width) {
+    bool across = side == 0 || side == 2;
+    float along = across ? q.x - r.x : q.y - r.y;
+    float len = across ? r.z - r.x : r.w - r.y;
+    float deep = side == 0 ? q.y - r.y : (side == 1 ? r.z - q.x : (side == 2 ? r.w - q.y : q.x - r.x));
+    // local pixels per device pixel along the side
+    float unit = max(across ? length(inverse.xz) : length(inverse.yw), 1e-6);
+    if (style < 1.5) {
+        float count = max(floor((len / max(width, 1e-6) + 1.0) / 3.0 + 0.51), 1.0);
+        float period = len / (count - 1.0 / 3.0);
+        float dash = period * 2.0 / 3.0;
+        float m = along - period * floor(along / period);
+        return clamp(min(m, dash - m) / unit + 0.5, 0.0, 1.0);
+    }
+    float count = max(floor(len / (2.0 * max(width, 1e-6)) + 0.51), 1.0);
+    float first = count < 2.0 ? len * 0.5 : width * 0.5;
+    float dot_step = count < 2.0 ? max(len, 1.0) : (len - width) / (count - 1.0);
+    float i = clamp(floor((along - first) / dot_step + 0.5), 0.0, count - 1.0);
+    float dist = length(vec2(along - (first + i * dot_step), deep - width * 0.5));
+    return clamp((width * 0.5 - dist) / unit + 0.5, 0.0, 1.0);
+}
+
+// The border of a box at `q`, before the ring's shape cuts it:
+// premultiplied. The side a pixel belongs to is the one it is least deep
+// in, counted in widths of each side, so two sides meet on the line from
+// the outer corner to the inner corner. `w`: the widths, top right bottom left.
+vec4 box_border(vec2 q, vec4 r, vec4 w, Clip e, uint index, uint flags) {
+    if ((flags & (BOX_SIDE_COLORS | BOX_PATTERN)) == 0u) {
+        return v_border;
+    }
+    vec4 depth = vec4(q.y - r.y, r.z - q.x, r.w - q.y, q.x - r.x);
+    int first = 0;
+    int second = 0;
+    float s1 = 1e9;
+    float s2 = 1e9;
+    for (int i = 0; i < 4; i++) {
+        float s = w[i] > 0.0 ? depth[i] / w[i] : 1e9;
+        if (s < s1) {
+            s2 = s1;
+            second = first;
+            s1 = s;
+            first = i;
+        } else if (s < s2) {
+            s2 = s;
+            second = i;
+        }
+    }
+    vec4 result = vec4(0.0);
+    // the nearest side, and a little of the next one on the pixels of the join
+    float unit = max(0.5 * (length(inverse.xz) + length(inverse.yw)), 1e-6);
+    float share = 1.0;
+    if (s2 < 1e8) {
+        float slope = sqrt(1.0 / (w[first] * w[first]) + 1.0 / (w[second] * w[second]));
+        share = clamp(0.5 + (s2 - s1) / slope / unit, 0.0, 1.0);
+    }
+    for (int n = 0; n < 2; n++) {
+        int side = n == 0 ? first : second;
+        float part = n == 0 ? share : 1.0 - share;
+        if (part <= 0.0) {
+            continue;
+        }
+        vec4 color = v_border;
+        if ((flags & BOX_SIDE_COLORS) != 0u) {
+            Clip colors = clips[index + 1u];
+            color = side == 0 ? colors.bounds : (side == 1 ? colors.round : (side == 2 ? colors.local : colors.transform));
+        }
+        float style = e.round_space[side];
+        if (style > 0.5) {
+            color *= side_pattern(side, style, q, r, w[side]);
+        }
+        result += color * part;
+    }
+    return result;
+}
+
+// A styled box (KIND_BOX): the fill, and the border over it.
+vec4 styled_box(vec2 p, uint flags) {
+    uint index = uint(v_texel.x);
+    Clip e = clips[index];
+    vec2 q = box_space(p);
+    vec4 r = e.bounds;
+    float outer = radii_coverage(q, r, e.round, e.local);
+    uint base = index + ((flags & BOX_SIDE_COLORS) != 0u ? 2u : 1u);
+    vec4 color = box_fill(q, e, base, flags) * outer;
+    if ((flags & BOX_BORDER) != 0u) {
+        vec4 w = e.transform;
+        vec4 inside = vec4(r.xy + w.wx, r.zw - w.yz);
+        float inner = min(outer, radii_coverage(q, inside, max(e.round - w.wyyw, 0.0), max(e.local - w.xxzz, 0.0)));
+        vec4 border = box_border(q, r, w, e, index, flags) * (outer - inner);
+        color = border + color * (1.0 - border.a); // border over fill
+    }
+    return color * box_clip(p, q);
+}
+
+// How far a blurred box reaches to one side in the row `top` below its top
+// edge and `bottom` above its bottom edge. `above` and `below` are the
+// radii (across, down) of that side's upper and lower corner.
+float radii_reach(float top, float bottom, float half_width, vec2 above, vec2 below) {
+    vec2 rad = vec2(0.0);
+    float into = 0.0;
+    if (above.x > 0.0 && above.y > 0.0 && top < above.y) {
+        rad = above;
+        into = top;
+    } else if (below.x > 0.0 && below.y > 0.0 && bottom < below.y) {
+        rad = below;
+        into = bottom;
+    } else {
+        return half_width;
+    }
+    float delta = (rad.y - into) / rad.y;
+    return half_width - rad.x + rad.x * sqrt(max(1.0 - delta * delta, 0.0));
+}
+
+// One row of a blurred box with a radius per corner: `y` is the row's
+// height from the middle, `x` where it is seen from.
+float radii_shadow_row(float x, float y, float sigma, vec2 half_size, vec4 rx, vec4 ry) {
+    float top = half_size.y + y;
+    float bottom = half_size.y - y;
+    float left = radii_reach(top, bottom, half_size.x, vec2(rx.x, ry.x), vec2(rx.w, ry.w));
+    float right = radii_reach(top, bottom, half_size.x, vec2(rx.y, ry.y), vec2(rx.z, ry.z));
+    float k = 0.70710678 / sigma;
+    return 0.5 * erf1((x + left) * k) - 0.5 * erf1((x - right) * k);
+}
+
+// How dark the blurred box `r` is at `q` (the method of `shadow_alpha`).
+float radii_shadow(vec2 q, vec4 r, vec4 rx, vec4 ry, float sigma) {
+    if (sigma < 0.01) {
+        return radii_coverage(q, r, rx, ry);
+    }
+    vec2 half_size = (r.zw - r.xy) * 0.5;
+    if (half_size.x <= 0.0 || half_size.y <= 0.0) {
+        return 0.0;
+    }
+    vec2 d = q - (r.xy + r.zw) * 0.5;
+    float low = d.y - half_size.y, high = d.y + half_size.y;
+    float start = clamp(-3.0 * sigma, low, high);
+    float end = clamp(3.0 * sigma, low, high);
+    float row_step = (end - start) / 4.0;
+    float t = start + row_step * 0.5;
+    float value = 0.0;
+    for (int i = 0; i < 4; i++) {
+        value += radii_shadow_row(d.x, d.y - t, sigma, half_size, rx, ry) * gaussian(t, sigma) * row_step;
+        t += row_step;
+    }
+    return clamp(value, 0.0, 1.0);
+}
+
+// A box shadow (KIND_BOX_SHADOW): the blurred shape, or what is not in it
+// (an inset shadow), with the cut box left out or kept.
+vec4 box_shadow(vec2 p, uint flags) {
+    Clip e = clips[uint(v_texel.x)];
+    vec2 q = box_space(p);
+    float alpha = radii_shadow(q, e.bounds, e.round, e.local, e.round_rest.x);
+    if ((flags & (SHADOW_INSIDE | SHADOW_OUTSIDE)) != 0u) {
+        float cut = radii_coverage(q, e.transform, e.rest, e.round_space);
+        alpha = (flags & SHADOW_INSIDE) != 0u ? (1.0 - alpha) * cut : alpha * (1.0 - cut);
+    }
+    return v_color0 * (alpha * box_clip(p, q));
+}
+
 // An effect instance: v_texel.x is the index of its parameters in the clip
 // table, v_texel.y its flags.
 vec4 effect(vec2 p) {
     uint flags = uint(v_texel.y);
-    if ((v_kind & 0xFFu) == KIND_BLUR) {
+    uint what = v_kind & 0xFFu;
+    if (what == KIND_BLUR) {
         return blur_pass(ivec2(p), flags);
+    }
+    if (what == KIND_BOX) {
+        return styled_box(p, flags);
+    }
+    if (what == KIND_BOX_SHADOW) {
+        return box_shadow(p, flags);
     }
     // where the textures are read, and how much of the pixel the shape and the clip cover
     vec2 at = p;

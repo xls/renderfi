@@ -4,6 +4,7 @@ use crate::damage::{DamageTracker, Hash128, Item, PixelRect, TextBounds, View};
 use crate::effect::{self, BlendMode, FilterOp, Layer, Matrix3d};
 use crate::effect_cpu::{self, Edge, Pixels};
 use crate::glyph::TextRender;
+use crate::styled::{BorderStyle, BoxFill, BoxShadow, Radii, ShadowCut, StyledBox};
 use crate::{Cmd, DisplayList, Fill, FillRule, GlyphInstance, LineCap, LineJoin, Paint, PathVerb, Rect, Spread, StrokeStyle, Transform};
 use fatmap_sys as fm;
 use rf_text::{FontCollection, OutlineSink};
@@ -1116,6 +1117,22 @@ impl FatmapRenderer {
                         fm::fm2d_draw_image_scaled(ctx, surface, rect.x, rect.y, rect.width, rect.height);
                         fm::fm2d_set_global_alpha(ctx, 1.0);
                     }
+                    Cmd::StyledBox(b) => {
+                        if !pass.begin(false) {
+                            continue;
+                        }
+                        let mut b = (**b).clone();
+                        b.move_by(dx, dy);
+                        self.draw_styled_box(ctx, &b);
+                    }
+                    Cmd::BoxShadow(shadow) => {
+                        if !pass.begin(true) {
+                            continue;
+                        }
+                        let mut shadow = **shadow;
+                        shadow.move_by(dx, dy);
+                        self.draw_box_shadow(ctx, &shadow, scale, pass.transforms.last());
+                    }
                     Cmd::Shadow { rect, radius, blur, color } => {
                         // an image on whole pixels, unless a transform moves it
                         if !pass.begin(true) {
@@ -1134,7 +1151,8 @@ impl FatmapRenderer {
                         if w > 8192 || h > 8192 {
                             continue;
                         }
-                        let key = (w, h, r.to_bits(), sigma.to_bits(), *color);
+                        let mut key: ShadowKey = [0; 32];
+                        key[..5].copy_from_slice(&[w, h, r.to_bits(), sigma.to_bits(), *color]);
                         let frame = self.frame;
                         let bytes = &mut self.shadow_bytes;
                         let entry = self.shadows.entry(key).or_insert_with(|| {
@@ -1155,6 +1173,170 @@ impl FatmapRenderer {
                     }
                 }
             }
+        }
+    }
+
+    /// `Cmd::StyledBox`: the fill, then the border over it, as fatmap paths.
+    ///
+    /// # Safety
+    /// `ctx` must be a live fatmap canvas.
+    unsafe fn draw_styled_box(&mut self, ctx: *mut fm::fm2d_ctx, b: &StyledBox) {
+        let r = &b.rect;
+        let radii = b.radii.clamped(r.width, r.height);
+        let widths = b.widths();
+        unsafe {
+            let outer = Path2D::new();
+            path_radii(outer.0, r, &radii);
+            if b.fill.is_visible() {
+                match &b.fill {
+                    BoxFill::None => {}
+                    BoxFill::Solid(c) => fm::fm2d_set_fill_color(ctx, *c),
+                    BoxFill::Linear { from, to, stops, repeating } => {
+                        let (stops, first, last) = fatmap_stops(stops, *repeating);
+                        let at = |k: f32| (from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k);
+                        let (a, z) = (at(first), at(last));
+                        let paint = fm::fm2d_paint_linear(a.0, a.1, z.0, z.1);
+                        self.use_gradient(ctx, paint, &stops, *repeating);
+                    }
+                    BoxFill::Radial { center, radii: (rx, ry), stops, repeating } => {
+                        let (stops, first, last) = fatmap_stops(stops, *repeating);
+                        // a circle around 0 0, made an ellipse and moved by the paint's transform
+                        let paint = fm::fm2d_paint_radial(0.0, 0.0, first, 0.0, 0.0, last);
+                        fm::fm2d_paint_set_transform(paint, &fm::fm_affine { a: rx.max(1e-6), b: 0.0, c: 0.0, d: ry.max(1e-6), e: center.0, f: center.1 });
+                        self.use_gradient(ctx, paint, &stops, *repeating);
+                    }
+                }
+                fm::fm2d_fill_path(ctx, outer.0, fm::FM_FILL_NONZERO);
+            }
+            if widths != [0.0; 4] {
+                // the ring between the outer and the inner edge
+                let ring = Path2D::new();
+                path_radii(ring.0, r, &radii);
+                let inner = Rect::new(r.x + widths[3], r.y + widths[0], r.width - widths[1] - widths[3], r.height - widths[0] - widths[2]);
+                if !inner.is_empty() {
+                    path_radii(ring.0, &inner, &radii.inset(widths));
+                }
+                if let Some((_, color)) = b.uniform_border() {
+                    fm::fm2d_set_fill_color(ctx, color);
+                    fm::fm2d_fill_path(ctx, ring.0, fm::FM_FILL_EVENODD);
+                } else {
+                    let mut done = [false; 4];
+                    for side in 0..4 {
+                        if done[side] || widths[side] <= 0.0 {
+                            continue;
+                        }
+                        let (style, color) = (b.border[side].style, b.border[side].color);
+                        // the part of the box that belongs to this side; solid
+                        // sides of one color are drawn together, so they join
+                        // with no seam
+                        let part = Path2D::new();
+                        for other in side..4 {
+                            let same = other == side || (style == BorderStyle::Solid && b.border[other].style == BorderStyle::Solid && b.border[other].color == color);
+                            if same && !done[other] && widths[other] > 0.0 {
+                                done[other] = true;
+                                let region = side_region(r, widths, other);
+                                for (i, (x, y)) in region.iter().enumerate() {
+                                    if i == 0 { fm::fm2d_path_move_to(part.0, *x, *y) } else { fm::fm2d_path_line_to(part.0, *x, *y) }
+                                }
+                                fm::fm2d_path_close(part.0);
+                            }
+                        }
+                        fm::fm2d_save(ctx);
+                        fm::fm2d_clip_path(ctx, part.0, fm::FM_FILL_NONZERO);
+                        if style != BorderStyle::Solid {
+                            let pattern = Path2D::new();
+                            side_pattern(pattern.0, r, widths[side], side, style);
+                            fm::fm2d_clip_path(ctx, pattern.0, fm::FM_FILL_NONZERO);
+                            self.keep_paths.push(pattern);
+                        }
+                        fm::fm2d_set_fill_color(ctx, color);
+                        fm::fm2d_fill_path(ctx, ring.0, fm::FM_FILL_EVENODD);
+                        fm::fm2d_restore(ctx);
+                        self.keep_paths.push(part);
+                    }
+                }
+                self.keep_paths.push(ring);
+            }
+            self.keep_paths.push(outer);
+        }
+    }
+
+    /// Give a gradient its stops and make it the fill paint.
+    unsafe fn use_gradient(&mut self, ctx: *mut fm::fm2d_ctx, paint: *mut fm::fm2d_paint, stops: &[(f32, u32)], repeating: bool) {
+        unsafe {
+            for (at, color) in stops {
+                fm::fm2d_paint_add_stop(paint, *at, *color);
+            }
+            fm::fm2d_paint_set_extend(paint, if repeating { fm::FM_EXTEND_REPEAT } else { fm::FM_EXTEND_PAD });
+            fm::fm2d_set_fill_paint(ctx, paint);
+        }
+        self.keep_paints.push(paint);
+    }
+
+    /// `Cmd::BoxShadow`: an image in device pixels, made with the formulas
+    /// of `styled.rs` (the GPU shader has the same ones) and kept.
+    ///
+    /// # Safety
+    /// `ctx` must be a live fatmap canvas.
+    unsafe fn draw_box_shadow(&mut self, ctx: *mut fm::fm2d_ctx, s: &BoxShadow, scale: f32, transform: Option<&Transform>) {
+        let px = |r: &Rect| [r.x * scale, r.y * scale, (r.x + r.width) * scale, (r.y + r.height) * scale];
+        let fit = |r: &Rect, radii: &Radii| radii.scaled(scale).clamped(r.width * scale, r.height * scale);
+        let shape = px(&s.rect);
+        let radii = fit(&s.rect, &s.radii);
+        let sigma = crate::shadow::sigma(s.blur * scale);
+        let cut = match &s.cut {
+            ShadowCut::None => None,
+            ShadowCut::Inside { rect, radii } => Some((true, px(rect), fit(rect, radii))),
+            ShadowCut::Outside { rect, radii } => Some((false, px(rect), fit(rect, radii))),
+        };
+        // the pixels the shadow can change
+        let reach = crate::shadow::reach(sigma);
+        let area = match cut {
+            Some((true, r, _)) => r,
+            _ => [shape[0] - reach, shape[1] - reach, shape[2] + reach, shape[3] + reach],
+        };
+        // on whole pixels, unless a transform moves the image anyway
+        let (x0, y0) = if transform.is_none() { (area[0].floor(), area[1].floor()) } else { (area[0], area[1]) };
+        let (w, h) = ((area[2] - x0).ceil(), (area[3] - y0).ceil());
+        if !(w >= 1.0 && h >= 1.0) || w > 8192.0 || h > 8192.0 {
+            return;
+        }
+        // everything is seen from the image's corner, so equal shadows share one image
+        let rel = |r: [f32; 4]| [r[0] - x0, r[1] - y0, r[2] - x0, r[3] - y0];
+        let (shape, cut) = (rel(shape), cut.map(|(inside, r, radii)| (inside, rel(r), radii)));
+        let mut key: ShadowKey = [0; 32];
+        key[..4].copy_from_slice(&[w as u32, h as u32 | 1 << 31, sigma.to_bits(), s.color]);
+        let mut at = 4;
+        let mut add = |values: &[f32]| {
+            for v in values {
+                key[at] = v.to_bits();
+                at += 1;
+            }
+        };
+        add(&shape);
+        add(&radii.0.concat());
+        if let Some((inside, r, cut_radii)) = &cut {
+            add(&[if *inside { 1.0 } else { 2.0 }]);
+            add(r);
+            add(&cut_radii.0.concat());
+        }
+        let frame = self.frame;
+        let bytes = &mut self.shadow_bytes;
+        let entry = self.shadows.entry(key).or_insert_with(|| {
+            rf_trace::zone!("cpu.shadow");
+            let image = box_shadow_image(w as u32, h as u32, shape, &radii, sigma, cut, s.color);
+            *bytes += image.bytes();
+            (image, frame)
+        });
+        entry.1 = frame;
+        unsafe {
+            fm::fm2d_save(ctx);
+            match transform {
+                None => fm::fm2d_reset_transform(ctx),
+                Some(t) => fm::fm2d_set_transform(ctx, t[0] / scale, t[1] / scale, t[2] / scale, t[3] / scale, t[4], t[5]),
+            }
+            fm::fm2d_draw_image(ctx, entry.0.raw, x0, y0);
+            fm::fm2d_restore(ctx);
         }
     }
 
@@ -1673,8 +1855,10 @@ unsafe fn set_paint(ctx: *mut fm::fm2d_ctx, paint: &Paint, fill: bool) -> Option
     }
 }
 
-/// (width, height, radius bits, sigma bits, color) of a shadow image.
-type ShadowKey = (u32, u32, u32, u32, u32);
+/// What decides the pixels of a shadow image. A plain shadow uses the first
+/// numbers (width, height, radius bits, sigma bits, color); a box shadow
+/// all of them (see `box_shadow_key`).
+type ShadowKey = [u32; 32];
 
 /// A shadow image: `color` times the blurred box, premultiplied.
 fn shadow_image(w: u32, h: u32, reach: f32, radius: f32, sigma: f32, color: u32) -> Surface {
@@ -1690,6 +1874,155 @@ fn shadow_image(w: u32, h: u32, reach: f32, radius: f32, sigma: f32, color: u32)
         }
     }
     s
+}
+
+/// The image of a box shadow: `color` times `styled::box_shadow_alpha`,
+/// premultiplied. The shapes are seen from the image's top left corner.
+fn box_shadow_image(w: u32, h: u32, shape: [f32; 4], radii: &Radii, sigma: f32, cut: Option<(bool, [f32; 4], Radii)>, color: u32) -> Surface {
+    let mut s = Surface::new(w.max(1), h.max(1));
+    let ca = (color >> 24) as f32 / 255.0;
+    let (pixels, stride) = s.pixels_mut();
+    for y in 0..h {
+        for x in 0..w {
+            let a = crate::styled::box_shadow_alpha(x as f32 + 0.5, y as f32 + 0.5, shape, radii, sigma, cut) * ca;
+            let ch = |shift: u32| (((color >> shift) & 0xFF) as f32 * a).round() as u32;
+            pixels[(y * stride + x) as usize] = (((a * 255.0).round() as u32) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+        }
+    }
+    s
+}
+
+/// Add the box `r` with the corner radii `radii` (they must fit:
+/// `Radii::clamped`) to a path. A corner is a quarter ellipse, drawn as one
+/// cubic curve (off by less than a thousandth of the radius).
+unsafe fn path_radii(p: *mut fm::fm2d_path, r: &Rect, radii: &Radii) {
+    // how far the control points of a quarter circle are from its ends
+    const K: f32 = 0.552_284_8;
+    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
+    let [tl, tr, br, bl] = radii.0;
+    unsafe {
+        fm::fm2d_path_move_to(p, x0, y0 + tl[1]);
+        if tl[0] > 0.0 && tl[1] > 0.0 {
+            fm::fm2d_path_bezier_to(p, x0, y0 + tl[1] * (1.0 - K), x0 + tl[0] * (1.0 - K), y0, x0 + tl[0], y0);
+        }
+        fm::fm2d_path_line_to(p, x1 - tr[0], y0);
+        if tr[0] > 0.0 && tr[1] > 0.0 {
+            fm::fm2d_path_bezier_to(p, x1 - tr[0] * (1.0 - K), y0, x1, y0 + tr[1] * (1.0 - K), x1, y0 + tr[1]);
+        }
+        fm::fm2d_path_line_to(p, x1, y1 - br[1]);
+        if br[0] > 0.0 && br[1] > 0.0 {
+            fm::fm2d_path_bezier_to(p, x1, y1 - br[1] * (1.0 - K), x1 - br[0] * (1.0 - K), y1, x1 - br[0], y1);
+        }
+        fm::fm2d_path_line_to(p, x0 + bl[0], y1);
+        if bl[0] > 0.0 && bl[1] > 0.0 {
+            fm::fm2d_path_bezier_to(p, x0 + bl[0] * (1.0 - K), y1, x0, y1 - bl[1] * (1.0 - K), x0, y1 - bl[1]);
+        }
+        fm::fm2d_path_close(p);
+    }
+}
+
+/// The stops of a gradient for fatmap: (stops, first, last). fatmap blends
+/// straight colors, CSS blends premultiplied ones: where the alpha changes
+/// between two stops, steps in between carry the CSS colors. For a
+/// repeating gradient the positions are stretched to 0..1, and `first` and
+/// `last` say where 0 and 1 are on the gradient's line.
+fn fatmap_stops(stops: &[(f32, u32)], repeating: bool) -> (Vec<(f32, u32)>, f32, f32) {
+    let stops = crate::styled::usable_stops(stops);
+    let mut out = Vec::with_capacity(stops.len());
+    for (i, &(at, color)) in stops.iter().enumerate() {
+        if let Some(&(before, last)) = i.checked_sub(1).map(|j| &stops[j])
+            && last >> 24 != color >> 24
+            && at > before
+        {
+            const STEPS: u32 = 8;
+            for k in 1..STEPS {
+                let t = before + (at - before) * k as f32 / STEPS as f32;
+                let c = crate::styled::gradient_at(&stops, false, t);
+                let ch = |v: f32| if c[3] > 0.0 { (v / c[3] * 255.0).round().clamp(0.0, 255.0) as u32 } else { 0 };
+                out.push((t, ((c[3] * 255.0).round() as u32) << 24 | ch(c[0]) << 16 | ch(c[1]) << 8 | ch(c[2])));
+            }
+        }
+        out.push((at, color));
+    }
+    let (first, last) = (stops[0].0, stops[stops.len() - 1].0);
+    if repeating && last > first {
+        for stop in &mut out {
+            stop.0 = (stop.0 - first) / (last - first);
+        }
+        return (out, first, last);
+    }
+    (out, 0.0, 1.0)
+}
+
+/// The part of the box `r` that belongs to one side of its border (0 top,
+/// 1 right, 2 bottom, 3 left): where that side is nearest, counted in
+/// widths of each side. Two sides meet on the line from the outer corner
+/// to the inner corner. A side without a width has no part.
+fn side_region(r: &Rect, widths: [f32; 4], side: usize) -> Vec<(f32, f32)> {
+    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
+    // how deep a point is in a side, in widths: a x + b y + c
+    let depth = |i: usize| {
+        let w = widths[i];
+        match i {
+            0 => (0.0, 1.0 / w, -y0 / w),
+            1 => (-1.0 / w, 0.0, x1 / w),
+            2 => (0.0, -1.0 / w, y1 / w),
+            _ => (1.0 / w, 0.0, -x0 / w),
+        }
+    };
+    let mut polygon = vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    let mine = depth(side);
+    for other in (0..4).filter(|&i| i != side && widths[i] > 0.0) {
+        let o = depth(other);
+        // keep where this side is not deeper than the other: f <= 0
+        let f = |p: (f32, f32)| (mine.0 - o.0) * p.0 + (mine.1 - o.1) * p.1 + (mine.2 - o.2);
+        let mut cut = Vec::with_capacity(polygon.len() + 1);
+        for (i, &a) in polygon.iter().enumerate() {
+            let b = polygon[(i + 1) % polygon.len()];
+            let (fa, fb) = (f(a), f(b));
+            if fa <= 0.0 {
+                cut.push(a);
+            }
+            if (fa < 0.0 && fb > 0.0) || (fa > 0.0 && fb < 0.0) {
+                let t = fa / (fa - fb);
+                cut.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+            }
+        }
+        polygon = cut;
+    }
+    polygon
+}
+
+/// The dashes or dots of one side of a border, as a path: the part of the
+/// side that is drawn. Dashes are bars across the whole box (the side's
+/// own part cuts them); dots are circles on the side's middle line.
+unsafe fn side_pattern(p: *mut fm::fm2d_path, r: &Rect, width: f32, side: usize, style: BorderStyle) {
+    let across = side == 0 || side == 2;
+    let length = if across { r.width } else { r.height };
+    // a place `along` the side and `deep` into it, in the box's coordinates
+    let at = |along: f32, deep: f32| match side {
+        0 => (r.x + along, r.y + deep),
+        1 => (r.x + r.width - deep, r.y + along),
+        2 => (r.x + along, r.y + r.height - deep),
+        _ => (r.x + deep, r.y + along),
+    };
+    unsafe {
+        if style == BorderStyle::Dashed {
+            let period = crate::styled::dash_period(length, width);
+            let count = ((length + period / 3.0) / period).round() as u32;
+            for k in 0..count.min(4096) {
+                let start = k as f32 * period;
+                let (a, b) = (at(start, 0.0), at(start + period * 2.0 / 3.0, if across { r.height } else { r.width }));
+                fm::fm2d_path_rect(p, a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs());
+            }
+        } else {
+            let (count, first, step) = crate::styled::dot_places(length, width);
+            for k in 0..(count as u32).min(4096) {
+                let c = at(first + k as f32 * step, width * 0.5);
+                path_radii(p, &Rect::new(c.0 - width * 0.5, c.1 - width * 0.5, width, width), &Radii::uniform(width * 0.5));
+            }
+        }
+    }
 }
 
 /// Fill the round rectangle `rect` with the paint the canvas has.

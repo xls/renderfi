@@ -282,14 +282,14 @@ pub(super) fn score(face: &FaceInfo, traits: u32, class: CharClass, want: &Want)
     (first << 17) | (second << 16) | (family << 13) | (region << 12) | (normal << 11) | (weight << 1) | italic
 }
 
-/// CSS font matching inside one family: how far `face` is from what is
-/// wanted (lower is better). Order: width, style, then weight.
-pub(super) fn match_distance(face: &FaceInfo, want: &Want) -> u32 {
-    let w = face.weight as u32;
-    let d = want.weight.clamp(1, 1000) as u32;
-    // The CSS weight rule. 400..=500: up to 500 first, then lighter, then
-    // heavier. Below 400: lighter first. Above 500: heavier first.
-    let weight = if (400..=500).contains(&d) {
+/// The CSS rule for font weights: how far a face of weight `have` is from
+/// the weight `want` (100 to 900; lower is better, 0 is the weight itself).
+/// Wanted 400 to 500: weights up to 500 first, then lighter ones, then
+/// heavier ones. Below 400: lighter first. Above 500: heavier first.
+pub fn weight_distance(have: u16, want: u16) -> u32 {
+    let w = have as u32;
+    let d = want.clamp(1, 1000) as u32;
+    if (400..=500).contains(&d) {
         match () {
             _ if w >= d && w <= 500 => w - d,
             _ if w < d => 1000 + (d - w),
@@ -299,7 +299,13 @@ pub(super) fn match_distance(face: &FaceInfo, want: &Want) -> u32 {
         w.abs_diff(d)
     } else {
         1000 + w.abs_diff(d)
-    };
+    }
+}
+
+/// CSS font matching inside one family: how far `face` is from what is
+/// wanted (lower is better). Order: width, style, then weight.
+pub(super) fn match_distance(face: &FaceInfo, want: &Want) -> u32 {
+    let weight = weight_distance(face.weight, want.weight);
     let width = (face.width as u32).abs_diff(5);
     let style = (face.italic != want.italic) as u32;
     (width << 16) | (style << 15) | weight

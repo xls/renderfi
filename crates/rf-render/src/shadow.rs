@@ -15,7 +15,7 @@ pub fn reach(sigma: f32) -> f32 {
     3.0 * sigma + 1.0
 }
 
-fn erf(x: f32) -> f32 {
+pub(crate) fn erf(x: f32) -> f32 {
     // Abramowitz & Stegun 7.1.27 (max error ~5e-4), the same as the shader
     let (s, a) = (x.signum(), x.abs());
     let mut t = 1.0 + (0.278_393 + (0.230_389 + 0.078_108 * (a * a)) * a) * a;
@@ -23,7 +23,7 @@ fn erf(x: f32) -> f32 {
     s - s / (t * t)
 }
 
-fn gaussian(x: f32, sigma: f32) -> f32 {
+pub(crate) fn gaussian(x: f32, sigma: f32) -> f32 {
     (-(x * x) / (2.0 * sigma * sigma)).exp() / (2.506_628_3 * sigma)
 }
 

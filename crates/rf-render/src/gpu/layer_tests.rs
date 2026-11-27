@@ -35,8 +35,8 @@ fn check_steps(f: &Frame) -> Vec<Option<u32>> {
                             assert_ne!(Some(slot as u32), target, "a step reads the texture it draws into");
                         }
                     }
-                    let effect_instance = b.count == 1 && f.instances[b.first as usize].kind & 0xFF >= KIND_LAYER;
-                    assert_eq!(b.effect != Effect::None, effect_instance, "effect instances have batches of their own");
+                    let effect_instances = b.count > 0 && f.instances[b.first as usize..(b.first + b.count) as usize].iter().all(|i| i.kind & 0xFF >= KIND_LAYER);
+                    assert_eq!(b.effect != Effect::None, effect_instances, "effect instances have batches of their own");
                 }
                 if let Some(slot) = target {
                     let t = f.layers[slot as usize];

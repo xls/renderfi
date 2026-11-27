@@ -21,12 +21,14 @@ pub mod mip;
 pub mod scene3d;
 pub mod shadow;
 pub mod soft3d;
+pub mod styled;
 pub mod svg;
 
 pub use damage::{DamageTracker, PixelRect};
 pub use effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer, Matrix3d};
 pub use fatmap::{FatmapRenderer, Surface, cpu_info, surfaces_created};
 pub use glyph::{Smoothing, SubpixelOrder, TextRender};
+pub use styled::{BorderSide, BorderStyle, BoxFill, BoxShadow, Radii, ShadowCut, Stops, StyledBox};
 
 /// A tool's picture drawn over a frame (the profiler's overlay), from a UI
 /// of its own. The backends draw it after the frame's list and do its work
@@ -343,6 +345,13 @@ pub enum Cmd {
     ///
     /// Text inside a transform with perspective is gray and filtered.
     PushTransform3d { matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool },
+    /// A box with a radius per corner, a gradient fill and a border per
+    /// side (see [`StyledBox`]). Use [`DisplayList::styled_box`]: it makes
+    /// the cheaper `Rect` and `Border` when the box needs no more.
+    StyledBox(Box<StyledBox>),
+    /// A box shadow with a radius per corner, outside or inside (`inset`):
+    /// see [`BoxShadow`]. Use [`DisplayList::box_shadow`].
+    BoxShadow(Box<BoxShadow>),
 }
 
 impl Cmd {
@@ -386,6 +395,8 @@ impl Cmd {
                 }
             }
             Cmd::PushTransform3d { matrix, .. } => *matrix = effect::mul3d(&effect::translate3d(dx, dy, 0.0), matrix),
+            Cmd::StyledBox(b) => b.move_by(dx, dy),
+            Cmd::BoxShadow(s) => s.move_by(dx, dy),
             Cmd::PopClip | Cmd::PopTransform | Cmd::PopLayer => {}
         }
     }
@@ -456,6 +467,126 @@ impl DisplayList {
     }
     pub fn pop_transform(&mut self) {
         self.cmds.push(Cmd::PopTransform);
+    }
+    /// A box with the whole CSS look (see [`StyledBox`]). A box with one
+    /// circular radius, one solid border and a plain fill (or a two color
+    /// gradient from top to bottom) becomes the plain `Rect` and `Border`
+    /// commands: the same picture, and the fastest path.
+    pub fn styled_box(&mut self, b: StyledBox) {
+        if !b.is_visible() {
+            return;
+        }
+        let plain = match &b.fill {
+            BoxFill::None => Some(Fill::Solid(0)),
+            BoxFill::Solid(c) => Some(Fill::Solid(*c)),
+            BoxFill::Linear { from, to, stops, repeating: false } if stops.len() == 2 && stops[0].0 == 0.0 && stops[1].0 == 1.0 => {
+                let middle = b.rect.x + b.rect.width * 0.5;
+                let vertical = *from == (middle, b.rect.y) && *to == (middle, b.rect.y + b.rect.height);
+                vertical.then_some(Fill::VerticalGradient(stops[0].1, stops[1].1))
+            }
+            _ => None,
+        };
+        let radius = b.radii.clamped(b.rect.width, b.rect.height).as_uniform();
+        if let (Some(fill), Some(radius), Some((width, color))) = (plain, radius, b.uniform_border()) {
+            self.rect(b.rect, radius, fill);
+            self.border(b.rect, radius, width, color);
+        } else {
+            self.cmds.push(Cmd::StyledBox(Box::new(b)));
+        }
+    }
+    /// A box shadow (see [`BoxShadow`]). One that is not cut and has one
+    /// circular radius becomes the plain `Shadow` command.
+    pub fn box_shadow(&mut self, s: BoxShadow) {
+        if s.color >> 24 == 0 || s.reach().is_empty() {
+            return;
+        }
+        match (s.cut, s.radii.clamped(s.rect.width, s.rect.height).as_uniform()) {
+            (ShadowCut::None, Some(radius)) => self.shadow(s.rect, radius, s.blur, s.color),
+            _ => self.cmds.push(Cmd::BoxShadow(Box::new(s))),
+        }
+    }
+    /// An image laid out as tiles (CSS `background-repeat`). `tile` is one
+    /// tile (CSS `background-size` and `background-position` give it); the
+    /// tiles that touch `area` are drawn, cut to `area`. `repeat_x` and
+    /// `repeat_y`: repeat across and down (false: the one tile only).
+    /// `scale` is how many device pixels a logical pixel has where the list
+    /// is drawn: the edges of the tiles are put on whole device pixels, and
+    /// neighbours share their edge, so no seam shows (0: edges stay where
+    /// they are). At most 4096 tiles are drawn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn image_tiled(&mut self, area: Rect, tile: Rect, image: Arc<Image>, opacity: f32, repeat_x: bool, repeat_y: bool, scale: f32) {
+        if area.is_empty() || tile.is_empty() || opacity <= 0.0 {
+            return;
+        }
+        let range = |repeat: bool, from: f32, size: f32, lo: f32, hi: f32| {
+            if !repeat {
+                return (0i32, 1i32);
+            }
+            (((lo - from) / size).floor() as i32, ((hi - from) / size).ceil() as i32)
+        };
+        let (x0, x1) = range(repeat_x, tile.x, tile.width, area.x, area.x + area.width);
+        let (y0, y1) = range(repeat_y, tile.y, tile.height, area.y, area.y + area.height);
+        if x1 <= x0 || y1 <= y0 || (x1 - x0) as i64 * (y1 - y0) as i64 > 4096 {
+            return;
+        }
+        // one number per edge, so neighbours agree on where it is
+        let edge = |from: f32, size: f32, i: i32| {
+            let at = from + size * i as f32;
+            if scale > 0.0 { (at * scale).round() / scale } else { at }
+        };
+        self.push_clip(area, 0.0);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (left, top) = (edge(tile.x, tile.width, x), edge(tile.y, tile.height, y));
+                let r = Rect::new(left, top, edge(tile.x, tile.width, x + 1) - left, edge(tile.y, tile.height, y + 1) - top);
+                self.image_with_opacity(r, image.clone(), opacity);
+            }
+        }
+        self.pop_clip();
+    }
+    /// CSS `text-shadow`: the glyphs once more in `color`, moved by (dx, dy)
+    /// and blurred by the CSS blur radius `blur`. Call it before the text
+    /// itself. Without a blur these are plain glyphs; with one they are a
+    /// blurred layer.
+    pub fn text_shadow(&mut self, color: u32, glyphs: &[GlyphInstance], render: TextRender, dx: f32, dy: f32, blur: f32) {
+        if color >> 24 == 0 || glyphs.is_empty() {
+            return;
+        }
+        let moved: Vec<GlyphInstance> = glyphs.iter().map(|g| GlyphInstance { x: g.x + dx, y: g.y + dy, ..*g }).collect();
+        let sigma = shadow::sigma(blur);
+        if sigma < effect_cpu::MIN_BLUR {
+            return self.glyphs_with(color, moved, render);
+        }
+        let cmd = [Cmd::Glyphs { color, glyphs: moved, render }];
+        let Some(b) = bounds_of(&cmd) else { return };
+        let [cmd] = cmd;
+        let mut layer = Layer::new(Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1]));
+        layer.filter = Some(effect::filter(vec![FilterOp::Blur(sigma)]));
+        self.push_layer(layer);
+        self.cmds.push(cmd);
+        self.pop_layer();
+    }
+    /// A clip with a radius per corner (CSS `overflow` with `border-radius`).
+    /// One circular radius is the plain, cheap `PushClip`. Other radii are a
+    /// layer with the shape as its mask: it costs a picture of its own and
+    /// text inside is gray. Close it with [`DisplayList::pop_clip_radii`]
+    /// and the value this returns.
+    #[must_use]
+    pub fn push_clip_radii(&mut self, rect: Rect, radii: &Radii) -> bool {
+        if let Some(radius) = radii.clamped(rect.width, rect.height).as_uniform() {
+            self.push_clip(rect, radius);
+            return false;
+        }
+        let mut mask = DisplayList::new();
+        mask.styled_box(StyledBox { rect, radii: *radii, fill: BoxFill::Solid(0xFFFF_FFFF), ..StyledBox::default() });
+        let mut layer = Layer::new(rect);
+        layer.mask = Some(Arc::new(mask));
+        self.push_layer(layer);
+        true
+    }
+    /// Close [`DisplayList::push_clip_radii`]; `layered` is what it returned.
+    pub fn pop_clip_radii(&mut self, layered: bool) {
+        if layered { self.pop_layer() } else { self.pop_clip() }
     }
     /// Open a layer (see [`Cmd::PushLayer`]). Close it with `pop_layer`.
     pub fn push_layer(&mut self, layer: Layer) {
@@ -584,6 +715,8 @@ fn add_bounds(cmds: &[Cmd], offset: (f32, f32), spaces: &mut Vec<effect::Homogra
         match c {
             Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } | Cmd::Image { rect, .. } | Cmd::Backdrop { rect, .. } => add(of(rect, 0.0), spaces),
             Cmd::Shadow { rect, blur, .. } => add(of(rect, shadow::reach(shadow::sigma(*blur))), spaces),
+            Cmd::StyledBox(b) => add(of(&b.rect, 0.0), spaces),
+            Cmd::BoxShadow(s) => add(of(&s.reach(), 0.0), spaces),
             Cmd::Glyphs { glyphs, .. } => {
                 for g in glyphs {
                     add([g.x - g.size, g.y - 1.5 * g.size, g.x + 2.0 * g.size, g.y + g.size], spaces);
@@ -654,6 +787,56 @@ pub(crate) fn mul_homography(m: &effect::Homography, n: &effect::Homography) -> 
         }
     }
     out
+}
+
+/// `cmds` with `opacity` on every color: what a layer with only an opacity
+/// shows when its shapes do not overlap. For a GPU frame that has no
+/// texture left for one more layer.
+pub(crate) fn faded(cmds: &[Cmd], opacity: f32) -> Vec<Cmd> {
+    let fade = |c: u32| with_opacity(c, opacity);
+    let fade_stops = |stops: &Arc<[(f32, u32)]>| -> Arc<[(f32, u32)]> { stops.iter().map(|(at, c)| (*at, fade(*c))).collect() };
+    let fade_paint = |p: &mut Paint| match p {
+        Paint::Solid(c) => *c = fade(*c),
+        Paint::Linear { stops, .. } | Paint::Radial { stops, .. } => *stops = fade_stops(stops),
+    };
+    cmds.iter()
+        .map(|cmd| {
+            let mut cmd = cmd.clone();
+            match &mut cmd {
+                Cmd::Rect { fill, .. } => {
+                    *fill = match *fill {
+                        Fill::Solid(c) => Fill::Solid(fade(c)),
+                        Fill::VerticalGradient(a, b) => Fill::VerticalGradient(fade(a), fade(b)),
+                    }
+                }
+                Cmd::Border { color, .. } | Cmd::Glyphs { color, .. } | Cmd::Shadow { color, .. } => *color = fade(*color),
+                Cmd::Path { fill, stroke, .. } => {
+                    if let Some((paint, _)) = fill {
+                        fade_paint(paint);
+                    }
+                    if let Some((paint, _)) = stroke {
+                        fade_paint(paint);
+                    }
+                }
+                Cmd::Image { opacity: o, .. } => *o *= opacity,
+                Cmd::List { list, .. } => *list = Arc::new(DisplayList { cmds: faded(&list.cmds, opacity) }),
+                Cmd::PushLayer(layer) => layer.opacity *= opacity,
+                Cmd::StyledBox(b) => {
+                    match &mut b.fill {
+                        BoxFill::None => {}
+                        BoxFill::Solid(c) => *c = fade(*c),
+                        BoxFill::Linear { stops, .. } | BoxFill::Radial { stops, .. } => *stops = fade_stops(stops),
+                    }
+                    for side in &mut b.border {
+                        side.color = fade(side.color);
+                    }
+                }
+                Cmd::BoxShadow(s) => s.color = fade(s.color),
+                Cmd::PushClip { .. } | Cmd::PopClip | Cmd::PushTransform { .. } | Cmd::PopTransform | Cmd::PopLayer | Cmd::Backdrop { .. } | Cmd::PushTransform3d { .. } => {}
+            }
+            cmd
+        })
+        .collect()
 }
 
 /// Multiply a straight-alpha color's alpha by `opacity`.

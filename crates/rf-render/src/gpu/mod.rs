@@ -94,6 +94,15 @@
 //! which is the list of point 4 above. See `layers.rs` for the steps, the
 //! effect instances ([`KIND_LAYER`], [`KIND_BLUR`]) and the texture pool.
 //!
+//! # Styled boxes
+//!
+//! `Cmd::StyledBox` (a radius per corner, gradients, a border per side) and
+//! `Cmd::BoxShadow` (corners per radius, inset) are one instance each
+//! ([`KIND_BOX`], [`KIND_BOX_SHADOW`]), drawn by the shader variant of the
+//! effect instances, with their numbers in the clip table. They add no
+//! step. See `boxes.rs`. A box that needs none of it never gets here:
+//! `DisplayList::styled_box` makes the plain `Rect` and `Border`.
+//!
 //! # Limits
 //!
 //! - Nested clips: the rectangles are intersected exactly. Only the innermost
@@ -120,6 +129,7 @@
 
 mod atlas;
 mod backend;
+mod boxes;
 mod layers;
 mod space3d;
 mod sprites;
@@ -134,6 +144,7 @@ pub use backend::{
     CachedMesh, FrameStats, LayerTextures, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, mesh_vertices,
     premultiplied_rgba, straight_rgba,
 };
+pub use boxes::{BOX_BORDER, BOX_FILL_MASK, BOX_PATTERN, BOX_REPEAT, BOX_SIDE_COLORS, KIND_BOX, KIND_BOX_SHADOW, SHADOW_INSIDE, SHADOW_OUTSIDE};
 pub use layers::{
     Clear, FLAG_BACKDROP, FLAG_BLEND_MASK, FLAG_CLAMP, FLAG_DEVICE, FLAG_DOWN, FLAG_MASK, FLAG_MATRIX, FLAG_REPLACE, KEEP_FRAMES, LAYER_PAGE, LayerTexture,
     MAX_LAYER_TEXTURES, Step,
@@ -396,6 +407,9 @@ pub struct BuildStats {
     pub batches: usize,
     /// Steps of the frame: 1 without effect layers (see `layers.rs`).
     pub steps: usize,
+    /// Layers drawn without their effect, because the frame needed more
+    /// pool textures than there can be (`MAX_LAYER_TEXTURES`).
+    pub layer_overflow: usize,
     pub clips: usize,
     /// Sprites drawn by fatmap in this frame (0 in a steady frame).
     pub sprites_drawn: usize,
@@ -569,6 +583,7 @@ impl Builder {
             instances: self.instances.len(),
             batches: self.fx.done.len(),
             steps: self.fx.steps.len(),
+            layer_overflow: self.fx.overflow,
             clips: self.clips.len(),
             sprites_drawn: self.sprites.take_drawn(),
             atlas_resets: self.stats.atlas_resets,
@@ -748,6 +763,8 @@ impl Builder {
                         self.push_filtered_image(image, r, w, h, tint);
                     }
                 }
+                Cmd::StyledBox(b) => self.styled_box(b, off, scale),
+                Cmd::BoxShadow(s) => self.box_shadow(s, off, scale),
                 Cmd::Shadow { rect, radius, blur, color } => {
                     let sigma = crate::shadow::sigma(*blur * scale);
                     let reach = crate::shadow::reach(sigma);
@@ -1108,6 +1125,8 @@ pub trait Renderer {
     fn build_stats(&self) -> BuildStats;
 }
 
+#[cfg(test)]
+mod box_tests;
 #[cfg(test)]
 mod layer_tests;
 #[cfg(test)]

@@ -50,6 +50,7 @@ mod cache;
 pub(crate) mod face;
 mod os;
 mod rank;
+pub use rank::weight_distance;
 
 use crate::FontBytes;
 use std::collections::HashMap;

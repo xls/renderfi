@@ -87,7 +87,7 @@ use rf_text::FontCollection;
 pub const LAYER_PAGE: u32 = 1 << 30;
 
 /// Most pool textures at one time. A layer that finds no free slot is not drawn.
-pub const MAX_LAYER_TEXTURES: u32 = 64;
+pub const MAX_LAYER_TEXTURES: u32 = 256;
 
 /// A free pool texture is given up after this many frames without use.
 pub const KEEP_FRAMES: u64 = 60;
@@ -313,6 +313,8 @@ pub(super) struct Effects {
     clip: Option<u32>,
     frame_size: [u32; 2],
     cache: Vec<Cached>,
+    /// Layers of this frame that got no texture (see `Builder::layer`).
+    pub(super) overflow: usize,
 }
 
 impl Effects {
@@ -325,6 +327,7 @@ impl Effects {
         self.spare.append(&mut self.outer);
         self.clip = None;
         self.frame_size = [width, height];
+        self.overflow = 0;
         let frame = self.pool.frame;
         let pool = &mut self.pool;
         self.cache.retain(|c| {
@@ -631,11 +634,32 @@ impl Builder {
     }
 
     /// `Cmd::PushLayer`: `content` are the commands up to its `PopLayer`.
+    ///
+    /// When the frame has no pool texture left for the layer (or the clip
+    /// table is full), its content is drawn in place without the effect:
+    /// no filter, mask or blend mode, and its opacity on each color. That
+    /// is not the same picture, but nothing vanishes.
     #[inline(never)]
     pub(super) fn layer(&mut self, layer: &Layer, content: &[Cmd], off: (f32, f32), fonts: &FontCollection, scale: f32) {
+        if self.layer_in_pool(layer, content, off, fonts, scale) {
+            return;
+        }
+        self.fx.overflow += 1;
+        self.fresh_batch();
+        if layer.opacity < 1.0 {
+            let faded = crate::faded(content, layer.opacity);
+            self.walk(&faded, fonts, scale);
+        } else {
+            self.walk(content, fonts, scale);
+        }
+    }
+
+    /// [`Builder::layer`] with pool textures. False: there was no texture
+    /// (or no room in the clip table) and nothing was drawn for the layer.
+    fn layer_in_pool(&mut self, layer: &Layer, content: &[Cmd], off: (f32, f32), fonts: &FontCollection, scale: f32) -> bool {
         let (group, space) = self.top();
         if layer.opacity <= 0.0 || space == Space::Hidden {
-            return;
+            return true;
         }
         let clip = self.clips[group];
         let flat = space == Space::Device;
@@ -664,7 +688,7 @@ impl Builder {
             Some(_) => layer_rect_with(bounds, filter_reach(ops, s).next_multiple_of(CACHE_ROOM) as i32, 1 << filter_levels(ops, s), cut),
             None => layer_rect(bounds, ops, s, cut),
         };
-        let Some(r) = rect else { return };
+        let Some(r) = rect else { return true };
         let size = [(r[2] - r[0]) as u32, (r[3] - r[1]) as u32];
         let origin = (r[0] as f32, r[1] as f32);
         let geometry = Geometry { size, phase: [bounds[0] - origin.0, bounds[1] - origin.1], scale: s };
@@ -705,7 +729,7 @@ impl Builder {
                     self.fx.pool.forget(old);
                 }
             } else {
-                let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return };
+                let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return false };
                 let offset = (off.0 - origin.0 / s, off.1 - origin.1 / s);
                 self.open_pass(slot);
                 self.walk_inside(content, offset, size, fonts, s);
@@ -714,7 +738,7 @@ impl Builder {
                 mask = match &layer.mask {
                     None => None,
                     Some(list) => {
-                        let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return };
+                        let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return false };
                         self.open_pass(slot);
                         self.walk_inside(&list.cmds, offset, size, fonts, s);
                         self.close_pass();
@@ -725,7 +749,7 @@ impl Builder {
             let start = Pic { slot: content_slot, width: size[0], height: size[1], levels: 0, full: size };
             let Some(filtered) = self.filter(start, ops, s, false, cache.map(|_| content_slot)) else {
                 self.fresh_batch();
-                return;
+                return false;
             };
             (pic, pending) = filtered;
             if let Some((key, version)) = cache {
@@ -748,7 +772,7 @@ impl Builder {
             // the instance that blends has no room for a third texture: put the mask on first
             let Some(masked) = self.copy_pass(pic, pending.as_ref(), mask, false, Some(pic.slot)) else {
                 self.fresh_batch();
-                return;
+                return false;
             };
             self.fx.pass.holds.push(pic.slot);
             self.fx.pass.holds.extend(mask);
@@ -758,7 +782,7 @@ impl Builder {
         let on_color = [k * f, k * f, -origin.0 * f, -origin.1 * f];
         let matrix_flag = if pending.is_some() { FLAG_MATRIX } else { 0 };
         if layer.blend == BlendMode::Normal {
-            let Some(param) = self.params(on_color, pic.texels(), on_mask, full, pending.as_ref()) else { return };
+            let Some(param) = self.params(on_color, pic.texels(), on_mask, full, pending.as_ref()) else { return false };
             let flags = matrix_flag | if mask.is_some() { FLAG_MASK } else { 0 };
             let instance = Instance { rect, color0: tint, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
             self.push_effect(instance, page(pic.slot), mask.map_or(NO_PAGE, page), Effect::Over);
@@ -768,16 +792,17 @@ impl Builder {
             let behind = backdrop_rect(device, clip.bounds).and_then(|region| Some((region, self.copy_behind(region)?)));
             let Some((region, behind)) = behind else {
                 self.fresh_batch();
-                return;
+                return false;
             };
             let on_behind = [1.0, 1.0, -(region[0] as f32), -(region[1] as f32)];
-            let Some(param) = self.params(on_color, pic.texels(), on_behind, behind.texels(), pending.as_ref()) else { return };
+            let Some(param) = self.params(on_color, pic.texels(), on_behind, behind.texels(), pending.as_ref()) else { return false };
             let flags = matrix_flag | FLAG_BACKDROP | layer.blend as u16;
             let instance = Instance { rect, color0: tint, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
             self.push_effect(instance, page(pic.slot), page(behind.slot), Effect::Replace);
             self.fx.pass.holds.push(behind.slot);
         }
         self.fx.pass.holds.push(pic.slot);
+        true
     }
 
     /// `Cmd::Backdrop`: filter what the open pass drew so far under the

@@ -25,6 +25,7 @@
 
 use crate::effect::{FilterOp, Layer};
 use crate::glyph::{Smoothing, TextRender};
+use crate::styled::{BorderStyle, BoxFill, BoxShadow, Radii, ShadowCut, StyledBox};
 use crate::{Cmd, DisplayList, Fill, GlyphInstance, LineCap, LineJoin, Paint, PathVerb, Rect, StrokeStyle, Transform};
 use rf_util::FastMap;
 
@@ -243,10 +244,71 @@ fn hash_cmd(cmd: &Cmd) -> Option<Hash128> {
             h.f32s(*radius, *blur);
             h.u32s(*color, 0);
         }
+        Cmd::StyledBox(b) => h = hash_styled_box(b),
+        Cmd::BoxShadow(s) => h = hash_box_shadow(s),
         Cmd::PushClip { .. } | Cmd::PopClip | Cmd::PushTransform { .. } | Cmd::PopTransform | Cmd::List { .. } => return None,
         Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Backdrop { .. } | Cmd::PushTransform3d { .. } => return None,
     }
     Some(h)
+}
+
+fn hash_radii(h: &mut Hash128, radii: &Radii) {
+    for c in radii.0 {
+        h.f32s(c[0], c[1]);
+    }
+}
+
+fn hash_styled_box(b: &StyledBox) -> Hash128 {
+    let mut h = Hash128::seed(40);
+    h.rect(&b.rect);
+    hash_radii(&mut h, &b.radii);
+    let stops = |h: &mut Hash128, stops: &[(f32, u32)], repeating: bool| {
+        h.u32s(stops.len() as u32, repeating as u32);
+        stops.iter().for_each(|(o, c)| h.u32s(o.to_bits(), *c));
+    };
+    match &b.fill {
+        BoxFill::None => h.u64(0),
+        BoxFill::Solid(c) => h.u32s(*c, 1),
+        BoxFill::Linear { from, to, stops: st, repeating } => {
+            h.u64(2);
+            h.f32s(from.0, from.1);
+            h.f32s(to.0, to.1);
+            stops(&mut h, st, *repeating);
+        }
+        BoxFill::Radial { center, radii, stops: st, repeating } => {
+            h.u64(3);
+            h.f32s(center.0, center.1);
+            h.f32s(radii.0, radii.1);
+            stops(&mut h, st, *repeating);
+        }
+    }
+    for side in &b.border {
+        let style = match side.style {
+            BorderStyle::None => 0,
+            BorderStyle::Solid => 1,
+            BorderStyle::Dashed => 2,
+            BorderStyle::Dotted => 3,
+        };
+        h.u32s(side.color, style);
+        h.f32s(side.width, 0.0);
+    }
+    h
+}
+
+fn hash_box_shadow(s: &BoxShadow) -> Hash128 {
+    let mut h = Hash128::seed(41);
+    h.rect(&s.rect);
+    hash_radii(&mut h, &s.radii);
+    h.f32s(s.blur, 0.0);
+    match &s.cut {
+        ShadowCut::None => h.u32s(s.color, 0),
+        ShadowCut::Inside { rect, radii } | ShadowCut::Outside { rect, radii } => {
+            h.u32s(s.color, 1 + matches!(s.cut, ShadowCut::Outside { .. }) as u32);
+            h.rect(rect);
+            hash_radii(&mut h, radii);
+        }
+    }
+    h
 }
 
 fn hash_filter(h: &mut Hash128, ops: &[FilterOp]) {
@@ -561,6 +623,18 @@ impl Walk<'_> {
                 Cmd::PopTransform => self.pop_transform(),
                 Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } | Cmd::Image { rect, .. } => {
                     let b = device_box(&at(rect), self.device(), scale);
+                    self.push(hash_cmd(cmd).expect("draws"), (dx, dy), b);
+                }
+                Cmd::StyledBox(styled) => {
+                    let b = device_box(&at(&styled.rect), self.device(), scale);
+                    self.push(hash_cmd(cmd).expect("draws"), (dx, dy), b);
+                }
+                Cmd::BoxShadow(shadow) => {
+                    // one more pixel around what the shadow can change
+                    let r = at(&shadow.reach());
+                    let more = 1.0 / scale + 1.0;
+                    let r = Rect::new(r.x - more, r.y - more, r.width + 2.0 * more, r.height + 2.0 * more);
+                    let b = device_box(&r, self.device(), scale);
                     self.push(hash_cmd(cmd).expect("draws"), (dx, dy), b);
                 }
                 Cmd::Shadow { rect, blur, .. } => {

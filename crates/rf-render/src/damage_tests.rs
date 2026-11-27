@@ -100,7 +100,33 @@ fn paint(rng: &mut Rng) -> Paint {
 /// One random drawing command.
 fn command(rng: &mut Rng, p: &Parts) -> Cmd {
     let rect = |rng: &mut Rng| Rect::new(coord(rng, W - 40.0), coord(rng, H - 30.0), 4.0 + coord(rng, 120.0), 3.0 + coord(rng, 70.0));
-    match rng.below(12) {
+    match rng.below(14) {
+        12 => {
+            use crate::styled::{BorderSide, BorderStyle, BoxFill, Radii, StyledBox};
+            let rect = rect(rng);
+            let stops: Arc<[(f32, u32)]> = Arc::new([(0.0, color(rng)), (0.4, color(rng)), (1.0, color(rng))]);
+            let fill = match rng.below(4) {
+                0 => BoxFill::None,
+                1 => BoxFill::Solid(color(rng)),
+                2 => BoxFill::linear_css(&rect, rng.below(360) as f32, stops, rng.one_in(3)),
+                _ => BoxFill::Radial { center: (rect.x + rect.width * 0.3, rect.y + rect.height * 0.6), radii: (rect.width * 0.5, rect.height * 0.4), stops, repeating: rng.one_in(3) },
+            };
+            let side = |rng: &mut Rng| BorderSide { width: rng.below(7) as f32 * 0.5, color: color(rng), style: *rng.pick(&[BorderStyle::Solid, BorderStyle::Solid, BorderStyle::Dashed, BorderStyle::Dotted, BorderStyle::None]) };
+            let border = if rng.one_in(2) { [side(rng); 4] } else { [side(rng), side(rng), side(rng), side(rng)] };
+            let corner = |rng: &mut Rng| [rng.below(20) as f32, rng.below(20) as f32];
+            Cmd::StyledBox(Box::new(StyledBox { rect, radii: Radii([corner(rng), corner(rng), corner(rng), corner(rng)]), fill, border }))
+        }
+        13 => {
+            use crate::styled::{BoxShadow, Radii, ShadowCut};
+            let rect = rect(rng);
+            let radii = Radii([[rng.below(12) as f32, rng.below(12) as f32], [4.0, 4.0], [0.0, 0.0], [rng.below(9) as f32, 3.0]]);
+            let (dx, dy, blur, spread) = (rng.below(7) as f32 - 3.0, rng.below(7) as f32 - 3.0, rng.below(10) as f32, rng.below(5) as f32 - 2.0);
+            Cmd::BoxShadow(Box::new(match rng.below(3) {
+                0 => BoxShadow::inset(rect, radii, dx, dy, blur, spread, color(rng)),
+                1 => BoxShadow::outer(rect, radii, dx, dy, blur, spread, color(rng)),
+                _ => BoxShadow { rect, radii, blur, color: color(rng), cut: ShadowCut::None },
+            }))
+        }
         0 | 1 => Cmd::Rect { rect: rect(rng), radius: 0.0, fill: Fill::Solid(color(rng)) },
         2 => Cmd::Rect { rect: rect(rng), radius: 0.0, fill: Fill::VerticalGradient(color(rng), color(rng)) },
         3 => Cmd::Rect { rect: rect(rng), radius: 2.0 + rng.below(12) as f32, fill: if rng.one_in(2) { Fill::Solid(color(rng)) } else { Fill::VerticalGradient(color(rng), color(rng)) } },
