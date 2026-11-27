@@ -21,6 +21,18 @@
 //! calls, no waiting. The tests check the first with a counting allocator.
 //! See `docs/audio.md` for the design and what comes next.
 
+mod clip;
+pub mod decode;
 pub mod device;
+pub mod dsp;
+mod engine;
+pub mod rt;
 
+pub use clip::Clip;
+pub use dsp::interp::Interp;
+pub use dsp::meter::{Ballistics, Loudness, MeterReading, from_db, to_db};
+pub use dsp::pan::PanLaw;
+pub use dsp::param::{Curve, Lane, LanePoint, ParamEvent};
+pub use dsp::tone::Wave;
+pub use engine::{EngineStats, InputFeed, MeterBank, MixError, Mixer, MixerConfig, NodeId, Param, Processor, SendPoint, Source};
 pub use device::{CallbackInfo, DeviceEvent, DeviceId, DeviceInfo, Direction, Host, HostKind, InputCallback, OutputCallback, SampleFormat, Stream, StreamConfig, StreamInfo};

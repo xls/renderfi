@@ -368,10 +368,10 @@ impl EventQueue {
     /// Adds an event (not from the audio callback: it locks). Repeats of
     /// the last event are dropped.
     pub(crate) fn push(&self, e: DeviceEvent) {
-        if let Ok(mut v) = self.events.lock() {
-            if v.last() != Some(&e) {
-                v.push(e);
-            }
+        if let Ok(mut v) = self.events.lock()
+            && v.last() != Some(&e)
+        {
+            v.push(e);
         }
         let waker = self.waker.lock().ok().and_then(|w| w.clone());
         if let Some(w) = waker {

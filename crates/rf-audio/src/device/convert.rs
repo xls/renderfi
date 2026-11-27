@@ -12,28 +12,28 @@ pub fn from_f32(src: &[f32], format: SampleFormat, dst: &mut [u8]) {
     let n = src.len();
     match format {
         SampleFormat::F32 => {
-            for (d, s) in dst[..n * 4].chunks_exact_mut(4).zip(src) {
+            for (d, s) in dst[..n * 4].as_chunks_mut::<4>().0.iter_mut().zip(src) {
                 d.copy_from_slice(&s.to_le_bytes());
             }
         }
         SampleFormat::I16 => {
-            for (d, s) in dst[..n * 2].chunks_exact_mut(2).zip(src) {
+            for (d, s) in dst[..n * 2].as_chunks_mut::<2>().0.iter_mut().zip(src) {
                 d.copy_from_slice(&to_i16(*s).to_le_bytes());
             }
         }
         SampleFormat::I24 => {
-            for (d, s) in dst[..n * 3].chunks_exact_mut(3).zip(src) {
+            for (d, s) in dst[..n * 3].as_chunks_mut::<3>().0.iter_mut().zip(src) {
                 let v = to_i24(*s).to_le_bytes();
                 d.copy_from_slice(&v[..3]);
             }
         }
         SampleFormat::I24In32 => {
-            for (d, s) in dst[..n * 4].chunks_exact_mut(4).zip(src) {
+            for (d, s) in dst[..n * 4].as_chunks_mut::<4>().0.iter_mut().zip(src) {
                 d.copy_from_slice(&(to_i24(*s) << 8).to_le_bytes());
             }
         }
         SampleFormat::I32 => {
-            for (d, s) in dst[..n * 4].chunks_exact_mut(4).zip(src) {
+            for (d, s) in dst[..n * 4].as_chunks_mut::<4>().0.iter_mut().zip(src) {
                 d.copy_from_slice(&to_i32(*s).to_le_bytes());
             }
         }
@@ -46,23 +46,23 @@ pub fn to_f32(src: &[u8], format: SampleFormat, dst: &mut [f32]) {
     let n = dst.len();
     match format {
         SampleFormat::F32 => {
-            for (d, s) in dst.iter_mut().zip(src[..n * 4].chunks_exact(4)) {
+            for (d, s) in dst.iter_mut().zip(src[..n * 4].as_chunks::<4>().0.iter()) {
                 *d = f32::from_le_bytes([s[0], s[1], s[2], s[3]]);
             }
         }
         SampleFormat::I16 => {
-            for (d, s) in dst.iter_mut().zip(src[..n * 2].chunks_exact(2)) {
+            for (d, s) in dst.iter_mut().zip(src[..n * 2].as_chunks::<2>().0.iter()) {
                 *d = i16::from_le_bytes([s[0], s[1]]) as f32 * (1.0 / 32768.0);
             }
         }
         SampleFormat::I24 => {
-            for (d, s) in dst.iter_mut().zip(src[..n * 3].chunks_exact(3)) {
+            for (d, s) in dst.iter_mut().zip(src[..n * 3].as_chunks::<3>().0.iter()) {
                 let v = i32::from_le_bytes([0, s[0], s[1], s[2]]) >> 8;
                 *d = v as f32 * (1.0 / 8_388_608.0);
             }
         }
         SampleFormat::I24In32 | SampleFormat::I32 => {
-            for (d, s) in dst.iter_mut().zip(src[..n * 4].chunks_exact(4)) {
+            for (d, s) in dst.iter_mut().zip(src[..n * 4].as_chunks::<4>().0.iter()) {
                 *d = i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f32 * (1.0 / 2_147_483_648.0);
             }
         }

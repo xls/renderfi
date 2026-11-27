@@ -42,6 +42,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mixer"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-audio",
+ "rf-platform",
+]
+
+[[package]]
 name = "modeler"
 version = "0.1.0"
 dependencies = [

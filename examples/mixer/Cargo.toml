@@ -1,0 +1,13 @@
+[package]
+name = "mixer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A 16-track mixer on rf-audio: faders, pan knobs, meters at display rate, mute and solo, an effect return and a master"
+publish = false
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }
+rf-audio = { path = "../../crates/rf-audio" }

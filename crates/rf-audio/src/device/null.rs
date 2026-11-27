@@ -284,7 +284,8 @@ impl ThreadStream {
         let thread = std::thread::Builder::new()
             .name("rf-audio null".into())
             .spawn(move || {
-                let (_p, _guard) = priority::promote_current_thread(clock.info.sample_rate, clock.info.buffer_frames);
+                // no real-time priority: this thread makes no sound, and tests
+                // should not ask the system (rtkit) for anything
                 let period = Duration::from_nanos(clock.info.buffer_frames as u64 * 1_000_000_000 / clock.info.sample_rate.max(1) as u64);
                 let start = Instant::now();
                 let mut n: u32 = 0;
