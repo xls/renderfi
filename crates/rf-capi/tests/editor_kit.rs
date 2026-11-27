@@ -256,3 +256,94 @@ fn context_menus_toasts_and_languages() {
         rfDestroyContext(ctx);
     }
 }
+
+/// The computed value of a CSS property at the first node a selector finds.
+unsafe fn computed(ctx: RfContext, selector: &str, property: &str) -> RfValue {
+    let mut n: RfNode = 0;
+    let (sp, sl) = s(selector);
+    assert_eq!(unsafe { rfQuerySelector(ctx, 0, sp, sl, &mut n) }, RF_SUCCESS, "{selector}");
+    let (pp, pl) = s(property);
+    let mut v: RfValue = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { rfGetComputedValue(ctx, n, rfIntern(ctx, pp, pl), &mut v) }, RF_SUCCESS, "{selector} {property}: {}", last_error());
+    v
+}
+
+unsafe fn pointer(ctx: RfContext, kind: RfInputType, x: f32, y: f32) {
+    let mut e: RfInputEvent = unsafe { std::mem::zeroed() };
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
+    e.r#type = kind;
+    e.x = x;
+    e.y = y;
+    assert_eq!(unsafe { rfInput(ctx, &e) }, RF_SUCCESS);
+    assert_eq!(unsafe { rfUpdate(ctx, 600.0, 400.0) }, RF_SUCCESS);
+}
+
+unsafe fn center(ctx: RfContext, n: RfNode) -> (f32, f32) {
+    let mut b: RfNodeBox = unsafe { std::mem::zeroed() };
+    b.sType = RF_STRUCTURE_TYPE_NODE_BOX;
+    assert_eq!(unsafe { rfGetNodeBox(ctx, n, &mut b) }, RF_SUCCESS);
+    (b.screenBox.x + b.screenBox.width / 2.0, b.screenBox.y + b.screenBox.height / 2.0)
+}
+
+/// rfEnableWidgets gives C apps the look Rust apps have: the default skin
+/// with its theme colors and the dock's tabs and drag preview. The skin
+/// and its light side can be changed.
+#[test]
+fn widgets_from_c_have_the_skin_and_the_dock_drag_preview() {
+    unsafe {
+        let markup = r#"<box style="width: 600; height: 400; flex-direction: column">
+            <button id="ok"><text>OK</text></button>
+            <dock id="dock" style="flex-grow: 1">
+              <dock-split axis="row">
+                <dock-area id="left" size="200"><dock-panel id="outliner" title="Outliner"/></dock-area>
+                <dock-area id="main"><dock-panel id="view" title="View"/><dock-panel id="log" title="Log"/></dock-area>
+              </dock-split>
+            </dock>
+          </box>"#;
+        let (ctx, _) = setup(markup);
+        let dock = node(ctx, "dock");
+        assert_eq!(rfDockAttach(ctx, dock), RF_SUCCESS, "{}", last_error());
+        assert_eq!(rfUpdate(ctx, 600.0, 400.0), RF_SUCCESS);
+        // the skin's dark colors and the dock's tab strip
+        assert_eq!(computed(ctx, "dock-tabs", "background-color").integer as u32, 0xFF2F_3238, "the default skin styles the dock tabs");
+        assert_eq!(computed(ctx, "dock-tabs", "height").number[0], 22.0);
+        assert_eq!(computed(ctx, "#ok", "border-radius").number[0], 4.0, "the default skin styles buttons");
+
+        // dragging a tab shows where it would land
+        let mut tab: RfNode = 0;
+        let (sel, sell) = s("dock-tab");
+        assert_eq!(rfQuerySelector(ctx, node(ctx, "main"), sel, sell, &mut tab), RF_SUCCESS);
+        let (tx, ty) = center(ctx, tab);
+        let (lx, ly) = center(ctx, node(ctx, "left"));
+        pointer(ctx, RF_INPUT_POINTER_MOVE, tx, ty);
+        pointer(ctx, RF_INPUT_POINTER_DOWN, tx, ty);
+        for i in 1..=10 {
+            let t = i as f32 / 10.0;
+            pointer(ctx, RF_INPUT_POINTER_MOVE, tx + (lx - tx) * t, ty + (ly - ty) * t);
+        }
+        let mut drop: RfNode = 0;
+        let (d, dl) = s(".dock-drop");
+        assert_eq!(rfQuerySelector(ctx, 0, d, dl, &mut drop), RF_SUCCESS, "a drop marker while a tab is dragged");
+        let mut b: RfNodeBox = std::mem::zeroed();
+        b.sType = RF_STRUCTURE_TYPE_NODE_BOX;
+        assert_eq!(rfGetNodeBox(ctx, drop, &mut b), RF_SUCCESS, "the marker is laid out (shown)");
+        assert!(b.screenBox.width > 10.0 && b.screenBox.height > 10.0, "the marker covers the target: {:?}", (b.screenBox.width, b.screenBox.height));
+        let fill = computed(ctx, ".dock-drop", "background-color").integer as u32;
+        assert!(fill >> 24 != 0, "the marker is visible (skin color {fill:08x})");
+        pointer(ctx, RF_INPUT_POINTER_UP, lx, ly);
+        assert!(layout(ctx, dock).contains("outliner,view") || layout(ctx, dock).contains("view,outliner") || layout(ctx, dock).contains("[view]"), "the tab moved: {}", layout(ctx, dock));
+
+        // another skin, and the light side
+        assert_eq!(rfSetSkin(ctx, RF_SKIN_MONO), RF_SUCCESS, "{}", last_error());
+        assert_eq!(rfUpdate(ctx, 600.0, 400.0), RF_SUCCESS);
+        assert_eq!(computed(ctx, "#ok", "border-radius").number[0], 0.0, "Mono: square corners");
+        assert_eq!(rfSetSkin(ctx, RF_SKIN_DEFAULT), RF_SUCCESS);
+        assert_eq!(rfSetColorScheme(ctx, RF_COLOR_SCHEME_LIGHT), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 600.0, 400.0), RF_SUCCESS);
+        assert_eq!(computed(ctx, "dock-tabs", "background-color").integer as u32, 0xFFDF_E2E8, "the light side");
+        let (bad, badl) = s("button { color: }}}");
+        assert_eq!(rfSetSkinCss(ctx, bad, badl), RF_ERROR_PARSE);
+        assert_eq!(computed(ctx, "dock-tabs", "background-color").integer as u32, 0xFFDF_E2E8, "a bad sheet changes nothing");
+        rfDestroyContext(ctx);
+    }
+}
