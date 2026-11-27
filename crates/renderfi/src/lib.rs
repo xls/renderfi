@@ -28,6 +28,7 @@ mod textfield;
 mod richtext;
 mod sandbox;
 mod frame;
+mod html;
 mod input;
 mod inspect;
 mod lang;
@@ -143,6 +144,8 @@ pub struct Ui {
     components: component::Components,
     /// Documents that are not trusted and their policies (sandbox.rs).
     sandbox: sandbox::Sandbox,
+    /// The HTML preset, when it is on (html.rs).
+    html: Option<Box<html::Html>>,
 }
 
 impl Ui {
@@ -183,6 +186,7 @@ impl Ui {
             tools: Default::default(),
             components: Default::default(),
             sandbox: Default::default(),
+            html: None,
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -641,6 +645,10 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        // the HTML preset: list items have their markers (html.rs)
+        if self.html.is_some() && self.html_sync(&stats) {
+            return self.update(width, height);
+        }
         self.edit_autoscroll();
         self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
         self.input.focus_seen = self.input.focused;
@@ -915,6 +923,8 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod html_tests;
 #[cfg(test)]
 mod web_tests;
 #[cfg(test)]

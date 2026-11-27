@@ -61,6 +61,11 @@ pub struct ParseOptions {
     /// "theme.css:42" or write changes back into files need them. Off by
     /// default: nothing is stored.
     pub spans: bool,
+    /// Read the text as HTML where the two differ: `<br>`, `<img>`,
+    /// `<input>`, `<hr>` and `<meta>` need no `/>`, and `<!DOCTYPE>` is
+    /// skipped. A `<link rel="preset" href="html">` in the text turns this
+    /// on for what follows it.
+    pub html: bool,
 }
 
 /// Where one attribute is in the source.
@@ -237,6 +242,9 @@ pub struct Document {
     pub scoped: Vec<(usize, usize)>,
     /// `<link rel="component" href="...">` elements, in document order.
     pub component_links: Vec<ComponentLink>,
+    /// `<link rel="preset" href="html">`: the document uses the HTML
+    /// element names. The engine turns its HTML preset on.
+    pub html: bool,
 }
 
 /// `<link rel="component" href="card.rfml"/>`: a file of components to load.
