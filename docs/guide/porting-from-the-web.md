@@ -180,6 +180,7 @@ For the look of a browser's blank page add:
 - **`z-index`** works on every node; a positioned node without one is not lifted above later nodes. Write `z-index: 0` for that.
 - **`inherit`** takes the parent's computed value for the text properties; for others it uses what the parent declares.
 - **Multi-column** breaks only between children: a run of paragraphs flows from column to column, one long text node does not.
+- **Text is not selectable by default.** Set `user-select: text` on the root (or on the parts that should select) to let the user select and copy text with the mouse. A selection covers whole text nodes between its ends, and the keyboard does not select. See [CSS](css.md#text-extras).
 - **A box has one overflow mode**: the stronger of `overflow-x` and `overflow-y`.
 - **`::before` and `::after`** make real child nodes (of the types `pseudo-before` and `pseudo-after`), so code that lists a node's children sees them; selectors do not count them. `content` takes strings and `attr()`; `counter()` is not supported. See [CSS](css.md#before-and-after).
 - **Forms** do not submit. `input type="checkbox"`, `radio` and `range`, and `select`, are widgets of rf-widgets (`checkbox`, `radio`, `slider`, `select`).

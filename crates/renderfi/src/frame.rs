@@ -99,7 +99,7 @@ pub struct NodeLayout {
 
 /// One line of a `text-decoration`: an underline, an overline or a line
 /// through one piece of one text line.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Decoration {
     /// From the top left of the text.
     pub rect: Rect,
@@ -107,6 +107,55 @@ pub(crate) struct Decoration {
     pub style: u8,
     /// The node whose style gives the color (the text node or a span).
     pub node: NodeId,
+    /// A wavy line: its shape, made with the layout so backends keep it
+    /// rasterized (paths are cached by id).
+    pub wave: Option<Arc<rf_render::Path>>,
+}
+
+impl PartialEq for Decoration {
+    fn eq(&self, o: &Decoration) -> bool {
+        // (two waves of one shape are equal, whatever their ids)
+        (self.rect, self.style, self.node) == (o.rect, o.style, o.node) && self.wave.as_ref().map(|w| &w.verbs) == o.wave.as_ref().map(|w| &w.verbs)
+    }
+}
+
+/// The text-decoration-style number of `wavy`.
+pub(crate) const DECORATION_WAVY: u8 = 4;
+
+/// The shape of a wavy line drawn in `r` (from the top left of the text):
+/// a wave of the line's thickness around the middle of `r`, as a band to
+/// fill. Its wave length and height grow with the thickness. The phase
+/// comes from x, so the pieces of one text line join; the ends are cut
+/// straight at the edges of `r`.
+fn wave_path(r: Rect) -> rf_render::Path {
+    use rf_render::PathVerb::{Close, LineTo, MoveTo};
+    let t = r.height.max(1.0);
+    // wave length, height of the middle line above and below, half thickness
+    let (len, amp, half) = (6.0 * t, t, t * 0.5);
+    let mid = r.y + r.height * 0.5;
+    let (x0, x1) = (r.x, r.x + r.width);
+    let k = std::f32::consts::TAU / len;
+    // points on the middle line, 16 per wave length, and the end
+    let step = len / 16.0;
+    let first = (x0 / step).floor() as i64;
+    let last = (x1 / step).ceil() as i64;
+    let mut top = Vec::with_capacity((last - first + 1).max(0) as usize);
+    let mut bottom = Vec::with_capacity(top.capacity());
+    for i in first..=last {
+        let x = (i as f32 * step).clamp(x0, x1);
+        let (sin, cos) = (k * x).sin_cos();
+        let (y, slope) = (mid + amp * sin, amp * k * cos);
+        // the normal of the line, times half the thickness
+        let n = half / (1.0 + slope * slope).sqrt();
+        let (nx, ny) = (-slope * n, n);
+        top.push(((x - nx).clamp(x0, x1), y - ny));
+        bottom.push(((x + nx).clamp(x0, x1), y + ny));
+    }
+    let mut verbs = Vec::with_capacity(top.len() * 2 + 1);
+    verbs.extend(top.iter().enumerate().map(|(i, &(x, y))| if i == 0 { MoveTo(x, y) } else { LineTo(x, y) }));
+    verbs.extend(bottom.iter().rev().map(|&(x, y)| LineTo(x, y)));
+    verbs.push(Close);
+    rf_render::Path::new(verbs)
 }
 
 /// The decoration lines of a laid-out text: one per text line and piece
@@ -139,7 +188,9 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
                 for (bit, up) in [(TextStyle::UNDERLINE, under), (TextStyle::OVERLINE, over), (TextStyle::LINE_THROUGH, through)] {
                     if lines & bit != 0 && x1 > x0 {
                         let y = (line.baseline - st.rise - up).round();
-                        out.push(Decoration { rect: Rect::new(x0, y, x1 - x0, thick), style: st.decoration_style() as u8, node });
+                        let (rect, style) = (Rect::new(x0, y, x1 - x0, thick), st.decoration_style() as u8);
+                        let wave = (style == DECORATION_WAVY).then(|| Arc::new(wave_path(rect)));
+                        out.push(Decoration { rect, style, node, wave });
                     }
                 }
             });
@@ -308,6 +359,8 @@ pub(crate) struct FrameState {
     /// Style and place of every node, by node index. Kept between updates:
     /// an update only touches the nodes that changed.
     layouts: Vec<Option<NodeLayout>>,
+    /// The selected bytes of plain text nodes (select.rs), for painting.
+    pub(crate) selected: FastMap<NodeId, (usize, usize)>,
     /// Each node's box relative to its parent, as rf-layout wrote it.
     local: RefCell<Local>,
     /// rf-layout's results, kept so the next layout only visits what changed.
@@ -2019,6 +2072,14 @@ impl FrameState {
     pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
         self.layout(node)?;
         self.vars.get(node.index()?)?.as_ref()?.get(name).map(|v| v.as_str())
+    }
+
+    /// The text a text node lays out (its own text or its spans', with
+    /// `text-transform`) as one string: the offsets of its layout are
+    /// offsets in it.
+    pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<&HashMap<String, String>>) -> String {
+        let styles = |n: NodeId| self.layout_style(n).map(|c| c.text);
+        pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
 
     /// What the stylesheets give `prop` of `node` (the cascade's winning

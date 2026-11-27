@@ -27,6 +27,7 @@ mod edit;
 mod textfield;
 mod richtext;
 mod sandbox;
+mod select;
 mod frame;
 mod generated;
 mod html;

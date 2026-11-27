@@ -118,3 +118,29 @@ second line שלום ولا بأس.</textarea>
     app.expect_golden(&golden(), "bidi-paragraphs");
     app.expect_no_problems();
 }
+
+/// Every `text-decoration-style`, thin and thick: dots, dashes and waves
+/// grow with the thickness, keep their phase across spans of one line and
+/// are cut at the ends of the decorated text.
+#[test]
+fn text_decoration_styles() {
+    const MARKUP: &str = r#"<box style="flex-direction: column; padding: 18; gap: 10; background-color: #1d1f23; color: #d8dbe0; font-size: 18">
+      <text style="text-decoration: underline">solid underline</text>
+      <text style="text-decoration: underline double">double underline</text>
+      <text style="text-decoration: underline dotted">dotted underline</text>
+      <text style="text-decoration: underline dashed">dashed underline</text>
+      <text style="text-decoration: underline wavy #ff6060">wavy underline, misspeled</text>
+      <text style="text-decoration: underline overline line-through wavy 3px #4a8cff; font-size: 26">thick waves</text>
+      <text style="text-decoration: underline dotted 4px; font-size: 26">thick dots</text>
+      <text style="text-decoration: line-through dashed 3px; font-size: 26">thick dashes</text>
+      <text style="text-decoration: underline wavy 2px">one wave <span style="color: #ffc040">across a span</span> and on</text>
+      <text style="text-decoration: underline wavy; width: 160">a wavy line on text that wraps to more lines</text>
+    </box>"#;
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(MARKUP).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    let mut app = rf_testkit::TestApp::new(ui, (), (420.0, 520.0));
+    app.settle();
+    app.expect_golden(&golden(), "text-decorations");
+    app.expect_no_problems();
+}

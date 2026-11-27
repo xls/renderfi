@@ -1064,6 +1064,16 @@ renderfi.
   single substitutions, kept apart from the other GSUB lookups and asked
   only for digits with the flag; a font without them gets each digit
   widened to the widest digit).
+  Dotted and dashed lines are rectangles (round ones for dots) placed
+  from the left of the text, so the pieces of a line join; a wavy line is
+  a filled band (a path) made with the layout, so backends keep it
+  rasterized by its id. Nothing of it runs for text without a decoration.
+  `user-select` selects plain text with the mouse (select.rs): a
+  selection is two points (text node, byte) in tree order and covers the
+  text nodes between them; `auto` at the top means not selectable, so
+  apps do not change. The selected range per node is a map the painter
+  looks at only when it is not empty; the values are read from the node
+  and the nodes above it at a press, so styling pays nothing.
   `TextStyle` is copied and compared for every node, so the rare values
   (indent, decoration color and thickness) sit in a shared table behind a
   `u16` (`TextStyle::rare()`).

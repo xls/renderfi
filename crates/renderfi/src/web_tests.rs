@@ -885,6 +885,138 @@ fn text_decoration_lines() {
 }
 
 #[test]
+fn wavy_dotted_and_dashed_decorations() {
+    let (mut ui, t) = texts(
+        ".w { text-decoration: underline wavy 2px } .d { text-decoration: underline dotted 2px } .s { text-decoration: underline dashed 2px }",
+        400.0,
+        &[("wavy line", "class: w"), ("dotted line", "class: d"), ("dashed line", "class: s")],
+    );
+    let deco = |ui: &Ui, n| ui.layout(n).unwrap().decorations.as_ref().unwrap()[0].clone();
+    // the wave is a band made with the layout: inside the piece, around the line
+    let w = deco(&ui, t[0]);
+    let wave = w.wave.clone().expect("a wavy line has its shape");
+    let pts: Vec<(f32, f32)> = wave.verbs.iter().filter_map(|v| match *v {
+        rf_render::PathVerb::MoveTo(x, y) | rf_render::PathVerb::LineTo(x, y) => Some((x, y)),
+        _ => None,
+    }).collect();
+    let (x0, x1) = (w.rect.x, w.rect.x + w.rect.width);
+    assert!(pts.iter().all(|p| p.0 >= x0 && p.0 <= x1), "cut at the ends of the piece");
+    let mid = w.rect.y + w.rect.height * 0.5;
+    let (lo, hi) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    assert!(lo < mid - 2.0 && hi > mid + 2.0 && hi - lo <= 3.0 * w.rect.height + 0.01, "a wave as high as 3 times its thickness: {lo}..{hi}");
+    assert!(deco(&ui, t[1]).wave.is_none() && deco(&ui, t[2]).wave.is_none());
+    // drawn: the wave as one path; dots as round rects, dashes as square ones
+    let dl = ui.display_list();
+    assert_eq!(dl.cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Path { path, .. } if std::sync::Arc::ptr_eq(path, &wave))).count(), 1);
+    let rects = |radius: f32, height: f32| dl.cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { rect, radius: r, .. } if *r == radius && rect.height == height)).count();
+    assert!(rects(1.0, 2.0) > 5, "round dots of the line's thickness");
+    assert!(rects(0.0, 2.0) > 2, "dashes");
+    // the same wave stays from frame to frame (backends keep it by its id)
+    ui.update(400.0, 400.0);
+    assert!(std::sync::Arc::ptr_eq(&deco(&ui, t[0]).wave.unwrap(), &wave));
+}
+
+/// The window point at `frac` of the width of a text node's first line.
+fn text_at(ui: &Ui, n: NodeId, frac: f32) -> (f32, f32) {
+    let c = ui.layout(n).unwrap().content;
+    let line = ui.layout(n).unwrap().text.as_ref().unwrap().lines[0];
+    (c.x + line.width * frac, c.y + line.top + line.height * 0.5)
+}
+
+/// Press at `from`, drag to `to` and let go.
+fn drag_select(ui: &mut Ui, from: (f32, f32), to: (f32, f32), shift: bool) {
+    let mods = Modifiers { shift, ..Modifiers::default() };
+    ui.input(Input::PointerDown { x: from.0, y: from.1, button: PointerButton::Primary, mods });
+    ui.input(Input::PointerMove { x: (from.0 + to.0) * 0.5, y: (from.1 + to.1) * 0.5 });
+    ui.input(Input::PointerMove { x: to.0, y: to.1 });
+    ui.input(Input::PointerUp { x: to.0, y: to.1, button: PointerButton::Primary });
+}
+
+/// `drag_select` between two places in text: (node, share of its first line).
+fn drag_text(ui: &mut Ui, from: (NodeId, f32), to: (NodeId, f32), shift: bool) {
+    let (a, b) = (text_at(ui, from.0, from.1), text_at(ui, to.0, to.1));
+    drag_select(ui, a, b, shift);
+}
+
+#[test]
+fn user_select_text_none_and_auto() {
+    let (mut ui, t) = texts(".off { user-select: none }", 400.0, &[("alpha beta", ""), ("gamma", ""), ("delta epsilon", "")]);
+    // auto at the top: plain text is not selectable, as before
+    drag_text(&mut ui, (t[0], 0.0), (t[2], 0.5), false);
+    assert!(ui.text_selection().is_empty() && ui.selected_text().is_none());
+    // text: a drag selects from the press to the pointer, over the nodes between
+    let root = ui.context().root().unwrap();
+    ui.set_style(root, "user-select: text").unwrap();
+    ui.update(400.0, 400.0);
+    drag_text(&mut ui, (t[0], 0.6), (t[2], 0.0), false);
+    let sel = ui.text_selection();
+    assert_eq!(sel.iter().map(|s| s.0).collect::<Vec<_>>(), [t[0], t[1]], "{sel:?}");
+    assert_eq!((sel[1].1, sel[1].2), (0, 5));
+    let first = &"alpha beta"[sel[0].1..sel[0].2];
+    assert!(first.ends_with("beta") && first.len() < 10, "{first}");
+    assert_eq!(ui.selected_text().unwrap(), format!("{first}\ngamma"));
+    // painted: a rectangle behind each selected part
+    let rects = |ui: &mut Ui| ui.display_list().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { .. })).count();
+    let with = rects(&mut ui);
+    // backwards, into the third node; Shift extends from the same start
+    drag_text(&mut ui, (t[2], 0.5), (t[1], 0.4), false);
+    assert_eq!(ui.text_selection().iter().map(|s| s.0).collect::<Vec<_>>(), [t[1], t[2]]);
+    drag_text(&mut ui, (t[0], 0.0), (t[0], 0.0), true);
+    assert_eq!(ui.text_selection().len(), 3, "Shift: from the first press to the new point");
+    // none: left out of the selection and of the copy
+    ui.set_style(t[1], "class: off").unwrap();
+    ui.update(400.0, 400.0);
+    drag_text(&mut ui, (t[0], 0.0), (t[2], 1.0), false);
+    assert_eq!(ui.selected_text().unwrap(), "alpha beta\ndelta epsilon");
+    // a press on text that cannot be selected starts nothing and drops the selection
+    drag_text(&mut ui, (t[1], 0.2), (t[2], 0.5), false);
+    assert!(ui.text_selection().is_empty());
+    assert!(rects(&mut ui) < with);
+    // a double click selects a word, a third click the whole node
+    let p = text_at(&ui, t[2], 0.9);
+    let none = Modifiers::default();
+    for clicks in 1..=3 {
+        ui.input(Input::PointerDown { x: p.0, y: p.1, button: PointerButton::Primary, mods: none });
+        ui.input(Input::PointerUp { x: p.0, y: p.1, button: PointerButton::Primary });
+        let want = ["", "epsilon", "delta epsilon"][clicks - 1];
+        assert_eq!(ui.selected_text().unwrap_or_default(), want, "{clicks} clicks");
+    }
+}
+
+#[test]
+fn user_select_all_and_contain() {
+    let (mut ui, _, k) = page(
+        ".all { user-select: all } .box { user-select: contain } .page { user-select: text }",
+        "display: block; font-size: 20px; color: #ffffff; class: page",
+        &[("box", "class: all"), ("box", "class: box"), ("box", "")],
+    );
+    let all = [ui.add_text(k[0], "one two", "").unwrap(), ui.add_text(k[0], "three", "").unwrap()];
+    let inside = [ui.add_text(k[1], "four five", "").unwrap(), ui.add_text(k[1], "six", "").unwrap()];
+    let outside = ui.add_text(k[2], "seven eight", "").unwrap();
+    ui.update(400.0, 400.0);
+    // all: a click selects the whole box
+    let p = text_at(&ui, all[1], 0.5);
+    drag_select(&mut ui, p, p, false);
+    assert_eq!(ui.selected_text().unwrap(), "one two\nthree");
+    // a drag that reaches into it takes all of it
+    drag_text(&mut ui, (outside, 0.5), (all[0], 0.9), false);
+    assert_eq!(ui.text_selection().first().map(|s| (s.0, s.1)), Some((all[0], 0)), "the box whole: {:?}", ui.text_selection());
+    // contain: a selection that starts inside stays inside
+    drag_text(&mut ui, (inside[0], 0.0), (outside, 0.5), false);
+    assert!(ui.text_selection().iter().all(|s| s.0 == inside[0]), "{:?}", ui.text_selection());
+    drag_text(&mut ui, (inside[0], 0.0), (inside[1], 1.0), false);
+    assert_eq!(ui.selected_text().unwrap(), "four five\nsix");
+    // a field keeps its own selection: a press there drops the text's
+    let field = ui.add(Some(k[2]), "input", "user-select: none").unwrap();
+    ui.set(field, "text", "typed").unwrap();
+    ui.update(400.0, 400.0);
+    let f = ui.layout(field).unwrap().content;
+    drag_select(&mut ui, (f.x + 1.0, f.y + 5.0), (f.x + f.width - 1.0, f.y + 5.0), false);
+    assert!(ui.text_selection().is_empty());
+    assert_eq!(ui.selected_text().as_deref(), Some("typed"));
+}
+
+#[test]
 fn text_overflow_ellipsis() {
     let long = "a long line of text that does not fit";
     let (mut ui, t) = texts(
