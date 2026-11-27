@@ -447,6 +447,16 @@ pub struct ComputedStyle {
     pub z_index: Option<i32>,
     /// `position: sticky` (in `layout` it is a relative node).
     pub sticky: bool,
+    /// The line between the columns of a box with columns (`column-rule`).
+    pub column_rule: Option<Box<ColumnRule>>,
+}
+
+/// `column-rule`: the line drawn in the middle of the gap between two columns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColumnRule {
+    pub width: f32,
+    /// Straight alpha 0xAARRGGBB.
+    pub color: u32,
 }
 
 /// The scrolling properties of a node: scroll snapping, `overscroll-behavior`
@@ -753,6 +763,11 @@ struct Late<'v> {
     logical: Option<Box<Logical>>,
     /// `overflow-x` and `overflow-y`, where set after `overflow`.
     overflow: (Option<L::Overflow>, Option<L::Overflow>),
+    /// A column gap was declared (else it is 1em between columns).
+    gap_set: bool,
+    /// `column-rule-width` (default 3), `-style` is a line, `-color`
+    /// (default: the text color).
+    rule: (Option<f32>, bool, Option<u32>),
 }
 
 /// `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
@@ -781,7 +796,7 @@ impl Logical {
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, shadow: None, transform: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, column_rule: None }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -854,7 +869,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::PADDING_BOTTOM => s.padding.bottom = no_auto(len(value, env)),
         a::PADDING_LEFT => s.padding.left = no_auto(len(value, env)),
         a::ROW_GAP => s.gap.height = num(value, env).unwrap_or(0.0).max(0.0),
-        a::COLUMN_GAP => s.gap.width = num(value, env).unwrap_or(0.0).max(0.0),
+        a::COLUMN_GAP => {
+            let gap = num(value, env).unwrap_or(0.0);
+            // (negative: `normal`)
+            late.gap_set = gap >= 0.0;
+            s.gap.width = gap.max(0.0);
+        }
+        a::COLUMN_COUNT => s.columns.count = if let Value::Int(n) = value { (*n).clamp(0, u16::MAX as i64) as u16 } else { 0 },
+        a::COLUMN_WIDTH => s.columns.width = if let L::Dimension::Px(w) = len(value, env) { w.max(0.0) } else { 0.0 },
+        a::COLUMN_FILL => s.columns.fill_auto = atom(v()) == a::AUTO,
+        a::COLUMN_SPAN => s.column_span = atom(v()) == a::ALL,
+        a::COLUMN_RULE_WIDTH => late.rule.0 = num(value, env),
+        a::COLUMN_RULE_STYLE => late.rule.1 = !matches!(atom(v()), a::NONE | a::HIDDEN),
+        a::COLUMN_RULE_COLOR => late.rule.2 = Some(color(value, current)),
         a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END => {
             // (auto: not set; a later value that is auto takes an earlier one back)
             let d = Some(len(value, env)).filter(|d| *d != L::Dimension::Auto);
@@ -874,7 +901,9 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             cs.paint.border_width = bw;
         }
         a::GAP => {
-            let gap = num(value, env).unwrap_or(0.0).max(0.0);
+            let gap = num(value, env).unwrap_or(0.0);
+            late.gap_set = gap >= 0.0;
+            let gap = gap.max(0.0);
             s.gap = L::Size { width: gap, height: gap };
         }
         a::FLEX_DIRECTION => {
@@ -1079,6 +1108,21 @@ fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
         s.overflow = if rank(x) >= rank(y) { x } else { y };
     }
     cs.paint.clip = s.overflow != L::Overflow::Visible;
+    // columns are for block boxes
+    if s.display != L::Display::Block {
+        s.columns = L::Columns::default();
+    }
+    cs.column_rule = None;
+    if s.columns.any() {
+        if !late.gap_set && s.gap.width == 0.0 {
+            // `column-gap: normal` between columns
+            s.gap.width = cs.text.font_size;
+        }
+        let width = late.rule.0.unwrap_or(3.0);
+        if late.rule.1 && width > 0.0 {
+            cs.column_rule = Some(Box::new(ColumnRule { width, color: late.rule.2.unwrap_or(cs.text.color) }));
+        }
+    }
     // nearly no node has a transform; the origin only matters with one
     let list: TransformList = parsed(late.transform.cloned(), TransformList::parse, warnings);
     cs.paint.transform = (!list.is_none()).then(|| Box::new(NodeTransform { list, origin: transform_origin(late.origin.cloned(), warnings) }));

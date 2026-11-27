@@ -74,24 +74,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         for (i, &c) in kids.iter().enumerate() {
             let first = inp.baseline && i == 0;
             let cs = self.tree.style(c);
-            let m = margins(cs, cb.width);
-            let pb = box_edges(cs, cb.width).pb;
-            let s = node_sizes(cs, NONE, cb, pb, 0);
-            let room = inner_w - m.v.left - m.v.right;
-            let w = match s.size.width {
-                Some(w) => w,
-                // a width taken from the content
-                None if cs.size.width.is_intrinsic() => {
-                    let avail = Size { width: Definite(room.max(0.0)), height: MaxContent };
-                    self.compute(c, Inputs::measure(NONE, cb, avail)).size.width
-                }
-                None => clamp(room, s.min.width, s.max.width).max(pb.width),
-            };
-            let (_, mut extra_l, mut extra_r) = align_box(room - w, AlignItems::FlexStart, m.auto.left, m.auto.right);
-            if style.rtl && !m.auto.left && !m.auto.right {
-                // right to left: a box that does not fill the width sits at the right
-                (extra_l, extra_r) = (room - w, 0.0);
-            }
+            let (m, w, extra_l, extra_r) = self.block_slot(c, cs, cb, style.rtl);
             let out = self.compute(
                 c,
                 Inputs {
@@ -155,9 +138,35 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         out
     }
 
+    /// The width of the block-level child `c` in a containing block `cb`
+    /// (its width is known), and where the child sits across it: the
+    /// margins, the width, and the extra space left and right of the
+    /// margin box (auto margins, or the side the direction leaves free).
+    pub(super) fn block_slot(&mut self, c: T::NodeId, cs: &Style, cb: Size<Option<f32>>, rtl: bool) -> (Margins, f32, f32, f32) {
+        let m = margins(cs, cb.width);
+        let pb = box_edges(cs, cb.width).pb;
+        let s = node_sizes(cs, NONE, cb, pb, 0);
+        let room = cb.width.unwrap_or(0.0) - m.v.left - m.v.right;
+        let w = match s.size.width {
+            Some(w) => w,
+            // a width taken from the content
+            None if cs.size.width.is_intrinsic() => {
+                let avail = Size { width: Definite(room.max(0.0)), height: MaxContent };
+                self.compute(c, Inputs::measure(NONE, cb, avail)).size.width
+            }
+            None => clamp(room, s.min.width, s.max.width).max(pb.width),
+        };
+        let (_, mut extra_l, mut extra_r) = align_box(room - w, AlignItems::FlexStart, m.auto.left, m.auto.right);
+        if rtl && !m.auto.left && !m.auto.right {
+            // right to left: a box that does not fill the width sits at the right
+            (extra_l, extra_r) = (room - w, 0.0);
+        }
+        (m, w, extra_l, extra_r)
+    }
+
     /// Min- or max-content width of a block's content: the widest child
     /// margin box.
-    fn block_intrinsic(&mut self, kids: &[T::NodeId], mode: AvailableSpace) -> f32 {
+    pub(super) fn block_intrinsic(&mut self, kids: &[T::NodeId], mode: AvailableSpace) -> f32 {
         let mut w: f32 = 0.0;
         for &c in kids {
             let m = margins(self.tree.style(c), None).v;

@@ -157,6 +157,10 @@ fn style(r: &mut Rng) -> Style {
         s.order = *r.pick(&[-1, 1, 2]);
     }
     s.content_box = r.one_in(6);
+    if s.display == Display::Block && r.one_in(3) {
+        s.columns = Columns { count: *r.pick(&[0, 2, 3]), width: *r.pick(&[0.0, 0.0, 30.0, 70.0]), fill_auto: r.one_in(4) };
+    }
+    s.column_span = r.one_in(8);
     if s.position.out_of_flow() {
         s.inset = Edges { top: dim(r), right: dim(r), bottom: dim(r), left: dim(r) };
     }

@@ -688,3 +688,133 @@ fn sizes_from_the_content() {
     let warnings = ui.take_warnings();
     assert!(warnings.is_empty(), "{warnings:?}");
 }
+
+/// The solid rects of `color` in the display list.
+fn rects_of(ui: &mut Ui, color: u32) -> Vec<(f32, f32, f32, f32)> {
+    let mut out = Vec::new();
+    for cmd in &ui.display_list().cmds {
+        if let rf_render::Cmd::Rect { rect, fill: rf_render::Fill::Solid(c), .. } = cmd
+            && *c == color
+        {
+            out.push((rect.x, rect.y, rect.width, rect.height));
+        }
+    }
+    out
+}
+
+#[test]
+fn columns_from_count_and_width() {
+    let (mut ui, root, _) = page(
+        ".cols { display: block; columns: 3; column-gap: 10px } .cols box { height: 10px }
+         .wide { display: block; column-width: 100px; column-gap: 10px } .wide box { height: 10px }",
+        "display: block",
+        &[("box", "class: cols"), ("box", "class: wide")],
+    );
+    let kids = ui.context().node(root).unwrap().children.clone();
+    let mut cells = Vec::new();
+    for &k in &kids {
+        cells.push((0..6).map(|_| ui.add(Some(k), "box", "").unwrap()).collect::<Vec<_>>());
+    }
+    ui.update(320.0, 300.0);
+    // three balanced columns of 100, two children each
+    for (i, &c) in cells[0].iter().enumerate() {
+        assert_eq!(rect(&ui, c), ((i / 2) as f32 * 110.0, (i % 2) as f32 * 10.0, 100.0, 10.0));
+    }
+    assert_eq!(ui.layout(kids[0]).unwrap().rect.height, 20.0);
+    // as many columns of at least 100 as fit: three at 320, two at 300, one at 150
+    assert_eq!(rect(&ui, cells[1][2]), (110.0, 20.0, 100.0, 10.0));
+    ui.update(300.0, 300.0);
+    assert_eq!(rect(&ui, cells[1][3]), (155.0, 20.0, 145.0, 10.0));
+    ui.update(150.0, 300.0);
+    assert_eq!(rect(&ui, cells[1][5]), (0.0, ui.layout(kids[1]).unwrap().rect.y + 50.0, 150.0, 10.0));
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn paragraphs_flow_from_column_to_column() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", ".cols { display: block; column-count: 2; font-size: 10px } text { margin: 6px 0 } .title { column-span: all }").unwrap();
+    let root = ui.add(None, "box", "class: cols").unwrap();
+    let words = "a line of words that wraps in a narrow column of text";
+    let p: Vec<NodeId> = (0..4).map(|_| ui.add_text(root, words, "").unwrap()).collect();
+    let title = ui.add_text(root, "Title", "class: title").unwrap();
+    let after = ui.add_text(root, words, "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(210.0, 400.0);
+    // `column-gap: normal` is 1em between columns: two columns of 100
+    let r = |n| ui.layout(n).unwrap().rect;
+    let h = r(p[0]).height;
+    assert!(h > 20.0, "the text wraps to its column ({h})");
+    assert_eq!((r(p[0]).x, r(p[0]).y, r(p[0]).width), (0.0, 0.0, 100.0));
+    assert_eq!((r(p[1]).x, r(p[1]).y), (0.0, h + 6.0), "margins collapse inside a column");
+    assert_eq!((r(p[2]).x, r(p[2]).y), (110.0, 0.0), "the third paragraph starts the second column");
+    assert_eq!((r(p[3]).x, r(p[3]).y), (110.0, h + 6.0));
+    // the title takes the whole width, and the columns start again below it
+    let row = 2.0 * h + 6.0;
+    assert_eq!((r(title).x, r(title).y, r(title).width), (0.0, row + 6.0, 210.0));
+    assert_eq!((r(after).x, r(after).y), (0.0, row + 6.0 + r(title).height + 6.0));
+    // a change in one paragraph balances the row again: three short
+    // paragraphs fit beside the long one
+    for &n in &p[..3] {
+        ui.set(n, "text", "short").unwrap();
+    }
+    ui.update(210.0, 400.0);
+    let short = ui.layout(p[0]).unwrap().rect.height;
+    assert!(short < h);
+    assert_eq!(ui.layout(p[1]).unwrap().rect.y, short + 6.0);
+    assert_eq!((ui.layout(p[2]).unwrap().rect.x, ui.layout(p[2]).unwrap().rect.y), (0.0, 2.0 * (short + 6.0)), "the third paragraph moved to the first column");
+    assert_eq!((ui.layout(p[3]).unwrap().rect.x, ui.layout(p[3]).unwrap().rect.y), (110.0, 0.0));
+}
+
+#[test]
+fn a_set_height_makes_more_columns_to_the_side() {
+    let (mut ui, root, k) = page(
+        ".cols { display: block; columns: 2; column-gap: 0; width: 200px; height: 25px; overflow: auto } .cols box { height: 10px }",
+        "display: block",
+        &[("box", "class: cols")],
+    );
+    let _ = root;
+    let cells: Vec<NodeId> = (0..7).map(|_| ui.add(Some(k[0]), "box", "").unwrap()).collect();
+    ui.update(400.0, 300.0);
+    // two children per column: four columns, two of them past the right edge
+    assert_eq!(rect(&ui, cells[3]), (100.0, 10.0, 100.0, 10.0));
+    assert_eq!(rect(&ui, cells[6]), (300.0, 0.0, 100.0, 10.0));
+    assert_eq!(ui.frame.max_scroll(k[0]).0, 200.0, "the columns that do not fit can be scrolled to");
+}
+
+#[test]
+fn column_rules_are_drawn_between_columns_with_content() {
+    const RED: u32 = 0xFFFF_0000;
+    let (mut ui, _, k) = page(
+        ".cols { display: block; columns: 3; column-gap: 20px; column-rule: 2px solid red; width: 340px } .cols box { height: 10px } .span { column-span: all }
+         .plain { display: block; columns: 2; column-rule: 4px none red } .plain box { height: 10px }",
+        "display: block",
+        &[("box", "class: cols"), ("box", "class: plain")],
+    );
+    let cells: Vec<NodeId> = (0..4).map(|_| ui.add(Some(k[0]), "box", "").unwrap()).collect();
+    ui.add(Some(k[1]), "box", "").unwrap();
+    ui.add(Some(k[1]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    // 5 children in 3 columns of 100: 2 + 2 + 1; a line in the middle of each gap, as tall as the row
+    let last = ui.add(Some(k[0]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, last), (240.0, 0.0, 100.0, 10.0));
+    assert_eq!(rects_of(&mut ui, RED), vec![(109.0, 0.0, 2.0, 20.0), (229.0, 0.0, 2.0, 20.0)]);
+    // with two children only two columns have content: one line
+    for n in [last, cells[3], cells[2]] {
+        ui.destroy(n).unwrap();
+    }
+    ui.update(400.0, 300.0);
+    assert_eq!(rects_of(&mut ui, RED), vec![(109.0, 0.0, 2.0, 10.0)]);
+    // a spanning child ends the lines above it and starts them again below
+    let span = ui.add(Some(k[0]), "box", "class: span").unwrap();
+    ui.add(Some(k[0]), "box", "").unwrap();
+    ui.add(Some(k[0]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, span), (0.0, 10.0, 340.0, 10.0));
+    assert_eq!(rects_of(&mut ui, RED), vec![(109.0, 0.0, 2.0, 10.0), (109.0, 20.0, 2.0, 10.0)]);
+    let rule = ui.layout(k[0]).unwrap().style.column_rule.as_deref().copied();
+    assert_eq!(rule, Some(rf_core::style::ColumnRule { width: 2.0, color: RED }));
+    assert_eq!(ui.layout(k[1]).unwrap().style.column_rule, None, "style none: no line");
+}

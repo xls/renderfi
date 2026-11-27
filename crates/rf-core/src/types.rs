@@ -394,6 +394,13 @@ pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) 
             let ratio = aspect_ratio(s).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
             Ok(Value::Float(ratio))
         }
+        // `column-count: auto` is 0
+        (crate::builtin::atoms::COLUMN_COUNT, Value::String(s)) if s.trim().eq_ignore_ascii_case("auto") => Ok(Value::Int(0)),
+        // `gap: normal` is "not set" (a negative number): 0, or 1em between columns
+        (crate::builtin::atoms::GAP | crate::builtin::atoms::COLUMN_GAP | crate::builtin::atoms::ROW_GAP, Value::String(s)) if s.trim().eq_ignore_ascii_case("normal") => Ok(Value::Float(-1.0)),
+        (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("thin") => Ok(Value::Float(1.0)),
+        (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("medium") => Ok(Value::Float(3.0)),
+        (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("thick") => Ok(Value::Float(5.0)),
         _ => coerce(v, kind, interner),
     }
 }

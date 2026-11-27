@@ -34,6 +34,9 @@ const CSS: &str = "
     .short { flex: 1 2 30px; margin: 0 auto; padding: 1px 0.5em; gap: 2px 6px; inset: 1px 2px; overflow: hidden visible }
     .short > box { padding-left: 7px; margin-block: 3px; flex-flow: column wrap; place-items: center end; row-gap: 5px }
     .col .short { margin-top: 9px; overflow-y: scroll; font: italic 600 15px/1.4 mono }
+    .cols { display: block; columns: 2; column-rule: 2px solid #80c0ff }
+    .cols3 { display: block; column-width: 60px; column-count: 3; column-gap: 6px; column-fill: auto; max-height: 90px }
+    .cols > .big, .span { column-span: all }
     .pin { position: fixed; right: 8px; bottom: 6px; width: 70px; height: 30px; background-color: #703030 }
     .stick { position: sticky; top: 4px; left: 2px; background-color: #307030 }
     .over { z-index: 3; background-color: #303070 }
@@ -77,7 +80,7 @@ const CSS: &str = "
     .col > .fit { width: max-content; flex-basis: min-content }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit"];
+const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
@@ -100,6 +103,12 @@ const PROPS: &[(&str, &[&str])] = &[
     ("gap", &["0", "3", "2px 8px"]),
     ("inset", &["auto", "4px 8px"]),
     ("overflow-x", &["visible", "hidden"]),
+    ("column-count", &["auto", "2", "4"]),
+    ("column-width", &["auto", "50px", "8em"]),
+    ("column-span", &["none", "all"]),
+    ("column-fill", &["balance", "auto"]),
+    ("column-rule", &["none", "1px solid red", "thick dotted"]),
+    ("columns", &["auto", "3", "40px 2"]),
     ("flex-grow", &["0", "1"]),
     ("flex-shrink", &["1", "0"]),
     ("left", &["auto", "5", "40"]),

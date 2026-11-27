@@ -21,6 +21,7 @@
 mod block;
 mod cache;
 mod grid;
+mod multicol;
 
 pub use cache::LayoutCache;
 
@@ -872,7 +873,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let leaf = self.tree.child_count(node) == 0 && style.display != Display::Grid;
         // Margins can only collapse through a block container that does not
         // start a new block formatting context.
-        inp.collapse &= !leaf && style.display == Display::Block && style.overflow == Overflow::Visible;
+        // (a box with columns starts a context of its own)
+        inp.collapse &= !leaf && style.display == Display::Block && style.overflow == Overflow::Visible && !style.columns.any();
 
         let idx = self.tree.index(node);
         let key = cache::key(&inp);
@@ -889,6 +891,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             self.leaf(node, style, inp)
         } else {
             match style.display {
+                Display::Block if style.columns.any() => self.multicol(node, style, inp),
                 Display::Block => self.block(node, style, inp),
                 Display::Grid => self.grid(node, style, inp),
                 _ => self.flex(node, style, inp),

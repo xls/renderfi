@@ -148,6 +148,8 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "overflow" => list(&["overflow-x", "overflow-y"]),
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family"]),
         "list-style" => list(&["list-style-type"]),
+        "columns" => list(&["column-width", "column-count"]),
+        "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
         _ => return None,
     })
 }
@@ -250,9 +252,8 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             if t.len() > 2 {
                 return None;
             }
-            let v = |x: &str| if x == "normal" { "0".to_string() } else { x.to_string() };
-            out(&names[0], v(t[0]));
-            out(&names[1], v(t.get(1).unwrap_or(&t[0])));
+            set(0, t[0]);
+            set(1, t.get(1).unwrap_or(&t[0]));
         }
         "place-items" | "place-content" | "place-self" => {
             if t.len() > 2 {
@@ -348,6 +349,43 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(3, if line == "normal" { "1.25" } else { line });
             set(4, &family);
         }
+        // a width and a count, in any order; a whole number is the count
+        "columns" => {
+            if t.len() > 2 {
+                return None;
+            }
+            let (mut width, mut count) = (None, None);
+            for tok in &t {
+                match *tok {
+                    "auto" => {}
+                    n if n.parse::<u32>().is_ok() && count.is_none() => count = Some(n),
+                    w if width.is_none() => width = Some(w),
+                    _ => return None,
+                }
+            }
+            set(0, width.unwrap_or("auto"));
+            set(1, count.unwrap_or("auto"));
+        }
+        // width, style and color, in any order
+        "column-rule" => {
+            if t.len() > 3 {
+                return None;
+            }
+            let (mut width, mut style, mut color) = (None, None, None);
+            for tok in &t {
+                match *tok {
+                    "none" | "hidden" | "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" if style.is_none() => style = Some(*tok),
+                    "thin" | "medium" | "thick" if width.is_none() => width = Some(*tok),
+                    w if width.is_none() && w.starts_with(|c: char| c.is_ascii_digit() || c == '.') => width = Some(w),
+                    w if width.is_none() && (w.starts_with("calc(") || w.starts_with("min(") || w.starts_with("max(") || w.starts_with("clamp(")) => width = Some(w),
+                    c if color.is_none() => color = Some(c),
+                    _ => return None,
+                }
+            }
+            set(0, width.unwrap_or("medium"));
+            set(1, style.unwrap_or("none"));
+            set(2, color.unwrap_or("currentcolor"));
+        }
         // the marker type; the position and an image are not supported
         "list-style" => {
             let kind = t.iter().find(|x| !matches!(**x, "inside" | "outside") && !x.starts_with("url("));
@@ -416,7 +454,14 @@ mod tests {
         assert_eq!(ex("margin-top", "3px"), "no");
         assert_eq!(ex("overflow", "hidden scroll"), "overflow-x: hidden; overflow-y: scroll");
         assert_eq!(ex("gap", "4px 1em"), "row-gap: 4px; column-gap: 1em");
-        assert_eq!(ex("gap", "normal"), "row-gap: 0; column-gap: 0");
+        assert_eq!(ex("gap", "normal"), "row-gap: normal; column-gap: normal");
+        assert_eq!(ex("columns", "3"), "column-width: auto; column-count: 3");
+        assert_eq!(ex("columns", "12em 2"), "column-width: 12em; column-count: 2");
+        assert_eq!(ex("columns", "auto 200px"), "column-width: 200px; column-count: auto");
+        assert_eq!(ex("columns", "2 3 4"), "invalid");
+        assert_eq!(ex("column-rule", "1px solid red"), "column-rule-width: 1px; column-rule-style: solid; column-rule-color: red");
+        assert_eq!(ex("column-rule", "dotted"), "column-rule-width: medium; column-rule-style: dotted; column-rule-color: currentcolor");
+        assert_eq!(ex("column-rule", "thin rgb(1, 2, 3) dashed"), "column-rule-width: thin; column-rule-style: dashed; column-rule-color: rgb(1, 2, 3)");
     }
 
     #[test]

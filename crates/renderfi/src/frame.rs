@@ -2933,6 +2933,9 @@ impl FrameState {
                     let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
                     dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
                     dl.border(r, ps.border_radius, ps.border_width, border);
+                    if let Some(rule) = &l.style.column_rule {
+                        self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width);
+                    }
                     // text, and the selection, composition and caret of the edited field
                     crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op);
                     // a canvas: the app's drawing, in its content box
@@ -3019,6 +3022,51 @@ impl FrameState {
         self.stats.display_list_micros = t0.elapsed().as_micros();
         self.display_list = dl;
         &self.display_list
+    }
+
+    /// The lines between the columns of a box with columns (`column-rule`):
+    /// one in the middle of each gap that has a column with content on
+    /// both sides, as tall as the row of columns. Where the columns are is
+    /// read from the places of the children.
+    #[allow(clippy::too_many_arguments)]
+    fn column_rules(&self, dl: &mut DisplayList, ctx: &Context, id: NodeId, l: &NodeLayout, off: (f32, f32), color: u32, width: f32) {
+        let s = &l.style.layout;
+        let gap = s.gap.width;
+        let (_, col_w) = s.columns.resolve(l.content.width, gap);
+        let step = col_w + gap;
+        if step <= 0.0 || color >> 24 == 0 {
+            return;
+        }
+        // one row of columns: (top, bottom, the last column with content)
+        let mut row: Option<(f32, f32, usize)> = None;
+        let mut flush = |row: &mut Option<(f32, f32, usize)>| {
+            let Some((top, bottom, last)) = row.take() else { return };
+            for k in 1..=last {
+                // the middle of the gap before column k (from the right with rtl)
+                let middle = k as f32 * step - gap * 0.5;
+                let x = if s.rtl { l.content.x + l.content.width - middle } else { l.content.x + middle };
+                dl.rect(Rect::new(x - width * 0.5 - off.0, top - off.1, width, bottom - top), 0.0, Fill::Solid(color));
+            }
+        };
+        for &c in ctx.node(id).map_or(&[][..], |n| &n.children) {
+            let Some(cl) = self.layout(c) else { continue };
+            let cs = &cl.style.layout;
+            if cs.display == L::Display::None || cs.position.out_of_flow() {
+                continue;
+            }
+            if cs.column_span {
+                flush(&mut row);
+                continue;
+            }
+            let from_start = if s.rtl { l.content.x + l.content.width - (cl.rect.x + cl.rect.width) } else { cl.rect.x - l.content.x };
+            let column = ((from_start + 0.5) / step).floor().max(0.0) as usize;
+            let (top, bottom) = (cl.rect.y, cl.rect.y + cl.rect.height);
+            row = Some(match row {
+                Some((t, b, last)) => (t.min(top), b.max(bottom), last.max(column)),
+                None => (top, bottom, column),
+            });
+        }
+        flush(&mut row);
     }
 
     fn scrollbar(&self, dl: &mut DisplayList, id: NodeId, off: (f32, f32), scroll: &HashMap<NodeId, (f32, f32)>) {

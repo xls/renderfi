@@ -311,6 +311,13 @@ pub struct Style {
     /// `flex_basis` are sizes of the content box (padding and border come
     /// on top). The default is the border box.
     pub content_box: bool,
+    /// `column-count`, `column-width` and `column-fill` of a block
+    /// container: with a count or a width its children go into columns
+    /// (`gap.width` is the space between two columns).
+    pub columns: Columns,
+    /// `column-span: all` on a child of a multi-column box: it takes the
+    /// whole width, and the columns start again below it.
+    pub column_span: bool,
 
     // --- Grid (used when `display` is `Grid`) ---------------------------------
     /// Explicit column tracks (`grid-template-columns`), see [`parse_tracks`].
@@ -330,6 +337,38 @@ pub struct Style {
     pub justify_items: AlignItems,
     /// Grid item: overrides the parent's `justify_items`.
     pub justify_self: AlignSelf,
+}
+
+/// The multi-column properties of a block container.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Columns {
+    /// `column-count`; 0 is `auto`.
+    pub count: u16,
+    /// `column-width` in px: the smallest width a column should have; 0 is `auto`.
+    pub width: f32,
+    /// `column-fill: auto`: fill the columns one after the other (to the
+    /// height of the box) and do not balance them.
+    pub fill_auto: bool,
+}
+
+impl Columns {
+    /// True when the box lays its children out in columns.
+    pub fn any(&self) -> bool {
+        self.count > 0 || self.width > 0.0
+    }
+
+    /// The number of columns and the width of one, for a content box
+    /// `inner` px wide with `gap` px between two columns (as CSS: as many
+    /// columns of at least `width` as fit, at most `count`).
+    pub fn resolve(&self, inner: f32, gap: f32) -> (usize, f32) {
+        let n = if self.width > 0.0 {
+            let fit = (((inner + gap) / (self.width + gap)).floor() as usize).max(1);
+            if self.count > 0 { fit.min(self.count as usize) } else { fit }
+        } else {
+            self.count.max(1) as usize
+        };
+        (n, ((inner - gap * (n - 1) as f32) / n as f32).max(0.0))
+    }
 }
 
 impl Default for Style {
@@ -359,6 +398,8 @@ impl Default for Style {
             aspect_ratio: None,
             order: 0,
             content_box: false,
+            columns: Columns::default(),
+            column_span: false,
             grid_template_columns: Vec::new(),
             grid_template_rows: Vec::new(),
             grid_auto_columns: TrackSize::Auto,

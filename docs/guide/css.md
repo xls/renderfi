@@ -398,6 +398,39 @@ A text change inside a baseline item lays the row out again, also when the item 
 .shelf { display: flex; flex-wrap: wrap-reverse }
 ```
 
+### Columns
+
+A block box (`display: block`) with `column-count` or `column-width` lays its children out in columns, as on the web (`columns: 3`, `columns: 12em`, `columns: 12em 3`).
+
+| property | values | default |
+|---|---|---|
+| `column-count` | a whole number, `auto` | `auto` |
+| `column-width` | a length (the smallest width of a column), `auto` | `auto` |
+| `columns` | shorthand: a width and a count, in any order | |
+| `column-gap` | a length; `normal` is `1em` between columns | `normal` |
+| `column-fill` | `balance`, `auto` | `balance` |
+| `column-span` | `none`, `all` (on a child) | `none` |
+| `column-rule-width` | a length, `thin`, `medium`, `thick` | `medium` (3 px) |
+| `column-rule-style` | `none`, `solid` and the other border styles | `none` |
+| `column-rule-color` | a color | `currentColor` |
+| `column-rule` | shorthand: width, style and color | |
+
+With a `column-width`, the box has as many columns of at least that width as fit, and at most `column-count` of them. The columns share the width of the box evenly.
+The columns are balanced: they get the same height, as small as the content allows. With a set `height` (or `max-height`) no column is taller than the box, and the columns that do not fit go on to the right and overflow (`overflow: auto` scrolls to them). `column-fill: auto` with a set height fills each column to the bottom before the next one starts.
+A child with `column-span: all` takes the whole width; the columns end above it and start again below it.
+`column-rule` draws a line in the middle of each gap between two columns that have content. It takes no space. Every style but `none` and `hidden` is a solid line.
+
+**Each child stays whole in one column.** A column break comes only between two children of the box, as if every child had `break-inside: avoid`. So a run of paragraphs (one `text` node each) flows from column to column, and one long `text` node does not: it stays in one column. Put each paragraph in its own node. The `break-before`, `break-after` and `break-inside` properties are not supported.
+
+Inside a column the margins between two children collapse. The margin above the first child of a column and below the last one is left out, so the column tops line up.
+A change in one child balances the columns of the whole box again; the cost is one pass over its children.
+
+```css
+.article { display: block; columns: 16em 3; column-gap: 2em; column-rule: 1px solid #3a3d44 }
+.article > .headline { column-span: all; font-size: 1.6em }
+.article > text { margin: 0 0 0.8em }
+```
+
 ### Position and stacking
 
 `position: absolute` takes a node out of the flow and places it with `left`, `top`, `right` and `bottom` against its parent's padding box (any parent, positioned or not).
@@ -671,6 +704,8 @@ A shorthand is split into its longhands when the sheet is parsed, as on the web,
 | `overflow` (1 or 2 values) | `overflow-x`, `overflow-y` |
 | `font: [style] [weight] size[/line-height] family` | `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` |
 | `list-style` | `list-style-type` |
+| `columns` | `column-width`, `column-count` |
+| `column-rule` | `column-rule-width`, `column-rule-style`, `column-rule-color` |
 | `transition`, `animation` | properties of their own (no longhands) |
 
 The alignment properties also take the web's `start`, `end` and `normal`. `font-weight` takes numbers: 600 and more is `bold`.
@@ -695,6 +730,7 @@ A stylesheet that uses none of their longhands pays nothing for the split.
 | `border-radius: 4px 8px` | error | one number |
 | `background: ...`, `background-image` | unknown property | `background-color`, `background-gradient-to` |
 | `grid-template-areas`, `grid-area: name`, `grid-row-start` and the other single grid lines | unknown property / error | `grid-row` and `grid-column` with line numbers |
+| `break-inside`, `break-before`, `break-after`, text that flows across columns | unknown property; a child stays whole in one column | one node per paragraph (see [columns](#columns)) |
 | `transition-duration` and the other transition and animation longhands | unknown property | the `transition` and `animation` properties |
 | `font-weight: 600` | error | `normal` or `bold` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
