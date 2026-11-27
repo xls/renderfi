@@ -59,6 +59,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Tree-view row templates and columns | in progress |
 | Tree-view: opening and closing slide (only the rows on screen move; `--tree-expand-time`, reduced motion) | done |
 | Property grid and data grid | in progress |
+| Data grid template columns: widgets, components or markup in the cells in view, pooled and reused while scrolling, changes back to the source (undoable), keys into cells and back, sorting and copying by value, cells inside their gridcells for screen readers, rows of their own heights, `rfDataGridSetColumnTemplate` | done (DESIGN.md §2.8.3, guide: data-grid.md). Later: measured auto row heights, a grid source from C |
 | Widget pack 2a: toolbar, tabs, accordion, radio, segmented, progress, spinner, breadcrumbs, search/password fields | in progress |
 | Widget pack 2b: dialogs, focus scopes, toasts, combo box, date/time pickers | in progress |
 | Undo/redo, form validation, locale number/date formatting | in progress |

@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002005 // 0.2.5
+public let headerVersion: UInt32 = 0x00002006 // 0.2.6
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -1394,6 +1394,14 @@ public final class Context {
     /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing.
     @discardableResult public func enableWidgets() throws -> Int32 {
         let res__ = try check(rfEnableWidgets(handle), "rfEnableWidgets")
+        return res__
+    }
+
+    /// Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.
+    @discardableResult public func dataGridSetColumnTemplate(_ grid: Node, _ column: UInt32, _ type: String, _ props: String) throws -> Int32 {
+        let type_ = Array(type.utf8CString)
+        let props_ = Array(props.utf8CString)
+        let res__ = try check(rfDataGridSetColumnTemplate(handle, grid.handle, column, type_, type_.count - 1, props_, props_.count - 1), "rfDataGridSetColumnTemplate")
         return res__
     }
 

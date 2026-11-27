@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, c_void};
 
-pub const RF_HEADER_VERSION: u32 = 0x00002005; // 0.2.5
+pub const RF_HEADER_VERSION: u32 = 0x00002006; // 0.2.6
 
 /// 0 = false, 1 = true
 pub type RfBool32 = u32;
@@ -1597,6 +1597,7 @@ pub type PFN_rfEnumerateExtensions = unsafe extern "C" fn(*mut u32, *mut RfExten
 pub type PFN_rfCreateApp = unsafe extern "C" fn(*const RfAppCreateInfo, *mut RfApp) -> RfResult;
 pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
 pub type PFN_rfEnableWidgets = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfCreateWindow = unsafe extern "C" fn(RfApp, *const RfWindowCreateInfo, *mut RfWindow) -> RfResult;
 pub type PFN_rfDestroyWindow = unsafe extern "C" fn(RfWindow);
 pub type PFN_rfGetWindowState = unsafe extern "C" fn(RfWindow, *mut RfWindowState) -> RfResult;
@@ -1779,6 +1780,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCreateApp = rfCreateApp;
         const _: $crate::generated::PFN_rfDestroyApp = rfDestroyApp;
         const _: $crate::generated::PFN_rfEnableWidgets = rfEnableWidgets;
+        const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
         const _: $crate::generated::PFN_rfCreateWindow = rfCreateWindow;
         const _: $crate::generated::PFN_rfDestroyWindow = rfDestroyWindow;
         const _: $crate::generated::PFN_rfGetWindowState = rfGetWindowState;
@@ -1860,6 +1862,7 @@ macro_rules! rf_proc_table {
             ("rfCreateNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateNode, unsafe extern "C" fn()>(rfCreateNode) })),
             ("rfCreateTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateTarget, unsafe extern "C" fn()>(rfCreateTarget) })),
             ("rfCreateWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateWindow, unsafe extern "C" fn()>(rfCreateWindow) })),
+            ("rfDataGridSetColumnTemplate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridSetColumnTemplate, unsafe extern "C" fn()>(rfDataGridSetColumnTemplate) })),
             ("rfDestroyApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyApp, unsafe extern "C" fn()>(rfDestroyApp) })),
             ("rfDestroyContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyContext, unsafe extern "C" fn()>(rfDestroyContext) })),
             ("rfDestroyNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyNode, unsafe extern "C" fn()>(rfDestroyNode) })),
@@ -2147,6 +2150,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCreateApp", "free"),
     ("rfDestroyApp", "owner"),
     ("rfEnableWidgets", "owner"),
+    ("rfDataGridSetColumnTemplate", "owner"),
     ("rfCreateWindow", "owner"),
     ("rfDestroyWindow", "owner"),
     ("rfGetWindowState", "owner"),

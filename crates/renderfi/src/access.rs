@@ -115,8 +115,7 @@ impl Ui {
         let root = self.ctx.root()?;
         let active = self.active_descendant();
         let node = self.access_role(root).and_then(|r| self.access_node(root, r, active));
-        let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)), active);
-        kids.extend(self.native_access(root)); // the parts inside a native widget (native.rs)
+        let kids = self.access_inside(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)), active);
         // the root is a plain box: a group around everything
         let mut n = node.unwrap_or_else(|| AccessNode::new(root, "group".into(), self.screen_rect(root).unwrap_or_default()));
         n.children = kids;
@@ -192,29 +191,78 @@ impl Ui {
     /// text is left out: it is already the leaf's name or value. Inert
     /// nodes, and nodes outside the active focus scope, are left out.
     fn access_children(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>) -> Vec<AccessNode> {
+        self.access_children_but(node, in_leaf, active, &[])
+    }
+
+    /// What is inside `node`: its children, and the parts a native widget
+    /// describes (native.rs). Children that a part embeds
+    /// (`AccessBuilder::embed`) are inside that part, not after it.
+    fn access_inside(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>) -> Vec<AccessNode> {
+        let mut parts = self.native_access(node);
+        if parts.is_empty() {
+            return self.access_children(node, in_leaf, active);
+        }
+        let mut embedded = Vec::new();
+        self.fill_embeds(&mut parts, active, &mut embedded);
+        let mut out = self.access_children_but(node, in_leaf, active, &embedded);
+        out.append(&mut parts);
+        out
+    }
+
+    /// Put the nodes of the embedded children in place of their stand-ins.
+    fn fill_embeds(&self, parts: &mut Vec<AccessNode>, active: Option<NodeId>, embedded: &mut Vec<NodeId>) {
+        let mut i = 0;
+        while i < parts.len() {
+            if parts[i].role == crate::native::EMBED {
+                let child = parts[i].node;
+                embedded.push(child);
+                let mut nodes = Vec::new();
+                self.access_child(child, false, active, &mut nodes);
+                let n = nodes.len();
+                parts.splice(i..i + 1, nodes);
+                i += n;
+            } else {
+                self.fill_embeds(&mut parts[i].children, active, embedded);
+                i += 1;
+            }
+        }
+    }
+
+    fn access_children_but(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>, skip: &[NodeId]) -> Vec<AccessNode> {
         let mut out = Vec::new();
         let Some(n) = self.ctx.node(node) else { return out };
-        let scope = self.modal_scope();
         for &c in &n.children {
-            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span && !l.inert);
+            if !skip.contains(&c) {
+                self.access_child(c, in_leaf, active, &mut out);
+            }
+        }
+        out
+    }
+
+    /// The accessible nodes of one child `c` (none, one, or the nodes
+    /// inside it when it means nothing on its own).
+    fn access_child(&self, c: NodeId, in_leaf: bool, active: Option<NodeId>, out: &mut Vec<AccessNode>) {
+        let scope = self.modal_scope();
+        {
+            // (a node a native widget placed may be cut away whole: out of view)
+            let cut = |l: &crate::NodeLayout| l.clip.is_some_and(|k| !(k.x < l.rect.width && k.y < l.rect.height && k.x + k.width > 0.0 && k.y + k.height > 0.0));
+            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span && !l.inert && !cut(l));
             let outside = scope.is_some_and(|s| !self.in_scope(c) && !self.ctx.tree().is_ancestor(c, s));
             if !visible || outside {
-                continue;
+                return;
             }
             match self.access_role(c) {
                 Some(role) if in_leaf && role == "text" => {}
                 Some(role) => {
                     let leaf = is_leaf(&role);
                     if let Some(mut a) = self.access_node(c, role, active) {
-                        a.children = self.access_children(c, leaf, active);
-                        a.children.extend(self.native_access(c)); // the parts inside a native widget (native.rs)
+                        a.children = self.access_inside(c, leaf, active);
                         out.push(a);
                     }
                 }
-                None => out.extend(self.access_children(c, in_leaf, active)),
+                None => out.extend(self.access_inside(c, in_leaf, active)),
             }
         }
-        out
     }
 
     fn has_handler(&self, node: NodeId, prop: Atom) -> bool {

@@ -125,12 +125,11 @@ mod model;
 pub use model::{DropPosition, Item, ItemId, Toggle, TreeModel, TreeMove};
 
 use super::{Widgets, action, parts};
+use crate::reuse::{Bound, OVERSCAN, Window};
 use crate::tree::{add_type, children, inside, metric, prop, string, type_id, type_of, var_number};
 use renderfi::{Atom, Context, Easing, Error, Kind, NodeId, TypeId, Ui, Value, atoms};
 use std::sync::Arc;
 
-/// Rows built above and below the view, so small scrolls need no work.
-const OVERSCAN: usize = 4;
 /// The narrowest a column gets when its edge is dragged.
 const MIN_COLUMN: f32 = 24.0;
 /// Seconds an expand or collapse slides when the skin does not set
@@ -381,24 +380,6 @@ impl Source {
     }
 }
 
-/// A field a template row shows: the data path its bindings read, and
-/// the value there now.
-struct Field {
-    source: Source,
-    path: String,
-    value: Value,
-}
-
-/// A binding of a template row: a property that shows a field.
-struct Bind {
-    field: usize,
-    node: NodeId,
-    prop: Atom,
-    /// The property's value when the view last set it. Another value
-    /// means the user changed the widget.
-    seen: Value,
-}
-
 /// A pooled row and its parts. A template row has only the parts its
 /// markup has.
 struct Slot {
@@ -408,9 +389,10 @@ struct Slot {
     icon: Option<NodeId>,
     label: Option<NodeId>,
     toggles: Vec<NodeId>,
-    /// Template rows: what `{item.x}` bindings they have.
-    fields: Vec<Field>,
-    binds: Vec<Bind>,
+    /// Template rows: where each `{item.x}` field comes from, and the
+    /// fields with the properties bound to them.
+    sources: Vec<Source>,
+    bound: Bound,
     /// The `tree-cell`s, in order (columns size them).
     cells: Vec<NodeId>,
     shown: Option<Shown>,
@@ -764,18 +746,10 @@ impl TreeView {
         self.refresh(ui, tn)
     }
 
-    /// The first and last row to show for the scroll position.
-    fn wanted_window(&self, ui: &Ui, rh: f32) -> (usize, usize, usize) {
+    /// The rows to show for the scroll position.
+    fn wanted_window(&self, ui: &Ui, rh: f32) -> Window {
         let view = ui.layout(self.node).map_or(0.0, |l| l.rect.height);
-        let sy = ui.scroll_offset(self.node).1;
-        let count = self.rows.len();
-        let first = ((sy / rh) as usize).saturating_sub(OVERSCAN).min(count);
-        let last = (((sy + view) / rh).ceil() as usize + OVERSCAN).min(count);
-        // enough slots for any scroll position at this height
-        // an even number: a slot then shows only odd or only even rows, so
-        // its `odd` class (and the styles of all its parts) stays while scrolling
-        let slots = ((view / rh).ceil() as usize + 2 + 2 * OVERSCAN) & !1;
-        (first, last, slots)
+        Window::even(ui.scroll_offset(self.node).1 as f64, view as f64, rh as f64, self.rows.len())
     }
 
     /// Size the body, scroll to `reveal`, and fill the rows of the window.
@@ -822,8 +796,8 @@ impl TreeView {
             }
             self.stale = true;
         }
-        let (first, last, want_slots) = self.wanted_window(ui, rh);
-        if !self.stale && (first, last) == self.window && want_slots.min(count) <= self.slots.len() {
+        let Window { first, last, slots: want_slots } = self.wanted_window(ui, rh);
+        if !self.stale && (first, last) == self.window && want_slots <= self.slots.len() {
             return Ok(columns_changed);
         }
         self.stale = false;
@@ -835,7 +809,7 @@ impl TreeView {
             }
         }
         // no more rows than items: a small tree has few nodes
-        while self.slots.len() < want_slots.min(count).max(last - first) {
+        while self.slots.len() < want_slots {
             self.add_slot(ui, tn)?;
             // a new slot count moves rows between slots
             for s in &mut self.slots {
@@ -996,7 +970,7 @@ impl TreeView {
         let renaming = self.renaming == Some(id);
         let slot = &mut self.slots[si];
         // template rows: the fields the bindings show
-        let bound = !slot.fields.is_empty() && bind_fields(ui, slot, item, id);
+        let bound = !slot.bound.is_empty() && bind_fields(ui, slot, item, id);
         if bound {
             self.touched.push((slot.row, slot.shown.as_ref().is_some_and(|s| s.id != id)));
         }
@@ -1246,27 +1220,16 @@ impl TreeView {
         let mut edit = None;
         for slot in &mut self.slots {
             let Some(id) = slot.live().map(|s| s.id).filter(|&id| self.model.contains(id)) else { continue };
-            for b in 0..slot.binds.len() {
-                let Bind { field, node, prop, .. } = slot.binds[b];
-                let Ok(now) = ui.get(node, prop) else { continue };
-                if now == slot.binds[b].seen {
-                    continue;
-                }
-                let f = &mut slot.fields[field];
+            for (field, now) in slot.bound.take_edits(ui) {
+                let source = &slot.sources[field];
                 let item = self.model.item_mut(id);
-                match (&f.source, &now) {
+                match (source, &now) {
                     (Source::Label, Value::String(s)) => item.label = s.to_string(),
-                    (Source::Named(n), _) => item.set_field(n, now.clone()),
-                    // the id and the icon are not for editing
-                    _ => {
-                        slot.binds[b].seen = now;
-                        continue;
-                    }
+                    (Source::Named(n), _) => item.set_field(n, now),
+                    // the id and the icon are not for editing: the row shows the item's again
+                    _ => continue,
                 }
-                f.value = now.clone();
-                let _ = ui.set_data(&f.path, now);
-                edit = Some((id, f.source.name()));
-                see(ui, &mut slot.binds, field);
+                edit = Some((id, source.name()));
                 self.stale = true;
             }
         }
@@ -1286,7 +1249,7 @@ impl TreeView {
 
 /// Hide a pooled row that shows nothing now.
 fn hide(ui: &mut Ui, s: &mut Slot, touched: &mut Vec<(NodeId, bool)>) -> Result<(), Error> {
-    if s.shown.take().is_some() && !s.binds.is_empty() {
+    if s.shown.take().is_some() && !s.bound.is_empty() {
         touched.push((s.row, true));
     }
     // the class stays: the row comes back without new styles
@@ -1339,7 +1302,7 @@ fn new_slot(ui: &mut Ui, body: NodeId, toggles: usize) -> Result<Slot, Error> {
     let icon = parts::add(ui, row, 2, "tree-icon", "")?;
     let label = parts::add(ui, row, 3, "tree-label", "")?;
     let toggles = (0..toggles).map(|k| parts::add(ui, row, 4 + k, "tree-toggle", "")).collect::<Result<Vec<_>, _>>()?;
-    Ok(Slot { row, indent: Some(indent), twirl: Some(twirl), icon: Some(icon), label: Some(label), toggles, fields: Vec::new(), binds: Vec::new(), cells: Vec::new(), shown: None, hidden: true, moved: (0.0, 1.0) })
+    Ok(Slot { row, indent: Some(indent), twirl: Some(twirl), icon: Some(icon), label: Some(label), toggles, sources: Vec::new(), bound: Bound::default(), cells: Vec::new(), shown: None, hidden: true, moved: (0.0, 1.0) })
 }
 
 /// A new pooled row built from the template node `template`. Slot `k` of
@@ -1352,7 +1315,7 @@ fn template_slot(ui: &mut Ui, tn: &TreeNames, tree: NodeId, body: NodeId, templa
     for n in ui.instantiate_template(template, &scope) {
         ui.append_child(row, n)?;
     }
-    let mut slot = Slot { row, indent: None, twirl: None, icon: None, label: None, toggles: Vec::new(), fields: Vec::new(), binds: Vec::new(), cells: Vec::new(), shown: None, hidden: true, moved: (0.0, 1.0) };
+    let mut slot = Slot { row, indent: None, twirl: None, icon: None, label: None, toggles: Vec::new(), sources: Vec::new(), bound: Bound::default(), cells: Vec::new(), shown: None, hidden: true, moved: (0.0, 1.0) };
     // the parts the view fills itself, by type, in tree order
     let mut stack: Vec<NodeId> = children(ui, row).iter().rev().copied().collect();
     while let Some(n) = stack.pop() {
@@ -1368,17 +1331,9 @@ fn template_slot(ui: &mut Ui, tn: &TreeNames, tree: NodeId, body: NodeId, templa
         }
         stack.extend(children(ui, n).iter().rev());
     }
-    for (name, node, prop) in ui.bindings_under(&scope) {
-        let field = match slot.fields.iter().position(|f| f.path.len() == scope.len() + 1 + name.len() && f.path.ends_with(&name)) {
-            Some(i) => i,
-            None => {
-                slot.fields.push(Field { source: Source::new(&name), path: format!("{scope}.{name}"), value: Value::Null });
-                slot.fields.len() - 1
-            }
-        };
-        let seen = ui.get(node, prop).unwrap_or(Value::Null);
-        slot.binds.push(Bind { field, node, prop, seen });
-    }
+    let (bound, names) = Bound::of_scope(ui, &scope);
+    slot.sources = names.iter().map(|n| Source::new(n)).collect();
+    slot.bound = bound;
     Ok(slot)
 }
 
@@ -1401,28 +1356,14 @@ fn size_cells(ui: &mut Ui, slot: &Slot, columns: &[Column]) -> Result<(), Error>
     Ok(())
 }
 
-/// What the bindings of a field show now: the properties as they are
-/// after the engine took the value (a number may have become a length).
-fn see(ui: &Ui, binds: &mut [Bind], field: usize) {
-    for b in binds.iter_mut().filter(|b| b.field == field) {
-        b.seen = ui.get(b.node, b.prop).unwrap_or(Value::Null);
-    }
-}
-
 /// Show `item` in a template row: set the fields that differ from what
 /// the row shows. Returns true if any did.
 fn bind_fields(ui: &mut Ui, slot: &mut Slot, item: &Item, id: ItemId) -> bool {
     let mut changed = false;
-    for i in 0..slot.fields.len() {
-        let f = &mut slot.fields[i];
-        if f.source.same(&f.value, item, id) {
-            continue;
+    for (i, source) in slot.sources.iter().enumerate() {
+        if !source.same(&slot.bound.fields[i].value, item, id) {
+            changed |= slot.bound.set(ui, i, source.value(item, id));
         }
-        f.value = f.source.value(item, id);
-        // a value a property cannot take leaves that property as it was
-        let _ = ui.set_data(&f.path, f.value.clone());
-        see(ui, &mut slot.binds, i);
-        changed = true;
     }
     changed
 }

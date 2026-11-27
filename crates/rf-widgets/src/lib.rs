@@ -33,6 +33,7 @@ pub mod code;
 pub mod datagrid;
 pub mod dock;
 pub mod nodegraph;
+mod reuse;
 pub mod skin;
 pub mod tree;
 pub mod widgets;
