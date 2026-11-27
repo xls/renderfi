@@ -39,7 +39,7 @@ pub(crate) const DOC_SCOPE_BASE: u32 = 0x8000_0000;
 
 /// What a document that is not trusted may do. `DocumentPolicy::default()`
 /// allows the least; widen it field by field.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DocumentPolicy {
     /// Element names allowed besides the built-in ones (`box`, `text`,
     /// `image`, `svg`, `input`...): native widgets and components of the
@@ -72,24 +72,6 @@ pub struct DocumentPolicy {
     /// For script hosts (docs/scripting.md): what a script of this
     /// document may use. renderfi only stores the list.
     pub capabilities: Vec<String>,
-}
-
-impl Default for DocumentPolicy {
-    fn default() -> Self {
-        DocumentPolicy {
-            elements: Vec::new(),
-            popups: false,
-            badge: None,
-            origins: None,
-            actions: Vec::new(),
-            data: Vec::new(),
-            limits: DocumentLimits::default(),
-            app_styles: false,
-            attribute_selectors: false,
-            signer: None,
-            capabilities: Vec::new(),
-        }
-    }
 }
 
 impl DocumentPolicy {
@@ -417,7 +399,7 @@ pub(crate) fn allows(policy: &DocumentPolicy, base: Option<&str>, target: &str, 
         // the document's own bundle
         return if own { Ok(()) } else { Err(format!("'{target}': not the bundle of this document")) };
     }
-    if !op.schemes.iter().any(|s| *s == scheme) {
+    if !op.schemes.contains(&scheme) {
         return Err(format!("'{target}': the scheme '{scheme}' is not allowed (allowed: {})", op.schemes.join(", ")));
     }
     let listed = || origin_of(target).is_some_and(|o| op.origins.iter().any(|a| origin_of(&format!("{a}/")).is_some_and(|a| a == o)));
@@ -549,11 +531,11 @@ impl Ui {
         }
         let base = doc.base.clone();
         // the document's own address must pass its policy too
-        if let Some(b) = base.as_deref().filter(|b| is_url(b)) {
-            if let Err(e) = allows(policy, Some(b), b, RefKind::Include) {
-                self.drop_bundle(&doc);
-                return Err(format!("load_document: {e}"));
-            }
+        if let Some(b) = base.as_deref().filter(|b| is_url(b))
+            && let Err(e) = allows(policy, Some(b), b, RefKind::Include)
+        {
+            self.drop_bundle(&doc);
+            return Err(format!("load_document: {e}"));
         }
         self.ctx.set_document_scope(container, Some((scope, policy.app_styles)));
         let badge = policy.badge.as_deref().filter(|b| !b.is_empty()).and_then(|b| Some(self.frame.badge(&self.fonts, self.font_set?, b)));

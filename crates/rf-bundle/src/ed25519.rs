@@ -348,17 +348,22 @@ fn reduce(x: &[u64; 8]) -> [u8; 32] {
             r[j] = (r[j] & keep) | (t[j] & !keep);
         }
     }
+    scalar_bytes(&r)
+}
+
+/// Four limbs as 32 little endian bytes.
+fn scalar_bytes(limbs: &[u64; 4]) -> [u8; 32] {
     let mut out = [0u8; 32];
-    for (o, l) in out.chunks_exact_mut(8).zip(r) {
-        o.copy_from_slice(&l.to_le_bytes());
+    for (o, l) in out.as_chunks_mut::<8>().0.iter_mut().zip(limbs) {
+        *o = l.to_le_bytes();
     }
     out
 }
 
 fn limbs<const N: usize>(b: &[u8]) -> [u64; N] {
     let mut out = [0u64; N];
-    for (o, c) in out.iter_mut().zip(b.chunks_exact(8)) {
-        *o = u64::from_le_bytes(c.try_into().expect("8 bytes"));
+    for (o, c) in out.iter_mut().zip(b.as_chunks::<8>().0) {
+        *o = u64::from_le_bytes(*c);
     }
     out
 }
@@ -535,9 +540,7 @@ mod tests {
             carry = u64::from(c1 | c2);
         }
         let mut bad = sig;
-        for (o, l) in bad[32..].chunks_exact_mut(8).zip(s) {
-            o.copy_from_slice(&l.to_le_bytes());
-        }
+        bad[32..].copy_from_slice(&scalar_bytes(&s));
         assert!(!verify(&public, b"m", &bad), "S + L must be refused");
         // a y that is not below p is not a canonical point
         let mut y = [0xffu8; 32];
@@ -559,10 +562,7 @@ mod tests {
         p[31] = 0x7f;
         assert_eq!(Fe::from_bytes(&p).to_bytes(), [0; 32]);
         // L * B is the identity
-        let mut l = [0u8; 32];
-        for (o, v) in l.chunks_exact_mut(8).zip(L) {
-            o.copy_from_slice(&v.to_le_bytes());
-        }
+        let l = scalar_bytes(&L);
         assert_eq!(c.base.mul(&l).compress(), IDENTITY.compress());
         // L reduces to 0, L + 1 to 1
         let mut wide = [0u64; 8];

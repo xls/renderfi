@@ -55,11 +55,10 @@ impl Sha512 {
             compress(&mut self.state, &block);
             self.fill = 0;
         }
-        let mut blocks = data.chunks_exact(128);
-        for b in &mut blocks {
-            compress(&mut self.state, b.try_into().expect("128 bytes"));
+        let (blocks, rest) = data.as_chunks::<128>();
+        for b in blocks {
+            compress(&mut self.state, b);
         }
-        let rest = blocks.remainder();
         self.block[..rest.len()].copy_from_slice(rest);
         self.fill = rest.len();
         self
@@ -77,8 +76,8 @@ impl Sha512 {
         self.len = len;
         debug_assert_eq!(self.fill, 0);
         let mut out = [0u8; 64];
-        for (o, s) in out.chunks_exact_mut(8).zip(self.state) {
-            o.copy_from_slice(&s.to_be_bytes());
+        for (o, s) in out.as_chunks_mut::<8>().0.iter_mut().zip(self.state) {
+            *o = s.to_be_bytes();
         }
         out
     }
@@ -95,8 +94,8 @@ pub fn sha512(parts: &[&[u8]]) -> [u8; 64] {
 
 fn compress(state: &mut [u64; 8], block: &[u8; 128]) {
     let mut w = [0u64; 80];
-    for (w, b) in w.iter_mut().zip(block.chunks_exact(8)) {
-        *w = u64::from_be_bytes(b.try_into().expect("8 bytes"));
+    for (w, b) in w.iter_mut().zip(block.as_chunks::<8>().0) {
+        *w = u64::from_be_bytes(*b);
     }
     for i in 16..80 {
         let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
