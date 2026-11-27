@@ -130,6 +130,7 @@ dependencies = [
  "rf-tool",
  "rf-trace",
  "rf-vulkan",
+ "rf-widgets",
 ]
 
 [[package]]

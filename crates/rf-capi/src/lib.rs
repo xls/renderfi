@@ -655,7 +655,7 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
                     *out = t.0 as RfTypeId;
                 }
                 // callbacks chained to pNext: a native widget
-                match unsafe { native::find_info(ci.pNext) } {
+                match unsafe { native::find_in_chain::<RfNativeWidgetInfo>(ci.pNext, RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO) } {
                     Some(info) => native::make_native(ui, t, info, c.busy.clone(), context),
                     None => RF_SUCCESS,
                 }
@@ -1628,6 +1628,7 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
             RF_KEY_END => Key::End,
             RF_KEY_PAGE_UP => Key::PageUp,
             RF_KEY_PAGE_DOWN => Key::PageDown,
+            RF_KEY_INSERT => Key::Insert,
             RF_KEY_FUNCTION => Key::F(u8::try_from(e.character).ok()?),
             other => Key::Other(other as u32),
         })
@@ -1728,7 +1729,7 @@ pub unsafe extern "C" fn rfGetImeArea(context: RfContext, pRect: *mut RfRect) ->
 }
 
 /// Shared body of the dump functions: keep the text in the context and hand out a pointer.
-unsafe fn dump(context: RfContext, pText: *mut *const c_char, pLength: *mut usize, f: fn(&Ui) -> String) -> RfResult {
+unsafe fn dump(context: RfContext, pText: *mut *const c_char, pLength: *mut usize, f: impl FnOnce(&Ui) -> String) -> RfResult {
     guard(|| {
         let (c, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
@@ -1756,6 +1757,38 @@ pub unsafe extern "C" fn rfDumpTree(context: RfContext, pText: *mut *const c_cha
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDumpAccessibility(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
     unsafe { dump(context, pText, pLength, Ui::dump_accessibility) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDumpParts(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
+    let mut found = false;
+    let r = unsafe {
+        dump(context, pText, pLength, |ui| match ui.parts(NodeId(node)) {
+            Some(parts) => {
+                found = true;
+                renderfi::parts::parts_text(&parts)
+            }
+            None => String::new(),
+        })
+    };
+    if r == RF_SUCCESS && !found { RF_EMPTY } else { r }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetPartProperty(context: RfContext, node: RfNode, path: *const c_char, pathLength: usize, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
+    guard(|| {
+        let ui = match unsafe { owner_ui(context) } {
+            Ok((_, ui)) => ui,
+            Err(r) => return r,
+        };
+        let (Some(path), Some(name)) = (unsafe { str_arg(path, pathLength) }, unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(value) = unsafe { pValue.as_ref() }.and_then(value_from_c) else { return RF_ERROR_INVALID_ARGUMENT };
+        match ui.set_part_property(NodeId(node), path, name, value) {
+            Ok(renderfi::PartSet::Done) => RF_SUCCESS,
+            Ok(renderfi::PartSet::Queued) => RF_QUEUED,
+            Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, e),
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1829,6 +1862,17 @@ pub unsafe extern "C" fn rfSetTextContrast(context: RfContext, contrast: f32) ->
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetClipboardKeys(context: RfContext, enabled: RfBool32) -> RfResult {
+    guard(|| match unsafe { owner_ui(context) } {
+        Ok((_, ui)) => {
+            ui.set_clipboard_keys(enabled != 0);
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    })
+}
+
 fn mods_to_c(m: &Modifiers) -> RfModifierFlags {
     (m.shift as u32 * RF_MODIFIER_SHIFT_BIT) | (m.ctrl as u32 * RF_MODIFIER_CTRL_BIT) | (m.alt as u32 * RF_MODIFIER_ALT_BIT) | (m.logo as u32 * RF_MODIFIER_LOGO_BIT)
 }
@@ -1849,6 +1893,7 @@ fn key_to_c(k: &Key) -> RfKey {
         Key::End => RF_KEY_END,
         Key::PageUp => RF_KEY_PAGE_UP,
         Key::PageDown => RF_KEY_PAGE_DOWN,
+        Key::Insert => RF_KEY_INSERT,
         Key::F(_) => RF_KEY_FUNCTION,
         Key::Other(_) => RF_KEY_UNKNOWN,
     }

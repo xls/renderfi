@@ -44,6 +44,7 @@ fn parse_key(name: &str) -> Option<Key> {
         "end" => Key::End,
         "pageup" => Key::PageUp,
         "pagedown" => Key::PageDown,
+        "insert" => Key::Insert,
         "space" => Key::Char(' '),
         f if f.starts_with('f') => Key::F(f[1..].parse().ok().filter(|n| (1..=24).contains(n))?),
         _ => return None,

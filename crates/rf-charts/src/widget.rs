@@ -3,10 +3,11 @@
 
 use crate::data::{ChartData, Series, downsample};
 use crate::ticks::{Ticks, label, nice_range, ticks, value_text};
-use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
+use renderfi::native::{AccessBuilder, Event, Handled, InspectBuilder, NativeWidget, Painter, PartPath, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::TextStyle;
-use renderfi::{Atom, Key, Paint, Path, PathVerb, PointerButton};
+use renderfi::{Atom, Key, Paint, Path, PathVerb, PointerButton, Value};
 use rf_timeline::TimeAxis;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// The kinds of chart (the `kind` property).
@@ -145,7 +146,42 @@ impl Geo {
     fn in_plot(&self, x: f32, y: f32) -> bool {
         x >= self.plot.x && x <= self.plot.x + self.plot.width && y >= self.plot.y && y <= self.plot.y + self.plot.height
     }
+    /// Where the label of the x tick at pixel `x` starts: centered on the
+    /// tick, kept inside the widget. `w`: the label's width.
+    fn x_label_x(&self, x: f32, w: f32) -> f32 {
+        (x - w * 0.5).clamp(0.0, self.plot.x + self.plot.width + PAD * 1.5 - w)
+    }
+    /// Where the label of the y tick at value `v` starts (left of the plot).
+    fn y_label_at(&self, v: f64, w: f32, h: f32) -> (f32, f32) {
+        (self.plot.x - 8.0 - w, self.py(v).round() - h * 0.5)
+    }
+    /// Bars: name every n-th category, so names `widest` wide do not touch.
+    fn category_every(&self, widest: f32) -> usize {
+        ((widest + 8.0) / self.band.max(1.0)).ceil().max(1.0) as usize
+    }
 }
+
+/// The box around two boxes.
+fn union(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect::new(x, y, (a.x + a.width).max(b.x + b.width) - x, (a.y + a.height).max(b.y + b.height) - y)
+}
+
+/// The tooltip, laid out: its title, the names and values of its rows,
+/// the line height and the box.
+struct Tip {
+    head: TextLayout,
+    names: Vec<TextLayout>,
+    values: Vec<TextLayout>,
+    lh: f32,
+    rect: Rect,
+}
+
+/// What the tooltip says: a title and rows of (color, name, value).
+type TipRows = (String, Vec<(u32, String, String)>);
+
+/// The most point parts one series gives tools.
+const INSPECT_POINTS: usize = 256;
 
 /// A series' line and area as paths, kept while nothing they depend on changed.
 #[derive(Default)]
@@ -236,11 +272,7 @@ impl Chart {
                 self.set_data(d, cx);
             }
         }
-        let f = |v: renderfi::Value| match v {
-            renderfi::Value::Float(f) => f,
-            renderfi::Value::Int(i) => i as f64,
-            _ => 0.0,
-        };
+        let f = |v: Value| number(&v).unwrap_or(0.0);
         let (s, e) = (f(cx.prop("view-start")), f(cx.prop("view-end")));
         if e > s && (s, e) != self.axis.view() {
             self.user_view = true;
@@ -415,6 +447,100 @@ impl Chart {
         self.hidden_slices.get(i).copied().unwrap_or(false)
     }
 
+    /// Legend entry `i`: its name, color and whether it is hidden. None:
+    /// no such series (the legend is from an older paint).
+    fn entry(&self, i: usize, c: &Colors) -> Option<(String, u32, bool)> {
+        let hidden = self.entry_hidden(i)?;
+        if self.kind.is_pie() {
+            return Some((self.category_name(i), c.palette[i % 8], hidden));
+        }
+        let s = &self.data.series[i];
+        Some((s.name.clone(), c.series(s, i), hidden))
+    }
+
+    /// Whether legend entry `i` (a series, or a slice of a pie) is hidden.
+    fn entry_hidden(&self, i: usize) -> Option<bool> {
+        if self.kind.is_pie() {
+            return (i < self.slice_count()).then(|| self.slice_hidden(i));
+        }
+        self.data.series.get(i).map(|s| s.hidden)
+    }
+
+    /// What a person reads for point `k` of `s`.
+    fn point_name(&self, s: &Series, k: usize) -> String {
+        let (x, y) = s.point(k);
+        if self.kind.is_bar() { format!("{}: {}", self.category_name(k), value_text(y)) } else { format!("x {}, y {}", value_text(x), value_text(y)) }
+    }
+
+    /// What a person reads for slice `i` of value `v` of a pie of `total`.
+    fn slice_name(&self, i: usize, v: f64, total: f64) -> String {
+        format!("{}: {} ({:.1}%)", self.category_name(i), value_text(v), v / total * 100.0)
+    }
+
+    /// Hide or show entry `i` as a click on the legend does: tell the app.
+    fn toggle_by_user(&mut self, i: usize, cx: &mut WidgetCx) {
+        self.toggle(i, cx);
+        let name = if self.kind.is_pie() { self.category_name(i) } else { self.data.series[i].name.clone() };
+        cx.emit("chart.toggle", name);
+    }
+
+    /// The indices of the points of series `s` in view (bars: all).
+    fn in_view(&self, s: &Series) -> Range<usize> {
+        if self.kind.is_bar() {
+            return 0..s.len();
+        }
+        let (from, to) = self.axis.view();
+        s.index_range(from, to + (to - from) * 1e-9)
+    }
+
+    /// At most `most` points of series `s` in view, to describe: all of
+    /// them when few; else the extremes of `most / 4` parts of the view,
+    /// so the shape of the line stays (bars: the first `most`).
+    fn points_in_view(&self, s: &Series, most: usize, out: &mut Vec<u32>) {
+        out.clear();
+        if self.kind.is_bar() {
+            out.extend((0..s.len().min(most)).map(|k| k as u32));
+            return;
+        }
+        let range = self.in_view(s);
+        if range.len() <= most {
+            out.extend(range.map(|k| k as u32));
+            return;
+        }
+        let (from, to) = self.axis.view();
+        downsample(s, from, to + (to - from) * 1e-9, (most / 4).max(1), out);
+        out.retain(|&k| range.contains(&(k as usize)));
+        out.truncate(most);
+    }
+
+    /// The box of point `k` of series `series` (local, from the last
+    /// paint): a dot, a bar or (pies) a slice.
+    fn point_rect(&self, series: usize, k: usize) -> Option<Rect> {
+        if self.kind.is_bar() {
+            let (r, _) = self.bar_rect(series, k)?;
+            return Some(Rect::new(r.x, r.y, r.width, r.height.max(1.0)));
+        }
+        if self.kind.is_pie() {
+            let (_, a0, a1, _) = self.slices().into_iter().find(|s| s.0 == k)?;
+            return Some(self.slice_rect(a0, a1));
+        }
+        let (x, y) = self.position(series, k)?;
+        let r = if self.kind == ChartKind::Scatter { 3.5 } else { 3.0 };
+        Some(Rect::new(x - r, y - r, 2.0 * r, 2.0 * r))
+    }
+
+    /// The box around the slice from angle `a0` to `a1`.
+    fn slice_rect(&self, a0: f64, a1: f64) -> Rect {
+        let (cx0, cy0, r, inner) = self.geo.pie;
+        let at = |a: f64, r: f32| Rect::new(cx0 + r * a.cos() as f32, cy0 + r * a.sin() as f32, 0.0, 0.0);
+        let mut out = at(a0, inner);
+        for k in 0..=32 {
+            let a = a0 + (a1 - a0) * k as f64 / 32.0;
+            out = union(union(out, at(a, r)), at(a, inner));
+        }
+        out
+    }
+
     /// The number of categories of a bar chart.
     fn categories(&self) -> usize {
         self.data.series.iter().map(Series::len).max().unwrap_or(0).max(self.data.categories.len())
@@ -543,7 +669,8 @@ impl Chart {
                 p.rect(Rect::new(g.plot.x, y, g.plot.width, 1.0), color);
                 let text = label(v, yt.step);
                 let l = p.text_layout(&text, &muted, None);
-                p.draw_text(&l, g.plot.x - 8.0 - l.width(), y - l.height() * 0.5, muted.color);
+                let (lx, ly) = g.y_label_at(v, l.width(), l.height());
+                p.draw_text(&l, lx, ly, muted.color);
             }
         }
         let below = g.plot.y + g.plot.height + 4.0;
@@ -553,16 +680,14 @@ impl Chart {
                 p.rect(Rect::new(x, g.plot.y, 1.0, g.plot.height), c.grid);
                 let text = label(v, xt.step);
                 let l = p.text_layout(&text, &muted, None);
-                let lx = (x - l.width() * 0.5).clamp(0.0, g.plot.x + g.plot.width + PAD * 1.5 - l.width());
-                p.draw_text(&l, lx, below, muted.color);
+                p.draw_text(&l, g.x_label_x(x, l.width()), below, muted.color);
             }
         }
         if self.kind.is_bar() {
             // category names under the bands; every k-th one when they do not fit
             let n = self.categories();
             let widest = (0..n).map(|i| p.text_layout(&self.category_name(i), &muted, None).width()).fold(0.0, f32::max);
-            let every = ((widest + 8.0) / g.band.max(1.0)).ceil().max(1.0) as usize;
-            for i in (0..n).step_by(every) {
+            for i in (0..n).step_by(g.category_every(widest)) {
                 let l = p.text_layout(&self.category_name(i), &muted, None);
                 p.draw_text(&l, g.plot.x + (i as f32 + 0.5) * g.band - l.width() * 0.5, below, muted.color);
             }
@@ -573,14 +698,13 @@ impl Chart {
 
     fn paint_legend(&self, p: &mut Painter, c: &Colors, style: &TextStyle) {
         for &(r, i) in &self.geo.legend {
-            let (color, hidden) = if self.kind.is_pie() { (c.palette[i % 8], self.slice_hidden(i)) } else { (c.series(&self.data.series[i], i), self.data.series[i].hidden) };
+            let Some((name, color, hidden)) = self.entry(i, c) else { continue };
             let sw = Rect::new(r.x, r.y + (r.height - 10.0) * 0.5, 10.0, 10.0);
             if hidden {
                 p.border(sw, 2.0, 1.5, color);
             } else {
                 p.rounded_rect(sw, 2.0, color);
             }
-            let name = if self.kind.is_pie() { self.category_name(i) } else { self.data.series[i].name.clone() };
             let color = if hidden { c.muted } else { c.text };
             p.text(&name, &TextStyle { color, ..*style }, r.x + 14.0, r.y);
         }
@@ -809,58 +933,63 @@ impl Chart {
         }
     }
 
-    /// The crosshair, the dots on the lines and the tooltip.
-    fn paint_hover(&self, p: &mut Painter, c: &Colors, style: &TextStyle) {
-        let Some(h) = self.hover else { return };
-        let g = &self.geo;
+    /// The points the hover marks with a dot: on a scatter chart the
+    /// hovered one; on lines, each visible series at the hovered x.
+    fn hover_points(&self, h: Hit) -> Vec<(usize, usize)> {
+        if self.kind == ChartKind::Scatter {
+            return vec![(h.series, h.index)];
+        }
+        let x = self.data.series[h.series].point(h.index).0;
+        self.visible().filter_map(|(i, s)| Some((i, s.nearest_x(x)?))).collect()
+    }
+
+    /// The vertical line at the hovered x (line, area and sparkline charts).
+    fn crosshair(&self) -> Option<Rect> {
+        let h = self.hover.filter(|_| self.kind.is_line())?;
+        let x = self.data.series.get(h.series)?.x().get(h.index)?;
+        Some(Rect::new(self.geo.px(*x).round(), self.geo.plot.y, 1.0, self.geo.plot.height))
+    }
+
+    /// What the tooltip of hover `h` says. None: no tooltip.
+    fn tip_rows(&self, h: Hit, c: &Colors) -> Option<TipRows> {
+        if self.kind == ChartKind::Sparkline {
+            return None; // too small for a box: the dot is enough
+        }
         let mut rows: Vec<(u32, String, String)> = Vec::new();
-        let title;
-        if self.kind.is_line() || self.kind == ChartKind::Scatter {
-            let s = &self.data.series[h.series];
-            let (x, _) = s.point(h.index);
-            title = format!("x = {}", value_text(x));
-            if self.kind != ChartKind::Scatter {
-                let px = g.px(x).round();
-                p.rect(Rect::new(px, g.plot.y, 1.0, g.plot.height), alpha(c.text, 0x60));
-            }
-            let at: Vec<(usize, usize)> = if self.kind == ChartKind::Scatter {
-                vec![(h.series, h.index)]
-            } else {
-                self.visible().filter_map(|(i, s)| Some((i, s.nearest_x(x)?))).collect()
-            };
-            for (i, k) in at {
+        let title = if self.kind.is_line() || self.kind == ChartKind::Scatter {
+            for (i, k) in self.hover_points(h) {
                 let s = &self.data.series[i];
-                let (px, py) = (g.px(s.point(k).0), g.py(s.point(k).1));
-                let color = c.series(s, i);
-                let r = if i == h.series { 5.0 } else { 3.5 };
-                p.rounded_rect(Rect::new(px - r - 2.0, py - r - 2.0, 2.0 * r + 4.0, 2.0 * r + 4.0), r + 2.0, c.bg);
-                p.rounded_rect(Rect::new(px - r, py - r, 2.0 * r, 2.0 * r), r, color);
                 let name = if self.kind == ChartKind::Scatter { format!("{}  y", s.name) } else { s.name.clone() };
-                rows.push((color, name, value_text(s.point(k).1)));
+                rows.push((c.series(s, i), name, value_text(s.point(k).1)));
             }
+            format!("x = {}", value_text(self.data.series[h.series].point(h.index).0))
         } else if self.kind.is_bar() {
-            title = self.category_name(h.index);
             for (i, s) in self.visible() {
                 if let Some(&v) = s.y().get(h.index) {
                     rows.push((c.series(s, i), s.name.clone(), value_text(v)));
                 }
             }
+            self.category_name(h.index)
         } else {
             let slices = self.slices();
             let total: f64 = slices.iter().map(|s| s.3).sum();
-            let Some(&(i, _, _, v)) = slices.iter().find(|s| s.0 == h.index) else { return };
-            title = self.category_name(i);
+            let &(i, _, _, v) = slices.iter().find(|s| s.0 == h.index)?;
             rows.push((c.palette[i % 8], value_text(v), format!("{:.1}%", v / total * 100.0)));
-        }
-        if self.kind == ChartKind::Sparkline {
-            return; // too small for a box: the dot is enough
-        }
+            self.category_name(i)
+        };
         rows.truncate(10);
+        Some((title, rows))
+    }
+
+    /// Lay out the tooltip next to the pointer. `layout` shapes text (the
+    /// painter's or the context's).
+    fn tip(&self, (title, rows): &TipRows, c: &Colors, style: &TextStyle, layout: impl Fn(&str, &TextStyle) -> TextLayout) -> Tip {
+        let g = &self.geo;
         let (fg, muted) = (TextStyle { color: c.text, ..*style }, TextStyle { color: c.muted, ..*style });
-        let head = p.text_layout(&title, &TextStyle { bold: true, ..fg }, None);
+        let head = layout(title, &TextStyle { bold: true, ..fg });
         let lh = head.height() + 3.0;
-        let names: Vec<_> = rows.iter().map(|r| p.text_layout(&r.1, &muted, None)).collect();
-        let values: Vec<_> = rows.iter().map(|r| p.text_layout(&r.2, &TextStyle { bold: true, ..fg }, None)).collect();
+        let names: Vec<_> = rows.iter().map(|r| layout(&r.1, &muted)).collect();
+        let values: Vec<_> = rows.iter().map(|r| layout(&r.2, &TextStyle { bold: true, ..fg })).collect();
         let name_w = names.iter().map(|l| l.width()).fold(0.0, f32::max);
         let value_w = values.iter().map(|l| l.width()).fold(0.0, f32::max);
         let w = (head.width()).max(14.0 + name_w + 16.0 + value_w) + 20.0;
@@ -869,11 +998,33 @@ impl Chart {
         let (px, py) = self.pointer;
         let x = if px + 16.0 + w > size.0 { px - 16.0 - w } else { px + 16.0 }.max(2.0);
         let y = (py - hgt * 0.5).clamp(2.0, (size.1 - hgt).max(2.0));
-        p.shadow(Rect::new(x, y + 2.0, w, hgt), 6.0, 10.0, 0x6000_0000);
-        p.rounded_rect(Rect::new(x, y, w, hgt), 6.0, c.tip);
-        p.border(Rect::new(x, y, w, hgt), 6.0, 1.0, c.tip_line);
+        Tip { head, names, values, lh, rect: Rect::new(x, y, w, hgt) }
+    }
+
+    /// The crosshair, the dots on the lines and the tooltip.
+    fn paint_hover(&self, p: &mut Painter, c: &Colors, style: &TextStyle) {
+        let Some(h) = self.hover else { return };
+        let g = &self.geo;
+        if let Some(r) = self.crosshair() {
+            p.rect(r, alpha(c.text, 0x60));
+        }
+        if self.kind.is_line() || self.kind == ChartKind::Scatter {
+            for (i, k) in self.hover_points(h) {
+                let s = &self.data.series[i];
+                let (px, py) = (g.px(s.point(k).0), g.py(s.point(k).1));
+                let r = if i == h.series { 5.0 } else { 3.5 };
+                p.rounded_rect(Rect::new(px - r - 2.0, py - r - 2.0, 2.0 * r + 4.0, 2.0 * r + 4.0), r + 2.0, c.bg);
+                p.rounded_rect(Rect::new(px - r, py - r, 2.0 * r, 2.0 * r), r, c.series(s, i));
+            }
+        }
+        let Some(rows) = self.tip_rows(h, c) else { return };
+        let Tip { head, names, values, lh, rect } = self.tip(&rows, c, style, |t, s| p.text_layout(t, s, None));
+        let (x, y, w) = (rect.x, rect.y, rect.width);
+        p.shadow(Rect::new(x, y + 2.0, w, rect.height), 6.0, 10.0, 0x6000_0000);
+        p.rounded_rect(rect, 6.0, c.tip);
+        p.border(rect, 6.0, 1.0, c.tip_line);
         p.draw_text(&head, x + 10.0, y + 6.0, c.text);
-        for (k, row) in rows.iter().enumerate() {
+        for (k, row) in rows.1.iter().enumerate() {
             let ry = y + 6.0 + lh * (k + 1) as f32;
             p.rounded_rect(Rect::new(x + 10.0, ry + (lh - 3.0 - 8.0) * 0.5, 8.0, 8.0), 2.0, row.0);
             p.draw_text(&names[k], x + 24.0, ry, c.muted);
@@ -1072,9 +1223,7 @@ impl NativeWidget for Chart {
             }
             Event::PointerDown { x, y, button: PointerButton::Primary, .. } => {
                 if let Some(i) = self.legend_at(x, y) {
-                    self.toggle(i, cx);
-                    let name = if self.kind.is_pie() { self.category_name(i) } else { self.data.series[i].name.clone() };
-                    cx.emit("chart.toggle", name);
+                    self.toggle_by_user(i, cx);
                     return Handled::Yes;
                 }
                 if self.kind.zooms() && self.zoomable && self.geo.in_plot(x, y) {
@@ -1137,12 +1286,12 @@ impl NativeWidget for Chart {
     fn access(&self, cx: &WidgetCx, b: &mut AccessBuilder) {
         let size = cx.size();
         let all = Rect::new(0.0, 0.0, size.width, size.height);
-        let (from, to) = self.axis.view();
         if self.kind.is_pie() {
             b.begin(1, "list", "Slices", all);
-            let total: f64 = self.slices().iter().map(|s| s.3).sum();
-            for (i, _, _, v) in self.slices() {
-                b.begin(2 + i as u64, "listitem", &format!("{}: {} ({:.1}%)", self.category_name(i), value_text(v), v / total * 100.0), all);
+            let slices = self.slices();
+            let total: f64 = slices.iter().map(|s| s.3).sum();
+            for &(i, _, _, v) in &slices {
+                b.begin(slice_access(i), "listitem", &self.slice_name(i, v, total), all);
                 b.end();
             }
             b.end();
@@ -1151,30 +1300,249 @@ impl NativeWidget for Chart {
         b.begin(1, "list", "Series", all);
         let mut idx = Vec::new();
         for (i, s) in self.data.series.iter().enumerate() {
-            let base = (i as u64 + 1) << 32;
-            let range = if self.kind.is_bar() { 0..s.len() } else { s.index_range(from, to + (to - from) * 1e-9) };
+            let range = self.in_view(s);
             let bounds = s.y_bounds(range.clone()).map_or(String::new(), |(lo, hi)| format!(", from {} to {}", value_text(lo), value_text(hi)));
             let state = if s.hidden { ", hidden" } else { "" };
-            b.begin(base, "list", &format!("{}: {} points{bounds}{state}", s.name, range.len()), all);
+            b.begin(series_access(i), "list", &format!("{}: {} points{bounds}{state}", s.name, range.len()), all);
             // the points in view; many points: the extremes of 25 parts (at most 100)
-            if self.kind.is_bar() {
-                idx.clear();
-                idx.extend((0..s.len().min(200)).map(|k| k as u32));
-            } else {
-                downsample(s, from, to + (to - from) * 1e-9, 25, &mut idx);
-                idx.retain(|&k| range.contains(&(k as usize)));
-            }
+            self.points_in_view(s, 100, &mut idx);
             for &k in &idx {
                 let k = k as usize;
-                let (x, y) = s.point(k);
-                let name = if self.kind.is_bar() { format!("{}: {}", self.category_name(k), value_text(y)) } else { format!("x {}, y {}", value_text(x), value_text(y)) };
-                let r = if self.kind.is_bar() { self.bar_rect(i, k).map_or(all, |b| b.0) } else { Rect::new(self.geo.px(x) - 3.0, self.geo.py(y) - 3.0, 6.0, 6.0) };
-                b.begin(base | (k as u64 + 1), "listitem", &name, r);
+                b.begin(point_access(i, k), "listitem", &self.point_name(s, k), self.point_rect(i, k).unwrap_or(all));
                 b.selected(self.hover == Some(Hit { series: i, index: k }));
                 b.end();
             }
             b.end();
         }
         b.end();
+    }
+
+    /// Parts for tools: `plot`, `axis:x` and `axis:y` with `tick`s,
+    /// `series` with their `point`s in view (pies: `slice`s), the `legend`
+    /// with an `item` per entry, and the `crosshair` and `tooltip` while
+    /// the pointer is over a point. The geometry is from the last paint.
+    fn inspect(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
+        let g = &self.geo;
+        let size = cx.size();
+        let c = Colors::of(cx);
+        let style = cx.text_style();
+        let muted = TextStyle { color: c.muted, ..style };
+        let lh = cx.text_layout("0", &style, None).height();
+        let layout = |t: &str, s: &TextStyle| cx.text_layout(t, s, None);
+
+        b.begin("plot", "", g.plot);
+        b.prop("kind", self.kind.name());
+        b.vars(&["--chart-bg", "--bg", "--chart-grid", "--line"]);
+        b.end();
+
+        // the axes and their tick labels
+        let axis_vars = ["--chart-axis", "--chart-grid", "--chart-muted", "--line", "--muted"];
+        let bottom = g.plot.y + g.plot.height;
+        if !self.kind.is_pie() && self.kind != ChartKind::Sparkline {
+            b.begin("axis", "x", Rect::new(0.0, bottom, size.width, (size.height - bottom).max(1.0)));
+            b.label("x axis");
+            b.vars(&axis_vars);
+            if self.kind.is_bar() {
+                let n = self.categories();
+                b.prop("categories", n as i64);
+                let widest = (0..n).map(|i| layout(&self.category_name(i), &muted).width()).fold(0.0, f32::max);
+                for i in (0..n).step_by(g.category_every(widest)) {
+                    let name = self.category_name(i);
+                    let l = layout(&name, &muted);
+                    b.begin("tick", i, Rect::new(g.plot.x + (i as f32 + 0.5) * g.band - l.width() * 0.5, bottom + 4.0, l.width(), l.height()));
+                    b.label(&name);
+                    b.end();
+                }
+            } else {
+                let editable = self.kind.zooms() && self.zoomable;
+                for (name, v) in [("view-start", g.x.0), ("view-end", g.x.1)] {
+                    if editable { b.edit(name, v) } else { b.prop(name, v) }
+                }
+                if let Some(xt) = &g.xt {
+                    b.prop("step", xt.step);
+                    for &v in &xt.values {
+                        let text = label(v, xt.step);
+                        let l = layout(&text, &muted);
+                        b.begin("tick", &text, Rect::new(g.x_label_x(g.px(v).round(), l.width()), bottom + 4.0, l.width(), l.height()));
+                        b.label(&text);
+                        b.prop("value", v);
+                        b.end();
+                    }
+                }
+            }
+            b.end();
+            if let Some(yt) = &g.yt {
+                b.begin("axis", "y", Rect::new(0.0, g.plot.y - lh * 0.5, g.plot.x, g.plot.height + lh));
+                b.label("y axis");
+                b.vars(&axis_vars);
+                b.prop("min", g.y.0);
+                b.prop("max", g.y.1);
+                b.prop("step", yt.step);
+                for &v in &yt.values {
+                    let text = label(v, yt.step);
+                    let l = layout(&text, &muted);
+                    let (x, y) = g.y_label_at(v, l.width(), l.height());
+                    b.begin("tick", &text, Rect::new(x, y, l.width(), l.height()));
+                    b.label(&text);
+                    b.prop("value", v);
+                    b.end();
+                }
+                b.end();
+            }
+        }
+
+        // the series and their points (a pie: its slices)
+        let legend_rect = |i: usize| g.legend.iter().find(|e| e.1 == i).map(|e| e.0);
+        if self.kind.is_pie() {
+            if let Some(s) = self.data.series.first() {
+                let (x, y, r, _) = g.pie;
+                b.begin("series", 0, Rect::new(x - r, y - r, 2.0 * r, 2.0 * r));
+                b.label(&s.name);
+                b.prop("kind", self.kind.name());
+                b.prop("slices", s.len() as i64);
+                b.access(1);
+                let slices = self.slices();
+                let total: f64 = slices.iter().map(|s| s.3).sum();
+                for &(i, a0, a1, v) in &slices {
+                    b.begin("slice", i, self.slice_rect(a0, a1));
+                    b.label(&self.category_name(i));
+                    b.hover(self.hover.is_some_and(|h| h.index == i));
+                    b.prop("value", v);
+                    b.prop("share", v / total * 100.0);
+                    b.prop("color", Value::Color(c.palette[i % 8]));
+                    b.var(SLOTS[i % 8]);
+                    b.access(slice_access(i));
+                    b.end();
+                }
+                b.end();
+            }
+        } else {
+            let mut idx = Vec::new();
+            let mut rects: Vec<(usize, Rect)> = Vec::new();
+            for (i, s) in self.data.series.iter().enumerate() {
+                idx.clear();
+                if !s.hidden {
+                    self.points_in_view(s, INSPECT_POINTS, &mut idx);
+                }
+                rects.clear();
+                rects.extend(idx.iter().filter_map(|&k| Some((k as usize, self.point_rect(i, k as usize)?))));
+                // a hidden series draws nothing: its legend entry stands for it
+                let rect = rects.iter().map(|r| r.1).reduce(union).or_else(|| legend_rect(i)).unwrap_or(Rect::new(g.plot.x, g.plot.y, 0.0, 0.0));
+                b.begin("series", i, rect);
+                b.label(&s.name);
+                b.hover(self.hover.is_some_and(|h| h.series == i));
+                b.prop("kind", self.kind.name());
+                b.prop("color", Value::Color(c.series(s, i)));
+                // the legend hides and shows a series
+                if legend_rect(i).is_some() { b.edit("visible", !s.hidden) } else { b.prop("visible", !s.hidden) }
+                b.prop("points", s.len() as i64);
+                b.prop("in-view", self.in_view(s).len() as i64);
+                b.prop("described", rects.len() as i64);
+                if s.color.is_none() {
+                    b.var(SLOTS[i % 8]);
+                }
+                b.access(series_access(i));
+                for &(k, r) in &rects {
+                    let (x, y) = s.point(k);
+                    b.begin("point", k, r);
+                    b.label(&self.point_name(s, k));
+                    b.hover(self.hover == Some(Hit { series: i, index: k }));
+                    if self.kind.is_bar() {
+                        b.prop("category", self.category_name(k));
+                    }
+                    b.prop("x", x);
+                    b.prop("y", y);
+                    b.access(point_access(i, k));
+                    b.end();
+                }
+                b.end();
+            }
+        }
+
+        // the legend: a click on an item hides or shows it
+        if let Some(rect) = g.legend.iter().map(|e| e.0).reduce(union) {
+            b.begin("legend", "", rect);
+            b.vars(&["--chart-text", "--chart-muted", "--fg", "--muted"]);
+            for &(r, i) in &g.legend {
+                let Some((name, color, hidden)) = self.entry(i, &c) else { continue };
+                b.begin("item", i, r);
+                b.label(&name);
+                b.edit("visible", !hidden);
+                b.prop("color", Value::Color(color));
+                b.var(SLOTS[i % 8]);
+                b.end();
+            }
+            b.end();
+        }
+
+        // what the pointer is over
+        let hover = self.hover.filter(|h| self.data.series.get(h.series).is_some_and(|s| h.index < s.len()));
+        if let Some(r) = self.crosshair() {
+            b.begin("crosshair", "", r);
+            b.prop("x", g.data_x(r.x));
+            b.vars(&["--chart-text", "--fg"]);
+            b.end();
+        }
+        if let Some(rows) = hover.and_then(|h| self.tip_rows(h, &c)) {
+            let tip = self.tip(&rows, &c, &style, layout);
+            b.begin("tooltip", "", tip.rect);
+            b.label(&rows.0);
+            for (_, name, value) in &rows.1 {
+                b.prop(name, value.as_str());
+            }
+            b.vars(&["--chart-tooltip", "--panel", "--line", "--chart-text", "--chart-muted"]);
+            b.end();
+        }
+    }
+
+    /// `visible` of a `series` or legend `item` (as a click on the legend),
+    /// and `view-start` / `view-end` of `axis:x` (as a zoom or a pan).
+    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+        match (part.kind(), name) {
+            (kind @ ("series" | "item"), "visible") => {
+                let i = part.index(kind).ok_or("the part has no index")?;
+                let Value::Bool(on) = *value else { return Err("visible is true or false".into()) };
+                let hidden = self.entry_hidden(i).ok_or_else(|| format!("no {kind} {i}"))?;
+                if hidden == on {
+                    self.toggle_by_user(i, cx);
+                }
+                Ok(())
+            }
+            ("axis", "view-start" | "view-end") if part.id("axis") == Some("x") && self.kind.zooms() && self.zoomable => {
+                let v = number(value).ok_or("the view is a number")?;
+                let (mut start, mut end) = self.axis.view();
+                if name == "view-start" { start = v } else { end = v }
+                if end <= start {
+                    return Err("the view must end after it starts".into());
+                }
+                self.set_view(start, end, cx);
+                Ok(())
+            }
+            _ => Err(format!("the chart does not change '{name}' of '{part}'")),
+        }
+    }
+}
+
+/// The access id of series `i`.
+fn series_access(i: usize) -> u64 {
+    (i as u64 + 1) << 32
+}
+
+/// The access id of point `k` of series `i`.
+fn point_access(i: usize, k: usize) -> u64 {
+    series_access(i) | (k as u64 + 1)
+}
+
+/// The access id of pie slice `i`.
+fn slice_access(i: usize) -> u64 {
+    2 + i as u64
+}
+
+/// A number property value.
+fn number(v: &Value) -> Option<f64> {
+    match *v {
+        Value::Float(f) => Some(f),
+        Value::Int(i) => Some(i as f64),
+        _ => None,
     }
 }

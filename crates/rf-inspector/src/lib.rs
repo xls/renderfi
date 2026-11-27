@@ -215,6 +215,12 @@ impl Inspector {
         self.view.selected
     }
 
+    /// The part of the selected node the inspector shows (a part id such
+    /// as `4294967338/row:12/cell:3`), when a part is selected.
+    pub fn selected_part(&self) -> Option<&str> {
+        self.view.part.as_deref()
+    }
+
     /// Show `node` in the inspector: select it, and open the tree down to it.
     pub fn select(&mut self, app: &Ui, node: Option<NodeId>) {
         self.view.select(app, node);
@@ -431,7 +437,7 @@ impl Inspector {
 
     /// After input went to the UI the panel is in: do what its actions ask
     /// for, and mark the node of the tree row under the pointer.
-    fn after_input(&mut self, app: &mut Ui, commands: Vec<view::Command>, hovered: Option<u64>) {
+    fn after_input(&mut self, app: &mut Ui, commands: Vec<view::Command>, hovered: Option<String>) {
         // (what the panel did to the app shows in the app's next frame)
         self.place.app_redraw |= self.agent.editing() && !commands.is_empty();
         if self.view.run(&mut self.agent, &mut self.place, app, commands) {
@@ -527,8 +533,12 @@ impl Inspector {
         if pick != self.view.pick_seen {
             self.view.pick_seen = pick;
             let picked = self.agent.picked();
-            self.view.select(app, picked);
-            self.view.picked(picked);
+            // a pick on a part of a native widget selects the part
+            match (picked, self.agent.picked_part()) {
+                (Some(owner), Some(part)) => self.view.select_part(app, owner, part),
+                _ => self.view.select(app, picked),
+            }
+            self.view.picked(picked, self.agent.picked_part());
             if !self.place.open {
                 let _ = self.open(app);
             }
@@ -679,6 +689,9 @@ impl rf_tool::Tool for Inspector {
     }
     fn insert_text(&mut self, app: &mut Ui, text: &str) {
         Inspector::insert_text(self, app, text)
+    }
+    fn take_clipboard_requests(&mut self) -> Vec<renderfi::ClipboardRequest> {
+        self.own.as_mut().map(Ui::take_clipboard_requests).unwrap_or_default()
     }
     fn event(&mut self, app: &mut Ui, input: &Input) -> bool {
         Inspector::event(self, app, input)

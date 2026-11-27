@@ -467,8 +467,9 @@ UI.
   handle them like input. A new value is an action with the event
   `set-value` for the node's `on-key` handler (rf-widgets sets sliders and
   number fields and sends `on-change`). Copy, cut and paste select the
-  text and give the app an `rf_access::CLIPBOARD` action: the app owns
-  the clipboard (`rf_app::clipboard_action` does it like the keys).
+  text and give the app an `rf_access::CLIPBOARD` action, which
+  `AppWindow::access_actions` (or `rf_app::clipboard_actions`) runs as an
+  edit command through the window's clipboard, like the keys.
 - **Coordinates.** On X11 the app tells the bridge where each window is
   (`Window::set_geometry` with rf-platform's `Window::screen_position`;
   `rf_app::update_access` does it), so screen coordinates are real, in
@@ -1919,8 +1920,8 @@ Nothing is done twice:
   idle C app uses no CPU, like a Rust one;
 - the renderer choice (`Renderer::new`, one GPU device shared by all
   windows), the screen reader bridge, the desktop services, the clipboard
-  (`rf_app::clipboard_key` for Ctrl+C, X, V in text fields,
-  `rf_app::clipboard_action` for screen readers) and the profiler
+  (`rf_app::ClipboardHost` in each `AppWindow`: the UI's copy, cut and
+  paste requests from the keys, the edit menu and screen readers) and the profiler
   (`AppWindow::draw_profiled`) are rf-app's.
 
 What the C API adds: window and app events become `RfAppEvent`s (close
@@ -2234,7 +2235,7 @@ one frame for the next display frame, never a burst.
 | Wayland | `wl_surface.frame` callbacks; `wp_presentation` feedback per frame | the compositor's report: exact time, interval, count |
 | X11 | Present extension, `PresentNotifyMSC` (XCB special events next to Xlib, loaded through rf-syslib). Under XWayland a timer at the RandR refresh rate: XWayland answers at once or after 250 ms, not with the display | the server's UST and MSC (the timer: one interval ahead) |
 | Windows | the swapchain's frame latency waitable object, waited on with the window messages; without a swapchain a precise timer in step with DWM (`DwmGetCompositionTimingInfo`) | the DWM frame time and period |
-| macOS | `CADisplayLink` of the view (macOS 14), paused while nobody waits; a timer before | the link's target time |
+| macOS | `CADisplayLink` of the view (macOS 14) in the common run loop modes, at the screen's full rate (`preferredFrameRateRange`; `RF_MAX_FPS` caps it), running while the app takes a frame at each callback and paused at the first callback nobody waits for; its callback stops the run loop so the wait ends at once; an `NSProcessInfo` activity while frames run; a timer before macOS 14 | the link's target time |
 | headless | a virtual clock that tests move (`Platform::advance_clock`) | exact |
 | any | `RF_FRAME_CLOCK=timer`: a timer at the refresh rate; a display that says nothing for 250 ms (a hidden window) gives slow frames | one interval ahead |
 

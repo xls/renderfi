@@ -107,9 +107,6 @@ fn main() {
         show.take(ui, actions);
         for effect in show.take_effects() {
             match effect {
-                Effect::Copy(text) => win.window.set_clipboard(&text),
-                // the text comes back as Event::Clipboard; AppWindow gives it to the editor
-                Effect::Paste => win.window.request_clipboard(),
                 Effect::Profiler => {
                     let _ = tools.profiler.toggle(ui);
                     win.force = true;

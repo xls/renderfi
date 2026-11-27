@@ -104,6 +104,8 @@ struct ToolWindow {
     last_draw: Option<Instant>,
     /// A picture waits for the frame time to pass.
     wait_until: Option<Instant>,
+    /// Copy and paste in the tool's text fields.
+    clipboard: crate::ClipboardHost,
 }
 
 /// The first window description of a tool ([`Tool::window`]).
@@ -146,6 +148,7 @@ fn unmap_input(window: pf::WindowId, input: &Input) -> Option<pf::Event> {
                 Key::End => pf::Key::End,
                 Key::PageUp => pf::Key::PageUp,
                 Key::PageDown => pf::Key::PageDown,
+                Key::Insert => pf::Key::Insert,
                 Key::F(n) => pf::Key::F(*n),
                 Key::Other(n) => pf::Key::Unknown(*n),
             };
@@ -191,10 +194,6 @@ impl ToolWindow {
             pf::Event::Clipboard { text: Some(text), .. } => tool.insert_text(ui, text),
             pf::Event::Key { key, pressed, mods, .. } => {
                 self.mods = key_mods(key, *pressed, *mods);
-                // paste into a text field of the tool
-                if *pressed && mods.command() && *key == pf::Key::Char('v') && tool.editing() {
-                    self.window.request_clipboard();
-                }
                 if let Some(input) = map_event(event) {
                     tool.window_event(ui, &input, self.mods);
                 }
@@ -207,6 +206,10 @@ impl ToolWindow {
                     tool.window_event(ui, &input, self.mods);
                 }
             }
+        }
+        // copy, cut and paste in the tool's text fields
+        for request in tool.take_clipboard_requests() {
+            self.clipboard.request(&mut self.window, request);
         }
     }
 
@@ -233,7 +236,26 @@ impl ToolWindow {
         if let Err(e) = self.renderer.draw_frame(ui, Vec::new(), &mut self.window, pw, ph, scale) {
             eprintln!("tool window: render failed: {e}");
         }
+        if pf::log_enabled() {
+            self.log_draw(ui, pw, ph, scale);
+        }
         follow_ui(ui, &mut self.window, &mut self.last_cursor);
+    }
+}
+
+impl ToolWindow {
+    /// `RF_PLATFORM_LOG=1`: one line per picture of the window, to find
+    /// out why it shows only a part: the window's size, the frame's size,
+    /// the size the tool's UI was laid out at, and the boxes that were
+    /// presented (CPU) or the renderer.
+    fn log_draw(&self, ui: &Ui, pw: u32, ph: u32, scale: f32) {
+        let (w, h, _) = self.window.size();
+        let root = ui.context().root().and_then(|r| ui.screen_rect(r)).map_or("none".to_string(), |r| format!("{}x{} at {},{}", r.width, r.height, r.x, r.y));
+        let presented = match self.renderer.damage() {
+            Some(boxes) => format!("boxes {:?}", boxes.iter().map(|b| (b.x0, b.y0, b.width(), b.height())).collect::<Vec<_>>()),
+            None => self.renderer.name(),
+        };
+        eprintln!("[rf-app] tool window {}: {w}x{h} logical, scale {scale}, frame {pw}x{ph}, ui root {root}, presented: {presented}", self.window.id().0);
     }
 }
 
@@ -247,7 +269,7 @@ fn follow_tool(slot: &mut Option<ToolWindow>, tool: &mut dyn Tool, desc: &mut pf
         (true, false) => match platform.create_window(desc) {
             Ok(window) => {
                 let renderer = main.for_tool_window(&window);
-                *slot = Some(ToolWindow { renderer, window, force: true, mods: Modifiers::default(), last_cursor: pf::CursorIcon::Default, last_draw: None, wait_until: None });
+                *slot = Some(ToolWindow { renderer, window, force: true, mods: Modifiers::default(), last_cursor: pf::CursorIcon::Default, last_draw: None, wait_until: None, clipboard: crate::ClipboardHost::new() });
             }
             Err(e) => {
                 eprintln!("{}: no window of its own ({e}); it stays over the app", desc.title);
@@ -348,7 +370,17 @@ impl ToolHost {
             return true;
         }
         // (the inspector first: while it picks, the pointer is its own)
-        tool_event(&mut self.inspector, ui, event) || tool_event(&mut self.profiler, ui, event)
+        let used = tool_event(&mut self.inspector, ui, event) || tool_event(&mut self.profiler, ui, event);
+        // a tool over the app copies and pastes through the app's window:
+        // its requests join the app UI's, which the app's window serves
+        // (`AppWindow`, `ClipboardHost`); pasted text comes back to the
+        // tool while it takes the keys
+        if used {
+            for request in self.inspector.take_clipboard_requests().into_iter().chain(self.profiler.take_clipboard_requests()) {
+                ui.push_clipboard_request(request);
+            }
+        }
+        used
     }
 
     /// Let a release build open the protocol's socket when the mode or

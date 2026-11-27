@@ -13,9 +13,13 @@ use super::{CodeEvent, MarkerKind};
 use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::TextStyle;
 use renderfi::scrollbar::{Axis, BarGeom, Scrollbar, ScrollbarStyle};
-use renderfi::{Atom, Image, Key, Modifiers, PathVerb, PointerButton};
+use renderfi::{Atom, EditCommand, Image, Key, Modifiers, PathVerb, PointerButton};
 use rf_syntax::{Kind, Token};
 use std::sync::Arc;
+
+/// The parts for tools (`NativeWidget::inspect`).
+#[path = "parts.rs"]
+mod parts;
 
 /// Lines longer than this (bytes) are laid out and drawn up to here only.
 const MAX_LAYOUT: usize = 10_000;
@@ -487,8 +491,70 @@ impl CodeEditor {
         if std::mem::take(&mut self.doc.cursor_moved) {
             self.notify(cx, CodeEvent::Cursor);
             self.update_popups(cx);
+            cx.selection_changed(); // (the primary selection on Linux)
         }
         cx.request_repaint();
+    }
+
+    /// Paste text at every caret (one line per caret when the counts
+    /// match): a paste from the clipboard, `code::paste`.
+    pub(crate) fn paste_text(&mut self, cx: &mut WidgetCx, text: &str) -> bool {
+        if self.doc.read_only || text.is_empty() {
+            return false;
+        }
+        self.preedit.clear();
+        self.doc.paste(text);
+        self.reveal_caret(cx);
+        self.flush(cx);
+        true
+    }
+
+    /// Copy, cut, paste, select all, undo and redo: from the keys of the
+    /// platform (`WidgetCx::edit_command`) and from the edit menu.
+    fn edit_command(&mut self, cx: &mut WidgetCx, command: EditCommand) -> Handled {
+        let d = &mut self.doc;
+        let mut reveal = true;
+        match command {
+            EditCommand::Undo => {
+                d.undo();
+            }
+            EditCommand::Redo => {
+                d.redo();
+            }
+            EditCommand::SelectAll => {
+                let n = d.len();
+                d.select(0, n);
+                reveal = false;
+            }
+            EditCommand::Copy | EditCommand::Cut => {
+                // (with empty carets: their whole lines)
+                let text = d.copy_text();
+                let cut = command == EditCommand::Cut && !d.read_only;
+                if cut {
+                    if d.sels.iter().all(Sel::is_empty) {
+                        d.delete_lines();
+                    } else {
+                        let edits = d.sels.iter().map(|s| TextEdit::new(s.start(), s.end(), "")).collect();
+                        d.apply(edits, None, EditKind::Other);
+                    }
+                }
+                cx.copy_to_clipboard(text.clone());
+                let ev = if cut { CodeEvent::Cut(text) } else { CodeEvent::Copy(text) };
+                self.notify(cx, ev);
+                reveal = cut;
+            }
+            EditCommand::Paste => {
+                if !d.read_only {
+                    cx.request_paste();
+                }
+                self.notify(cx, CodeEvent::Paste);
+                reveal = false;
+            }
+        }
+        self.completion = None;
+        self.reveal |= reveal;
+        self.flush(cx);
+        Handled::Yes
     }
 
     fn after_edit(&mut self, cx: &mut WidgetCx) {
@@ -581,6 +647,10 @@ impl CodeEditor {
     }
 
     fn key(&mut self, cx: &mut WidgetCx, key: &Key, m: Modifiers) -> Handled {
+        // copy, paste, undo...: the same keys as every editable widget
+        if let Some(command) = cx.edit_command(key, m) {
+            return self.edit_command(cx, command);
+        }
         let cmd = is_cmd(&m);
         let style = self.style;
         let cw = self.cw;
@@ -617,35 +687,6 @@ impl CodeEditor {
         let mut reveal = true;
         match key {
             Key::Char(ch) if cmd => match ch.to_ascii_lowercase() {
-                'z' if m.shift => {
-                    d.redo();
-                }
-                'z' => {
-                    d.undo();
-                }
-                'y' => {
-                    d.redo();
-                }
-                'a' => {
-                    let n = d.len();
-                    d.select(0, n);
-                    reveal = false;
-                }
-                'c' | 'x' => {
-                    let text = d.copy_text();
-                    let cut = ch.eq_ignore_ascii_case(&'x') && !d.read_only;
-                    if cut {
-                        if d.sels.iter().all(Sel::is_empty) {
-                            d.delete_lines();
-                        } else {
-                            let edits = d.sels.iter().map(|s| TextEdit::new(s.start(), s.end(), "")).collect();
-                            d.apply(edits, None, EditKind::Other);
-                        }
-                    }
-                    let ev = if cut { CodeEvent::Cut(text) } else { CodeEvent::Copy(text) };
-                    self.notify(cx, ev);
-                }
-                'v' => self.notify(cx, CodeEvent::Paste),
                 's' => {
                     self.notify(cx, CodeEvent::Save);
                     reveal = false;
@@ -763,11 +804,6 @@ impl CodeEditor {
             Key::Tab if m.shift => d.indent_lines(true),
             Key::Tab if !cmd => d.tab(),
             Key::Backspace => d.backspace(cmd),
-            Key::Delete if m.shift && !cmd => {
-                let text = d.copy_text();
-                d.delete_lines();
-                self.notify(cx, CodeEvent::Cut(text));
-            }
             Key::Delete => d.delete_forward(cmd),
             _ => return Handled::No,
         }
@@ -813,10 +849,27 @@ impl CodeEditor {
             cx.request_repaint();
             return Handled::Yes;
         }
+        let gw = self.gutter_w();
+        if x >= gw && button == PointerButton::Middle && cx.primary_selection() && !self.doc.read_only {
+            // Linux: a middle click pastes the primary selection there
+            let (offset, _) = self.hit(cx, x.max(self.text_x()), y.min(h));
+            self.doc.select(offset, offset);
+            cx.request_primary_paste();
+            self.flush(cx);
+            return Handled::Yes;
+        }
+        if x >= gw && button == PointerButton::Secondary {
+            // a right click outside the selection puts the caret there (for the edit menu)
+            let (offset, _) = self.hit(cx, x.max(self.text_x()), y.min(h));
+            if !self.doc.sels.iter().any(|s| s.start() <= offset && offset <= s.end()) {
+                self.doc.select(offset, offset);
+                self.flush(cx);
+            }
+            return Handled::No;
+        }
         if button != PointerButton::Primary {
             return Handled::No;
         }
-        let gw = self.gutter_w();
         let (offset, pos) = self.hit(cx, x.max(self.text_x()), y.min(h));
         if x < gw {
             let row = ((y as f64 + self.scroll_y) / self.lh as f64).floor().max(0.0) as usize;
@@ -1726,6 +1779,18 @@ impl NativeWidget for CodeEditor {
         }
     }
 
+    fn command(&mut self, cx: &mut WidgetCx, command: EditCommand) -> Handled {
+        self.edit_command(cx, command)
+    }
+
+    fn paste(&mut self, cx: &mut WidgetCx, text: &str) -> Handled {
+        if self.paste_text(cx, text) { Handled::Yes } else { Handled::No }
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        (!self.doc.sels.iter().all(Sel::is_empty)).then(|| self.doc.copy_text())
+    }
+
     fn cursor(&self, x: f32, y: f32) -> Option<&str> {
         let on_bar = matches!(self.drag, Drag::Bar(_)) || self.bar_geom(1).is_some_and(|g| g.contains(x, y));
         if !on_bar && x >= self.text_x() && x < self.size.width - self.right_w() { Some("text") } else { Some("default") }
@@ -1734,6 +1799,15 @@ impl NativeWidget for CodeEditor {
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {
         self.read_props(cx, Some(changed));
         self.flush(cx);
+    }
+
+    fn inspect(&self, cx: &WidgetCx, b: &mut renderfi::InspectBuilder) {
+        self.parts(cx, b);
+    }
+
+    fn set_part(&mut self, cx: &mut WidgetCx, part: &renderfi::PartPath, name: &str, value: &renderfi::Value) -> Result<(), String> {
+        self.now = cx.time();
+        self.set_part_value(cx, part, name, value)
     }
 
     fn access(&self, cx: &WidgetCx, b: &mut AccessBuilder) {

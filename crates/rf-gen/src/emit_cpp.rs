@@ -178,8 +178,8 @@ const NATIVE_WIDGET: &str = r#"/// A widget written in C++: derive from it, over
 /// (only `paint` is required) and register the class with
 /// `registerNativeWidget<T>`. One object is made per node (the constructor
 /// gets the node's `Widget`) and deleted with the node. All calls come on
-/// the context's owner thread. The `Widget`, `Painter` and `AccessBuilder`
-/// arguments are valid only during the call.
+/// the context's owner thread. The `Widget`, `Painter`, `AccessBuilder` and
+/// `InspectBuilder` arguments are valid only during the call.
 class NativeWidget {
 public:
     virtual ~NativeWidget() = default;
@@ -199,6 +199,14 @@ public:
     /// box of `width` x `height`. A class that overrides this places its
     /// children itself; else the node's display lays them out.
     virtual void layout(Widget, float /*width*/, float /*height*/, Children) {}
+    /// Describe the parts inside the widget to tools (the inspector,
+    /// rf-inspect, tests), in local coordinates. Not overridden: the parts
+    /// are the nodes of `access`.
+    virtual void inspect(Widget, InspectBuilder) {}
+    /// A tool changes an editable property of a part (`path` is
+    /// `row:12/cell:3`). Return a negative code (and `widget.setPartError`)
+    /// when it cannot be done.
+    virtual RfResult setPart(Widget, std::string_view /*path*/, std::string_view /*name*/, const RfValue&) { return RF_ERROR_INVALID_ARGUMENT; }
 };
 
 /// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
@@ -228,6 +236,20 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
         w.layout = [](void* p, RfWidget h, float width, float height, RfChildren c) {
             try { static_cast<NativeWidget*>(p)->layout(Widget(h), width, height, Children(c)); } catch (...) {}
         };
+    }
+    // the callbacks for tools, chained to the table, only for a class that has them
+    RfNativeWidgetInspectInfo tools{};
+    tools.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO;
+    if (!std::is_same<decltype(&T::inspect), decltype(&NativeWidget::inspect)>::value) {
+        tools.inspect = [](void* p, RfWidget h, RfInspectBuilder b) { try { static_cast<NativeWidget*>(p)->inspect(Widget(h), InspectBuilder(b)); } catch (...) {} };
+    }
+    if (!std::is_same<decltype(&T::setPart), decltype(&NativeWidget::setPart)>::value) {
+        tools.setPart = [](void* p, RfWidget h, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* v) -> RfResult {
+            try { return static_cast<NativeWidget*>(p)->setPart(Widget(h), std::string_view(path, pathLength), std::string_view(name, nameLength), *v); } catch (...) { return RF_ERROR_INTERNAL; }
+        };
+    }
+    if (tools.inspect || tools.setPart) {
+        w.pNext = &tools;
     }
     RfTypeCreateInfo ci{};
     ci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;

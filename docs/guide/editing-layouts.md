@@ -57,6 +57,7 @@ The inspector's panel has an **Edit** button, and more parts while the editor is
 
 - **The element tree.** A click selects (Shift or Ctrl adds). Drag a row onto another row: the top of the row puts it before, the bottom after, the middle into it. Ctrl+drag copies.
 - **Props.** The file of the element, the buttons Delete, Duplicate, Unwrap and Wrap in Row, Column or Grid, the classes, and a field for every attribute of the element's type. The fields come from reflection: a checkbox for a bool, the words of an enum, a number with − and +, a color with its swatch, text for the rest. A green name is set on the element; × takes the attribute away.
+- **Parts.** The parts of a native widget (a key of the timeline, a cell of a data grid; see [inspecting.md](inspecting.md#parts-of-native-widgets)) show in the tree in italics. Select one, and Props shows its properties: a change goes through the widget, and the app's undo has it. A part is not markup, so it cannot be dragged, wrapped, duplicated or deleted. The panel says so.
 - **Classes.** Each class has a ×. Type a name into "add a class" and press Enter.
 - **Extract to class.** Type a name: the element's `style` attribute becomes the rule `.name { ... }`, the element gets the class and loses the attribute. The rule goes to a stylesheet file when you save.
 - **Styles.** As in the inspector. In editor mode the element's own style is written to its `style` attribute at once, and a rule's value is written to its stylesheet file when you save.

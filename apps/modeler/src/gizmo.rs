@@ -431,6 +431,47 @@ impl Gizmo {
         best.map(|(_, h)| h)
     }
 
+    /// Every handle and the box around it on screen, where [`Gizmo::hit`]
+    /// finds it (the grab distance is in the box). For tools. The handle
+    /// that `hit` tries first comes last.
+    pub fn handles(&self, cam: &Camera) -> Vec<(Handle, renderfi::Rect)> {
+        let Some(l) = self.length(cam) else { return Vec::new() };
+        let p = self.frame.pivot;
+        let Some((cx, cy)) = screen(cam, p) else { return Vec::new() };
+        let around = |points: &mut dyn Iterator<Item = (f32, f32)>, pad: f32| {
+            let first = points.next()?;
+            let (mut x0, mut y0, mut x1, mut y1) = (first.0, first.1, first.0, first.1);
+            for (x, y) in points {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+            Some(renderfi::Rect::new(x0 - pad, y0 - pad, x1 - x0 + pad * 2.0, y1 - y0 + pad * 2.0))
+        };
+        let disc = |r: f32| renderfi::Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
+        let mut out = Vec::with_capacity(7);
+        if self.kind == Kind::Rotate {
+            out.push((Handle::Center, disc(self.size)));
+            out.push((Handle::View, disc(self.size * 1.2 + GRAB)));
+            for i in 0..3 {
+                if let Some(r) = around(&mut self.ring(cam, i, l).into_iter().flatten(), GRAB) {
+                    out.push((Handle::Axis(i), r));
+                }
+            }
+            return out;
+        }
+        for (i, &a) in self.frame.axes.iter().enumerate() {
+            if let (Some(s0), Some(s1)) = (screen(cam, p + a * (0.12 * l)), screen(cam, p + a * l)) {
+                out.extend(around(&mut [s0, s1].into_iter(), GRAB).map(|r| (Handle::Axis(i), r)));
+            }
+        }
+        for i in 0..3 {
+            if let [Some(a), Some(b), Some(c), Some(d)] = self.plane_quad(i, l).map(|c| screen(cam, c)) {
+                out.extend(around(&mut [a, b, c, d].into_iter(), 0.0).map(|r| (Handle::Plane(i), r)));
+            }
+        }
+        out.push((Handle::Center, disc(GRAB + 2.0)));
+        out
+    }
+
     /// Draw the handles. `hot` is the handle under the pointer or the one
     /// being dragged: it is drawn bright.
     pub fn paint(&self, p: &mut Painter, cam: &Camera, hot: Option<Handle>) {

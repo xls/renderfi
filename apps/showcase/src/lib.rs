@@ -38,13 +38,10 @@ pub const SIZE: (f32, f32) = (1280.0, 820.0);
 /// The size a demo is checked at, in its own UI (see [`check_demo`]).
 const CHECK_SIZE: (f32, f32) = (900.0, 500.0);
 
-/// Something only the window can do.
+/// Something only the window can do. (Copy and paste in the editors need
+/// nothing here: the window's `AppWindow` serves the clipboard.)
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
-    /// Put this text on the clipboard.
-    Copy(String),
-    /// Read the clipboard and give it to the focused editor (`Ui::insert_text`).
-    Paste,
     /// Show or hide the profiler.
     Profiler,
 }
@@ -622,9 +619,9 @@ impl Showcase {
         true
     }
 
-    /// An editor's events: the clipboard goes to the window; a change
-    /// waits for [`DEBOUNCE`] seconds of quiet (on the clock at the
-    /// current speed), then applies.
+    /// An editor's events: a change waits for [`DEBOUNCE`] seconds of
+    /// quiet (on the clock at the current speed), then applies. (Copy and
+    /// paste go through the window's clipboard by themselves.)
     fn edited(&mut self, ui: &mut Ui, source: Source) {
         let node = match source {
             Source::Css => self.nodes.css,
@@ -633,8 +630,6 @@ impl Showcase {
         let mut changed = false;
         for event in code::take_events(ui, node) {
             match event {
-                CodeEvent::Copy(text) | CodeEvent::Cut(text) => self.effects.push(Effect::Copy(text)),
-                CodeEvent::Paste => self.effects.push(Effect::Paste),
                 CodeEvent::Change(_) | CodeEvent::Resync => changed = true,
                 _ => {}
             }

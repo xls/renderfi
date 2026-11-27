@@ -25,6 +25,7 @@ mod builder;
 mod component;
 mod custom;
 mod data;
+mod clipboard;
 mod edit;
 mod textfield;
 mod richtext;
@@ -41,6 +42,7 @@ mod images;
 pub mod locale;
 mod markup;
 pub mod native;
+pub mod parts;
 mod query;
 pub mod scroll;
 pub mod scrollbar;
@@ -60,6 +62,7 @@ pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
+pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
@@ -70,6 +73,7 @@ pub use rf_markup::Diagnostic;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
+pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState, Picked};
 pub use rf_render::{DisplayList, FatmapRenderer, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
@@ -1006,7 +1010,7 @@ impl Ui {
     /// Show an outline and a label (type, id, classes, size) on the hovered
     /// node. For finding out which node is where while building a UI.
     pub fn set_debug_overlay(&mut self, on: bool) {
-        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()), look: None });
+        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()), look: None, label: None });
         self.frame.repaint();
     }
 
@@ -1057,6 +1061,8 @@ mod tests;
 mod rtl_tests;
 #[cfg(test)]
 mod component_tests;
+#[cfg(test)]
+mod clipboard_tests;
 
 /// How [`Ui`] renders a frame on the CPU.
 enum Draw<'a> {

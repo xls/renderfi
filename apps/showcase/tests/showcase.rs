@@ -203,6 +203,51 @@ fn editing_the_css_applies_it() {
     assert!(t.app.0.problems().is_empty(), "{:?}", t.app.0.problems());
 }
 
+/// Copy and paste in the live CSS editor with no app code: the keys make
+/// requests of the UI, and rf-app's `ClipboardHost` (what the showcase's
+/// `AppWindow` has) carries them out on the headless backend's clipboard.
+#[test]
+fn the_css_editor_copies_and_pastes() {
+    use rf_platform as pf;
+    let mut t = open_app();
+    t.ui.set_edit_keys(renderfi::EditKeys::Pc);
+    open_demo(&mut t, "transitions/color");
+    let mut platform = pf::Platform::headless();
+    let mut window = platform.create_window(&pf::WindowDesc::default()).unwrap();
+    let mut probe = platform.create_window(&pf::WindowDesc::default()).unwrap();
+    let mut host = rf_app::ClipboardHost::new();
+    let ed = t.ui.find("css-editor").unwrap();
+    t.click(css("#css-editor"));
+    // copy the first rule's selector
+    let sheet = rf_widgets::code::text(&mut t.ui, ed).unwrap();
+    let end = sheet.find('{').unwrap();
+    rf_widgets::code::set_selections(&mut t.ui, ed, &[(0, end)]);
+    t.press("Ctrl+C");
+    host.serve(&mut window, &mut t.ui);
+    probe.request_clipboard_data(pf::Selection::Clipboard, &[pf::mime::TEXT]);
+    let copied = platform.wait_events(None).into_iter().find_map(|e| match e {
+        pf::Event::ClipboardData { data: Some(d), .. } => d.text(),
+        _ => None,
+    });
+    assert_eq!(copied.as_deref(), Some(&sheet[..end]));
+    // another app copies a rule; Ctrl+V at the end of the sheet pastes it
+    probe.set_clipboard(".t-color .swatch { width: 230 }\n");
+    t.press("Ctrl+End");
+    t.press("Ctrl+V");
+    host.serve(&mut window, &mut t.ui);
+    for e in platform.wait_events(None) {
+        if let Some(actions) = host.answer(&mut t.ui, &e) {
+            let _ = t.app.0.take(&mut t.ui, actions);
+        }
+    }
+    assert!(rf_widgets::code::text(&mut t.ui, ed).unwrap().ends_with("width: 230 }\n"));
+    // it applies like typed text
+    t.advance(showcase::DEBOUNCE + 0.05);
+    t.frame();
+    let swatch = t.ui.select(".copy .swatch").unwrap()[0];
+    assert_eq!(t.ui.layout(swatch).unwrap().rect.width, 230.0);
+}
+
 #[test]
 fn editing_the_markup_rebuilds_the_stage() {
     let mut t = open_app();

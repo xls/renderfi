@@ -67,6 +67,11 @@ enum Ref {
     Select(u64),
     /// A tree row's arrow: open or close.
     Toggle(u64),
+    /// A tree row of a part inside a native widget (its part id).
+    SelectPart(String),
+    TogglePart(String),
+    /// A property field of the selected part: Enter sets it.
+    PartProp { part: String, name: String },
     Tab(Tab),
     /// A declaration's checkbox.
     Check { style: String, name: String, disabled: bool },
@@ -136,6 +141,8 @@ pub(crate) struct Command {
 /// One row of the element tree.
 struct Row {
     node: u64,
+    /// A part inside the node (a native widget): its part id.
+    part: Option<String>,
     depth: usize,
     tag: String,
     id: String,
@@ -161,7 +168,12 @@ struct Nodes {
 pub(crate) struct View {
     nodes: Option<Nodes>,
     pub selected: Option<NodeId>,
+    /// A part of the selected node (a native widget), by part id.
+    pub part: Option<String>,
+    /// The part as `DOM.describeNode` gives it.
+    part_data: Json,
     expanded: HashSet<u64>,
+    expanded_parts: HashSet<String>,
     tab: Tab,
     /// The versions of the app that are on show.
     pub seen: Versions,
@@ -187,12 +199,12 @@ pub(crate) struct View {
     typing: Option<(Ref, String)>,
     /// The field whose text the app did not take.
     bad: Option<Ref>,
-    /// The tree row under the pointer.
-    hover: Option<u64>,
+    /// The tree row under the pointer: a node id, or a part id.
+    hover: Option<String>,
     /// Keep the overlay on the selected node.
     keep: bool,
-    /// The node marked in the app by the panel.
-    marked: Option<u64>,
+    /// The node (or part) marked in the app by the panel.
+    marked: Option<String>,
     /// What the toolbar shows.
     shown: (bool, bool),
     /// The layout editor is on, and its state (`Editor.getState`).
@@ -340,12 +352,29 @@ impl View {
     pub fn select(&mut self, app: &Ui, node: Option<NodeId>) {
         let node = node.filter(|n| app.context().node(*n).is_some());
         self.selected = node;
-        let mut cur = node.and_then(|n| app.context().node(n)).and_then(|n| n.parent);
-        while let Some(p) = cur {
-            self.expanded.insert(p.0);
-            cur = app.context().node(p).and_then(|n| n.parent);
+        self.part = None;
+        let mut cur = node;
+        while let Some(n) = cur {
+            if Some(n) != node {
+                self.expanded.insert(n.0);
+            }
+            // a node a part holds shows under the part: the part opens too
+            if let Some((owner, path)) = app.part_holding(n) {
+                self.expanded.insert(owner.0);
+                self.open_part(&format!("{}/{path}", owner.0));
+            }
+            cur = app.context().node(n).and_then(|n| n.parent);
         }
         (self.dirty, self.reveal) = (true, true);
+    }
+
+    /// Open the part `id` and the parts above it in the tree.
+    fn open_part(&mut self, id: &str) {
+        let mut at = id.len();
+        while let Some(k) = id[..at].rfind('/') {
+            self.expanded_parts.insert(id[..at].to_string());
+            at = k;
+        }
     }
 
     /// The panel closes: nothing stays marked in the app.
@@ -354,9 +383,20 @@ impl View {
         let _ = agent.call(app, "Overlay.hideHighlight", &Json::Null);
     }
 
-    /// A pick left its mark on `node`: it is the panel's to take away now.
-    pub fn picked(&mut self, node: Option<NodeId>) {
-        self.marked = node.map(|n| n.0);
+    /// Select a part of `owner` (a part id), and open the tree down to it.
+    pub fn select_part(&mut self, app: &Ui, owner: NodeId, part: &str) {
+        self.select(app, Some(owner));
+        self.expanded.insert(owner.0);
+        // the parts above it in the tree open too
+        if let Some(k) = part.rfind('/') {
+            self.open_part(&part[..k]);
+        }
+        self.part = Some(part.to_string());
+    }
+
+    /// A pick left its mark on `node` (or a part): it is the panel's to take away now.
+    pub fn picked(&mut self, node: Option<NodeId>, part: Option<&str>) {
+        self.marked = part.map(str::to_string).or(node.map(|n| n.0.to_string()));
     }
 
     // ---- what the user did -------------------------------------------------------------
@@ -393,12 +433,15 @@ impl View {
         self.refs.get(id.as_str()?.strip_prefix("ins-r")?.parse::<usize>().ok()?)
     }
 
-    /// The tree row under the pointer of the UI the panel is in.
-    pub fn hover_target(&self, ui: &Ui) -> Option<u64> {
+    /// The tree row under the pointer of the UI the panel is in: a node
+    /// id or a part id.
+    pub fn hover_target(&self, ui: &Ui) -> Option<String> {
         let mut cur = ui.hovered();
         while let Some(n) = cur {
-            if let Some(Ref::Select(node)) = self.ref_of(ui, n) {
-                return Some(*node);
+            match self.ref_of(ui, n) {
+                Some(Ref::Select(node)) => return Some(node.to_string()),
+                Some(Ref::SelectPart(id)) => return Some(id.clone()),
+                _ => {}
             }
             cur = ui.context().node(n).and_then(|x| x.parent);
         }
@@ -406,7 +449,7 @@ impl View {
     }
 
     /// The row under the pointer marks its node in the app.
-    pub fn set_hover(&mut self, agent: &mut Agent, app: &mut Ui, hover: Option<u64>) {
+    pub fn set_hover(&mut self, agent: &mut Agent, app: &mut Ui, hover: Option<String>) {
         self.hover = hover;
         self.mark(agent, app);
     }
@@ -420,11 +463,13 @@ impl View {
             return;
         }
         // (while editing, the editor draws the selection itself)
-        let want = self.hover.or(self.selected.filter(|_| self.keep && !agent.editing()).map(|n| n.0));
+        let chosen = self.part.clone().or(self.selected.map(|n| n.0.to_string()));
+        let want = self.hover.clone().or(chosen.filter(|_| self.keep && !agent.editing()));
         if want != self.marked {
-            self.marked = want;
+            self.marked = want.clone();
             let _ = match want {
-                Some(node) => agent.call(app, "Overlay.highlightNode", &obj(&[("nodeId", node.into())])),
+                // a node id is a number, a part id is text
+                Some(id) => agent.call(app, "Overlay.highlightNode", &obj(&[("nodeId", id.parse::<u64>().map_or_else(|_| Json::from(id.as_str()), Json::from))])),
                 None => agent.call(app, "Overlay.hideHighlight", &Json::Null),
             };
         }
@@ -463,6 +508,31 @@ impl View {
                     if !self.expanded.remove(&node) {
                         self.expanded.insert(node);
                     }
+                }
+                ("do", Some(Ref::SelectPart(id)), "click") => {
+                    if let Some(owner) = id.split_once('/').and_then(|(n, _)| n.parse().ok()) {
+                        self.select_part(app, NodeId(owner), &id);
+                    }
+                }
+                ("do", Some(Ref::TogglePart(id)), "click") => {
+                    if !self.expanded_parts.remove(&id) {
+                        self.expanded_parts.insert(id);
+                    }
+                }
+                ("do", Some(field @ Ref::PartProp { .. }), event @ ("change" | "submit")) => {
+                    let Ref::PartProp { part, name } = &field else { unreachable!() };
+                    if event == "change" {
+                        self.typing = Some((field, c.text));
+                        continue;
+                    }
+                    let set = agent.call(app, "Renderfi.setPartProperty", &obj(&[("partId", part.as_str().into()), ("name", name.as_str().into()), ("value", c.text.trim().into())]));
+                    (self.typing, self.bad) = match set {
+                        Ok(_) => (None, None),
+                        Err(e) => {
+                            self.flash = Some(e.message);
+                            (Some((field.clone(), c.text)), Some(field))
+                        }
+                    };
                 }
                 ("do", Some(Ref::Tab(tab)), "click") => self.tab = tab,
                 ("do", Some(Ref::Check { style, name, disabled }), "click") => {
@@ -593,10 +663,11 @@ impl View {
     /// The parent of a tree row's node, and the node of the row after it
     /// in the same parent.
     fn row_place(&self, node: u64) -> Option<(u64, Option<u64>)> {
-        let k = self.rows.iter().position(|r| r.node == node)?;
+        let k = self.rows.iter().position(|r| r.node == node && r.part.is_none())?;
         let depth = self.rows[k].depth;
         let parent = self.rows[..k].iter().rev().find(|r| r.depth + 1 == depth)?.node;
-        let next = self.rows[k + 1..].iter().take_while(|r| r.depth >= depth).find(|r| r.depth == depth).map(|r| r.node);
+        // (parts are not markup: nothing goes before them)
+        let next = self.rows[k + 1..].iter().take_while(|r| r.depth >= depth).find(|r| r.depth == depth && r.part.is_none()).map(|r| r.node);
         Some((parent, next))
     }
 
@@ -783,6 +854,14 @@ impl View {
             return;
         };
         let id = obj(&[("nodeId", node.0.into())]);
+        // a part of the node: what it is now (it may be gone: parts follow what is in view)
+        self.part_data = Json::Null;
+        if let Some(part) = self.part.clone() {
+            match agent.call(app, "DOM.describeNode", &obj(&[("nodeId", part.as_str().into())])) {
+                Ok(j) => self.part_data = j.get("node").clone(),
+                Err(_) => self.part = None,
+            }
+        }
         let mut call = |method: &str, params: &Json| agent.call(app, method, params).map_err(|e| e.message);
         self.crumb = match call("DOM.describeNode", &id) {
             Ok(j) => {
@@ -798,6 +877,10 @@ impl View {
             }
             Err(_) => String::new(),
         };
+        if !self.part_data.is_null() {
+            let p = &self.part_data;
+            self.crumb = format!("{}  >>  {}#{}  (part)", self.crumb.split("  ").next().unwrap_or(""), text_of(p.get("kind")), text_of(p.get("id")));
+        }
         self.edit_count = call("CSS.getEdits", &Json::Null).map_or(0, |j| j.get("edits").items().len());
         self.computed = Json::Null;
         self.source = if self.editing && self.tab == Tab::Props { call("Editor.getSource", &id).unwrap_or_default() } else { Json::Null };
@@ -856,13 +939,26 @@ impl View {
     /// The row of `node` (as `DOM.describeNode` gives it) and, when it is
     /// open, the rows of what is inside it.
     fn add_rows(&mut self, agent: &mut Agent, app: &mut Ui, node: &Json, depth: usize, skip: Option<u64>) {
-        let Some(id) = node.get("nodeId").as_u64().filter(|id| Some(*id) != skip) else { return };
         if self.rows.len() >= MAX_ROWS {
             return;
         }
         let children = node.get("childNodeCount").as_u64().unwrap_or(0);
         let snippet: String = attr(node, "text").chars().take(48).collect();
-        self.rows.push(Row { node: id, depth, tag: text_of(node.get("nodeName")), id: attr(node, "id").to_string(), classes: attr(node, "class").to_string(), snippet, children });
+        // a part inside a native widget: its rows come from the part tree
+        if node.get("virtual").as_bool() == Some(true) {
+            let (Some(part), Some(owner)) = (node.get("partId").as_str(), node.get("ownerNodeId").as_u64()) else { return };
+            self.rows.push(Row { node: owner, part: Some(part.to_string()), depth, tag: text_of(node.get("kind")), id: text_of(node.get("id")), classes: String::new(), snippet, children });
+            if children == 0 || !self.expanded_parts.contains(part) {
+                return;
+            }
+            let Ok(inside) = agent.call(app, "DOM.requestChildNodes", &obj(&[("nodeId", part.into())])) else { return };
+            for child in inside.get("nodes").items() {
+                self.add_rows(agent, app, child, depth + 1, skip);
+            }
+            return;
+        }
+        let Some(id) = node.get("nodeId").as_u64().filter(|id| Some(*id) != skip) else { return };
+        self.rows.push(Row { node: id, part: None, depth, tag: text_of(node.get("nodeName")), id: attr(node, "id").to_string(), classes: attr(node, "class").to_string(), snippet, children });
         if children == 0 || !self.expanded.contains(&id) {
             return;
         }
@@ -916,6 +1012,7 @@ impl View {
             (Some(e), _) => {
                 b.text(e).class("ins-empty");
             }
+            (None, tab @ (Tab::Styles | Tab::Computed | Tab::Layout | Tab::Access | Tab::Props)) if !self.part_data.is_null() => self.part_tab(b, &mut refs, tab, j),
             (None, Tab::Props) if self.editing => self.edit_props(b, &mut refs, j),
             (None, Tab::Palette) => self.palette(b, &mut refs, j),
             (None, Tab::Changes) if self.editing => {
@@ -947,11 +1044,15 @@ impl View {
     /// The element tree: one row per node, indented.
     fn tree(&self, b: &mut Builder, refs: &mut Vec<Ref>, selected: Option<u64>) {
         for row in &self.rows {
+            if let Some(part) = &row.part {
+                self.part_row(b, refs, row, part);
+                continue;
+            }
             refs.push(Ref::Select(row.node));
             let select = refs.len() - 1;
             refs.push(Ref::Toggle(row.node));
             let toggle = refs.len() - 1;
-            let chosen = selected == Some(row.node) || self.state.get("selection").items().iter().any(|n| n.as_u64() == Some(row.node));
+            let chosen = (selected == Some(row.node) && self.part.is_none()) || self.state.get("selection").items().iter().any(|n| n.as_u64() == Some(row.node));
             let drop = match self.tree_drop {
                 Some((node, part)) if node == row.node => [" drop-before", " drop-in", " drop-after"][part as usize],
                 _ => "",
@@ -981,6 +1082,102 @@ impl View {
         }
         if self.rows.len() >= MAX_ROWS {
             b.text("... more nodes: close some rows to see them").class("ins-more");
+        }
+    }
+
+    /// The tree row of a part inside a native widget: in italics, with
+    /// its kind, id and label.
+    fn part_row(&self, b: &mut Builder, refs: &mut Vec<Ref>, row: &Row, part: &str) {
+        refs.push(Ref::SelectPart(part.to_string()));
+        let select = refs.len() - 1;
+        refs.push(Ref::TogglePart(part.to_string()));
+        let toggle = refs.len() - 1;
+        let chosen = self.part.as_deref() == Some(part);
+        let class = format!("ins-row ins-part-row{}", if chosen { " sel" } else { "" });
+        let open = self.expanded_parts.contains(part);
+        b.node("box").key(part).class(&class).id(&format!("ins-r{select}")).set("role", "treeitem").on_click("rf-inspector:do").style(&format!("padding: 0 8 0 {}", 4 + row.depth * 12)).children(|b| {
+            let arrow = b.node("box").key("arrow").class("ins-arrow");
+            if row.children > 0 {
+                arrow.id(&format!("ins-r{toggle}")).on_click("rf-inspector:do").children(|b| {
+                    b.node("svg").set("src", if open { ARROW_OPEN } else { ARROW_CLOSED });
+                });
+            }
+            b.text(&row.tag).key("tag").class("ins-part");
+            b.text(&format!("#{}", row.id)).key("id").class("ins-id");
+            if !row.snippet.is_empty() {
+                b.text(&format!("{:?}", row.snippet)).key("snip").class("ins-snip");
+            }
+            b.text("part").key("badge").class("ins-part-badge");
+        });
+    }
+
+    /// A tab for the selected part: its CSS variables (Styles), its
+    /// properties (Props), its accessibility node (Access), its place
+    /// (Layout, Computed).
+    fn part_tab(&self, b: &mut Builder, refs: &mut Vec<Ref>, tab: Tab, j: &Json) {
+        let p = &self.part_data;
+        let part = text_of(p.get("partId"));
+        let head = format!("{}#{}  is a part of a native widget: the widget draws it.", text_of(p.get("kind")), text_of(p.get("id")));
+        match tab {
+            Tab::Styles => {
+                b.text("CSS variables of this part").key("vars-head").class("ins-head");
+                let vars = p.get("vars").items();
+                if vars.is_empty() {
+                    b.text("The widget names no CSS variables for this part.").key("no-vars").class("ins-empty");
+                }
+                for v in vars {
+                    let (name, style) = (text_of(v.get("name")), text_of(v.get("styleId")));
+                    b.node("box").key(&name).class("ins-kv").children(|b| {
+                        b.text(&format!("{name}:")).key("name").class("ins-prop");
+                        self.field(b, refs, Ref::Value { style: style.clone(), name: name.clone(), important: false }, "ins-value", &text_of(v.get("value")), "");
+                        b.text(&style).key("place").class("ins-place");
+                    });
+                }
+                b.text("Styles of the widget").key("widget-head").class("ins-head");
+                self.styles(b, refs, j);
+            }
+            Tab::Props => {
+                b.text(&head).key("head").class("ins-head");
+                if self.editing {
+                    b.text("Parts are not markup: they cannot be moved, wrapped or deleted here. Their properties change through the widget.").key("note").class("ins-flash");
+                }
+                for q in p.get("properties").items() {
+                    let name = text_of(q.get("name"));
+                    let value = text_of(q.get("value"));
+                    b.node("box").key(&name).class("ins-kv").children(|b| {
+                        b.text(&name).key("name").class("ins-key");
+                        if q.get("editable").as_bool() == Some(true) {
+                            let hint = match q.get("choices").items() {
+                                [] => text_of(q.get("type")),
+                                list => list.iter().map(text_of).collect::<Vec<_>>().join(" | "),
+                            };
+                            self.field(b, refs, Ref::PartProp { part: part.clone(), name: name.clone() }, "ins-value", &value, &hint);
+                        } else {
+                            b.text(&value).key("value").class("ins-val");
+                        }
+                    });
+                }
+                let states = p.get("states").items().iter().map(text_of).collect::<Vec<_>>().join(", ");
+                if !states.is_empty() {
+                    key_values(b, std::iter::once(("states".to_string(), states, false)));
+                }
+            }
+            Tab::Access => {
+                let ax = p.get("axId").as_str();
+                match j.get("nodes").items().iter().find(|a| ax.is_some() && a.get("nodeId").as_str() == ax) {
+                    Some(a) => access(b, &Json::obj([("nodes", Json::arr([a.clone()]))])),
+                    None => {
+                        b.text("The widget gives screen readers no node for this part.").key("none").class("ins-empty");
+                    }
+                }
+            }
+            _ => {
+                let r: Vec<String> = p.get("bounds").items().iter().map(|v| num(v.as_f64().unwrap_or(0.0))).collect();
+                b.text(&head).key("head").class("ins-head");
+                let mut rows = vec![("bounds".to_string(), r.join(" "), false)];
+                rows.extend(p.get("vars").items().iter().map(|v| (text_of(v.get("name")), text_of(v.get("value")), false)));
+                key_values(b, rows.into_iter());
+            }
         }
     }
 
@@ -1152,7 +1349,7 @@ impl View {
         let what = if k.get("template").is_null() { format!("adds translation `{key}` ({code}){file}") } else { format!("editing translation `{key}` ({code}){file}") };
         b.node("box").key(format!("{name}-keyed")).class("ins-keyed").children(|b| {
             b.text(&what).key("what").class("ins-keyed-text");
-            button(b, refs, "own", Ref::OwnText { node, name: name.to_string() }, "edit only this node", "ins-btn ins-own");
+            button(b, refs, "own", Ref::OwnText { node, name: name.to_string() }, "edit only this node", "ins-btn ins-only-node");
         });
         let text = self.field_text(&field, &shown_value(p)).to_string();
         if text.contains('{') {

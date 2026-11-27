@@ -25,8 +25,9 @@ use crate::nav::{AxisView, NavAction, ViewCamera};
 use crate::shading::{self, Floor, GridPlane, Mark, Shading, Surface, ViewLook};
 use mesh::pick::View;
 use mesh::{SelectMode, Vec3};
-use renderfi::native::{Event, Handled, NativeWidget, Painter, Rect, WidgetCx, prop};
-use renderfi::{Key, Kind as PropKind, Modifiers, PathVerb, PointerButton, Ui};
+use mesh::ObjectId;
+use renderfi::native::{Event, Handled, InspectBuilder, NativeWidget, Painter, PartPath, Rect, WidgetCx, prop};
+use renderfi::{Key, Kind as PropKind, Modifiers, PathVerb, PointerButton, Ui, Value};
 use rf_render::camera::Camera;
 use rf_render::scene3d::Scene3d;
 use rf_render::soft3d::Mesh as DrawMesh;
@@ -672,6 +673,13 @@ impl Viewport {
         doc.gizmo_frame(self.cam.axes()).map(|frame| Gizmo::new(kind, frame))
     }
 
+    /// The gizmo as the view draws it now: none in fly mode, while a tool
+    /// drags or while a box or a lasso is drawn.
+    fn shown_gizmo(&self, cx: &WidgetCx) -> Option<Gizmo> {
+        let busy = self.fly.is_some() || matches!(self.action, Action::Drag { .. } | Action::Box { .. } | Action::Lasso { .. });
+        if busy { None } else { self.gizmo(cx) }
+    }
+
     /// A key for this view (the app sends the keys to the view under the
     /// pointer). True when the key was used.
     pub fn key(&mut self, cx: &mut WidgetCx, key: &Key, mods: Modifiers, pressed: bool) -> bool {
@@ -946,6 +954,230 @@ impl Viewport {
     }
 }
 
+// ---- parts for tools (the inspector, rf-inspect, tests) ------------------------------------
+//
+// The view draws everything itself, so tools would see one box. `inspect`
+// tells them what is in it: the camera, the objects in view, the selected
+// elements of edit mode and the gizmo with its handles. It runs only when
+// a tool asks. The colors of the view are constants in shading.rs and
+// gizmo.rs, not CSS variables, so the parts name no variables; the
+// handles give their color as a property.
+
+/// The axis views by name, for the camera's `view` property.
+const VIEW_NAMES: [&str; 6] = ["front", "back", "right", "left", "top", "bottom"];
+/// The transform properties of an object: one row per field of the
+/// Properties panel (location, rotation in degrees, scale).
+const TRANSFORM_PROPS: [[&str; 3]; 3] = [["position-x", "position-y", "position-z"], ["rotation-x", "rotation-y", "rotation-z"], ["scale-x", "scale-y", "scale-z"]];
+
+/// The box around screen points, cut to the view (`w` x `h`). `None`:
+/// nothing of it is in the view.
+fn clipped_box(points: impl IntoIterator<Item = (f32, f32)>, w: f32, h: f32) -> Option<Rect> {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (x, y) in points {
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
+    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
+
+/// The box on screen around a box in the world (its corners in front of
+/// the camera), cut to the view.
+fn screen_box(cam: &Camera, b: &mesh::Aabb, m: &mesh::Mat4, (w, h): (f32, f32)) -> Option<Rect> {
+    let corner = |i: usize| {
+        let pick = |bit: usize, lo: f32, hi: f32| if i & bit == 0 { lo } else { hi };
+        m.transform_point(Vec3::new(pick(1, b.min.x, b.max.x), pick(2, b.min.y, b.max.y), pick(4, b.min.z, b.max.z)))
+    };
+    clipped_box((0..8).filter_map(|i| cam.project(corner(i).to_array())).map(|q| (q[0], q[1])), w, h)
+}
+
+fn elem_name(e: SelectMode) -> &'static str {
+    match e {
+        SelectMode::Vert => "vertex",
+        SelectMode::Edge => "edge",
+        SelectMode::Face => "face",
+    }
+}
+
+fn number(name: &str, value: &Value) -> Result<f32, String> {
+    value.as_f32().filter(|n| n.is_finite()).ok_or_else(|| format!("{name}: give a number"))
+}
+
+/// The objects in view, with their box on screen.
+fn inspect_objects(cam: &Camera, size: (f32, f32), doc: &mut Doc, b: &mut InspectBuilder) {
+    for (id, world) in doc.scene().world_matrices() {
+        let rect = match doc.object_bounds(id) {
+            Some(bounds) => screen_box(cam, &bounds, &world, size),
+            // an object without a mesh: a small box at its origin
+            None => cam.project(world.transform_point(Vec3::ZERO).to_array()).and_then(|q| clipped_box([(q[0] - 4.0, q[1] - 4.0), (q[0] + 4.0, q[1] + 4.0)], size.0, size.1)),
+        };
+        let (Some(rect), Some(fields)) = (rect, doc.transform_fields(id)) else { continue };
+        let s = doc.scene();
+        let Some(o) = s.get(id) else { continue };
+        b.begin("object", id.0, rect);
+        b.label(&o.name);
+        b.selected(s.is_selected(id));
+        b.hover(doc.hover == Hover::Object(id));
+        b.edit("name", o.name.as_str());
+        b.prop("active", s.active() == Some(id));
+        for (names, row) in TRANSFORM_PROPS.iter().zip(fields) {
+            for (name, v) in names.iter().zip(row) {
+                b.edit(name, v);
+            }
+        }
+        b.edit("visible", o.visible);
+        b.prop("mesh", o.mesh.is_some());
+        b.end();
+    }
+}
+
+/// The selected elements of edit mode: how many, and their box on screen.
+/// Never one part per element: a mesh can have a million.
+fn inspect_selection(cam: &Camera, size: (f32, f32), doc: &mut Doc, b: &mut InspectBuilder) {
+    if doc.edit_object().is_none() {
+        return;
+    }
+    let sel = &doc.state.sel;
+    let (elem, counts, empty) = (doc.state.elem, [sel.verts.count(), sel.edges.count(), sel.faces.count()], sel.is_empty());
+    let count = counts[[SelectMode::Vert, SelectMode::Edge, SelectMode::Face].iter().position(|&e| e == elem).unwrap_or(0)];
+    let rect = if empty { None } else { screen_box(cam, &doc.focus_bounds(), &mesh::Mat4::IDENTITY, size) };
+    b.begin("selection", elem_name(elem), rect.unwrap_or_default());
+    b.label(&format!("{count} {} selected", elem_name(elem)));
+    b.choice("mode", elem_name(elem), &["vertex", "edge", "face"], true);
+    b.prop("count", count as i64);
+    b.prop("vertices", counts[0] as i64);
+    b.prop("edges", counts[1] as i64);
+    b.prop("faces", counts[2] as i64);
+    b.end();
+}
+
+impl Viewport {
+    /// The axis view the camera looks along, or "user".
+    fn view_name(&self) -> &'static str {
+        let now = self.cam.axes();
+        let same = |v: AxisView| ViewCamera::axis(v).axes().iter().zip(&now).all(|(a, b)| a.dot(*b) > 0.9999);
+        VIEW_NAMES.into_iter().find(|n| AxisView::from_name(n).is_some_and(same)).unwrap_or("user")
+    }
+
+    fn inspect_camera(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
+        // the axis widget in the corner is where the camera is turned and set
+        let (x, y, r) = (cx.size().width - AXES_INSET, AXES_INSET, AXES_RADIUS + 10.0);
+        let c = &self.cam;
+        b.begin("camera", "", Rect::new(x - r, y - r, r * 2.0, r * 2.0));
+        b.label(if c.ortho { "Orthographic camera" } else { "Perspective camera" });
+        let mut views = vec!["user"];
+        views.extend(VIEW_NAMES);
+        b.choice("view", self.view_name(), &views, true);
+        b.choice("projection", if c.ortho { "orthographic" } else { "perspective" }, &["perspective", "orthographic"], true);
+        b.choice("shading", self.shading.name(), &Shading::ALL.map(Shading::name), true);
+        let eye = c.eye();
+        b.prop("eye-x", eye.x);
+        b.prop("eye-y", eye.y);
+        b.prop("eye-z", eye.z);
+        b.edit("target-x", c.target.x);
+        b.edit("target-y", c.target.y);
+        b.edit("target-z", c.target.z);
+        b.edit("distance", c.distance);
+        b.edit("yaw", c.yaw.to_degrees());
+        b.edit("pitch", c.pitch.to_degrees());
+        b.prop("fov", c.fov.to_degrees());
+        b.prop("flying", self.fly.is_some());
+        b.end();
+    }
+
+    fn inspect_gizmo(&self, gizmo: &Gizmo, cam: &Camera, (w, h): (f32, f32), b: &mut InspectBuilder) {
+        let handles = gizmo.handles(cam);
+        let Some(all) = clipped_box(handles.iter().flat_map(|(_, r)| [(r.x, r.y), (r.x + r.width, r.y + r.height)]), w, h) else { return };
+        let kind = match gizmo.kind {
+            Kind::Move => "move",
+            Kind::Rotate => "rotate",
+            Kind::Scale => "scale",
+        };
+        b.begin("gizmo", kind, all);
+        b.label(&format!("{kind} gizmo"));
+        b.prop("kind", kind);
+        let p = gizmo.frame.pivot;
+        b.prop("pivot-x", p.x);
+        b.prop("pivot-y", p.y);
+        b.prop("pivot-z", p.z);
+        for (handle, r) in handles {
+            let (id, what, axis) = match handle {
+                Handle::Axis(i) => (["x", "y", "z"][i], "axis", Some(i)),
+                Handle::Plane(i) => (["yz", "zx", "xy"][i], "plane", Some(i)),
+                Handle::Center => ("center", "center", None),
+                Handle::View => ("view", "view", None),
+            };
+            b.begin("handle", id, r);
+            b.label(id);
+            b.hover(self.hot == Some(handle));
+            b.prop("handle", what);
+            if let Some(i) = axis {
+                b.prop("axis", ["x", "y", "z"][i]);
+                b.prop("color", format!("#{:06X}", AXIS_COLORS[i] & 0x00FF_FFFF));
+            }
+            b.end();
+        }
+        b.end();
+    }
+
+    /// A tool changes a camera property, as a drag or a key in the view would.
+    fn set_camera(&mut self, cx: &mut WidgetCx, name: &str, value: &Value) -> Result<(), String> {
+        match name {
+            // "user": the view stays as it is
+            "view" => {
+                if let Some(v) = value.as_str().and_then(AxisView::from_name) {
+                    self.set_axis(cx, v);
+                }
+            }
+            "projection" => self.cam.ortho = value.as_str() == Some("orthographic"),
+            "shading" => {
+                let s = value.as_str().and_then(Shading::from_name).ok_or("shading: not a shading mode")?;
+                self.set_shading(cx, s);
+            }
+            "target-x" => self.cam.target.x = number(name, value)?,
+            "target-y" => self.cam.target.y = number(name, value)?,
+            "target-z" => self.cam.target.z = number(name, value)?,
+            "distance" => self.cam.distance = number(name, value)?.clamp(0.01, 10_000.0),
+            "yaw" => self.cam.yaw = number(name, value)?.to_radians(),
+            "pitch" => self.cam.pitch = number(name, value)?.to_radians().clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2),
+            _ => return Err(format!("the camera has no property '{name}' to change")),
+        }
+        cx.request_repaint();
+        Ok(())
+    }
+
+    /// A tool changes an object. It is one undo step, made as the
+    /// Properties panel and the outliner make it: the app takes it from the
+    /// document's outbox into its undo stack.
+    fn set_object(&mut self, cx: &mut WidgetCx, id: ObjectId, name: &str, value: &Value) -> Result<(), String> {
+        let mut doc = self.lock();
+        if doc.editing() {
+            return Err("a drag or a tool is running in a view".into());
+        }
+        if doc.scene().get(id).is_none() {
+            return Err(format!("no object {}", id.0));
+        }
+        match name {
+            "visible" => {
+                let on = matches!(value, Value::Bool(true));
+                doc.edit("undo.visibility", |d| d.state.scene.get_mut(id).map(|o| o.visible = on));
+            }
+            "name" => {
+                let text = value.as_str().unwrap_or_default().to_string();
+                doc.edit("undo.rename", |d| d.state.scene.get_mut(id).map(|o| o.name = text));
+            }
+            _ => {
+                let (row, axis) = (0..9).map(|k| (k / 3, k % 3)).find(|&(r, a)| TRANSFORM_PROPS[r][a] == name).ok_or_else(|| format!("an object has no property '{name}' to change"))?;
+                let mut fields = doc.transform_fields(id).ok_or("the object has no transform")?;
+                fields[row][axis] = number(name, value)? as f64;
+                doc.edit("undo.transform", |d| d.set_transform_field(id, row, fields[row]));
+            }
+        }
+        drop(doc);
+        cx.request_repaint();
+        Ok(())
+    }
+}
+
 impl NativeWidget for Viewport {
     // region: paint-overlays
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
@@ -998,9 +1230,7 @@ impl NativeWidget for Viewport {
                 p.stroke(poly(&pts, true), 0xFF4A_8CFF, 1.0);
             }
             _ => {
-                if self.fly.is_none()
-                    && let Some(g) = self.gizmo(cx)
-                {
+                if let Some(g) = self.shown_gizmo(cx) {
                     g.paint(p, &cam, self.hot);
                 }
             }
@@ -1057,6 +1287,43 @@ impl NativeWidget for Viewport {
             (Action::Drag { .. } | Action::Amount { .. }, _) | (_, Some(_)) => Some("move"),
             (Action::Box { .. } | Action::Lasso { .. }, _) => Some("crosshair"),
             _ => None,
+        }
+    }
+
+    fn inspect(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
+        let s = cx.size();
+        let (cam, size) = (self.camera(cx), (s.width, s.height));
+        // the gizmo locks the document itself: find it first
+        let gizmo = self.shown_gizmo(cx);
+        self.inspect_camera(cx, b);
+        {
+            let mut doc = self.lock();
+            inspect_objects(&cam, size, &mut doc, b);
+            inspect_selection(&cam, size, &mut doc, b);
+        }
+        if let Some(g) = gizmo {
+            self.inspect_gizmo(&g, &cam, size, b);
+        }
+    }
+
+    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+        match part.kind() {
+            "camera" => self.set_camera(cx, name, value),
+            "object" => {
+                let id = part.index("object").ok_or("the object id is not a number")?;
+                self.set_object(cx, ObjectId(id as u32), name, value)
+            }
+            "selection" if name == "mode" => {
+                let elem = match value.as_str() {
+                    Some("vertex") => SelectMode::Vert,
+                    Some("edge") => SelectMode::Edge,
+                    _ => SelectMode::Face,
+                };
+                self.lock().set_elem(elem);
+                cx.request_repaint();
+                Ok(())
+            }
+            _ => Err(format!("'{name}' of '{part}' cannot be changed")),
         }
     }
 

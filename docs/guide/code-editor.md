@@ -29,7 +29,7 @@ It is a [native widget](native-widgets.md) in `rf-widgets` (`rf_widgets::code`).
 | `on-change` | | the text changed (payload `change`, or `resync`) |
 | `on-cursor` | | a caret or selection moved (`cursor`) |
 | `on-save` | | Ctrl+S (`save`) |
-| `on-clipboard` | | Ctrl+C, Ctrl+X, Ctrl+V (`copy`, `cut`, `paste`) |
+| `on-clipboard` | | copy, cut, paste happened (`copy`, `cut`, `paste`); the clipboard itself works with no app code |
 | `on-find` | | Ctrl+F, Ctrl+H (`find`, `replace`): show your find bar |
 | `on-request` | | the editor asks the app (`completion`, `hover`, `signature`, `definition`) |
 | `on-gutter` | | the marker column was clicked (`gutter`) |
@@ -74,12 +74,14 @@ pub fn open(ui: &mut Ui, src: NodeId) {
 | Ctrl+Shift+L | select every match of the selection |
 | Ctrl+Alt+Up/Down | add a caret on the line above or below |
 | Alt+drag, Shift+Alt+drag | a column: one selection per line |
+| Ctrl+C, Ctrl+X, Ctrl+V (Cmd on macOS; also Ctrl+Insert, Shift+Delete, Shift+Insert on Windows and Linux) | copy, cut and paste at every caret (see [the clipboard](#events-and-the-clipboard)) |
+| Ctrl+A | select all |
 | Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | undo and redo; a command at many carets is one step |
 | Tab, Shift+Tab, Ctrl+], Ctrl+[ | indent and outdent the selected lines |
 | Ctrl+/ | comment or uncomment the lines (the language's line or block comment) |
 | Alt+Up/Down | move the lines up or down |
 | Shift+Alt+Up/Down | copy the lines |
-| Ctrl+Shift+K, Shift+Delete | delete the lines |
+| Ctrl+Shift+K | delete the lines (Ctrl+X and Shift+Delete with no selection cut them) |
 | Ctrl+Enter | a new line below |
 | Ctrl+Shift+[ , Ctrl+Shift+] | fold and unfold the block at the caret |
 | Ctrl+Shift+\ | jump to the matching bracket |
@@ -88,27 +90,34 @@ pub fn open(ui: &mut Ui, src: NodeId) {
 | F3, Shift+F3 | next and previous match |
 | Escape | close a popup, then go back to one caret |
 | double click, triple click | select a word, a line; a drag after it extends by words or lines |
+| middle click (Linux) | paste the primary selection there |
+| right click | the edit menu: Undo, Redo, Cut, Copy, Paste, Select All (rf-widgets, [widgets](widgets.md#the-edit-menu)) |
+
+The keys of copy, paste, select all, undo and redo are the platform's (one table for every editable widget: `renderfi::EditKeys`, see [the app loop](app-loop.md#clipboard)). Each key above written with Ctrl is Cmd on macOS.
 
 Typing has the usual aids: Enter keeps the indent (one more after `{`, and between `{}` the closing bracket gets its own line), an opening bracket or quote gets its closing one (or wraps the selection), a typed closing bracket steps over the one that is there, and Backspace between a pair takes both.
 
 ## Events and the clipboard
 
-The editor never touches the clipboard. Ctrl+C gives the text; Ctrl+V asks for it.
+Copy, cut and paste work with no app code in a window with `AppWindow` (and in the C API's `rfRun`): the editor gives the copied text to the UI as a clipboard request, rf-app puts it on the clipboard, and pasted text comes back to the editor. With many carets, copy gives one line per caret (empty carets copy their whole lines), and a paste with as many lines as carets gives each caret its line; else every caret gets all of it. A big paste is one edit. On Linux the selection is also the primary selection, and a middle click pastes it.
+
+The editor still sends `CodeEvent::Copy`, `Cut` and `Paste` (action `on-clipboard`), so an app can show a message. An app that keeps the clipboard itself turns this off with `ui.set_clipboard_keys(false)` and answers the events, as this example does (its clipboard is a `String`):
 
 ```rust
 // from: crates/renderfi/examples/guide_code.rs#code-events
-/// The app's part: the clipboard, saving and breakpoints. Call it with
-/// every action of the editor (event "emit").
+/// The app's part: saving, breakpoints and language services. Call it
+/// with every action of the editor (event "emit"). Copy and paste work by
+/// themselves in a window (rf-app serves the clipboard); this app keeps
+/// the clipboard itself, a `String`, so it turned that off with
+/// `ui.set_clipboard_keys(false)`.
 pub fn on_action(ui: &mut Ui, src: NodeId, a: &Action, clipboard: &mut String) {
     if !a.name.starts_with("src.") {
         return;
     }
     for event in code::take_events(ui, src) {
         match event {
-            // a real app calls window.set_clipboard(&text) ...
+            // (only for an app that keeps the clipboard itself)
             CodeEvent::Copy(text) | CodeEvent::Cut(text) => *clipboard = text,
-            // ... and window.request_clipboard(); the text comes back and
-            // goes to the editor (rf-app does this through Ui::insert_text)
             CodeEvent::Paste => code::paste(ui, src, clipboard),
             CodeEvent::Save => {
                 let text = code::text(ui, src).unwrap_or_default();
