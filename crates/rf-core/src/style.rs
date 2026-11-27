@@ -7,6 +7,7 @@ use crate::context::Context;
 use crate::tree::NodeId;
 use crate::types::TypeInfo;
 use crate::value::{Length, LengthUnit, Value};
+use crate::effects::{Blend, ClipPath, FilterList, MaskImage, NodeEffects};
 use rf_layout as L;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -174,7 +175,7 @@ fn split_spaces(s: &str) -> Vec<&str> {
 }
 
 /// A length as (px, percent). `auto` is not a length here.
-fn px_percent(s: &str) -> Option<(f32, f32)> {
+pub(crate) fn px_percent(s: &str) -> Option<(f32, f32)> {
     let (percent, px) = dimension(Length::parse(s)?).linear()?;
     Some((px, percent))
 }
@@ -323,7 +324,7 @@ impl TransformList {
 }
 
 /// `45deg`, `0.5turn`, `1.57rad`, `50grad`, or a plain number (degrees). Result in degrees.
-fn parse_angle(s: &str) -> Option<f32> {
+pub(crate) fn parse_angle(s: &str) -> Option<f32> {
     let (number, to_degrees) = [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)]
         .iter()
         .find_map(|(unit, k)| s.strip_suffix(unit).map(|n| (n, *k)))
@@ -398,6 +399,9 @@ pub struct PaintStyle {
     /// CSS `transform`: changes painting and hit testing, never layout.
     /// `None` for nearly every node, and boxed so that their styles stay small.
     pub transform: Option<Box<NodeTransform>>,
+    /// `filter`, `backdrop-filter`, `mix-blend-mode`, `mask-image`,
+    /// `clip-path` and `will-change`. `None` for nearly every node.
+    pub effects: Option<Box<NodeEffects>>,
 }
 
 /// The transform of one node: a list with at least one function, and the
@@ -416,6 +420,37 @@ impl NodeTransform {
 }
 
 impl PaintStyle {
+    /// True when `other` draws the same picture inside the node's own
+    /// layer: all but the values that only change how a finished picture
+    /// is put on screen (`opacity`, `transform`, `filter`,
+    /// `backdrop-filter`, `mix-blend-mode`, `will-change`).
+    pub fn same_content(&self, other: &PaintStyle) -> bool {
+        fn shape(p: &PaintStyle) -> (Option<&MaskImage>, Option<&ClipPath>) {
+            p.effects.as_ref().map_or((None, None), |e| (e.mask.as_ref(), e.clip_path.as_ref()))
+        }
+        self.background == other.background
+            && self.gradient_to == other.gradient_to
+            && self.border_width == other.border_width
+            && self.border_color == other.border_color
+            && self.border_radius == other.border_radius
+            && self.clip == other.clip
+            && self.shadow == other.shadow
+            && shape(self) == shape(other)
+    }
+
+    /// The effects, made empty when the node has none (for an animation
+    /// that brings one). Call [`PaintStyle::trim_effects`] after a change.
+    pub fn effects_mut(&mut self) -> &mut NodeEffects {
+        self.effects.get_or_insert_default()
+    }
+
+    /// Drop the effects box when nothing is in it.
+    pub fn trim_effects(&mut self) {
+        if self.effects.as_ref().is_some_and(|e| e.is_none()) {
+            self.effects = None;
+        }
+    }
+
     /// The functions of the `transform` (an empty list if there is none).
     pub fn transform_list(&self) -> TransformList {
         self.transform.as_ref().map_or_else(TransformList::default, |t| t.list)
@@ -623,7 +658,7 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
     let mut late = Late::default();
     let mut cs = match base {
         Some(base) => {
-            late = Late { transform: base.transform.as_ref(), origin: base.origin.as_ref(), ..Late::default() };
+            late = Late { transform: base.transform.as_ref(), origin: base.origin.as_ref(), own: &base.own, ..Late::default() };
             ComputedStyle { text: *parent_text, ..base.style.clone() }
         }
         None => blank(*parent_text),
@@ -652,6 +687,14 @@ pub struct StyleBase {
     text: Vec<(Atom, Value)>,
     transform: Option<Value>,
     origin: Option<Value>,
+    /// Effect property names (`filter`, ...) that this type declares for a
+    /// use of its own (the `filter` text of a tree view): no effect then.
+    own: Vec<Atom>,
+}
+
+/// The effect properties (see `effects.rs`).
+fn is_effect(name: Atom) -> bool {
+    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE)
 }
 
 impl StyleBase {
@@ -660,9 +703,11 @@ impl StyleBase {
         let mut style = blank(TextStyle::ROOT);
         let mut late = Late::default();
         let mut text = Vec::new();
+        let mut own = Vec::new();
         for p in &ty.props {
             let declared = Some(p.declared_by) != node_type;
             match p.name {
+                name if is_effect(name) && declared => own.push(name),
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING => {
                     if declared {
                         text.push((p.name, p.default.clone()));
@@ -675,7 +720,7 @@ impl StyleBase {
                 _ => apply(ctx, &mut style, &mut late, p.name, &p.default),
             }
         }
-        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned() }
+        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own }
     }
 }
 
@@ -688,6 +733,10 @@ struct Late<'v> {
     /// The logical margins and paddings that are set (nearly no node has
     /// one). Which side they are is known when the direction is.
     logical: Option<Box<Logical>>,
+    /// The effect properties that are set (`filter`, `clip-path`, ...).
+    effects: Option<Vec<(Atom, &'v Value)>>,
+    /// See `StyleBase::own`.
+    own: &'v [Atom],
 }
 
 /// `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
@@ -715,7 +764,7 @@ impl Logical {
 
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
-    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, shadow: None, transform: None };
+    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, shadow: None, transform: None, effects: None };
     ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default() }
 }
 
@@ -847,6 +896,25 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
         }
         a::TRANSFORM => late.transform = Some(value),
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
+        // effects: text values, read in `finish` (nearly never set)
+        name if is_effect(name) => {
+            if late.own.contains(&name) {
+                return;
+            }
+            let set = match value {
+                Value::String(text) => !text.is_empty(),
+                Value::Atom(x) => *x != a::NORMAL,
+                _ => false,
+            };
+            if set || late.effects.is_some() {
+                let e = late.effects.get_or_insert_default();
+                // (a later value that is empty takes an earlier one back)
+                e.retain(|(n, _)| *n != name);
+                if set {
+                    e.push((name, value));
+                }
+            }
+        }
         a::BACKGROUND_COLOR => cs.paint.background = color(v()),
         a::BACKGROUND_GRADIENT_TO => cs.paint.gradient_to = color(v()),
         a::BORDER_COLOR => cs.paint.border_color = color(v()),
@@ -963,4 +1031,50 @@ fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
     // nearly no node has a transform; the origin only matters with one
     let list: TransformList = parsed(late.transform.cloned(), TransformList::parse, warnings);
     cs.paint.transform = (!list.is_none()).then(|| Box::new(NodeTransform { list, origin: transform_origin(late.origin.cloned(), warnings) }));
+    cs.paint.effects = late.effects.and_then(|set| effects(&set, warnings));
+}
+
+/// The effects from the property values that are set. A value that cannot
+/// be read counts as not set and gives a warning.
+fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<NodeEffects>> {
+    let mut e = NodeEffects::default();
+    for (name, value) in set {
+        let text = value.as_str().unwrap_or_default();
+        let mut read = |r: Result<(), String>| {
+            if let Err(w) = r {
+                warnings.push(w);
+            }
+        };
+        match *name {
+            a::FILTER => read(FilterList::parse_as("filter", text).map(|l| e.filter = l)),
+            a::BACKDROP_FILTER => read(FilterList::parse_as("backdrop-filter", text).map(|l| e.backdrop = l)),
+            a::MASK_IMAGE => read(MaskImage::parse(text).map(|m| e.mask = m)),
+            a::CLIP_PATH => read(ClipPath::parse(text).map(|c| e.clip_path = c)),
+            a::WILL_CHANGE => e.will_change = NodeEffects::parse_will_change(text),
+            a::MIX_BLEND_MODE => {
+                if let Value::Atom(x) = value {
+                    e.blend = blend_of(*x);
+                }
+            }
+            _ => {}
+        }
+    }
+    (!e.is_none()).then(|| Box::new(e))
+}
+
+fn blend_of(x: Atom) -> Blend {
+    match x {
+        a::MULTIPLY => Blend::Multiply,
+        a::SCREEN => Blend::Screen,
+        a::OVERLAY => Blend::Overlay,
+        a::DARKEN => Blend::Darken,
+        a::LIGHTEN => Blend::Lighten,
+        a::COLOR_DODGE => Blend::ColorDodge,
+        a::COLOR_BURN => Blend::ColorBurn,
+        a::HARD_LIGHT => Blend::HardLight,
+        a::SOFT_LIGHT => Blend::SoftLight,
+        a::DIFFERENCE => Blend::Difference,
+        a::EXCLUSION => Blend::Exclusion,
+        _ => Blend::Normal,
+    }
 }

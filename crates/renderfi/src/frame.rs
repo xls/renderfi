@@ -106,6 +106,22 @@ impl NodeLayout {
 /// What the display list does when it leaves a node (bits).
 const POP_CLIP: u8 = 1;
 const POP_TRANSFORM: u8 = 2;
+/// Close the node's recording and add its layer (see layers.rs).
+const POP_LAYER: u8 = 4;
+/// Pop the rounded clip of a `clip-path: inset()` or `circle()`.
+const POP_SHAPE: u8 = 8;
+
+/// A layer node whose subtree is being recorded (see layers.rs).
+struct OpenChunk {
+    /// The list the layer goes into.
+    parent: DisplayList,
+    /// The node's corner in the coordinates of `parent`.
+    at: (f32, f32),
+    /// See `Chunk::phase`.
+    phase: (f32, f32),
+    /// The opacity of the layer.
+    opacity: f32,
+}
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -186,6 +202,18 @@ pub(crate) struct FrameState {
     force: bool,
     /// Bumped by scrolling and other paint-only changes.
     visual_version: u64,
+    /// Counts the display lists built. With `content_at` and `content_all`
+    /// it tells which kept layer pictures still hold (layers.rs).
+    paint_clock: u64,
+    /// By node index: the picture of the node's subtree changed after the
+    /// paint with this number minus one. See `touch`.
+    content_at: Vec<u64>,
+    /// The same for every node at once (scrolling, a caret, new pixels).
+    content_all: u64,
+    /// The kept pictures of layer nodes.
+    chunks: FastMap<NodeId, crate::layers::Chunk>,
+    /// Numbers the recordings (`Chunk::version`).
+    chunk_versions: u64,
     warnings: Vec<String>,
     warned: HashSet<String>,
     /// `svg` and `image` nodes laid out without their image: (node, src,
@@ -1439,6 +1467,8 @@ impl FrameState {
     /// Force a new display list (for paint-only changes such as scrolling).
     pub fn invalidate_paint(&mut self) {
         self.visual_version += 1;
+        // what changed is not known: no kept layer picture holds
+        self.content_all = self.paint_clock + 1;
     }
 
     pub fn is_animating(&self) -> bool {
@@ -1487,8 +1517,31 @@ impl FrameState {
         self.sheets.clear();
         self.vars.clear();
         self.styled_at.clear();
+        self.chunks.clear();
         self.root = None;
         self.count = 0;
+    }
+
+    /// Note that the picture of `node` changed, for the kept pictures of
+    /// layers (layers.rs). `own`: what the node's own layer holds changed
+    /// (not only its opacity, transform or filter, which are applied to the
+    /// finished picture). The layers of all nodes above it are always out
+    /// of date. Costs nothing while no layer picture is kept.
+    fn touch(&mut self, ctx: &Context, node: NodeId, own: bool) {
+        if self.chunks.is_empty() {
+            return;
+        }
+        let stamp = self.paint_clock + 1;
+        let mut next = if own { Some(node) } else { ctx.node(node).and_then(|n| n.parent) };
+        while let Some(id) = next {
+            let Some(at) = id.index().and_then(|i| self.content_at.get_mut(i)) else { break };
+            // noted already: so are the nodes above
+            if *at == stamp {
+                break;
+            }
+            *at = stamp;
+            next = ctx.node(id).and_then(|n| n.parent);
+        }
     }
 
     /// Forget the kept state of a node that left the tree: `node` was taken
@@ -1691,6 +1744,21 @@ impl FrameState {
         };
         // the scroll bar of a scroll container: from the skin's variables
         let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollBar::read(&vars) } else { ScrollBar::DEFAULT };
+        // for the kept layer pictures: did the node's picture change, and
+        // was it more than how the finished picture is shown? (see `touch`)
+        let mut touched = None;
+        if !self.chunks.is_empty() {
+            let dirty = ctx.node(id).map_or(0, |n| n.dirty);
+            touched = match self.layouts[i].as_ref().filter(|l| l.id == id) {
+                None => Some(true),
+                Some(l) => {
+                    let (old, shown) = (&l.style, l.transform_animating == transform_animating && l.icon == icon && l.bar == bar);
+                    let content = old.paint.same_content(&cs.paint) && old.layout == cs.layout && old.text == cs.text && old.vertical_align == cs.vertical_align;
+                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || l.icon != icon || l.bar != bar;
+                    (own || dirty != 0 || !shown || *old != cs).then_some(own)
+                }
+            };
+        }
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 l.bar = bar;
@@ -1733,6 +1801,9 @@ impl FrameState {
                 None
             }
         };
+        if let Some(own) = touched {
+            self.touch(ctx, id, own);
+        }
         pass.restyled.push((id, old));
         self.vars[i] = Some(vars.clone());
         self.styled_at[i] = self.epoch;
@@ -1813,11 +1884,16 @@ impl FrameState {
         // transforms the app moved from code and that rest now: sharp again
         if !self.code_moves.is_empty() {
             let layouts = &mut self.layouts;
+            let mut rested = Vec::new();
             self.code_moves.settle(inputs.now, |node| {
                 if let Some(l) = node.index().and_then(|i| layouts.get_mut(i)).and_then(Option::as_mut).filter(|l| l.id == node) {
                     l.transform_animating = false;
+                    rested.push(node);
                 }
             });
+            for node in rested {
+                self.touch(ctx, node, false);
+            }
         }
         let cap = ctx.tree().capacity();
         if self.layouts.len() < cap {
@@ -1825,6 +1901,7 @@ impl FrameState {
             self.sheets.resize_with(cap, || None);
             self.vars.resize(cap, None);
             self.styled_at.resize(cap, 0);
+            self.content_at.resize(cap, 0);
         }
         for k in 0..ctx.tree().detached().len() {
             self.drop_detached(ctx, root, ctx.tree().detached()[k]);
@@ -1869,7 +1946,7 @@ impl FrameState {
             if !same_size {
                 add(root, false);
             }
-            self.animator.active().for_each(|id| add(id, true));
+            self.animator.active().for_each(|(id, deep)| add(id, deep));
             // parents first; a node listed twice is styled the deep way
             list.sort_unstable_by_key(|&(depth, id, deep)| (depth, id, !deep));
             for (_, id, deep) in list {
@@ -2039,6 +2116,13 @@ impl FrameState {
                 && rebuild.insert(p)
             {
                 todo.push(p);
+            }
+        }
+        // kept layer pictures: a node that is built again has a new picture;
+        // one that only moved changes the pictures of the nodes above it
+        if !self.chunks.is_empty() {
+            for &id in &todo {
+                self.touch(ctx, id, rebuild.contains(&id));
             }
         }
         let env = PlaceEnv { ctx, fonts, font_set, inputs, types, svg_type: ctx.registry().find(atoms::SVG) };
@@ -2413,6 +2497,12 @@ impl FrameState {
         self.paint_key = key;
         let mut dl = std::mem::take(&mut self.display_list);
         dl.clear();
+        // layers (layers.rs): the kept pictures, and the nodes being recorded
+        self.paint_clock += 1;
+        let clock = self.paint_clock;
+        let mut chunks = std::mem::take(&mut self.chunks);
+        let mut open: Vec<OpenChunk> = Vec::new();
+        let mut versions = self.chunk_versions;
         if let Some(root) = self.paint_root.or(ctx.root()) {
             // a subtree is painted with its top left corner at 0,0
             let origin = self.paint_root.and_then(|n| self.layout(n)).map_or((0.0f32, 0.0f32), |l| (l.rect.x, l.rect.y));
@@ -2427,6 +2517,31 @@ impl FrameState {
                         self.scrollbar(&mut dl, id, off, scroll);
                         dl.pop_clip();
                     }
+                    if leave & POP_LAYER != 0 {
+                        // the node's subtree is recorded: add it as a layer
+                        let OpenChunk { parent, at, phase, opacity } = open.pop().expect("opened when the node was entered");
+                        let list = std::mem::replace(&mut dl, parent);
+                        let ps = &l.style.paint;
+                        let effects = ps.effects.as_deref();
+                        let shape = effects.and_then(|e| e.clip_path.as_ref()).map(|c| c.geometry(l.rect.width, l.rect.height));
+                        if let Some(bounds) = rf_render::bounds_of(&list.cmds) {
+                            let key = effects.and_then(|e| crate::layers::mask_key(e, shape, l.rect.width, l.rect.height, images));
+                            // the mask of the last recording, when it is the same
+                            let kept = chunks.remove(&id).and_then(|c| c.mask).filter(|(k, _)| Some(k) == key.as_ref());
+                            let mask = key.map(|key| kept.unwrap_or_else(|| {
+                                let list = Arc::new(crate::layers::mask_list(&key, images));
+                                (key, list)
+                            }));
+                            versions += 1;
+                            let grid = if snapping { self.pixel_scale } else { 0.0 };
+                            let chunk = crate::layers::Chunk { list: Arc::new(list), bounds, mask, version: versions, recorded: clock, used: clock, grid, phase };
+                            crate::layers::emit(&mut dl, id, &chunk, at, ps, opacity);
+                            chunks.insert(id, chunk);
+                        }
+                    }
+                    if leave & POP_SHAPE != 0 {
+                        dl.pop_clip();
+                    }
                     if leave & POP_TRANSFORM != 0 {
                         dl.pop_transform();
                     }
@@ -2436,7 +2551,8 @@ impl FrameState {
                     continue;
                 }
                 let ps = &l.style.paint;
-                let op = parent_opacity * ps.opacity;
+                // (a node with a layer is drawn as it is; the layer fades)
+                let mut op = parent_opacity * ps.opacity;
                 if op <= 0.0 {
                     continue;
                 }
@@ -2452,7 +2568,47 @@ impl FrameState {
                     }
                 }
                 let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
-                let r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                let mut r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                // nearly no node: an effect, or a fade
+                if ps.opacity < 1.0 || ps.effects.is_some() {
+                    if let Some(e) = ps.effects.as_deref() {
+                        if !e.backdrop.is_none() {
+                            dl.backdrop(r, ps.border_radius, crate::layers::to_filter(&e.backdrop));
+                        }
+                        // inset() and circle() are rounded clips
+                        if let Some(rf_core::effects::ClipShape::Round { rect: [x0, y0, x1, y1], radius }) = e.clip_path.as_ref().map(|c| c.geometry(l.rect.width, l.rect.height)) {
+                            dl.push_clip(Rect::new(r.x + x0, r.y + y0, x1 - x0, y1 - y0), radius);
+                            leave |= POP_SHAPE;
+                        }
+                    }
+                    // group opacity: with more than one child that is drawn,
+                    // the children fade as one picture
+                    let group = ps.opacity < 1.0 && ctx.node(id).is_some_and(|n| n.children.iter().filter(|c| self.layout(**c).is_some_and(|c| !c.is_span && c.style.layout.display != L::Display::None && c.style.paint.opacity > 0.0)).nth(1).is_some());
+                    if group || ps.effects.as_deref().is_some_and(|e| crate::layers::effect_layer(e, None)) {
+                        let at = (r.x, r.y);
+                        let grid = if snapping { self.pixel_scale } else { 0.0 };
+                        // where the node's true corner is inside its pixel
+                        let phase = (l.rect.x - off.0 - at.0, l.rect.y - off.1 - at.1);
+                        let same_phase = |c: &crate::layers::Chunk| l.transform_animating || ((c.phase.0 - phase.0).abs() < 1e-3 && (c.phase.1 - phase.1).abs() < 1e-3);
+                        let changed = self.content_at.get(id.index().unwrap_or(usize::MAX)).copied().unwrap_or(u64::MAX).max(self.content_all);
+                        if let Some(chunk) = chunks.get_mut(&id).filter(|c| c.recorded >= changed && c.grid == grid && same_phase(c)) {
+                            // nothing inside changed: the kept picture, and the
+                            // subtree is not visited
+                            chunk.used = clock;
+                            crate::layers::emit(&mut dl, id, chunk, at, ps, op);
+                            if leave != 0 {
+                                stack.push((id, op, off, leave, snapping));
+                            }
+                            continue;
+                        }
+                        // record the subtree with this node's corner at 0,0
+                        open.push(OpenChunk { parent: std::mem::take(&mut dl), at, phase, opacity: op });
+                        leave |= POP_LAYER;
+                        op = 1.0;
+                        off = (off.0 + at.0, off.1 + at.1);
+                        r = Rect::new(r.x - at.0, r.y - at.1, r.width, r.height);
+                    }
+                }
                 if let Some(sh) = ps.shadow {
                     let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
                     dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
@@ -2532,6 +2688,12 @@ impl FrameState {
                 self.debug_outline(&mut dl, ctx, node, look, font_set, &fonts, scroll);
             }
         }
+        // forget the pictures of nodes that are layers no more
+        if !chunks.is_empty() {
+            chunks.retain(|_, c| c.used == clock);
+        }
+        self.chunks = chunks;
+        self.chunk_versions = versions;
         self.stats.commands = dl.len();
         self.stats.display_list_micros = t0.elapsed().as_micros();
         self.display_list = dl;
@@ -2664,6 +2826,12 @@ impl FrameState {
         let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
         let inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
         if l.style.paint.clip && !inside {
+            return None;
+        }
+        // outside the node's `clip-path` nothing of it is drawn or hit
+        if let Some(shape) = l.style.paint.effects.as_deref().and_then(|e| e.clip_path.as_ref())
+            && !shape.contains(r.width, r.height, x - r.x, y - r.y)
+        {
             return None;
         }
         let mut child_off = off;

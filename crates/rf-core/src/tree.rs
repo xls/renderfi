@@ -77,6 +77,10 @@ pub mod dirty {
     /// look at. Without this bit the nodes still match the rules they
     /// matched before (set together with `SUBTREE`).
     pub const SELECTORS: u8 = 8;
+    /// Only how the node's finished picture is put on screen changed
+    /// (`opacity`, `transform`, `filter`, ...): set in place of `PAINT`. A
+    /// kept picture of the node (a layer) is still good.
+    pub const COMPOSITE: u8 = 16;
 }
 
 #[derive(Clone, Debug)]

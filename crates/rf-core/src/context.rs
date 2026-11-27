@@ -409,13 +409,17 @@ impl Context {
             let mut interner = self.shared.interner.write().unwrap();
             coerce(&value, &pinfo.kind, &mut interner)?
         };
-        let pflags = pinfo.flags;
+        let (pflags, declared_by) = (pinfo.flags, pinfo.declared_by);
         // can stylesheet selectors see the change?
         let selectors = matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::VALIDITY) || self.selector_props.contains(&prop);
         // can the change reach the styles of the nodes below?
         let subtree = selectors || pflags & flags::INHERITED != 0 || matches!(prop, atoms::POINTER_EVENTS | atoms::INERT);
         if self.tree.get_mut(node).unwrap().store(prop, v) {
-            let mut bits = dirty::PAINT;
+            // (these change how the node's picture is shown, not the picture)
+            // (a type's own property of such a name, like the `filter` text
+            // of a tree view, is content)
+            let composite = matches!(prop, atoms::OPACITY | atoms::TRANSFORM | atoms::TRANSFORM_ORIGIN | atoms::FILTER | atoms::BACKDROP_FILTER | atoms::MIX_BLEND_MODE) && Some(declared_by) == self.registry.node_type();
+            let mut bits = if composite { dirty::COMPOSITE } else { dirty::PAINT };
             if pflags & flags::LAYOUT != 0 {
                 bits |= dirty::LAYOUT;
                 self.layout_version += 1;

@@ -131,7 +131,13 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `border-color` | color | transparent |
 | `border-radius` | one number | `0` |
 | `box-shadow` | `x y [blur [spread]] [color]`, or `none` | none |
-| `opacity` | number 0 to 1 | `1` |
+| `opacity` | number 0 to 1. A node with more than one child fades as one picture (see [Effects](#effects)) | `1` |
+| `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
+| `backdrop-filter` | the same functions, for what is behind the node | none |
+| `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion` | `normal` |
+| `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `url(name)`, or `none` | none |
+| `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
+| `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to four of `translate`, `translateX`, `translateY`, `rotate`, `scale`, `scaleX`, `scaleY`, or `none` (see [Transform](#transform)) | none |
 | `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
 
@@ -478,11 +484,99 @@ A transform your code changes in every frame (a node that follows the pointer) i
 
 Transforms animate with `transition` and `@keyframes`. Two lists with the same functions in the same order blend smoothly, and so does any list with `none`. Lists with different functions switch at the end, so keep the same functions in both states.
 
+### Effects
+
+These properties change how the finished picture of a node is shown. They never change the layout.
+
+**Group opacity.** A node with `opacity` below 1 and more than one child fades as one picture, as in a browser. Where its children overlap, the one below does not show through. A leaf, and a node with one child, fade the cheap way: each colour is multiplied.
+
+**`filter`** changes the node's picture. Write functions separated by spaces. They are applied in order.
+
+| function | argument | does |
+|---|---|---|
+| `blur(4px)` | a length | blurs. The length is the standard deviation |
+| `brightness(1.2)` | a number or `%` | 0 is black, 1 changes nothing |
+| `contrast(0.9)` | a number or `%` | 0 is gray, 1 changes nothing |
+| `grayscale(1)` | 0 to 1, or `%` | 1 is all gray |
+| `sepia(0.5)` | 0 to 1, or `%` | 1 is all sepia |
+| `saturate(1.8)` | a number or `%` | 0 is gray, 1 changes nothing |
+| `hue-rotate(90deg)` | an angle | turns the colours around the colour wheel |
+| `invert(1)` | 0 to 1, or `%` | 1 swaps light and dark |
+| `opacity(0.5)` | 0 to 1, or `%` | like `opacity` |
+| `drop-shadow(2px 4px 6px #00000080)` | `x y [blur] [color]` | a shadow of the picture's shape, also of text and icons |
+
+```css
+.ghost { filter: grayscale(1) opacity(0.6) }
+.soft { filter: blur(3px) }
+.icon { filter: drop-shadow(0 2px 4px #00000080) }
+.warm:hover { filter: brightness(1.1) saturate(1.3) }
+.flat { filter: none }
+```
+
+**`backdrop-filter`** takes the same functions. It filters what is already drawn behind the node, inside the node's rounded box. This is the glass effect. Give the node a background that is partly transparent, or nothing of the backdrop shows.
+
+```css
+.glass { backdrop-filter: blur(12px) saturate(1.8); background-color: #ffffff30; border-radius: 12; border-width: 1; border-color: #ffffff40 }
+.dim-behind { backdrop-filter: brightness(0.6) }
+```
+
+**`mix-blend-mode`** mixes the node's picture with what is behind it. The values are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference` and `exclusion`.
+
+```css
+.tint { mix-blend-mode: multiply; background-color: #ffcc00 }
+.glow-line { mix-blend-mode: screen }
+```
+
+**`mask-image`** hides parts of a node. The picture is stretched over the node's border box. Where the picture is transparent the node is hidden, where it is opaque the node shows. Only the alpha of the colours counts.
+
+- `linear-gradient([angle | to side,] color [place], color [place], ...)`. Without a direction the line runs from top to bottom. `to right`, `to bottom left` and angles such as `45deg` work as in CSS.
+- `radial-gradient([circle | ellipse] [at x y,] color [place], ...)`. The gradient runs from the centre to the farthest corner.
+- `url(name)`. An image of the app, by the name an `image` node uses as `src`.
+
+```css
+.fade-out { mask-image: linear-gradient(to bottom, #000000 70%, transparent) }
+.fade-sides { mask-image: linear-gradient(to right, transparent, #000000 15%, #000000 85%, transparent) }
+.spot { mask-image: radial-gradient(circle at 50% 50%, #000000 40%, transparent 70%) }
+```
+
+**`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the border box.
+
+- `inset(top right bottom left round radius)`. One to four lengths, like `margin`. `round` is optional.
+- `circle(radius at x y)`. Without a radius the circle touches the nearest side. Without a place it is in the middle.
+- `ellipse(rx ry at x y)`.
+- `polygon(x y, x y, ...)`. Three points or more.
+
+```css
+.avatar { clip-path: circle(50%) }
+.reveal { clip-path: inset(0 100% 0 0); transition: clip-path 300ms ease-out }
+.reveal.open { clip-path: inset(0 0 0 0) }
+.egg { clip-path: ellipse(50% 40% at 50% 50%) }
+.arrow-right { clip-path: polygon(0 0, 100% 50%, 0 100%) }
+```
+
+`inset()` and `circle()` cost nothing extra. An ellipse, a polygon, a mask, a filter and a blend mode draw the node into a picture of its own first (a layer).
+
+**`will-change`** keeps a node's picture as a layer without an effect. Write `will-change: transform`, `opacity` or `filter`. While nothing inside the node changes, a fade or a move of the node does not draw its content again. Use it for a large panel that slides or fades. Do not put it on everything: each layer uses a texture.
+
+```css
+.drawer { will-change: transform; transition: transform 250ms ease-out }
+.drawer.closed { transform: translateX(-100%) }
+```
+
+A node with an effect or a group opacity keeps its picture in the same way. An animation of `opacity`, `transform` or `filter` on such a node draws its content once.
+
+Things to know:
+
+- Text inside a layer is drawn gray, not with LCD smoothing.
+- `filter`, `backdrop-filter` and `clip-path` animate. Filter lists blend function by function. A function that is missing in one list counts as one that changes nothing, so `filter: none` blends to `blur(8px)`. Lists with different functions at the same place switch at the end. Shapes of the same kind blend, polygons need the same number of points.
+- A node type with a property of its own that is called `filter` (the search text of `tree-view`, `property-grid` and `combo-box`) keeps that meaning. Put the CSS filter on a `box` around it.
+- Not supported: `mask-size`, `mask-position`, `mask-repeat`, several masks, `clip-path: path()` and `url()`, the blend modes `hue`, `saturation`, `color` and `luminosity`.
+
 ### Transitions
 
 `transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)` and `steps(n)`.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `filter`, `backdrop-filter`, `clip-path`.
 `px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`.
 
 ```css

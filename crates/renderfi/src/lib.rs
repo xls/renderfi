@@ -28,6 +28,7 @@ mod textfield;
 mod richtext;
 mod frame;
 mod input;
+mod layers;
 mod inspect;
 mod images;
 pub mod locale;
@@ -854,6 +855,8 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod layer_tests;
 #[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]

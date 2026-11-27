@@ -346,7 +346,14 @@ impl Cmd {
     /// `PushTransform`: those are in the transform's coordinates.
     fn moved(&self, dx: f32, dy: f32) -> Cmd {
         let mut c = self.clone();
-        match &mut c {
+        c.move_by(dx, dy);
+        c
+    }
+
+    /// Move the command by (dx, dy). Do not use it on a command inside a
+    /// `PushTransform`: those are in the transform's coordinates.
+    pub fn move_by(&mut self, dx: f32, dy: f32) {
+        match self {
             Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } | Cmd::PushClip { rect, .. } | Cmd::Image { rect, .. } | Cmd::Shadow { rect, .. } => {
                 rect.x += dx;
                 rect.y += dy;
@@ -377,7 +384,6 @@ impl Cmd {
             Cmd::PushTransform3d { matrix, .. } => *matrix = effect::mul3d(&effect::translate3d(dx, dy, 0.0), matrix),
             Cmd::PopClip | Cmd::PopTransform | Cmd::PopLayer => {}
         }
-        c
     }
 }
 

@@ -211,6 +211,18 @@ fn text_shape(t: &rf_text::TextLayout) -> impl PartialEq + std::fmt::Debug + use
     (glyphs, t.lines.clone(), t.inlines.clone(), t.width.to_bits(), t.height.to_bits())
 }
 
+/// The display list with nested lists copied in and without the cache
+/// numbers of layers (those count recordings, not what is drawn).
+fn picture(ui: &mut Ui) -> rf_render::DisplayList {
+    let mut list = ui.display_list().flatten();
+    for c in &mut list.cmds {
+        if let rf_render::Cmd::PushLayer(layer) = c {
+            layer.cache = None;
+        }
+    }
+    list
+}
+
 #[track_caller]
 fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     for n in a.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
@@ -234,7 +246,11 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     }
     assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
     assert_eq!(a.frame.modals, b.frame.modals, "{what}: focus scopes");
-    assert!(a.display_list() == b.display_list(), "{what}: display lists differ");
+    let (pa, pb) = (picture(a), picture(b));
+    if pa != pb {
+        let i = pa.cmds.iter().zip(&pb.cmds).position(|(x, y)| x != y).unwrap_or(pa.len().min(pb.len()));
+        panic!("{what}: display lists differ at command {i} of {} and {}:\n{:?}\n{:?}", pa.len(), pb.len(), pa.cmds.get(i), pb.cmds.get(i));
+    }
 }
 
 #[test]

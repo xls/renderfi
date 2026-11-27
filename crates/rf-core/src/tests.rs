@@ -319,3 +319,143 @@ fn structure_version_moves_only_with_tree_edits() {
     ctx.set_root(a).unwrap();
     moved(&ctx);
 }
+
+#[test]
+fn filter_lists_parse_and_blend() {
+    use crate::effects::{FilterFn, FilterList};
+    let f = FilterList::parse("blur(4px) brightness(120%) contrast(0.9) grayscale() sepia(50%) saturate(1.8) hue-rotate(0.25turn) invert(1) opacity(0.5) drop-shadow(2px 4px 6px #00000080)").unwrap();
+    assert_eq!(
+        f.0,
+        [
+            FilterFn::Blur(4.0),
+            FilterFn::Brightness(1.2),
+            FilterFn::Contrast(0.9),
+            FilterFn::Grayscale(1.0),
+            FilterFn::Sepia(0.5),
+            FilterFn::Saturate(1.8),
+            FilterFn::HueRotate(90.0),
+            FilterFn::Invert(1.0),
+            FilterFn::Opacity(0.5),
+            FilterFn::DropShadow { dx: 2.0, dy: 4.0, blur: 6.0, color: 0x8000_0000 },
+        ]
+    );
+    assert!(FilterList::parse("none").unwrap().is_none() && FilterList::parse("").unwrap().is_none());
+    // amounts above 1 are cut where CSS says so; colour first in a shadow
+    assert_eq!(FilterList::parse("grayscale(300%) drop-shadow(red 1px 2px)").unwrap().0, [FilterFn::Grayscale(1.0), FilterFn::DropShadow { dx: 1.0, dy: 2.0, blur: 0.0, color: 0xFFFF_0000 }]);
+    for (bad, says) in [
+        ("blur(-1px)", "filter: wrong arguments in 'blur(-1px)'"),
+        ("glow(2)", "filter: 'glow' is not one of blur, brightness"),
+        ("blur 4px", "filter: 'blur' is not a function"),
+        ("drop-shadow(1px)", "filter: wrong arguments in 'drop-shadow(1px)'"),
+        ("brightness(-2)", "filter: wrong arguments"),
+    ] {
+        let e = FilterList::parse(bad).unwrap_err();
+        assert!(e.contains(says), "{bad}: {e}");
+    }
+    assert!(FilterList::parse_as("backdrop-filter", "x(1)").unwrap_err().starts_with("backdrop-filter:"));
+
+    // blending: function by function, a shorter list ends in functions that change nothing
+    let from = FilterList::parse("blur(2px)").unwrap();
+    let to = FilterList::parse("blur(10px) brightness(0.5) drop-shadow(4px 0 8px #000000)").unwrap();
+    let half = from.mix(&to, 0.5).unwrap();
+    assert_eq!(half.0[..2], [FilterFn::Blur(6.0), FilterFn::Brightness(0.75)]);
+    assert_eq!(half.0[2], FilterFn::DropShadow { dx: 2.0, dy: 0.0, blur: 4.0, color: 0x8000_0000 });
+    assert_eq!(FilterList::default().mix(&to, 1.0).unwrap(), to);
+    assert_eq!(to.mix(&FilterList::default(), 0.0).unwrap(), to);
+    // other kinds at the same place: no blend
+    assert!(from.mix(&FilterList::parse("sepia(1)").unwrap(), 0.5).is_none());
+}
+
+#[test]
+fn masks_and_clip_paths_parse() {
+    use crate::effects::{ClipPath, ClipShape, Len, MaskImage, Stop};
+    let pct = |p: f32| Len { px: 0.0, percent: p };
+    assert_eq!(MaskImage::parse("none").unwrap(), None);
+    let Some(MaskImage::Linear { angle, stops }) = MaskImage::parse("linear-gradient(to right, #000 20%, transparent)").unwrap() else { panic!() };
+    assert_eq!((angle, stops.len()), (90.0, 2));
+    assert_eq!(stops[0], Stop { color: 0xFF00_0000, at: Some(pct(20.0)) });
+    assert!(matches!(MaskImage::parse("linear-gradient(45deg, red, blue 10px, white)").unwrap(), Some(MaskImage::Linear { angle, ref stops }) if angle == 45.0 && stops.len() == 3));
+    // no direction: top to bottom
+    assert!(matches!(MaskImage::parse("linear-gradient(rgba(0, 0, 0, 1), rgba(0,0,0,0))").unwrap(), Some(MaskImage::Linear { angle, .. }) if angle == 180.0));
+    assert_eq!(
+        MaskImage::parse("radial-gradient(circle at 25% 10px, black, transparent)").unwrap(),
+        Some(MaskImage::Radial { circle: true, x: pct(25.0), y: Len::px(10.0), stops: vec![Stop { color: 0xFF00_0000, at: None }, Stop { color: 0, at: None }] })
+    );
+    assert!(matches!(MaskImage::parse("radial-gradient(black, transparent)").unwrap(), Some(MaskImage::Radial { circle: false, .. })));
+    assert_eq!(MaskImage::parse("url(\"fade.png\")").unwrap(), Some(MaskImage::Url("fade.png".into())));
+    for bad in ["linear-gradient(red)", "linear-gradient(to nowhere, red, blue)", "conic-gradient(red, blue)", "url()", "radial-gradient(circle at 1px, red, blue)"] {
+        assert!(MaskImage::parse(bad).is_err(), "{bad}");
+    }
+    // stops without a place are spread evenly; a place never goes back
+    let places = |css: &str, length: f32| {
+        let Some(MaskImage::Linear { stops, .. }) = MaskImage::parse(css).unwrap() else { panic!() };
+        MaskImage::resolved_stops(&stops, length).iter().map(|s| s.0).collect::<Vec<_>>()
+    };
+    assert_eq!(places("linear-gradient(red, green, blue, white, black)", 100.0), [0.0, 0.25, 0.5, 0.75, 1.0]);
+    let p = places("linear-gradient(red 20%, green, blue 60px, white 40%)", 100.0);
+    assert!(p.iter().zip([0.2, 0.4, 0.6, 0.6]).all(|(a, b)| (a - b).abs() < 1e-5), "{p:?}");
+
+    assert_eq!(ClipPath::parse("none").unwrap(), None);
+    assert_eq!(
+        ClipPath::parse("inset(10px 20% round 8px)").unwrap(),
+        Some(ClipPath::Inset { top: Len::px(10.0), right: pct(20.0), bottom: Len::px(10.0), left: pct(20.0), radius: 8.0 })
+    );
+    assert_eq!(ClipPath::parse("circle(40px at 10px 20px)").unwrap(), Some(ClipPath::Circle { radius: Some(Len::px(40.0)), x: Len::px(10.0), y: Len::px(20.0) }));
+    assert_eq!(ClipPath::parse("circle()").unwrap(), Some(ClipPath::Circle { radius: None, x: Len::HALF, y: Len::HALF }));
+    assert_eq!(ClipPath::parse("ellipse(50% 25% at left top)").unwrap(), Some(ClipPath::Ellipse { radii: Some((pct(50.0), pct(25.0))), x: Len::ZERO, y: Len::ZERO }));
+    assert!(matches!(ClipPath::parse("polygon(0 0, 100% 0, 50% 100%)").unwrap(), Some(ClipPath::Polygon(p)) if p.len() == 3));
+    for bad in ["star(5)", "polygon(0 0, 1 1)", "inset(1 2 3 4 5)", "circle(1px 2px)", "ellipse(1px)"] {
+        assert!(ClipPath::parse(bad).is_err(), "{bad}");
+    }
+    // geometry and hit testing in a 200 x 100 box
+    let shape = |css: &str| ClipPath::parse(css).unwrap().unwrap();
+    assert_eq!(shape("inset(10px 20%)").geometry(200.0, 100.0), ClipShape::Round { rect: [40.0, 10.0, 160.0, 90.0], radius: 0.0 });
+    assert_eq!(shape("circle()").geometry(200.0, 100.0), ClipShape::Round { rect: [50.0, 0.0, 150.0, 100.0], radius: 50.0 });
+    let circle = shape("circle(50px at 50% 50%)");
+    assert!(circle.contains(200.0, 100.0, 100.0, 50.0) && circle.contains(200.0, 100.0, 60.0, 20.0));
+    assert!(!circle.contains(200.0, 100.0, 52.0, 2.0) && !circle.contains(200.0, 100.0, 10.0, 50.0));
+    let ellipse = shape("ellipse(50% 50% at 50% 50%)");
+    assert!(ellipse.contains(200.0, 100.0, 10.0, 50.0) && !ellipse.contains(200.0, 100.0, 10.0, 10.0));
+    let triangle = shape("polygon(0 0, 100% 0, 0 100%)");
+    assert!(triangle.contains(200.0, 100.0, 20.0, 20.0) && !triangle.contains(200.0, 100.0, 180.0, 90.0));
+    // blending: the same kind only
+    let mixed = shape("inset(0px round 0px)").mix(&shape("inset(20px 40px round 10px)"), 0.5).unwrap();
+    assert_eq!(mixed, ClipPath::Inset { top: Len::px(10.0), right: Len::px(20.0), bottom: Len::px(10.0), left: Len::px(20.0), radius: 5.0 });
+    assert_eq!(shape("circle(10px at 0 0)").mix(&shape("circle(30px at 100% 0)"), 0.5), Some(ClipPath::Circle { radius: Some(Len::px(20.0)), x: pct(50.0), y: Len::ZERO }));
+    assert!(shape("polygon(0 0, 10px 0, 0 10px)").mix(&shape("polygon(0 0, 20px 0, 0 20px)"), 0.5).is_some());
+    assert!(shape("polygon(0 0, 10px 0, 0 10px)").mix(&shape("polygon(0 0, 1px 0, 1px 1px, 0 1px)"), 0.5).is_none());
+    assert!(shape("circle()").mix(&shape("inset(1px)"), 0.5).is_none());
+}
+
+#[test]
+fn effect_properties_reach_the_computed_style_and_mark_only_composite() {
+    use crate::effects::{Blend, FilterFn};
+    use crate::tree::dirty;
+    let mut ctx = Context::new();
+    let n = ctx.create("box").unwrap();
+    ctx.set_root(n).unwrap();
+    ctx.clear_dirty();
+    let style = |ctx: &Context| style::compute(ctx, n, &style::TextStyle::ROOT);
+    assert!(style(&ctx).paint.effects.is_none(), "no effect, no box");
+    ctx.set(n, "filter", "blur(3px)").unwrap();
+    ctx.set(n, "mix-blend-mode", "screen").unwrap();
+    ctx.set(n, "opacity", 0.5f32).unwrap();
+    // these change how the finished picture is shown, not the picture
+    assert_eq!(ctx.node(n).unwrap().dirty, dirty::COMPOSITE);
+    ctx.set(n, "will-change", "transform, opacity").unwrap();
+    ctx.set(n, "clip-path", "circle(10px)").unwrap();
+    assert_eq!(ctx.node(n).unwrap().dirty, dirty::COMPOSITE | dirty::PAINT);
+    let e = style(&ctx).paint.effects.expect("effects");
+    assert_eq!((e.filter.0.clone(), e.blend, e.will_change, e.clip_path.is_some(), e.mask.is_none()), (vec![FilterFn::Blur(3.0)], Blend::Screen, true, true, true));
+    // back to nothing
+    for p in ["filter", "will-change", "clip-path"] {
+        ctx.set(n, p, "").unwrap();
+    }
+    ctx.set(n, "mix-blend-mode", "normal").unwrap();
+    assert!(style(&ctx).paint.effects.is_none());
+    // a wrong value warns and is not set
+    ctx.set(n, "backdrop-filter", "frost(2)").unwrap();
+    let mut warnings = Vec::new();
+    let cs = style::compute_layered(&ctx, n, &style::TextStyle::ROOT, &[], &mut warnings);
+    assert!(cs.paint.effects.is_none() && warnings[0].starts_with("backdrop-filter: 'frost'"), "{warnings:?}");
+}

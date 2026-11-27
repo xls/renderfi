@@ -8,6 +8,7 @@
 //! `color`) transition with no extra code.
 
 use rf_core::NodeId;
+use rf_core::effects::{ClipPath, FilterList};
 use rf_core::style::{ComputedStyle, TransformList, TransformOrigin};
 use rf_layout::{Dimension, Edges};
 use std::collections::HashMap;
@@ -171,7 +172,7 @@ fn split_ws_top(s: &str) -> Vec<&str> {
 // ---- animatable fields ------------------------------------------------------
 
 /// A field value that can be interpolated.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Val {
     F(f32),
     /// Straight alpha 0xAARRGGBB.
@@ -183,12 +184,16 @@ enum Val {
     /// for a node without a transform: its origin is not known (the
     /// computed style keeps an origin only next to a transform).
     O(Option<[f32; 4]>),
+    /// A `filter` or `backdrop-filter` list.
+    Filter(FilterList),
+    /// A `clip-path` (`None`: no shape).
+    Clip(Option<ClipPath>),
 }
 
 impl Val {
     /// The value is not known (see `Val::O`): nothing to animate from or to.
-    fn is_unknown(self) -> bool {
-        self == Val::O(None)
+    fn is_unknown(&self) -> bool {
+        *self == Val::O(None)
     }
 }
 
@@ -196,11 +201,11 @@ fn origin_val(o: &TransformOrigin) -> Val {
     Val::O(Some([o.x, o.y, o.x_percent, o.y_percent]))
 }
 
-fn lerp(a: Val, b: Val, t: f32) -> Val {
+fn lerp(a: &Val, b: &Val, t: f32) -> Val {
     let l = |x: f32, y: f32| x + (y - x) * t;
     match (a, b) {
-        (Val::F(x), Val::F(y)) => Val::F(l(x, y)),
-        (Val::C(x), Val::C(y)) => Val::C(lerp_color(x, y, t)),
+        (Val::F(x), Val::F(y)) => Val::F(l(*x, *y)),
+        (Val::C(x), Val::C(y)) => Val::C(lerp_color(*x, *y, t)),
         // px, % and calc() mix (CSS interpolates them as calc)
         (Val::D(x), Val::D(y)) if x.linear().is_some() && y.linear().is_some() => {
             let ((p0, v0), (p1, v1)) = (x.linear().unwrap(), y.linear().unwrap());
@@ -210,9 +215,13 @@ fn lerp(a: Val, b: Val, t: f32) -> Val {
         // px and percent parts blend each on their own (like calc)
         (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([l(x[0], y[0]), l(x[1], y[1]), l(x[2], y[2]), l(x[3], y[3])])),
         // lists with different functions switch at the end too
-        (Val::T(x), Val::T(y)) => x.mix(&y, t).map_or(if t < 1.0 { a } else { b }, Val::T),
+        (Val::T(x), Val::T(y)) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, Val::T),
+        // filter lists blend function by function; lists that do not match switch
+        (Val::Filter(x), Val::Filter(y)) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, Val::Filter),
+        // shapes of the same kind blend; others switch
+        (Val::Clip(Some(x)), Val::Clip(Some(y))) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, |c| Val::Clip(Some(c))),
         // different units or auto: switch at the end (CSS: discrete)
-        _ => if t < 1.0 { a } else { b },
+        _ => if t < 1.0 { a.clone() } else { b.clone() },
     }
 }
 
@@ -281,6 +290,36 @@ static FIELDS: &[Field] = &[
             }
         },
     },
+    Field {
+        name: "filter",
+        get: |s| Val::Filter(s.paint.effects.as_ref().map_or_else(FilterList::default, |e| e.filter.clone())),
+        set: |s, v| {
+            if let Val::Filter(x) = v {
+                s.paint.effects_mut().filter = x;
+                s.paint.trim_effects();
+            }
+        },
+    },
+    Field {
+        name: "backdrop-filter",
+        get: |s| Val::Filter(s.paint.effects.as_ref().map_or_else(FilterList::default, |e| e.backdrop.clone())),
+        set: |s, v| {
+            if let Val::Filter(x) = v {
+                s.paint.effects_mut().backdrop = x;
+                s.paint.trim_effects();
+            }
+        },
+    },
+    Field {
+        name: "clip-path",
+        get: |s| Val::Clip(s.paint.effects.as_ref().and_then(|e| e.clip_path.clone())),
+        set: |s, v| {
+            if let Val::Clip(x) = v {
+                s.paint.effects_mut().clip_path = x;
+                s.paint.trim_effects();
+            }
+        },
+    },
     field!("font-size", F, text.font_size),
     field!("flex-grow", F, layout.flex_grow),
     field!("flex-shrink", F, layout.flex_shrink),
@@ -312,7 +351,7 @@ static FIELDS: &[Field] = &[
 
 /// Is this field part of layout (so animating it needs a relayout)?
 fn is_layout(field: usize) -> bool {
-    !matches!(FIELDS[field].name, "background-color" | "background-gradient-to" | "border-color" | "color" | "opacity" | "border-radius" | "transform" | "transform-origin")
+    !matches!(FIELDS[field].name, "background-color" | "background-gradient-to" | "border-color" | "color" | "opacity" | "border-radius" | "transform" | "transform-origin" | "filter" | "backdrop-filter" | "clip-path")
 }
 
 /// The field moves the node's transform: its functions or its origin.
@@ -345,13 +384,13 @@ impl Track {
     fn value(&self, now: f64) -> (Val, bool) {
         if self.pending {
             // the measuring layout sees the end value
-            return (self.end, false);
+            return (self.end.clone(), false);
         }
         let t = ((now - self.start - self.delay) / self.duration).clamp(0.0, 1.0) as f32;
         if t >= 1.0 {
-            return (self.end, true);
+            return (self.end.clone(), true);
         }
-        (lerp(self.from, self.to, self.easing.apply(t)), false)
+        (lerp(&self.from, &self.to, self.easing.apply(t)), false)
     }
 }
 
@@ -414,7 +453,7 @@ pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation>
 }
 
 /// A keyframe value as text -> a value of the same kind as `like`.
-fn parse_val(like: Val, text: &str) -> Option<Val> {
+fn parse_val(like: &Val, text: &str) -> Option<Val> {
     let t = text.trim();
     Some(match like {
         Val::F(_) => Val::F(t.strip_suffix("px").unwrap_or(t).parse().ok()?),
@@ -423,6 +462,8 @@ fn parse_val(like: Val, text: &str) -> Option<Val> {
         Val::E(_) => Val::E(rf_core::value::parse_edges(t)?),
         Val::T(_) => Val::T(TransformList::parse(t).ok()?),
         Val::O(_) => origin_val(&TransformOrigin::parse(t).ok()?),
+        Val::Filter(_) => Val::Filter(FilterList::parse(t).ok()?),
+        Val::Clip(_) => Val::Clip(ClipPath::parse(t).ok()?),
     })
 }
 
@@ -497,7 +538,7 @@ impl Animator {
                 if pending {
                     self.pending.push(node);
                 }
-                tracks.push(Track { field: f, from, to: new, end: new, pending, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
+                tracks.push(Track { field: f, from, to: new.clone(), end: new, pending, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
             }
         }
         self.targets.insert(node, cs.clone());
@@ -600,9 +641,13 @@ impl Animator {
         running
     }
 
-    /// The nodes with a running transition or keyframe animation.
-    pub fn active(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.tracks.keys().chain(self.playing.keys()).copied()
+    /// The nodes with a running transition or keyframe animation, and
+    /// whether it can change the styles of the nodes below: a transition
+    /// does so only through a property that children inherit (an opacity,
+    /// transform or filter transition restyles one node per frame).
+    pub fn active(&self) -> impl Iterator<Item = (NodeId, bool)> + '_ {
+        let inherited = |tracks: &Vec<Track>| tracks.iter().any(|t| matches!(FIELDS[t.field].name, "color" | "font-size"));
+        self.tracks.iter().map(move |(id, tracks)| (*id, inherited(tracks))).chain(self.playing.keys().map(|id| (*id, true)))
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {
@@ -640,21 +685,22 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
         let own = (FIELDS[f].get)(base);
         // (offset, value) of this property in every frame that sets it
         let mut points: Vec<(f32, Val)> =
-            kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| parse_val(own, &x.value)).map(|v| (*o, v))).collect();
+            kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| parse_val(&own, &x.value)).map(|v| (*o, v))).collect();
         if points.first().is_none_or(|x| x.0 > 0.0) {
-            points.insert(0, (0.0, own));
+            points.insert(0, (0.0, own.clone()));
         }
         if points.last().is_none_or(|x| x.0 < 1.0) {
             points.push((1.0, own));
         }
         let i = points.partition_point(|x| x.0 <= p).clamp(1, points.len() - 1);
-        let ((o0, v0), (o1, v1)) = (points[i - 1], points[i]);
+        let ((o0, v0), (o1, v1)) = (&points[i - 1], &points[i]);
         let t = if o1 > o0 { ((p - o0) / (o1 - o0)).clamp(0.0, 1.0) } else { 1.0 };
         let value = lerp(v0, v1, easing.apply(t));
+        let unknown = value.is_unknown();
         (FIELDS[f].set)(cs, value);
         running.layout |= is_layout(f);
         running.transform |= is_transform(f);
-        running.origin |= is_origin(f) && !value.is_unknown();
+        running.origin |= is_origin(f) && !unknown;
     }
 }
 
