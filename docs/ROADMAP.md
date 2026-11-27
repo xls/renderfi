@@ -128,6 +128,12 @@ and the generated bindings must make adding one a pure extension.
 - Typing in big documents and terminals: cost proportional to the change.
 - Memory: a hello-world window under 30 MB resident.
 - Binary: a hello-world app under 10 MB with fonts.
+- Measured on 2026-11-27 (`bench/`, against Electron, Qt Quick, Slint and
+  egui): hello 7.2 MB (met), 43 MB resident on Vulkan, 21 MB on the CPU
+  renderer (Vulkan: open), idle zero (met), start 33 ms with only the
+  needed Vulkan driver but 190 ms when the loader also loads an unused
+  NVIDIA driver (open: first frame on the CPU while Vulkan starts), live
+  charts 0.92 ms per frame (open: canvas drawings rebuilt per sample).
 
 ## 7. Next (from the architecture review, docs/reviews/2026-11-27-architecture.md)
 

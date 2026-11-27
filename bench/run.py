@@ -433,7 +433,8 @@ def machine_info():
 
 def machine_slug(info):
     words = re.sub(r"\(.*?\)|w/.*|cpu|processor|with.*", "", info["cpu"], flags=re.I).lower()
-    return "-".join(re.findall(r"[a-z0-9+]+", words))[:40].strip("-") or "machine"
+    words = [w for w in re.findall(r"[a-z0-9]+", words) if w not in ("amd", "intel", "apple")]
+    return "-".join(words)[:40].strip("-") or "machine"
 
 
 def fmt(v, unit=""):
@@ -462,6 +463,8 @@ def markdown(data):
     for tk, v in data["versions"].items():
         out.append(f"- {tk}: {v or 'version unknown'}")
     out.append("")
+    if data.get("summary"):
+        out += [data["summary"].rstrip(), ""]
     for sc in data["scenarios"]:
         rows = [(tk, r[sc]) for tk, r in data["results"].items() if sc in r]
         if not rows:
@@ -498,6 +501,7 @@ def main():
     ap.add_argument("--env", nargs="*", default=[], help="KEY=VALUE pairs added to every run")
     ap.add_argument("--tag", help="added to the toolkit names in the result (use it with --env)")
     ap.add_argument("--merge", help="add the results to this earlier result file (and write it back)")
+    ap.add_argument("--summary", help="a Markdown file with the written summary to put above the tables (with --merge: no new runs needed)")
     ap.add_argument("--machine", help="the machine name in the result file name")
     ap.add_argument("--out", help="the result file (default: bench/results/<date>-<machine>.md; '-' prints it)")
     args = ap.parse_args()
@@ -528,12 +532,16 @@ def main():
         print(m["toolkit"], flush=True)
         data["results"][m["toolkit"]] = run_toolkit(m, scenarios, args)
         data["versions"][m["toolkit"]] = version(m)
+    if args.summary:
+        data["summary"] = open(args.summary).read()
     if args.merge:
         # add these toolkits to an earlier result file (same machine)
         old = json.loads(re.search(r"<!-- RFBENCH-JSON\n(.*?)\n-->", open(args.merge).read(), re.S).group(1))
         old["results"].update(data["results"])
         old["versions"].update(data["versions"])
         old["scenarios"] = [s for s in SCENARIOS if s in set(old["scenarios"]) | set(scenarios)]
+        if data.get("summary"):
+            old["summary"] = data["summary"]
         data = old
         args.out = args.out or args.merge
     text = markdown(data)

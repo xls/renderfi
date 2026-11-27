@@ -159,7 +159,7 @@ plan for the other systems:
 4. **GPU on for all**: each toolkit's default GPU path (renderfi:
    Vulkan; Electron: Chromium's GPU process; Flutter: its default
    desktop renderer; Qt: the RHI default, OpenGL on Linux; Slint: its
-   femtovg OpenGL renderer; egui: wgpu).
+   Skia renderer on OpenGL; egui: wgpu on Vulkan).
 5. **Warm-up runs** before each measurement (2 by default), not counted.
 6. **The median of N**: 5 starts per start time, 3 scripted runs (the
    median run is reported). Use `--runs` for more.
@@ -184,26 +184,45 @@ These matter when reading the tables. Each toolkit's README has more.
   exact time on screen needs the compositor's presentation feedback or a
   camera.
 - **All**: context switches are a stand-in for wake-ups.
+- **All, vsync off**: the frame interval is how fast the app hands frames
+  to the GPU and the compositor. With a present mode that does not wait
+  (mailbox), the compositor shows only some of them. It is a throughput
+  number, not frames on screen.
+- **All, vsync off on Wayland**: Qt Quick and egui cannot run faster than
+  the display on native Wayland (the compositor's frame callback paces
+  them). For the scripted runs with vsync off the harness starts them
+  under XWayland (`env_vsync_off` in their `bench.json`). Start, memory
+  and idle runs stay on native Wayland for every toolkit.
 - **renderfi**: the window apps use `rf-app` (GPU renderer, input, the
   screen reader bridge), not the developer tools. The editor scenario
   uses `code-editor`, renderfi's big-text widget, without a language and
   without line numbers; the others use their plain text widgets. A focused
   editor blinks its caret in every toolkit, so the editor's idle numbers
-  are not zero anywhere.
+  are not zero anywhere. `BENCH_DEBUG=1` prints the time of each start
+  stage (window, renderer, UI, first draw) to stderr.
+- **renderfi and egui (Vulkan)**: creating a Vulkan instance loads every
+  installed Vulkan driver. A machine with the NVIDIA driver installed but
+  no NVIDIA GPU pays about 150 ms for it at every start (see the result
+  file). `--env VK_DRIVER_FILES=... --tag ...` measures without it.
 - **Electron**: several processes (browser, GPU, renderer, utility); the
   memory is the sum. `first_frame` is the renderer's second
-  `requestAnimationFrame`, not the GPU process's present.
+  `requestAnimationFrame`, not the GPU process's present. The editor
+  types with `document.execCommand('insertText')` (the browser's own
+  typing path); `setRangeText` copies the whole 9 MB value per key.
 - **Flutter**: cannot turn vsync off on desktop: its frame intervals are
   pacing, its `work` (build plus raster time from `FrameTiming`) is the
   throughput number. Not installed on the machine of the first result.
-- **Qt Quick**: `qml6` compiles the QML at start (no ahead-of-time
-  `qmlcachegen`), which makes its start slower than a compiled Qt app.
-  `bench/qt/README.md` has the steps for a compiled build.
-  Vsync is turned off through Mesa's `vblank_mode=0`, which only works
-  with OpenGL on Mesa.
-- **Slint**: no public way to turn vsync off.
+- **Qt Quick**: runs in the stock `qml6` runtime on OpenGL. Its README
+  has a compiled build (CMake, `qt_add_qml_module`); it started within
+  about 10 ms of `qml6` here, because `qml6` caches compiled QML on disk.
+  Vsync-off intervals come from `Date.now()`, whole milliseconds.
+- **Slint**: no public way to turn vsync off: its frame intervals are
+  pacing. Skia on OpenGL (the wgpu Skia renderer drew nothing here). The
+  editor lays out the whole text per key (about 2 s), so its script has
+  20 frames (`frames` in its `bench.json`).
 - **egui**: immediate mode: it lays out the whole visible UI every frame
-  by design, and `first_frame` is the start of its second frame.
+  by design, and `first_frame` is the start of its second frame. Its
+  editor lays out all 100,000 lines per key.
 - **Cold start** is "cold app files", not a cold machine (see above).
 
 ## renderfi's own regressions: `renderfi-only`

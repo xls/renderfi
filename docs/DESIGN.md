@@ -2954,6 +2954,36 @@ changed (the open tree rows and the Styles tab) 0.4 ms, at most ten
 times a second; `DOM.getDocument` of the whole tree 4.6 ms (5 us per
 node: attributes, box and source position; ask for a depth instead).
 
+### 8.3 Against other toolkits (`bench/`)
+
+`bench/` has seven scenarios (hello, a 10,000-row list, a 50-field form,
+live charts, a 100,000-line editor, 500 moving cards with shadows, an
+app shell of about 1,000 elements), each written once for renderfi,
+Electron, Flutter, Qt Quick, Slint and egui. `bench/run.py` measures
+them from outside the process: start to first frame, memory, idle CPU
+and wake-ups, frame times and size. The method and the fairness rules
+are in `bench/README.md`; `bench/renderfi-only` is the headless set for
+regressions (`bench/compare.py` fails on a 10 % step).
+
+First result, 2026-11-27, AMD Ryzen AI Max+ 395 (Radeon 8060S), Linux,
+Hyprland on Wayland, vsync off (`bench/results/2026-11-27-ryzen-ai-max-395.md`;
+Flutter was not installed):
+
+- renderfi uses the least memory (hello: 43 MB resident on Vulkan, 21 MB
+  on the CPU renderer; egui 111 MB, Slint 135 MB, Qt Quick 201 MB,
+  Electron 717 MB) and ships the smallest file (7.2 MB).
+- Typing in 100,000 lines costs 0.21 ms per key; egui, Qt Quick and
+  Electron need 41 to 99 ms, Slint 1.9 s. Idle is zero CPU.
+- 500 moving cards with shadows: 0.70 ms per frame (egui 1.5 ms,
+  Electron 3.7 ms, Qt Quick 5 ms).
+- Start: 32 to 49 ms with only the Radeon Vulkan driver installed, but
+  190 to 210 ms as the machine is: the Vulkan loader also loads the
+  installed NVIDIA driver (about 150 ms). Slint (66 to 116 ms) and Qt
+  Quick (118 to 128 ms) start faster then. A first frame from the CPU
+  renderer while Vulkan starts would remove this.
+- Live charts are a loss: 0.92 ms per frame for 4 charts of 200 points,
+  egui 0.17 ms. Each canvas drawing is rebuilt per sample.
+
 ## 9. Milestones
 
 **Done:**
