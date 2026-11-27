@@ -330,6 +330,8 @@ impl Inspector {
             _ => &mut *app,
         };
         self.view.build(ui, parent, window)?;
+        // the Console tab shows the log lines from now on
+        rf_inspect::logs::capture();
         self.place.window_redraw = true;
         if !self.place.open {
             self.place.open = true;
@@ -568,7 +570,7 @@ impl Inspector {
         // what the app shows changed: refresh, but not with every frame of an animation
         let versions = self.agent.versions(app);
         let due = now - self.refreshed >= REFRESH || now < self.refreshed;
-        if self.view.dirty || (versions != self.view.seen && due) {
+        if self.view.dirty || ((versions != self.view.seen || self.view.wants_tick()) && due) {
             self.refreshed = now;
             self.view.gather(&mut Local { agent: &mut self.agent, ui: app }, self.place.parent.is_some());
         }
@@ -630,7 +632,7 @@ impl Inspector {
     /// How long the app's loop may sleep before the inspector wants a
     /// turn: only while it waits to show a change of the app.
     pub fn timeout(&self, app: &Ui) -> Option<Duration> {
-        if !self.place.open || self.agent.versions(app) == self.view.seen {
+        if !self.place.open || (self.agent.versions(app) == self.view.seen && !self.view.wants_tick()) {
             return None;
         }
         Some(Duration::from_secs_f64((REFRESH - (app.now() - self.refreshed)).clamp(0.0, REFRESH)))

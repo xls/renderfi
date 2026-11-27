@@ -4,6 +4,8 @@
 use crate::{ACTION_PREFIX, STYLE};
 use renderfi::{Action, Builder, Error, Input, Modifiers, NodeId, PointerButton, STYLE_CATEGORIES, Ui, atoms};
 use crate::link::{Ancestor, Link};
+
+mod panels;
 use rf_inspect::{Json, Versions};
 use rf_tool::Placement;
 use std::collections::HashSet;
@@ -52,9 +54,24 @@ pub(crate) enum Tab {
     /// What can be inserted (only while the layout editor is on).
     Palette,
     Changes,
+    /// The transitions and animations that run, and their clock.
+    Animations,
+    /// The app's log lines, and a line to type protocol calls and selectors into.
+    Console,
 }
 
-const TABS: [(Tab, &str); 8] = [(Tab::Styles, "Styles"), (Tab::Computed, "Computed"), (Tab::Layout, "Layout"), (Tab::Access, "Access"), (Tab::Props, "Props"), (Tab::Lang, "Lang"), (Tab::Palette, "Palette"), (Tab::Changes, "Changes")];
+const TABS: [(Tab, &str); 10] = [
+    (Tab::Styles, "Styles"),
+    (Tab::Computed, "Computed"),
+    (Tab::Layout, "Layout"),
+    (Tab::Access, "Access"),
+    (Tab::Props, "Props"),
+    (Tab::Lang, "Lang"),
+    (Tab::Palette, "Palette"),
+    (Tab::Changes, "Changes"),
+    (Tab::Animations, "Animations"),
+    (Tab::Console, "Console"),
+];
 
 /// Most keys the Lang tab lists.
 const MAX_KEYS: usize = 400;
@@ -120,6 +137,24 @@ enum Ref {
     LangSearch,
     /// Only the keys that the selected node and the nodes inside it use.
     LangSubtree,
+    /// Animations: stop or run the clock.
+    AnimPause,
+    /// Animations: run the clock at this rate.
+    AnimRate(f64),
+    /// Animations: start again (a node's, or all).
+    AnimReplay(Option<u64>),
+    /// Animations: the scrubber (a click or drag moves the clock).
+    AnimScrub,
+    /// Animations: the rule an animation comes from (shows the node in Styles).
+    AnimSource(u64),
+    /// Console: show lines of this level and more serious (`None`: all).
+    LogLevel(Option<renderfi::log::Level>),
+    /// Console: the text filter.
+    LogFilter,
+    /// Console: forget the lines.
+    LogClear,
+    /// Console: the line to type into.
+    Eval,
 }
 
 /// One thing the user did in the panel: what, how ("click", "change",
@@ -137,6 +172,8 @@ pub(crate) struct Command {
     over_row: Option<(u64, f32)>,
     /// The pointer is over the inspector's panel.
     over_panel: bool,
+    /// How far across its node the pointer is, 0 to 1 (the scrubber).
+    frac: f32,
 }
 
 /// One row of the element tree.
@@ -232,6 +269,13 @@ pub(crate) struct View {
     lang_search: String,
     lang_subtree: bool,
     lang_open: bool,
+    /// The Console tab: its lines, the number of the newest log line it
+    /// has, the level and text filters, and a wish to show the newest line.
+    console: Vec<panels::Line>,
+    log_next: u64,
+    log_level: Option<renderfi::log::Level>,
+    log_text: String,
+    console_end: bool,
 }
 
 /// A text with `{name}` placeholders as pieces: (text, is a placeholder).
@@ -430,7 +474,8 @@ impl View {
                 }
                 cur = ui.context().node(n).and_then(|x| x.parent);
             }
-            out.push(Command { target, name: name.to_string(), event: a.event, text, at: (a.x, a.y), mods: a.mods, over_row, over_panel });
+            let frac = ui.screen_rect(a.node).map_or(0.0, |r| ((a.x - r.x) / r.width.max(1.0)).clamp(0.0, 1.0));
+            out.push(Command { target, name: name.to_string(), event: a.event, text, at: (a.x, a.y), mods: a.mods, over_row, over_panel, frac });
         }
         out
     }
@@ -639,6 +684,33 @@ impl View {
                     self.typing = Some((field, c.text));
                 }
                 ("do", Some(Ref::LangSubtree), "click") => self.lang_subtree = !self.lang_subtree,
+                // ---- animations ----
+                ("do", Some(Ref::AnimPause), "click") => {
+                    let paused = self.data.get("paused").as_bool() == Some(true);
+                    self.anim_call(link, "Animation.pause", obj(&[("paused", (!paused).into())]));
+                }
+                ("do", Some(Ref::AnimRate(rate)), "click") => self.anim_call(link, "Animation.setPlaybackRate", obj(&[("playbackRate", rate.into())])),
+                ("do", Some(Ref::AnimReplay(node)), "click") => self.anim_call(link, "Animation.replay", node.map_or_else(|| obj(&[]), |n| obj(&[("nodeId", n.into())]))),
+                ("do", Some(Ref::AnimScrub), "click" | "drag-start" | "drag" | "drag-end") => self.scrub(link, c.frac),
+                ("do", Some(Ref::AnimSource(node)), "click") => {
+                    self.select(link, Some(NodeId(node)));
+                    self.tab = Tab::Styles;
+                }
+                // ---- the console ----
+                ("do", Some(Ref::LogLevel(level)), "click") => self.log_level = level,
+                ("do", Some(field @ Ref::LogFilter), "change") => {
+                    self.log_text = c.text.clone();
+                    self.typing = Some((field, c.text));
+                }
+                ("do", Some(Ref::LogClear), "click") => {
+                    let _ = link.call("Log.clear", &Json::Null);
+                    self.console.clear();
+                }
+                ("do", Some(field @ Ref::Eval), "change") => self.typing = Some((field, c.text)),
+                ("do", Some(Ref::Eval), "submit") => {
+                    self.eval(link, &c.text);
+                    self.typing = None;
+                }
                 _ => {}
             }
         }
@@ -937,6 +1009,8 @@ impl View {
                 edits.set("diff", call("CSS.exportDiff", &Json::Null)?.get("text").clone());
                 Ok(edits)
             }),
+            Tab::Animations => call("Animation.getAnimations", &Json::Null),
+            Tab::Console => self.take_log(link),
         };
         (self.data, self.error) = match data {
             Ok(j) => (j, None),
@@ -1038,9 +1112,18 @@ impl View {
             (None, Tab::Props) => self.props(b, &mut refs, j),
             (None, Tab::Lang) => self.translations(b, &mut refs, j),
             (None, Tab::Changes) => changes(b, &mut refs, j),
+            (None, Tab::Animations) => self.animations(b, &mut refs, j),
+            (None, Tab::Console) => self.console_tab(b, &mut refs),
             }
         });
         self.refs = refs;
+        // the console shows its newest line
+        if std::mem::take(&mut self.console_end)
+            && self.tab == Tab::Console
+            && let Some(last) = ui.find("ins-console-end")
+        {
+            ui.scroll_into_view(last, Default::default());
+        }
         if std::mem::take(&mut self.reveal)
             && let Some(k) = self.refs.iter().position(|r| Some(r) == selected.map(Ref::Select).as_ref())
             && let Some(row) = ui.find(&format!("ins-r{k}"))
