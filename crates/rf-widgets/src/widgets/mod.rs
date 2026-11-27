@@ -336,6 +336,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     let template = type_id(ui, "tree-template")?;
     ui.add_template_type(template);
     crate::datagrid::register(ui)?; // data-grid
+    crate::carousel::register(ui)?; // carousel
     crate::code::register(ui).map(|_| ()) // code-editor
 }
 
@@ -569,6 +570,7 @@ pub struct Widgets {
     /// The data-grids (their template cells follow input and frames).
     pub(crate) data_grids: Vec<NodeId>,
     data_grid_ty: Option<TypeId>,
+    carousel_ty: Option<TypeId>,
     /// State of the second pack (overflow, debounce, roving focus).
     pub(crate) pack: pack::State,
 }
@@ -600,6 +602,7 @@ impl Widgets {
             grid_edit: None, // data-grid
             data_grids: Vec::new(),
             data_grid_ty: crate::tree::type_id(ui, "data-grid").ok(),
+            carousel_ty: crate::tree::type_id(ui, "carousel").ok(),
             pack: pack::State::default(),
         };
         w.sync_all(ui);
@@ -1018,6 +1021,7 @@ impl Widgets {
     /// Bring every widget's parts in line with its properties.
     pub(crate) fn sync_all(&mut self, ui: &mut Ui) {
         let mut data_grids = Vec::new();
+        let mut carousels = Vec::new();
         let widgets: Vec<(NodeId, WidgetKind)> = ui
             .context()
             .tree()
@@ -1026,10 +1030,18 @@ impl Widgets {
                 if Some(n.ty) == self.data_grid_ty {
                     data_grids.push(n.id);
                 }
+                if Some(n.ty) == self.carousel_ty {
+                    carousels.push(n.id);
+                }
                 Some((n.id, self.kind(n.ty)?))
             })
             .collect();
         self.find_data_grids(data_grids);
+        // a carousel's arrows and dots, and the dot of its current slide
+        for node in carousels {
+            let r = crate::carousel::sync(ui, node);
+            debug_assert!(r.is_ok(), "sync carousel: {r:?}");
+        }
         self.custom.set_nodes(&widgets);
         self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
         let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();

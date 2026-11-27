@@ -361,3 +361,11 @@ checkbox.grid-cell, toggle.grid-cell { justify-content: center }
 [dir=rtl] prop-body.closed { padding: 0 8 0 6 }
 [dir=rtl] prop-body.nested { padding: 0 14 0 0 }
 [dir=rtl] select.grid-editor { padding: 0 6 0 2 }
+
+/* carousel: the arrows and the dots lie over the slides */
+carousel-arrow { width: 32; height: 32; border-radius: 16; align-items: center; justify-content: center; background-color: var(--carousel-arrow, rgba(20, 24, 32, 0.55)); color: var(--carousel-arrow-fg, #ffffff); cursor: pointer }
+carousel-arrow:hover { background-color: var(--carousel-arrow-hover, rgba(20, 24, 32, 0.8)) }
+carousel-arrow svg { width: 14; height: 14 }
+carousel-dots { gap: 6; padding: 4 6; border-radius: 9; align-items: center; background-color: var(--carousel-dots, rgba(20, 24, 32, 0.4)) }
+carousel-dot { width: 8; height: 8; border-radius: 4; background-color: var(--carousel-dot, rgba(255, 255, 255, 0.5)); cursor: pointer }
+carousel-dot.selected { background-color: var(--carousel-dot-selected, #ffffff) }

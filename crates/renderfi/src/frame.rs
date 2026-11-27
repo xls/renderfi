@@ -291,6 +291,9 @@ struct Local {
     dirty: FastSet<NodeId>,
     /// The content size each placing widget had when it last placed.
     placer_sizes: FastMap<NodeId, (f32, f32)>,
+    /// Nodes inside a child that its widget did not place (a hidden slide
+    /// of a carousel): they have empty boxes and ask for no images.
+    hidden: FastSet<NodeId>,
 }
 
 impl Local {
@@ -1186,6 +1189,7 @@ impl Adapter<'_> {
     /// Give `node` and everything under it an empty box.
     fn hide(&self, node: NodeId) {
         self.set(node, L::Layout::default());
+        self.out.borrow_mut().hidden.insert(node);
         // (if it is a box in text: its layout is not the one last made for the text)
         self.inline.borrow_mut().remove(&node);
         for &c in self.ctx.node(node).map_or(&[][..], |n| &n.children) {
@@ -1243,10 +1247,22 @@ impl Adapter<'_> {
                 self.out.borrow_mut().clips.push((child, Some(Rect::new(0.0, 0.0, 0.0, 0.0)), None));
                 continue;
             };
+            // it was hidden and shows now: it and what is inside it are
+            // laid out and built again (images are asked for)
+            let was_hidden = self.out.borrow().hidden.contains(&child);
+            if was_hidden {
+                let mut stack = vec![child];
+                while let Some(n) = stack.pop() {
+                    let mut out = self.out.borrow_mut();
+                    out.hidden.remove(&n);
+                    out.changed.push((n, true));
+                    stack.extend(self.ctx.node(n).map_or(&[][..], |n| &n.children));
+                }
+            }
             // the clip from the child's own corner: it moves with the child
             let clip = clip.map(|c| Rect::new(c.x - rc.x, c.y - rc.y, c.width.max(0.0), c.height.max(0.0)));
             self.out.borrow_mut().clips.push((child, clip, placing));
-            let kept = same_room && {
+            let kept = !was_hidden && same_room && {
                 let out = self.out.borrow();
                 let had = out.rects.get(child.index().unwrap()).copied().flatten();
                 !out.dirty.contains(&child) && had.is_some_and(|l| l.rect.width == rc.width && l.rect.height == rc.height)
@@ -2154,6 +2170,7 @@ impl FrameState {
             self.boxed.retain(alive);
             self.placing.retain(alive);
             self.local.borrow_mut().unplaced.retain(alive);
+            self.local.borrow_mut().hidden.retain(alive);
             let (boxed, placing) = (&self.boxed, &self.placing);
             let any = !boxed.is_empty() || !placing.is_empty();
             let owner = |n: &NodeId| boxed.contains(n) || placing.contains(n);
@@ -2358,8 +2375,11 @@ impl FrameState {
                     None
                 }
                 Some(Err(NoImage::Missing { src, svg, placeholder })) => {
-                    // the Ui loads it from its assets or warns (assets/mod.rs)
-                    self.missing.push((id, src, svg));
+                    // the Ui loads it from its assets or warns (assets/mod.rs).
+                    // Not for a node its widget hid: it asks when it shows.
+                    if !self.local.get_mut().hidden.contains(&id) {
+                        self.missing.push((id, src, svg));
+                    }
                     placeholder
                 }
                 None => None,

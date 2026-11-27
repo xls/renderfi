@@ -24,11 +24,15 @@
 //! - [`code`]: a code editor for IDEs and shader editors (a native widget
 //!   on `rf_text::TextBuffer`, highlighted by `rf-syntax`; a million lines
 //!   stay fast).
+//! - [`carousel`]: slides moved by a swipe, keys, arrows and dots or by
+//!   themselves, with slide, fade, coverflow and cube effects (a native
+//!   widget that places its children with transforms).
 //! - [`nodegraph`]: a node editor written as a native widget (it draws and
 //!   handles input itself; see `renderfi::native`).
 //! - [`skin`]: whole looks for all of the above as plain CSS files, to
 //!   switch at run time.
 
+pub mod carousel;
 pub mod code;
 pub mod datagrid;
 pub mod dock;

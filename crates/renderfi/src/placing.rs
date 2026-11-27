@@ -59,8 +59,10 @@ impl FrameState {
         let (x, y, w, h) = (l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
         let mut m = around(x + w / 2.0, y + h / 2.0, &p.matrix);
         let space = self.space_of(ctx, id);
+        // (a child that stays in the widget's plane looks the same from any eye)
         if let Some((parent, pl, s)) = space
             && let Some(d) = s.perspective.filter(|d| *d > 0.0)
+            && flat(&p.matrix).is_none()
         {
             // the eye, in the coordinates the child is drawn in: the
             // widget's own scroll offset moves the children, not its box
