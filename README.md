@@ -68,7 +68,7 @@ tables, icons); the app logic is `apps/modeler/src/main.rs`.
 ## Try it
 
 ```sh
-sh scripts/bootstrap.sh    # once: clones fatmap (Windows: powershell scripts\bootstrap.ps1)
+sh scripts/bootstrap.sh    # once: clones fatmap (Windows cmd: scripts\bootstrap.cmd; PowerShell: scripts\bootstrap.ps1)
 cargo test --workspace
 cargo run --release -p renderfi --example modeler     # -> out/modeler.png
 scripts/build_c_example.sh                            # C API demo -> out/hello_c.png
