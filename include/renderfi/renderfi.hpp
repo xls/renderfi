@@ -604,6 +604,8 @@ namespace get {
 inline uint32_t apiVersion() { return rfGetApiVersion(); }
 /// A function of this library by its name ('rfCreateContext'), for loaders and bindings that open the library at run time. NULL for an unknown name.
 inline RfVoidFunction procAddress(std::string_view name) { return rfGetProcAddress(name.data(), name.size()); }
+/// The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.
+inline RfFeatureFlags features() { RfFeatureFlags pFeatures{}; check(nullptr, rfGetFeatures(&pFeatures), "rfGetFeatures"); return pFeatures; }
 
 } // namespace get
 

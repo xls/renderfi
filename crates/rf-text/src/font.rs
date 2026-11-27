@@ -218,7 +218,8 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         sbix: find(b"sbix"),
         svg: find(b"SVG "),
     };
-    let has_color = color.any();
+    // without the `color-emoji` feature colour fonts draw their outlines, in one colour
+    let has_color = cfg!(feature = "color-emoji") && color.any();
 
     Ok(FontInfo {
         metrics,

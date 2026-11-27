@@ -780,21 +780,17 @@ impl Ui {
         changed
     }
 
-    /// Only stylesheets react to state (:hover etc.): restyle the nodes whose
-    /// `bit` state changed and that some rule can react to, with their
-    /// subtrees. Pressing gives :active to the whole ancestor chain, but
-    /// usually only the pressed button has an :active rule.
+    /// Only stylesheets react to state (:hover etc.): the next update
+    /// restyles what the rules can see the change of the `bit` state of
+    /// these nodes from. Pressing gives :active to the whole ancestor
+    /// chain, but usually only the pressed button has an :active rule.
     pub(crate) fn restyle(&mut self, changed: &[NodeId], bit: u32) {
         let Some(index) = &self.style_index else { return };
         // (no rule uses the state: nothing to look at)
         if changed.is_empty() || index.state_bits() & bit == 0 {
             return;
         }
-        let names = self.frame.names(&self.ctx);
-        let dirty = crate::frame::state_sensitive(&self.ctx, &names, index, &self.input.states, changed, bit, self.frame.generated);
-        if !dirty.is_empty() {
-            self.frame.invalidate_style_of(&dirty);
-        }
+        self.frame.invalidate_states(&self.ctx, index, &self.input.states, changed, bit);
     }
 
     /// Start dragging when the pointer goes down on a splitter.

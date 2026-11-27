@@ -186,7 +186,7 @@ fn flex_grid_and_font_shorthands() {
     );
     let cell = ui.add(Some(k[3]), "box", "class: e").unwrap();
     ui.update(400.0, 100.0);
-    let style = |n| ui.layout(n).unwrap().style.clone();
+    let style = |n| (*ui.layout(n).unwrap().style).clone();
     let a = style(k[0]).layout;
     assert_eq!((a.flex_grow, a.flex_shrink, a.flex_basis), (1.0, 1.0, L::Dimension::Percent(0.0)));
     let b = style(k[1]).layout;
@@ -198,7 +198,7 @@ fn flex_grid_and_font_shorthands() {
     );
     assert_eq!((c.gap.height, c.gap.width), (4.0, 8.0), "row gap, then column gap");
     let d = style(k[3]).layout;
-    assert_eq!((d.grid_template_rows.len(), d.grid_template_columns.len(), d.align_items, d.justify_items), (2, 2, L::AlignItems::FlexStart, L::AlignItems::FlexEnd));
+    assert_eq!((d.grid().rows.len(), d.grid().columns.len(), d.align_items, d.grid().justify_items), (2, 2, L::AlignItems::FlexStart, L::AlignItems::FlexEnd));
     let e = style(cell).layout;
     assert_eq!((e.grid_row, e.grid_column), (L::parse_placement("2 / 3").unwrap(), L::parse_placement("2 / 3").unwrap()));
     assert_eq!((e.align_self, e.justify_self), (L::AlignSelf::Center, L::AlignSelf::Stretch));

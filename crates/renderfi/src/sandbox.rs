@@ -336,10 +336,13 @@ pub(crate) struct Sandbox {
 impl Sandbox {
     #[inline]
     pub fn active(&self) -> bool {
-        !self.docs.is_empty()
+        cfg!(feature = "sandbox") && !self.docs.is_empty()
     }
 
     pub fn doc(&self, container: NodeId) -> Option<&Doc> {
+        if !cfg!(feature = "sandbox") {
+            return None;
+        }
         self.docs.get(&container)
     }
 
@@ -490,6 +493,9 @@ impl Ui {
     /// that fails later is reported like any asset (`asset_events`,
     /// warnings). On Err the container is left empty.
     pub fn load_document(&mut self, container: NodeId, source: DocumentSource, policy: &DocumentPolicy) -> Result<(), String> {
+        if !cfg!(feature = "sandbox") {
+            return Err("load_document: needs the renderfi feature 'sandbox', which this build leaves out".into());
+        }
         if self.ctx.node(container).is_none() {
             return Err("load_document: the container is not a node".into());
         }

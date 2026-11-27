@@ -43,11 +43,14 @@ members = [
     "crates/rf-http",
     "tools/rf-inspect",
     "apps/modeler",
+    "apps/modeler/crates/mesh",
     "apps/vterm",
     "apps/nodegraph",
     "apps/multiwindow",
     "apps/code",
     "apps/skins",
+    "examples/game_hud",
+    "examples/slim",
     "bench/renderfi",
 ]
 # The competitor benchmarks are separate Cargo projects with crates.io

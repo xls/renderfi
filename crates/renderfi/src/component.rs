@@ -144,7 +144,7 @@ pub(crate) struct Components {
 impl Components {
     /// Is `ty` a component whose template is known?
     pub(crate) fn is_defined(&self, ty: TypeId) -> bool {
-        !self.defs.is_empty() && self.defs.contains_key(&ty)
+        cfg!(feature = "components") && !self.defs.is_empty() && self.defs.contains_key(&ty)
     }
 
     /// Is `ty` named by a `<link rel="component">` whose file is still loading?
@@ -474,6 +474,9 @@ impl Ui {
     /// Take the `<component>` elements and `<link rel="component">`s out of
     /// `doc` and define them. The rest of `doc` builds as before.
     pub(crate) fn take_components(&mut self, doc: &mut Document, file: Option<&str>) -> Result<Vec<TypeId>, Vec<Diagnostic>> {
+        if !cfg!(feature = "components") {
+            return components_off(doc);
+        }
         let mut errors = Vec::new();
         for link in std::mem::take(&mut doc.component_links) {
             let path = match crate::assets::resolve(file, &link.href) {
@@ -1053,7 +1056,7 @@ impl Ui {
     /// nodes, show changed props, refill slots whose children went away,
     /// forget instances that were destroyed. No cost without components.
     pub(crate) fn sync_components(&mut self) {
-        if self.components.defs.is_empty() {
+        if !cfg!(feature = "components") || self.components.defs.is_empty() {
             return;
         }
         let tree = self.ctx.tree();
@@ -1167,7 +1170,7 @@ impl Ui {
     /// instance as the value of its `on-name` property, with the instance as
     /// the node. One without a value is dropped.
     pub(crate) fn route_component_actions(&self, actions: &mut Vec<Action>) {
-        if self.components.defs.is_empty() || !actions.iter().any(|a| a.name.starts_with('@')) {
+        if !cfg!(feature = "components") || self.components.defs.is_empty() || !actions.iter().any(|a| a.name.starts_with('@')) {
             return;
         }
         actions.retain_mut(|a| {
@@ -1192,6 +1195,9 @@ impl Ui {
     /// Change the children of a component instance in code: `child` is a
     /// light child (it goes to its slot). False when `parent` is no instance.
     pub(crate) fn component_insert(&mut self, parent: NodeId, index: usize, child: NodeId) -> bool {
+        if !cfg!(feature = "components") {
+            return false;
+        }
         let Some(inst) = self.components.instances.get_mut(&parent) else { return false };
         inst.light.retain(|&c| c != child);
         let at = index.min(inst.light.len());
@@ -1214,4 +1220,15 @@ fn inside(doc: &Document, mut i: usize, ancestor: usize) -> bool {
             None => return false,
         }
     }
+}
+
+/// Without the `components` feature: a document with `<component>`
+/// elements or `<link rel="component">` gets an error that names the
+/// feature; one without them loads as usual.
+fn components_off(doc: &mut Document) -> Result<Vec<TypeId>, Vec<Diagnostic>> {
+    let note = "needs the renderfi feature 'components', which this build leaves out";
+    let links = std::mem::take(&mut doc.component_links).into_iter().map(|l| Diagnostic { pos: l.pos, message: format!("<link rel=\"component\">: {note}") });
+    let elements = doc.nodes.iter().filter(|n| n.tag() == Some("component")).map(|n| Diagnostic { pos: n.pos, message: format!("<component>: {note}") });
+    let errors: Vec<Diagnostic> = links.chain(elements).collect();
+    if errors.is_empty() { Ok(Vec::new()) } else { Err(errors) }
 }

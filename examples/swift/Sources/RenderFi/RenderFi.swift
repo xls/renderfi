@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002008 // 0.2.8
+public let headerVersion: UInt32 = 0x00002009 // 0.2.9
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -42,6 +42,8 @@ public enum ResultCode: Int32 {
     case errorParse = -12
     /// Called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback.
     case errorBusy = -13
+    /// The library was built without the Cargo feature this function needs (a slim build); rfGetFeatures says what is in.
+    case errorFeatureNotPresent = -14
     /// The C value, for the C functions.
     public var c: RfResult { RfResult(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -519,6 +521,37 @@ public enum CommandType: Int32 {
     public var c: RfCommandType { RfCommandType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfCommandType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT.
+public struct FeatureFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let widgets = FeatureFlags(rawValue: 1)
+    public static let codeEditor = FeatureFlags(rawValue: 2)
+    public static let languageServer = FeatureFlags(rawValue: 4)
+    public static let tools = FeatureFlags(rawValue: 8)
+    public static let accessibility = FeatureFlags(rawValue: 16)
+    public static let sandbox = FeatureFlags(rawValue: 32)
+    public static let components = FeatureFlags(rawValue: 64)
+    public static let htmlPreset = FeatureFlags(rawValue: 128)
+    public static let inspect = FeatureFlags(rawValue: 256)
+    public static let animations = FeatureFlags(rawValue: 512)
+    public static let bidi = FeatureFlags(rawValue: 1024)
+    public static let colorEmoji = FeatureFlags(rawValue: 2048)
+    public static let systemFonts = FeatureFlags(rawValue: 4096)
+    public static let defaultFonts = FeatureFlags(rawValue: 8192)
+    public static let jpeg = FeatureFlags(rawValue: 16384)
+    public static let webp = FeatureFlags(rawValue: 32768)
+    public static let gif = FeatureFlags(rawValue: 65536)
+    public static let tiff = FeatureFlags(rawValue: 131072)
+    public static let bmp = FeatureFlags(rawValue: 262144)
+    public static let ico = FeatureFlags(rawValue: 524288)
+    public static let tga = FeatureFlags(rawValue: 1048576)
+    public static let qoi = FeatureFlags(rawValue: 2097152)
+    public static let psd = FeatureFlags(rawValue: 4194304)
+    public static let hdr = FeatureFlags(rawValue: 8388608)
+    public static let dds = FeatureFlags(rawValue: 16777216)
 }
 
 /// Which renderer the windows of an app use.
@@ -1809,6 +1842,14 @@ extension RenderFi {
     }
 
     // rfGetProcAddress: not wrapped by the rules, call the C function.
+    /// The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.
+    public static func getFeatures() throws -> RfFeatureFlags {
+        var pFeatures_ = RfFeatureFlags()
+        let res__ = try RenderFi.check(nil, rfGetFeatures(&pFeatures_), "rfGetFeatures")
+        _ = res__
+        return pFeatures_
+    }
+
     /// The extensions this library has. Two-call idiom. There are none yet: the count is 0.
     public static func enumerateExtensions() throws -> [RfExtensionProperties] {
         var pCount_: UInt32 = 0

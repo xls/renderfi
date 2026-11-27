@@ -74,6 +74,10 @@ pub struct Func {
     /// and changes nothing, so inspectors and test drivers may call it at
     /// any time on its thread.
     pub read: bool,
+    /// `feature=<name>`: the function needs this Cargo feature of rf-capi.
+    /// Without it the library still exports the function, and it returns
+    /// RF_ERROR_FEATURE_NOT_PRESENT (rf-gen writes that stub).
+    pub feature: Option<String>,
     pub doc: String,
     pub params: Vec<Param>,
 }
@@ -398,14 +402,18 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                 let thread_pos = t.iter().position(|s| s.starts_with("thread=")).ok_or_else(|| err("missing thread=".into()))?;
                 let ret = CType::parse(&t[arrow + 1..thread_pos].join(" "));
                 let thread = t[thread_pos]["thread=".len()..].to_string();
-                let mut read = false;
+                let (mut read, mut feature) = (false, None);
                 for extra in &t[thread_pos + 1..] {
                     match extra.as_str() {
                         "read" => read = true,
+                        o if o.starts_with("feature=") => feature = Some(o["feature=".len()..].to_string()),
                         o => return Err(err(format!("unexpected token {o}"))),
                     }
                 }
-                open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, read, doc, params: Vec::new() }));
+                if feature.is_some() && ret.c() != "RfResult" {
+                    return Err(err("a function with feature= must return RfResult (its stub returns RF_ERROR_FEATURE_NOT_PRESENT)".into()));
+                }
+                open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, read, feature, doc, params: Vec::new() }));
             }
             "callback" => {
                 let doc = take_doc(&mut t, 4);
@@ -414,7 +422,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                     return Err(err("expected callback <Name> -> <c-type>".into()));
                 }
                 let ret = CType::parse(&t[3..].join(" "));
-                open = Some(Item::Callback(Func { name: t[1].clone(), ret, thread: String::new(), read: false, doc, params: Vec::new() }));
+                open = Some(Item::Callback(Func { name: t[1].clone(), ret, thread: String::new(), read: false, feature: None, doc, params: Vec::new() }));
             }
             "type" => {
                 let doc = take_doc(&mut t, 2);
