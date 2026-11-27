@@ -1805,6 +1805,7 @@
     {"kind": "nodeType", "name": "svg", "base": "node", "doc": "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color."},
       {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "A registered SVG name shown while src is loading."},
+      {"name": "icon", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "For stylesheets: a graphic to show in place of src (a registered name, url(file.svg), or inline SVG in quotes). A skin sets it to replace the icon of a widget part. Empty: src is shown."},
       {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file has loaded."},
       {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file cannot be loaded."}
     ], "events": [

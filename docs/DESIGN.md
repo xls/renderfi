@@ -1117,17 +1117,71 @@ a template, used as `<card title="Mars">...</card>`. Guide:
   or get a `Composite` with `Widgets::attach_composite`. A future
   script host needs no more than that: it defines components with
   `rfLoadComponents`, reacts to their actions and sets their props.
-- **Skins (planned).** Widget skinning can use components as part
-  templates: a widget that builds its parts (`Composite::build`, or the
-  built-in widgets' part builders) looks up a component registered as the
-  skin for `(widget type, part name)` and, when there is one, makes the
-  part with `Ui::add(parent, skin, "")` instead of its own node, then
-  sets the skin's props from `sync`. The part keeps `part="..."` so
-  `slider::part(thumb)` keeps working. Everything this needs exists:
-  components are types, `Ui::add` makes instances, props are properties.
+- **Skins.** A skin puts a component inside a widget's part: see §2.8.2.
 - **Limits.** No `<repeat>` or `<include>` inside a template yet (they
   can be passed in a slot), no component deriving from a component, and
   `!important` is not turned round between scopes.
+### 2.8.2 Skins (`rf-widgets/src/skin.rs`, `rf-widgets/skins/*.css`)
+
+A skin is a stylesheet that gives every widget a whole look. Guide:
+`docs/guide/skinning.md`; the table of all parts is in
+`docs/guide/widgets.md` ("Styling each widget").
+
+- **Nothing about the look is in Rust.** Widgets made of nodes keep only
+  what they need to work as type defaults, which a stylesheet can change.
+  Colors, shadows and sizes are rules or variables of the default look.
+  What the code must know is read from CSS when something happens, not
+  per frame: `--tooltip-delay`, `--tooltip-gap`, `--popup-gap`,
+  `--dialog-close-time`, `--toast-close-time` (`tree::var_number`), and
+  the properties `row-height` and `indent` of a tree-view and `label-room`
+  of a time-ruler through `Ui::cascaded` (node, then stylesheet, then type
+  default; `Ui::get` does not see stylesheets).
+- **Parts are a public interface.** Every part has a type name or a
+  class, and answers to `widget::part(name)` too: the helpers that make
+  parts (`tree::add`, `tree::adopt_parts`) set `part` and make the widget
+  the node's host. A host that is not a component does not open a scope
+  (`El::scope` in frame.rs), so the rules of the page still reach the
+  part. This is the only change `::part` needed.
+- **Icons are CSS.** The `icon` property of `svg` (a registered name,
+  `url(file)`, or inline SVG in quotes) shows another picture in place of
+  `src`. The frame keeps it per node next to the style and lays the node
+  out again when it changes, so a state can change an icon.
+- **`:focus-visible`** is a state bit: set with the focus unless a
+  pointer press moved the focus to a node that takes no text. Focus
+  rings use it.
+- **Native widgets** (data grid, node graph, code editor) take the CSS
+  font and color of their node, and variables for the rest
+  (`--grid-*`, `--graph-*`, `--code-*`: colors, metrics, icons). They
+  parse the variables into a struct once per change:
+  `WidgetCx::vars_changed` compares the node's variable map by pointer
+  (the stamp keeps the map alive, so an address is never reused), and
+  `skin::Kept` holds the struct. A paint does no style lookup.
+  `Painter::svg` draws the icons a skin hands over.
+- **Scroll bars** of scroll containers read `--scrollbar-color`,
+  `--scrollbar-size` and `--scrollbar-radius` when the node is styled.
+- **A skin is three sheets**: `widgets` (the default look, unchanged),
+  `widgets-code` (the code colors of rf-syntax for both sides),
+  `widgets-skin`. Dark and light are the classes `dark` and `light`
+  (variables on `:root, .dark` and `.light`), so a subtree can show the
+  other side. Built in: `Harbor` (macOS-inspired), `Mono` (flat,
+  monospace), `Slate` (Windows-11-inspired), and `Default`, which adds a
+  look for `button`, `input` and the dock. `Widgets::use_platform_skin`
+  picks by `cfg!(target_os)`; apps opt in. The skins use no OS assets.
+- **Part templates.** A markup component named `<part type>-skin`
+  (`slider-thumb-skin`) is made inside every new part of that type. The
+  part itself stays: the widget's code finds it by type and it carries
+  the handlers, so a template cannot break a widget. The other design,
+  the component in place of the part, was not taken: the widgets compare
+  part types in many places.
+- **Checked by** `rf-widgets/tests/skins.rs`: every widget and popup in
+  every skin and side without a warning, goldens of the gallery
+  (`examples/skins`, `apps/skins`), a switch at run time, `::part`, a
+  part template, a skin's metrics in tree, slider, data grid and tooltip.
+- **Limits.** The paint model of the skins is the one CSS has when they
+  were written (one border, one radius, a two-color gradient, one
+  shadow). A template has no props. "Open" is a class, not a
+  pseudo-class.
+
 ### 2.9 UI tests (rf-testkit)
 
 `rf-testkit` drives an app in tests like a user, in the spirit of

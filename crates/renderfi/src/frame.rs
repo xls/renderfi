@@ -62,6 +62,10 @@ pub struct NodeLayout {
     pub modal: bool,
     /// The image of an `svg` node.
     pub image: Option<Graphic>,
+    /// CSS `icon` of an `svg` node: shown in place of its `src`.
+    pub(crate) icon: Option<Arc<str>>,
+    /// The look of the scroll bar of a scroll container.
+    pub(crate) bar: ScrollBar,
     /// An empty `input` showing its placeholder.
     pub placeholder: bool,
     /// Text fields (`input`, `textarea`): the text by paragraph, for
@@ -678,12 +682,13 @@ struct TextTypes {
     input: Option<TypeId>,
     textarea: Option<TypeId>,
     span: Option<TypeId>,
+    svg: Option<TypeId>,
 }
 
 impl TextTypes {
     fn of(ctx: &Context) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG) }
     }
 
     /// A one-line text field (an `input` that is not a textarea).
@@ -890,7 +895,13 @@ impl Element for El<'_> {
     }
     fn scope(&self) -> u32 {
         let h = self.node().host;
-        if h.is_null() { 0 } else { self.ctx.node(h).map_or(0, |n| n.ty.0) }
+        if h.is_null() {
+            return 0;
+        }
+        // The host is a component: its inside is a scope of its own. Any
+        // other host is a widget that made the node as a part
+        // (`slider::part(thumb)`): such parts stay in the scope of the page.
+        self.ctx.node(h).map_or(0, |n| if self.ctx.registry().get(n.ty).is_some_and(|t| t.component) { n.ty.0 } else { 0 })
     }
     fn state(&self) -> u32 {
         let mut s = self.states.get(&self.id).copied().unwrap_or(0);
@@ -995,6 +1006,11 @@ impl<'a> Adapter<'a> {
 
     fn computed(&self, node: NodeId) -> Option<&'a ComputedStyle> {
         self.styles.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &l.style)
+    }
+
+    /// The CSS `icon` of an svg node.
+    fn computed_icon(&self, node: NodeId) -> Option<&'a str> {
+        self.styles.get(node.index()?)?.as_ref().filter(|l| l.id == node)?.icon.as_deref()
     }
 
     fn rect(&self, node: NodeId) -> Option<L::Rect> {
@@ -1229,11 +1245,44 @@ pub(crate) enum NoImage {
 }
 
 /// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
-fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
+/// How the scroll bar of a scroll container looks. A skin sets it with
+/// the variables `--scrollbar-color`, `--scrollbar-size` (the thickness
+/// of the thumb; 0 hides it) and `--scrollbar-radius`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollBar {
+    color: u32,
+    size: f32,
+    radius: f32,
+}
+
+impl ScrollBar {
+    const DEFAULT: ScrollBar = ScrollBar { color: 0x66FF_FFFF, size: 5.0, radius: 2.5 };
+
+    /// From the variables at a scroll container.
+    fn read(vars: &Vars) -> ScrollBar {
+        let d = ScrollBar::DEFAULT;
+        let px = |name: &str, d: f32| vars.get(name).and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(d, |v| v.max(0.0));
+        let size = px("--scrollbar-size", d.size);
+        ScrollBar { color: vars.get("--scrollbar-color").and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(d.color), size, radius: px("--scrollbar-radius", size / 2.0) }
+    }
+}
+
+/// The graphic a CSS `icon` value names: `none` and "" are no icon,
+/// `url(a.svg)` is the file `a.svg`, anything else (a registered name or
+/// inline SVG) is used as it is.
+fn icon_source(value: &str) -> Option<Arc<str>> {
+    let v = value.trim();
+    let v = v.strip_prefix("url(").and_then(|u| u.strip_suffix(')')).map_or(v, str::trim);
+    let v = v.strip_prefix(['"', '\'']).and_then(|u| u.strip_suffix(['"', '\''])).unwrap_or(v);
+    (!v.is_empty() && v != "none").then(|| Arc::from(v))
+}
+
+/// `icon`: the CSS `icon` of an svg node, which wins over its `src`.
+fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
     let get = |prop| ctx.node(node)?.get_set(prop).and_then(Value::as_str);
     let svg = is_kind(ctx, node, svg_type);
     let found = if svg {
-        let src = get(atoms::SRC)?;
+        let src = icon.or_else(|| get(atoms::SRC))?;
         match vectors.get(src) {
             Ok(v) => return Some(Ok(Graphic::Vector(v))),
             Err(e) if src.trim_start().starts_with('<') => return Some(Err(NoImage::Bad(e))),
@@ -1284,7 +1333,7 @@ impl L::LayoutTree for &Adapter<'_> {
         &self.styles[node.index().unwrap()].as_ref().unwrap().style.layout
     }
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
-        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
+        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
@@ -1415,6 +1464,14 @@ impl FrameState {
     pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
         self.layout(node)?;
         self.vars.get(node.index()?)?.as_ref()?.get(name).map(|v| v.as_str())
+    }
+
+    /// What the stylesheets give `prop` of `node` (the cascade's winning
+    /// value, in the property's kind), as of the last update.
+    pub fn sheet_value(&self, node: NodeId, prop: Atom) -> Option<&Value> {
+        let sheet = self.sheets.get(node.index()?)?.as_ref()?;
+        self.layout(node)?;
+        sheet.values.iter().find(|(a, _)| *a == prop).map(|(_, v)| v)
     }
 
     /// Drop everything kept from earlier updates: the next one starts over.
@@ -1627,8 +1684,21 @@ impl FrameState {
         // a span in a text node has no box of its own to point at
         let span = is_kind(ctx, id, pass.types.span) && ctx.node(id).and_then(|n| n.parent).is_some_and(|p| is_kind(ctx, p, pass.types.text));
         let modal = !span && matches!(explicit(atoms::MODAL), Some(Value::Bool(true)));
+        // `icon` (svg nodes): from the sheet, else the type's default
+        let icon = match lookup(atoms::ICON).or_else(|| if is_kind(ctx, id, pass.types.svg) { ctx.type_default(id, atoms::ICON) } else { None }) {
+            Some(Value::String(s)) => icon_source(&s),
+            _ => None,
+        };
+        // the scroll bar of a scroll container: from the skin's variables
+        let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollBar::read(&vars) } else { ScrollBar::DEFAULT };
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
+                l.bar = bar;
+                if l.icon != icon {
+                    // another graphic: another size, another picture
+                    l.icon = icon;
+                    self.layout_dirty.push(id);
+                }
                 l.cursor = cursor;
                 l.ignores_pointer = ignores || span;
                 (l.inert, l.modal) = (inert, modal);
@@ -1650,6 +1720,8 @@ impl FrameState {
                     inert,
                     modal,
                     image: None,
+                    icon,
+                    bar,
                     placeholder: false,
                     field: None,
                     spans: Vec::new(),
@@ -2064,7 +2136,8 @@ impl FrameState {
                 }
                 _ => None,
             };
-            nl.image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
+            let icon = nl.icon.clone();
+            nl.image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
                 Some(Err(NoImage::Bad(e))) => {
                     self.warn(e);
@@ -2482,8 +2555,12 @@ impl FrameState {
         let thumb = ((h * h / l.content_size.1).max(24.0).min(h) - over).max(8.0);
         let y = l.rect.y - off.1 + (h - thumb) * (sy / max_y);
         // at the end of the lines: the left edge in a right-to-left node
-        let x = l.rect.x - off.0 + if l.style.text.rtl { 3.0 } else { l.rect.width - 8.0 };
-        dl.rect(Rect::new(x, y + 2.0, 5.0, thumb - 4.0), 2.5, Fill::Solid(0x66FF_FFFF));
+        let bar = l.bar;
+        if bar.size <= 0.0 {
+            return;
+        }
+        let x = l.rect.x - off.0 + if l.style.text.rtl { 3.0 } else { l.rect.width - 3.0 - bar.size };
+        dl.rect(Rect::new(x, y + 2.0, bar.size, thumb - 4.0), bar.radius, Fill::Solid(bar.color));
     }
 
     /// The topmost node under (x, y) that takes pointer input.

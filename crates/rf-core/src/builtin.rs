@@ -249,6 +249,7 @@ pub const ATOMS: &[&str] = &[
     "svg",
     "src",
     "placeholder",
+    "icon",
     "on-load",
     "on-error",
     "load",
@@ -533,43 +534,44 @@ pub mod atoms {
     pub const SVG: Atom = Atom(240);
     pub const SRC: Atom = Atom(241);
     pub const PLACEHOLDER: Atom = Atom(242);
-    pub const ON_LOAD: Atom = Atom(243);
-    pub const ON_ERROR: Atom = Atom(244);
-    pub const LOAD: Atom = Atom(245);
-    pub const ERROR: Atom = Atom(246);
-    pub const INPUT: Atom = Atom(247);
-    pub const PLACEHOLDER_KEY: Atom = Atom(248);
-    pub const ON_CHANGE: Atom = Atom(249);
-    pub const ON_SUBMIT: Atom = Atom(250);
-    pub const PASSWORD: Atom = Atom(251);
-    pub const REQUIRED: Atom = Atom(252);
-    pub const MIN_LENGTH: Atom = Atom(253);
-    pub const MAX_LENGTH: Atom = Atom(254);
-    pub const PATTERN: Atom = Atom(255);
-    pub const MIN: Atom = Atom(256);
-    pub const MAX: Atom = Atom(257);
-    pub const VALIDATE: Atom = Atom(258);
-    pub const CHANGE: Atom = Atom(259);
-    pub const SUBMIT: Atom = Atom(260);
-    pub const TEXTAREA: Atom = Atom(261);
-    pub const TAB_INSERTS: Atom = Atom(262);
-    pub const RESIZES: Atom = Atom(263);
-    pub const AXIS: Atom = Atom(264);
-    pub const HORIZONTAL: Atom = Atom(265);
-    pub const VERTICAL: Atom = Atom(266);
-    pub const INVERT: Atom = Atom(267);
-    pub const SPAN: Atom = Atom(268);
-    pub const B: Atom = Atom(269);
-    pub const CODE: Atom = Atom(270);
-    pub const I: Atom = Atom(271);
-    pub const REPEAT: Atom = Atom(272);
-    pub const ROW_HEIGHT: Atom = Atom(273);
-    pub const FIT: Atom = Atom(274);
-    pub const COVER: Atom = Atom(275);
-    pub const FILL: Atom = Atom(276);
-    pub const PLAYING: Atom = Atom(277);
-    pub const INCLUDE: Atom = Atom(278);
-    pub const CANVAS: Atom = Atom(279);
+    pub const ICON: Atom = Atom(243);
+    pub const ON_LOAD: Atom = Atom(244);
+    pub const ON_ERROR: Atom = Atom(245);
+    pub const LOAD: Atom = Atom(246);
+    pub const ERROR: Atom = Atom(247);
+    pub const INPUT: Atom = Atom(248);
+    pub const PLACEHOLDER_KEY: Atom = Atom(249);
+    pub const ON_CHANGE: Atom = Atom(250);
+    pub const ON_SUBMIT: Atom = Atom(251);
+    pub const PASSWORD: Atom = Atom(252);
+    pub const REQUIRED: Atom = Atom(253);
+    pub const MIN_LENGTH: Atom = Atom(254);
+    pub const MAX_LENGTH: Atom = Atom(255);
+    pub const PATTERN: Atom = Atom(256);
+    pub const MIN: Atom = Atom(257);
+    pub const MAX: Atom = Atom(258);
+    pub const VALIDATE: Atom = Atom(259);
+    pub const CHANGE: Atom = Atom(260);
+    pub const SUBMIT: Atom = Atom(261);
+    pub const TEXTAREA: Atom = Atom(262);
+    pub const TAB_INSERTS: Atom = Atom(263);
+    pub const RESIZES: Atom = Atom(264);
+    pub const AXIS: Atom = Atom(265);
+    pub const HORIZONTAL: Atom = Atom(266);
+    pub const VERTICAL: Atom = Atom(267);
+    pub const INVERT: Atom = Atom(268);
+    pub const SPAN: Atom = Atom(269);
+    pub const B: Atom = Atom(270);
+    pub const CODE: Atom = Atom(271);
+    pub const I: Atom = Atom(272);
+    pub const REPEAT: Atom = Atom(273);
+    pub const ROW_HEIGHT: Atom = Atom(274);
+    pub const FIT: Atom = Atom(275);
+    pub const COVER: Atom = Atom(276);
+    pub const FILL: Atom = Atom(277);
+    pub const PLAYING: Atom = Atom(278);
+    pub const INCLUDE: Atom = Atom(279);
+    pub const CANVAS: Atom = Atom(280);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -734,6 +736,7 @@ pub static TYPES: &[BuiltinType] = &[
         props: &[
             BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color." },
             BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "A registered SVG name shown while src is loading." },
+            BuiltinProp { name: "icon", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "For stylesheets: a graphic to show in place of src (a registered name, url(file.svg), or inline SVG in quotes). A skin sets it to replace the icon of a widget part. Empty: src is shown." },
             BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file has loaded." },
             BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file cannot be loaded." },
         ],

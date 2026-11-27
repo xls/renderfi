@@ -9,9 +9,9 @@ use super::{CellRange, GridEvent, INTERNAL_ACTION, Selection};
 use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
 use renderfi::{Atom, Key, Modifiers, PathVerb, PointerButton};
 
-/// Room left and right of a cell's text.
+/// Room left and right of a cell's text (`--grid-cell-padding`).
 const PAD: f32 = 8.0;
-/// Thickness of the scroll bars.
+/// Thickness of the scroll bars (`--grid-scrollbar-size`).
 const BAR: f32 = 10.0;
 /// How near a column's edge a press starts a resize.
 const EDGE: f32 = 4.0;
@@ -150,21 +150,89 @@ pub(crate) struct EditStart {
     pub typed: bool,
 }
 
-struct Colors {
+/// What a skin sets, from the CSS variables at the grid (see the guide:
+/// "Skinning widgets"). Read when the variables change, not at every paint.
+struct Skin {
     bg: u32,
     header: u32,
+    /// Text of the header and footer. None: the grid's CSS `color`.
+    header_fg: Option<u32>,
+    /// Strong lines (around the headers) and the lines between cells.
     line: u32,
-    fg: u32,
+    cell_line: u32,
+    /// Text of the cells. None: the grid's CSS `color`.
+    fg: Option<u32>,
     muted: u32,
     accent: u32,
     accent_fg: u32,
     stripe: u32,
+    /// The selection behind the cells, with and without the focus.
+    selection: (u32, u32),
+    pad: f32,
+    bar: f32,
+    bar_radius: f32,
+    /// The scroll thumb, at rest and while dragged.
+    thumb: (u32, u32),
+    check_size: f32,
+    check_radius: f32,
+    header_bold: bool,
+    row_h: Option<f32>,
+    header_h: Option<f32>,
+    icons: Icons,
 }
 
-/// `c` with its alpha replaced.
-fn alpha(c: u32, a: u8) -> u32 {
-    (c & 0x00FF_FFFF) | ((a as u32) << 24)
+/// Icons a skin gives (names or inline SVG). None: the built-in shape.
+#[derive(Default)]
+struct Icons {
+    sort_asc: Option<std::sync::Arc<str>>,
+    sort_desc: Option<std::sync::Arc<str>>,
+    group_open: Option<std::sync::Arc<str>>,
+    group_closed: Option<std::sync::Arc<str>>,
+    check: Option<std::sync::Arc<str>>,
 }
+
+impl Skin {
+    fn read(cx: &WidgetCx) -> Skin {
+        use crate::skin::{bold, color, color_or, icon, px, px_or};
+        let bg = color_or(cx, &["--grid-bg", "--field"], 0xFF1B_1D21);
+        // light themes get dark stripes, dark themes light ones
+        let light = (bg >> 16 & 0xFF) + (bg >> 8 & 0xFF) + (bg & 0xFF) > 384;
+        let line = color_or(cx, &["--grid-line", "--line"], 0xFF3A_3D44);
+        let muted = color_or(cx, &["--grid-muted", "--muted"], 0xFF9A_A0AA);
+        let accent = color_or(cx, &["--grid-accent", "--accent"], 0xFF4A_8CFF);
+        Skin {
+            bg,
+            header: color_or(cx, &["--grid-header-bg", "--header"], 0xFF2F_3238),
+            header_fg: color(cx, &["--grid-header-fg"]),
+            line,
+            cell_line: color_or(cx, &["--grid-cell-line"], alpha(line, 0x90)),
+            fg: color(cx, &["--grid-fg"]),
+            muted,
+            accent,
+            accent_fg: color_or(cx, &["--grid-accent-fg", "--accent-fg"], 0xFFFF_FFFF),
+            stripe: color_or(cx, &["--grid-stripe"], if light { 0x0600_0000 } else { 0x06FF_FFFF }),
+            selection: (color_or(cx, &["--grid-selection"], alpha(accent, 0x38)), color_or(cx, &["--grid-selection-inactive"], alpha(accent, 0x22))),
+            pad: px_or(cx, "--grid-cell-padding", PAD).max(0.0),
+            bar: px_or(cx, "--grid-scrollbar-size", BAR).max(2.0),
+            bar_radius: px_or(cx, "--grid-scrollbar-radius", 3.0).max(0.0),
+            thumb: (color_or(cx, &["--grid-scrollbar-thumb"], alpha(muted, 0x80)), color_or(cx, &["--grid-scrollbar-thumb-active"], alpha(muted, 0xD0))),
+            check_size: px_or(cx, "--grid-check-size", 14.0).max(4.0),
+            check_radius: px_or(cx, "--grid-check-radius", 3.0).max(0.0),
+            header_bold: bold(cx, "--grid-header-font-weight", true),
+            row_h: px(cx, "--grid-row-height"),
+            header_h: px(cx, "--grid-header-height"),
+            icons: Icons {
+                sort_asc: icon(cx, "--grid-icon-sort-asc"),
+                sort_desc: icon(cx, "--grid-icon-sort-desc"),
+                group_open: icon(cx, "--grid-icon-group-open"),
+                group_closed: icon(cx, "--grid-icon-group-closed"),
+                check: icon(cx, "--grid-icon-check"),
+            },
+        }
+    }
+}
+
+use crate::skin::alpha;
 
 /// The native widget behind `<data-grid>`. Apps use the functions of
 /// [`crate::datagrid`]; this type is public so `Ui::with_native` can name it.
@@ -186,6 +254,11 @@ pub struct DataGrid {
 
     row_h: f32,
     header_h: f32,
+    /// Room at the sides of a cell's text and the thickness of the scroll
+    /// bars: from the skin.
+    pad: f32,
+    bar: f32,
+    skin: crate::skin::Kept<Skin>,
     row_headers: bool,
     frozen: usize,
     footer: bool,
@@ -228,6 +301,9 @@ impl DataGrid {
             sort: None,
             row_h: 24.0,
             header_h: 28.0,
+            pad: PAD,
+            bar: BAR,
+            skin: Default::default(),
             row_headers: true,
             frozen: 0,
             footer: false,
@@ -251,9 +327,24 @@ impl DataGrid {
         g
     }
 
+    /// Read the skin again if the CSS variables at the grid changed: its
+    /// metrics move the rows and columns. A pointer comparison when
+    /// nothing changed.
+    pub(crate) fn follow_skin(&mut self, cx: &WidgetCx) {
+        if self.skin.refresh(cx, Skin::read) {
+            self.read_props(cx);
+        }
+    }
+
     fn read_props(&mut self, cx: &WidgetCx) {
-        self.row_h = cx.prop_f32("row-height").max(8.0);
-        self.header_h = cx.prop_f32("header-height").max(0.0);
+        // set on the node, else the skin's variable, else the type's default
+        self.skin.refresh(cx, Skin::read);
+        let skin = self.skin.get();
+        let set = |i: usize| cx.context().get_set(cx.node(), self.prop_atoms[i]).is_some();
+        let (skin_row, skin_header) = skin.map_or((None, None), |s| (s.row_h, s.header_h));
+        self.row_h = skin_row.filter(|_| !set(0)).unwrap_or_else(|| cx.prop_f32("row-height")).max(8.0);
+        self.header_h = skin_header.filter(|_| !set(1)).unwrap_or_else(|| cx.prop_f32("header-height")).max(0.0);
+        (self.pad, self.bar) = skin.map_or((PAD, BAR), |s| (s.pad, s.bar));
         self.row_headers = cx.prop_bool("row-headers");
         self.frozen = cx.prop_f32("frozen-columns").max(0.0) as usize;
         self.footer = cx.prop_bool("footer");
@@ -438,11 +529,11 @@ impl DataGrid {
         if max <= 0.0 {
             return None;
         }
-        let track = Rect::new(self.size.width - BAR, self.header_h, BAR, self.body_h());
+        let track = Rect::new(self.size.width - self.bar, self.header_h, self.bar, self.body_h());
         let content = self.nrows() as f64 * self.row_h as f64;
         let len = ((track.height as f64 * track.height as f64 / content) as f32).max(24.0).min(track.height);
         let y = track.y + (track.height - len) * (self.scroll_y / max) as f32;
-        Some((track, Rect::new(track.x, y, BAR, len)))
+        Some((track, Rect::new(track.x, y, self.bar, len)))
     }
 
     fn hbar(&self) -> Option<(Rect, Rect)> {
@@ -451,11 +542,11 @@ impl DataGrid {
             return None;
         }
         let x0 = self.scroll_left();
-        let width = (self.size.width - x0 - if self.max_scroll_y() > 0.0 { BAR } else { 0.0 }).max(0.0);
-        let track = Rect::new(x0, self.header_h + self.body_h() - BAR, width, BAR);
+        let width = (self.size.width - x0 - if self.max_scroll_y() > 0.0 { self.bar } else { 0.0 }).max(0.0);
+        let track = Rect::new(x0, self.header_h + self.body_h() - self.bar, width, self.bar);
         let len = (width * width / (width + max)).max(24.0).min(width);
         let x = track.x + (width - len) * (self.scroll_x / max);
-        Some((track, Rect::new(x, track.y, len, BAR)))
+        Some((track, Rect::new(x, track.y, len, self.bar)))
     }
 
     fn hit(&self, x: f32, y: f32) -> Hit {
@@ -497,7 +588,7 @@ impl DataGrid {
             return;
         }
         let (h, top) = (self.row_h as f64, r as f64 * self.row_h as f64);
-        let view = self.body_h() as f64 - if self.max_scroll_x() > 0.0 { BAR as f64 } else { 0.0 };
+        let view = self.body_h() as f64 - if self.max_scroll_x() > 0.0 { self.bar as f64 } else { 0.0 };
         if top < self.scroll_y {
             self.scroll_y = top;
         } else if top + h > self.scroll_y + view {
@@ -506,7 +597,7 @@ impl DataGrid {
         let f = self.frozen();
         if c >= f {
             let (left, right) = (self.xs[c] - self.xs[f], self.xs[c + 1] - self.xs[f]);
-            let view = (self.size.width - self.scroll_left() - if self.max_scroll_y() > 0.0 { BAR } else { 0.0 }).max(0.0);
+            let view = (self.size.width - self.scroll_left() - if self.max_scroll_y() > 0.0 { self.bar } else { 0.0 }).max(0.0);
             if left < self.scroll_x {
                 self.scroll_x = left;
             } else if right > self.scroll_x + view {
@@ -1189,21 +1280,12 @@ impl DataGrid {
 
     // ---- painting ------------------------------------------------------------------
 
-    fn colors(cx: &WidgetCx) -> Colors {
-        let bg = cx.color_var("--field", 0xFF1B_1D21);
-        // light themes get dark stripes, dark themes light ones
-        let light = (bg >> 16 & 0xFF) + (bg >> 8 & 0xFF) + (bg & 0xFF) > 384;
-        Colors {
-            bg,
-            header: cx.color_var("--header", 0xFF2F_3238),
-            line: cx.color_var("--line", 0xFF3A_3D44),
-            fg: cx.text_style().color,
-            muted: cx.color_var("--muted", 0xFF9A_A0AA),
-            accent: cx.color_var("--accent", 0xFF4A_8CFF),
-            accent_fg: cx.color_var("--accent-fg", 0xFFFF_FFFF),
-            stripe: if light { 0x0600_0000 } else { 0x06FF_FFFF },
-        }
-    }
+}
+
+/// An icon of the skin in a square of `size` around (cx, cy). False: the
+/// skin has none, the caller draws the built-in shape.
+fn skin_icon(p: &mut Painter, icon: &Option<std::sync::Arc<str>>, cx: f32, cy: f32, size: f32, color: u32) -> bool {
+    icon.as_ref().is_some_and(|src| p.svg(src, Rect::new((cx - size / 2.0).round(), (cy - size / 2.0).round(), size, size), color))
 }
 
 /// Text in a box: aligned, in the middle of its height, cut at the edges.
@@ -1249,11 +1331,16 @@ impl NativeWidget for DataGrid {
 
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         self.size = cx.size();
+        self.follow_skin(cx);
         self.clamp_scroll();
         if self.footer {
             self.update_totals();
         }
-        let c = Self::colors(cx);
+        // (taken out while painting: the code below borrows `self`)
+        let Some(c) = self.skin.take() else { return };
+        let fg = c.fg.unwrap_or(cx.text_style().color);
+        let header_fg = c.header_fg.unwrap_or(fg);
+        let pad = c.pad;
         let Size { width: w, height: h } = self.size;
         let mut style = cx.text_style();
         style.nowrap = true;
@@ -1263,6 +1350,9 @@ impl NativeWidget for DataGrid {
         let small_h = p.text_layout("0", &small, None).height();
         let mut bold = style;
         bold.bold = true;
+        // the header and footer text
+        let mut head = style;
+        head.bold = c.header_bold;
 
         p.rect(Rect::new(0.0, 0.0, w, h), c.bg);
         let (top, body_h, row_h) = (self.header_h, self.body_h(), self.row_h);
@@ -1295,7 +1385,7 @@ impl NativeWidget for DataGrid {
                     let (bc0, bc1) = (b.c0.max(cols.start), b.c1.min(cols.end - 1));
                     if br0 <= br1 && bc0 <= bc1 && cols.end > 0 {
                         let (x0, x1) = (self.col_x(bc0), self.col_x(bc1) + self.col_w(bc1));
-                        p.rect(Rect::new(x0, self.row_y(br0), x1 - x0, (br1 - br0 + 1) as f32 * row_h), alpha(c.accent, if focused { 0x38 } else { 0x22 }));
+                        p.rect(Rect::new(x0, self.row_y(br0), x1 - x0, (br1 - br0 + 1) as f32 * row_h), if focused { c.selection.0 } else { c.selection.1 });
                     }
                 }
             }
@@ -1316,30 +1406,35 @@ impl NativeWidget for DataGrid {
                                 CellValue::Empty => continue,
                                 _ => false,
                             };
-                            let bx = Rect::new((cell.x + (cell.width - 14.0) / 2.0).round(), (y + (row_h - 14.0) / 2.0).round(), 14.0, 14.0);
+                            let cs = c.check_size.min(row_h);
+                            let bx = Rect::new((cell.x + (cell.width - cs) / 2.0).round(), (y + (row_h - cs) / 2.0).round(), cs, cs);
                             if on {
-                                p.rounded_rect(bx, 3.0, c.accent);
-                                p.line(bx.x + 3.5, bx.y + 7.5, bx.x + 6.0, bx.y + 10.0, c.accent_fg, 1.6);
-                                p.line(bx.x + 6.0, bx.y + 10.0, bx.x + 10.5, bx.y + 4.5, c.accent_fg, 1.6);
+                                p.rounded_rect(bx, c.check_radius, c.accent);
+                                if !skin_icon(p, &c.icons.check, bx.x + cs / 2.0, bx.y + cs / 2.0, cs, c.accent_fg) {
+                                    // the built-in mark, drawn for a box of 14
+                                    let k = cs / 14.0;
+                                    p.line(bx.x + 3.5 * k, bx.y + 7.5 * k, bx.x + 6.0 * k, bx.y + 10.0 * k, c.accent_fg, 1.6 * k);
+                                    p.line(bx.x + 6.0 * k, bx.y + 10.0 * k, bx.x + 10.5 * k, bx.y + 4.5 * k, c.accent_fg, 1.6 * k);
+                                }
                             } else {
-                                p.border(bx, 3.0, 1.0, c.muted);
+                                p.border(bx, c.check_radius, 1.0, c.muted);
                             }
                         }
                         ColumnKind::Color => {
                             if let CellValue::Color(color) = src.cell(row, self.order[pos]) {
-                                let sw = Rect::new(cell.x + PAD, (y + (row_h - 12.0) / 2.0).round(), 20.0, 12.0);
+                                let sw = Rect::new(cell.x + pad, (y + (row_h - 12.0) / 2.0).round(), 20.0, 12.0);
                                 p.rounded_rect(sw, 2.0, color | 0xFF00_0000);
-                                p.border(sw, 2.0, 1.0, alpha(c.fg, 0x40));
+                                p.border(sw, 2.0, 1.0, alpha(fg, 0x40));
                                 text.clear();
                                 src.text(row, self.order[pos], col, &mut text);
-                                let rest = Rect::new(sw.x + sw.width - 2.0, y, cell.width - sw.width - PAD + 2.0, row_h);
-                                draw_text(p, &text, &style, rest, Align::Start, line_h, c.fg, PAD);
+                                let rest = Rect::new(sw.x + sw.width - 2.0, y, cell.width - sw.width - pad + 2.0, row_h);
+                                draw_text(p, &text, &style, rest, Align::Start, line_h, fg, pad);
                             }
                         }
                         _ => {
                             text.clear();
                             src.text(row, self.order[pos], col, &mut text);
-                            draw_text(p, &text, &style, cell, col.alignment(), line_h, c.fg, PAD);
+                            draw_text(p, &text, &style, cell, col.alignment(), line_h, fg, pad);
                         }
                     }
                 }
@@ -1348,7 +1443,7 @@ impl NativeWidget for DataGrid {
             let rows_bottom = (self.row_y(r1.max(1) - 1) + row_h).min(top + body_h);
             if r1 > r0 {
                 for pos in cols.clone() {
-                    p.rect(Rect::new(self.col_x(pos) + self.col_w(pos) - 1.0, top, 1.0, rows_bottom - top), alpha(c.line, 0x90));
+                    p.rect(Rect::new(self.col_x(pos) + self.col_w(pos) - 1.0, top, 1.0, rows_bottom - top), c.cell_line);
                 }
             }
             p.pop_clip();
@@ -1357,14 +1452,14 @@ impl NativeWidget for DataGrid {
         if f > 0 && self.max_scroll_x() > 0.0 {
             p.rect(Rect::new(split - 1.0, top, 1.0, body_h), c.line);
             if self.scroll_x > 0.0 {
-                p.rect(Rect::new(split, top, 1.0, body_h), alpha(c.fg, 0x30));
+                p.rect(Rect::new(split, top, 1.0, body_h), alpha(fg, 0x30));
             }
         }
         p.push_clip(Rect::new(self.hdr_w, top, w - self.hdr_w, body_h), 0.0);
         for r in r0..r1 {
             let y = self.row_y(r);
             match self.rows.at(r) {
-                RowRef::Data(_) => p.rect(Rect::new(self.hdr_w, y + row_h - 1.0, grid_right - self.hdr_w, 1.0), alpha(c.line, 0x90)),
+                RowRef::Data(_) => p.rect(Rect::new(self.hdr_w, y + row_h - 1.0, grid_right - self.hdr_w, 1.0), c.cell_line),
                 RowRef::Group(g) => {
                     // a band as wide as the grid, over the cells
                     let group = &self.rows.groups[g];
@@ -1372,16 +1467,19 @@ impl NativeWidget for DataGrid {
                     p.rect(band, c.header);
                     p.rect(Rect::new(band.x, y + row_h - 1.0, band.width, 1.0), c.line);
                     if self.active.0 == r {
-                        p.rect(band, alpha(c.accent, if focused { 0x38 } else { 0x22 }));
+                        p.rect(band, if focused { c.selection.0 } else { c.selection.1 });
                     }
-                    triangle(p, band.x + 12.0, y + row_h / 2.0, 4.0, if group.collapsed { 2 } else { 1 }, c.muted);
+                    let twisty = if group.collapsed { &c.icons.group_closed } else { &c.icons.group_open };
+                    if !skin_icon(p, twisty, band.x + 12.0, y + row_h / 2.0, 12.0, c.muted) {
+                        triangle(p, band.x + 12.0, y + row_h / 2.0, 4.0, if group.collapsed { 2 } else { 1 }, c.muted);
+                    }
                     let title_w = p.text_layout(&group.title, &bold, None).width();
-                    draw_text(p, &group.title, &bold, Rect::new(band.x + 14.0, y, band.width - 14.0, row_h), Align::Start, line_h, c.fg, PAD);
+                    draw_text(p, &group.title, &bold, Rect::new(band.x + 14.0, y, band.width - 14.0, row_h), Align::Start, line_h, fg, pad);
                     text.clear();
                     use std::fmt::Write;
                     let _ = write!(text, "{} rows", group.len);
-                    let after = band.x + 14.0 + PAD + title_w;
-                    draw_text(p, &text, &small, Rect::new(after, y, (band.x + band.width - after).max(0.0), row_h), Align::Start, small_h, c.muted, PAD);
+                    let after = band.x + 14.0 + pad + title_w;
+                    draw_text(p, &text, &small, Rect::new(after, y, (band.x + band.width - after).max(0.0), row_h), Align::Start, small_h, c.muted, pad);
                 }
             }
         }
@@ -1430,7 +1528,7 @@ impl NativeWidget for DataGrid {
                     text.clear();
                     use std::fmt::Write;
                     let _ = write!(text, "{}", row + 1);
-                    draw_text(p, &text, &small, cell, Align::End, small_h, if picked { c.fg } else { c.muted }, 6.0);
+                    draw_text(p, &text, &small, cell, Align::End, small_h, if picked { fg } else { c.muted }, 6.0);
                 }
             }
             p.pop_clip();
@@ -1462,19 +1560,22 @@ impl NativeWidget for DataGrid {
                         let arrow_w = if sorted.is_some() { 14.0 } else { 0.0 };
                         let at_end = col.alignment() == Align::End;
                         let text_rect = Rect::new(cell.x + if at_end { arrow_w } else { 0.0 }, y, cell.width - arrow_w, band_h);
-                        draw_text(p, &col.title, &bold, text_rect, col.alignment(), line_h, c.fg, PAD);
+                        draw_text(p, &col.title, &head, text_rect, col.alignment(), line_h, header_fg, pad);
                         if let Some((_, order)) = sorted {
                             let ax = if at_end { cell.x + 10.0 } else { cell.x + cell.width - 10.0 };
-                            triangle(p, ax, y + band_h / 2.0, 3.5, if order == SortOrder::Ascending { 0 } else { 1 }, c.accent);
+                            let up = order == SortOrder::Ascending;
+                            if !skin_icon(p, if up { &c.icons.sort_asc } else { &c.icons.sort_desc }, ax, y + band_h / 2.0, 12.0, c.accent) {
+                                triangle(p, ax, y + band_h / 2.0, 3.5, if up { 0 } else { 1 }, c.accent);
+                            }
                         }
                     } else if let Some(total) = self.totals.get(source_col).filter(|t| !t.is_empty()) {
                         text.clear();
                         text.push_str(col.aggregate.label());
-                        let label_w = p.text_layout(&text, &small, None).width() + PAD;
-                        draw_text(p, total, &bold, cell, Align::End, line_h, c.fg, PAD);
-                        let total_w = p.text_layout(total, &bold, None).width();
-                        if label_w + total_w + 2.0 * PAD <= cell.width {
-                            draw_text(p, &text, &small, cell, Align::Start, small_h, c.muted, PAD);
+                        let label_w = p.text_layout(&text, &small, None).width() + pad;
+                        draw_text(p, total, &head, cell, Align::End, line_h, header_fg, pad);
+                        let total_w = p.text_layout(total, &head, None).width();
+                        if label_w + total_w + 2.0 * pad <= cell.width {
+                            draw_text(p, &text, &small, cell, Align::Start, small_h, c.muted, pad);
                         }
                     }
                     p.rect(Rect::new(cell.x + cell.width - 1.0, y + 4.0, 1.0, band_h - 8.0), c.line);
@@ -1488,7 +1589,7 @@ impl NativeWidget for DataGrid {
         for (bar, held) in [(self.vbar(), matches!(self.drag, Drag::VBar { .. })), (self.hbar(), matches!(self.drag, Drag::HBar { .. }))] {
             if let Some((_, thumb)) = bar {
                 let inner = Rect::new(thumb.x + 2.0, thumb.y + 2.0, thumb.width - 4.0, thumb.height - 4.0);
-                p.rounded_rect(inner, 3.0, alpha(c.muted, if held { 0xD0 } else { 0x80 }));
+                p.rounded_rect(inner, c.bar_radius, if held { c.thumb.1 } else { c.thumb.0 });
             }
         }
 
@@ -1506,10 +1607,12 @@ impl NativeWidget for DataGrid {
             _ => {}
         }
         self.buf = text;
+        self.skin.put(c);
     }
 
     fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
         self.size = cx.size();
+        self.follow_skin(cx);
         match event {
             Event::PointerDown { x, y, button: PointerButton::Primary, mods } => {
                 self.pointer_down(cx, *x, *y, *mods);

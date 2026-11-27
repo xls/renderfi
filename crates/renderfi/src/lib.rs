@@ -54,7 +54,9 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
-pub use native::{NativeWidget, WidgetCx};
+/// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
+pub use rf_core::value::parse_color;
+pub use native::{NativeWidget, VarsStamp, WidgetCx};
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
@@ -675,13 +677,28 @@ impl Ui {
         self.frame.css_var(node, name)
     }
 
+    /// A property of `node` after the cascade: the value set on the node
+    /// (attribute, code), else the one the stylesheets give it (as of the
+    /// last update), else the type's default. `Ui::get` does not see
+    /// stylesheets; widgets read with this the properties a skin may set,
+    /// like `tree-view { row-height: 24 }`.
+    pub fn cascaded(&self, node: NodeId, prop: impl rf_core::IntoAtom) -> Result<Value, Error> {
+        let prop = self.ctx.atom_of(prop);
+        if self.ctx.get_set(node, prop).is_none()
+            && let Some(v) = self.frame.sheet_value(node, prop)
+        {
+            return Ok(v.clone());
+        }
+        self.ctx.get(node, prop)
+    }
+
     /// Display list of the last update.
     pub fn display_list(&mut self) -> &DisplayList {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         let now = self.now();
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
         self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
     }
 
@@ -737,7 +754,7 @@ impl Ui {
         let edit = self.edit_view();
         let now = self.now();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
         let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native);
         (dl, &self.fonts)
     }

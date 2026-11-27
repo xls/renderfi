@@ -54,6 +54,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 |---|---|
 | Widget pack 1, docking, tree-view, timeline, native widgets | done |
 | Markup components: `<component>` with typed props, `{prop}` bindings, slots, scoped style (`:host`, `::part`), actions, files, URLs, hot reload, C API | done (DESIGN.md §2.8.1, guide: components.md). Later: `<repeat>` and `<include>` inside templates, widget skins as components |
+| Skins: every widget is styled with CSS only (parts with `::part()` names, the `icon` property, metrics and timings from CSS, cached skin variables for the data grid, node graph and code editor, `:focus-visible`, skinnable scroll bars); built-in skins Harbor (macOS-inspired), Mono (flat) and Slate (Windows-11-inspired) with dark and light sides, `Widgets::use_platform_skin`, part templates from components, the gallery `apps/skins` | done (DESIGN.md §2.8.2, guide: skinning.md). Later: the skins use multi-stop gradients, inset and multiple shadows, per-side borders and `backdrop-filter` when the paint model has them; props for part templates |
 | Widget registration gaps: child layout, composite trait, C text layout, nested lists, Python widget | in progress |
 | Tree-view row templates and columns | in progress |
 | Property grid and data grid | in progress |

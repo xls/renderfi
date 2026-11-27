@@ -46,6 +46,7 @@ members = [
     "apps/nodegraph",
     "apps/multiwindow",
     "apps/code",
+    "apps/skins",
 ]
 
 [workspace.package]

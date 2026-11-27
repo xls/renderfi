@@ -50,6 +50,7 @@ fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Hover => state::HOVER,
         PseudoClass::Active => state::ACTIVE,
         PseudoClass::Focus => state::FOCUS,
+        PseudoClass::FocusVisible => state::FOCUS_VISIBLE,
         PseudoClass::Disabled => state::DISABLED,
         PseudoClass::Checked => state::CHECKED,
         PseudoClass::Loading => state::LOADING,

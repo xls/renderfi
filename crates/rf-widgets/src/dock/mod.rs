@@ -393,6 +393,9 @@ impl Dock {
         }
         ui.add(Some(strip), "box", "flex-grow: 1")?;
         ui.add(Some(strip), "dock-max", "")?;
+        // `dock-area::part(tabs)`, `part(tab)`, `part(max)`
+        crate::tree::mark_part(ui, strip, area, "dock-tabs", "")?;
+        crate::tree::adopt_parts(ui, area, strip, &|_, _| false)?;
         let bare = panels.len() == 1 && ui.get(panels[0], self.n.hide_tab) == Ok(Value::Bool(true));
         ui.set(strip, atoms::DISPLAY, if bare { Value::Atom(atoms::NONE) } else { Value::Null })?;
         self.show_active(ui, area)

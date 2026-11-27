@@ -114,7 +114,7 @@ mod model;
 pub use model::{DropPosition, Item, ItemId, Toggle, TreeModel, TreeMove};
 
 use super::{Widgets, action, parts};
-use crate::tree::{add_type, children, inside, number, prop, string, type_id, type_of};
+use crate::tree::{add_type, children, inside, metric, prop, string, type_id, type_of};
 use renderfi::{Atom, Context, Error, Kind, NodeId, TypeId, Ui, Value, atoms};
 use std::sync::Arc;
 
@@ -462,6 +462,9 @@ pub(crate) struct TreeView {
     dirty: bool,
     /// The rows must be filled again (selection, rows or drag changed).
     stale: bool,
+    /// The row height and the indent the rows were placed with. A skin
+    /// can change them.
+    metrics: (f32, f32),
     rows: Vec<Vis>,
     filter: Filter,
     slots: Vec<Slot>,
@@ -523,6 +526,7 @@ impl TreeView {
             model: TreeModel::new(),
             dirty: true,
             stale: true,
+            metrics: (0.0, 0.0),
             rows: Vec::new(),
             filter: Filter::default(),
             slots: Vec::new(),
@@ -540,7 +544,7 @@ impl TreeView {
     }
 
     fn row_height(&self, ui: &Ui, tn: &TreeNames) -> f32 {
-        (number(ui, self.node, tn.row_height) as f32).max(1.0)
+        (metric(ui, self.node, tn.row_height) as f32).max(1.0)
     }
 
     // ---- visible rows ---------------------------------------------------------
@@ -698,6 +702,15 @@ impl TreeView {
     /// Returns true if any row changed.
     fn refresh(&mut self, ui: &mut Ui, tn: &TreeNames) -> Result<bool, Error> {
         let rh = self.row_height(ui, tn);
+        let metrics = (rh, metric(ui, self.node, tn.indent) as f32);
+        if metrics != self.metrics {
+            // another skin: every row is placed again
+            self.metrics = metrics;
+            self.stale = true;
+            for s in &mut self.slots {
+                s.shown = None;
+            }
+        }
         let count = self.rows.len();
         ui.set(self.body, atoms::HEIGHT, count as f32 * rh)?;
         self.scroll_into_view(ui, rh);
@@ -801,7 +814,7 @@ impl TreeView {
         ui.set(row, atoms::TOP, index as f32 * rh)?;
         ui.set(row, atoms::HEIGHT, rh)?;
         ui.set(row, atoms::CLASS, class_text(state))?;
-        let indent = number(ui, self.node, tn.indent) as f32;
+        let indent = metric(ui, self.node, tn.indent) as f32;
         if let Some(n) = slot.indent {
             ui.set(n, atoms::WIDTH, depth as f32 * indent)?;
         }
@@ -916,7 +929,7 @@ impl TreeView {
         let Some((i, pos)) = line else {
             return ui.set(self.line, atoms::DISPLAY, atoms::NONE);
         };
-        let indent = number(ui, self.node, tn.indent) as f32;
+        let indent = metric(ui, self.node, tn.indent) as f32;
         let y = if pos == DropPosition::Before { i } else { i + 1 } as f32 * rh;
         parts::show(ui, self.line, true)?;
         ui.set(self.line, atoms::TOP, y - 1.0)?;
