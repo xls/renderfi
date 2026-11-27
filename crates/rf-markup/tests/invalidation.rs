@@ -1,0 +1,229 @@
+//! Invalidation sets (what a change can restyle) and the ancestor filter.
+
+mod common;
+
+use common::Tree;
+use rf_markup::{AncestorFilter, Change, Invalidation, StyleIndex, Targets, parse_stylesheet, state};
+
+fn index(css: &str) -> StyleIndex {
+    StyleIndex::new(&[parse_stylesheet(css).unwrap()])
+}
+
+/// root > main.panel > (title.title, b1.btn[kind=primary], b2.btn)
+fn tree() -> (Tree, [usize; 4]) {
+    let mut t = Tree::new();
+    let root = t.add(None, "window", Some("root"), "");
+    let main = t.add(Some(root), "box", Some("main"), "panel");
+    let title = t.add(Some(main), "text", None, "title");
+    let b1 = t.add(Some(main), "button", None, "btn");
+    t.set_attr(b1, "kind", "primary");
+    (t, [root, main, title, b1])
+}
+
+fn inv(ix: &StyleIndex, t: &Tree, el: usize, change: Change) -> Invalidation {
+    let mut out = Invalidation::default();
+    ix.invalidation(t.el(el), change, &mut out);
+    out
+}
+
+fn classes(t: &Option<Targets>) -> Vec<String> {
+    let mut v: Vec<String> = t.as_ref().map(|t| t.classes.iter().cloned().collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
+#[test]
+fn a_class_in_the_subject_restyles_the_element() {
+    let (t, [_, main, ..]) = tree();
+    let ix = index(".panel { color: red } .other .x { color: blue }");
+    let i = inv(&ix, &t, main, Change::Class("panel"));
+    assert_eq!(i, Invalidation { own: true, ..Invalidation::default() });
+    // a class no rule uses restyles nothing
+    assert!(inv(&ix, &t, main, Change::Class("nope")).is_empty());
+}
+
+#[test]
+fn a_class_left_of_a_descendant_combinator_restyles_what_could_match_below() {
+    let (t, [_, main, ..]) = tree();
+    let ix = index(".panel .title { color: red } .panel .btn text { color: blue } .panel > .btn { padding: 1 }");
+    let i = inv(&ix, &t, main, Change::Class("panel"));
+    assert!(!i.own && !i.subtree);
+    // the subjects: `.title` and `text` at any depth, `.btn` among the children
+    let d = i.descendants.as_ref().unwrap();
+    assert_eq!((classes(&i.descendants), d.tags.iter().cloned().collect::<Vec<_>>(), d.depth, d.any), (vec!["title".to_string()], vec!["text".to_string()], u32::MAX, false));
+    assert_eq!(classes(&i.children), vec!["btn".to_string()]);
+    // `.btn` is in the middle of the second rule: below it, any `text`
+    let i = inv(&ix, &t, main, Change::Class("btn"));
+    assert!(i.descendants.as_ref().unwrap().tags.contains("text"));
+    assert!(i.own, "`.panel > .btn` has it in the subject");
+}
+
+#[test]
+fn child_combinators_limit_the_depth() {
+    let (t, [_, main, ..]) = tree();
+    let ix = index(".panel > box > .x { color: red }");
+    let d = inv(&ix, &t, main, Change::Class("panel")).descendants.unwrap();
+    assert_eq!((d.depth, d.classes.contains("x")), (2, true));
+}
+
+#[test]
+fn ids_and_attributes() {
+    let (t, [_, main, _, b1]) = tree();
+    let ix = index("#main .title { color: red } [kind=primary] { color: blue } [open] text { color: green } box[kind] > * { padding: 1 }");
+    assert_eq!(classes(&inv(&ix, &t, main, Change::Id("main")).descendants), vec!["title".to_string()]);
+    assert!(inv(&ix, &t, b1, Change::Attr("kind")).own);
+    assert!(inv(&ix, &t, main, Change::Attr("open")).descendants.unwrap().tags.contains("text"));
+    // `*` in the subject: any child can match
+    assert!(inv(&ix, &t, main, Change::Attr("kind")).children.unwrap().any);
+    assert!(inv(&ix, &t, main, Change::Id("other")).is_empty());
+}
+
+#[test]
+fn a_state_counts_only_where_the_rest_of_its_compound_matches() {
+    let (t, [_, main, title, b1]) = tree();
+    let ix = index(".btn:hover { color: red } .panel:active .title { color: blue } :focus > text { padding: 2 }");
+    assert!(inv(&ix, &t, b1, Change::State(state::HOVER)).own);
+    // the title has no `.btn`
+    assert!(inv(&ix, &t, title, Change::State(state::HOVER)).is_empty());
+    // another state
+    assert!(inv(&ix, &t, b1, Change::State(state::CHECKED)).is_empty());
+    let i = inv(&ix, &t, main, Change::State(state::ACTIVE));
+    assert_eq!((i.own, classes(&i.descendants)), (false, vec!["title".to_string()]));
+    // a compound that is only the state matches anything
+    assert!(inv(&ix, &t, title, Change::State(state::FOCUS)).children.unwrap().tags.contains("text"));
+    assert!(ix.reacts_to_state(t.el(b1), state::HOVER));
+    assert!(!ix.reacts_to_state(t.el(title), state::HOVER));
+}
+
+#[test]
+fn positions_restyle_the_children_that_became_first_or_last() {
+    let (t, [_, main, ..]) = tree();
+    assert!(inv(&index(".btn { color: red }"), &t, main, Change::Children).is_empty());
+    let i = inv(&index(".btn:first-child { color: red }"), &t, main, Change::Children);
+    assert_eq!((i.first_child, i.last_child), (Some(false), None));
+    let i = inv(&index(".x:last-child .btn { color: red } .y:first-child { color: blue }"), &t, main, Change::Children);
+    assert_eq!((i.first_child, i.last_child), (Some(false), Some(true)), "below a last child: the subtrees");
+}
+
+#[test]
+fn what_is_not_followed_restyles_the_subtree() {
+    let (t, [_, main, ..]) = tree();
+    let i = inv(&index(".panel::part(thumb) { color: red }"), &t, main, Change::Class("panel"));
+    assert!(i.subtree);
+}
+
+#[test]
+fn merging_adds_what_each_restyles() {
+    let mut a = Invalidation { own: true, ..Invalidation::default() };
+    let mut t = Targets { depth: 1, ..Targets::default() };
+    t.classes.insert("x".into());
+    a.merge(&Invalidation { descendants: Some(t.clone()), first_child: Some(false), ..Invalidation::default() });
+    a.merge(&Invalidation { descendants: Some(Targets { any: true, depth: 3, ..Targets::default() }), first_child: Some(true), ..Invalidation::default() });
+    let d = a.descendants.unwrap();
+    assert!(a.own && d.any && d.classes.is_empty() && d.depth == 3);
+    assert_eq!((a.first_child, a.last_child), (Some(true), None));
+}
+
+#[test]
+fn targets_match_by_id_class_tag_or_attribute() {
+    let (t, [_, main, title, b1]) = tree();
+    let mut tg = Targets::default();
+    tg.classes.insert("title".into());
+    assert!(tg.matches(t.el(title)) && !tg.matches(t.el(b1)));
+    let mut tg = Targets::default();
+    tg.tags.insert("button".into());
+    tg.ids.insert("main".into());
+    assert!(tg.matches(t.el(b1)) && tg.matches(t.el(main)) && !tg.matches(t.el(title)));
+    let mut tg = Targets::default();
+    tg.attrs.insert("kind".into());
+    assert!(tg.matches(t.el(b1)) && !tg.matches(t.el(title)));
+}
+
+// ---- the ancestor filter ------------------------------------------------------------
+
+#[test]
+fn the_filter_rejects_only_selectors_no_ancestor_can_match() {
+    let (t, [root, main, title, _]) = tree();
+    let ix = index(".panel .title { color: red } .side .title { color: blue } #root text { padding: 1 } window .title { margin: 1 } .title { width: 3 }");
+    let mut f = AncestorFilter::new();
+    f.push(t.el(root));
+    f.push(t.el(main));
+    assert_eq!(f.depth(), 2);
+    let (mut with, mut without) = (Vec::new(), Vec::new());
+    ix.match_rules(t.el(title), (800.0, 600.0), Some(&f), &mut with);
+    ix.match_rules(t.el(title), (800.0, 600.0), None, &mut without);
+    assert_eq!(with, without);
+    assert_eq!(with.len(), 4, "all but `.side .title`");
+    // with no ancestors pushed, only `.title` can be there
+    f.clear();
+    ix.match_rules(t.el(title), (800.0, 600.0), Some(&f), &mut with);
+    assert_eq!(with.len(), 1);
+    // an element whose classes are not listed: nothing is rejected below it
+    let mut blind = Tree { expose_class_attr: false, ..Tree::new() };
+    let r = blind.add(None, "window", None, "side");
+    let x = blind.add(Some(r), "text", None, "title");
+    f.push(blind.el(r));
+    ix.match_rules(blind.el(x), (800.0, 600.0), Some(&f), &mut with);
+    ix.match_rules(blind.el(x), (800.0, 600.0), None, &mut without);
+    assert_eq!(with, without);
+    f.pop();
+    assert_eq!(f.depth(), 0);
+}
+
+/// Random trees and rules: matching with the filter finds what matching
+/// without it finds.
+#[test]
+fn the_filter_never_changes_what_matches() {
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut below = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let names = ["a", "b", "c", "d", "e"];
+    let tags = ["box", "text", "row"];
+    for _ in 0..40 {
+        let mut css = String::new();
+        for _ in 0..60 {
+            let part = |below: &mut dyn FnMut(usize) -> usize| match below(4) {
+                0 => format!("#{}", names[below(5)]),
+                1 => tags[below(3)].to_string(),
+                _ => format!(".{}", names[below(5)]),
+            };
+            let sel = match below(3) {
+                0 => format!("{} {}", part(&mut below), part(&mut below)),
+                1 => format!("{} > {} {}", part(&mut below), part(&mut below), part(&mut below)),
+                _ => part(&mut below),
+            };
+            css.push_str(&format!("{sel} {{ color: red }}\n"));
+        }
+        let ix = index(&css);
+        let mut t = Tree::new();
+        let mut parents = vec![None];
+        for i in 0..60 {
+            let parent = parents[below(parents.len())];
+            let id = (below(6) == 0).then(|| names[below(5)]);
+            let n = t.add(parent, tags[below(3)], id, &format!("{} {}", names[below(5)], names[below(5)]));
+            parents.push(Some(n));
+            let _ = i;
+        }
+        // walk down and compare at every element
+        let mut f = AncestorFilter::new();
+        fn walk(t: &Tree, ix: &StyleIndex, f: &mut AncestorFilter, n: usize) {
+            let (mut with, mut without) = (Vec::new(), Vec::new());
+            ix.match_rules(t.el(n), (800.0, 600.0), Some(f), &mut with);
+            ix.match_rules(t.el(n), (800.0, 600.0), None, &mut without);
+            assert_eq!(with, without);
+            f.push(t.el(n));
+            for &c in &t.nodes[n].children {
+                walk(t, ix, f, c);
+            }
+            f.pop();
+        }
+        for &r in &t.roots.clone() {
+            walk(&t, &ix, &mut f, r);
+        }
+        assert_eq!(f.depth(), 0);
+    }
+}

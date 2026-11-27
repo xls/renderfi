@@ -234,6 +234,9 @@ pub(crate) struct FrameState {
     top_vars: Arc<Vars>,
     /// Kept for its memory between updates.
     filter: AncestorFilter,
+    /// Type and atom names for selector matching (see `names`), and the
+    /// counts they were made at.
+    name_lists: Option<(usize, usize, Arc<[Arc<str>]>, Arc<[Arc<str>]>)>,
     /// CSS variables in effect at each node (by node index), for reuse.
     vars: Vec<Option<Arc<Vars>>>,
     /// CSS text -> typed value, per node type and property. The same few
@@ -353,8 +356,8 @@ const MATCH_ALL: u8 = 4;
 /// What one style pass shares between its nodes.
 struct StylePass<'a, 'i> {
     inputs: &'a StyleInputs<'i>,
-    type_names: Vec<Arc<str>>,
-    atom_names: Vec<Arc<str>>,
+    type_names: Arc<[Arc<str>]>,
+    atom_names: Arc<[Arc<str>]>,
     types: TextTypes,
     viewport: (f32, f32),
     root: NodeId,
@@ -1582,9 +1585,28 @@ impl FrameState {
 
     /// The `bits` states (`rf_markup::state`) of these nodes changed: the
     /// next update restyles what the selectors can see the change from.
-    pub(crate) fn invalidate_states(&mut self, nodes: &[NodeId], bits: u32) {
-        for &n in nodes {
-            *self.state_changes.entry(n).or_insert(0) |= bits;
+    /// Nodes no rule can react to (`StyleIndex::reacts_to_state`) are left
+    /// out at once, so that most pointer moves cost no update.
+    pub(crate) fn invalidate_states(&mut self, ctx: &Context, index: &StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32) {
+        let (type_names, atom_names) = self.names(ctx);
+        for &id in nodes {
+            if ctx.node(id).is_some() && index.reacts_to_state(El { ctx, id, type_names: &type_names, atom_names: &atom_names, states }, bits) {
+                *self.state_changes.entry(id).or_insert(0) |= bits;
+            }
+        }
+    }
+
+    /// Type names by type id and atom names by atom, for selector matching.
+    /// Made again only when a type or an atom was added.
+    fn names(&mut self, ctx: &Context) -> (Arc<[Arc<str>]>, Arc<[Arc<str>]>) {
+        let counts = (ctx.registry().len(), ctx.atom_count());
+        match &self.name_lists {
+            Some((t, a, types, atoms)) if (*t, *a) == counts => (types.clone(), atoms.clone()),
+            _ => {
+                let (types, atoms): (Arc<[Arc<str>]>, Arc<[Arc<str>]>) = (type_names(ctx).into(), ctx.atom_names().into());
+                self.name_lists = Some((counts.0, counts.1, types.clone(), atoms.clone()));
+                (types, atoms)
+            }
         }
     }
 
@@ -1853,16 +1875,24 @@ impl FrameState {
             below(node, t, t.depth, &mut found);
         }
         // the children whose being first or last differs from when they were styled
-        if let Some(subtrees) = inv.edge_children
+        if (inv.first_child.is_some() || inv.last_child.is_some())
             && let Some(n) = ctx.node(node)
         {
             let (first, last) = (n.children.first().copied(), n.children.last().copied());
+            let bits = |subtrees: Option<bool>| subtrees.map_or(0, |s| if s { MATCH_ALL } else { MATCH });
             for &c in &n.children {
-                let edges = edge_bits(Some(c) == first, Some(c) == last);
                 let i = c.index().unwrap();
-                let styled = self_layouts.get(i).and_then(Option::as_ref).filter(|l| l.id == c).map(|l| l.edges);
-                if styled != Some(edges) {
-                    *pass.marks.entry(c).or_insert(0) |= if subtrees { MATCH_ALL } else { MATCH };
+                let was = self_layouts.get(i).and_then(Option::as_ref).filter(|l| l.id == c).map_or(!0, |l| l.edges);
+                let now = edge_bits(Some(c) == first, Some(c) == last);
+                let mut m = 0;
+                if (was ^ now) & 1 != 0 {
+                    m |= bits(inv.first_child);
+                }
+                if (was ^ now) & 2 != 0 {
+                    m |= bits(inv.last_child);
+                }
+                if m != 0 {
+                    *pass.marks.entry(c).or_insert(0) |= m;
                 }
             }
         }
@@ -2167,7 +2197,7 @@ impl FrameState {
         if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.layout_dirty.is_empty() {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
-            self.stats.styled = 0;
+            (self.stats.styled, self.stats.matched) = (0, 0);
             return self.stats;
         }
         let t0 = Instant::now();
@@ -2225,10 +2255,11 @@ impl FrameState {
 
         // 1. cascade + styles, parents first. Inherited properties and CSS
         //    variables flow from parent to child.
+        let names = self.names(ctx);
         let mut pass = StylePass {
             inputs,
-            type_names: type_names(ctx),
-            atom_names: ctx.atom_names(),
+            type_names: names.0,
+            atom_names: names.1,
             types: TextTypes::of(ctx),
             viewport: (width, height),
             root,

@@ -530,6 +530,12 @@ impl Context {
     }
 
     /// All atom strings, indexed by atom id (a snapshot; cheap Arc clones).
+    /// How many atoms there are (atoms are never removed: a name list made
+    /// earlier is still right while this is the same).
+    pub fn atom_count(&self) -> usize {
+        self.shared.interner.read().unwrap().len()
+    }
+
     pub fn atom_names(&self) -> Vec<Arc<str>> {
         let it = self.shared.interner.read().unwrap();
         (0..it.len() as u32).map(|i| it.name(Atom(i)).cloned().unwrap_or_else(|| Arc::from(""))).collect()

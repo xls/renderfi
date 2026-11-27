@@ -737,8 +737,10 @@ impl Ui {
     /// these nodes from. Pressing gives :active to the whole ancestor
     /// chain, but usually only the pressed button has an :active rule.
     pub(crate) fn restyle(&mut self, changed: &[NodeId], bit: u32) {
-        if self.style_index.is_some() && !changed.is_empty() {
-            self.frame.invalidate_states(changed, bit);
+        if let Some(index) = &self.style_index
+            && !changed.is_empty()
+        {
+            self.frame.invalidate_states(&self.ctx, index, &self.input.states, changed, bit);
         }
     }
 

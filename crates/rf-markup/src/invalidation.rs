@@ -270,9 +270,11 @@ pub struct Invalidation {
     /// Its ancestors (`:has()`, `:empty`): each one is restyled.
     pub ancestors: bool,
     /// For a child list change: the children that became, or stopped
-    /// being, the first or the last child (`:first-child`,
-    /// `:last-child`); `Some(true)`: with their subtrees.
-    pub edge_children: Option<bool>,
+    /// being, the first child (`:first-child`); `Some(true)`: with their
+    /// subtrees (the pseudo-class is left of a combinator).
+    pub first_child: Option<bool>,
+    /// The same for the last child (`:last-child`).
+    pub last_child: Option<bool>,
     /// Unknown: restyle the element and its whole subtree.
     pub subtree: bool,
 }
@@ -280,7 +282,7 @@ pub struct Invalidation {
 impl Invalidation {
     /// True when the change restyles nothing.
     pub fn is_empty(&self) -> bool {
-        !self.own && self.children.is_none() && self.descendants.is_none() && self.siblings.is_none() && !self.ancestors && self.edge_children.is_none() && !self.subtree
+        !self.own && self.children.is_none() && self.descendants.is_none() && self.siblings.is_none() && !self.ancestors && self.first_child.is_none() && self.last_child.is_none() && !self.subtree
     }
 
     /// Add what `o` restyles.
@@ -288,10 +290,12 @@ impl Invalidation {
         self.own |= o.own;
         self.ancestors |= o.ancestors;
         self.subtree |= o.subtree;
-        self.edge_children = match (self.edge_children, o.edge_children) {
+        let either = |a: Option<bool>, b: Option<bool>| match (a, b) {
             (None, x) | (x, None) => x,
             (Some(a), Some(b)) => Some(a || b),
         };
+        self.first_child = either(self.first_child, o.first_child);
+        self.last_child = either(self.last_child, o.last_child);
         for (mine, theirs) in [(&mut self.children, &o.children), (&mut self.descendants, &o.descendants), (&mut self.siblings, &o.siblings)] {
             match (mine.as_mut(), theirs) {
                 (_, None) => {}
@@ -344,12 +348,12 @@ fn relation(sel: &Selector, k: usize) -> Rel {
 /// Positions in a parent's child list matter to some rule.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Structure {
-    /// `:first-child` or `:last-child` in a subject: restyle the children
-    /// of a parent whose child list changed that became or stopped being
-    /// the first or the last.
-    pub edges: bool,
-    /// The same in other places: restyle their subtrees.
-    pub edge_subtrees: bool,
+    /// `:first-child` somewhere: restyle the children of a parent whose
+    /// child list changed that became or stopped being the first; with
+    /// their subtrees (`Some(true)`) when it is not in a subject.
+    pub first: Option<bool>,
+    /// The same for `:last-child`.
+    pub last: Option<bool>,
     /// Restyle the parent and its ancestors.
     pub parents: bool,
 }
@@ -417,10 +421,11 @@ impl Sets {
             for p in &c.pseudo {
                 bits |= state_bit(p);
                 match p {
-                    PseudoClass::FirstChild | PseudoClass::LastChild => match (part, relation(sel, k)) {
-                        (false, Rel::Subject) => self.structure.edges = true,
-                        _ => self.structure.edge_subtrees = true,
-                    },
+                    PseudoClass::FirstChild | PseudoClass::LastChild => {
+                        let subtrees = part || !matches!(relation(sel, k), Rel::Subject);
+                        let s = if *p == PseudoClass::FirstChild { &mut self.structure.first } else { &mut self.structure.last };
+                        *s = Some(s.unwrap_or(false) || subtrees);
+                    }
                     // (a node only becomes or stops being the root when it
                     // is attached or taken out, and then it is restyled whole)
                     PseudoClass::Root => {}
@@ -461,9 +466,7 @@ impl Sets {
             }
             Change::Children => {
                 let s = self.structure;
-                if s.edges || s.edge_subtrees {
-                    out.merge(&Invalidation { edge_children: Some(s.edge_subtrees), ..Invalidation::default() });
-                }
+                out.merge(&Invalidation { first_child: s.first, last_child: s.last, ..Invalidation::default() });
                 if s.parents {
                     out.own = true;
                     out.ancestors = true;

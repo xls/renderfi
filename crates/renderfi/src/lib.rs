@@ -847,6 +847,8 @@ mod incremental_tests;
 #[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]
+mod invalidation_tests;
+#[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
 mod tests;
