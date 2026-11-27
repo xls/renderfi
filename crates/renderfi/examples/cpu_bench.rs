@@ -317,10 +317,13 @@ fn zone_times(collector: &mut rf_trace::Collector, frames: usize) -> String {
             None => total.push((name.to_string(), zone.duration(), 1)),
         }
     }
-    total.sort_by(|a, b| b.1.cmp(&a.1));
+    total.sort_by_key(|t| std::cmp::Reverse(t.1));
     let per_frame = |ns: u64| ns as f64 / 1e6 / frames.max(1) as f64;
     total.iter().map(|(name, ns, count)| format!("{} {:.3} ms ({:.1}x)", &name[4..], per_frame(*ns), *count as f64 / frames.max(1) as f64)).collect::<Vec<_>>().join(", ")
 }
+
+/// Says which drawing commands stay in a list.
+type Keep = fn(&Cmd) -> bool;
 
 /// `list` with no nested lists, and only the commands `keep` wants (clips
 /// and transforms stay).
@@ -371,8 +374,8 @@ fn main() {
                 let list = list.clone();
                 let r = &mut b.renderer;
                 let s = &mut b.surface;
-                let count = |f: fn(&Cmd) -> bool| list.flatten().cmds.iter().filter(|c| f(c)).count();
-                let kinds: [(&str, fn(&Cmd) -> bool); 7] = [
+                let count = |f: Keep| list.flatten().cmds.iter().filter(|c| f(c)).count();
+                let kinds: [(&str, Keep); 7] = [
                     ("clear only", |_| false),
                     ("rects", |c| matches!(c, Cmd::Rect { .. })),
                     ("borders", |c| matches!(c, Cmd::Border { .. })),

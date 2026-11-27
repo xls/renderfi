@@ -782,6 +782,7 @@ impl Ui {
     }
 
     /// Update, then render into `target` with the CPU backend (fatmap).
+    /// The surface size sets the viewport: `surface size / scale`.
     pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
         self.render_with(target, scale, Draw::Full(0xFF00_0000))
     }

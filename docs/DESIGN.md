@@ -1674,6 +1674,88 @@ so the UI does not care where the pixels come from.
   C windows draw with the GPU now (`rfCreateWindow`), so it can come: a
   function pointer plus user data, with one pass struct per backend.
 
+### 4.2 The CPU renderer: frames that cost what changed
+
+`rf-render/src/fatmap.rs`, `fatmap_text.rs`, `damage.rs`. Bench:
+`cargo run --release -p renderfi --example cpu_bench`.
+
+- **Damage** (`rf_render::DamageTracker`). Each frame, one walk over the
+  display list makes a small record per drawing command: a 128 bit hash of
+  all that decides its pixels (the command, the clips and transforms
+  around it, the offset of a nested list) and the box of device pixels it
+  can touch. The records of two frames are matched in order; the boxes of
+  the records without a partner, merged into at most 8 boxes that do not
+  overlap, are the damage. A pixel outside them is touched by the same
+  commands in the same order in both frames, so it is the same.
+  When more than 60% of the target is damaged, the frame is drawn in full.
+- **Drawing the damage** (`FatmapRenderer::render_changes`). fatmap cuts a
+  shape at the clip before it computes coverage, so a round rectangle
+  under a smaller clip can differ in the last bit (the random test shows
+  it at once). So a changed box is not drawn with a clip on the window's
+  surface. It is drawn into a second surface of the same size, where
+  shapes get the same clips as in a full frame, and the box is copied
+  back. Commands that fatmap draws pixel by pixel (rectangles on whole
+  pixels, text and shadow images, pictures copied pixel for pixel) are
+  exact under a clip and are clipped to the box; they are most of a UI.
+  Other shapes are drawn whole; what they draw outside the box is never
+  shown. The memory of the second surface is taken only where something
+  is drawn. A box under 256x256 pixels is drawn on the calling thread:
+  waking the pool costs more.
+- **Exact by test.** `rf-render/src/damage_tests.rs`: random scenes of
+  every kind of command that change from frame to frame, drawn in part
+  and in full, at five scales, on one thread and on all: every pixel is
+  equal (24,000 frames in the long run). `rf-widgets/tests/damage.rs`
+  does the same with the skin gallery and random input.
+- **Clips that change nothing are left out.** For fatmap a clip that is
+  not a whole-pixel rectangle is a mask of the size of the target,
+  allocated and cleared for each clip (8 MB at 3840x2160). A clip goes to
+  the canvas only when a command needs it: a command whose box is well
+  inside the clip gets the same pixels without it. A rectangle or a
+  picture that covers a round clip fills the clip's shape instead (the
+  same coverage, no mask). The modeler has 34 round clips; 7 still need a
+  mask. This was most of a full frame.
+- **What is kept between frames.** The fatmap canvas (the command list,
+  the rasterizer and buffers of each worker thread), the images of text
+  lines by what they show and where (128 MB at most; a frame with the
+  same text blends nothing), shadow images (64 MB at most, the least
+  recently used go first), paths and app images. A frame like the last
+  one allocates nothing on the fatmap side.
+- **The window gets only the boxes** (`Window::present_damaged`):
+  Wayland `wl_surface.damage_buffer` (each shm buffer is brought up to
+  date with the boxes it is behind), X11 one `XPutImage` per box, Windows
+  one `SetDIBitsToDevice` per box. macOS still shows the whole frame.
+  `Renderer::damage` gives the boxes; GPU backends do not use them yet.
+- **Zones** (rf-trace): `cpu.render` and inside it `cpu.damage` (the
+  walk and the diff), `cpu.record` (commands to fatmap), `cpu.flush`
+  (fatmap draws, on all threads), `cpu.copy`, `cpu.text`, `cpu.shadow`,
+  `cpu.image`; `cpu.present` is the copy to the window. fatmap records
+  first and draws later, so there is no zone per kind of command; the
+  bench draws each kind alone instead.
+- `RF_SHOW_DAMAGE=1` tints what is drawn again. `RF_PLATFORM_LOG=1`
+  prints fatmap's SIMD level and the CPU cores.
+
+Render time on Linux (32 threads, AVX-512), modeler, median of the frames
+that changed. "Before" is every frame in full with every clip as a mask.
+
+| | 1920x1080 scale 1 | 2560x1440 scale 1.5 | 3840x2160 scale 2 |
+|---|---|---|---|
+| full frame, before | 4.8 ms | 19.8 ms | 34.4 ms |
+| full frame | 2.2 ms | 10.1 ms | 13.0 ms |
+| hover | 0.07 ms | 0.11 ms | 0.16 ms |
+| click | 0.03 ms | 0.03 ms | 0.03 ms |
+| animation (a transition) | 0.07 ms | 0.09 ms | 0.12 ms |
+| slider drag (a fifth of the window changes) | 6.0 ms | 11.6 ms | 17.5 ms |
+
+The skin gallery: a full frame 1.9, 3.3 and 10.9 ms; hover, click, slider
+drag and animation 0.02 to 0.28 ms at all three sizes.
+
+Open: the slider drag in the modeler redraws a large box that holds round
+clips which still need masks; the masks are the cost. The fix belongs in
+fatmap (a mask as large as the clip, not as the target; or a scissor
+that limits writing without cutting shapes, which also makes the second
+surface unnecessary). See `docs/platforms/windows.md`, "CPU renderer:
+open work".
+
 ### 4.1 fatmap API v2 (planned)
 
 fatmap's engine (span rasterizer, fused pipeline, strip and tile parallelism,
@@ -2563,7 +2645,7 @@ The engine measures itself, and the viewer is made with renderfi.
 | GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
 | Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
 | Direct3D 12 (CPU side) | `d3d12.record`, `d3d12.submit`, `d3d12.present`, `d3d12.wait_gpu`, `d3d12.shader` | the same |
-| CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
+| CPU renderer | `cpu.render` (`cpu.damage`, `cpu.record`, `cpu.flush`, `cpu.copy`, `cpu.text`, `cpu.shadow`, `cpu.image`), `cpu.present`, `soft3d.render`, `targets.fill` | `glyphs` |
 | rf-app | `app.draw`, and the frame mark after each present; `profiler.window`, `profiler.layout` (the profiler's own window, on its lane, no frame mark) | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
 
@@ -3009,8 +3091,9 @@ others do no style or layout work.
 - `git submodule update --init` (fatmap).
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
   `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`
-  when they are on `PATH`, else `cl` with `lib` (see
-  `docs/platforms/windows.md`).
+  when there is one (on `PATH`, or the one of Visual Studio), else `cl`
+  with `lib`, and says so in one line (see `docs/platforms/windows.md`).
+  `RF_BUILD_VERBOSE=1` prints the compiler and its flags.
 - `RF_CHECK_ONLY=1` makes `fatmap-sys` skip the C build and give nothing to
   link: for `cargo check` and `cargo clippy` of a target that this machine
   has no C compiler for. `scripts/check_windows.sh` uses it to type-check
