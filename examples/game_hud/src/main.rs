@@ -3,21 +3,24 @@
 //!   cargo run --release -p game-hud
 //!   RF_AUTOCLOSE_MS=3000 cargo run --release -p game-hud   # closes itself
 //!   RF_PLATFORM=headless RF_AUTOCLOSE_MS=1000 ...           # no window at all
+//!   cargo run --release -p game-hud -- --shots out/game_hud # PNGs, no window
 //!
 //! The game owns the loop. Each turn it
-//! 1. reads the window's events (Escape pauses, Q E R use abilities, Space
-//!    fires; the pointer goes to the HUD, whose pause menu sends actions),
+//! 1. reads the window's events (Escape pauses, Tab opens the inventory,
+//!    Q E R use abilities, Space fires, the arrows and Enter work the
+//!    menus; the pointer goes to the HUD, whose menus send actions),
 //! 2. moves its world in fixed ticks of 1/60 s, however fast frames come,
-//! 3. draws its own scene first: a spinning star, as a display list into
-//!    the render target `scene` (the GPU renderer fills the texture, the
-//!    CPU renderer the pixels),
-//! 4. copies its state into the HUD (only what changed),
+//! 3. draws its own scene first (scene.rs: a night sky over a grid floor),
+//!    as a display list into the render target `scene` (the GPU renderer
+//!    fills the texture, the CPU renderer the pixels),
+//! 4. copies its state into the HUD (hud.rs; only what changed),
 //! 5. draws the frame: the scene under the HUD.
 //!
-//! The HUD is markup and CSS (hud.rfml, hud.css): a health bar, ammo, a
-//! minimap frame, an inventory grid, damage numbers that float up (CSS
-//! `@keyframes`) and a pause menu. Its one native widget is the cooldown
-//! dial (dial.rs). The C version of the same loop is examples/c/game_hud.c.
+//! The HUD is markup and CSS (hud.rfml, hud.css): shield and health bars,
+//! ammo, objectives, a compass, a minimap, a kill feed, damage numbers, a
+//! crosshair, a pause menu and an inventory. Its one native widget is the
+//! cooldown dial (dial.rs). The C version of the same loop is
+//! examples/c/game_hud.c.
 //!
 //! # Where "bring your own GPU device" would help
 //!
@@ -39,245 +42,36 @@
 //! viewport) are the hooks.
 
 mod dial;
+mod game;
+mod hud;
+mod scene;
 
-use renderfi::{Action, Fill, FillRule, Paint, Path, PathVerb, Rect, Ui};
+use game::Game;
+use hud::Hud;
 use rf_platform as pf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const HUD: &str = include_str!("hud.rfml");
-const STYLE: &str = include_str!("hud.css");
+pub type Error = Box<dyn std::error::Error>;
 
 /// One step of the game world.
 const TICK: f64 = 1.0 / 60.0;
 /// The shortest time between two frames.
 const FRAME: Duration = Duration::from_micros(16_667);
-/// Seconds a damage number stays (its CSS animation is a little shorter).
-const DAMAGE_LIFE: f64 = 1.0;
-/// Seconds each ability takes to charge: Q, E, R.
-const COOLDOWNS: [f64; 3] = [2.0, 5.0, 12.0];
-const CLIP: u32 = 30;
 
-/// The game's own state. The HUD only shows it.
-struct Game {
-    time: f64,
-    health: f64,
-    clip: u32,
-    reserve: u32,
-    /// Seconds since each ability was used.
-    since_used: [f64; 3],
-    /// The player's place on the minimap, -1..1.
-    player: (f64, f64),
-    spin: f64,
-    paused: bool,
-    /// Damage numbers to show: (x, y, amount, critical).
-    hits: Vec<(f32, f32, u32, bool)>,
-    /// A tiny random number generator (no crates).
-    seed: u64,
-}
-
-impl Game {
-    fn new() -> Game {
-        Game { time: 0.0, health: 100.0, clip: CLIP, reserve: 90, since_used: COOLDOWNS, player: (0.0, 0.0), spin: 0.0, paused: false, hits: Vec::new(), seed: 0x9E37_79B9_7F4A_7C15 }
+fn main() -> Result<(), Error> {
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, dir] = &args[..]
+        && flag == "--shots"
+    {
+        return shots(dir.as_ref());
     }
-
-    fn random(&mut self) -> f64 {
-        self.seed ^= self.seed << 13;
-        self.seed ^= self.seed >> 7;
-        self.seed ^= self.seed << 17;
-        (self.seed >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    /// One fixed step.
-    fn tick(&mut self, dt: f64) {
-        if self.paused {
-            return;
-        }
-        self.time += dt;
-        self.spin += dt * 0.9;
-        self.player = ((self.time * 0.4).cos() * 0.6, (self.time * 0.55).sin() * 0.6);
-        for t in &mut self.since_used {
-            *t += dt;
-        }
-        // the player takes some damage now and then, and heals slowly
-        if self.random() < dt * 0.8 {
-            self.health = (self.health - 6.0 - self.random() * 14.0).max(5.0);
-        }
-        self.health = (self.health + dt * 2.5).min(100.0);
-        // a demo: fire by itself at times, so a run without a person shows numbers
-        if self.random() < dt * 1.5 {
-            self.fire();
-        }
-    }
-
-    fn fire(&mut self) {
-        if self.paused {
-            return;
-        }
-        if self.clip == 0 {
-            // reload
-            let n = CLIP.min(self.reserve);
-            (self.clip, self.reserve) = (n, self.reserve - n);
-            return;
-        }
-        self.clip -= 1;
-        let (x, y) = (0.3 + self.random() * 0.4, 0.3 + self.random() * 0.3);
-        let crit = self.random() < 0.2;
-        let amount = (12.0 + self.random() * 30.0) as u32 * if crit { 2 } else { 1 };
-        self.hits.push((x as f32, y as f32, amount, crit));
-    }
-
-    fn use_ability(&mut self, i: usize) {
-        if !self.paused && self.since_used[i] >= COOLDOWNS[i] {
-            self.since_used[i] = 0.0;
-        }
-    }
-}
-
-/// What the HUD shows now, to change only what changed.
-#[derive(Default, PartialEq, Clone)]
-struct Shown {
-    health: u32,
-    clip: u32,
-    reserve: u32,
-    dot: (i32, i32),
-    /// Dial progress in steps of 1/200.
-    dials: [u32; 3],
-    paused: bool,
-}
-
-/// The HUD: the `Ui` and the nodes the game writes to.
-struct Hud {
-    ui: Ui,
-    health_fill: renderfi::NodeId,
-    health_text: renderfi::NodeId,
-    clip: renderfi::NodeId,
-    reserve: renderfi::NodeId,
-    ammo: renderfi::NodeId,
-    dot: renderfi::NodeId,
-    dials: [renderfi::NodeId; 3],
-    pause: renderfi::NodeId,
-    damage_layer: renderfi::NodeId,
-    /// Damage numbers on screen and when they go.
-    damage: Vec<(renderfi::NodeId, f64)>,
-    shown: Option<Shown>,
-    viewport: (f32, f32),
-}
-
-impl Hud {
-    fn new() -> Hud {
-        let mut ui = Ui::new();
-        dial::register(&mut ui).expect("cooldown-dial");
-        ui.create_target("scene", 1, 1);
-        ui.set_stylesheet("hud", STYLE).unwrap_or_else(|e| panic!("hud.css: {e:?}"));
-        let root = ui.load_markup(HUD).unwrap_or_else(|e| panic!("hud.rfml: {e:?}"));
-        ui.set_root(root).unwrap();
-        let find = |ui: &Ui, id: &str| ui.find(id).unwrap_or_else(|| panic!("no #{id} in hud.rfml"));
-        Hud {
-            health_fill: find(&ui, "health-fill"),
-            health_text: find(&ui, "health-text"),
-            clip: find(&ui, "ammo-clip"),
-            reserve: find(&ui, "ammo-reserve"),
-            ammo: find(&ui, "ammo"),
-            dot: find(&ui, "map-dot"),
-            dials: [find(&ui, "dial-q"), find(&ui, "dial-e"), find(&ui, "dial-r")],
-            pause: find(&ui, "pause"),
-            damage_layer: find(&ui, "damage-layer"),
-            damage: Vec::new(),
-            shown: None,
-            viewport: (0.0, 0.0),
-            ui,
-        }
-    }
-
-    /// Copy the game's state into the HUD. Only values that changed are set,
-    /// so an unchanged HUD costs no style or layout work.
-    fn update(&mut self, game: &mut Game) -> Result<(), renderfi::Error> {
-        let now = self.ui.now();
-        let s = Shown {
-            health: game.health.round() as u32,
-            clip: game.clip,
-            reserve: game.reserve,
-            dot: ((game.player.0 * 50.0) as i32, (game.player.1 * 50.0) as i32),
-            dials: std::array::from_fn(|i| ((game.since_used[i] / COOLDOWNS[i]).min(1.0) * 200.0) as u32),
-            paused: game.paused,
-        };
-        let old = self.shown.take();
-        let ui = &mut self.ui;
-        if old.as_ref().is_none_or(|o| o.health != s.health) {
-            ui.set_style(self.health_fill, &format!("width: {}%", s.health))?;
-            ui.set(self.health_text, "text", s.health.to_string())?;
-            if s.health < 30 { ui.add_class(self.health_fill, "low")? } else { ui.remove_class(self.health_fill, "low")? }
-        }
-        if old.as_ref().is_none_or(|o| (o.clip, o.reserve) != (s.clip, s.reserve)) {
-            ui.set(self.clip, "text", s.clip.to_string())?;
-            ui.set(self.reserve, "text", format!("/ {}", s.reserve))?;
-            if s.clip == 0 { ui.add_class(self.ammo, "empty")? } else { ui.remove_class(self.ammo, "empty")? }
-        }
-        if old.as_ref().is_none_or(|o| o.dot != s.dot) {
-            ui.set_style(self.dot, &format!("left: {}; top: {}", 56 + s.dot.0, 56 + s.dot.1))?;
-        }
-        for (i, &d) in s.dials.iter().enumerate() {
-            if old.as_ref().is_none_or(|o| o.dials[i] != d) {
-                ui.set(self.dials[i], "progress", d as f64 / 200.0)?;
-            }
-        }
-        if old.as_ref().is_none_or(|o| o.paused != s.paused) {
-            if s.paused { ui.remove_class(self.pause, "hidden")? } else { ui.add_class(self.pause, "hidden")? }
-        }
-        self.shown = Some(s);
-        // new damage numbers, and the old ones go
-        let (w, h) = self.viewport;
-        for (x, y, amount, crit) in game.hits.drain(..) {
-            let n = ui.add(Some(self.damage_layer), "text", &format!("left: {}; top: {}", x * w, y * h))?;
-            ui.set(n, "text", amount.to_string())?;
-            ui.add_class(n, "damage")?;
-            if crit {
-                ui.add_class(n, "crit")?;
-            }
-            self.damage.push((n, now + DAMAGE_LIFE));
-        }
-        let mut i = 0;
-        while i < self.damage.len() {
-            if self.damage[i].1 <= now {
-                ui.destroy(self.damage[i].0)?;
-                self.damage.swap_remove(i);
-            } else {
-                i += 1;
-            }
-        }
-        Ok(())
-    }
-}
-
-/// The game's own picture: a dark sky and a spinning star, as a display
-/// list for the render target. Coordinates are logical pixels.
-fn scene(w: f32, h: f32, spin: f64) -> renderfi::DisplayList {
-    let mut list = renderfi::DisplayList::new();
-    list.rect(Rect::new(0.0, 0.0, w, h), 0.0, Fill::VerticalGradient(0xFF0B1230, 0xFF2A1840));
-    let (cx, cy, r) = (w / 2.0, h / 2.0, w.min(h) * 0.22);
-    let mut verbs = Vec::with_capacity(12);
-    for i in 0..10 {
-        let a = i as f32 * std::f32::consts::PI / 5.0;
-        let rr = if i % 2 == 0 { r } else { r * 0.45 };
-        let (x, y) = (rr * a.sin(), -rr * a.cos());
-        verbs.push(if i == 0 { PathVerb::MoveTo(x, y) } else { PathVerb::LineTo(x, y) });
-    }
-    verbs.push(PathVerb::Close);
-    let (s, c) = (spin as f32).sin_cos();
-    // rotate about the origin, then move to the middle
-    let turn = [c, s, -s, c, cx, cy];
-    list.path(Arc::new(Path::new(verbs)), turn, Some((Paint::Solid(0xFFF2C14E), FillRule::NonZero)), None);
-    list
-}
-
-fn main() {
-    let mut platform = pf::Platform::new().expect("window system");
-    let desc = pf::WindowDesc { title: "Game HUD".into(), width: 1024, height: 640, app_id: "renderfi.game-hud".into(), ..Default::default() };
-    let mut window = platform.create_window(&desc).expect("window");
+    let mut platform = pf::Platform::new()?;
+    let desc = pf::WindowDesc { title: "Game HUD".into(), width: 1280, height: 720, app_id: "renderfi.game-hud".into(), ..Default::default() };
+    let mut window = platform.create_window(&desc)?;
     let mut renderer = rf_app::Renderer::new(&window);
     eprintln!("game-hud: {}", renderer.name());
-    let mut hud = Hud::new();
+    let mut hud = Hud::new()?;
+    hud.set_reduced_motion(platform.appearance().reduced_motion)?;
     let mut game = Game::new();
     let close_at = rf_app::auto_close().map(|d| Instant::now() + d);
     let start = Instant::now();
@@ -288,18 +82,15 @@ fn main() {
         for event in platform.wait_events(Some(wait)) {
             match &event {
                 pf::Event::CloseRequested { .. } => break 'game,
-                pf::Event::Key { key, pressed: true, .. } => match key {
-                    pf::Key::Escape => game.paused = !game.paused,
-                    pf::Key::Char('q') => game.use_ability(0),
-                    pf::Key::Char('e') => game.use_ability(1),
-                    pf::Key::Char('r') => game.use_ability(2),
-                    pf::Key::Space => game.fire(),
-                    _ => {}
-                },
+                pf::Event::Key { key, pressed: true, .. } => {
+                    if !game.key(key) {
+                        break 'game;
+                    }
+                }
                 _ => {
                     if let Some(input) = rf_app::map_event(&event) {
                         for action in hud.ui.input(input) {
-                            if !menu(&action, &mut game) {
+                            if !pointer(&hud, &action, &mut game) {
                                 break 'game;
                             }
                         }
@@ -324,25 +115,106 @@ fn main() {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let (w, h) = (pw as f32 / scale, ph as f32 / scale);
-        hud.viewport = (w, h);
-        hud.ui.create_target("scene", pw.max(1), ph.max(1));
-        hud.ui.render_to_target("scene", scene(w, h, game.spin), scale, 0xFF000000).expect("scene target");
+        draw_scene(&mut hud, &game, w, h, scale)?;
         // 4. the HUD follows the game
-        hud.update(&mut game).expect("hud update");
+        hud.update(&mut game)?;
         // 5. the frame: scene, then HUD
         if let Err(e) = renderer.draw(&mut hud.ui, &mut window, pw, ph, scale) {
             eprintln!("game-hud: render failed: {e}");
         }
     }
+    Ok(())
 }
 
-/// An action of the pause menu. False: quit.
-fn menu(action: &Action, game: &mut Game) -> bool {
-    match &*action.name {
-        "resume" => game.paused = false,
-        "restart" => *game = Game::new(),
-        "quit" => return false,
+/// Draw the game's scene into the render target, at the window's size.
+fn draw_scene(hud: &mut Hud, game: &Game, w: f32, h: f32, scale: f32) -> Result<(), Error> {
+    hud.viewport = (w, h);
+    let (pw, ph) = (((w * scale) as u32).max(1), ((h * scale) as u32).max(1));
+    hud.ui.create_target("scene", pw, ph);
+    hud.ui.render_to_target("scene", scene::scene(w, h, game.time, game.heading), scale, 0xFF000000)?;
+    Ok(())
+}
+
+/// An action from the pointer: a menu entry or an inventory slot. False: quit.
+fn pointer(hud: &Hud, action: &renderfi::Action, game: &mut Game) -> bool {
+    match (&*action.name, action.event) {
+        ("menu", "enter") => game.menu = hud.menu_index(action.node).unwrap_or(game.menu),
+        ("slot", "enter" | "click") => game.slot = hud.slot_index(action.node).unwrap_or(game.slot),
+        (name, "click") => return game.menu_action(name),
         _ => {}
     }
     true
+}
+
+/// What happens in a screenshot run, at a time in seconds.
+enum Step {
+    Shoot(bool),
+    Kill(bool),
+    Damage(f64),
+    Key(pf::Key),
+}
+
+/// A screenshot run: steps at times in seconds.
+type Script<'a> = &'a [(f64, Step)];
+
+/// `--shots DIR`: play short scripted scenes on a fixed clock and save the
+/// last frame of each as a PNG (CPU renderer, no window), at 1280 x 720
+/// and 1920 x 1080. For looking at the HUD without running the game.
+fn shots(dir: &std::path::Path) -> Result<(), Error> {
+    use Step::*;
+    use pf::Key::*;
+    let fight: Script = &[
+        (0.5, Key(Char('r'))),
+        (1.2, Kill(false)),
+        (2.0, Damage(70.0)),
+        (2.4, Key(Char('e'))),
+        (2.6, Kill(true)),
+        (3.6, Key(Char('q'))),
+        (4.4, Damage(75.0)),
+        (4.8, Kill(false)),
+        (5.3, Shoot(false)),
+        (5.45, Shoot(false)),
+        (5.55, Damage(40.0)),
+        (5.62, Shoot(true)),
+        (5.8, Shoot(false)),
+    ];
+    let calm: Script = &[(1.0, Kill(false)), (2.3, Shoot(false)), (2.6, Shoot(false))];
+    let pause: Script = &[(1.0, Damage(40.0)), (1.5, Key(Escape)), (1.8, Key(Down)), (2.0, Key(Down))];
+    let inventory: Script = &[(1.0, Key(Tab)), (1.3, Key(Right)), (1.6, Key(Down))];
+    let scenes: [(&str, Script, f64); 4] = [("calm", calm, 3.0), ("fight", fight, 5.9), ("pause", pause, 2.6), ("inventory", inventory, 2.6)];
+    std::fs::create_dir_all(dir)?;
+    for (w, h) in [(1280u32, 720u32), (1920, 1080)] {
+        for (name, script, end) in &scenes {
+            let mut hud = Hud::new()?;
+            let mut game = Game::new();
+            game.demo = false;
+            let mut next = 0;
+            let frames = (end / TICK).round() as usize;
+            for frame in 0..=frames {
+                let t = frame as f64 * TICK;
+                while let Some((_, step)) = script.get(next).filter(|(at, _)| *at <= t) {
+                    match step {
+                        Shoot(crit) => game.shoot(*crit),
+                        Kill(crit) => game.kill(*crit),
+                        Damage(amount) => game.damage(*amount),
+                        Key(key) => _ = game.key(key),
+                    }
+                    next += 1;
+                }
+                game.tick(TICK);
+                hud.ui.set_time(t);
+                hud.viewport = (w as f32, h as f32);
+                hud.update(&mut game)?;
+                hud.ui.update(w as f32, h as f32);
+            }
+            draw_scene(&mut hud, &game, w as f32, h as f32, 1.0)?;
+            let path = dir.join(format!("{name}-{w}x{h}.png"));
+            hud.ui.render_to_png(&path, w, h, 1.0)?;
+            for warning in hud.ui.take_warnings() {
+                eprintln!("game-hud: {warning}");
+            }
+            println!("{}", path.display());
+        }
+    }
+    Ok(())
 }

@@ -1,65 +1,389 @@
-/* The look of the HUD. Everything is plain CSS: change it while the game
-   runs with RF_ASSETS_DIR, or swap the whole file for another theme. */
+/* The look of the HUD: a clean tactical style. Dark see-through panels
+   with a thin outline and an accent mark at the top left corner, one
+   accent colour (cyan) and one warning colour (red). Corners are nearly
+   square everywhere (--corner). Sizes are in rem, and the root font size
+   follows the window, so the whole HUD scales with it. */
 :root {
-  --hud-fg: #e8ecf2;
-  --hud-dim: #8b95a5;
-  --hud-panel: #0b0f16b0;
-  --hud-line: #ffffff30;
-  --health: #e5484d;
-  --health-low: #ff9f1a;
-  --dial-fill: #3d7bd9;
-  --dial-ready: #52d273;
-  --dial-track: #0b0f16c0;
+  --accent: #5ce1e6;
+  --accent-soft: #5ce1e62e;
+  --warn: #ff5a52;
+  --crit: #ffc54d;
+  --fg: #eef3f7;
+  --dim: #8796a5;
+  --panel: #0b1219c8;
+  --panel-end: #060a10e0;
+  --line: #a8e6ff2a;
+  --corner: 3;
+  --safe: 2.25rem;
+
+  --dial-track: #ffffff1c;
+  --dial-fill: #5ce1e6;
+  --dial-ready: #5ce1e6;
+  --dial-disc: #070c12d8;
+  --dial-text: #eef3f7;
+
+  /* 16 px at 1280 x 720, 24 px at 1920 x 1080 */
+  font-size: clamp(11px, min(1.25vw, 2.22vh), 30px);
+  color: var(--fg);
 }
 
-#hud { width: 100%; height: 100%; color: var(--hud-fg); font-size: 14 }
+#hud { width: 100%; height: 100% }
 #scene { position: absolute; left: 0; top: 0; width: 100%; height: 100% }
 
-.top { position: absolute; left: 16; right: 16; top: 16; flex-direction: row; justify-content: space-between }
-.bottom { position: absolute; left: 16; right: 16; bottom: 16; flex-direction: row; justify-content: space-between; align-items: flex-end }
+/* ---- shared parts ---- */
 
-.caption { color: var(--hud-dim); font-size: 11; font-weight: bold }
-.value { color: var(--hud-fg); font-size: 14 }
-.big { font-size: 34; font-weight: bold }
-
-/* health bar: the game sets the width of .fill */
-.health { width: 260; gap: 4; padding: 10; border-radius: 6; background-color: var(--hud-panel) }
-.bar { height: 12; border-radius: 6; background-color: #ffffff18; overflow: hidden }
-.fill { width: 100%; height: 100%; border-radius: 6; background-color: var(--health); transition: width 0.25s ease-out }
-.fill.low { background-color: var(--health-low) }
-
-/* minimap frame: the game moves the dot */
-.minimap { width: 120; height: 120; border-radius: 60; border: 2 solid var(--hud-line); background-color: var(--hud-panel); align-items: center }
-.map-ring { position: absolute; left: 30; top: 30; width: 56; height: 56; border-radius: 28; border: 1 solid var(--hud-line) }
-.dot { position: absolute; width: 8; height: 8; border-radius: 4; background-color: var(--dial-ready) }
-
-/* abilities: three cooldown dials (the HUD's own native widget) */
-.abilities { flex-direction: row; gap: 10; padding: 10; border-radius: 6; background-color: var(--hud-panel) }
-cooldown-dial { width: 44; height: 44; font-size: 15; font-weight: bold }
-
-/* inventory grid: 4 by 2 */
-.inventory { width: 248; flex-direction: row; flex-wrap: wrap; gap: 6; padding: 10; border-radius: 6; background-color: var(--hud-panel) }
-.slot { width: 52; height: 40; border-radius: 4; border: 1 solid var(--hud-line); background-color: #ffffff10; align-items: center; justify-content: center; font-size: 11 }
-.slot.empty { background-color: transparent }
-.slot.selected { border: 2 solid var(--dial-fill) }
-
-.ammo { flex-direction: row; align-items: baseline; gap: 6; padding: 10; border-radius: 6; background-color: var(--hud-panel) }
-.ammo.empty .big { color: var(--health) }
-
-/* damage numbers: made by the game, float up and fade out */
-#damage-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none }
-.damage { position: absolute; color: #ffd35c; font-size: 22; font-weight: bold; animation: rise 0.9s ease-out forwards }
-.damage.crit { color: #ff5c5c; font-size: 30 }
-@keyframes rise {
-  from { transform: translate(0, 0) scale(1.2); opacity: 1 }
-  to { transform: translate(0, -60) scale(0.9); opacity: 0 }
+.panel {
+  position: absolute;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--corner);
+  border-width: 1;
+  border-color: var(--line);
+  background-color: var(--panel);
+  background-gradient-to: var(--panel-end);
+  box-shadow: 0 0.3rem 1.2rem #00000070;
+}
+/* the accent mark on the top left corner of every panel */
+.panel::before {
+  content: "";
+  position: absolute;
+  left: -1;
+  top: -1;
+  width: 1.4rem;
+  height: 2;
+  background-color: var(--accent);
 }
 
-/* pause menu */
-.pause { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background-color: #00000090; align-items: center; justify-content: center }
-.pause.hidden { display: none }
-.menu { width: 280; gap: 8; padding: 20; border-radius: 10; background-color: #141a24f0; border: 1 solid var(--hud-line) }
-.title { font-size: 24; font-weight: bold; align-self: center; margin-bottom: 8 }
-.item { padding: 10 14; border-radius: 6; background-color: #ffffff10; cursor: pointer; transition: background-color 0.12s }
-.item:hover { background-color: var(--dial-fill) }
-.hint { color: var(--hud-dim); font-size: 11; margin-top: 8; align-self: center }
+.label, .eyebrow, .unit, .weapon, .ability-name, .map-zone, .sheet-title, .menu-eyebrow, .tip-rarity {
+  font-size: 0.62rem;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: var(--dim);
+}
+.big {
+  font-size: 2.6rem;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--fg);
+}
+/* key hints: a key cap, then what it does */
+.hints { flex-direction: row; align-items: center; justify-content: center; gap: 0.4rem }
+.hints text { font-size: 0.66rem; color: var(--dim); letter-spacing: 0.04em }
+.hints .kbd { padding: 0 0.35rem; border-width: 1; border-color: #ffffff38; border-radius: 2; font-weight: bold; color: var(--fg) }
+.hints .kbd.next { margin-left: 0.8rem }
+
+/* ---- objectives, top left ---- */
+
+.objectives { left: var(--safe); top: var(--safe); width: 18.5rem; flex-direction: column; gap: 0.45rem }
+.eyebrow { color: var(--accent); margin-bottom: 0.15rem }
+.goal { flex-direction: row; align-items: center; gap: 0.55rem }
+.goal-name { flex-grow: 1; font-size: 0.8rem; color: var(--fg) }
+.goal-meta { font-size: 0.72rem; font-variant-numeric: tabular-nums; color: var(--dim) }
+.goal.main .goal-name { font-size: 0.95rem; font-weight: bold }
+.goal.main .goal-meta { color: var(--accent); font-weight: bold }
+.check { width: 0.62rem; height: 0.62rem; border-width: 1; border-color: #ffffff60; border-radius: 1 }
+.goal.done .check { background-color: var(--accent); border-color: var(--accent) }
+.goal.done .goal-name { color: var(--dim); text-decoration: line-through }
+.goal.done .goal-meta { color: var(--dim) }
+.goal.progress .check { border-color: var(--accent) }
+
+/* ---- compass, top middle ---- */
+
+.compass {
+  position: absolute;
+  top: var(--safe);
+  left: calc(50% - 13rem);
+  width: 26rem;
+  height: 2.1rem;
+  overflow: hidden;
+  border-radius: var(--corner);
+  border-width: 1;
+  border-color: var(--line);
+  background-color: #0b1219a0;
+  background-gradient-to: #060a10c8;
+}
+/* 48 marks, one each 15 degrees from -180; the game moves the row */
+.compass-marks { position: absolute; left: calc(50% - 1rem); top: 0; height: 100%; flex-direction: row }
+.mark { flex-shrink: 0; width: 2rem; height: 100%; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 0.25rem; gap: 0.15rem }
+.mark text { white-space: nowrap; font-size: 0.55rem; color: var(--dim); font-variant-numeric: tabular-nums }
+.mark.cardinal text { font-size: 0.85rem; font-weight: bold; color: var(--fg) }
+.mark.half text { font-size: 0.66rem; font-weight: bold; color: #c4d0da }
+.mark.north text { color: var(--accent) }
+.mark::after { content: ""; width: 1; height: 0.3rem; background-color: #ffffff40 }
+.mark.cardinal::after { height: 0.45rem; background-color: #ffffffa0 }
+.compass-needle { position: absolute; left: calc(50% - 1px); top: 0; width: 2; height: 0.5rem; background-color: var(--accent); box-shadow: 0 0 0.4rem #5ce1e6b0 }
+.compass-heading {
+  position: absolute;
+  top: calc(var(--safe) + 2.35rem);
+  left: calc(50% - 1.3rem);
+  width: 2.6rem;
+  text-align: center;
+  font-size: 0.66rem;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+/* ---- minimap and kill feed, top right ---- */
+
+.right-column { position: absolute; right: var(--safe); top: var(--safe); flex-direction: column; align-items: flex-end; gap: 0.9rem }
+.minimap { position: relative; padding: 0.4rem; flex-direction: column; gap: 0.4rem }
+.map { width: 11.5rem; height: 11.5rem; overflow: hidden; border-radius: 2; background-color: #08141c; background-gradient-to: #050b10 }
+.map-line { position: absolute; background-color: #a8e6ff12 }
+.map-line.h1, .map-line.h2, .map-line.h3 { left: 0; right: 0; height: 1 }
+.map-line.v1, .map-line.v2, .map-line.v3 { top: 0; bottom: 0; width: 1 }
+.map-line.h1 { top: 25% } .map-line.h2 { top: 50% } .map-line.h3 { top: 75% }
+.map-line.v1 { left: 25% } .map-line.v2 { left: 50% } .map-line.v3 { left: 75% }
+.map-ring { position: absolute; left: 20%; top: 20%; width: 60%; height: 60%; border-radius: 4rem; border-width: 1; border-color: #a8e6ff22 }
+.map-goal { position: absolute; left: 72%; top: 18%; width: 0.6rem; height: 0.6rem; border-width: 2; border-color: var(--accent); transform: rotate(45deg); box-shadow: 0 0 0.5rem #5ce1e6a0 }
+.map-enemy { position: absolute; width: 0.42rem; height: 0.42rem; border-radius: 0.21rem; background-color: var(--warn); box-shadow: 0 0 0.4rem #ff5a52c0 }
+.map-enemy.e1 { left: 30%; top: 28% } .map-enemy.e2 { left: 64%; top: 62% } .map-enemy.e3 { left: 22%; top: 70% }
+.map-player { position: absolute; left: 50%; top: 50%; width: 0; height: 0 }
+.map-arrow { position: absolute; left: -0.3rem; top: -0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 0.3rem; background-color: var(--fg); box-shadow: 0 0 0 0.25rem #5ce1e650 }
+.map-footer { flex-direction: row; justify-content: space-between; align-items: baseline; padding: 0 0.15rem }
+.map-zone { color: var(--fg) }
+.map-coords { font-size: 0.6rem; font-variant-numeric: tabular-nums; color: var(--dim) }
+
+.feed { flex-direction: column; align-items: flex-end; gap: 0.3rem }
+.feed-entry {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--corner);
+  background-color: #0b1219c0;
+  animation: feed-in 280ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+.feed-entry::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2; background-color: var(--accent) }
+.feed-entry.out { animation: feed-out 320ms cubic-bezier(0.5, 0, 0.75, 0) forwards }
+.feed-entry text { font-size: 0.72rem }
+.feed-who { font-weight: bold; color: var(--accent) }
+.feed-how { padding: 0 0.3rem; border-width: 1; border-color: #ffffff22; border-radius: 2; font-size: 0.56rem; font-weight: bold; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim) }
+.feed-entry.crit .feed-how { border-color: #ffc54d66 }
+.feed-entry.crit .feed-how { color: var(--crit) }
+.feed-whom { color: var(--fg) }
+.feed-score { font-weight: bold; font-variant-numeric: tabular-nums; color: var(--accent) }
+@keyframes feed-in {
+  from { transform: translateX(40%); opacity: 0 }
+  to { transform: translateX(0%); opacity: 1 }
+}
+@keyframes feed-out {
+  from { transform: translateX(0%); opacity: 1 }
+  to { transform: translateX(30%); opacity: 0 }
+}
+
+/* ---- crosshair and damage numbers, the middle ---- */
+
+.crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none }
+/* no crosshair under an open menu */
+#hud:has(> .overlay:not(.hidden)) .crosshair { visibility: hidden }
+.hair { position: absolute; background-color: #ffffffe8; box-shadow: 0 0 0 1px #00000070; transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1) }
+.hair.up, .hair.down { left: -1px; width: 2; height: 0.6rem }
+.hair.left, .hair.right { top: -1px; width: 0.6rem; height: 2 }
+.hair.up { top: -1.05rem } .hair.down { top: 0.45rem }
+.hair.left { left: -1.05rem } .hair.right { left: 0.45rem }
+.crosshair.firing .hair { transition: transform 50ms ease-out }
+.crosshair.firing .up { transform: translateY(-5px) }
+.crosshair.firing .down { transform: translateY(5px) }
+.crosshair.firing .left { transform: translateX(-5px) }
+.crosshair.firing .right { transform: translateX(5px) }
+.pip { position: absolute; left: -2px; top: -2px; width: 4; height: 4; border-radius: 2; background-color: var(--accent); box-shadow: 0 0 0 1px #00000070 }
+.hitmark { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 260ms ease-out }
+.hit-bar { position: absolute; left: -0.9rem; top: -1px; width: 1.8rem; height: 2; background-color: #ffffff }
+.hit-bar.a { transform: rotate(45deg) } .hit-bar.b { transform: rotate(-45deg) }
+.crosshair.hit .hitmark { opacity: 1; transition: opacity 40ms }
+.crosshair.crit .hit-bar { background-color: var(--crit) }
+
+#damage-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none }
+/* a number is two texts: a dark copy one pixel down for contrast, and
+   the number itself */
+.damage { position: absolute; animation: damage-pop 900ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards }
+.damage text { white-space: nowrap; font-size: 1.35rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--fg) }
+.damage .shade { position: absolute; left: 2px; top: 2px; color: #000000b0 }
+.damage.crit text { font-size: 2rem; color: var(--crit) }
+.damage.crit .shade { color: #2a1600c0 }
+.damage.crit { animation: crit-pop 1000ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards }
+@keyframes damage-pop {
+  0% { transform: translate(-50%, -50%) scale(0.5); opacity: 0 }
+  12% { transform: translate(-50%, -90%) scale(1.2); opacity: 1 }
+  28% { transform: translate(-50%, -110%) scale(1); opacity: 1 }
+  70% { transform: translate(-50%, -190%) scale(1); opacity: 1 }
+  100% { transform: translate(-50%, -260%) scale(0.85); opacity: 0 }
+}
+@keyframes crit-pop {
+  0% { transform: translate(-50%, -50%) scale(0.4) rotate(-8deg); opacity: 0 }
+  14% { transform: translate(-50%, -80%) scale(1.45) rotate(-4deg); opacity: 1 }
+  30% { transform: translate(-50%, -100%) scale(1) rotate(0deg); opacity: 1 }
+  72% { transform: translate(-50%, -170%) scale(1) rotate(0deg); opacity: 1 }
+  100% { transform: translate(-50%, -230%) scale(0.9) rotate(0deg); opacity: 0 }
+}
+
+/* ---- the red edges of low health ---- */
+
+.vignette { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 400ms ease-out }
+.vignette.on { opacity: 1; animation: danger 1.1s ease-in-out infinite }
+/* four gradient boxes; the side ones are turned a quarter, as gradients
+   only run from top to bottom. The end colour keeps an alpha of 1: a
+   fully clear end colour means no gradient. */
+.edge { position: absolute; background-color: #ff2b2b58; background-gradient-to: #ff2b2b01 }
+.edge.top { left: 0; top: 0; width: 100vw; height: 16vh }
+.edge.bottom { left: 0; bottom: 0; width: 100vw; height: 16vh; transform: rotate(180deg) }
+.edge.left { left: calc(8vh - 50vh); top: calc(50vh - 8vh); width: 100vh; height: 16vh; transform: rotate(-90deg) }
+.edge.right { left: calc(100vw - 8vh - 50vh); top: calc(50vh - 8vh); width: 100vh; height: 16vh; transform: rotate(90deg) }
+@keyframes danger { 0% { opacity: 1 } 50% { opacity: 0.45 } 100% { opacity: 1 } }
+
+/* ---- shield and health, bottom left ---- */
+
+.vitals { left: var(--safe); bottom: var(--safe); width: 21rem; flex-direction: row; align-items: center; gap: 1rem }
+.vital-number { flex-direction: column; align-items: flex-start; width: 4.6rem }
+.unit { margin-top: 0.2rem }
+.bars { flex-grow: 1; flex-direction: column; gap: 0.5rem }
+.bar-row { flex-direction: column; gap: 0.25rem }
+.bar { height: 0.7rem; background-color: #ffffff12; overflow: hidden }
+.bar.shield { height: 0.42rem }
+.fill, .chip { position: absolute; left: 0; top: 0; height: 100%; width: 100% }
+.fill { transition: width 180ms cubic-bezier(0.2, 0.8, 0.2, 1) }
+/* the lost part stays a moment, then shrinks after the fill */
+.chip { transition: width 450ms cubic-bezier(0.4, 0, 0.2, 1) 550ms }
+.health .fill { background-color: #f2f7fa; background-gradient-to: #c9d6de }
+.health .chip { background-color: var(--warn) }
+.shield .fill { background-color: #8ef0f3; background-gradient-to: #3fc6cc }
+.shield .chip { background-color: #ffffffd0 }
+/* 10 segments: 9 thin gaps over the bar */
+.ticks { position: absolute; left: 0; top: 0; width: 100%; height: 100%; flex-direction: row; justify-content: space-evenly }
+.tick { width: 2; height: 100%; background-color: #070b10 }
+.vitals.low .big { color: var(--warn) }
+.vitals.low .health .fill { background-color: var(--warn); background-gradient-to: #c7372f; animation: low-pulse 0.9s ease-in-out infinite }
+.vitals.low::before { background-color: var(--warn) }
+.vitals.low .health .chip { background-color: #ffd9d4 }
+@keyframes low-pulse { 0% { opacity: 1 } 50% { opacity: 0.55 } 100% { opacity: 1 } }
+
+/* ---- abilities, bottom middle ---- */
+
+.abilities { position: absolute; left: 0; right: 0; bottom: var(--safe); flex-direction: row; justify-content: center; gap: 1.6rem; pointer-events: none }
+.ability { flex-direction: column; align-items: center; width: 4.4rem }
+cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: bold }
+.ring-flash { position: absolute; left: 0.5rem; top: 0; width: 3.4rem; height: 3.4rem; border-radius: 1.7rem; border-width: 2; border-color: var(--accent); opacity: 0 }
+.ability.ready .ring-flash { animation: ready-flash 650ms cubic-bezier(0.2, 0.8, 0.3, 1) }
+@keyframes ready-flash {
+  from { transform: scale(0.95); opacity: 1 }
+  to { transform: scale(1.55); opacity: 0 }
+}
+.key {
+  margin-top: 0.45rem;
+  padding: 0.05rem 0.4rem;
+  border-width: 1;
+  border-color: #ffffff40;
+  border-radius: 2;
+  background-color: #0b1219d0;
+  font-size: 0.66rem;
+  font-weight: bold;
+  color: var(--fg);
+}
+.ability.ready .key { border-color: var(--accent); color: var(--accent) }
+.ability-name { margin-top: 0.25rem; font-size: 0.56rem }
+
+/* ---- weapon and ammo, bottom right ---- */
+
+.ammo { right: var(--safe); bottom: var(--safe); flex-direction: column; align-items: flex-end; gap: 0.3rem; min-width: 12rem }
+.ammo-count { flex-direction: row; align-items: baseline; gap: 0.45rem }
+.reserve { font-size: 1.05rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--dim) }
+.reserve::before { content: "/ "; color: #ffffff40 }
+.pips { flex-direction: row; gap: 0.12rem; margin-top: 0.15rem }
+.pip-ammo { width: 0.2rem; height: 0.65rem; background-color: #eef3f7d0 }
+.pip-ammo.spent { background-color: #ffffff18 }
+.ammo.low .big { color: var(--warn) }
+.ammo.low .pip-ammo { background-color: var(--warn) }
+.ammo.low .pip-ammo.spent { background-color: #ffffff18 }
+.reload { display: none; font-size: 0.66rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--warn) }
+.ammo.reloading .reload { display: flex; animation: blink 0.6s ease-in-out infinite }
+.ammo.reloading .pips { display: none }
+@keyframes blink { 0% { opacity: 1 } 50% { opacity: 0.3 } 100% { opacity: 1 } }
+
+/* ---- overlays: the pause menu and the inventory ---- */
+
+.overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; align-items: center; justify-content: center; background-color: #02050ab8; animation: fade-in 180ms ease-out }
+.overlay.hidden { display: none }
+@keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes rise-in {
+  from { transform: translateY(12px); opacity: 0 }
+  to { transform: translateY(0px); opacity: 1 }
+}
+
+.menu { width: 21rem; flex-direction: column; gap: 0.35rem; animation: rise-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) }
+.menu-eyebrow { color: var(--accent) }
+.menu-title { font-size: 2.6rem; font-weight: bold; letter-spacing: 0.24em; text-transform: uppercase; margin-bottom: 1rem }
+.item {
+  flex-direction: row;
+  padding: 0.7rem 1.1rem;
+  border-radius: var(--corner);
+  border-width: 1;
+  border-color: #ffffff10;
+  background-color: #0b1219e0;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+.item::before { content: ""; position: absolute; left: -1; top: -1; bottom: -1; width: 0; background-color: var(--accent); transition: width 160ms cubic-bezier(0.2, 0.8, 0.2, 1) }
+.item text { font-size: 0.9rem; font-weight: bold; letter-spacing: 0.12em; text-transform: uppercase; color: #c4d0da; transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), color 140ms }
+.item.focused { background-color: var(--accent-soft); border-color: #5ce1e680 }
+.item.focused::before { width: 3 }
+.item.focused text { color: var(--fg); transform: translateX(6px) }
+.menu .hints { margin-top: 1.1rem; justify-content: flex-start }
+
+.inventory { position: relative; flex-direction: column; gap: 0.8rem; padding: 1.1rem 1.2rem }
+.sheet-head { flex-direction: row; justify-content: space-between; align-items: baseline }
+.sheet-title { font-size: 0.9rem; color: var(--fg) }
+.sheet-meta { font-size: 0.7rem; font-variant-numeric: tabular-nums; color: var(--dim) }
+/* 6 by 4 slots */
+.slots { width: 27.2rem; flex-direction: row; flex-wrap: wrap; gap: 0.4rem }
+.slot {
+  width: 4.2rem;
+  height: 4.2rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--corner);
+  border-width: 1;
+  border-color: #ffffff14;
+  background-color: #ffffff06;
+  cursor: pointer;
+  transition: border-color 120ms ease-out, transform 120ms ease-out;
+}
+.slot-code { font-size: 1.1rem; font-weight: bold; letter-spacing: 0.04em; color: var(--fg) }
+.slot-count { position: absolute; right: 0.3rem; bottom: 0.2rem; font-size: 0.6rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--dim) }
+.slot.item-slot::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2; background-color: var(--rarity) }
+.slot:hover { border-color: #ffffff50 }
+.slot.selected { border-width: 2; border-color: var(--accent); box-shadow: 0 0 0.9rem #5ce1e650; transform: scale(1.04) }
+.common { --rarity: #a9b4be }
+.uncommon { --rarity: #5fd16a }
+.rare { --rarity: #4c9dff }
+.epic { --rarity: #b46cff }
+.legendary { --rarity: #ffb03b }
+.slot.common { background-color: #a9b4be0a; background-gradient-to: #a9b4be1e }
+.slot.uncommon { background-color: #5fd16a0a; background-gradient-to: #5fd16a26 }
+.slot.rare { background-color: #4c9dff0c; background-gradient-to: #4c9dff2c }
+.slot.epic { background-color: #b46cff0c; background-gradient-to: #b46cff30 }
+.slot.legendary { background-color: #ffb03b0c; background-gradient-to: #ffb03b30 }
+
+/* the game places the tooltip beside the selected slot */
+.tooltip {
+  position: absolute;
+  z-index: 10;
+  width: 14rem;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--corner);
+  border-width: 1;
+  border-color: var(--line);
+  background-color: #0d151e;
+  background-gradient-to: #080d13;
+  box-shadow: 0 0.4rem 1.4rem #000000a0;
+}
+.tooltip::before { content: ""; position: absolute; left: -1; right: -1; top: -1; height: 2; background-color: var(--rarity) }
+.tooltip.empty { display: none }
+.tip-name { font-size: 0.95rem; font-weight: bold; color: var(--rarity) }
+.tip-text { margin-top: 0.3rem; font-size: 0.74rem; line-height: 1.4; color: #c4d0da }
+
+/* less motion when the user asked for it: no animations or transitions */
+#hud.calm * { transition: none; animation: none }
