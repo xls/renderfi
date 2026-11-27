@@ -358,6 +358,35 @@ enum Visit {
 }
 
 /// What the display list does when it leaves a node (bits).
+/// A box as (x0, y0, x1, y1), for culling: the parts of the display list
+/// that are outside the clip around them are not made (see `FrameState::ink_of`).
+type Bounds = [f32; 4];
+/// Everything: what a subtree with a transform or a shadow may draw, and
+/// the clip where nothing is culled.
+const ALL: Bounds = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+/// Nothing.
+const NO_INK: Bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+/// Room around a box for what is drawn just outside it (edges that are
+/// smoothed, boxes snapped to pixels).
+const CULL_MARGIN: f32 = 4.0;
+
+fn bounds_of(r: Rect) -> Bounds {
+    [r.x, r.y, r.x + r.width, r.y + r.height]
+}
+
+fn union(a: Bounds, b: Bounds) -> Bounds {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+fn intersection(a: Bounds, b: Bounds) -> Bounds {
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
+/// True when `ink` (layout coordinates), moved by `off`, is all outside `clip`.
+fn outside(ink: Bounds, off: (f32, f32), clip: Bounds) -> bool {
+    ink[0] - off.0 - CULL_MARGIN >= clip[2] || ink[2] - off.0 + CULL_MARGIN <= clip[0] || ink[1] - off.1 - CULL_MARGIN >= clip[3] || ink[3] - off.1 + CULL_MARGIN <= clip[1]
+}
+
 const POP_CLIP: u8 = 1;
 const POP_TRANSFORM: u8 = 2;
 
@@ -556,6 +585,8 @@ pub(crate) struct FrameState {
     /// Some node was `transform-style: preserve-3d` (it stays set): a
     /// transformed node then looks at its parent (space3d.rs).
     pub(crate) spaces: bool,
+    /// What each subtree can draw, for culling (see `ink_of`): (epoch, bounds).
+    ink: Vec<(u32, Bounds)>,
     warnings: Vec<String>,
     warned: HashSet<String>,
     /// `svg` and `image` nodes laid out without their image: (node, src,
@@ -1781,6 +1812,11 @@ struct Adapter<'a> {
     out: &'a RefCell<Local>,
     /// The boxes inside text nodes laid out in this update.
     inline: RefCell<FastMap<NodeId, InlineChild>>,
+    /// Sizes of plain text nodes measured in this layout, by (node, known
+    /// width, known height, available width): the layout asks again for
+    /// the same text with other heights or parent sizes, which text does
+    /// not depend on.
+    measured: RefCell<FastMap<(NodeId, u32, u32, u32), L::Size<f32>>>,
     /// How many layouts on the side are running (they nest).
     nested: std::cell::Cell<u32>,
     /// Caches for layouts on the side, see `Adapter::side`.
@@ -1824,6 +1860,7 @@ impl<'a> Adapter<'a> {
             images: inputs.images,
             out,
             inline: RefCell::default(),
+            measured: RefCell::default(),
             nested: Default::default(),
             scratch,
             text_cache,
@@ -2161,6 +2198,39 @@ fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<Ty
     Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
 }
 
+impl Adapter<'_> {
+    /// `measure` for a text node.
+    fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
+        let p = self.pieces(node);
+        let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
+        let max_width = match (known.width, available.width) {
+            _ if one_line => None,
+            (Some(w), _) => Some(w),
+            (None, L::AvailableSpace::Definite(w)) => Some(w),
+            (None, L::AvailableSpace::MaxContent) => None,
+            (None, L::AvailableSpace::MinContent) => {
+                // min-content: the widest word or box
+                let w = p
+                    .list
+                    .iter()
+                    .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
+                    .map(|(word, p)| {
+                        let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
+                        self.text_cache.borrow_mut().layout(self.fonts, &set, &one, &[], ts, Widths::default()).width
+                    })
+                    .chain(p.inlines.iter().map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width))
+                    .fold(0.0f32, f32::max);
+                let h = self.paragraph(&set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
+                return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
+            }
+        };
+        let tl = self.paragraph(&set, &p, ts, Widths::wrap(max_width));
+        // round up so rounding never forces an extra line break
+        let (w, h) = (tl.width.ceil(), tl.height.ceil());
+        Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
+    }
+}
+
 impl L::LayoutTree for &Adapter<'_> {
     type NodeId = NodeId;
 
@@ -2219,34 +2289,25 @@ impl L::LayoutTree for &Adapter<'_> {
             let (w, h) = ((ts.font_size * 10.0).ceil(), (ts.font_size * ts.line_height * 3.0).ceil());
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
-        let p = self.pieces(node);
-        let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
-        let max_width = match (known.width, available.width) {
-            _ if one_line => None,
-            (Some(w), _) => Some(w),
-            (None, L::AvailableSpace::Definite(w)) => Some(w),
-            (None, L::AvailableSpace::MaxContent) => None,
-            (None, L::AvailableSpace::MinContent) => {
-                // min-content: the widest word or box
-                let w = p
-                    .list
-                    .iter()
-                    .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
-                    .map(|(word, p)| {
-                        let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
-                        self.text_cache.borrow_mut().layout(self.fonts, &set, &one, &[], ts, Widths::default()).width
-                    })
-                    .chain(p.inlines.iter().map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width))
-                    .fold(0.0f32, f32::max);
-                let h = self.paragraph(&set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
-                return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
-            }
+        // a plain text (no spans, no boxes inside): asked before in this layout?
+        let plain = self.ctx.node(node).is_some_and(|n| n.children.is_empty());
+        let bits = |v: Option<f32>| v.map_or(u32::MAX, f32::to_bits);
+        let avail = match available.width {
+            L::AvailableSpace::Definite(w) => w.to_bits(),
+            L::AvailableSpace::MinContent => u32::MAX,
+            L::AvailableSpace::MaxContent => u32::MAX - 1,
         };
-        let tl = self.paragraph(&set, &p, ts, Widths::wrap(max_width));
-        // round up so rounding never forces an extra line break
-        let (w, h) = (tl.width.ceil(), tl.height.ceil());
-        Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
+        let key = (node, bits(known.width), bits(known.height), avail);
+        if plain && let Some(&size) = self.measured.borrow().get(&key) {
+            return Some(size);
+        }
+        let size = self.measure_text(node, known, available, set, ts);
+        if plain && let Some(size) = size {
+            self.measured.borrow_mut().insert(key, size);
+        }
+        size
     }
+
     /// The baseline of the first text line of a text node (or the one a
     /// native widget names), for `align-items: baseline`.
     fn baseline(&self, node: NodeId, size: L::Size<f32>) -> Option<f32> {
@@ -4603,6 +4664,81 @@ impl FrameState {
         self.kept.len()
     }
 
+    /// What the subtree of `id` can draw, in layout coordinates
+    /// (scrolling not applied): its boxes and its text. `ALL` when that is
+    /// not known (a transform, a shadow, an effect inside). Kept in `ink`
+    /// until the next update (`epoch`).
+    fn ink_of(&self, ctx: &Context, ink: &mut Vec<(u32, Bounds)>, id: NodeId) -> Bounds {
+        let epoch = self.epoch;
+        let get = |ink: &Vec<(u32, Bounds)>, n: NodeId| n.index().and_then(|i| ink.get(i)).filter(|e| e.0 == epoch).map(|e| e.1);
+        if let Some(b) = get(ink, id) {
+            return b;
+        }
+        let canvas = ctx.registry().find(atoms::CANVAS);
+        // (children first: (node, its children are done))
+        let mut todo = vec![(id, false)];
+        while let Some((n, done)) = todo.pop() {
+            let Some(i) = n.index() else { continue };
+            if get(ink, n).is_some() {
+                continue;
+            }
+            let l = self.layout(n);
+            // (a clipping node's children draw inside its box)
+            let below = l.is_some_and(|l| l.style.layout.display != L::Display::None && !l.is_span && !l.style.paint.clip);
+            let children = ctx.node(n).map_or(&[][..], |x| &x.children);
+            if !done && below && children.iter().any(|&c| get(ink, c).is_none()) {
+                todo.push((n, true));
+                todo.extend(children.iter().map(|&c| (c, false)));
+                continue;
+            }
+            let mut b = match l {
+                None => NO_INK,
+                Some(l) if l.style.layout.display == L::Display::None || l.is_span => NO_INK,
+                Some(l) => self.own_ink(ctx, n, l, canvas),
+            };
+            if below && b != ALL {
+                for &c in children {
+                    b = union(b, get(ink, c).unwrap_or(ALL));
+                }
+            }
+            if ink.len() <= i {
+                ink.resize(i + 1, (u32::MAX, NO_INK));
+            }
+            ink[i] = (epoch, b);
+        }
+        get(ink, id).unwrap_or(ALL)
+    }
+
+    /// What node `id` itself can draw (see `ink_of`).
+    fn own_ink(&self, ctx: &Context, id: NodeId, l: &NodeLayout, canvas: Option<TypeId>) -> Bounds {
+        let ps = &l.style.paint;
+        // drawn somewhere else than its box, or past it
+        if l.placing().is_some()
+            || ps.transform.is_some()
+            || ps.effects.is_some()
+            || ps.deco.is_some()
+            || l.clip().is_some()
+            || l.child_space().is_some()
+            || l.layout_animating
+            || l.transform_animating
+            || self.glides.offset(id).is_some()
+            || (!self.sticky.is_empty() && self.sticky.contains(&id))
+            || (canvas.is_some() && is_kind(ctx, id, canvas))
+        {
+            return ALL;
+        }
+        let mut b = bounds_of(l.rect);
+        if let Some(t) = &l.text {
+            // text may stick out of its box, on either side (centered),
+            // and a glyph out of its line
+            let c = l.content;
+            let m = l.style.text.font_size * 0.5;
+            let (ex, ey) = ((t.width - c.width).max(0.0) + m, (t.height - c.height).max(0.0) + m);
+            b = union(b, [c.x - ex, c.y - ey, c.x + c.width + ex, c.y + c.height + ey]);
+        }
+        b
+    }
+
     pub fn display_list(
         &mut self,
         ctx: &Context,
@@ -4637,6 +4773,7 @@ impl FrameState {
         // a subtree (a render target) is not.
         let mut keep = self.paint_root.is_none() && !self.flat;
         let mut kept = std::mem::take(&mut self.kept);
+        let mut ink = std::mem::take(&mut self.ink);
         if keep {
             let fresh = ctx.paint_version() == self.styled_paint && ctx.layout_version() == self.layout_key.0;
             // Recorded for every list: the edited field and the container
@@ -4659,12 +4796,22 @@ impl FrameState {
             // The field after it, `quiet`: nothing is kept of the node or
             // looked up for it (kept.rs: it moves, or the list is built in
             // one piece).
-            let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep)];
-            while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet)) = stack.pop() {
+            // The last field, `clip`: the clip around the node, in the
+            // list's coordinates. A node whose subtree draws only outside
+            // it is not visited (a long list in a scroll container costs
+            // what shows). Not with nodes drawn out of tree order, 3D,
+            // native widgets, or for a subtree's list.
+            let cull = self.paint_root.is_none() && !layered && !self.spaces && native.is_none();
+            let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
+            let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view)];
+            while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet, clip)) = stack.pop() {
+                if leave == 0 && clip != ALL && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
+                    continue;
+                }
                 // A node entered in tree order: its kept piece, if it holds.
                 // (A lifted node is drawn from its layer, never from a piece
                 // of its own: it is part of the piece of the layer's node.)
-                let above = crate::kept::Above { opacity: parent_opacity, off, snapping };
+                let above = crate::kept::Above { opacity: parent_opacity, off, snapping, clip };
                 if leave == 0 && !quiet && !(layered && self.lifted.contains(&id)) {
                     match kept.reuse(id, above) {
                         crate::kept::Reuse::Piece(piece) => {
@@ -4835,7 +4982,7 @@ impl FrameState {
                                 leave |= CLOSE_KEPT;
                             }
                             if leave & (POPS | CLOSE_KEPT) != 0 {
-                                stack.push((id, op, off, leave, snapping, NodeId::NULL, quiet));
+                                stack.push((id, op, off, leave, snapping, NodeId::NULL, quiet, ALL));
                             }
                             continue;
                         }
@@ -4938,15 +5085,24 @@ impl FrameState {
                     leave |= CLOSE_KEPT;
                 }
                 if leave & (POPS | CLOSE_KEPT) != 0 {
-                    stack.push((id, op, off, leave, snapping, NodeId::NULL, quiet));
+                    stack.push((id, op, off, leave, snapping, NodeId::NULL, quiet, ALL));
                 }
+                // the clip of the children: in a transform or a layer the
+                // coordinates are others (nothing is culled there)
+                let clip = if leave & (POP_TRANSFORM | POP_LAYER) != 0 {
+                    ALL
+                } else if ps.clip {
+                    intersection(clip, bounds_of(r))
+                } else {
+                    clip
+                };
                 // what is below a scroll container that scrolled moves
                 let quiet = quiet || (ps.clip && kept.scrolled(id));
                 // a lifted node below `id`: straight to it when it is a
                 // child, else through the nodes between
                 let toward = |to: NodeId| {
                     let next = child_toward(ctx, id, to);
-                    if next == to { (to, op, child_off, LIFTED, snapping, NodeId::NULL, quiet) } else { (next, op, child_off, PASS, snapping, to, quiet) }
+                    if next == to { (to, op, child_off, LIFTED, snapping, NodeId::NULL, quiet, ALL) } else { (next, op, child_off, PASS, snapping, to, quiet, ALL) }
                 };
                 if pass {
                     stack.push(toward(target));
@@ -4955,7 +5111,7 @@ impl FrameState {
                 let Some(n) = ctx.node(id) else { continue };
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
                 // (the stack gives back the last entry first)
-                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL, quiet) } else { toward(e.node) };
+                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
                 }
@@ -4963,13 +5119,14 @@ impl FrameState {
                 // in a 3D space from back to front, else the tree's
                 let ordered = self.paint_order(ctx, scroll, id, l, child_off, spaces.last().filter(|(node, _)| *node == id).map(|(_, m)| m));
                 for &c in ordered.as_deref().unwrap_or(&n.children).iter().rev() {
-                    stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet));
+                    stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet, clip));
                 }
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z < 0).map(lifted));
                 }
             }
         }
+        self.ink = ink;
         for overlay in [&self.debug, &self.highlight] {
             if let Some((node, look, font_set, fonts)) = overlay.as_ref().and_then(|d| Some((d.node?, d.look, d.font_set?, d.fonts.clone()?))) {
                 let label = overlay.as_ref().and_then(|d| d.label.as_deref());

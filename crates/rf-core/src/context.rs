@@ -145,12 +145,25 @@ pub struct Context {
     /// Destroyed nodes, kept while some code wants them (`track_destroyed`):
     /// the C API tells script hosts which nodes went away.
     destroyed: Option<Vec<NodeId>>,
+    /// Changed nodes, kept while some code wants them (`track_changes`).
+    changes: Option<ChangeLog>,
     /// Containers of sandboxed documents: (style scope, app styles reach in).
     /// See `set_document_scope`. Empty in apps without such documents.
     document_scopes: std::collections::HashMap<NodeId, (u32, bool)>,
     /// Class lists in use: nodes with the same `class` share one string
     /// (the rows of a list have the same few).
     class_lists: rf_util::FastSet<Arc<str>>,
+}
+
+/// See `Context::track_changes`.
+#[derive(Default)]
+struct ChangeLog {
+    /// (node, its dirty bits: what changed, see `tree::dirty`)
+    nodes: Vec<(NodeId, u8)>,
+    /// Who took the changes last (0: nobody yet).
+    reader: u64,
+    /// Some changes were dropped since the last `take_changes`.
+    lost: bool,
 }
 
 impl Context {
@@ -176,6 +189,7 @@ impl Context {
             root_changes: 0,
             mode: rf_util::Mode::from_env(cfg!(debug_assertions)),
             destroyed: None,
+            changes: None,
             document_scopes: Default::default(),
             class_lists: Default::default(),
         }
@@ -194,6 +208,38 @@ impl Context {
     /// The nodes destroyed since the last call (empty when not tracking).
     pub fn take_destroyed(&mut self) -> Vec<NodeId> {
         self.destroyed.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Keep a list of the nodes that change from now on (new, moved,
+    /// changed properties: every node a frame finds dirty), until
+    /// `take_changes`. Code that follows the tree between frames (the
+    /// widgets) then looks at these nodes only, not at all of them. Off
+    /// by default.
+    pub fn track_changes(&mut self, on: bool) {
+        match (on, &self.changes) {
+            (true, None) => self.changes = Some(ChangeLog::default()),
+            (false, Some(_)) => self.changes = None,
+            _ => {}
+        }
+    }
+
+    /// The nodes that changed since the last call by `reader` (a number
+    /// the caller picks; may name destroyed nodes, and a node more than
+    /// once), with their dirty bits (`tree::dirty`: what changed). None when the list is not complete: tracking is off, it
+    /// just started, another reader took the changes in between, or so
+    /// many piled up that they were dropped. The caller then looks at all
+    /// nodes.
+    pub fn take_changes(&mut self, reader: u64) -> Option<Vec<(NodeId, u8)>> {
+        let log = self.changes.as_mut()?;
+        let complete = log.reader == reader && !log.lost;
+        (log.reader, log.lost) = (reader, false);
+        let mut nodes = std::mem::take(&mut log.nodes);
+        if !complete {
+            return None;
+        }
+        // (and the ones changed since the last frame)
+        nodes.extend(self.tree.changed().iter().filter_map(|&id| Some((id, self.tree.get(id)?.dirty))));
+        Some(nodes)
     }
 
     /// True on the owner thread.
@@ -320,6 +366,17 @@ impl Context {
 
     /// Clear dirty bits after a frame used them.
     pub fn clear_dirty(&mut self) {
+        if let Some(log) = &mut self.changes {
+            // (nobody reads them: keep the memory bounded)
+            if log.nodes.len() > 4 * self.tree.len() + 4096 {
+                log.nodes = Vec::new();
+                log.lost = true;
+            }
+            if !log.lost {
+                let tree = &self.tree;
+                log.nodes.extend(tree.changed().iter().filter_map(|&id| Some((id, tree.get(id)?.dirty))));
+            }
+        }
         self.tree.clear_dirty();
     }
 

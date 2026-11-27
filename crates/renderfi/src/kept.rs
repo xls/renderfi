@@ -4,7 +4,7 @@
 //! of one node and everything below it, in a list of its own; the list
 //! around it refers to it with one `Cmd::List`. A piece is used again as
 //! long as nothing in its subtree changed and the values it got from above
-//! (opacity, offset, snapping) are the same. So a new list costs what
+//! (opacity, offset, snapping, the clip around it) are the same. So a new list costs what
 //! changed, plus the path from there to the root.
 //!
 //! A piece always has offset zero: its commands are the very commands a
@@ -59,12 +59,19 @@ pub(crate) struct Above {
     pub opacity: f32,
     pub off: (f32, f32),
     pub snapping: bool,
+    /// The clip around it (x0, y0, x1, y1): the nodes inside that are all
+    /// outside it are left out of the list.
+    pub clip: [f32; 4],
 }
 
 impl Above {
     /// The same bits (so `-0.0` is not `0.0`: the commands may differ).
     fn same(&self, o: &Above) -> bool {
-        self.opacity.to_bits() == o.opacity.to_bits() && self.off.0.to_bits() == o.off.0.to_bits() && self.off.1.to_bits() == o.off.1.to_bits() && self.snapping == o.snapping
+        self.opacity.to_bits() == o.opacity.to_bits()
+            && self.off.0.to_bits() == o.off.0.to_bits()
+            && self.off.1.to_bits() == o.off.1.to_bits()
+            && self.snapping == o.snapping
+            && self.clip.iter().zip(&o.clip).all(|(a, b)| a.to_bits() == b.to_bits())
     }
 }
 
