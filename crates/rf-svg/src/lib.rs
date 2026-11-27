@@ -263,6 +263,8 @@ pub struct Text {
 }
 
 /// One part of the picture.
+// Shapes are most nodes: they stay unboxed (one allocation less each).
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
     Shape(Item),

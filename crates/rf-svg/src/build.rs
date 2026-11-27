@@ -595,23 +595,22 @@ impl<'a> Builder<'a> {
                 return;
             }
         }
-        if let Some(id) = get(p, "mask").and_then(url_id) {
-            if let Some(mask) = self.mask(id, m, bb, depth) {
-                if mask.nodes.is_empty() {
-                    return;
-                }
-                nodes = vec![group(nodes, Some(mask), Vec::new(), 1.0, BlendMode::Normal)];
+        if let Some(id) = get(p, "mask").and_then(url_id)
+            && let Some(mask) = self.mask(id, m, bb, depth)
+        {
+            if mask.nodes.is_empty() {
+                return;
             }
+            nodes = vec![group(nodes, Some(mask), Vec::new(), 1.0, BlendMode::Normal)];
         }
-        if let Some(id) = get(p, "clip-path").and_then(url_id) {
-            if let Some(clip) = self.clip(id, m, bb, depth) {
-                if clip.nodes.is_empty() {
-                    return;
-                }
-                // a mask group just made can take the clip too: two masks
-                // multiply, so the clip goes around its content
-                nodes = vec![group(nodes, Some(clip), Vec::new(), 1.0, BlendMode::Normal)];
+        // two masks multiply, so the clip simply goes around the mask's group
+        if let Some(id) = get(p, "clip-path").and_then(url_id)
+            && let Some(clip) = self.clip(id, m, bb, depth)
+        {
+            if clip.nodes.is_empty() {
+                return;
             }
+            nodes = vec![group(nodes, Some(clip), Vec::new(), 1.0, BlendMode::Normal)];
         }
         if opacity < 1.0 || blend != BlendMode::Normal {
             if blend == BlendMode::Normal && nodes.len() == 1 && fold_opacity(&mut nodes[0], opacity) {
