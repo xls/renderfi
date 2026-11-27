@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 8
+RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 9
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch
@@ -45,6 +45,7 @@ RF_ERROR_READ_ONLY = -10
 RF_ERROR_INTERNAL = -11
 RF_ERROR_PARSE = -12
 RF_ERROR_BUSY = -13
+RF_ERROR_FEATURE_NOT_PRESENT = -14
 
 RfStructureType = ctypes.c_int32
 RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO = 1
@@ -875,6 +876,33 @@ class RfExtensionProperties(ctypes.Structure):
         if not args and "sType" not in kwargs:
             self.sType = RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES
 
+RfFeatureFlags = ctypes.c_uint32
+RF_FEATURE_WIDGETS_BIT = 1
+RF_FEATURE_CODE_EDITOR_BIT = 2
+RF_FEATURE_LANGUAGE_SERVER_BIT = 4
+RF_FEATURE_TOOLS_BIT = 8
+RF_FEATURE_ACCESSIBILITY_BIT = 16
+RF_FEATURE_SANDBOX_BIT = 32
+RF_FEATURE_COMPONENTS_BIT = 64
+RF_FEATURE_HTML_PRESET_BIT = 128
+RF_FEATURE_INSPECT_BIT = 256
+RF_FEATURE_ANIMATIONS_BIT = 512
+RF_FEATURE_BIDI_BIT = 1024
+RF_FEATURE_COLOR_EMOJI_BIT = 2048
+RF_FEATURE_SYSTEM_FONTS_BIT = 4096
+RF_FEATURE_DEFAULT_FONTS_BIT = 8192
+RF_FEATURE_JPEG_BIT = 16384
+RF_FEATURE_WEBP_BIT = 32768
+RF_FEATURE_GIF_BIT = 65536
+RF_FEATURE_TIFF_BIT = 131072
+RF_FEATURE_BMP_BIT = 262144
+RF_FEATURE_ICO_BIT = 524288
+RF_FEATURE_TGA_BIT = 1048576
+RF_FEATURE_QOI_BIT = 2097152
+RF_FEATURE_PSD_BIT = 4194304
+RF_FEATURE_HDR_BIT = 8388608
+RF_FEATURE_DDS_BIT = 16777216
+
 RfRendererPreference = ctypes.c_int32
 RF_RENDERER_PREFERENCE_AUTO = 0
 RF_RENDERER_PREFERENCE_GPU = 1
@@ -1285,6 +1313,7 @@ _SIGNATURES = {
     "rfGetNodeUserData": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_void_p)]),
     "rfApplyCommands": (RfResult, [RfContext, ctypes.POINTER(RfCommand), ctypes.c_uint32, ctypes.POINTER(RfNode)]),
     "rfGetProcAddress": (RfVoidFunction, [ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfGetFeatures": (RfResult, [ctypes.POINTER(RfFeatureFlags)]),
     "rfEnumerateExtensions": (RfResult, [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfExtensionProperties)]),
     "rfCreateApp": (RfResult, [ctypes.POINTER(RfAppCreateInfo), ctypes.POINTER(RfApp)]),
     "rfDestroyApp": (None, [RfApp]),

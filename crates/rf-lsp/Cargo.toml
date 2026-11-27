@@ -7,8 +7,8 @@ description = "A Language Server Protocol client for the renderfi code editor (n
 
 [dependencies]
 rf-util = { path = "../rf-util" }
-renderfi = { path = "../renderfi" }
-rf-widgets = { path = "../rf-widgets" }
+renderfi = { path = "../renderfi", default-features = false }
+rf-widgets = { path = "../rf-widgets", default-features = false, features = ["code-editor"] }
 rf-syntax = { path = "../rf-syntax" }
 
 # A fake language server that answers from a script, for the tests. It is
@@ -20,4 +20,7 @@ test = false
 doc = false
 
 [dev-dependencies]
+# The tests use renderfi and rf-widgets with their default features.
+renderfi = { path = "../renderfi" }
+rf-widgets = { path = "../rf-widgets" }
 rf-testkit = { path = "../rf-testkit" }

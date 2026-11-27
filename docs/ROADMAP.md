@@ -159,4 +159,5 @@ and the generated bindings must make adding one a pure extension.
 | SVG gaps: clipPath, style, text, inline svg (review 21) | later |
 | Thumbnail grid with a decode budget (review 22) | later |
 | `dist` build profile for shipping (review 15) | done |
+| Cargo features for slim builds: core switches, widget groups, image decoders, tools, a slim C library; `scripts/check_features.sh`; a game HUD example on the core alone | done |
 | fatmap through a bootstrap script instead of a submodule | done |

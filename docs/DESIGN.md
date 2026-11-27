@@ -2802,6 +2802,51 @@ environment from a workspace file, and the inspection socket (8.2).
 policies; no panic, the limits hold, the picture and the hit tests
 outside the container are those of the app without the document.
 
+### 6.5 Cargo features: slim builds
+
+Every optional part of the engine is a Cargo feature, and the default
+features of each crate turn everything on (examples and new users get it
+all). An app turns the defaults off and lists what it uses; the user guide
+page `docs/guide/slim-builds.md` has the list, the presets and a size
+table. The rules:
+
+- **Features only add.** No feature takes something away, so feature
+  unification can never break a build.
+- **Off costs nothing.** A gate sits at the entry point of a part, as
+  `cfg!(feature = "x")` where possible: the code behind it is dead at
+  compile time and the linker drops it, and the gate itself is a constant.
+  Whole modules are `#[cfg]` only where they pull a crate (rf-syntax for
+  the code editor, the tool crates in rf-app, rf-lsp and rf-widgets in the
+  C library). Gates stay small, so other work rarely conflicts with them.
+- **The API stays where it can.** `rf_app::ToolHost` exists without
+  `tools` and does nothing; `Ui::load_document` without `sandbox` says
+  which feature it needs; the inspect and accessibility queries return
+  nothing. Code that uses a part compiles the same both ways, except for
+  types of a crate that is not built (`rf_profiler::Profiler`).
+- **Degrade, do not fail.** No `bidi`: text is laid out left to right.
+  No `color-emoji`: colour fonts draw their outlines in one colour. No
+  `animations`: style changes jump. Markup that names a widget of a group
+  that is off gets an error that names the feature
+  (`Ui::explain_missing_element`, used by rf-widgets for its groups and by
+  the core for the HTML preset).
+- **rf-widgets groups.** `basic` is the router (`Widgets`), popups,
+  tooltips and the form widgets. The other groups (`tree-view`,
+  `data-grid`, `property-grid`, `dock`, `pickers`, `code-editor`,
+  `node-graph`, `skins`) build alone; a group that the router calls into
+  has a stub module of no-ops for when it is off
+  (`rf-widgets/src/widgets/off/`, `rf-widgets/src/off.rs`), so the router
+  keeps one code path. Shared pieces (`reuse.rs`, the CSS-variable helpers
+  in `skin.rs`, `tree.rs`) are built when a group needs them; scroll bars
+  are in the core.
+- **The C ABI.** A spec function can say `feature=<name>`. rf-gen then
+  writes, into `generated.rs`, a stub for builds without that feature that
+  returns `RF_ERROR_FEATURE_NOT_PRESENT`, so every build exports every
+  function and the signature checks still cover all of them.
+  `rfGetFeatures` reports what is in.
+- **Checked before a release.** `scripts/check_features.sh` runs
+  `cargo check` on each crate with no defaults, each feature alone, the
+  presets and everything. It is not part of `cargo test`.
+
 ## 7. Acceptance apps
 
 1. **Modeler**: tools on the left, a toolbar, four 3D views, an inspector with
@@ -3406,6 +3451,9 @@ others do no style or layout work.
 - `scripts/build_c_example.sh` and `scripts/build_cpp_example.sh` build and run
   the C and C++ examples against `librenderfi_c.a`; `examples/python/hello.py`
   uses the generated Python binding.
+- `scripts/check_features.sh` builds the important feature combinations
+  (section 6.5); run it before a release. `scripts/check_features.sh size`
+  also builds the size table of docs/guide/slim-builds.md.
 - `scripts/compile_shaders.sh` rebuilds the SPIR-V after a shader change (the
   `.spv` files are checked in).
 - Vulkan tests with the validation layer and its synchronization checks:

@@ -1,0 +1,15 @@
+[package]
+name = "game-hud"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A game HUD on core renderfi: CSS and markup, one native widget of its own, in a game loop with a fixed tick. No rf-widgets, no tools."
+publish = false
+
+# The "game" preset of docs/guide/slim-builds.md: the core engine with the
+# bundled fonts and CSS animations, PNG images only, a window and the GPU
+# renderer through rf-app, and nothing else.
+[dependencies]
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "animations"] }
+rf-app = { path = "../../crates/rf-app", default-features = false }
+rf-platform = { path = "../../crates/rf-platform" }

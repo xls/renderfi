@@ -97,6 +97,9 @@ pub fn header(spec: &Spec) -> String {
             d.push(' ');
         }
         let _ = write!(d, "[thread: {}{}]", f.thread, if f.read { ", read" } else { "" });
+        if let Some(feature) = &f.feature {
+            let _ = write!(d, " [feature: {feature}]");
+        }
         for p in &f.params {
             if !p.doc.is_empty() || p.len.is_some() || p.optional || p.dir != Dir::In {
                 let dir = match p.dir {

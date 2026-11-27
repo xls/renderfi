@@ -28,7 +28,7 @@
 //! RF_ERROR_BUSY, so a window is never changed while it is in use.
 
 use crate::generated::*;
-use crate::{CContext, after_update, before_update, ctx_ref, fail, guard, owner_ui, str_arg, ui_input, version_supported, version_text};
+use crate::{CContext, after_update, before_update, ctx_ref, fail, guard, str_arg, ui_input, version_supported, version_text};
 use renderfi::{Action, Input, Ui};
 use rf_app::{AppWindow, ProfilerHost, Renderer, WindowUi, rf_access, rf_services};
 use rf_platform as pf;
@@ -311,10 +311,11 @@ pub unsafe extern "C" fn rfDestroyApp(app: RfApp) {
     });
 }
 
+#[cfg(feature = "widgets")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
     guard(|| {
-        let (c, ui) = match unsafe { owner_ui(context) } {
+        let (c, ui) = match unsafe { crate::owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
         };
@@ -326,6 +327,7 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             rf_widgets::register(ui)?;
             ui.set_stylesheet("widgets", rf_widgets::STYLE).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
             // the code editor too, unless rfCodeEditorRegister made it already
+            #[cfg(feature = "code-editor")]
             if c.remote.find_type(c.remote.intern("code-editor")).is_none() {
                 rf_widgets::code::register(ui)?;
             }

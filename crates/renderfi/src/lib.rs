@@ -65,7 +65,7 @@ pub use rf_markup::Diagnostic;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
+pub use rf_render::{DisplayList, FatmapRenderer, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
@@ -77,6 +77,26 @@ pub use rf_text;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
+
+/// The Cargo features of renderfi and whether this build has them (see
+/// docs/guide/slim-builds.md). Image decoders are in [`rf_image::Registry`].
+pub const FEATURES: &[(&str, bool)] = &[
+    ("default-fonts", cfg!(feature = "default-fonts")),
+    ("bidi", cfg!(feature = "bidi")),
+    ("color-emoji", cfg!(feature = "color-emoji")),
+    ("system-fonts", cfg!(feature = "system-fonts")),
+    ("components", cfg!(feature = "components")),
+    ("sandbox", cfg!(feature = "sandbox")),
+    ("html-preset", cfg!(feature = "html-preset")),
+    ("inspect", cfg!(feature = "inspect")),
+    ("accessibility", cfg!(feature = "accessibility")),
+    ("animations", cfg!(feature = "animations")),
+];
+
+/// True when this build of renderfi has the Cargo feature `name`.
+pub fn has_feature(name: &str) -> bool {
+    FEATURES.iter().any(|&(n, on)| n == name && on)
+}
 
 /// Fonts used for the `font-family`, `font-weight` and `font-style`
 /// properties. Make the mono faces the same as `mono` when there are none

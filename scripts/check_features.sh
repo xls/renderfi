@@ -46,7 +46,7 @@ check_crate rf-capi widgets code-editor lsp tools accessibility images
 # the presets of the guide
 check -p slim-builds                     # core + basic widgets, no tools, PNG and JPEG
 check -p game-hud                        # core only, no widgets, no tools
-check -p rf-capi --no-default-features --features "renderfi/default-fonts"   # the slimmest C library
+check -p rf-capi --no-default-features --features default-fonts,animations   # the slimmest C library
 check --workspace --all-targets          # everything
 
 if [ "$failed" != 0 ]; then
@@ -59,23 +59,24 @@ echo "all feature combinations build"
 
 # ---- the size table ---------------------------------------------------------
 # Release builds with the `dist` profile (LTO, one codegen unit, no
-# symbols). Resident memory is the peak while the app shows one frame on
-# the headless platform (no window on the screen) and quits.
-cargo build -q --profile dist -p slim-builds --bin hello --bin slim
+# symbols), each package by itself (so its features are its own). Resident
+# memory is the peak (VmHWM, Linux) while the app shows its first frames on
+# the headless platform, so no window opens on the screen.
+cargo build -q --profile dist -p slim-builds
 cargo build -q --profile dist -p game-hud
 cargo build -q --profile dist -p modeler
 row() {
-    name=$1
     bin=target/dist/$2
-    size=$(wc -c <"$bin")
-    rss=-
-    if [ -x /usr/bin/time ]; then
-        rss=$(RF_PLATFORM=headless RF_AUTOCLOSE_MS=1500 /usr/bin/time -f %M "$bin" 2>&1 >/dev/null | tail -n 1)
-    fi
-    printf '| %-10s | %6.1f MB | %6s MB |\n' "$name" "$(echo "$size / 1048576" | bc -l)" "$(echo "${rss:-0} / 1024" | bc)"
+    RF_PLATFORM=headless RF_AUTOCLOSE_MS=2500 "$bin" >/dev/null 2>&1 &
+    pid=$!
+    sleep 2
+    rss=$(awk '/VmHWM/ { print $2 }' "/proc/$pid/status" 2>/dev/null || echo 0)
+    wait "$pid" || true
+    awk -v name="$1" -v size="$(wc -c <"$bin")" -v rss="${rss:-0}" \
+        'BEGIN { printf "| %-8s | %6.1f MB | %6.1f MB |\n", name, size / 1048576, rss / 1024 }'
 }
-echo "| build      |  binary   | resident  |"
-echo "|------------|-----------|-----------|"
+echo "| build    |  binary   | resident  |"
+echo "|----------|-----------|-----------|"
 row hello hello
 row game-hud game-hud
 row slim slim
