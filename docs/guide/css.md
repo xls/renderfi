@@ -3,6 +3,18 @@
 renderfi follows current CSS and supports a documented subset. If you know CSS, write what you know and check this page for what is missing.
 Bad input never crashes: a bad rule is skipped and reported, a bad value is reported once as a warning (`ui.take_warnings()`).
 
+The differences from the web that matter most:
+
+- Sizes are border-box unless `box-sizing: content-box` says otherwise ([sizes](#sizes)).
+- The default `display` is `flex` (a row). The [HTML preset](porting-from-the-web.md) gives `div`, `p` and the other HTML names their HTML defaults.
+- No tables and no floats: Grid and Flex ([what is not supported](#what-is-not-supported)).
+- `z-index` works on every node; a positioned node without one stays in tree order ([position and stacking](#position-and-stacking)).
+- A column break comes only between children ([columns](#columns)).
+- A box has one overflow mode for both directions ([shorthands](#shorthands)).
+- `inherit` copies the computed value for the text properties and re-applies the parent's declared value for the rest ([keywords](#inherit-initial-unset-revert)).
+- `@container` styles use the sizes of the last layout and settle in the same update ([@container](#container)).
+- `::before` and `::after` are real child nodes ([generated content](#before-and-after)).
+
 ## Where CSS comes from
 
 | source | how | strength |
@@ -892,28 +904,82 @@ A stylesheet that uses none of their longhands pays nothing for the split.
 
 ## What is not supported
 
+renderfi follows modern CSS. Legacy layout (tables, floats) is left out on purpose: Grid and Flex do that work.
+Each row says what you may write, what happens, and what to use.
+
+**Layout**
+
+| you may write | what happens | use instead |
+|---|---|---|
+| `float`, `clear` | unknown property | flex or grid; an inline box in a `text` node for a picture in text |
+| `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid`; the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid; the data-grid widget for big tables |
+| `display: contents`, `inline-grid`, `flow-root`, `list-item` | error | a real box; `inline-flex` or `inline-block` inside text |
+| `grid-template-areas`, `grid-area: name`, `grid-row-start` and the other single grid lines, `subgrid` | unknown property / error | `grid-row` and `grid-column` with line numbers |
+| `break-inside`, `break-before`, `break-after`, text that flows across columns | unknown property; a child stays whole in one column | one node per paragraph (see [columns](#columns)) |
+| `min-content`, `max-content`, `fit-content` in `min-width`, `max-width`, `min-height`, `max-height` | accepted, counts as `auto` | a length; the content sizes work in `width`, `height`, `flex-basis` |
+| `fit-content(200px)` | error | `max-width` with `width: fit-content` |
+| `writing-mode`, `inset-inline` that follows `direction` | unknown property; `inset-inline` is left then right | `left` and `right`; `margin-inline` and `padding-inline` do follow `direction` |
+| `position: fixed` under a transformed node | placed against the window, as without the transform | see [position and stacking](#position-and-stacking) |
+| `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
+
+**Selectors and at-rules**
+
+| you may write | what happens | use instead |
+|---|---|---|
+| `::marker`, `::first-line`, `::first-letter`, `::placeholder`, `::selection` | the rule is skipped with an error | `::before`, `::after`, `::part(name)`; a real child |
+| `:lang()`, `:dir()`, `:visited`, `:target`, `:link` | the rule is skipped with an error | a class or an attribute selector |
+| nested rules (`.a { .b { } }`, `&`) | error | write the full selector |
+| `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings; `ol` markers of the HTML preset |
+| `@font-face`, `@namespace`, `@page`, `@scope` | the rule is skipped with an error | `ui.add_font` and system fonts (see [fonts](#fonts-emoji-and-other-scripts)) |
+| `@media` with `prefers-color-scheme`, `orientation`, `not`, `or`, comma lists | the block is skipped with an error | size queries; a theme stylesheet picked by the app |
+| `@container` style queries, `cqw`, `cqh`, `@container` inside `@container` | the block is skipped with an error / error | size queries on one container |
+| `@property` with a transition on the variable | the value jumps | animate the property that uses the variable |
+
+**Paint, text and motion**
+
 | you may write | what happens | use instead |
 |---|---|---|
 | `border: 1px solid red`, `border-top`, `outline` | unknown property | `border-width` + `border-color` (all sides) |
 | `border-radius: 4px 8px` | error | one number |
 | `background: ...`, `background-image` | unknown property | `background-color`, `background-gradient-to` |
-| `grid-template-areas`, `grid-area: name`, `grid-row-start` and the other single grid lines | unknown property / error | `grid-row` and `grid-column` with line numbers |
-| `break-inside`, `break-before`, `break-after`, text that flows across columns | unknown property; a child stays whole in one column | one node per paragraph (see [columns](#columns)) |
-| `transition-duration` and the other transition and animation longhands | unknown property | the `transition` and `animation` properties |
-| `font-weight: 600` | error | `normal` or `bold` |
-| `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
-| `line-clamp`, `hyphens`, `word-spacing`, `text-align: justify`, `text-shadow`, `font-feature-settings` | unknown property / error | not supported |
+| `filter`, `backdrop-filter`, `clip-path`, `mask`, `mix-blend-mode` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
 | `transform: matrix(...)`, `skew(...)`, 3D functions | warning, no transform | `translate`, `rotate`, `scale` |
-| `filter` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
+| `transition-duration` and the other transition and animation longhands | unknown property | the `transition` and `animation` properties |
+| `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
+| `font-weight: 300` against `400`, `700` against `900` | two weights only: below 600 is `normal`, the rest `bold` | `normal` or `bold` |
+| `line-clamp`, `hyphens`, `word-spacing`, `text-align: justify`, `text-shadow`, `font-feature-settings` | unknown property / error | not supported |
+| `text-decoration-style: wavy` | drawn solid | `solid`, `double`, `dotted`, `dashed` |
+| `user-select: none` | accepted; plain text is never selectable, text fields always are | nothing to do |
+| `em` and `rem` inside `@keyframes` | measured with a 13 px font | px or percent in keyframes |
+
+Properties and values that are not supported give warnings:
 
 ```css bad
-.card { border: 1px solid #3a3d44; grid-row-start: 2; font-weight: heavy }
+.card { border: 1px solid #3a3d44; float: left; display: table; grid-row-start: 2; width: fit-content(200px) }
 ```
 
 ```text
 CSS: unknown property 'border'
+CSS: unknown property 'float'
+CSS: display: table: expected a enum value, got string
 CSS: unknown property 'grid-row-start'
-CSS: font-weight: heavy: expected a enum value, got string
+CSS: width: fit-content(200px): expected a length value, got string
 ```
 
+Selectors and at-rules that are not supported are errors when the sheet is parsed:
 
+```css bad
+.card::marker { color: red }
+.card:lang(en) { color: red }
+.card { .title { color: red } }
+@font-face { font-family: x }
+@media (prefers-color-scheme: dark) { .card { color: white } }
+```
+
+```text
+1:6: the pseudo-element '::marker' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped
+2:6: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
+3:9: expected a property name, found '.'
+4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
+5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor) joined with 'and'; the @media block was skipped
+```
