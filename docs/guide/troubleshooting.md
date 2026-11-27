@@ -382,9 +382,25 @@ Look first: `RF_SHOW_FPS=1` shows the frame rate, the time between the last two 
 | a frame is late now and then, right after the app started to animate | the clock finds how late a frame can start (one or two late frames, once) | nothing; `RF_FRAME_CLOCK=early` turns late starts off |
 | input feels a frame late on a slow display (60 Hz) | the compositor adds a frame; the clock already starts frames as late as it can where the window system reports (Wayland) | check `input to screen ms` in the profiler; compare with `RF_FRAME_CLOCK=off` and `RF_PRESENT_MODE=vsync` |
 | the picture tears | `RF_PRESENT_MODE=immediate` is set | use `low-latency` (the default) or `vsync` |
+| the frame rate follows the mouse: animations run faster while the mouse moves | the display's frame does not wake the loop, or the system runs the display slowly until input comes | see [the frame rate follows the mouse](#the-frame-rate-follows-the-mouse) |
 | an idle app wakes up | something asks for frames: an animation that never ends (`animation: ... infinite` on a hidden node counts), a timer of your own | `ui.is_animating()` in the loop says so; the frame clock itself asks for nothing while it is false |
 
 To measure on your machine: `cargo run --release -p rf-app --example latency_bench` (it opens a window for three seconds), with the variables of [The frame clock](app-loop.md#the-frame-clock) to compare.
+
+### the frame rate follows the mouse
+
+An animation runs slowly, and faster while you move the mouse. Then the frames are paced by input events, not by the display. Two things can cause it:
+
+- The display's frame event does not end the loop's wait. The frame then waits until the next input event wakes the loop.
+- The system runs the display at a low rate while nothing moves on the screen, and goes up when the mouse moves. ProMotion screens on Macs do this.
+
+To find which, run the app with `RF_PLATFORM_LOG=1` and let an animation run without touching the mouse. Once a second the backend prints how often the display called and why the loop woke up.
+
+- **macOS:** look for `display link: ... callbacks/s, ... frame events/s` and `waits ended per second: ...`. The full list of lines is in [the macOS page](../platforms/macos.md) (section "Frame pacing"). Low callbacks/s: the system runs the link slowly (check the line `frame rate range`, and Low Power Mode). Callbacks at the screen's rate but few frame events: the loop does not wake up for them; report it with the log.
+- **Windows:** look for `waits ended per second: N by a swapchain's frame ...`. Without a GPU swapchain (the CPU renderer), a timer drives the clock, and `by the timer` counts the frames.
+- **Everywhere:** `RF_FRAME_CLOCK=timer` paces frames with a timer instead of the display. If that fixes it, the display's events are the problem. `RF_MAX_FPS=n` (macOS) caps the rate, to test a slower screen.
+
+The test `display_frames_wake_the_loop_without_input` (in `crates/rf-platform/src/backend/headless.rs`) checks the rule for all backends: a display that ticks on another thread wakes a loop that sleeps with no timeout, and no input event is needed.
 
 ## Still stuck
 
