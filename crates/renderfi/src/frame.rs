@@ -2408,8 +2408,9 @@ impl FrameState {
         let now = pass.inputs.now;
         let (mut transform_animating, mut origin_animated) = (false, false);
         let no_transform = cs.paint.transform.is_none();
+        // (without the `animations` feature style changes jump, and the animator is left out)
         match prop(OWN_TRANSITION) {
-            Some(Value::String(t)) if !t.is_empty() => {
+            Some(Value::String(t)) if cfg!(feature = "animations") && !t.is_empty() => {
                 let specs = self.animator.specs(t, &mut pass.warnings);
                 let last = self.layout(id).map(|l| (l.rect.width, l.rect.height));
                 let r = self.animator.apply(id, &mut cs, &specs, now, last);
@@ -2419,7 +2420,7 @@ impl FrameState {
             _ => self.animator.clear(id),
         }
         match prop(OWN_ANIMATION) {
-            Some(Value::String(a)) if !a.is_empty() => {
+            Some(Value::String(a)) if cfg!(feature = "animations") && !a.is_empty() => {
                 let r = self.animator.animate(id, &mut cs, a, pass.inputs.keyframes, now, &mut pass.warnings);
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;

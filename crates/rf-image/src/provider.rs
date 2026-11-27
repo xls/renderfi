@@ -234,22 +234,35 @@ impl Registry {
         Registry::default()
     }
 
-    /// All built-in decoders, and the BMP encoder.
+    /// All built-in decoders, and the BMP encoder (only those whose Cargo
+    /// features are on; PNG is always there).
     pub fn standard() -> Registry {
         use crate::decoders::*;
         let mut r = Registry::new();
         r.add_decoder(Arc::new(PngDecoder));
+        #[cfg(feature = "jpeg")]
         r.add_decoder(Arc::new(JpegDecoder));
+        #[cfg(feature = "gif")]
         r.add_decoder(Arc::new(GifDecoder));
+        #[cfg(feature = "bmp")]
         r.add_decoder(Arc::new(BmpDecoder));
+        #[cfg(feature = "ico")]
         r.add_decoder(Arc::new(IcoDecoder));
+        #[cfg(feature = "qoi")]
         r.add_decoder(Arc::new(QoiDecoder));
+        #[cfg(feature = "psd")]
         r.add_decoder(Arc::new(PsdDecoder));
+        #[cfg(feature = "tiff")]
         r.add_decoder(Arc::new(TiffDecoder));
+        #[cfg(feature = "hdr")]
         r.add_decoder(Arc::new(HdrDecoder));
+        #[cfg(feature = "dds")]
         r.add_decoder(Arc::new(DdsDecoder));
+        #[cfg(feature = "webp")]
         r.add_decoder(Arc::new(WebpDecoder));
+        #[cfg(feature = "tga")]
         r.add_decoder(Arc::new(TgaDecoder));
+        #[cfg(feature = "bmp")]
         r.add_encoder(Arc::new(crate::bmp::BmpEncoder));
         r
     }

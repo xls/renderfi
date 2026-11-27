@@ -215,13 +215,17 @@ impl Ui {
             Err(_) => {
                 let known: Vec<String> = self.type_names();
                 let file = doc.file_of(i).map(|f| format!("{f}: ")).unwrap_or_default();
-                errors.push(diag(mnode.pos, format!("{file}unknown element <{tag}>{}", suggest(tag, &known))));
+                let why = match self.missing_elements.get(tag.as_str()) {
+                    Some(note) => format!(": {note}"),
+                    None => suggest(tag, &known),
+                };
+                errors.push(diag(mnode.pos, format!("{file}unknown element <{tag}>{why}")));
                 return None;
             }
         };
         created.push(node);
         self.note_source(node, doc, i);
-        if self.html.is_some() && tag == "br" {
+        if self.html_preset() && tag == "br" {
             // the HTML preset: a line break is a span whose text is a new line
             let _ = self.ctx.set(node, atoms::TEXT, "\n");
         }
@@ -320,7 +324,7 @@ impl Ui {
                 match &doc.nodes[c].kind {
                     NodeKind::Text(t) => children.extend(self.text_child(atoms::SPAN, t, doc, c, errors, created)),
                     // (the HTML preset: spans in spans become spans side by side, html.rs)
-                    NodeKind::Element { .. } if self.html.is_some() => self.html_inline(doc, c, "", errors, created, &mut children),
+                    NodeKind::Element { .. } if self.html_preset() => self.html_inline(doc, c, "", errors, created, &mut children),
                     NodeKind::Element { .. } => children.extend(self.build_element(doc, c, errors, created)),
                 };
                 for child in children {
@@ -429,6 +433,14 @@ impl Ui {
             (Some(n), Some(t)) => self.ctx.registry().is_a(n.ty, t),
             _ => false,
         }
+    }
+
+    /// Say why an element type is not there. Markup that uses `<tag>`
+    /// then gets `note` in its "unknown element" error. Widget crates
+    /// use it for the widgets of Cargo features that are off: `"needs the
+    /// rf-widgets feature 'tree-view'"`.
+    pub fn explain_missing_element(&mut self, tag: &str, note: &str) {
+        self.missing_elements.insert(tag.into(), note.into());
     }
 
     fn type_names(&self) -> Vec<String> {

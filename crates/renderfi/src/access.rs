@@ -128,7 +128,11 @@ impl AccessNode {
 
 impl Ui {
     /// The accessibility tree of the last update (call `update` first).
+    /// Always `None` without the `accessibility` feature.
     pub fn accessibility_tree(&self) -> Option<AccessNode> {
+        if !cfg!(feature = "accessibility") {
+            return None;
+        }
         rf_trace::zone!("ui.accessibility");
         let root = self.ctx.root()?;
         let active = self.active_descendant();

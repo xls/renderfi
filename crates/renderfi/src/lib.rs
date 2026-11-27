@@ -150,6 +150,8 @@ pub struct Ui {
     html: Option<Box<html::Html>>,
     /// The nodes `::before` and `::after` rules made (generated.rs).
     generated: generated::GeneratedNodes,
+    /// Why some element types are not there, by tag (markup.rs).
+    missing_elements: HashMap<Box<str>, Box<str>>,
 }
 
 impl Ui {
@@ -160,6 +162,7 @@ impl Ui {
 
     /// `threads`: render workers. 0 = one per core, 1 = render on the calling thread.
     pub fn with_threads(threads: u32) -> Ui {
+        #[cfg_attr(not(feature = "default-fonts"), allow(unused_mut))]
         let mut ui = Ui {
             ctx: Context::new(),
             fonts: FontCollection::new(),
@@ -192,6 +195,7 @@ impl Ui {
             sandbox: Default::default(),
             html: None,
             generated: Default::default(),
+            missing_elements: HashMap::new(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -655,7 +659,7 @@ impl Ui {
             return self.update(width, height);
         }
         // the HTML preset: list items have their markers (html.rs)
-        if self.html.is_some() && self.html_sync(&stats) {
+        if self.html_preset() && self.html_sync(&stats) {
             return self.update(width, height);
         }
         // ::before and ::after: the styled nodes have their generated children (generated.rs)

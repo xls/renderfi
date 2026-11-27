@@ -42,11 +42,18 @@ pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
 
+#[cfg(feature = "tools")]
 mod tools;
+#[cfg(not(feature = "tools"))]
+#[path = "no_tools.rs"]
+mod tools;
+#[cfg(feature = "tools")]
 pub use rf_inspect;
+#[cfg(feature = "tools")]
 pub use rf_inspector;
+#[cfg(feature = "tools")]
 pub use rf_tool;
-pub use tools::ToolHost;
+pub use tools::{OverlayFrame, ToolHost};
 
 /// The old name of [`ToolHost`], from when the profiler was the only tool.
 pub type ProfilerHost = ToolHost;
@@ -539,6 +546,7 @@ impl Renderer {
         drawn
     }
 
+    #[cfg(feature = "tools")]
     /// [`Renderer::draw`] with the profiler's viewer on top while it is
     /// open over the app. The viewer is a UI of its own: its layout and
     /// drawing are recorded as the profiler's work, not the app's.
@@ -555,7 +563,7 @@ impl Renderer {
     /// top, in order. Each tool's layout and drawing are recorded on its
     /// own lane, not as the app's work. No zone of its own and no frame
     /// mark: the caller says whose work the frame is.
-    pub fn draw_frame(&mut self, ui: &mut Ui, mut overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    pub fn draw_frame(&mut self, ui: &mut Ui, mut overlays: Vec<OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
@@ -569,14 +577,14 @@ impl Renderer {
                     gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
                 } else {
                     // a tool's layout and its share of the drawing are the tool's work
-                    let prepare = |o: &mut rf_tool::OverlayFrame| {
+                    let prepare = |o: &mut OverlayFrame| {
                         let _lane = o.lane.enter();
                         rf_trace::zone!("tool.prepare");
                         o.ui.set_pixel_scale(scale);
                         o.ui.prepare_frame(w, h).0.clone()
                     };
                     let mut rest = overlays.split_off(1);
-                    let rf_tool::OverlayFrame { ui: viewer, mut lane } = overlays.pop().expect("one overlay");
+                    let OverlayFrame { ui: viewer, mut lane } = overlays.pop().expect("one overlay");
                     // more tools over the app: their lists go after the first one's
                     let more: Vec<renderfi::DisplayList> = rest.iter_mut().map(prepare).collect();
                     let first = {
@@ -624,7 +632,7 @@ impl Renderer {
                 // the app's render time is the same with and without a tool.
                 let composed = cpu.composed.get_or_insert_with(|| Surface::new(pw.max(1), ph.max(1)));
                 composed.copy_rect(s, renderfi::PixelRect::new(0, 0, pw as i32, ph as i32));
-                for rf_tool::OverlayFrame { ui: viewer, mut lane } in overlays {
+                for OverlayFrame { ui: viewer, mut lane } in overlays {
                     let _lane = lane.enter();
                     rf_trace::zone!("tool.draw");
                     viewer.render_over(composed, scale);
@@ -804,6 +812,7 @@ pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Ve
     s.png_bytes()
 }
 
+#[cfg(feature = "tools")]
 /// Give a window event to the profiler before the app uses it: one line at
 /// the top of the event loop,
 /// `if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }`.
@@ -979,6 +988,7 @@ pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
     }
 }
 
+#[cfg(feature = "tools")]
 /// The profiler's Save, Load and Export JSON through the desktop's file
 /// dialogs (rf-services) instead of the path field. Once per loop turn call
 /// [`ProfilerFiles::ask`]; give each event of `Services::take_events` to
@@ -989,6 +999,7 @@ pub struct ProfilerFiles {
     asked: Option<(rf_services::RequestId, rf_profiler::FileAction)>,
 }
 
+#[cfg(feature = "tools")]
 impl ProfilerFiles {
     /// Turns the profiler's path field off: it asks for files from now on.
     pub fn new(profiler: &mut rf_profiler::Profiler, parent: rf_services::ParentWindow) -> ProfilerFiles {
