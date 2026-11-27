@@ -61,6 +61,9 @@ template <> inline RfFileDialogInfo init<RfFileDialogInfo>() { RfFileDialogInfo 
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
 template <> inline RfCodeMarker init<RfCodeMarker>() { RfCodeMarker v{}; v.sType = RF_STRUCTURE_TYPE_CODE_MARKER; return v; }
 template <> inline RfCodeEvent init<RfCodeEvent>() { RfCodeEvent v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EVENT; return v; }
+template <> inline RfGridColumn init<RfGridColumn>() { RfGridColumn v{}; v.sType = RF_STRUCTURE_TYPE_GRID_COLUMN; return v; }
+template <> inline RfGridEvent init<RfGridEvent>() { RfGridEvent v{}; v.sType = RF_STRUCTURE_TYPE_GRID_EVENT; return v; }
+template <> inline RfUndoState init<RfUndoState>() { RfUndoState v{}; v.sType = RF_STRUCTURE_TYPE_UNDO_STATE; return v; }
 template <> inline RfDiagnostic init<RfDiagnostic>() { RfDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; return v; }
 template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCTURE_TYPE_DRAW_3D; return v; }
 template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
@@ -318,6 +321,38 @@ public:
     RfResult codeEditorStopLanguageServer(RfNode node) { return check(ctx_, rfCodeEditorStopLanguageServer(ctx_, node), "rfCodeEditorStopLanguageServer"); }
     /// The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function.
     std::string_view codeEditorGetLanguageServerStatus(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfCodeEditorGetLanguageServerStatus(ctx_, node, &pText, &pTextLength), "rfCodeEditorGetLanguageServerStatus"); return std::string_view(pText, pTextLength); }
+    /// Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets.
+    RfResult dataGridSetData(RfNode grid, const RfGridColumn* pColumns, uint32_t columnCount, const RfRow* pRows, uint32_t rowCount) { return check(ctx_, rfDataGridSetData(ctx_, grid, pColumns, columnCount, pRows, rowCount), "rfDataGridSetData"); }
+    /// Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit.
+    RfResult dataGridSetCell(RfNode grid, uint32_t row, uint32_t column, const RfValue* pValue) { return check(ctx_, rfDataGridSetCell(ctx_, grid, row, column, pValue), "rfDataGridSetCell"); }
+    /// Read a cell. String data is valid until the next rfDataGridGetCell.
+    RfValue dataGridGetCell(RfNode grid, uint32_t row, uint32_t column) { RfValue pValue{}; check(ctx_, rfDataGridGetCell(ctx_, grid, row, column, &pValue), "rfDataGridGetCell"); return pValue; }
+    /// The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows).
+    uint32_t dataGridGetDataRow(RfNode grid, uint32_t row) { uint32_t pDataRow{}; check(ctx_, rfDataGridGetDataRow(ctx_, grid, row, &pDataRow), "rfDataGridGetDataRow"); return pDataRow; }
+    /// Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle).
+    RfGridEvent dataGridNextEvent(RfNode grid) { RfGridEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_GRID_EVENT; check(ctx_, rfDataGridNextEvent(ctx_, grid, &pEvent), "rfDataGridNextEvent"); return pEvent; }
+    /// The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array.
+    std::vector<RfGridRange> dataGridGetSelection(RfNode grid, uint32_t* pActiveRow, uint32_t* pActiveColumn) { uint32_t pCount = 0; check(ctx_, rfDataGridGetSelection(ctx_, grid, pActiveRow, pActiveColumn, &pCount, nullptr), "rfDataGridGetSelection"); std::vector<RfGridRange> out(pCount); check(ctx_, rfDataGridGetSelection(ctx_, grid, pActiveRow, pActiveColumn, &pCount, out.data()), "rfDataGridGetSelection"); out.resize(pCount); return out; }
+    /// Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
+    RfResult dataGridPaste(RfNode grid, std::string_view text) { return check(ctx_, rfDataGridPaste(ctx_, grid, text.data(), text.size()), "rfDataGridPaste"); }
+    /// Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group.
+    RfResult undoPush(std::string_view label, uint64_t mergeKey, RfUndoFn callback, void* userData, RfUndoFreeFn freeData, RfBool32 applyNow) { return check(ctx_, rfUndoPush(ctx_, label.data(), label.size(), mergeKey, callback, userData, freeData, applyNow), "rfUndoPush"); }
+    /// Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
+    RfResult undo() { return check(ctx_, rfUndo(ctx_), "rfUndo"); }
+    /// Do the step taken back last again. RF_EMPTY when there is nothing to redo.
+    RfResult redo() { return check(ctx_, rfRedo(ctx_), "rfRedo"); }
+    /// The newest step takes no more merges (a drag ended, a field lost the focus).
+    RfResult undoSeal() { return check(ctx_, rfUndoSeal(ctx_), "rfUndoSeal"); }
+    /// Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step.
+    RfResult undoBeginGroup(std::string_view label) { return check(ctx_, rfUndoBeginGroup(ctx_, label.data(), label.size()), "rfUndoBeginGroup"); }
+    /// End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open.
+    RfResult undoEndGroup(RfBool32 cancel) { return check(ctx_, rfUndoEndGroup(ctx_, cancel), "rfUndoEndGroup"); }
+    /// The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it.
+    RfResult undoSetClean() { return check(ctx_, rfUndoSetClean(ctx_), "rfUndoSetClean"); }
+    /// Drop every step (a new document). The state is clean.
+    RfResult undoClear() { return check(ctx_, rfUndoClear(ctx_), "rfUndoClear"); }
+    /// What can be undone and redone, with the labels, and whether the document is clean.
+    RfUndoState undoGetState() { RfUndoState pState{}; pState.sType = RF_STRUCTURE_TYPE_UNDO_STATE; check(ctx_, rfUndoGetState(ctx_, &pState), "rfUndoGetState"); return pState; }
     /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner.
     RfOwner createOwner(std::string_view name) { RfOwner pOwner{}; check(ctx_, rfCreateOwner(ctx_, name.data(), name.size(), &pOwner), "rfCreateOwner"); return pOwner; }
     /// Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.

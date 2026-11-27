@@ -59,6 +59,8 @@ rf-lsp = { path = "../rf-lsp", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
 rf-platform = { path = "../rf-platform" }
 rf-render = { path = "../rf-render" }
+# undo and redo (rfUndo*): public API only, no other dependencies
+rf-app-kit = { path = "../rf-app-kit" }
 
 [dev-dependencies]
 # The document tests sign a bundle.

@@ -31,6 +31,7 @@ mod owner;
 mod reads;
 mod scene;
 mod schema;
+mod undo;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
@@ -140,6 +141,11 @@ struct CContext {
     plugins: UnsafeCell<owner::Plugins>,
     /// Meshes and CPU-drawn 3D targets (scene.rs). Owner thread only.
     scenes: UnsafeCell<scene::Scenes>,
+    /// The undo stack (undo.rs). Owner thread only.
+    undo: UnsafeCell<undo::Undo>,
+    /// Events and kept values of the data grids (grid.rs). Owner thread only.
+    #[cfg(feature = "widgets")]
+    grids: UnsafeCell<grid::Grids>,
 }
 
 // Only the owner thread touches `ui`; everything else is thread safe.
@@ -516,6 +522,9 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             window: std::cell::Cell::new(std::ptr::null_mut()),
             plugins: Default::default(),
             scenes: Default::default(),
+            undo: Default::default(),
+            #[cfg(feature = "widgets")]
+            grids: Default::default(),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
         RF_SUCCESS
@@ -2186,7 +2195,7 @@ pub use lifecycle::*;
 #[cfg(feature = "code-editor")]
 pub use code::*;
 #[cfg(feature = "widgets")]
-pub use grid::rfDataGridSetColumnTemplate;
+pub use grid::*;
 #[cfg(feature = "widgets")]
 pub use tree::*;
 #[cfg(feature = "lsp")]
@@ -2197,6 +2206,7 @@ pub use app::*;
 pub use schema::*;
 pub use owner::*;
 pub use scene::*;
+pub use undo::*;
 crate::rf_check_signatures!();
 crate::rf_proc_table!();
 

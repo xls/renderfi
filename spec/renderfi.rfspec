@@ -123,6 +123,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_TARGET_PASS 39 ""
   RF_STRUCTURE_TYPE_UNDO_STATE 40 ""
   RF_STRUCTURE_TYPE_GRID_EVENT 41 ""
+  RF_STRUCTURE_TYPE_GRID_COLUMN 42 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -2431,6 +2432,213 @@ fn rfCodeEditorGetLanguageServerStatus -> RfResult thread=owner feature=lsp "The
   in RfNode node ""
   out const char** pText ""
   out size_t* pLength ""
+end
+
+# ---- data grid model and undo ----
+# The data grid's columns, rows, cells, events and selection (the same as
+# rf_widgets::datagrid with a VecSource in Rust), and an undo stack per
+# context built on rf_app_kit::undo. Rows are grid rows: the order the grid
+# shows after sorting; RfGridEvent.dataRow and rfDataGridGetDataRow give the
+# index into the rows you gave.
+
+enum RfGridColumnKind int32_t "What a data-grid column holds: how its cells are drawn and edited."
+  RF_GRID_COLUMN_TEXT 0 "Text, edited in a text field."
+  RF_GRID_COLUMN_NUMBER 1 "Numbers, right aligned."
+  RF_GRID_COLUMN_BOOL 2 "A check box."
+  RF_GRID_COLUMN_CHOICE 3 "One of `options`, edited with a drop-down list."
+  RF_GRID_COLUMN_COLOR 4 "A color swatch, edited with the color picker."
+end
+
+flags RfGridColumnFlags uint32_t "Options of a data-grid column."
+  RF_GRID_COLUMN_READ_ONLY_BIT 1 "Cells cannot be edited."
+  RF_GRID_COLUMN_NOT_SORTABLE_BIT 2 "A click on the header does not sort."
+  RF_GRID_COLUMN_THOUSANDS_BIT 4 "Numbers group their digits in threes: 1,234,567."
+end
+
+struct RfGridColumn stype=RF_STRUCTURE_TYPE_GRID_COLUMN "One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* key "The field name of the column in each RfRow."
+  size_t keyLength ""
+  const char* title "The header text."
+  size_t titleLength ""
+  RfGridColumnKind kind ""
+  RfGridColumnFlags flags ""
+  float width "The first width in pixels; 0: the default."
+  int32_t precision "NUMBER: digits after the point."
+  const char* options "CHOICE: the texts, as 'a|b|c'. Else NULL."
+  size_t optionsLength ""
+  const char* prefix "NUMBER: text before the number, like '$', or NULL."
+  size_t prefixLength ""
+  const char* suffix "NUMBER: text after the number, like ' kg', or NULL."
+  size_t suffixLength ""
+end
+
+enum RfGridEventType int32_t "What an RfGridEvent says the user did in a data grid."
+  RF_GRID_EVENT_SELECT 0 "The selection or the active cell changed (rfDataGridGetSelection)."
+  RF_GRID_EVENT_CHANGE 1 "A cell was edited (typed, toggled, pasted, cleared, or rfDataGridSetCell): row, column, value (new) and oldValue. The grid has the new value already."
+  RF_GRID_EVENT_SORT 2 "A header was clicked: column (or 0xFFFFFFFF for none) and sortOrder. The grid sorted itself."
+  RF_GRID_EVENT_COPY 3 "Ctrl+C: put value (text, TSV) on the clipboard."
+  RF_GRID_EVENT_CUT 4 "Ctrl+X: the same, and the cells were cleared."
+  RF_GRID_EVENT_PASTE 5 "Ctrl+V: get the clipboard text and call rfDataGridPaste."
+  RF_GRID_EVENT_COLUMN_RESIZE 6 "The user dragged a column edge: column, value (FLOAT: the width)."
+  RF_GRID_EVENT_COLUMN_MOVE 7 "The user dragged column to position index."
+  RF_GRID_EVENT_GROUP_TOGGLE 8 "A group row index was opened or closed (collapsed)."
+  RF_GRID_EVENT_CELL_EDIT 9 "The user changed prop `name` of a template cell bound to no column: row, column, value."
+  RF_GRID_EVENT_CELL_ACTION 10 "A widget in a template cell sent the action `name` (it also comes from rfNextAction): row, column."
+end
+
+enum RfGridSortOrder int32_t "How a data grid is sorted."
+  RF_GRID_SORT_NONE 0 "The order the rows were given in."
+  RF_GRID_SORT_ASCENDING 1 ""
+  RF_GRID_SORT_DESCENDING 2 ""
+end
+
+struct RfGridEvent stype=RF_STRUCTURE_TYPE_GRID_EVENT "One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfGridEventType type ""
+  uint32_t row "The grid row, or 0xFFFFFFFF."
+  uint32_t dataRow "The index of that row in the rows given to rfDataGridSetData, or 0xFFFFFFFF."
+  uint32_t column "The source column, or 0xFFFFFFFF."
+  uint32_t index "COLUMN_MOVE: the new position; GROUP_TOGGLE: the group."
+  RfBool32 collapsed "GROUP_TOGGLE: the group is closed now."
+  RfGridSortOrder sortOrder "SORT."
+  RfValue value "CHANGE: the new value; COPY, CUT: the text; COLUMN_RESIZE: the width; CELL_EDIT: the prop's value. String data is valid until the next rfDataGridNextEvent."
+  RfValue oldValue "CHANGE: the value before."
+  const char* name "CELL_EDIT: the prop; CELL_ACTION: the action name. Valid until the next rfDataGridNextEvent."
+  size_t nameLength ""
+end
+
+struct RfGridRange "A block of cells of a data grid, both ends included: grid rows and column positions on screen."
+  uint32_t row0 ""
+  uint32_t row1 ""
+  uint32_t column0 ""
+  uint32_t column1 ""
+end
+
+fn rfDataGridSetData -> RfResult thread=owner feature=widgets "Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets."
+  in RfContext context ""
+  in RfNode grid "A data-grid node."
+  in const RfGridColumn* pColumns len=columnCount ""
+  in uint32_t columnCount ""
+  in const RfRow* pRows len=rowCount optional ""
+  in uint32_t rowCount ""
+end
+
+fn rfDataGridSetCell -> RfResult thread=owner feature=widgets "Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit."
+  in RfContext context ""
+  in RfNode grid ""
+  in uint32_t row "A grid row."
+  in uint32_t column "A source column."
+  in const RfValue* pValue ""
+end
+
+fn rfDataGridGetCell -> RfResult thread=owner read feature=widgets "Read a cell. String data is valid until the next rfDataGridGetCell."
+  in RfContext context ""
+  in RfNode grid ""
+  in uint32_t row "A grid row."
+  in uint32_t column ""
+  out RfValue* pValue ""
+end
+
+fn rfDataGridGetDataRow -> RfResult thread=owner read feature=widgets "The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows)."
+  in RfContext context ""
+  in RfNode grid ""
+  in uint32_t row ""
+  out uint32_t* pDataRow ""
+end
+
+fn rfDataGridNextEvent -> RfResult thread=owner feature=widgets "Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle)."
+  in RfContext context ""
+  in RfNode grid ""
+  out RfGridEvent* pEvent ""
+end
+
+fn rfDataGridGetSelection -> RfResult thread=owner read feature=widgets "The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array."
+  in RfContext context ""
+  in RfNode grid ""
+  out uint32_t* pActiveRow optional "The grid row of the active cell, or 0xFFFFFFFF."
+  out uint32_t* pActiveColumn optional "Its source column, or 0xFFFFFFFF."
+  inout uint32_t* pCount ""
+  out RfGridRange* pRanges len=pCount optional ""
+end
+
+fn rfDataGridPaste -> RfResult thread=owner feature=widgets "Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE."
+  in RfContext context ""
+  in RfNode grid ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+end
+
+callback RfUndoFn -> RfResult "Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked."
+  in void* userData "What rfUndoPush got."
+  in RfBool32 redo ""
+end
+
+callback RfUndoFreeFn -> void "The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData."
+  in void* userData ""
+end
+
+struct RfUndoState stype=RF_STRUCTURE_TYPE_UNDO_STATE "What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfBool32 canUndo ""
+  RfBool32 canRedo ""
+  RfBool32 clean "The document is as it was at the last rfUndoSetClean."
+  const char* undoLabel "The label of the step rfUndo would take back, or NULL. Valid until the next rfUndo call of any kind."
+  size_t undoLabelLength ""
+  const char* redoLabel "The label of the step rfRedo would do again, or NULL."
+  size_t redoLabelLength ""
+  uint32_t undoCount ""
+  uint32_t redoCount ""
+end
+
+fn rfUndoPush -> RfResult thread=owner "Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group."
+  in RfContext context ""
+  in const char* label len=labelLength "What an Edit menu shows after 'Undo': 'Move Cube' (or a language key)."
+  in size_t labelLength ""
+  in uint64_t mergeKey "0: never merge."
+  in RfUndoFn callback ""
+  in void* userData optional "Passed to callback and to freeData."
+  in RfUndoFreeFn freeData optional "Called once when the step is dropped. NULL: nothing to free."
+  in RfBool32 applyNow "1: call callback(userData, 1) now. 0: the change happened already (a widget changed its value)."
+end
+
+fn rfUndo -> RfResult thread=owner "Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo."
+  in RfContext context ""
+end
+
+fn rfRedo -> RfResult thread=owner "Do the step taken back last again. RF_EMPTY when there is nothing to redo."
+  in RfContext context ""
+end
+
+fn rfUndoSeal -> RfResult thread=owner "The newest step takes no more merges (a drag ended, a field lost the focus)."
+  in RfContext context ""
+end
+
+fn rfUndoBeginGroup -> RfResult thread=owner "Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step."
+  in RfContext context ""
+  in const char* label len=labelLength ""
+  in size_t labelLength ""
+end
+
+fn rfUndoEndGroup -> RfResult thread=owner "End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open."
+  in RfContext context ""
+  in RfBool32 cancel ""
+end
+
+fn rfUndoSetClean -> RfResult thread=owner "The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it."
+  in RfContext context ""
+end
+
+fn rfUndoClear -> RfResult thread=owner "Drop every step (a new document). The state is clean."
+  in RfContext context ""
+end
+
+fn rfUndoGetState -> RfResult thread=owner read "What can be undone and redone, with the labels, and whether the document is clean."
+  in RfContext context ""
+  out RfUndoState* pState ""
 end
 
 # ---- plugins: owners, diagnostics, time budgets, timers ----

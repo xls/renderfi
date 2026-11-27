@@ -177,6 +177,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-app-kit",
  "rf-bundle",
  "rf-lsp",
  "rf-platform",

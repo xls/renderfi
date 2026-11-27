@@ -89,6 +89,7 @@ RF_STRUCTURE_TYPE_DRAW_3D = 38
 RF_STRUCTURE_TYPE_TARGET_PASS = 39
 RF_STRUCTURE_TYPE_UNDO_STATE = 40
 RF_STRUCTURE_TYPE_GRID_EVENT = 41
+RF_STRUCTURE_TYPE_GRID_COLUMN = 42
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1277,6 +1278,121 @@ class RfCodeEvent(ctypes.Structure):
             self.sType = RF_STRUCTURE_TYPE_CODE_EVENT
 
 RfWakeFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+RfGridColumnKind = ctypes.c_int32
+RF_GRID_COLUMN_TEXT = 0
+RF_GRID_COLUMN_NUMBER = 1
+RF_GRID_COLUMN_BOOL = 2
+RF_GRID_COLUMN_CHOICE = 3
+RF_GRID_COLUMN_COLOR = 4
+
+RfGridColumnFlags = ctypes.c_uint32
+RF_GRID_COLUMN_READ_ONLY_BIT = 1
+RF_GRID_COLUMN_NOT_SORTABLE_BIT = 2
+RF_GRID_COLUMN_THOUSANDS_BIT = 4
+
+
+class RfGridColumn(ctypes.Structure):
+    """One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("key", ctypes.POINTER(ctypes.c_char)),
+        ("keyLength", ctypes.c_size_t),
+        ("title", ctypes.POINTER(ctypes.c_char)),
+        ("titleLength", ctypes.c_size_t),
+        ("kind", RfGridColumnKind),
+        ("flags", RfGridColumnFlags),
+        ("width", ctypes.c_float),
+        ("precision", ctypes.c_int32),
+        ("options", ctypes.POINTER(ctypes.c_char)),
+        ("optionsLength", ctypes.c_size_t),
+        ("prefix", ctypes.POINTER(ctypes.c_char)),
+        ("prefixLength", ctypes.c_size_t),
+        ("suffix", ctypes.POINTER(ctypes.c_char)),
+        ("suffixLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_GRID_COLUMN
+
+RfGridEventType = ctypes.c_int32
+RF_GRID_EVENT_SELECT = 0
+RF_GRID_EVENT_CHANGE = 1
+RF_GRID_EVENT_SORT = 2
+RF_GRID_EVENT_COPY = 3
+RF_GRID_EVENT_CUT = 4
+RF_GRID_EVENT_PASTE = 5
+RF_GRID_EVENT_COLUMN_RESIZE = 6
+RF_GRID_EVENT_COLUMN_MOVE = 7
+RF_GRID_EVENT_GROUP_TOGGLE = 8
+RF_GRID_EVENT_CELL_EDIT = 9
+RF_GRID_EVENT_CELL_ACTION = 10
+
+RfGridSortOrder = ctypes.c_int32
+RF_GRID_SORT_NONE = 0
+RF_GRID_SORT_ASCENDING = 1
+RF_GRID_SORT_DESCENDING = 2
+
+
+class RfGridEvent(ctypes.Structure):
+    """One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", RfGridEventType),
+        ("row", ctypes.c_uint32),
+        ("dataRow", ctypes.c_uint32),
+        ("column", ctypes.c_uint32),
+        ("index", ctypes.c_uint32),
+        ("collapsed", RfBool32),
+        ("sortOrder", RfGridSortOrder),
+        ("value", RfValue),
+        ("oldValue", RfValue),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_GRID_EVENT
+
+
+class RfGridRange(ctypes.Structure):
+    """A block of cells of a data grid, both ends included: grid rows and column positions on screen."""
+    _fields_ = [
+        ("row0", ctypes.c_uint32),
+        ("row1", ctypes.c_uint32),
+        ("column0", ctypes.c_uint32),
+        ("column1", ctypes.c_uint32),
+    ]
+
+RfUndoFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfBool32)
+RfUndoFreeFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+
+class RfUndoState(ctypes.Structure):
+    """What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("canUndo", RfBool32),
+        ("canRedo", RfBool32),
+        ("clean", RfBool32),
+        ("undoLabel", ctypes.POINTER(ctypes.c_char)),
+        ("undoLabelLength", ctypes.c_size_t),
+        ("redoLabel", ctypes.POINTER(ctypes.c_char)),
+        ("redoLabelLength", ctypes.c_size_t),
+        ("undoCount", ctypes.c_uint32),
+        ("redoCount", ctypes.c_uint32),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_UNDO_STATE
+
 RfOwner = ctypes.c_uint64
 RfSeverity = ctypes.c_int32
 RF_SEVERITY_INFO = 0
@@ -1615,6 +1731,22 @@ _SIGNATURES = {
     "rfCodeEditorStartLanguageServer": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfCodeEditorStopLanguageServer": (RfResult, [RfContext, RfNode]),
     "rfCodeEditorGetLanguageServerStatus": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfDataGridSetData": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfGridColumn), ctypes.c_uint32, ctypes.POINTER(RfRow), ctypes.c_uint32]),
+    "rfDataGridSetCell": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(RfValue)]),
+    "rfDataGridGetCell": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(RfValue)]),
+    "rfDataGridGetDataRow": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]),
+    "rfDataGridNextEvent": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfGridEvent)]),
+    "rfDataGridGetSelection": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfGridRange)]),
+    "rfDataGridPaste": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfUndoPush": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint64, RfUndoFn, ctypes.c_void_p, RfUndoFreeFn, RfBool32]),
+    "rfUndo": (RfResult, [RfContext]),
+    "rfRedo": (RfResult, [RfContext]),
+    "rfUndoSeal": (RfResult, [RfContext]),
+    "rfUndoBeginGroup": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfUndoEndGroup": (RfResult, [RfContext, RfBool32]),
+    "rfUndoSetClean": (RfResult, [RfContext]),
+    "rfUndoClear": (RfResult, [RfContext]),
+    "rfUndoGetState": (RfResult, [RfContext, ctypes.POINTER(RfUndoState)]),
     "rfCreateOwner": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfOwner)]),
     "rfDestroyOwner": (RfResult, [RfContext, RfOwner]),
     "rfSetCurrentOwner": (RfResult, [RfContext, RfOwner, ctypes.POINTER(RfOwner)]),
