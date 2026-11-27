@@ -1,0 +1,4 @@
+<box class="demo k-type">
+  <text class="hint">steps() makes motion jump: here one jump per letter.</text>
+  <box class="line"><box class="clip"><text>renderfi types this for you.</text></box><box class="caret"/></box>
+</box>

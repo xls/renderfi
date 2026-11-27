@@ -1,0 +1,11 @@
+/* overscroll-behavior: at the end of the inner list, `auto` goes on to
+   scroll the outer one; `contain` stops there. The showcase turns the
+   rubber band on: pull a list past its end with a touchpad. */
+.s-over .pair { flex-direction: row; gap: 20 }
+.s-over .outer { flex-direction: column; width: 250; height: 260; overflow: scroll; gap: 8; padding: 8;
+                 border-radius: 8; background-color: var(--panel) }
+.s-over .inner { flex-direction: column; height: 140; overflow: scroll; flex-shrink: 0;
+                 border-radius: 6; background-color: var(--bg); border-width: 1; border-color: var(--line) }
+.s-over .contain .inner { overscroll-behavior: contain }
+.s-over .line { height: 26; padding: 0 10; align-items: center; flex-shrink: 0 }
+.s-over .title { font-weight: bold; padding: 4 2 }

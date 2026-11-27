@@ -175,22 +175,22 @@ box #root .light [0 0 1360x860]
               password-toggle [929.33325 88 18x18] checked=false label="Show password" part="toggle"
                 svg [931.33325 90 14x14] part="icon" src="rf-eye"
           box .row [597.6666 119 354.66666x24]
-            number-field #number .fill [597.6666 119 158.83333x24] precision=2 step=0.1 text="X" unit=" m" value=1.25 value-text="1.25 m"
+            number-field #number .fill [597.6666 119 159.83333x24] precision=2 step=0.1 text="X" unit=" m" value=1.25 value-text="1.25 m"
               number-arrow .dec [598.6666 120 14x22] left=0px part="arrow dec"
                 svg [599.6666 125 12x12] part="icon" src="rf-left"
-              number-label [598.6666 124 13x14] part="label" text="X"
-              number-value [611.6666 124 143.83333x14] part="value" text="1.25 m"
-              number-arrow .inc [741.49994 120 14x22] part="arrow inc" right=0px
-                svg [742.49994 125 12x12] part="icon" src="rf-right"
+              number-label [598.6666 122.5 14x17] part="label" text="X"
+              number-value [612.6666 122.5 143.83333x17] part="value" text="1.25 m"
+              number-arrow .inc [742.49994 120 14x22] part="arrow inc" right=0px
+                svg [743.49994 125 12x12] part="icon" src="rf-right"
               number-editor [597.6666 119 0x0] part="editor"
-            number-field .fill [764.49994 119 125.83333x24] max=360 min=0 precision=0 step=5 unit="°" value=45 value-text="45°"
-              number-arrow .dec [765.49994 120 14x22] left=0px part="arrow dec"
-                svg [766.49994 125 12x12] part="icon" src="rf-left"
-              number-label [764.49994 119 0x0] display=none part="label"
-              number-value [765.49994 124 123.83333x14] part="value" text="45°"
+            number-field .fill [765.49994 119 124.83333x24] max=360 min=0 precision=0 step=5 unit="°" value=45 value-text="45°"
+              number-arrow .dec [766.49994 120 14x22] left=0px part="arrow dec"
+                svg [767.49994 125 12x12] part="icon" src="rf-left"
+              number-label [765.49994 119 0x0] display=none part="label"
+              number-value [766.49994 122.5 122.83333x17] part="value" text="45°"
               number-arrow .inc [875.33325 120 14x22] part="arrow inc" right=0px
                 svg [876.33325 125 12x12] part="icon" src="rf-right"
-              number-editor [764.49994 119 0x0] part="editor"
+              number-editor [765.49994 119 0x0] part="editor"
             color-picker #color [898.33325 119 54x24] value=#b87333ff value-text="#b87333" width=54px
               color-swatch [901.33325 122 48x18] background-color=#b87333ff part="swatch"
           box .row [597.6666 151 354.66666x20]
@@ -206,13 +206,13 @@ box #root .light [0 0 1360x860]
                 slider-thumb [886.33325 151 20x20] left=70% part="thumb"
           box .row [597.6666 179 354.66666x28]
             date-picker #date [597.6666 179 130x28] value="2026-11-27" week-start=1 width=130px
-              date-input [598.6666 185.5 104x15] part="input" text="2026-11-27"
+              date-input [598.6666 184.5 104x17] part="input" text="2026-11-27"
               date-button [702.6666 182 22x22] part="button" src="rf-calendar"
-            time-picker #time [735.6666 179 70x28] value="14:05"
-              time-segment .hour [746.6666 184.5 19x17] label="hour" part="segment hour" text="14" value-text="14"
-              time-separator [766.6666 185.5 8x15] part="separator" text=":"
-              time-segment .minute [775.6666 184.5 19x17] label="minute" part="segment minute" text="05" value-text="05"
-            spinner [813.6666 184 18x18] src="rf-spinner"
+            time-picker #time [735.6666 179 66x28] value="14:05"
+              time-segment .hour [746.6666 183.5 19x19] label="hour" part="segment hour" text="14" value-text="14"
+              time-separator [766.6666 184.5 4x17] part="separator" text=":"
+              time-segment .minute [771.6666 183.5 19x19] label="minute" part="segment minute" text="05" value-text="05"
+            spinner [809.6666 184 18x18] src="rf-spinner"
           box .row [597.6666 215 354.66666x3]
             progress .fill [597.6666 215 173.33333x3] value=0.4 value-text="40%"
               progress-fill [597.6666 215 69.33333x3] part="fill" width=40%
@@ -370,7 +370,7 @@ box #root .light [0 0 1360x860]
                     number-arrow .dec [302.72 546 14x22] left=0px part="arrow dec"
                       svg [303.72 551 12x12] part="icon" src="rf-left"
                     number-label [301.72 545 0x0] display=none part="label"
-                    number-value [302.72 550 123.28x14] part="value" text="650 W"
+                    number-value [302.72 548.5 123.28x17] part="value" text="650 W"
                     number-arrow .inc [412 546 14x22] part="arrow inc" right=0px
                       svg [413 551 12x12] part="icon" src="rf-right"
                     number-editor [301.72 545 0x0] part="editor"

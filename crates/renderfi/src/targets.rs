@@ -48,7 +48,7 @@ impl Ui {
         if self.target_size(name).is_some() {
             self.remove_image(name);
             self.target_jobs.push(TargetJob::destroy(name));
-            self.frame.invalidate_paint(); // a frame hands the job on
+            self.frame.repaint(); // a frame hands the job on
         }
     }
 
@@ -62,7 +62,7 @@ impl Ui {
         // (a waiting `destroy` stays: it ends the texture this target had before)
         self.target_jobs.retain(|j| j.name != name || j.destroy);
         self.target_jobs.push(TargetJob { name: name.to_string(), width, height, list, scale, clear, destroy: false });
-        self.frame.invalidate_paint(); // a new frame is needed
+        self.frame.repaint(); // a new frame is needed
         Ok(())
     }
 
@@ -103,7 +103,7 @@ impl Ui {
             let pixels = surface.rows().flat_map(|row| row[..width as usize].iter().copied()).collect();
             let filled = image.next(width, height, pixels);
             self.images.insert(job.name, Arc::new(filled));
-            self.frame.invalidate_paint();
+            self.frame.repaint_outside();
         }
     }
 }

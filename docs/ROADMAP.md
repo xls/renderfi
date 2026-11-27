@@ -78,6 +78,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Sandbox for documents that are not trusted: `Ui::load_document` with a `DocumentPolicy` (contained drawing, element and action lists, origin policy, limits while parsing and decoding, scoped style, data paths), signed bundles (Ed25519), C API, fuzz test, `examples/remote_ui` | done |
 | Sandbox, later: a time budget per document, frame limits for animations of the app's own loads, limits for fonts when documents can load them, the decoder cases listed in docs/security.md "What is left" | planned |
 | Rich text editor (styled spans, lists, links, embeds) | planned |
+| The showcase app (`apps/showcase`): every CSS animation, transition and effect as a live demo with its CSS and markup in code editors that apply as you type (parse problems inline), Replay, Reset, a speed slider (the UI clock, 0.1x to 2x), a stress switch (50 to 500 copies), reduced motion, frame rate line and profiler, skins; demos for the effects work wait behind a card until this build has their CSS; headless tests of every demo with golden frames | done (guide: showcase.md). Later: the effects demos light up as the effects work lands |
 | Native widgets can transform and fade the children they place (`Children::place_with`); `<carousel>` widget and a custom-carousel guide example | planned (with effect layers) |
 | Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap, find, editor services): `rf_widgets::code`, `rf-syntax` | done |
 | Language servers for the code editor (LSP client: diagnostics, completion, hover, signatures, definitions, references, semantic tokens, inlay hints, format, rename, code actions; restarts after crashes; C API): `rf-lsp`, the `code` app opens a folder | done (drawing inlay hints and snippet placeholders later) |
@@ -128,7 +129,12 @@ and the generated bindings must make adding one a pure extension.
 
 ## 6. Speed targets (to measure and keep in CI)
 
-- Cold start to first frame: under 50 ms for a modeler-sized app.
+- Cold start to first frame: under 50 ms for a modeler-sized app. Met on
+  Linux with Vulkan (`docs/perf-log.md`): hello 24 ms, an app shell of
+  about 1,000 elements 32 ms, from the start of the process, with
+  the files in the page cache. Of that the Vulkan driver takes 17 ms
+  (open: make the device on a second thread while the UI is built). Open:
+  the same numbers on Windows and macOS, and from a cold page cache.
 - Idle: zero CPU and GPU work. Kept by the frame clock: no frame events
   and no timer while nothing animates (test `an_idle_window_gets_no_frame_events`).
 - Input to screen: under two display frames. Measured on Wayland at
@@ -143,14 +149,22 @@ and the generated bindings must make adding one a pure extension.
   scissor).
 - Hover, click, scroll: under 0.2 ms of UI work in typical apps.
 - Typing in big documents and terminals: cost proportional to the change.
+  The display list follows the change too now (kept pieces, DESIGN 2.5):
+  a typing frame of a 200x60 terminal is 0.07 ms of UI work.
 - Memory: a hello-world window under 30 MB resident.
 - Binary: a hello-world app under 10 MB with fonts.
 - Measured on 2026-11-27 (`bench/`, against Electron, Qt Quick, Slint and
   egui): hello 7.2 MB (met), 43 MB resident on Vulkan, 21 MB on the CPU
   renderer (Vulkan: open), idle zero (met), start 33 ms with only the
   needed Vulkan driver but 190 ms when the loader also loads an unused
-  NVIDIA driver (open: first frame on the CPU while Vulkan starts), live
-  charts 0.92 ms per frame (open: canvas drawings rebuilt per sample).
+  NVIDIA driver (fixed since: that driver is not loaded, see the first
+  point), live charts 0.92 ms per frame (open: canvas drawings rebuilt
+  per sample).
+- Memory of hello on Vulkan, looked at by mapping (`docs/perf-log.md`):
+  39 MB resident, of which 26 MB is the Vulkan driver and what it loads
+  (libLLVM alone 15 MB) and about 11 MB is renderfi's (the program 5.7
+  MB, private memory 5 MB). The 30 MB target needs a driver without LLVM
+  or the CPU renderer; renderfi's own share is what we can lower.
 
 ## 7. Next (from the architecture review, docs/reviews/2026-11-27-architecture.md)
 

@@ -1,0 +1,5 @@
+<box class="demo k-marquee">
+  <text class="hint">Two tickers at different speeds. Only transforms move: no layout per frame.</text>
+  <box class="window"><box class="ticker"><text>Breaking: GPU UI library animates a ticker with one CSS rule. Film at eleven.</text></box></box>
+  <box class="window"><box class="ticker fast"><text>RUST  +0.8%    WGSL  +1.2%    CSS  +4.0%    SCRIPTS  -100%</text></box></box>
+</box>

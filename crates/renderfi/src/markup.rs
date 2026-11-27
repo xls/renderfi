@@ -55,6 +55,7 @@ impl Ui {
 
     /// Build markup. `watch`: build it again when its files change.
     fn load_markup_with(&mut self, src: &str, file: Option<&str>, watch: bool) -> Result<NodeId, Vec<Diagnostic>> {
+        let _start = rf_trace::startup::span("markup");
         let in_file = |mut d: Vec<Diagnostic>| {
             if let Some(f) = file {
                 d.iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));

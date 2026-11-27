@@ -1,0 +1,12 @@
+<box class="demo t-easings">
+  <text class="hint">The same animation with each timing function. cubic-bezier with y outside 0..1 overshoots.</text>
+  <box class="lane"><text class="name">ease</text><box class="track"><box class="ball e0"/></box></box>
+  <box class="lane"><text class="name">linear</text><box class="track"><box class="ball e1"/></box></box>
+  <box class="lane"><text class="name">ease-in</text><box class="track"><box class="ball e2"/></box></box>
+  <box class="lane"><text class="name">ease-out</text><box class="track"><box class="ball e3"/></box></box>
+  <box class="lane"><text class="name">ease-in-out</text><box class="track"><box class="ball e4"/></box></box>
+  <box class="lane"><text class="name">back</text><box class="track"><box class="ball e5"/></box></box>
+  <box class="lane"><text class="name">overshoot</text><box class="track"><box class="ball e6"/></box></box>
+  <box class="lane"><text class="name">snap</text><box class="track"><box class="ball e7"/></box></box>
+  <box class="lane"><text class="name">steps(6)</text><box class="track"><box class="ball e8"/></box></box>
+</box>

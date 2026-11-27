@@ -69,7 +69,11 @@ pub(crate) struct Buf {
     pub name: Mutex<String>,
     /// Records ever written. Record `i` is in slot `i % len`.
     head: AtomicU64,
-    slots: Box<[Slot]>,
+    /// The ring, made with the first record: a lane that never records
+    /// (tracing is off in most runs) costs no memory.
+    slots: std::sync::OnceLock<Box<[Slot]>>,
+    /// How many slots the ring has (a power of two).
+    len: usize,
     /// When the owner ended (clock ns, never 0), or 0 while it lives.
     retired: AtomicU64,
 }
@@ -80,15 +84,23 @@ pub(crate) fn meta(name: u32, depth: u16, kind: u64) -> u64 {
 
 impl Buf {
     fn new(id: u32, name: String, kind: LaneKind, records: usize) -> Buf {
-        let slots = (0..records.next_power_of_two()).map(|_| Slot::default()).collect();
-        Buf { id, kind, name: Mutex::new(name), head: AtomicU64::new(0), slots, retired: AtomicU64::new(0) }
+        Buf { id, kind, name: Mutex::new(name), head: AtomicU64::new(0), slots: std::sync::OnceLock::new(), len: records.next_power_of_two(), retired: AtomicU64::new(0) }
+    }
+
+    #[cold]
+    fn make_slots(&self) -> &[Slot] {
+        self.slots.get_or_init(|| (0..self.len).map(|_| Slot::default()).collect())
     }
 
     /// Add a record. Only the owner calls this.
     #[inline]
     pub(crate) fn push(&self, a: u64, b: u64, meta: u64) {
         let head = self.head.load(Ordering::Relaxed);
-        let slot = &self.slots[head as usize & (self.slots.len() - 1)];
+        let slots = match self.slots.get() {
+            Some(s) => &s[..],
+            None => self.make_slots(),
+        };
+        let slot = &slots[head as usize & (self.len - 1)];
         slot[0].store(a, Ordering::Relaxed);
         slot[1].store(b, Ordering::Relaxed);
         slot[2].store(meta, Ordering::Relaxed);
@@ -99,12 +111,14 @@ impl Buf {
     /// end. Returns how many records were lost (overwritten before they
     /// were read).
     pub(crate) fn read(&self, tail: &mut u64, out: &mut Vec<[u64; 3]>) -> u64 {
-        let len = self.slots.len() as u64;
+        let len = self.len as u64;
         let head = self.head.load(Ordering::Acquire);
+        // (no ring yet: nothing was written, `head` is 0)
+        let slots = self.slots.get().map_or(&[][..], |s| &s[..]);
         let from = (*tail).max(head.saturating_sub(len));
         let start = out.len();
         for i in from..head {
-            let slot = &self.slots[(i & (len - 1)) as usize];
+            let slot = &slots[(i & (len - 1)) as usize];
             out.push([slot[0].load(Ordering::Relaxed), slot[1].load(Ordering::Relaxed), slot[2].load(Ordering::Relaxed)]);
         }
         // The writer may have gone on while we copied. It can be in the
@@ -419,7 +433,8 @@ pub struct Lane {
 
 impl Lane {
     pub fn new(name: &str, kind: LaneKind) -> Lane {
-        clock::init();
+        // (the clock is picked when tracing is turned on, `set_enabled`:
+        // picking it takes 5 ms, too long for the start of every app)
         Lane { buf: registry().add_buf(Some(name.to_string()), kind, RING_RECORDS), _one_writer: PhantomData }
     }
 

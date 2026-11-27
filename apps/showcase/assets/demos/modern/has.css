@@ -1,0 +1,17 @@
+/* :has() lets a node style itself after what is inside it: the list dims
+   the rows the pointer is not on, a card turns green when its box is
+   ticked, and the form shows a hint while a field has the focus. */
+.m-has .list { flex-direction: column; gap: 4; width: 300 }
+.m-has .item { height: 32; padding: 0 12; align-items: center; border-radius: 6; background-color: var(--panel);
+               transition: opacity 200ms ease, background-color 200ms ease }
+.m-has .list:has(.item:hover) .item:not(:hover) { opacity: 0.4 }
+.m-has .task { flex-direction: row; gap: 10; align-items: center; width: 300; padding: 10 12; border-radius: 8;
+               border-width: 2; border-color: var(--line); background-color: var(--panel);
+               transition: border-color 250ms ease, background-color 250ms ease }
+.m-has .tick { width: 22; height: 22; padding: 0; border-radius: 11 }
+.m-has .task:has(.tick.on) { border-color: #3fb950; background-color: #3fb95026 }
+.m-has .task:has(.tick.on) .done { opacity: 1 }
+.m-has .done { color: #3fb950; opacity: 0; transition: opacity 250ms ease }
+.m-has .form { flex-direction: column; gap: 6; width: 300 }
+.m-has .help { color: var(--muted); font-size: 12; opacity: 0; transition: opacity 200ms ease }
+.m-has .form:has(input:focus) .help { opacity: 1 }

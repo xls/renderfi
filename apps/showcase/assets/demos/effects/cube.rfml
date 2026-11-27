@@ -1,0 +1,8 @@
+<box class="demo e-cube">
+  <box class="scene">
+    <box class="cube">
+      <box class="side f1"><text>1</text></box><box class="side f2"><text>2</text></box><box class="side f3"><text>3</text></box>
+      <box class="side f4"><text>4</text></box><box class="side f5"><text>5</text></box><box class="side f6"><text>6</text></box>
+    </box>
+  </box>
+</box>

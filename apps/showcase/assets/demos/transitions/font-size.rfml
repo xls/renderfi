@@ -1,0 +1,9 @@
+<box class="demo t-font">
+  <text class="hint">Press the button: three lines grow from 14 to 36 pixels, each a little later than the one before.</text>
+  <button class="switch try" on-click="toggle"><text>Grow</text></button>
+  <box class="words">
+    <text class="word a">Smooth type</text>
+    <text class="word b">grows line by line</text>
+    <text class="word c">and wraps as it goes.</text>
+  </box>
+</box>

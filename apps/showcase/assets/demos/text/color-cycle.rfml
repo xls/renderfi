@@ -1,0 +1,5 @@
+<box class="demo x-cycle">
+  <text class="title">Colour cycling</text>
+  <box class="band"><text>background-color to background-gradient-to</text></box>
+  <box class="band late"><text>the same, half a cycle ahead</text></box>
+</box>

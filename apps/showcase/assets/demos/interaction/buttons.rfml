@@ -1,0 +1,9 @@
+<box class="demo i-buttons">
+  <text class="hint">Hover and press each button. Press Tab for the focus rings.</text>
+  <box class="row">
+    <button class="btn lift try" on-click="toggle"><text>Lift</text></button>
+    <button class="btn press" on-click="toggle"><text>Press</text></button>
+    <button class="btn ripple" on-click="toggle"><text>Ripple</text></button>
+    <button class="btn ghost" on-click="toggle"><text>Fill</text></button>
+  </box>
+</box>

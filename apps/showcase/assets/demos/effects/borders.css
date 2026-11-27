@@ -1,0 +1,11 @@
+/* Borders per side, dashed and dotted borders, and an outline with an
+   offset that grows on focus. */
+.e-borders .row { gap: 18 }
+.e-borders .tile { width: 130; height: 90; align-items: center; justify-content: center; background-color: var(--panel) }
+.e-borders .sides { border-top: 4px solid #e5534b; border-right: 4px solid #f0b429;
+                    border-bottom: 4px solid #3fb950; border-left: 4px solid #4a8cff }
+.e-borders .dashed { border: 2px dashed var(--accent); border-radius: 10px }
+.e-borders .dotted { border: 3px dotted #f0b429; border-radius: 10px }
+.e-borders .ring { border-radius: 8px; outline: 2px solid var(--accent); outline-offset: 2px;
+                   transition: outline-offset 200ms ease }
+.e-borders .ring:hover { outline-offset: 8px }

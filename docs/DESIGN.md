@@ -865,8 +865,38 @@ only text nodes and widgets that changed, got another size or hold a
 changed node are asked again. Their layouts use scratch caches that share
 measured sizes during one update.
 
-The display list is still built in full when anything it shows changed
-(about 0.1 us per node); frames where nothing changed reuse it.
+4. **The display list, from kept pieces.** The commands of a node and of
+   everything below it are a list of their own (a piece) when they are
+   enough to be worth it; the list around refers to it with one nested
+   command (`Cmd::List` with offset zero, section 4). A piece is used again
+   as long as nothing in its subtree changed and the values it got from
+   above (opacity, offset, snapping) are the same. A new list then costs
+   what changed plus the path from there to the root. Frames where nothing
+   changed reuse the whole list.
+   - What changes a node's commands: its style, box, text or image (the
+     update marks the node); a scroll offset (compared with the offsets of
+     the last list); a drawing or pixels replaced from outside (the nodes
+     that show such things are remembered). The edited text field, the
+     container whose scroll bar is hovered or held, and sticky nodes are
+     recorded for every list. A change whose reach is not known
+     (`invalidate_paint`: the scale, the text contrast) drops every piece.
+   - A piece costs an allocation and a copy of its commands, so it must
+     be used again to pay, and what changed for one list mostly changes
+     for the next (a row being typed in, a playhead, a list that scrolls).
+     So a subtree becomes a piece only when it is recorded a second time
+     with nothing changed in it. A subtree that was recorded for another
+     offset or opacity before is moving, with everything below it: nothing
+     is looked up or noted there; the same holds below a scroll container
+     whose offset changed. When every node is styled again or most of the
+     tree changed, the list is built in one piece. So frames where
+     everything changes cost what a list in one piece costs, and after a
+     change the tree has its pieces back within two lists.
+   - A node drawn out of tree order (z-index, fixed) is part of the piece
+     of the node whose layer it is in.
+   - The pieces are the very commands a list in one piece has, so the
+     picture is the same bit for bit (`DisplayList::flatten`).
+     `RF_PAINT_FLAT=1` builds every list in one piece.
+   - Code: `crates/renderfi/src/kept.rs`.
 
 Checked by tests: `rf-layout` lays out random trees (flex, block with
 collapsing margins, grid, absolute boxes, hidden subtrees) after random
@@ -877,7 +907,13 @@ spans and boxes in text, text fields, native widgets with fixed and
 content sizes and ones that place their children, hover, resizes across
 a media query) go to two UIs, one updating incrementally and one starting
 over before each update; styles, boxes, text and display lists must be
-equal (`src/incremental_tests.rs`).
+equal (`src/incremental_tests.rs`). The kept pieces have a test of their
+own (`src/kept_tests.rs`): one UI gets random changes of every kind that
+can change the picture (also scrolling, the caret and the selection,
+compositions, transforms, transitions and animations, native widgets that
+repaint, drawings and pixels replaced from outside, the scale, tool
+overlays); after each step its list must be equal, command for command,
+to a list made from nothing.
 
 Measured (release, each number the best of four runs, before and after
 this work; `style_bench`, the rf-timeline `timeline` example, the vterm
@@ -903,8 +939,32 @@ this work; `style_bench`, the rf-timeline `timeline` example, the vterm
 | Textarea with 10,000 lines: typing | 0.20 ms | 0.20 ms |
 
 Typing in the big textarea is the text field's own work (finding the
-changed paragraphs), not layout. The terminal's typing frame now spends
-most of its 0.28 ms of UI time in the display list (0.25 ms).
+changed paragraphs), not layout. After this work the terminal's typing
+frame spent most of its UI time in the display list; the kept pieces
+(point 4 above) took that away. Measured the same way, a list in one
+piece (`RF_PAINT_FLAT=1`) against kept pieces, medians of runs in turns
+(the table above is older: the machine and the tree sizes differ a
+little; `docs/perf-log.md` has every number and the steps that led here):
+
+| Step | One piece | Kept pieces |
+|---|---|---|
+| Terminal (3201 nodes): typing, display list | 0.403 ms | 0.015 ms |
+| Terminal: typing, all UI work of the frame | 0.457 ms | 0.071 ms |
+| Timeline (1592 nodes): hover over keys, whole step | 55 µs | 14 µs |
+| Timeline: drag a key, whole step | 129 µs | 64 µs |
+| Timeline: scrub the playhead, whole step | 216 µs | 167 µs |
+| Timeline: pan, whole step | 151 µs | 125 µs |
+| Timeline: zoom, whole step | 233 µs | 202 µs |
+| Modeler (826 nodes): hover move, with display list | 8.6 µs | 3.5 µs |
+| Modeler: click (press and release, two frames) | 83.9 µs | 30.8 µs |
+| Tree view, template rows (1350 nodes): click on a plain box | 73 µs | 26.5 µs |
+| Tree view, template rows: click to select | 155 µs | 112 µs |
+| Terminal: all rows change, 50 colors per row, display list | 0.453 ms | 0.462 ms |
+| Tree view, template rows: fling frame | 71.1 µs | 68.9 µs |
+
+The last two rows are frames where everything changes or moves: they
+cost what they did. What is left in the timeline's scrub, pan and zoom
+is layout (83, 35 and 108 µs) and the native widgets' own painting.
 
 ### 2.5.2 Restyling big trees, and memory per node
 
@@ -2191,24 +2251,23 @@ nor the frame rate here. It is for apps whose renderer part is large.
 - **Drawing the damage** (`FatmapRenderer::render_changes`). fatmap cuts a
   shape at the clip before it computes coverage, so a round rectangle
   under a smaller clip can differ in the last bit (the random test shows
-  it at once). So a changed box is not drawn with a clip on the window's
-  surface. It is drawn into a second surface of the same size, where
-  shapes get the same clips as in a full frame, and the box is copied
-  back. Commands that fatmap draws pixel by pixel (rectangles on whole
-  pixels, text and shadow images, pictures copied pixel for pixel) are
-  exact under a clip and are clipped to the box; they are most of a UI.
-  Other shapes are drawn whole; what they draw outside the box is never
-  shown. The memory of the second surface is taken only where something
-  is drawn. A box under 256x256 pixels is drawn on the calling thread:
-  waking the pool costs more.
+  it at once). So a changed box is not drawn with a clip. It is drawn
+  with fatmap's scissor (`fm2d_set_scissor`, fatmap 0.13): the commands
+  that can touch the box are drawn into the window's surface with the
+  same clips as in a full frame, and fatmap writes only the pixels of the
+  box. Those pixels are, bit for bit, the ones of a full frame. fatmap
+  skips the rows, the strips and the parts of clip masks outside the box.
+  A box under 256x256 pixels is drawn on the calling thread: waking the
+  pool costs more.
 - **Exact by test.** `rf-render/src/damage_tests.rs`: random scenes of
   every kind of command that change from frame to frame, drawn in part
   and in full, at five scales, on one thread and on all: every pixel is
   equal (24,000 frames in the long run). `rf-widgets/tests/damage.rs`
   does the same with the skin gallery and random input.
 - **Clips that change nothing are left out.** For fatmap a clip that is
-  not a whole-pixel rectangle is a mask of the size of the target,
-  allocated and cleared for each clip (8 MB at 3840x2160). A clip goes to
+  not a whole-pixel rectangle is a mask as large as the clip (inside the
+  box that is drawn), cleared for each clip; fatmap keeps the masks for
+  the next frame (`RF_CPU_CACHE_MB`, 96 MB by default). A clip goes to
   the canvas only when a command needs it: a command whose box is well
   inside the clip gets the same pixels without it. A rectangle or a
   picture that covers a round clip fills the clip's shape instead (the
@@ -2227,7 +2286,7 @@ nor the frame rate here. It is for apps whose renderer part is large.
   `Renderer::damage` gives the boxes; GPU backends do not use them yet.
 - **Zones** (rf-trace): `cpu.render` and inside it `cpu.damage` (the
   walk and the diff), `cpu.record` (commands to fatmap), `cpu.flush`
-  (fatmap draws, on all threads), `cpu.copy`, `cpu.text`, `cpu.shadow`,
+  (fatmap draws, on all threads), `cpu.text`, `cpu.shadow`,
   `cpu.image`; `cpu.present` is the copy to the window. fatmap records
   first and draws later, so there is no zone per kind of command; the
   bench draws each kind alone instead.
@@ -2236,25 +2295,30 @@ nor the frame rate here. It is for apps whose renderer part is large.
 
 Render time on Linux (32 threads, AVX-512), modeler, median of the frames
 that changed. "Before" is every frame in full with every clip as a mask.
+"fatmap 0.12" is the damage code with masks of the size of the window and
+a second surface for changed boxes.
 
 | | 1920x1080 scale 1 | 2560x1440 scale 1.5 | 3840x2160 scale 2 |
 |---|---|---|---|
 | full frame, before | 4.8 ms | 19.8 ms | 34.4 ms |
-| full frame | 2.2 ms | 10.1 ms | 13.0 ms |
-| hover | 0.07 ms | 0.11 ms | 0.16 ms |
+| full frame, fatmap 0.12 | 2.6 ms | 10.5 ms | 13.5 ms |
+| full frame | 1.1 ms | 1.4 ms | 2.2 ms |
+| hover | 0.04 ms | 0.04 ms | 0.05 ms |
 | click | 0.03 ms | 0.03 ms | 0.03 ms |
-| animation (a transition) | 0.07 ms | 0.09 ms | 0.12 ms |
-| slider drag (a fifth of the window changes) | 6.0 ms | 11.6 ms | 17.5 ms |
+| animation (a transition) | 0.06 ms | 0.06 ms | 0.09 ms |
+| slider drag (a fifth of the window changes), fatmap 0.12 | 6.8 ms | 12.8 ms | 19.9 ms |
+| slider drag | 0.6 ms | 0.8 ms | 1 to 2 ms |
 
-The skin gallery: a full frame 1.9, 3.3 and 10.9 ms; hover, click, slider
-drag and animation 0.02 to 0.28 ms at all three sizes.
+The skin gallery: a full frame 1.1, 1.1 and 1.3 ms; hover, click, slider
+drag and animation 0.02 to 0.08 ms at all three sizes.
 
-Open: the slider drag in the modeler redraws a large box that holds round
-clips which still need masks; the masks are the cost. The fix belongs in
-fatmap (a mask as large as the clip, not as the target; or a scissor
-that limits writing without cutting shapes, which also makes the second
-surface unnecessary). See `docs/platforms/windows.md`, "CPU renderer:
-open work".
+Page faults per frame (the bench prints them) are 0 for a hover, a click
+and an animation and under 20 for the slider drag, also with a heap that
+gives freed memory back to the system as the Windows heap does (glibc
+with `MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072`; with
+fatmap 0.12 the slider drag had 11,000 to 17,000). fatmap 0.13 makes a
+clip mask as large as the clip, keeps masks and buffers for the next
+frame and has the scissor that draws a changed box in place.
 
 ### 4.0.1 The modeler app
 
@@ -3267,7 +3331,7 @@ The engine measures itself, and the viewer is made with renderfi.
 | GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
 | Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
 | Direct3D 12 (CPU side) | `d3d12.record`, `d3d12.submit`, `d3d12.present`, `d3d12.wait_gpu`, `d3d12.shader` | the same |
-| CPU renderer | `cpu.render` (`cpu.damage`, `cpu.record`, `cpu.flush`, `cpu.copy`, `cpu.text`, `cpu.shadow`, `cpu.image`), `cpu.present`, `soft3d.render`, `targets.fill` | `glyphs` |
+| CPU renderer | `cpu.render` (`cpu.damage`, `cpu.record`, `cpu.flush`, `cpu.text`, `cpu.shadow`, `cpu.image`), `cpu.present`, `soft3d.render`, `targets.fill` | `glyphs` |
 | rf-app | `app.draw`, and the frame mark after each present; `profiler.window`, `profiler.layout` (the profiler's own window, on its lane, no frame mark) | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
 
@@ -3599,10 +3663,19 @@ Flutter was not installed):
 - 500 moving cards with shadows: 0.70 ms per frame (egui 1.5 ms,
   Electron 3.7 ms, Qt Quick 5 ms).
 - Start: 32 to 49 ms with only the Radeon Vulkan driver installed, but
-  190 to 210 ms as the machine is: the Vulkan loader also loads the
+  190 to 210 ms as the machine was: the Vulkan loader also loaded the
   installed NVIDIA driver (about 150 ms). Slint (66 to 116 ms) and Qt
-  Quick (118 to 128 ms) start faster then. A first frame from the CPU
-  renderer while Vulkan starts would remove this.
+  Quick (118 to 128 ms) started faster then.
+  **Since then** (`docs/perf-log.md`): renderfi does not load the Vulkan
+  drivers of GPU makers with no device on the PCI bus
+  (`rf-vulkan/src/drivers.rs`), does not measure the trace clock at the
+  start and does not copy its fonts. As the machine is, from the start
+  of the process to the first frame: hello 24 ms (it was 193 ms), the
+  app shell of about 1,000 elements 32 ms (it was 196 ms).
+  `RF_STARTUP_TRACE=1` prints where the time goes: of hello's 24 ms the
+  Vulkan driver takes 17 ms, the window system and the window 3 ms, the
+  first frame 1.6 ms and the whole UI (fonts, styles, markup, layout)
+  0.4 ms.
 - Live charts are a loss: 0.92 ms per frame for 4 charts of 200 points,
   egui 0.17 ms. Each canvas drawing is rebuilt per sample.
 
@@ -3740,7 +3813,7 @@ others do no style or layout work.
 
 ## 10. Build notes
 
-- `sh scripts/bootstrap.sh` (or `scripts\bootstrap.ps1` on Windows) clones fatmap into `third_party/fatmap` at the commit pinned in `third_party/fatmap.lock`. To update fatmap, change the lock file and run it again.
+- `sh scripts/bootstrap.sh` (on Windows `scripts\bootstrap.cmd` in cmd, or `scripts\bootstrap.ps1` in PowerShell) clones fatmap into `third_party/fatmap` at the commit pinned in `third_party/fatmap.lock`. To update fatmap, change the lock file and run it again.
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
   `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`
   when there is one (on `PATH`, or the one of Visual Studio), else `cl`

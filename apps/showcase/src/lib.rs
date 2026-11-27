@@ -1,0 +1,711 @@
+//! The showcase: every CSS animation, transition and effect of renderfi,
+//! each with its CSS and markup in code editors that apply as you type.
+//!
+//! The UI is markup and CSS (`assets/showcase.rfml`, `assets/components.rfml`);
+//! the demos are files too (`assets/demos`, listed in [`demos::DEMOS`]).
+//! This file is the wiring: it opens a demo, puts its CSS into the sheet
+//! "demo" and its markup on the stage, and answers a few actions that
+//! the demos' markup sends:
+//!
+//! | action | what it does |
+//! |---|---|
+//! | `toggle` | toggles the class `on` on the node; the demo's CSS follows it (`.x.on`, `:has(.x.on)`, `.x.on + .y`) |
+//! | `pick` | the class `on` on the node and off on its siblings |
+//! | `scroll:SELECTOR` | glides the first node that matches in the same copy of the demo into view (`Ui::scroll_into_view`) |
+//!
+//! The window loop is in `main.rs`; the tests drive the same [`Showcase`]
+//! headless.
+
+pub mod demos;
+
+use demos::{DEMOS, Demo, GROUPS};
+use renderfi::{Action, Input, NodeId, Row, ScrollAlign, ScrollBehavior, ScrollIntoView, Ui};
+use rf_widgets::code::{self, CodeEvent, Diagnostic, Pos, Severity};
+use rf_widgets::skin::{self, Scheme, Skin};
+use rf_widgets::{Widgets, check, radio, slider};
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+// The app's files (assets/), embedded by build.rs (rf-bundle).
+include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+
+/// The name of the demo's stylesheet.
+pub const DEMO_SHEET: &str = "demo";
+/// How long an edit waits for the next key before it applies (seconds).
+pub const DEBOUNCE: f64 = 0.3;
+/// The window size the tests and pictures use.
+pub const SIZE: (f32, f32) = (1280.0, 820.0);
+/// The size a demo is checked at, in its own UI (see [`check_demo`]).
+const CHECK_SIZE: (f32, f32) = (900.0, 500.0);
+
+/// Something only the window can do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// Put this text on the clipboard.
+    Copy(String),
+    /// Read the clipboard and give it to the focused editor (`Ui::insert_text`).
+    Paste,
+    /// Show or hide the profiler.
+    Profiler,
+}
+
+/// Which code editor an edit came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Css,
+    Markup,
+}
+
+/// What this build says about a demo's CSS and markup.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Check {
+    /// Errors of the stylesheet and of the markup, and the warnings of
+    /// styling it. Empty: the build has everything the demo uses.
+    pub problems: Vec<String>,
+}
+
+impl Check {
+    pub fn ok(&self) -> bool {
+        self.problems.is_empty()
+    }
+}
+
+/// The nodes of the app the code works with.
+struct Nodes {
+    stage: NodeId,
+    gate: NodeId,
+    css: NodeId,
+    markup: NodeId,
+}
+
+/// The frame times of the last second, for the line at the top.
+#[derive(Default)]
+struct Perf {
+    frames: VecDeque<Instant>,
+    shown_at: Option<Instant>,
+}
+
+/// The UI clock at another speed: it runs `speed` seconds per second.
+struct Clock {
+    /// The UI time at `real`.
+    ui: f64,
+    real: Instant,
+}
+
+/// The app's state: the open demo, its edited text, the controls.
+pub struct Showcase {
+    pub widgets: Widgets,
+    nodes: Nodes,
+    current: usize,
+    /// The text in the editors, as last applied.
+    css: String,
+    markup: String,
+    /// An edit waits to be applied until this UI time.
+    pending: Option<(Source, f64)>,
+    /// The node that holds the copies of the demo on the stage.
+    copies: Option<NodeId>,
+    /// How many copies the stage shows (the stress switch).
+    count: usize,
+    /// The nodes in one copy of the demo.
+    nodes_per_copy: usize,
+    /// What the build says about each demo with `needs` (by index).
+    checks: HashMap<usize, Check>,
+    /// The demo shows its gate card.
+    gated: bool,
+    filter: String,
+    speed: f64,
+    clock: Option<Clock>,
+    reduced: bool,
+    pub skin: Skin,
+    pub scheme: Scheme,
+    perf: Perf,
+    effects: Vec<Effect>,
+    /// Problems of the last apply, shown in the status line.
+    problems: Vec<String>,
+}
+
+/// A `Ui` with the showcase's files as its assets, for the window and the tests.
+pub fn new_ui(threads: Option<u32>) -> Ui {
+    let mut ui = match threads {
+        Some(n) => Ui::with_threads(n),
+        None => Ui::new(),
+    };
+    ui.set_assets(renderfi::BundleAssets::new(ASSETS));
+    ui
+}
+
+/// A text file of the app's assets.
+fn asset(ui: &Ui, path: &str) -> String {
+    let bytes = ui.read_asset(path).unwrap_or_else(|| panic!("the asset {path} is missing"));
+    String::from_utf8(bytes).unwrap_or_else(|_| panic!("{path} is not UTF-8"))
+}
+
+/// Load the app into `ui` (its assets set, see [`new_ui`]) and open the
+/// first demo.
+pub fn load(ui: &mut Ui, skin: Skin, scheme: Scheme) -> Showcase {
+    rf_widgets::register(ui).expect("widget types");
+    // the skin first: the app's rules and the demo's come after it and win
+    skin::set(ui, skin).unwrap_or_else(|e| panic!("skin {}: {e:#?}", skin.name()));
+    ui.load_components(&asset(ui, "components.rfml")).unwrap_or_else(|e| panic!("components.rfml: {e:#?}"));
+    let root = ui.load_markup(&asset(ui, "showcase.rfml")).unwrap_or_else(|e| panic!("showcase.rfml: {e:#?}"));
+    ui.set_root(root).unwrap();
+    skin::set_scheme(ui, scheme);
+    // the demo's sheet, empty for now: it comes after the app's rules
+    ui.set_stylesheet(DEMO_SHEET, "").unwrap();
+    // pull a list past its end with a touchpad (the overscroll demo)
+    ui.set_scroll_config(renderfi::ScrollConfig { rubber_band: true, ..ui.scroll_config() });
+    let find = |ui: &Ui, id: &str| ui.find(id).unwrap_or_else(|| panic!("no node #{id}"));
+    let nodes = Nodes { stage: find(ui, "stage"), gate: find(ui, "gate"), css: find(ui, "css-editor"), markup: find(ui, "markup-editor") };
+    let widgets = Widgets::new(ui).expect("widgets");
+    radio::set_value(ui, find(ui, "skin"), skin.name()).expect("skin switch");
+    check::set_checked(ui, find(ui, "dark"), scheme == Scheme::Dark).expect("scheme switch");
+    let reduced = ui.reduced_motion();
+    check::set_checked(ui, find(ui, "reduced"), reduced).expect("reduced motion switch");
+    let mut show = Showcase {
+        widgets,
+        nodes,
+        current: 0,
+        css: String::new(),
+        markup: String::new(),
+        pending: None,
+        copies: None,
+        count: 1,
+        nodes_per_copy: 0,
+        checks: HashMap::new(),
+        gated: false,
+        filter: String::new(),
+        speed: 1.0,
+        clock: None,
+        reduced: false,
+        skin,
+        scheme,
+        perf: Perf::default(),
+        effects: Vec::new(),
+        problems: Vec::new(),
+    };
+    show.set_reduced(ui, reduced);
+    // what this build has: the demos that wait for work are checked once
+    for (i, d) in DEMOS.iter().enumerate() {
+        if d.needs.is_some() {
+            let check = check_demo(&asset(ui, &d.css_path()), &asset(ui, &d.markup_path()));
+            show.checks.insert(i, check);
+        }
+    }
+    ui.set_data("speed.text", "1.0x");
+    show.open(ui, 0);
+    show
+}
+
+/// Try a demo's CSS and markup in a UI of its own, with the widgets and
+/// the default skin: the errors of the sheet and of the markup, and the
+/// warnings of styling it. (A UI of its own, because the app's UI reports
+/// each warning only once.)
+pub fn check_demo(css: &str, markup: &str) -> Check {
+    let mut ui = Ui::with_threads(1);
+    let mut problems = Vec::new();
+    if rf_widgets::register(&mut ui).is_err() || skin::set(&mut ui, Skin::Default).is_err() {
+        return Check { problems: vec!["the widgets do not load".into()] };
+    }
+    if let Err(diags) = ui.set_stylesheet(DEMO_SHEET, css) {
+        problems.extend(diags.iter().map(|d| format!("CSS {}: {}", d.pos, d.message)));
+    }
+    match ui.load_markup(markup) {
+        Err(diags) => problems.extend(diags.iter().map(|d| format!("markup {}: {}", d.pos, d.message))),
+        Ok(root) => {
+            let _ = ui.set_root(root);
+            let mut widgets = Widgets::new(&mut ui).ok();
+            ui.set_time(0.0);
+            for t in [0.0, 0.5] {
+                ui.set_time(t);
+                ui.update(CHECK_SIZE.0, CHECK_SIZE.1);
+                if let Some(w) = &mut widgets {
+                    w.frame(&mut ui);
+                }
+            }
+        }
+    }
+    problems.extend(ui.take_warnings());
+    // a property that another node type has (a tree's `filter`) gives no
+    // warning on a box: ask a plain box for each declaration too
+    if let Ok(probe) = ui.add(None, "box", "") {
+        for (name, value) in declarations(css) {
+            if ui.set_style(probe, &format!("{name}: {value}")).is_err() {
+                problems.push(format!("CSS: a box does not take '{name}: {value}'"));
+            }
+        }
+    }
+    Check { problems }
+}
+
+/// The declarations of a stylesheet that a box can take by itself: the
+/// innermost `{ ... }` blocks, without custom properties, values with
+/// `var()`, and the properties that only some nodes have (`content`) or
+/// that the styling pass checks (`transition`, `animation`).
+fn declarations(css: &str) -> Vec<(String, String)> {
+    let mut text = String::new();
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        text.push_str(&rest[..start]);
+        rest = rest[start..].find("*/").map_or("", |end| &rest[start + end + 2..]);
+    }
+    text.push_str(rest);
+    let skip = ["content", "transition", "animation"];
+    let mut out = Vec::new();
+    for block in text.split('{').skip(1) {
+        let Some(end) = block.find('}') else { continue };
+        for decl in block[..end].split(';') {
+            let Some((name, value)) = decl.split_once(':') else { continue };
+            let (name, value) = (name.trim(), value.trim().trim_end_matches("!important").trim());
+            if name.is_empty() || name.starts_with("--") || value.contains("var(") || skip.contains(&name) {
+                continue;
+            }
+            out.push((name.to_string(), value.to_string()));
+        }
+    }
+    out
+}
+
+impl Showcase {
+    /// The open demo.
+    pub fn demo(&self) -> &'static Demo {
+        &DEMOS[self.current]
+    }
+
+    pub fn current(&self) -> usize {
+        self.current
+    }
+
+    /// The node that holds the copies of the demo (none while the gate
+    /// card shows).
+    pub fn copies(&self) -> Option<NodeId> {
+        self.copies
+    }
+
+    /// The demo shows the card for work that has not landed.
+    pub fn is_gated(&self) -> bool {
+        self.gated
+    }
+
+    /// What the build says about demo `index` (`None`: the demo needs no
+    /// work that is still being merged, so it was not checked).
+    pub fn check(&self, index: usize) -> Option<&Check> {
+        self.checks.get(&index)
+    }
+
+    /// The problems of the last apply of the open demo (sheet and markup
+    /// errors, styling warnings).
+    pub fn problems(&self) -> &[String] {
+        &self.problems
+    }
+
+    /// The text in the editors, as last applied.
+    pub fn css(&self) -> &str {
+        &self.css
+    }
+
+    /// Things for the window to do (the clipboard, the profiler).
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    /// Open demo `index`: its own CSS and markup, in the editors and on the stage.
+    pub fn open(&mut self, ui: &mut Ui, index: usize) {
+        let index = index.min(DEMOS.len() - 1);
+        self.current = index;
+        let d = &DEMOS[index];
+        self.css = asset(ui, &d.css_path());
+        self.markup = asset(ui, &d.markup_path());
+        self.pending = None;
+        code::set_text(ui, self.nodes.css, &self.css);
+        code::set_text(ui, self.nodes.markup, &self.markup);
+        ui.set_data("demo.title", d.title);
+        ui.set_data("demo.about", d.about);
+        self.show_list(ui);
+        self.apply(ui, true);
+    }
+
+    /// Put the CSS and the markup on the stage (`markup`: build the
+    /// copies again; else only the sheet changes).
+    fn apply(&mut self, ui: &mut Ui, markup: bool) {
+        self.problems.clear();
+        let mut css_diags = Vec::new();
+        match ui.set_stylesheet(DEMO_SHEET, &self.css) {
+            Ok(()) => {}
+            Err(diags) => {
+                css_diags = diags.iter().map(|d| diagnostic(d.pos.line, d.pos.col, &d.message)).collect();
+                self.problems.extend(diags.iter().map(|d| format!("CSS {}: {}", d.pos, d.message)));
+            }
+        }
+        code::set_diagnostics(ui, self.nodes.css, css_diags);
+        // a demo that waits for work this build does not have shows its
+        // card, until an edit makes it work
+        let gate = self.checks.get(&self.current).cloned();
+        let gate = match gate {
+            Some(c) if !c.ok() => {
+                let now = check_demo(&self.css, &self.markup);
+                if now.ok() { None } else { Some(now) }
+            }
+            _ => None,
+        };
+        self.gated = gate.is_some();
+        let gate_node = self.nodes.gate;
+        if let Some(check) = &gate {
+            let needs = self.demo().needs.unwrap_or("newer work");
+            let _ = ui.set(gate_node, "heading", format!("{}: needs {needs}", self.demo().title));
+            let _ = ui.set(gate_node, "reason", format!("This build of renderfi does not have all the CSS this demo uses yet. It lights up when {needs} lands."));
+            let _ = ui.set(gate_node, "details", check.problems.iter().take(6).cloned().collect::<Vec<_>>().join("\n"));
+            let _ = ui.set_style(gate_node, "display: flex");
+            self.clear_copies(ui);
+            self.problems.extend(check.problems.iter().cloned());
+        } else {
+            let _ = ui.set_style(gate_node, "display: none");
+            if markup || self.copies.is_none() {
+                self.build(ui);
+            }
+        }
+        self.show_status(ui);
+    }
+
+    fn clear_copies(&mut self, ui: &mut Ui) {
+        if let Some(old) = self.copies.take() {
+            let _ = ui.destroy(old);
+        }
+    }
+
+    /// Build the copies of the demo on the stage, again: animations start
+    /// over. The markup errors go to the markup editor.
+    fn build(&mut self, ui: &mut Ui) {
+        self.clear_copies(ui);
+        let class = if self.count > 1 { "copies stress" } else { "copies" };
+        // (line 3 of the text is the first line of the demo's markup)
+        let mut src = format!("<box class=\"{class}\">\n");
+        for i in 0..self.count {
+            src.push_str(&format!("<box class=\"copy\" id=\"copy-{i}\"><box class=\"copy-in\">\n{}\n</box></box>\n", self.markup.trim()));
+        }
+        src.push_str("</box>");
+        let mut diags = Vec::new();
+        match ui.load_markup(&src) {
+            Ok(root) => {
+                let _ = ui.insert_child(self.nodes.stage, 0, root);
+                self.copies = Some(root);
+                self.nodes_per_copy = first_child(ui, root).map_or(0, |c| count_nodes(ui, c));
+            }
+            Err(errors) => {
+                let lines = self.markup.trim().lines().count() as u32;
+                for e in &errors {
+                    // only the first copy's lines are the demo's own
+                    let line = e.pos.line.saturating_sub(2);
+                    if (1..=lines).contains(&line) {
+                        diags.push(diagnostic(line, e.pos.col, &e.message));
+                        self.problems.push(format!("markup {line}:{}: {}", e.pos.col, e.message));
+                    } else if diags.is_empty() {
+                        self.problems.push(format!("markup: {}", e.message));
+                    }
+                }
+            }
+        }
+        code::set_diagnostics(ui, self.nodes.markup, diags);
+    }
+
+    /// The list at the left: the groups and their demos, with the filter.
+    fn show_list(&self, ui: &mut Ui) {
+        let filter = self.filter.to_lowercase();
+        let mut rows = Vec::new();
+        let mut shown = 0;
+        for (folder, title) in GROUPS {
+            let demos: Vec<(usize, &Demo)> = DEMOS
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.group() == *folder)
+                .filter(|(_, d)| filter.is_empty() || d.title.to_lowercase().contains(&filter) || d.about.to_lowercase().contains(&filter) || title.to_lowercase().contains(&filter))
+                .collect();
+            if demos.is_empty() {
+                continue;
+            }
+            rows.push(Row::new(format!("group-{folder}")).with("label", *title).with("class", "group").with("open", "").with("tag", ""));
+            for (i, d) in demos {
+                let waits = self.checks.get(&i).is_some_and(|c| !c.ok());
+                let class = match (i == self.current, waits) {
+                    (true, true) => "on waits",
+                    (true, false) => "on",
+                    (false, true) => "waits",
+                    (false, false) => "",
+                };
+                rows.push(Row::new(d.id.replace('/', "-")).with("label", d.title).with("class", class).with("open", format!("open:{}", d.id)).with("tag", "soon"));
+                shown += 1;
+            }
+        }
+        ui.set_list("demos", rows);
+        let waiting = self.checks.values().filter(|c| !c.ok()).count();
+        ui.set_data("side.count", format!("{shown} of {} demos; {waiting} wait for work being merged", DEMOS.len()));
+    }
+
+    fn show_status(&self, ui: &mut Ui) {
+        let status = ui.find("status");
+        let text = match self.problems.as_slice() {
+            [] if self.gated => String::new(),
+            [] => format!("{}: applied. {} on the stage.", self.demo().id, plural(self.count, "copy", "copies")),
+            [one] => one.clone(),
+            [first, rest @ ..] => format!("{first}  (and {} more)", rest.len()),
+        };
+        ui.set_data("status.text", text);
+        if let Some(s) = status {
+            let _ = ui.set_class(s, "bad", !self.problems.is_empty() && !self.gated);
+        }
+    }
+
+    /// The reduced motion switch: scrolls jump, and the demos' animations
+    /// and transitions stop (the class `reduce-motion` on the stage).
+    fn set_reduced(&mut self, ui: &mut Ui, on: bool) {
+        self.reduced = on;
+        ui.set_reduced_motion(on);
+        let _ = ui.set_class(self.nodes.stage, "reduce-motion", on);
+    }
+
+    fn set_speed(&mut self, ui: &mut Ui, speed: f64) {
+        if self.clock.is_none() && (speed - 1.0).abs() > 1e-6 {
+            self.clock = Some(Clock { ui: ui.now(), real: Instant::now() });
+        }
+        self.speed = speed;
+        ui.set_data("speed.text", format!("{speed:.1}x"));
+    }
+
+    /// The window loop calls this before each turn: the UI clock runs at
+    /// the speed of the slider. At 1x (and before the slider moved) it is
+    /// the real clock, with the frame clock's present times.
+    pub fn tick_clock(&mut self, ui: &mut Ui, now: Instant) {
+        if let Some(c) = &mut self.clock {
+            c.ui += now.saturating_duration_since(c.real).as_secs_f64() * self.speed;
+            c.real = now;
+            ui.set_time(c.ui);
+        }
+    }
+
+    /// The window drew a frame at `now`: the frame rate line at the top,
+    /// brought up to date four times a second.
+    pub fn frame_drawn(&mut self, ui: &mut Ui, now: Instant) {
+        let p = &mut self.perf;
+        p.frames.push_back(now);
+        while p.frames.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(1)) {
+            p.frames.pop_front();
+        }
+        if p.shown_at.is_some_and(|t| now.duration_since(t) < Duration::from_millis(250)) {
+            return;
+        }
+        p.shown_at = Some(now);
+        let n = p.frames.len();
+        let line = if n >= 2 {
+            let span = (p.frames[n - 1] - p.frames[0]).as_secs_f64().max(1e-6);
+            let last = (p.frames[n - 1] - p.frames[n - 2]).as_secs_f64() * 1e3;
+            format!("{:.0} fps  {last:.1} ms  {}  {} nodes", (n - 1) as f64 / span, plural(self.count, "copy", "copies"), self.count * self.nodes_per_copy)
+        } else {
+            "- fps".to_string()
+        };
+        ui.set_data("perf.line", line);
+    }
+
+    /// When the loop must run without input: a waiting edit, a tooltip.
+    pub fn wake_at(&self) -> Option<f64> {
+        [self.pending.map(|(_, at)| at), self.widgets.wake_at()].into_iter().flatten().reduce(f64::min)
+    }
+
+    /// One input event; the showcase's own actions are handled here, the
+    /// rest come back.
+    pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        let actions = self.widgets.input(ui, event);
+        self.take(ui, actions)
+    }
+
+    /// Actions that did not come from [`Showcase::input`] (made during a
+    /// frame, or asked for by a screen reader): handled here, the rest
+    /// come back.
+    pub fn take(&mut self, ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
+        let rest = self.widgets.handle_all(ui, actions);
+        rest.into_iter().filter(|a| !self.handle(ui, a)).collect()
+    }
+
+    /// After every `Ui::update`: the widgets, and a waiting edit whose
+    /// time has come. True: something changed, update again.
+    pub fn frame(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = self.widgets.frame(ui);
+        let made = self.widgets.take_actions();
+        let made: Vec<Action> = made.into_iter().chain(ui.take_actions()).collect();
+        if !made.is_empty() {
+            self.take(ui, made);
+            changed = true;
+        }
+        if let Some((source, at)) = self.pending
+            && ui.now() >= at
+        {
+            self.pending = None;
+            self.apply(ui, source == Source::Markup);
+            changed = true;
+        }
+        // warnings of styling the demo: the status line shows them
+        let warnings = ui.take_warnings();
+        if !warnings.is_empty() {
+            self.problems.extend(warnings);
+            self.show_status(ui);
+            changed = true;
+        }
+        changed
+    }
+
+    /// The action of the app or of a demo. True when it was one.
+    fn handle(&mut self, ui: &mut Ui, a: &Action) -> bool {
+        let name = &*a.name;
+        if let Some(id) = name.strip_prefix("open:") {
+            if let Some(i) = demos::find(id) {
+                self.open(ui, i);
+            }
+            return true;
+        }
+        if let Some(selector) = name.strip_prefix("scroll:") {
+            self.scroll(ui, a.node, selector);
+            return true;
+        }
+        match (name, a.event) {
+            ("toggle", "click") => {
+                let _ = ui.toggle_class(a.node, "on");
+            }
+            ("pick", "click") => {
+                for n in siblings(ui, a.node) {
+                    let _ = ui.set_class(n, "on", n == a.node);
+                }
+            }
+            ("app.replay", "click") => {
+                if !self.gated {
+                    self.build(ui);
+                }
+            }
+            ("app.reset", "click") => self.open(ui, self.current),
+            ("app.speed", "change") => {
+                let v = slider::value(ui, a.node);
+                self.set_speed(ui, v);
+            }
+            ("app.stress", "change") => {
+                self.count = radio::value(ui, a.node).parse().unwrap_or(1).max(1);
+                if !self.gated {
+                    self.build(ui);
+                }
+                self.show_status(ui);
+            }
+            ("app.reduced", "change") => {
+                let on = check::checked(ui, a.node);
+                self.set_reduced(ui, on);
+            }
+            ("app.skin", "change") => {
+                let name = radio::value(ui, a.node);
+                if let Some(skin) = Skin::ALL.into_iter().find(|s| s.name() == name)
+                    && skin::set(ui, skin).is_ok()
+                {
+                    self.skin = skin;
+                }
+            }
+            ("app.scheme", "change") => {
+                self.scheme = if check::checked(ui, a.node) { Scheme::Dark } else { Scheme::Light };
+                skin::set_scheme(ui, self.scheme);
+            }
+            ("app.filter", "change") => {
+                self.filter = ui.get(a.node, "value").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                self.show_list(ui);
+                // a shorter list starts at its top
+                if let Some(list) = ui.find("list") {
+                    ui.scroll_to(list, renderfi::ScrollOptions { y: Some(0.0), behavior: ScrollBehavior::Instant, ..Default::default() });
+                }
+            }
+            ("app.profiler", "click") => self.effects.push(Effect::Profiler),
+            ("edit.css", _) => self.edited(ui, Source::Css),
+            ("edit.markup", _) => self.edited(ui, Source::Markup),
+            _ => return false,
+        }
+        true
+    }
+
+    /// An editor's events: the clipboard goes to the window; a change
+    /// waits for [`DEBOUNCE`] seconds of quiet (on the clock at the
+    /// current speed), then applies.
+    fn edited(&mut self, ui: &mut Ui, source: Source) {
+        let node = match source {
+            Source::Css => self.nodes.css,
+            Source::Markup => self.nodes.markup,
+        };
+        let mut changed = false;
+        for event in code::take_events(ui, node) {
+            match event {
+                CodeEvent::Copy(text) | CodeEvent::Cut(text) => self.effects.push(Effect::Copy(text)),
+                CodeEvent::Paste => self.effects.push(Effect::Paste),
+                CodeEvent::Change(_) | CodeEvent::Resync => changed = true,
+                _ => {}
+            }
+        }
+        if !changed {
+            return;
+        }
+        let text = code::text(ui, node).unwrap_or_default();
+        let old = match source {
+            Source::Css => &mut self.css,
+            Source::Markup => &mut self.markup,
+        };
+        if *old == text {
+            return;
+        }
+        *old = text;
+        // a markup edit also rebuilds when a CSS edit waits
+        let source = match self.pending {
+            Some((Source::Markup, _)) => Source::Markup,
+            _ => source,
+        };
+        self.pending = Some((source, ui.now() + DEBOUNCE * self.speed));
+    }
+
+    /// Glide the node `selector` finds in the copy of the demo that `from`
+    /// is in into view.
+    fn scroll(&mut self, ui: &mut Ui, from: NodeId, selector: &str) {
+        let Some(copy) = ancestors(ui, from).into_iter().find(|&n| ui.has_class(n, "copy")) else { return };
+        let Ok(renderfi::Value::String(id)) = ui.get(copy, "id") else { return };
+        if let Some(&target) = ui.select(&format!("#{id} {selector}")).ok().and_then(|v| v.first().copied()).as_ref() {
+            let behavior = if self.reduced { ScrollBehavior::Instant } else { ScrollBehavior::Smooth };
+            ui.scroll_into_view(target, ScrollIntoView { block: ScrollAlign::Nearest, inline: ScrollAlign::Center, behavior });
+        }
+    }
+}
+
+/// A diagnostic for a code editor at a source position (`line` and
+/// `col` from 1), one character long.
+fn diagnostic(line: u32, col: u32, message: &str) -> Diagnostic {
+    let start = Pos::new(line.saturating_sub(1) as usize, col.saturating_sub(1) as usize);
+    let end = Pos::new(start.line, start.col + 1);
+    Diagnostic { start, end, severity: Severity::Error, message: message.to_string(), source: "renderfi".into() }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn first_child(ui: &Ui, node: NodeId) -> Option<NodeId> {
+    ui.context().node(node).and_then(|n| n.children.first().copied())
+}
+
+/// The node and every node below it.
+fn count_nodes(ui: &Ui, node: NodeId) -> usize {
+    let kids = ui.context().node(node).map(|n| n.children.clone()).unwrap_or_default();
+    1 + kids.into_iter().map(|k| count_nodes(ui, k)).sum::<usize>()
+}
+
+/// The children of the node's parent (the node too).
+fn siblings(ui: &Ui, node: NodeId) -> Vec<NodeId> {
+    let ctx = ui.context();
+    ctx.node(node).and_then(|n| n.parent).and_then(|p| ctx.node(p)).map(|p| p.children.clone()).unwrap_or_default()
+}
+
+/// The node's parent, its parent, and so on up to the root.
+fn ancestors(ui: &Ui, node: NodeId) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    let mut at = ui.context().node(node).and_then(|n| n.parent);
+    while let Some(n) = at {
+        out.push(n);
+        at = ui.context().node(n).and_then(|n| n.parent);
+    }
+    out
+}

@@ -1,0 +1,4 @@
+<box class="demo e-morph">
+  <text class="hint">Square, pill, blob: the radius has a value for each corner.</text>
+  <box class="shape"/>
+</box>

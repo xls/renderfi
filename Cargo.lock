@@ -329,6 +329,7 @@ dependencies = [
  "rf-dbus",
  "rf-objc",
  "rf-syslib",
+ "rf-trace",
  "rf-util",
 ]
 
@@ -453,6 +454,18 @@ dependencies = [
  "rf-timeline",
  "rf-trace",
  "rf-util",
+]
+
+[[package]]
+name = "showcase"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-bundle",
+ "rf-platform",
+ "rf-testkit",
+ "rf-widgets",
 ]
 
 [[package]]

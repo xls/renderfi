@@ -1,0 +1,10 @@
+<box class="demo l-order">
+  <text class="hint">The button reverses the items with `order`. The nodes stay where they are: the Tab order and screen readers keep the tree order.</text>
+  <button class="flip try" on-click="toggle"><text>Reverse</text></button>
+  <box class="items">
+    <box class="item one"><text>1</text></box>
+    <box class="item two"><text>2</text></box>
+    <box class="item three"><text>3</text></box>
+    <box class="item four"><text>4</text></box>
+  </box>
+</box>

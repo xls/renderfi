@@ -1,0 +1,10 @@
+<box class="demo t-flex">
+  <text class="hint">Click a bar: its flex-grow goes from 1 to 4. The button spreads the gap.</text>
+  <button class="spread" on-click="toggle"><text>Spread the gap</text></button>
+  <box class="strip">
+    <button class="bar try" on-click="pick"><text>one</text></button>
+    <button class="bar" on-click="pick"><text>two</text></button>
+    <button class="bar" on-click="pick"><text>three</text></button>
+    <button class="bar" on-click="pick"><text>four</text></button>
+  </box>
+</box>

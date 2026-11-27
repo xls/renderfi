@@ -779,7 +779,7 @@ impl Ui {
     pub fn set_highlight(&mut self, highlight: Option<Highlight>) {
         if self.highlight() != highlight {
             self.frame.highlight = highlight.map(|h| DebugOverlay { node: Some(h.node), font_set: self.font_set, fonts: Some(self.fonts.clone()), look: Some(h) });
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 
@@ -792,7 +792,7 @@ impl Ui {
                 self.frame.marks_fonts = self.font_set.map(|set| (set, self.fonts.clone()));
             }
             self.frame.marks = marks;
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 

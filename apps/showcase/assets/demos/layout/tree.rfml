@@ -1,0 +1,21 @@
+<box class="demo l-tree">
+  <text class="hint">Open and close the folders.</text>
+  <box class="tree">
+    <button class="node try" on-click="toggle"><text class="arrow">&gt;</text><text>src</text></button>
+    <box class="kids">
+      <box class="leaf"><text>main.rs</text></box>
+      <box class="leaf"><text>lib.rs</text></box>
+      <button class="node" on-click="toggle"><text class="arrow">&gt;</text><text>widgets</text></button>
+      <box class="kids">
+        <box class="leaf"><text>button.rs</text></box>
+        <box class="leaf"><text>slider.rs</text></box>
+        <box class="leaf"><text>tree.rs</text></box>
+      </box>
+    </box>
+    <button class="node" on-click="toggle"><text class="arrow">&gt;</text><text>assets</text></button>
+    <box class="kids">
+      <box class="leaf"><text>app.css</text></box>
+      <box class="leaf"><text>app.rfml</text></box>
+    </box>
+  </box>
+</box>

@@ -1,0 +1,10 @@
+<box class="demo t-box">
+  <text class="hint">Hover a tile, or press the button: padding, border-radius, border-width and opacity transition.</text>
+  <button class="switch try" on-click="toggle"><text>All of them</text></button>
+  <box class="row">
+    <box class="tile pad"><box class="inner"><text>padding</text></box></box>
+    <box class="tile round"><box class="inner"><text>radius</text></box></box>
+    <box class="tile thick"><box class="inner"><text>border</text></box></box>
+    <box class="tile fade"><box class="inner"><text>opacity</text></box></box>
+  </box>
+</box>

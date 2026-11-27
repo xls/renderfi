@@ -340,15 +340,26 @@ profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale)?;
 
 `cargo run --release -p rf-profiler --example demo` writes pictures of the viewer to `out/profiler/`.
 
+### the app starts slowly
+
+`RF_STARTUP_TRACE=1` prints where the time from the start of `main` to the first frame went: the window system, the window, the renderer (on Vulkan: loading the driver and making the device, then shaders and layouts), the fonts, each stylesheet (parse and index), the markup, the first update (styles, layout, text) and the first frame. The last line is the wall clock time of the first frame, for a script that noted when it started the app.
+
+- **`vulkan: load, instance, device` is most of it.** That is the driver. renderfi does not load the Vulkan drivers of GPU makers that have no device in the machine (on Linux on x86: it looks at the PCI bus and sets the loader's `VK_LOADER_DRIVERS_DISABLE`), because one such driver can take 150 ms. If you set one of the loader's driver variables yourself (`VK_LOADER_DRIVERS_SELECT`, `VK_LOADER_DRIVERS_DISABLE`, `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`), renderfi leaves the choice to you. `RF_VULKAN_ALL_DRIVERS=1` loads all of them, as the loader does by itself.
+- **Your own work before the first frame** (loading a document, a scene) is not in the trace unless you time it: `let _span = rf_trace::startup::span("load the scene");`.
+
+### a wrong picture after a change
+
+The display list of a frame is built from kept pieces: the commands of a subtree are used again while nothing in it changed. If a part of the window shows an old picture, start the app with `RF_PAINT_FLAT=1`: every list is then built in one piece. If the picture is right that way, a change did not reach the kept pieces: please report it with the steps. The same switch gives the cost of a list in one piece, for measuring.
+
 ### the CPU renderer is slow
 
 The CPU renderer (`RF_RENDERER=cpu`, or a machine without a usable GPU) draws only what changed since the last frame. A hover or a click costs well under a millisecond at any window size. If it is slow:
 
 - **Look at what is drawn again.** `RF_SHOW_DAMAGE=1` tints the boxes that each frame draws. A hover should tint one button. If the whole window is tinted in every frame, something changes everywhere: an animation on a large node, a new size, or a background that changes. More than 60% of the window is drawn as a full frame.
-- **Look at the zones** in the profiler: `cpu.render` is the whole render. Inside it, `cpu.damage` finds the changes, `cpu.record` gives the commands to the renderer, `cpu.flush` draws them (on all cores), `cpu.copy` copies the changed boxes, `cpu.text`, `cpu.shadow` and `cpu.image` make new text lines, shadows and pictures. `cpu.present` is the copy to the window.
-- **Round clips cost the most.** A node with `overflow: hidden` (or `scroll`) and a `border-radius` clips with round corners. Such a clip is free while everything inside is well inside it, and when a background or a picture covers it. It costs a mask of the size of the window when something inside crosses a corner. Use it where it shows, not on every container.
+- **Look at the zones** in the profiler: `cpu.render` is the whole render. Inside it, `cpu.damage` finds the changes, `cpu.record` gives the commands to the renderer, `cpu.flush` draws them (on all cores), `cpu.text`, `cpu.shadow` and `cpu.image` make new text lines, shadows and pictures. `cpu.present` is the copy to the window.
+- **Round clips cost the most.** A node with `overflow: hidden` (or `scroll`) and a `border-radius` clips with round corners. Such a clip is free while everything inside is well inside it, and when a background or a picture covers it. It costs a mask as large as the clip when something inside crosses a corner. Use it where it shows, not on every container.
 - **Large shadows that change size** are made again for each size: a panel with a `box-shadow` that is resized in every frame is slow.
-- **Check the build.** `RF_PLATFORM_LOG=1` prints one line when the renderer starts, like `fatmap 0.12.0, SIMD avx2 (best for this CPU: avx2), 32 CPU cores, threads on`. `SIMD scalar` on a modern CPU, or one core, is wrong. On Windows, the build prints a line when it uses `cl`: add the Visual Studio component "C++ Clang Compiler for Windows", which makes faster code and is then used by itself. `RF_BUILD_VERBOSE=1` shows the compiler and its flags. `fatmap.lib` is about 4 MB because `/Z7` keeps debug information in it; that is not linked into the program. A new `CC` or `AR` builds fatmap again; `cargo clean -p fatmap-sys` cleans only the dev profile (add `--release`).
+- **Check the build.** `RF_PLATFORM_LOG=1` prints one line when the renderer starts, like `fatmap 0.13.0, SIMD avx2 (best for this CPU: avx2), 32 CPU cores, threads on`. `SIMD scalar` on a modern CPU, or one core, is wrong. On Windows, the build prints a line when it uses `cl`: add the Visual Studio component "C++ Clang Compiler for Windows", which makes faster code and is then used by itself. `RF_BUILD_VERBOSE=1` shows the compiler and its flags. `fatmap.lib` is about 4 MB because `/Z7` keeps debug information in it; that is not linked into the program. A new `CC` or `AR` builds fatmap again; `cargo clean -p fatmap-sys` cleans only the dev profile (add `--release`).
 - **Measure without a window:** `cargo run --release -p renderfi --example cpu_bench` prints a full frame, each kind of command alone and the frames of a hover, a click, a drag, a scroll and an animation at three window sizes.
 
 ### the profiler's own window

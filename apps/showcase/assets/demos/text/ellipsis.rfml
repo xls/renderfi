@@ -1,0 +1,5 @@
+<box class="demo x-ellipsis">
+  <text class="hint">The boxes grow and shrink; the first cuts its line with an ellipsis, the second wraps.</text>
+  <box class="box"><text>A long file name that does not fit: quarterly-report-final-v3-really-final.pdf</text></box>
+  <box class="box wrap"><text>The same text in a box that wraps instead: quarterly-report-final-v3-really-final.pdf</text></box>
+</box>
