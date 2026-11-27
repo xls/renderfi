@@ -198,9 +198,7 @@ An **overlay** is 2D drawing over the picture: the gizmo, the rubber band of a b
                 p.stroke(poly(&pts, true), 0xFF4A_8CFF, 1.0);
             }
             _ => {
-                if self.fly.is_none()
-                    && let Some(g) = self.gizmo(cx)
-                {
+                if let Some(g) = self.shown_gizmo(cx) {
                     g.paint(p, &cam, self.hot);
                 }
             }
@@ -299,6 +297,25 @@ A native widget may have normal child nodes (see [Children](native-widgets.md#ch
 ```
 
 `.view-title` has `position: absolute`, so it sits in the corner of the view. A press on the dropdown goes to the dropdown, not to the viewport. When the dropdown changes, the app sets the view's `shading` property. When a key changes the mode, the view emits `view.shading` and the app sets the dropdown. Use child nodes for everything that is a normal control. Paint only what must follow the 3D scene.
+
+### Parts: what the inspector sees inside the view
+
+To the node tree a view is one node. So the view also describes what it draws as parts (see [native-widgets.md](native-widgets.md#parts-for-tools) and [inspecting.md](inspecting.md#parts-of-native-widgets)). The inspector shows them under the view, picks them with Ctrl+Shift+C, and an AI agent finds and changes them with `rf-inspect`:
+
+- `camera`: the view kind, the projection and the shading, the orbit target, distance, yaw and pitch (all editable), and the eye and field of view.
+- `object:<id>` for each object in view: its screen box, selected and hover, and the editable `name`, `position-x/y/z`, `rotation-x/y/z` (degrees), `scale-x/y/z` and `visible`.
+- `selection:<vertex|edge|face>` in edit mode: the counts, never the elements one by one.
+- `gizmo:<move|rotate|scale>` with its `handle` parts (x, y, z, the planes, the center), in the order `Gizmo::hit` tries them, so a pick agrees with a press.
+
+`inspect` reuses what `paint` and `event` use: the same camera to project the object boxes (`Doc::object_bounds`), and `Gizmo::handles`, made from the geometry of `Gizmo::hit`. Nothing is kept for it in a frame.
+
+`set_part` changes the shared document with `doc.edit(label, ...)`, as the Properties panel does. So each change is one step on the undo stack ("Undo Transform"), and Ctrl+Z takes it back:
+
+```sh
+rf-inspect find 'viewport-3d#view-persp >> object'
+rf-inspect set-part 'viewport-3d#view-persp >> object[label=Cube]' position-x 2
+rf-inspect set-part 'viewport-3d#view-top >> camera' view front
+```
 
 ## Shading modes are draw styles
 

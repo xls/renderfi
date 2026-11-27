@@ -346,3 +346,34 @@ fn the_lang_tab_edits_every_language() {
     assert_eq!(app.ui.shown_text(status), "Cube selected · 8 vertices");
     assert_eq!(app.inspector.take_warnings(), Vec::<String>::new());
 }
+
+#[test]
+fn a_pick_on_the_timeline_selects_a_keyframe_part() {
+    let mut app = App::new();
+    // a key in the left half of the window (the panel is on the right)
+    let in_view = |app: &App, k| app.ui.box_model(k).is_some_and(|b| b.border.width > 0.0 && b.border.x > 0.0 && b.border.x < W / 2.0 && b.border.y < H);
+    let node = app.ui.select("tl-key").unwrap().into_iter().find(|&k| in_view(&app, k)).expect("a keyframe in view");
+    let b = app.ui.box_model(node).unwrap().border;
+    let (x, y) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+    app.send(key('C'));
+    // the first move asks the timeline for its parts; it gives them in its frame
+    app.send(Input::PointerMove { x, y: y + 1.0 });
+    app.send(Input::PointerMove { x, y });
+    let mark = app.ui.highlight().expect("a highlight");
+    let part = mark.part.expect("the keyframe part is marked, not a node");
+    assert!(part.x <= x && x <= part.x + part.width && part.y <= y && y <= part.y + part.height, "{part:?}");
+    app.click(x, y);
+    let chosen = app.inspector.selected_part().expect("a part is selected").to_string();
+    assert!(chosen.contains("/key:"), "{chosen}");
+    assert!(app.actions.is_empty(), "the pick went to the app");
+    // the tree shows parts in their own style, and the crumb names the part
+    assert!(!app.texts("ins-part").is_empty());
+    assert!(app.texts("ins-crumb").iter().any(|c| c.contains("key#")), "{:?}", app.texts("ins-crumb"));
+    // Props lists the key's properties, the editable ones as fields
+    app.click_part("ins-tab", Some("Props"));
+    let keys = app.texts("ins-key");
+    for name in ["time", "ease-in", "ease-out"] {
+        assert!(keys.iter().any(|k| k == name), "{keys:?}");
+    }
+    assert_eq!(app.inspector.take_warnings(), Vec::<String>::new());
+}
