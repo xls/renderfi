@@ -961,3 +961,16 @@ fn hostile_attributes_do_not_crash() {
     let src = r##"<svg width="4" height="4"><rect width="4" height="4" fill="url(#none) #ff0000"/></svg>"##;
     assert!(crate::parse(src).is_ok());
 }
+
+#[test]
+fn use_cannot_multiply_a_long_path_without_end() {
+    // one path of 20000 commands, drawn 10000 times through nested <use>
+    let d: String = (0..20_000).map(|i| format!("L{} {} ", i % 50, i % 37)).collect();
+    let tens = |id: &str, of: &str| format!(r##"<g id="{id}">{}</g>"##, format!(r##"<use href="#{of}"/>"##).repeat(10));
+    let src = format!(r##"<svg width="50" height="50"><defs><path id="p" d="M0 0 {d}" stroke="red"/>{}{}{}</defs>{}</svg>"##, tens("a", "p"), tens("b", "a"), tens("c", "b"), tens("e", "c"));
+    let started = std::time::Instant::now();
+    let svg = crate::parse(&src).unwrap();
+    let commands: usize = svg.items.iter().map(|i| i.path.len()).sum();
+    assert!(commands <= 2_100_000, "{commands} path commands");
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}

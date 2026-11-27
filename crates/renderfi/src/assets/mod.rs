@@ -521,6 +521,8 @@ pub(crate) struct Assets {
     pub(crate) chain: Vec<String>,
     /// Bundles of sandboxed documents by URL scheme (`rfdoc1`, ...).
     pub(crate) doc_bundles: HashMap<String, Arc<dyn AssetSource>>,
+    /// `set_max_image_pixels`: the pixel limit of image files from the assets.
+    max_image_pixels: Option<u64>,
     events: Vec<AssetEvent>,
     /// `hold_render_for_styles`: no frame before this while sheets wait.
     hold_until: Option<Instant>,
@@ -721,6 +723,17 @@ impl Ui {
         }
     }
 
+    /// The most pixels (width times height) an image file from the assets
+    /// may have; larger files fail to load before memory is taken for
+    /// them. None (the default): the decoders' own limit of 2^30 pixels,
+    /// which is 4 GiB of memory. Set it when images come from places the
+    /// app does not control (URLs): a file of a few bytes can claim any
+    /// size. Sandboxed documents have their own limit
+    /// (`DocumentLimits::image_pixels`).
+    pub fn set_max_image_pixels(&mut self, pixels: Option<u64>) {
+        self.assets.max_image_pixels = pixels;
+    }
+
     /// Most bytes of files from async sources kept in memory (32 MiB by default).
     pub fn set_asset_cache_limit(&mut self, bytes: usize) {
         self.assets.cache.limit = bytes;
@@ -904,8 +917,8 @@ impl Ui {
     /// An `svg` or `image` node wants `src`, which is not registered.
     /// Returns true when it was loaded at once.
     fn load_image_src(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
-        if self.assets.failed.contains(src) {
-            return false;
+        if src.is_empty() || self.assets.failed.contains(src) {
+            return false; // (an empty src: a reference that was refused)
         }
         if let Some(l) = self.assets.images.get_mut(src) {
             if !l.nodes.contains(&node) {
@@ -948,7 +961,7 @@ impl Ui {
                     return false;
                 }
             },
-            None => (self.remote_referrer(node).map(|r| crate::sandbox::same_origin_check(&r)), None),
+            None => (self.remote_referrer(node).map(|r| crate::sandbox::same_origin_check(&r)), self.assets.max_image_pixels),
         };
         self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, path: path.clone(), max_pixels });
         self.set_loading(node, true);
@@ -959,7 +972,7 @@ impl Ui {
                 self.image_load_done(src, Err(format!("{path}: not found in the assets")), true);
                 return false;
             }
-            self.loader.submit(src, crate::images::Input::Asset(local, path.clone()), None);
+            self.loader.submit(src, crate::images::Input::Asset(local, path.clone()), max_pixels);
             self.watch_file(&path, Use::Image(src.to_string()));
             return false;
         }
