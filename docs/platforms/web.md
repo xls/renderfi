@@ -186,7 +186,7 @@ profile: LTO, one codegen unit, no symbols, `opt-level = "s"`; no
 | hello, font fetched (`web-hello --no-default-features`) | the core, PNG; one font file comes from the page (622 KB, 314 KB gzipped, kept in the browser's cache) | 1.92 MB | 0.74 MB |
 | hello (`web-hello`) | the core with the three bundled fonts, PNG | 3.76 MB | 1.68 MB |
 | game HUD (`game-hud`) | the core with the bundled fonts and animations, its own native widget | 3.87 MB | 1.72 MB |
-| showcase (`showcase`) | the core with the bundled fonts, bidi, components, the HTML preset, animations; rf-widgets `basic`, `skins`, `code-editor` | 4.71 MB | 2.00 MB |
+| showcase (`showcase`) | the core with the bundled fonts, bidi, components, the HTML preset, animations; rf-widgets `basic`, `skins`, `code-editor`, `tree-view` | 4.85 MB | 2.05 MB |
 
 What the numbers say:
 
@@ -204,7 +204,7 @@ What the numbers say:
   before the last merge; both grew a little since).
 - **Features count**: the showcase with every feature of renderfi and
   rf-widgets was 5.33 MB (2.22 MB gzipped), and 4.64 MB (1.98 MB) with
-  the ones it uses, at the same commit.
+  the ones it used, at the same commit (before the tree demo).
 
 `node web/tests/size.mjs out/web/<app>/app.wasm` lists the code by crate
 and the largest functions (build with `RF_WEB_PROFILE=release`, which
