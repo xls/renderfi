@@ -387,7 +387,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
         // one GPU device for all windows: share the first window's
         let share = st.windows.iter().find_map(|w| unsafe { (**w).win.as_ref() }.map(|w| &w.renderer)).filter(|r| matches!(r, Renderer::Gpu { .. }));
         let renderer = match (st.cpu, share) {
-            (true, _) => Renderer::Cpu { surface: None },
+            (true, _) => Renderer::cpu(),
             (false, Some(r)) => r.for_window(&window),
             (false, None) => Renderer::new(&window),
         };

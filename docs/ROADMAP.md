@@ -118,6 +118,12 @@ and the generated bindings must make adding one a pure extension.
 
 - Cold start to first frame: under 50 ms for a modeler-sized app.
 - Idle: zero CPU and GPU work.
+- CPU renderer: a hover or a click under 4 ms of render time at 3840x2160,
+  scale 2. Done: 0.2 ms (damage regions, `cpu_bench`). Open: a drag that
+  changes a large box with round clips (17 ms), a DXGI swapchain for CPU
+  frames on Windows, partial updates on macOS, damage for the GPU
+  backends; two changes in fatmap (clip masks of the clip's size, a
+  scissor).
 - Hover, click, scroll: under 0.2 ms of UI work in typical apps.
 - Typing in big documents and terminals: cost proportional to the change.
 - Memory: a hello-world window under 30 MB resident.

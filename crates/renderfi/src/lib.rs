@@ -62,7 +62,7 @@ pub use rf_markup::Diagnostic;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
+pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
@@ -739,17 +739,26 @@ impl Ui {
     /// Update, then render into `target` with the CPU backend (fatmap).
     /// The surface size sets the viewport: `surface size / scale`.
     pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
-        self.render_with(target, scale, Some(0xFF00_0000))
+        self.render_with(target, scale, Draw::Full(0xFF00_0000))
+    }
+
+    /// Update, then render into `target`, which still shows the frame this
+    /// UI rendered into it last: only what changed is drawn (see
+    /// `FatmapRenderer::render_changes`). The pixels are the same as after
+    /// [`Ui::render_into`]. `damage` gets the boxes that were drawn, in
+    /// device pixels: what a window has to show again. Empty: nothing
+    /// changed. A window's renderer does this for every frame.
+    pub fn render_changes_into(&mut self, target: &mut Surface, scale: f32, damage: &mut Vec<PixelRect>) -> FrameStats {
+        self.render_with(target, scale, Draw::Changes(0xFF00_0000, damage))
     }
 
     /// Like [`Ui::render_into`], drawn on top of what `target` shows: an
     /// overlay UI (a tool over an app) is drawn after the app's.
     pub fn render_over(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
-        self.render_with(target, scale, None)
+        self.render_with(target, scale, Draw::Over)
     }
 
-    /// `clear`: the color to start from, `None` to draw over the target.
-    fn render_with(&mut self, target: &mut Surface, scale: f32, clear: Option<u32>) -> FrameStats {
+    fn render_with(&mut self, target: &mut Surface, scale: f32, draw: Draw) -> FrameStats {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
@@ -759,9 +768,13 @@ impl Ui {
             self.run_target_jobs(&mut renderer);
         }
         let (dl, fonts) = self.prepare_frame(w, h);
-        match clear {
-            Some(clear) => renderer.render(dl, fonts, target, scale, clear),
-            None => renderer.render_over(dl, fonts, target, scale),
+        match draw {
+            Draw::Full(clear) => renderer.render(dl, fonts, target, scale, clear),
+            Draw::Over => renderer.render_over(dl, fonts, target, scale),
+            Draw::Changes(clear, damage) => {
+                damage.clear();
+                damage.extend_from_slice(renderer.render_changes(dl, fonts, target, scale, clear));
+            }
         }
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
@@ -841,3 +854,13 @@ mod tests;
 mod rtl_tests;
 #[cfg(test)]
 mod component_tests;
+
+/// How [`Ui`] renders a frame on the CPU.
+enum Draw<'a> {
+    /// Everything, on the clear color.
+    Full(u32),
+    /// Everything, over what the target shows.
+    Over,
+    /// Only what changed since the last frame; the boxes go to the list.
+    Changes(u32, &'a mut Vec<PixelRect>),
+}

@@ -50,6 +50,7 @@ use super::linux_appearance::Watcher;
 use super::popup::{self, Rect};
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
+use crate::DamageRect;
 use crate::keysym::{is_text, key_from_keysyms};
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
@@ -167,8 +168,11 @@ struct XWin {
     px: (u32, u32),
     /// A `RedrawRequested` is owed.
     redraw: bool,
-    /// Time of the last present, to pace redraws.
+    /// Time of the last present, to pace redraws. `None` also says that
+    /// the server lost pixels of the window (it was resized or uncovered).
     presented: Option<Instant>,
+    /// The size of the last frame the window got.
+    shown: Option<(u32, u32)>,
     /// The parent of a popup.
     popup_parent: Option<WindowId>,
     /// A popup that holds the pointer and keyboard grab.
@@ -281,6 +285,12 @@ impl Conn {
     /// Puts premultiplied 0xAARRGGBB rows (`stride` in pixels) into a
     /// window or pixmap of our visual.
     fn put_pixels(&self, drawable: XID, gc: GC, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+        self.put_boxes(drawable, gc, pixels, width, height, stride, &[DamageRect { x: 0, y: 0, width, height }])
+    }
+
+    /// Copy the boxes `boxes` of the frame to the same places of `drawable`.
+    #[allow(clippy::too_many_arguments)]
+    fn put_boxes(&self, drawable: XID, gc: GC, pixels: &[u32], width: u32, height: u32, stride: u32, boxes: &[DamageRect]) -> Result<(), Error> {
         if width == 0 || height == 0 || stride < width || pixels.len() < (stride * (height - 1) + width) as usize {
             return Err(Error("put_pixels: the pixels do not fill the size".into()));
         }
@@ -312,7 +322,10 @@ impl Conn {
             if (self.x.XInitImage)(&mut image) == 0 {
                 return Err(Error("XInitImage failed".into()));
             }
-            (self.x.XPutImage)(self.display, drawable, gc, &mut image, 0, 0, 0, 0, width, height);
+            // XPutImage sends only the box it is asked for
+            for b in boxes.iter().filter_map(|b| b.inside(width, height)) {
+                (self.x.XPutImage)(self.display, drawable, gc, &mut image, b.x as c_int, b.y as c_int, b.x as c_int, b.y as c_int, b.width, b.height);
+            }
             (self.x.XFlush)(self.display);
         }
         Ok(())
@@ -775,6 +788,7 @@ impl Conn {
                 px,
                 redraw: true,
                 presented: None,
+                shown: None,
                 popup_parent: desc.popup.map(|p| p.parent),
                 grab: desc.popup.is_some_and(|p| p.grab),
                 accept: None,
@@ -852,10 +866,19 @@ impl Conn {
         trace!("x11: window {} destroyed", id.0);
     }
 
-    fn present(&mut self, id: WindowId, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+    /// `damage`: the boxes that differ from the last frame of this window;
+    /// `None`: everything.
+    fn present(&mut self, id: WindowId, pixels: &[u32], width: u32, height: u32, stride: u32, damage: Option<&[DamageRect]>) -> Result<(), Error> {
         let i = self.win_index(id).ok_or_else(|| Error("present: the window is closed".into()))?;
         let (window, gc) = (self.windows[i].window, self.windows[i].gc);
-        self.put_pixels(window, gc, pixels, width, height, stride).map_err(|e| Error(format!("present: {e}")))?;
+        // The server keeps the window's pixels until it is resized or
+        // uncovered (an Expose event): `presented` is `None` then, and the
+        // whole frame goes. Else only the boxes that changed.
+        let whole = [DamageRect { x: 0, y: 0, width, height }];
+        let kept = self.windows[i].presented.is_some() && self.windows[i].shown == Some((width, height));
+        let boxes = damage.filter(|_| kept).unwrap_or(&whole);
+        self.put_boxes(window, gc, pixels, width, height, stride, boxes).map_err(|e| Error(format!("present: {e}")))?;
+        self.windows[i].shown = Some((width, height));
         self.windows[i].presented = Some(Instant::now());
         trace!("x11: present {}x{} on window {}", width, height, id.0);
         Ok(())
@@ -1250,7 +1273,11 @@ impl WindowImpl for X11Window {
     }
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
-        self.conn.borrow_mut().present(self.id, pixels, width, height, stride)
+        self.conn.borrow_mut().present(self.id, pixels, width, height, stride, None)
+    }
+
+    fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: &[DamageRect]) -> Result<(), Error> {
+        self.conn.borrow_mut().present(self.id, pixels, width, height, stride, Some(damage))
     }
 
     fn set_selection(&mut self, selection: Selection, data: MimeData) {
