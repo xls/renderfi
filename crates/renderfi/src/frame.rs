@@ -419,6 +419,8 @@ pub(crate) struct StyleInputs<'a> {
     pub native: Option<&'a RefCell<crate::native::NativeStore>>,
     /// The focused node (native widgets ask for it).
     pub focused: Option<NodeId>,
+    /// The user asked for less motion: layout glides jump.
+    pub reduced_motion: bool,
 }
 
 #[derive(Default)]
@@ -509,6 +511,8 @@ pub(crate) struct FrameState {
     animator: Animator,
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
+    /// Nodes that glide to a new place (`transition: layout ...`).
+    glides: crate::animate::Glides,
     /// A transition is running: the next update must restyle.
     animating: bool,
     /// Every style may have changed (stylesheets): restyle all nodes.
@@ -2374,6 +2378,7 @@ impl FrameState {
         self.styled_at.clear();
         self.root = None;
         self.count = 0;
+        self.glides.clear();
         self.kept.drop_all();
     }
 
@@ -2394,6 +2399,7 @@ impl FrameState {
             if self.layouts.get(i).is_some_and(|l| l.as_ref().is_some_and(|l| l.id == n)) {
                 self.layouts[i] = None;
                 self.kept.forget(n);
+                self.glides.forget(n);
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
@@ -3037,8 +3043,16 @@ impl FrameState {
                 let r = self.animator.apply(id, &mut cs, &specs, now, last);
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
+                if self.glides.set(id, crate::animate::layout_glide(&specs)) {
+                    self.kept.touch(id);
+                }
             }
-            _ => self.animator.clear(id),
+            _ => {
+                self.animator.clear(id);
+                if self.glides.set(id, None) {
+                    self.kept.touch(id);
+                }
+            }
         }
         match &animation {
             Some(a) => {
@@ -3534,6 +3548,7 @@ impl FrameState {
             if !self.lifted.is_empty() || !self.layers.is_empty() {
                 self.build_layers(ctx, root);
             }
+            self.step_glides(inputs.now);
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, ..Default::default() };
             return self.stats;
@@ -3683,6 +3698,7 @@ impl FrameState {
         if !self.lifted.is_empty() || !self.layers.is_empty() {
             self.build_layers(ctx, root);
         }
+        self.step_glides(inputs.now);
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
         if rf_trace::startup::on() {
@@ -3693,6 +3709,12 @@ impl FrameState {
         }
         self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, ..Default::default() };
         self.stats
+    }
+
+    /// Move the layout glides on to `now` (paint only: nothing is laid out).
+    fn step_glides(&mut self, now: f64) {
+        let kept = &mut self.kept;
+        self.animating |= self.glides.step(now, |n| kept.touch(n));
     }
 
     /// The lifted nodes of every stacking context, in paint order. A node
@@ -3837,6 +3859,10 @@ impl FrameState {
         // (a node that was a span in a text has nothing of a box yet)
         let full = rebuild.remove(&id) || !nl.placed || nl.is_span;
         let moved = !nl.placed || (rect.x, rect.y) != (nl.rect.x, nl.rect.y);
+        // (a node with `transition: layout`: a new place in its parent starts a glide)
+        if !self.glides.is_empty() && self.glides.moved(id, [l.rect.x, l.rect.y, l.rect.width, l.rect.height], inputs.now, inputs.reduced_motion) {
+            self.kept.touch(id);
+        }
         if !full && !moved {
             self.layouts[i] = Some(nl);
             return;
@@ -4007,6 +4033,7 @@ impl FrameState {
             let Some(l) = n.index().and_then(|i| self.layouts.get_mut(i)).and_then(|l| l.as_mut()).filter(|l| l.id == n && l.placed) else { continue };
             l.placed = false;
             self.kept.touch(n);
+            self.glides.unplaced(n);
             if let Some(n) = ctx.node(n) {
                 stack.extend(n.children.iter().copied());
             }
@@ -4387,6 +4414,11 @@ impl FrameState {
                 let start = dl.cmds.len();
                 if !self.sticky.is_empty() && self.sticky.contains(&id) {
                     off = self.sticky_off(ctx, scroll, id, l, off);
+                }
+                // a layout glide: drawn this far from its place (animate.rs)
+                // (the top of a subtree list stays at 0,0)
+                if let Some(g) = self.glides.offset(id).filter(|_| self.paint_root != Some(id)) {
+                    off = (off.0 - g.0, off.1 - g.1);
                 }
                 match l.placement(off) {
                     None => {}

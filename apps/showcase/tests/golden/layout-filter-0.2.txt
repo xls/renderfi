@@ -12,28 +12,28 @@ box.copies 220 81 1060x434 o1.00
             text. 355 132 28x17 o1.00
           button.chip g 402 128 64x26 o1.00
             text. 415 132 38x17 o1.00
-        box.cards 238 168 600x72 o1.00
+        box.cards 238 168 600x144 o1.00
           box.card red 242 172 92x64 o1.00
             text. 250 211 30x17 o1.00
-          box.card blue 339 172 18x64 o0.08
-            text. 340 211 21x17 o1.00
-          box.card red 362 172 92x64 o1.00
-            text. 370 211 31x17 o1.00
-          box.card green 459 172 18x64 o0.08
-            text. 460 211 33x17 o1.00
-          box.card blue 478 172 18x64 o0.08
-            text. 480 211 31x17 o1.00
-          box.card green 498 172 18x64 o0.08
-            text. 500 211 28x17 o1.00
-          box.card red 521 172 92x64 o1.00
-            text. 529 211 31x17 o1.00
-          box.card blue 618 172 18x64 o0.08
-            text. 619 211 18x17 o1.00
-          box.card green 638 172 18x64 o0.08
-            text. 639 211 28x17 o1.00
-          box.card red 661 172 92x64 o1.00
-            text. 669 211 32x17 o1.00
-          box.card blue 757 172 18x64 o0.08
-            text. 759 211 20x17 o1.00
-          box.card green 777 172 18x64 o0.08
-            text. 779 211 30x17 o1.00
+          box.card blue 359 184 59x41 o0.09
+            text. 364 208 13x11 o1.00
+          box.card red 442 172 92x64 o1.00
+            text. 450 211 31x17 o1.00
+          box.card green 550 178 76x53 o0.56
+            text. 557 210 27x14 o1.00
+          box.card blue 660 185 55x38 o0.00
+            text. 665 208 19x10 o1.00
+          box.card green 759 184 59x41 o0.09
+            text. 764 208 18x11 o1.00
+          box.card red 242 244 92x64 o1.00
+            text. 250 283 31x17 o1.00
+          box.card blue 350 250 76x53 o0.56
+            text. 357 282 15x14 o1.00
+          box.card green 460 257 55x38 o0.00
+            text. 465 280 17x10 o1.00
+          box.card red 542 244 92x64 o1.00
+            text. 550 283 32x17 o1.00
+          box.card blue 654 252 68x47 o0.34
+            text. 660 281 15x13 o1.00
+          box.card green 750 250 76x53 o0.56
+            text. 757 282 25x14 o1.00

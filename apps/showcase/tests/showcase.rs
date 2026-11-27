@@ -332,3 +332,66 @@ fn the_accordion_opens_without_overshoot() {
     }
     assert!(heights.iter().all(|&h| h <= rest + 0.01), "the body opens past its height {rest}: {heights:?}");
 }
+
+/// The top left corners of the boxes drawn with this background color, in
+/// reading order.
+fn drawn_boxes(t: &mut TestApp<App>, color: u32) -> Vec<(f32, f32)> {
+    let (w, h) = showcase::SIZE;
+    let (dl, _) = t.ui.prepare_frame(w, h);
+    let mut out: Vec<(f32, f32)> = dl
+        .flatten()
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            renderfi::Cmd::Rect { rect, fill: renderfi::Fill::Solid(f), .. } if *f == color => Some((rect.x, rect.y)),
+            _ => None,
+        })
+        .collect();
+    out.sort_by(|a, b| (a.1, a.0).partial_cmp(&(b.1, b.0)).unwrap());
+    out
+}
+
+/// The filtered grid: the cards that leave fade out first while nothing
+/// else moves; then they give up their space and the red cards glide from
+/// their old places to the new ones (the layout jumps, the drawing does
+/// not).
+#[test]
+fn the_filtered_grid_fades_then_glides() {
+    const RED: u32 = 0xFFC9_483F;
+    let mut t = open_app();
+    open_demo(&mut t, "layout/filter");
+    t.advance(0.5);
+    let reds = t.ui.select(".copy .card.red").unwrap();
+    let laid = |t: &TestApp<App>| -> Vec<(f32, f32)> {
+        let mut v: Vec<(f32, f32)> = reds.iter().map(|&n| t.ui.layout(n).unwrap().rect).map(|r| (r.x, r.y)).collect();
+        v.sort_by(|a, b| (a.1, a.0).partial_cmp(&(b.1, b.0)).unwrap());
+        v
+    };
+    let near = |a: &[(f32, f32)], b: &[(f32, f32)]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p.0 - q.0).abs() < 1.0 && (p.1 - q.1).abs() < 1.0);
+    let before = drawn_boxes(&mut t, RED);
+    assert_eq!(before.len(), 4);
+    assert!(near(&before, &laid(&t)));
+
+    let start = t.now();
+    t.click(text("Red").within(css(".copy")));
+    // frames at 60 per second, up to `at` seconds after the click
+    let run_to = |t: &mut TestApp<App>, at: f64| {
+        while t.now() < start + at - 1e-9 {
+            t.advance((1.0f64 / 60.0).min(start + at - t.now()));
+        }
+    };
+    run_to(&mut t, 0.15);
+    assert!(near(&drawn_boxes(&mut t, RED), &before), "the others fade out first: the red cards stay");
+    let blue = t.ui.select(".copy .card.blue").unwrap()[0];
+    let fading = t.ui.layout(blue).unwrap().style.paint.opacity;
+    assert!(fading < 1.0, "a blue card fades: {fading}");
+
+    // the space goes: the layout has the new places, the cards glide there
+    run_to(&mut t, 0.4);
+    let (drawn, target) = (drawn_boxes(&mut t, RED), laid(&t));
+    assert!(!near(&target, &before), "the red cards have new places");
+    assert!(!near(&drawn, &target) && !near(&drawn, &before), "half way: {drawn:?} from {before:?} to {target:?}");
+
+    run_to(&mut t, 1.5);
+    assert!(near(&drawn_boxes(&mut t, RED), &laid(&t)), "landed");
+}

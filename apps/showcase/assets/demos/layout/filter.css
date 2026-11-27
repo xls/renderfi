@@ -1,5 +1,13 @@
-/* A grid of cards that reflows smoothly when a filter hides some: the
-   hidden cards shrink to 0 wide, so the others slide into their place. */
+/* A grid of cards that a filter thins out, in three easy steps:
+   1. Cards that leave fade and shrink where they are. They keep their
+      space while they do, so nothing else moves yet.
+   2. Then they give up their space at once (width, margin and padding go
+      to 0 after a delay). The cards that stay get new places, and
+      `transition: layout` makes them glide there instead of jumping.
+   3. Cards that come back take their space at once (the others glide out
+      of the way), then fade and grow in, one a little after the other.
+   A box with no size does not glide, so a card that comes back does not
+   fly in from the place where it was folded away. */
 .l-filter .chips { flex-direction: row; gap: 6 }
 .l-filter .chip { height: 26; padding: 0 12; border-radius: 13 }
 .l-filter .chip.on { background-color: var(--accent); border-color: var(--accent) }
@@ -7,18 +15,32 @@
 .l-filter .cards { flex-direction: row; flex-wrap: wrap; width: 600; gap: 0 }
 .l-filter .card {
   width: 92; height: 64; margin: 4; padding: 8; border-radius: 6; overflow: hidden;
-  align-items: flex-end; opacity: 1;
-  transition: width 400ms ease, margin 400ms ease, padding 400ms ease, opacity 300ms ease;
+  align-items: flex-end;
+  /* coming back: the space at once, then fade and grow in */
+  transition: layout 350ms ease, opacity 220ms ease-out var(--in), transform 220ms ease-out var(--in);
 }
+/* the short stagger: a delay per card, in reading order */
+.l-filter .card:nth-child(4n+1) { --in: 150ms; --out: 0ms }
+.l-filter .card:nth-child(4n+2) { --in: 180ms; --out: 30ms }
+.l-filter .card:nth-child(4n+3) { --in: 210ms; --out: 60ms }
+.l-filter .card:nth-child(4n) { --in: 240ms; --out: 90ms }
 .l-filter .card text { color: #ffffff; white-space: nowrap }
 .l-filter .red { background-color: #c9483f }
 .l-filter .blue { background-color: #3a6fd8 }
 .l-filter .green { background-color: #2f9a4a }
 .l-filter:has(.chip.r.on) .card:not(.red),
 .l-filter:has(.chip.b.on) .card:not(.blue),
-.l-filter:has(.chip.g.on) .card:not(.green) { width: 0; margin: 4 0; padding: 8 0; opacity: 0 }
-/* with reduced motion the cards fade away and the others jump to their
-   place: no slide */
+.l-filter:has(.chip.g.on) .card:not(.green) {
+  width: 0; margin: 4 0; padding: 8 0; opacity: 0; transform: scale(0.6);
+  /* leaving: fade and shrink in place, then give up the space */
+  transition: layout 350ms ease, opacity 180ms ease-in var(--out), transform 180ms ease-in var(--out),
+    width 1ms linear 280ms, margin 1ms linear 280ms, padding 1ms linear 280ms;
+}
+/* with reduced motion the cards only fade, and the others jump to their
+   place (glides follow the setting by themselves) */
 @media (prefers-reduced-motion: reduce) {
-  .l-filter .card { transition: opacity 300ms ease }
+  .l-filter .card, .l-filter:has(.chip.r.on) .card:not(.red),
+  .l-filter:has(.chip.b.on) .card:not(.blue), .l-filter:has(.chip.g.on) .card:not(.green) {
+    transform: none; transition: opacity 200ms ease
+  }
 }
