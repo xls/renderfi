@@ -22,8 +22,11 @@ use std::fmt;
 mod cascade;
 mod css;
 mod cursor;
+mod invalidation;
 mod markup;
 mod selector;
+
+pub use invalidation::{AncestorFilter, Change, Invalidation, Targets};
 
 pub use rf_util::Mode;
 
@@ -393,6 +396,15 @@ pub enum AttrMatch {
     Equals(String, String),
 }
 
+impl AttrMatch {
+    /// The attribute's name.
+    pub fn name(&self) -> &str {
+        match self {
+            AttrMatch::Exists(n) | AttrMatch::Equals(n, _) => n,
+        }
+    }
+}
+
 /// One compound selector, e.g. `box.panel#main:hover[open]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Compound {
@@ -621,6 +633,13 @@ pub trait Element: Copy {
     fn outer_rules(&self) -> bool {
         false
     }
+    /// True when `attr("class")` lists exactly the classes `has_class`
+    /// accepts (`None`: no class). The [`AncestorFilter`] needs it to know
+    /// an element's classes; without it, the filter rejects nothing below
+    /// the element. Default: false.
+    fn lists_classes(&self) -> bool {
+        false
+    }
 }
 
 /// Match right to left; descendant combinators try every ancestor. This
@@ -656,6 +675,9 @@ pub struct Cascaded {
 #[derive(Clone, Debug, Default)]
 pub struct StyleIndex {
     inner: cascade::Index,
+    /// Unique per index made (copies keep it): rule numbers from
+    /// [`StyleIndex::match_rules`] mean the same rules while it is the same.
+    id: u64,
 }
 
 /// One rule that matches an element ([`StyleIndex::matched_rules`]).
@@ -678,7 +700,8 @@ impl StyleIndex {
     /// (renderfi-mode: ...)` blocks that do not fit the mode are left out
     /// here, so they cost nothing afterwards.
     pub fn for_mode(sheets: &[Stylesheet], mode: Mode) -> StyleIndex {
-        StyleIndex { inner: cascade::Index::new(sheets, mode) }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        StyleIndex { inner: cascade::Index::new(sheets, mode), id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
     }
 
     /// The rules that match `element` in a `viewport`, in cascade order
@@ -692,6 +715,41 @@ impl StyleIndex {
     /// (pressing a node gives :active to every ancestor, but few rules care).
     pub fn reacts_to_state<E: Element>(&self, element: E, bits: u32) -> bool {
         self.inner.reacts_to_state(element, bits)
+    }
+
+    /// A number that is different for every index made (a copy has the
+    /// same). Rule numbers of [`StyleIndex::match_rules`] can be compared
+    /// while it stays the same.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Add to `out` what `change` of `element` can restyle: the element,
+    /// elements below or beside it that could match, its ancestors, or
+    /// (when the rules cannot be followed) its whole subtree. Worked out
+    /// from the selectors when the index was made; a state change also
+    /// checks the rest of each compound that uses the state against the
+    /// element. See [`Invalidation`].
+    pub fn invalidation<E: Element>(&self, element: E, change: Change, out: &mut Invalidation) {
+        self.inner.sets.invalidation(element, change, out)
+    }
+
+    /// Step 1 of [`StyleIndex::cascade_into`]: the rules that match
+    /// `element`, in cascade order, as rule numbers into `out` (cleared
+    /// first). Two elements with the same list (and the same parent
+    /// variables) get the same declarations, so engines can share them.
+    /// With `filter` (the element's ancestors, pushed during a walk down
+    /// the tree), descendant selectors that need a name no ancestor has
+    /// are rejected at once.
+    pub fn match_rules<E: Element>(&self, element: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, out: &mut Vec<u32>) {
+        self.inner.match_rules(element, viewport, filter, out)
+    }
+
+    /// Steps 2 and 3 of [`StyleIndex::cascade_into`] for the rules found
+    /// by [`StyleIndex::match_rules`]: importance, inline declarations and
+    /// `var()` substitution. Same result as `cascade_into`.
+    pub fn cascade_rules<'a>(&'a self, rules: &[u32], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> Option<Vars> {
+        self.inner.cascade_rules(rules, inline, parent_vars, out)
     }
     /// The CSS cascade for one element: matching rules (media evaluated against
     /// `viewport`), ordered by importance, specificity and source order, then the

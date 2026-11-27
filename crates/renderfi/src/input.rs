@@ -732,18 +732,13 @@ impl Ui {
         changed
     }
 
-    /// Only stylesheets react to state (:hover etc.): restyle the nodes whose
-    /// `bit` state changed and that some rule can react to, with their
-    /// subtrees. Pressing gives :active to the whole ancestor chain, but
-    /// usually only the pressed button has an :active rule.
+    /// Only stylesheets react to state (:hover etc.): the next update
+    /// restyles what the rules can see the change of the `bit` state of
+    /// these nodes from. Pressing gives :active to the whole ancestor
+    /// chain, but usually only the pressed button has an :active rule.
     pub(crate) fn restyle(&mut self, changed: &[NodeId], bit: u32) {
-        let Some(index) = &self.style_index else { return };
-        if changed.is_empty() {
-            return;
-        }
-        let dirty = crate::frame::state_sensitive(&self.ctx, index, &self.input.states, changed, bit);
-        if !dirty.is_empty() {
-            self.frame.invalidate_style_of(&dirty);
+        if self.style_index.is_some() && !changed.is_empty() {
+            self.frame.invalidate_states(changed, bit);
         }
     }
 

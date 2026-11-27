@@ -601,9 +601,17 @@ fn a_property_change_restyles_only_what_it_can_reach() {
     ui.set(p, "color", "#ff0000").unwrap();
     assert_eq!(ui.update(300.0, 100.0).styled, 4);
     assert_eq!(ui.layout(a).unwrap().style.text.color, 0xFFFF_0000);
-    // a new child: its parent's subtree (first-child and last-child may change)
+    // a new child: the child and its parent (no rule looks at positions)
     ui.add(Some(p), "box", "").unwrap();
-    assert_eq!(ui.update(300.0, 100.0).styled, 5);
+    assert_eq!(ui.update(300.0, 100.0).styled, 2);
+    // with a rule that does, the children that became or stopped being
+    // the first or the last too: the parent, the moved child, the old first
+    // child and the new last one
+    ui.set_stylesheet("s", ".leaf:first-child { width: 12 }").unwrap();
+    ui.update(300.0, 100.0);
+    ui.insert_child(p, 0, ui.context().node(p).unwrap().children[3]).unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 4);
+    assert_eq!(ui.layout(a).unwrap().rect.width, 0.0);
 }
 
 #[test]

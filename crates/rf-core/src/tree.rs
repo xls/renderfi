@@ -53,6 +53,24 @@ impl HandleAllocator {
         id.index().is_some_and(|i| self.generations.get(i).copied() == Some(id.generation()))
     }
 
+    /// Hand out up to `n` ids at once into `out` (a thread keeps them and
+    /// takes one after the other without locking, see `context.rs`).
+    pub fn reserve_block(&mut self, n: usize, out: &mut Vec<NodeId>) {
+        for _ in 0..n {
+            out.push(self.reserve());
+        }
+    }
+
+    /// Take back an id that was reserved but never used: its slot is free
+    /// again, with the same generation (no handle to it was ever given out).
+    pub fn unreserve(&mut self, id: NodeId) {
+        if let Some(i) = id.index()
+            && self.generations.get(i).copied() == Some(id.generation())
+        {
+            self.free.push(i as u32);
+        }
+    }
+
     /// Invalidate `id` and recycle its slot.
     pub fn release(&mut self, id: NodeId) {
         if let Some(i) = id.index()
@@ -72,11 +90,20 @@ pub mod dirty {
     /// look at (class, id, checked, ...). Without this bit only the node
     /// itself gets a new style.
     pub const SUBTREE: u8 = 4;
-    /// Stylesheet selectors may match differently, for this node and the
-    /// nodes below: the child list changed, or a property that selectors
-    /// look at. Without this bit the nodes still match the rules they
-    /// matched before (set together with `SUBTREE`).
+    /// Stylesheet selectors may match differently, for this node and every
+    /// node below, and nothing tells how: a new node, a node put under
+    /// another parent, another host or scope. Without this bit the nodes
+    /// still match the rules they matched before, unless `CHILDREN` or
+    /// `ATTRS` say what changed.
     pub const SELECTORS: u8 = 8;
+    /// The child list changed (a child added, moved or taken out). Rules
+    /// that look at positions (`:first-child`) may match the other
+    /// children differently.
+    pub const CHILDREN: u8 = 16;
+    /// A property that selectors look at changed (class, id, checked, an
+    /// attribute): [`Tree::selector_changes`] has its old value, so a frame
+    /// can restyle only the nodes some rule can see the change from.
+    pub const ATTRS: u8 = 32;
 }
 
 #[derive(Clone, Debug)]
@@ -116,6 +143,10 @@ impl Node {
                 if v == Value::Null {
                     false
                 } else {
+                    if self.props.is_empty() {
+                        // most nodes have one or two properties
+                        self.props.reserve_exact(1);
+                    }
                     self.props.insert(i, (name, v));
                     true
                 }
@@ -133,6 +164,9 @@ pub struct Tree {
     changed: Vec<NodeId>,
     /// Nodes taken out of their parent or destroyed since `clear_dirty`.
     detached: Vec<NodeId>,
+    /// Changes of properties that selectors look at since `clear_dirty`:
+    /// (node, property, the value before). See `dirty::ATTRS`.
+    selector_changes: Vec<(NodeId, Atom, Value)>,
     /// Bumped when a node is added, removed or moved; never by property
     /// changes. Unlike `changed` and `detached` it is not cleared by a
     /// frame, so code that runs between frames can compare it.
@@ -232,7 +266,7 @@ impl Tree {
             if let Some(pn) = self.get_mut(p) {
                 pn.children.retain(|&c| c != id);
             }
-            self.mark(p, dirty::LAYOUT | dirty::SUBTREE | dirty::SELECTORS);
+            self.mark(p, dirty::LAYOUT | dirty::CHILDREN);
             self.get_mut(id).unwrap().parent = None;
             self.detached.push(id);
             self.structure_version += 1;
@@ -258,7 +292,10 @@ impl Tree {
         let p = self.get_mut(parent).unwrap();
         let at = index.min(p.children.len());
         p.children.insert(at, child);
-        self.mark(parent, dirty::LAYOUT | dirty::SUBTREE | dirty::SELECTORS);
+        self.mark(parent, dirty::LAYOUT | dirty::CHILDREN);
+        // what is above the child changed: every selector may match it and
+        // its subtree differently
+        self.mark(child, dirty::SELECTORS);
         self.structure_version += 1;
         Ok(())
     }
@@ -291,6 +328,21 @@ impl Tree {
         &self.detached
     }
 
+    /// Note that property `prop` of `node`, which selectors look at, had
+    /// the value `old` and was changed (marks the node `ATTRS`).
+    pub fn note_selector_change(&mut self, node: NodeId, prop: Atom, old: Value) {
+        self.selector_changes.push((node, prop, old));
+        self.mark(node, dirty::ATTRS);
+    }
+
+    /// The changes noted with `note_selector_change` since the last
+    /// `clear_dirty`, oldest first: (node, property, value before). A
+    /// property changed twice is listed twice; the first entry has the
+    /// value the last frame saw.
+    pub fn selector_changes(&self) -> &[(NodeId, Atom, Value)] {
+        &self.selector_changes
+    }
+
     /// Clear all dirty bits and both lists.
     pub fn clear_dirty(&mut self) {
         for id in std::mem::take(&mut self.changed) {
@@ -299,6 +351,7 @@ impl Tree {
             }
         }
         self.detached.clear();
+        self.selector_changes.clear();
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Node> {

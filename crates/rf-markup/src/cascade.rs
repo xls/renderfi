@@ -2,8 +2,9 @@
 
 
 
+use crate::invalidation::{AncestorFilter, Sets, ancestor_hashes};
 use crate::selector::matches;
-use crate::{Cascaded, Compound, Declaration, Element, MatchedRule, MediaQuery, Mode, PseudoClass, Selector, Stylesheet, Vars, state};
+use crate::{Cascaded, Declaration, Element, MatchedRule, MediaQuery, Mode, Selector, Stylesheet, Vars};
 
 use rf_util::FastMap as FxMap;
 
@@ -25,6 +26,8 @@ pub(crate) struct Entry {
     /// Sort key: the layer (see `layer`), then the specificity (8 bits per
     /// part, clamped like browsers do), then the rule's source order.
     key: u64,
+    /// Names some ancestor must have (see `AncestorFilter`); 0 = none.
+    ancestors: [u32; 4],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -38,28 +41,8 @@ pub(crate) struct Index {
     /// `::part(name)` rules: they style a node inside a component, so the
     /// buckets above (by the compound of the component) do not find them.
     parts: Vec<u32>,
-    /// Every compound that uses a dynamic state (:hover, :active, ...),
-    /// with those pseudo-classes taken out, and the state bits it uses.
-    /// A state change matters only to nodes one of these matches.
-    state_parts: Vec<(Compound, u32)>,
-}
-
-/// The state bit of a dynamic pseudo-class (0 for structural ones).
-fn state_bit(p: &PseudoClass) -> u32 {
-    match p {
-        PseudoClass::Hover => state::HOVER,
-        PseudoClass::Active => state::ACTIVE,
-        PseudoClass::Focus => state::FOCUS,
-        PseudoClass::FocusVisible => state::FOCUS_VISIBLE,
-        PseudoClass::Disabled => state::DISABLED,
-        PseudoClass::Checked => state::CHECKED,
-        PseudoClass::Loading => state::LOADING,
-        PseudoClass::DropTarget => state::DROP_TARGET,
-        PseudoClass::Valid => state::VALID,
-        PseudoClass::Invalid => state::INVALID,
-        PseudoClass::UserInvalid => state::USER_INVALID,
-        PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Root => 0,
-    }
+    /// What a change of a class, id, attribute or state can restyle.
+    pub(crate) sets: Sets,
 }
 
 impl Index {
@@ -67,7 +50,7 @@ impl Index {
     /// some selector uses one of those states in a part that matches `el`
     /// (the part's other conditions only).
     pub(crate) fn reacts_to_state<E: Element>(&self, el: E, bits: u32) -> bool {
-        self.state_parts.iter().any(|(c, b)| b & bits != 0 && crate::selector::compound_matches(c, el))
+        self.sets.reacts_to_state(el, bits)
     }
 }
 
@@ -121,15 +104,8 @@ impl Index {
                     &mut ix.universal
                 };
                 bucket.push(e);
-                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer(sel) << 56) | pack(sel.specificity, r) });
-                for part in &sel.parts {
-                    let bits = part.pseudo.iter().map(state_bit).fold(0, |a, b| a | b);
-                    if bits != 0 {
-                        let mut c = part.clone();
-                        c.pseudo.retain(|p| state_bit(p) == 0);
-                        ix.state_parts.push((c, bits));
-                    }
-                }
+                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel) });
+                ix.sets.add(sel);
             }
         }
         ix
@@ -146,9 +122,15 @@ impl Index {
         h.finish()
     }
 
-    fn collect<E: Element>(&self, el: E, viewport: (f32, f32), list: &[u32], out: &mut Vec<(u64, u32)>) {
+    fn collect<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, list: &[u32], out: &mut Vec<(u64, u32)>) {
         for &e in list {
             let entry = &self.entries[e as usize];
+            // no ancestor has a name the selector needs above the element
+            if let Some(f) = filter
+                && !entry.ancestors.iter().all(|&h| h == 0 || f.may_have(h))
+            {
+                continue;
+            }
             let rule = &self.rules[entry.rule as usize];
             if rule.media.is_none_or(|m| m.matches(viewport))
                 && (matches(&entry.selector, el, Some(rule.scope)) || (rule.scope == 0 && el.outer_rules() && matches(&entry.selector, el, None)))
@@ -186,16 +168,31 @@ impl Index {
         parent_vars: &Vars,
         out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
     ) -> Option<Vars> {
-        out.clear();
-        let matched = self.matching(el, viewport);
+        let mut rules = Vec::new();
+        self.match_rules(el, viewport, None, &mut rules);
+        self.cascade_rules(&rules, inline, parent_vars, out)
+    }
 
+    /// Step 1 of the cascade: the rules that match `el`, in cascade order
+    /// (lowest priority first), into `out` (cleared first). With `filter`
+    /// (the element's ancestors), selectors that need a name no ancestor
+    /// has are rejected without walking up the tree.
+    pub(crate) fn match_rules<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, out: &mut Vec<u32>) {
+        out.clear();
+        out.extend(self.matching(el, viewport, filter).into_iter().map(|(_, r)| r));
+    }
+
+    /// Steps 2 and 3 of the cascade for rules found by `match_rules`: the
+    /// winning declarations go to `out` (cleared first).
+    pub(crate) fn cascade_rules<'a>(&'a self, rules: &[u32], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> Option<Vars> {
+        out.clear();
         // 2. Apply in increasing priority; later writes win.
         let mut props = PropMap::default();
-        for &(_, r) in &matched {
+        for &r in rules {
             props.apply(&self.rules[r as usize].declarations, false);
         }
         props.apply(inline, false);
-        for &(_, r) in &matched {
+        for &r in rules {
             let rule = &self.rules[r as usize];
             if rule.has_important {
                 props.apply(&rule.declarations, true);
@@ -220,42 +217,42 @@ impl Index {
     /// The rules that match `el`, in cascade order, as [`MatchedRule`]s.
     pub(crate) fn matched_rules<E: Element>(&self, el: E, viewport: (f32, f32)) -> Vec<MatchedRule> {
         let origin = |&(_, r): &(u64, u32)| self.rules[r as usize].origin;
-        self.matching(el, viewport).iter().map(origin).map(|(sheet, rule)| MatchedRule { sheet, rule }).collect()
+        self.matching(el, viewport, None).iter().map(origin).map(|(sheet, rule)| MatchedRule { sheet, rule }).collect()
     }
 
     /// Step 1 of the cascade: the matching rules, in cascade order, as
     /// (sort key, rule index).
-    fn matching<E: Element>(&self, el: E, viewport: (f32, f32)) -> Vec<(u64, u32)> {
+    fn matching<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>) -> Vec<(u64, u32)> {
         let mut matched: Vec<(u64, u32)> = Vec::with_capacity(16);
         if let Some(id) = el.id()
             && let Some(list) = self.by_id.get(id)
         {
-            self.collect(el, viewport, list, &mut matched);
+            self.collect(el, viewport, filter, list, &mut matched);
         }
         if !self.by_class.is_empty() {
             match el.attr("class") {
                 Some(classes) => {
                     for class in classes.split_ascii_whitespace() {
                         if let Some(list) = self.by_class.get(class) {
-                            self.collect(el, viewport, list, &mut matched);
+                            self.collect(el, viewport, filter, list, &mut matched);
                         }
                     }
                 }
                 None => {
                     for (class, list) in &self.by_class {
                         if el.has_class(class) {
-                            self.collect(el, viewport, list, &mut matched);
+                            self.collect(el, viewport, filter, list, &mut matched);
                         }
                     }
                 }
             }
         }
         if let Some(list) = self.by_tag.get(el.tag()) {
-            self.collect(el, viewport, list, &mut matched);
+            self.collect(el, viewport, filter, list, &mut matched);
         }
-        self.collect(el, viewport, &self.universal, &mut matched);
+        self.collect(el, viewport, filter, &self.universal, &mut matched);
         if !self.parts.is_empty() && el.attr("part").is_some() {
-            self.collect(el, viewport, &self.parts, &mut matched);
+            self.collect(el, viewport, filter, &self.parts, &mut matched);
         }
         matched.sort_unstable();
         matched.dedup(); // a class listed twice finds its rules twice

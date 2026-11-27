@@ -53,7 +53,7 @@ fn per_node(css: &str, setup: impl Fn(&mut Ui), make: impl Fn(&mut Ui, NodeId)) 
     ui.set_stylesheet("main", css).unwrap();
     let root = ui.add(None, "box", "flex-direction: column").unwrap();
     ui.set_root(root).unwrap();
-    let mut at = |ui: &mut Ui, count: usize| {
+    let at = |ui: &mut Ui, count: usize| {
         while ui.context().node(root).unwrap().children.len() < count {
             make(ui, root);
         }

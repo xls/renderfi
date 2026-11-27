@@ -1,4 +1,4 @@
-//! Restyling a big UI: 51,026 nodes and 2,000 rules (classes, ids, types,
+//! Restyling a big UI: 51,026 nodes and 2,003 rules (classes, ids, types,
 //! descendant and child combinators, pseudo-classes, attributes). Each
 //! step makes one change and updates; it prints the style time, how many
 //! nodes got a new style and how many had their selectors matched again.
@@ -35,10 +35,10 @@ fn stylesheet(r: &mut Rng) -> String {
             6 => format!(".{a} > .{b}"),
             7 => format!(".row > .cell .{a}"),
             8 => format!(".{a}:hover"),
-            9 => format!("{}", r.pick(&[".row:hover .badge", ".cell:hover > text", ".row:hover > .cell"])),
-            10 => format!("{}", r.pick(&[".cell:focus", ".cell:first-child", ".badge:last-child text", ".label:focus-visible"])),
+            9 => format!("{} .{a}", r.pick(&[".row:hover", ".cell:hover >", ".badge:hover"])),
+            10 => format!(".{a}{}", r.pick(&[":focus", ":first-child", ":last-child", ":focus-visible"])),
             11 => format!("[kind={}] .{a}", r.pick(&["a", "b", "c"])),
-            12 => format!("{}", r.pick(&["tagged[kind=b]", "[kind] > .cell", "[kind=c] text"])),
+            12 => format!("{} .{a}", r.pick(&["tagged[kind=b]", "[kind] >", ".row:last-child"])),
             _ => format!(".{a} .{b} .{c}"),
         };
         let decl = match r.below(10) {
@@ -48,6 +48,8 @@ fn stylesheet(r: &mut Rng) -> String {
         };
         css.push_str(&format!("{sel} {{ {decl} }}\n"));
     }
+    // a class the steps below toggle, used in ancestor positions
+    css.push_str(".hot .label { color: #ff8000 } .hot > .cell { background-color: #302010 } .hot .badge text { padding: 1 }\n");
     css
 }
 
@@ -134,9 +136,9 @@ fn main() {
     let a_row = tree.rows[ROWS + 7];
     let panel = tree.panels[3];
     let toggle = |node: NodeId, class: &'static str| move |ui: &mut Ui, _| drop(ui.toggle_class(node, class));
-    measure(&mut ui, "class on a row (51 nodes)", n, toggle(a_row, "c3"));
-    measure(&mut ui, "class on a panel (2,041 nodes)", n, toggle(panel, "c3"));
-    measure(&mut ui, "class on the root (all nodes)", n, toggle(tree.root, "c3"));
+    measure(&mut ui, "class on a row (51 nodes)", n, toggle(a_row, "hot"));
+    measure(&mut ui, "class on a panel (2,041 nodes)", n, toggle(panel, "hot"));
+    measure(&mut ui, "class on the root (all nodes)", n, toggle(tree.root, "hot"));
     measure(&mut ui, "class no rule uses, on the root", n, toggle(tree.root, "unused"));
     measure(&mut ui, "attribute on a row", n, |ui, i| drop(ui.set(a_row, "kind", ["a", "b", "c", "d"][i % 4])));
     // the pointer over cells of the rows on screen

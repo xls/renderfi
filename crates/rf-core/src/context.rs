@@ -14,7 +14,8 @@ use crate::error::Error;
 use crate::tree::{HandleAllocator, Node, NodeId, Tree, dirty};
 use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce, flags};
 use crate::value::Value;
-use std::sync::{Arc, Mutex, RwLock};
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::thread::ThreadId;
 
 /// A queued change.
@@ -45,6 +46,60 @@ struct Shared {
     /// The type registry as other threads see it: the owner swaps in a new
     /// snapshot after every registration.
     registry: RwLock<Arc<Registry>>,
+}
+
+/// How many node ids a thread reserves at once for its transactions.
+const ID_BLOCK: usize = 64;
+
+/// Node ids one thread reserved from one context and has not handed out
+/// yet. A worker that builds transactions takes ids from here without
+/// locking; it locks the allocator once per `ID_BLOCK` ids.
+struct IdBlock {
+    shared: Weak<Shared>,
+    /// Handed out from the end.
+    ids: Vec<NodeId>,
+}
+
+impl Drop for IdBlock {
+    /// The thread ends: ids it never handed out are free again.
+    fn drop(&mut self) {
+        if let Some(shared) = self.shared.upgrade()
+            && let Ok(mut alloc) = shared.alloc.lock()
+        {
+            self.ids.iter().for_each(|&id| alloc.unreserve(id));
+        }
+    }
+}
+
+thread_local! {
+    static ID_BLOCKS: RefCell<Vec<IdBlock>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A new node id for a transaction, from this thread's block of ids
+/// for `shared` (a new block when it is empty). The id is a normal
+/// generational handle: valid at once, stale after the node is destroyed.
+fn block_id(shared: &Arc<Shared>) -> NodeId {
+    let from_block = ID_BLOCKS.try_with(|blocks| {
+        let mut blocks = blocks.borrow_mut();
+        let mine = |b: &IdBlock| b.shared.strong_count() > 0 && std::ptr::eq(b.shared.as_ptr(), Arc::as_ptr(shared));
+        let i = match blocks.iter().position(mine) {
+            Some(i) => i,
+            None => {
+                // (blocks of contexts that are gone are dropped here)
+                blocks.retain(|b| b.shared.strong_count() > 0);
+                blocks.push(IdBlock { shared: Arc::downgrade(shared), ids: Vec::new() });
+                blocks.len() - 1
+            }
+        };
+        let block = &mut blocks[i];
+        if block.ids.is_empty() {
+            shared.alloc.lock().unwrap().reserve_block(ID_BLOCK, &mut block.ids);
+            block.ids.reverse(); // hand out in the order they were reserved
+        }
+        block.ids.pop()
+    });
+    // (while the thread ends, its blocks are gone: lock for each id)
+    from_block.ok().flatten().unwrap_or_else(|| shared.alloc.lock().unwrap().reserve())
 }
 
 /// Anything that names an atom: an `Atom` or a `&str` (interned on use).
@@ -251,9 +306,10 @@ impl Context {
     }
 
     /// Tell which properties the stylesheets' attribute selectors
-    /// (`[axis=row]`) look at. Setting one of them restyles the node's
-    /// whole subtree, like a class change; other properties that children
-    /// do not inherit restyle only the node itself.
+    /// (`[axis=row]`) look at. A change of one of them is noted with its
+    /// old value (`Tree::selector_changes`), like a class change, so the
+    /// frame restyles the nodes the rules can see it from; other
+    /// properties that children do not inherit restyle only the node.
     pub fn set_selector_props(&mut self, props: Vec<Atom>) {
         self.selector_props = props;
     }
@@ -441,8 +497,10 @@ impl Context {
         // can stylesheet selectors see the change?
         let selectors = matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::VALIDITY) || self.selector_props.contains(&prop);
         // can the change reach the styles of the nodes below?
-        let subtree = selectors || pflags & flags::INHERITED != 0 || matches!(prop, atoms::POINTER_EVENTS | atoms::INERT);
-        if self.tree.get_mut(node).unwrap().store(prop, v) {
+        let subtree = pflags & flags::INHERITED != 0 || matches!(prop, atoms::POINTER_EVENTS | atoms::INERT);
+        let n = self.tree.get_mut(node).unwrap();
+        let old = if selectors { n.get_set(prop).cloned().unwrap_or(Value::Null) } else { Value::Null };
+        if n.store(prop, v) {
             let mut bits = dirty::PAINT;
             if pflags & flags::LAYOUT != 0 {
                 bits |= dirty::LAYOUT;
@@ -451,10 +509,11 @@ impl Context {
             if subtree {
                 bits |= dirty::SUBTREE;
             }
-            if selectors {
-                bits |= dirty::SELECTORS;
-            }
             self.tree.mark(node, bits);
+            if selectors {
+                // the frame restyles what some rule can see the change from
+                self.tree.note_selector_change(node, prop, old);
+            }
             self.paint_version += 1;
         }
         Ok(())
@@ -653,10 +712,12 @@ pub struct Transaction {
 }
 
 impl Transaction {
-    /// Create a node. The id is valid immediately for use in this and later transactions.
+    /// Create a node. The id is valid immediately for use in this and later
+    /// transactions. Ids come from a block the thread reserved, so worker
+    /// loops that create many nodes do not lock for each one.
     pub fn create(&mut self, ty: impl IntoAtom) -> NodeId {
         let ty = ty.into_atom(&self.shared.interner);
-        let id = self.shared.alloc.lock().unwrap().reserve();
+        let id = block_id(&self.shared);
         self.ops.push(Op::Create { id, ty });
         id
     }
