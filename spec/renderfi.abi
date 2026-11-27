@@ -67,6 +67,16 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_DOCUMENT_POLICY 30
   RF_STRUCTURE_TYPE_DOCUMENT_INFO 31
   RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO 32
+  RF_STRUCTURE_TYPE_DIAGNOSTIC 33
+  RF_STRUCTURE_TYPE_PROPERTY_EVENT 34
+  RF_STRUCTURE_TYPE_SCENE_3D 35
+  RF_STRUCTURE_TYPE_DRAW_3D 36
+  RF_STRUCTURE_TYPE_TARGET_PASS 37
+  RF_STRUCTURE_TYPE_UNDO_STATE 38
+  RF_STRUCTURE_TYPE_GRID_EVENT 39
+  RF_STRUCTURE_TYPE_GRID_COLUMN 40
+  RF_STRUCTURE_TYPE_PROPERTY_VALUE 41
+  RF_STRUCTURE_TYPE_NODE_CREATE_INFO 42
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -141,6 +151,7 @@ enum RfActionEvent
   RF_ACTION_DROP 17
   RF_ACTION_LOAD 18
   RF_ACTION_ERROR 19
+  RF_ACTION_TIMER 20
 enum RfValueType
   RF_VALUE_TYPE_NULL 0
   RF_VALUE_TYPE_BOOL 1
@@ -261,7 +272,7 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
-struct RfAction size=152 align=8
+struct RfAction size=168 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   event offset=16 size=4
@@ -278,6 +289,8 @@ struct RfAction size=152 align=8
   character offset=80 size=4
   modifiers offset=84 size=4
   payload offset=88 size=64
+  eventName offset=152 size=8
+  eventNameLength offset=160 size=8
 struct RfField size=80 align=8
   name offset=0 size=8
   nameLength offset=8 size=8
@@ -448,7 +461,7 @@ flags RfPropertyFieldFlags
   RF_PROPERTY_FIELD_SLIDER_BIT 4
   RF_PROPERTY_FIELD_INLINE_BIT 8
   RF_PROPERTY_FIELD_COLLAPSED_BIT 16
-struct RfPropertyField size=328 align=8
+struct RfPropertyField size=344 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   id offset=16 size=8
@@ -477,6 +490,8 @@ struct RfPropertyField size=328 align=8
   visibleValue offset=248 size=64
   doc offset=312 size=8
   docLength offset=320 size=8
+  editor offset=328 size=8
+  editorLength offset=336 size=8
 struct RfContextCreateInfo size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -577,13 +592,41 @@ fn rfGetTypeInfo(RfContext, RfTypeId, RfTypeInfo*) -> RfResult
 fn rfGetPropertyInfo(RfContext, RfTypeId, uint32_t, RfPropertyInfo*) -> RfResult
 fn rfBeginTransaction(RfContext) -> RfResult
 fn rfCommitTransaction(RfContext) -> RfResult
-fn rfCreateNode(RfContext, RfAtom, RfNode*) -> RfResult
+struct RfPropertyValue size=104 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  property offset=16 size=4
+  name offset=24 size=8
+  nameLength offset=32 size=8
+  value offset=40 size=64
+struct RfNodeCreateInfo size=136 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  typeName offset=16 size=8
+  typeNameLength offset=24 size=8
+  parent offset=32 size=8
+  hasInsertIndex offset=40 size=4
+  insertIndex offset=44 size=4
+  id offset=48 size=8
+  idLength offset=56 size=8
+  classes offset=64 size=8
+  classesLength offset=72 size=8
+  style offset=80 size=8
+  styleLength offset=88 size=8
+  text offset=96 size=8
+  textLength offset=104 size=8
+  pProperties offset=112 size=8
+  propertyCount offset=120 size=4
+  userData offset=128 size=8
+fn rfCreateNode(RfContext, const RfNodeCreateInfo*, RfNode*) -> RfResult
 fn rfDestroyNode(RfContext, RfNode) -> RfResult
 fn rfAppendChild(RfContext, RfNode, RfNode) -> RfResult
 fn rfInsertChild(RfContext, RfNode, uint32_t, RfNode) -> RfResult
 fn rfDetachNode(RfContext, RfNode) -> RfResult
 fn rfSetRoot(RfContext, RfNode) -> RfResult
 fn rfSetProperty(RfContext, RfNode, RfAtom, const RfValue*) -> RfResult
+fn rfSetProperties(RfContext, RfNode, const RfPropertyValue*, uint32_t) -> RfResult
+fn rfSetStyle(RfContext, RfNode, const char*, size_t) -> RfResult
 fn rfGetProperty(RfContext, RfNode, RfAtom, RfValue*) -> RfResult
 fn rfUpdate(RfContext, float, float) -> RfResult
 fn rfGetLayout(RfContext, RfNode, RfRect*) -> RfResult
@@ -591,6 +634,7 @@ fn rfGetLastError(RfContext, const char**, size_t*) -> RfResult
 fn rfLoadMarkup(RfContext, const char*, size_t, RfNode*) -> RfResult
 fn rfSetStylesheet(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfSetLanguageText(RfContext, const char*, size_t, const char*, size_t) -> RfResult
+fn rfUseLanguage(RfContext, const char*, size_t) -> RfResult
 fn rfSetAssetBundle(RfContext, const uint8_t*, size_t) -> RfResult
 fn rfSetAssetBundleSigned(RfContext, const uint8_t*, size_t, const uint8_t*) -> RfResult
 flags RfDocumentFlags
@@ -653,6 +697,8 @@ fn rfEnumerateComponents(RfContext, uint32_t*, RfTypeId*) -> RfResult
 fn rfSetStylesheetFile(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfLoadLanguageFile(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfAssetsPending(RfContext, uint32_t*) -> RfResult
+fn rfSetImageBudget(RfContext, uint64_t) -> RfResult
+fn rfGetImageStats(RfContext, uint64_t*, uint64_t*, uint64_t*, uint64_t*) -> RfResult
 fn rfAddSvg(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfSetImage(RfContext, const char*, size_t, uint32_t, uint32_t, const uint32_t*, size_t) -> RfResult
 fn rfCreateTarget(RfContext, const char*, size_t, uint32_t, uint32_t) -> RfResult
@@ -739,6 +785,7 @@ enum RfCommandType
   RF_COMMAND_DETACH_NODE 4
   RF_COMMAND_SET_ROOT 5
   RF_COMMAND_SET_PROPERTY 6
+  RF_COMMAND_SET_STYLE 7
 struct RfCommand size=120 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -932,6 +979,47 @@ fn rfTreeGetEvent(RfContext, RfNode, RfTreeEvent*) -> RfResult
 fn rfTreeGetSelection(RfContext, RfNode, uint32_t*, uint32_t*) -> RfResult
 fn rfTreeGetMovedItems(RfContext, RfNode, uint32_t*, uint32_t*) -> RfResult
 fn rfTreeApplyMove(RfContext, RfNode) -> RfResult
+enum RfDockZone
+  RF_DOCK_ZONE_CENTER 0
+  RF_DOCK_ZONE_LEFT 1
+  RF_DOCK_ZONE_RIGHT 2
+  RF_DOCK_ZONE_TOP 3
+  RF_DOCK_ZONE_BOTTOM 4
+fn rfDockAttach(RfContext, RfNode) -> RfResult
+fn rfDockSaveLayout(RfContext, RfNode, const char**, size_t*) -> RfResult
+fn rfDockRestoreLayout(RfContext, RfNode, const char*, size_t) -> RfResult
+fn rfDockMovePanel(RfContext, RfNode, RfNode, RfDockZone) -> RfResult
+fn rfDockRemovePanel(RfContext, RfNode) -> RfResult
+fn rfDockActivatePanel(RfContext, RfNode) -> RfResult
+fn rfDockToggleMaximize(RfContext, RfNode) -> RfResult
+enum RfPropertyEventType
+  RF_PROPERTY_EVENT_CHANGE 0
+  RF_PROPERTY_EVENT_BROWSE 1
+  RF_PROPERTY_EVENT_COPY 2
+  RF_PROPERTY_EVENT_PASTE 3
+struct RfPropertyEvent size=192 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  type offset=16 size=4
+  field offset=24 size=8
+  fieldLength offset=32 size=8
+  component offset=40 size=4
+  commit offset=44 size=4
+  value offset=48 size=64
+  oldValue offset=112 size=64
+  text offset=176 size=8
+  textLength offset=184 size=8
+fn rfPropertyGridSetValues(RfContext, RfNode, const char*, size_t, const RfValue*, uint32_t) -> RfResult
+fn rfPropertyGridNextEvent(RfContext, RfNode, RfPropertyEvent*) -> RfResult
+fn rfPropertyGridPaste(RfContext, RfNode, const char*, size_t, const char*, size_t) -> RfResult
+fn rfOpenContextMenu(RfContext, RfNode, float, float) -> RfResult
+enum RfToastKind
+  RF_TOAST_INFO 0
+  RF_TOAST_SUCCESS 1
+  RF_TOAST_WARNING 2
+  RF_TOAST_ERROR 3
+fn rfShowToast(RfContext, const char*, size_t, RfToastKind, uint32_t, const char*, size_t, const char*, size_t, RfNode*) -> RfResult
+fn rfDismissToast(RfContext, RfNode) -> RfResult
 fn rfCreateWindow(RfApp, const RfWindowCreateInfo*, RfWindow*) -> RfResult
 fn rfDestroyWindow(RfWindow) -> void
 fn rfGetWindowState(RfWindow, RfWindowState*) -> RfResult
@@ -1039,3 +1127,192 @@ fn rfLanguageServerSetWakeCallback(RfContext, RfWakeFn, void*) -> RfResult
 fn rfCodeEditorStartLanguageServer(RfContext, RfNode, const char*, size_t) -> RfResult
 fn rfCodeEditorStopLanguageServer(RfContext, RfNode) -> RfResult
 fn rfCodeEditorGetLanguageServerStatus(RfContext, RfNode, const char**, size_t*) -> RfResult
+enum RfGridColumnKind
+  RF_GRID_COLUMN_TEXT 0
+  RF_GRID_COLUMN_NUMBER 1
+  RF_GRID_COLUMN_BOOL 2
+  RF_GRID_COLUMN_CHOICE 3
+  RF_GRID_COLUMN_COLOR 4
+flags RfGridColumnFlags
+  RF_GRID_COLUMN_READ_ONLY_BIT 1
+  RF_GRID_COLUMN_NOT_SORTABLE_BIT 2
+  RF_GRID_COLUMN_THOUSANDS_BIT 4
+struct RfGridColumn size=112 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  key offset=16 size=8
+  keyLength offset=24 size=8
+  title offset=32 size=8
+  titleLength offset=40 size=8
+  kind offset=48 size=4
+  flags offset=52 size=4
+  width offset=56 size=4
+  precision offset=60 size=4
+  options offset=64 size=8
+  optionsLength offset=72 size=8
+  prefix offset=80 size=8
+  prefixLength offset=88 size=8
+  suffix offset=96 size=8
+  suffixLength offset=104 size=8
+enum RfGridEventType
+  RF_GRID_EVENT_SELECT 0
+  RF_GRID_EVENT_CHANGE 1
+  RF_GRID_EVENT_SORT 2
+  RF_GRID_EVENT_COPY 3
+  RF_GRID_EVENT_CUT 4
+  RF_GRID_EVENT_PASTE 5
+  RF_GRID_EVENT_COLUMN_RESIZE 6
+  RF_GRID_EVENT_COLUMN_MOVE 7
+  RF_GRID_EVENT_GROUP_TOGGLE 8
+  RF_GRID_EVENT_CELL_EDIT 9
+  RF_GRID_EVENT_CELL_ACTION 10
+enum RfGridSortOrder
+  RF_GRID_SORT_NONE 0
+  RF_GRID_SORT_ASCENDING 1
+  RF_GRID_SORT_DESCENDING 2
+struct RfGridEvent size=192 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  type offset=16 size=4
+  row offset=20 size=4
+  dataRow offset=24 size=4
+  column offset=28 size=4
+  index offset=32 size=4
+  collapsed offset=36 size=4
+  sortOrder offset=40 size=4
+  value offset=48 size=64
+  oldValue offset=112 size=64
+  name offset=176 size=8
+  nameLength offset=184 size=8
+struct RfGridRange size=16 align=4
+  row0 offset=0 size=4
+  row1 offset=4 size=4
+  column0 offset=8 size=4
+  column1 offset=12 size=4
+fn rfDataGridSetData(RfContext, RfNode, const RfGridColumn*, uint32_t, const RfRow*, uint32_t) -> RfResult
+fn rfDataGridSetCell(RfContext, RfNode, uint32_t, uint32_t, const RfValue*) -> RfResult
+fn rfDataGridGetCell(RfContext, RfNode, uint32_t, uint32_t, RfValue*) -> RfResult
+fn rfDataGridGetDataRow(RfContext, RfNode, uint32_t, uint32_t*) -> RfResult
+fn rfDataGridNextEvent(RfContext, RfNode, RfGridEvent*) -> RfResult
+fn rfDataGridGetSelection(RfContext, RfNode, uint32_t*, uint32_t*, uint32_t*, RfGridRange*) -> RfResult
+fn rfDataGridPaste(RfContext, RfNode, const char*, size_t) -> RfResult
+callback RfUndoFn(void*, RfBool32) -> RfResult
+callback RfUndoFreeFn(void*) -> void
+struct RfUndoState size=72 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  canUndo offset=16 size=4
+  canRedo offset=20 size=4
+  clean offset=24 size=4
+  undoLabel offset=32 size=8
+  undoLabelLength offset=40 size=8
+  redoLabel offset=48 size=8
+  redoLabelLength offset=56 size=8
+  undoCount offset=64 size=4
+  redoCount offset=68 size=4
+fn rfUndoPush(RfContext, const char*, size_t, uint64_t, RfUndoFn, void*, RfUndoFreeFn, RfBool32) -> RfResult
+fn rfUndo(RfContext) -> RfResult
+fn rfRedo(RfContext) -> RfResult
+fn rfUndoSeal(RfContext) -> RfResult
+fn rfUndoBeginGroup(RfContext, const char*, size_t) -> RfResult
+fn rfUndoEndGroup(RfContext, RfBool32) -> RfResult
+fn rfUndoSetClean(RfContext) -> RfResult
+fn rfUndoClear(RfContext) -> RfResult
+fn rfUndoGetState(RfContext, RfUndoState*) -> RfResult
+handle RfOwner uint64_t
+enum RfSeverity
+  RF_SEVERITY_INFO 0
+  RF_SEVERITY_WARNING 1
+  RF_SEVERITY_ERROR 2
+struct RfDiagnostic size=64 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  severity offset=16 size=4
+  owner offset=24 size=8
+  node offset=32 size=8
+  type offset=40 size=4
+  message offset=48 size=8
+  messageLength offset=56 size=8
+fn rfCreateOwner(RfContext, const char*, size_t, RfOwner*) -> RfResult
+fn rfDestroyOwner(RfContext, RfOwner) -> RfResult
+fn rfSetCurrentOwner(RfContext, RfOwner, RfOwner*) -> RfResult
+fn rfBeginOwnerReload(RfContext, RfOwner) -> RfResult
+fn rfEndOwnerReload(RfContext, RfOwner) -> RfResult
+fn rfSetOwnerBudget(RfContext, RfOwner, uint32_t) -> RfResult
+fn rfReportDiagnostic(RfContext, const RfDiagnostic*) -> RfResult
+fn rfNextDiagnostic(RfContext, RfDiagnostic*) -> RfResult
+fn rfWidgetFail(RfWidget, const char*, size_t) -> RfResult
+fn rfSetTimer(RfContext, const char*, size_t, uint32_t, RfBool32) -> RfResult
+fn rfCancelTimer(RfContext, const char*, size_t) -> RfResult
+struct RfMeshVertex size=36 align=4
+  position offset=0 size=12
+  normal offset=12 size=12
+  uv offset=24 size=8
+  color offset=32 size=4
+enum RfShade
+  RF_SHADE_FLAT 0
+  RF_SHADE_LIT 1
+  RF_SHADE_STUDIO 2
+  RF_SHADE_MATCAP 3
+enum RfPrimitive
+  RF_PRIMITIVE_TRIANGLES 0
+  RF_PRIMITIVE_LINES 1
+  RF_PRIMITIVE_POINTS 2
+enum RfCull
+  RF_CULL_NONE 0
+  RF_CULL_BACK 1
+  RF_CULL_FRONT 2
+struct RfDraw3d size=136 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  mesh offset=16 size=8
+  meshLength offset=24 size=8
+  model offset=32 size=64
+  color offset=96 size=4
+  shade offset=100 size=4
+  primitive offset=104 size=4
+  size offset=108 size=4
+  cull offset=112 size=4
+  depthTest offset=116 size=4
+  depthWrite offset=120 size=4
+  depthBias offset=124 size=4
+  inflate offset=128 size=4
+  specular offset=132 size=4
+struct RfScene3d size=176 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  clearColor offset=16 size=4
+  view offset=20 size=64
+  projection offset=84 size=64
+  light offset=148 size=12
+  lightInView offset=160 size=4
+  ambient offset=164 size=4
+  samples offset=168 size=4
+fn rfCreateMesh(RfContext, const char*, size_t, const RfMeshVertex*, uint32_t, const uint32_t*, uint32_t) -> RfResult
+fn rfDestroyMesh(RfContext, const char*, size_t) -> RfResult
+fn rfSetTargetScene(RfContext, const char*, size_t, const RfScene3d*, const RfDraw3d*, uint32_t) -> RfResult
+enum RfGpuApi
+  RF_GPU_API_VULKAN 1
+  RF_GPU_API_D3D12 2
+  RF_GPU_API_METAL 3
+  RF_GPU_API_WEBGPU 4
+struct RfTargetPass size=112 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  api offset=16 size=4
+  instance offset=24 size=8
+  physicalDevice offset=32 size=8
+  queueFamily offset=40 size=4
+  device offset=48 size=8
+  queue offset=56 size=8
+  commandBuffer offset=64 size=8
+  image offset=72 size=8
+  view offset=80 size=8
+  format offset=88 size=8
+  width offset=96 size=4
+  height offset=100 size=4
+  frameIndex offset=104 size=4
+  framesInFlight offset=108 size=4
+callback RfTargetRenderFn(void*, const RfTargetPass*) -> void
+fn rfSetTargetRenderer(RfContext, const char*, size_t, RfTargetRenderFn, void*) -> RfResult
+fn rfMarkTargetDirty(RfContext, const char*, size_t) -> RfResult

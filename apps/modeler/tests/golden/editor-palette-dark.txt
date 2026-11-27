@@ -14,7 +14,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text .ins-detach-text [1315 10.5 40x15] text="Detach"
       box .ins-btn .ins-close [1369 7 22x22] label="Close the inspector" on-click="rf-inspector:close" role=button
         text [1375 8 10x20] text="×"
-    box .ins-tree [981 35 418x334.8] label="Elements" role=tree
+    box .ins-tree [981 35 418x326.4] label="Elements" role=tree
       box #ins-r0 .ins-row .sel [981 39 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 4 role=treeitem
         box #ins-r1 .ins-arrow [985 39 14x18] on-click="rf-inspector:do"
           svg [988 44 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0.5 2h7l-3.5 4.5z\" fill=\"#9aa0aa\"/></svg>"
@@ -51,36 +51,40 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           svg [1000 152 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
         text .ins-tag [1011 149 20x14] text="box"
         text .ins-class [1031 149 66x14] text=".statusbar"
-    box .ins-rule-line [981 369.8 418x1]
-    box .ins-tabs [981 370.8 418x26] role=tablist
-      box #ins-r14 .ins-tab [985 373.8 41x20] on-click="rf-inspector:do" role=tab
-        text [989 376.3 33x15] text="Styles"
-      box #ins-r15 .ins-tab [1027 373.8 68x20] on-click="rf-inspector:do" role=tab
-        text [1031 376.3 60x15] text="Computed"
-      box #ins-r16 .ins-tab [1096 373.8 47x20] on-click="rf-inspector:do" role=tab
-        text [1100 376.3 39x15] text="Layout"
-      box #ins-r17 .ins-tab [1144 373.8 46x20] on-click="rf-inspector:do" role=tab
-        text [1148 376.3 38x15] text="Access"
-      box #ins-r18 .ins-tab [1191 373.8 41x20] on-click="rf-inspector:do" role=tab
-        text [1195 376.3 33x15] text="Props"
-      box #ins-r19 .ins-tab [1233 373.8 36x20] on-click="rf-inspector:do" role=tab
-        text [1237 376.3 28x15] text="Lang"
-      box #ins-r20 .ins-tab .on [1270 373.8 48x20] on-click="rf-inspector:do" role=tab
-        text [1274 376.3 40x15] text="Palette"
-      box #ins-r21 .ins-tab [1319 373.8 58x20] on-click="rf-inspector:do" role=tab
-        text [1323 376.3 50x15] text="Changes"
-    box .ins-panel [981 396.8 418x502.2]
-      text .ins-head [981 402.8 418x36] text="Click in the app where it goes: before or after an element, or into a container. Escape ends it."
-      box .ins-line [981 438.8 418x24]
-        input #ins-r22 .ins-field [991 440.8 398x20] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="filter by name" text="text"
-      text .ins-head [981 462.8 418x22] text="Elements"
-      box #ins-r23 .ins-pal .on [981 484.8 418x22] label="insert text" on-click="rf-inspector:do" on-drag="rf-inspector:do" role=button
-        text .ins-pal-name [991 488.8 110x14] text="text"
-        text .ins-pal-doc [1109 488.8 900x14] text="A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does."
-      box #ins-r24 .ins-pal [981 506.8 418x22] label="insert textarea" on-click="rf-inspector:do" on-drag="rf-inspector:do" role=button
-        text .ins-pal-name [991 510.8 110x14] text="textarea"
-        text .ins-pal-doc [1109 510.8 1115x14] text="A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS."
-      text .ins-head [981 528.8 418x22] text="Widgets"
-      box #ins-r25 .ins-pal [981 550.8 418x22] label="insert context-menu" on-click="rf-inspector:do" on-drag="rf-inspector:do" role=button
-        text .ins-pal-name [991 554.8 110x14] text="context-menu"
-        text .ins-pal-doc [1109 554.8 375x14] text="Menu-items the app opens at a point with Widgets::open_context_menu."
+    box .ins-rule-line [981 361.4 418x1]
+    box .ins-tabs [981 362.4 418x47] role=tablist
+      box #ins-r14 .ins-tab [985 365.4 41x20] on-click="rf-inspector:do" role=tab
+        text [989 367.9 33x15] text="Styles"
+      box #ins-r15 .ins-tab [1027 365.4 68x20] on-click="rf-inspector:do" role=tab
+        text [1031 367.9 60x15] text="Computed"
+      box #ins-r16 .ins-tab [1096 365.4 47x20] on-click="rf-inspector:do" role=tab
+        text [1100 367.9 39x15] text="Layout"
+      box #ins-r17 .ins-tab [1144 365.4 46x20] on-click="rf-inspector:do" role=tab
+        text [1148 367.9 38x15] text="Access"
+      box #ins-r18 .ins-tab [1191 365.4 41x20] on-click="rf-inspector:do" role=tab
+        text [1195 367.9 33x15] text="Props"
+      box #ins-r19 .ins-tab [1233 365.4 36x20] on-click="rf-inspector:do" role=tab
+        text [1237 367.9 28x15] text="Lang"
+      box #ins-r20 .ins-tab .on [1270 365.4 48x20] on-click="rf-inspector:do" role=tab
+        text [1274 367.9 40x15] text="Palette"
+      box #ins-r21 .ins-tab [1319 365.4 58x20] on-click="rf-inspector:do" role=tab
+        text [1323 367.9 50x15] text="Changes"
+      box #ins-r22 .ins-tab [985 386.4 72x20] on-click="rf-inspector:do" role=tab
+        text [989 388.9 64x15] text="Animations"
+      box #ins-r23 .ins-tab [1058 386.4 54x20] on-click="rf-inspector:do" role=tab
+        text [1062 388.9 46x15] text="Console"
+    box .ins-panel [981 409.4 418x489.6]
+      text .ins-head [981 415.4 418x36] text="Click in the app where it goes: before or after an element, or into a container. Escape ends it."
+      box .ins-line [981 451.4 418x24]
+        input #ins-r24 .ins-field [991 453.4 398x20] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="filter by name" text="text"
+      text .ins-head [981 475.4 418x22] text="Elements"
+      box #ins-r25 .ins-pal .on [981 497.4 418x22] label="insert text" on-click="rf-inspector:do" on-drag="rf-inspector:do" role=button
+        text .ins-pal-name [991 501.4 110x14] text="text"
+        text .ins-pal-doc [1109 501.4 900x14] text="A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does."
+      box #ins-r26 .ins-pal [981 519.4 418x22] label="insert textarea" on-click="rf-inspector:do" on-drag="rf-inspector:do" role=button
+        text .ins-pal-name [991 523.4 110x14] text="textarea"
+        text .ins-pal-doc [1109 523.4 1115x14] text="A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS."
+      text .ins-head [981 541.4 418x22] text="Widgets"
+      box #ins-r27 .ins-pal [981 563.4 418x22] label="insert context-menu" on-click="rf-inspector:do" on-drag="rf-inspector:do" role=button
+        text .ins-pal-name [991 567.4 110x14] text="context-menu"
+        text .ins-pal-doc [1109 567.4 375x14] text="Menu-items the app opens at a point with Widgets::open_context_menu."

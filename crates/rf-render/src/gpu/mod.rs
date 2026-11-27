@@ -381,7 +381,10 @@ pub struct BuilderOptions {
     /// Width and height of an atlas page in texels.
     pub page_size: u32,
     /// When the atlas pages use more CPU bytes than this at the start of a
-    /// frame, all sprites are dropped and drawn again as needed.
+    /// frame, all sprites are dropped and drawn again as needed. Pictures
+    /// (`Cmd::Image`) have half of it: past that, a new picture takes the
+    /// page drawn least recently instead (`Sprites::set_image_budget`), so
+    /// scrolling through many photos does not reset the atlas.
     pub atlas_budget: usize,
 }
 
@@ -460,7 +463,14 @@ pub struct Builder {
     /// Effect layers: the passes, the steps and the texture pool.
     fx: layers::Effects,
     stats: BuildStats,
+    /// This builder's share of the memory counters, made once someone
+    /// looks at memory (`rf_util::mem::watched`).
+    mem: Option<Box<[rf_util::mem::Gauge; 3]>>,
 }
+
+static ATLAS_PAGES: rf_util::mem::Counter = rf_util::mem::Counter::new("images/atlas pages (cpu copy)");
+static GLYPH_SPRITES: rf_util::mem::Counter = rf_util::mem::Counter::new("text/glyph sprites (gpu)");
+static SPRITE_TABLES: rf_util::mem::Counter = rf_util::mem::Counter::new("gpu/sprite tables");
 
 impl Builder {
     pub fn new(options: BuilderOptions) -> Builder {
@@ -468,7 +478,13 @@ impl Builder {
         assert!((16..=16384).contains(&options.page_size), "atlas page size out of range");
         Builder {
             options,
-            sprites: Sprites::new(options.page_size),
+            sprites: {
+                // pictures may use half of the atlas; the least recently
+                // drawn page makes room for new ones before a full reset
+                let mut s = Sprites::new(options.page_size);
+                s.set_image_budget(options.atlas_budget / 2);
+                s
+            },
             instances: Vec::new(),
             clips: Vec::new(),
             batches: Vec::new(),
@@ -486,7 +502,19 @@ impl Builder {
             overlay: None,
             fx: layers::Effects::default(),
             stats: BuildStats::default(),
+            mem: None,
         }
+    }
+
+    /// Set this builder's shares of the memory counters.
+    fn report_memory(&mut self) {
+        use rf_util::mem::Gauge;
+        let m = self.mem.get_or_insert_with(|| Box::new([Gauge::new(&ATLAS_PAGES), Gauge::new(&GLYPH_SPRITES), Gauge::new(&SPRITE_TABLES)]));
+        let atlas = self.sprites.atlas();
+        m[0].set(atlas.bytes(), atlas.pages().len());
+        let (glyphs, other) = self.sprites.memory();
+        m[1].set(glyphs.0, glyphs.1);
+        m[2].set(other.0, other.1);
     }
 
     pub fn stats(&self) -> BuildStats {
@@ -551,6 +579,9 @@ impl Builder {
             // Simple eviction: start over. This frame draws what it needs again.
             self.sprites.reset();
             self.stats.atlas_resets += 1;
+        }
+        if rf_util::mem::watched() {
+            self.report_memory();
         }
         self.sprites.begin_frame();
         self.instances.clear();

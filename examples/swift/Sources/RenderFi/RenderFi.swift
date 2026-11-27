@@ -84,6 +84,16 @@ public enum StructureType: Int32 {
     case documentPolicy = 30
     case documentInfo = 31
     case nativeWidgetInspectInfo = 32
+    case diagnostic = 33
+    case propertyEvent = 34
+    case scene3d = 35
+    case draw3d = 36
+    case targetPass = 37
+    case undoState = 38
+    case gridEvent = 39
+    case gridColumn = 40
+    case propertyValue = 41
+    case nodeCreateInfo = 42
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -246,6 +256,8 @@ public enum ActionEvent: Int32 {
     case load = 18
     /// on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)
     case error = 19
+    /// A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)
+    case timer = 20
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -540,6 +552,8 @@ public enum CommandType: Int32 {
     case setRoot = 5
     /// Set the property `name` of `node` to `value`; a NULL-typed value resets it.
     case setProperty = 6
+    /// Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD.
+    case setStyle = 7
     /// The C value, for the C functions.
     public var c: RfCommandType { RfCommandType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -708,6 +722,49 @@ public enum TreeDropPosition: Int32 {
     public init?(_ c: RfTreeDropPosition) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// Where rfDockMovePanel puts a panel in the target area.
+public enum DockZone: Int32 {
+    /// A new tab in the area.
+    case center = 0
+    /// A new area left of the target; the target keeps the other half.
+    case left = 1
+    case right = 2
+    case top = 3
+    case bottom = 4
+    /// The C value, for the C functions.
+    public var c: RfDockZone { RfDockZone(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfDockZone) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What an RfPropertyEvent says.
+public enum PropertyEventType: Int32 {
+    /// The user changed a value: field, component, value, oldValue, commit.
+    case change = 0
+    /// The browse button of a PATH field was clicked: show a file dialog, then set the value.
+    case browse = 1
+    /// 'Copy value' from the row's menu: put text on the clipboard.
+    case copy = 2
+    /// 'Paste value': answer with rfPropertyGridPaste and the clipboard text.
+    case paste = 3
+    /// The C value, for the C functions.
+    public var c: RfPropertyEventType { RfPropertyEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfPropertyEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How a toast looks.
+public enum ToastKind: Int32 {
+    case info = 0
+    case success = 1
+    case warning = 2
+    case error = 3
+    /// The C value, for the C functions.
+    public var c: RfToastKind { RfToastKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfToastKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// How bad a diagnostic is.
 public enum CodeSeverity: Int32 {
     /// A red squiggle.
@@ -784,6 +841,143 @@ public enum CodeEventType: Int32 {
     public init?(_ c: RfCodeEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// What a data-grid column holds: how its cells are drawn and edited.
+public enum GridColumnKind: Int32 {
+    /// Text, edited in a text field.
+    case text = 0
+    /// Numbers, right aligned.
+    case number = 1
+    /// A check box.
+    case bool = 2
+    /// One of `options`, edited with a drop-down list.
+    case choice = 3
+    /// A color swatch, edited with the color picker.
+    case color = 4
+    /// The C value, for the C functions.
+    public var c: RfGridColumnKind { RfGridColumnKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfGridColumnKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Options of a data-grid column.
+public struct GridColumnFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let readOnly = GridColumnFlags(rawValue: 1)
+    public static let notSortable = GridColumnFlags(rawValue: 2)
+    public static let thousands = GridColumnFlags(rawValue: 4)
+}
+
+/// What an RfGridEvent says the user did in a data grid.
+public enum GridEventType: Int32 {
+    /// The selection or the active cell changed (rfDataGridGetSelection).
+    case select = 0
+    /// A cell was edited (typed, toggled, pasted, cleared, or rfDataGridSetCell): row, column, value (new) and oldValue. The grid has the new value already.
+    case change = 1
+    /// A header was clicked: column (or 0xFFFFFFFF for none) and sortOrder. The grid sorted itself.
+    case sort = 2
+    /// Ctrl+C: put value (text, TSV) on the clipboard.
+    case copy = 3
+    /// Ctrl+X: the same, and the cells were cleared.
+    case cut = 4
+    /// Ctrl+V: get the clipboard text and call rfDataGridPaste.
+    case paste = 5
+    /// The user dragged a column edge: column, value (FLOAT: the width).
+    case columnResize = 6
+    /// The user dragged column to position index.
+    case columnMove = 7
+    /// A group row index was opened or closed (collapsed).
+    case groupToggle = 8
+    /// The user changed prop `name` of a template cell bound to no column: row, column, value.
+    case cellEdit = 9
+    /// A widget in a template cell sent the action `name` (it also comes from rfNextAction): row, column.
+    case cellAction = 10
+    /// The C value, for the C functions.
+    public var c: RfGridEventType { RfGridEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfGridEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How a data grid is sorted.
+public enum GridSortOrder: Int32 {
+    /// The order the rows were given in.
+    case none = 0
+    case ascending = 1
+    case descending = 2
+    /// The C value, for the C functions.
+    public var c: RfGridSortOrder { RfGridSortOrder(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfGridSortOrder) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How bad a diagnostic is.
+public enum Severity: Int32 {
+    /// For the log.
+    case info = 0
+    /// Slow or odd, but it works: a callback took longer than its owner's budget.
+    case warning = 1
+    /// Something failed: a widget gave up (rfWidgetFail), or a host reported a script error.
+    case error = 2
+    /// The C value, for the C functions.
+    public var c: RfSeverity { RfSeverity(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfSeverity) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How a draw is lit.
+public enum Shade: Int32 {
+    /// The color as it is.
+    case flat = 0
+    /// Ambient light plus the scene's light.
+    case lit = 1
+    /// The ambient color, the key light, a fill light and a highlight of strength specular.
+    case studio = 2
+    /// A fixed clay look from the normal in the view; no light.
+    case matcap = 3
+    /// The C value, for the C functions.
+    public var c: RfShade { RfShade(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfShade) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What the indices of a draw make.
+public enum Primitive: Int32 {
+    /// Three indices per triangle.
+    case triangles = 0
+    /// Two indices per segment; RfDraw3d.size is the width in device pixels.
+    case lines = 1
+    /// One dot per index; RfDraw3d.size is its size in device pixels.
+    case points = 2
+    /// The C value, for the C functions.
+    public var c: RfPrimitive { RfPrimitive(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfPrimitive) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Which side of triangles is not drawn.
+public enum Cull: Int32 {
+    case none = 0
+    case back = 1
+    /// With inflate and one color: an outline around a mesh.
+    case front = 2
+    /// The C value, for the C functions.
+    public var c: RfCull { RfCull(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfCull) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The GPU API behind a render target pass.
+public enum GpuApi: Int32 {
+    case vulkan = 1
+    case d3d12 = 2
+    case metal = 3
+    case webgpu = 4
+    /// The C value, for the C functions.
+    public var c: RfGpuApi { RfGpuApi(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfGpuApi) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// A failed call: the RfResult code and the message of rfGetLastError.
 public struct RenderFiError: Error, CustomStringConvertible {
     public let code: Int32
@@ -851,6 +1045,12 @@ public typealias FrameHandler = (OpaquePointer?) -> RfBool32
 
 /// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it.
 public typealias WakeHandler = () -> Void
+
+/// Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked.
+public typealias UndoHandler = (RfBool32) -> RfResult
+
+/// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it.
+public typealias TargetRenderHandler = (UnsafePointer<RfTargetPass>?) -> Void
 
 /// One UI runtime (an RfContext). Made on the thread that owns it.
 public final class Context {
@@ -959,10 +1159,11 @@ public final class Context {
         return res__
     }
 
-    /// Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.
-    public func createNode(_ typeName: RfAtom) throws -> Node {
+    /// Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame.
+    public func createNode(_ pCreateInfo: RfNodeCreateInfo) throws -> Node {
+        var pCreateInfo_ = pCreateInfo
         var pNode_ = RfNode()
-        let res__ = try check(rfCreateNode(handle, typeName, &pNode_), "rfCreateNode")
+        let res__ = try check(rfCreateNode(handle, &pCreateInfo_, &pNode_), "rfCreateNode")
         _ = res__
         return Node(pNode_)
     }
@@ -1001,6 +1202,19 @@ public final class Context {
     @discardableResult public func setProperty(_ node: Node, _ property: RfAtom, _ pValue: RfValue) throws -> Int32 {
         var pValue_ = pValue
         let res__ = try check(rfSetProperty(handle, node.handle, property, &pValue_), "rfSetProperty")
+        return res__
+    }
+
+    /// Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.
+    @discardableResult public func setProperties(_ node: Node, _ pValues: [RfPropertyValue]) throws -> Int32 {
+        let res__ = try check(rfSetProperties(handle, node.handle, pValues, UInt32(truncatingIfNeeded: pValues.count)), "rfSetProperties")
+        return res__
+    }
+
+    /// Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.
+    @discardableResult public func setStyle(_ node: Node, _ pCss: String) throws -> Int32 {
+        let pCss_ = Array(pCss.utf8CString)
+        let res__ = try check(rfSetStyle(handle, node.handle, pCss_, pCss_.count - 1), "rfSetStyle")
         return res__
     }
 
@@ -1057,6 +1271,13 @@ public final class Context {
         let code_ = Array(code.utf8CString)
         let table_ = Array(table.utf8CString)
         let res__ = try check(rfSetLanguageText(handle, code_, code_.count - 1, table_, table_.count - 1), "rfSetLanguageText")
+        return res__
+    }
+
+    /// Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code.
+    @discardableResult public func useLanguage(_ code: String) throws -> Int32 {
+        let code_ = Array(code.utf8CString)
+        let res__ = try check(rfUseLanguage(handle, code_, code_.count - 1), "rfUseLanguage")
         return res__
     }
 
@@ -1152,6 +1373,13 @@ public final class Context {
         return pCount_
     }
 
+    /// The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
+    @discardableResult public func setImageBudget(_ bytes: UInt64) throws -> Int32 {
+        let res__ = try check(rfSetImageBudget(handle, bytes), "rfSetImageBudget")
+        return res__
+    }
+
+    // rfGetImageStats: not wrapped by the rules, call the C function.
     /// Register an SVG under a name for <svg src='name'/>.
     @discardableResult public func addSvg(_ name: String, _ source: String) throws -> Int32 {
         let name_ = Array(name.utf8CString)
@@ -1634,6 +1862,89 @@ public final class Context {
         return res__
     }
 
+    /// Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
+    @discardableResult public func dockAttach(_ dock: Node) throws -> Int32 {
+        let res__ = try check(rfDockAttach(handle, dock.handle), "rfDockAttach")
+        return res__
+    }
+
+    /// The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout.
+    public func dockSaveLayout(_ dock: Node) throws -> String {
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try check(rfDockSaveLayout(handle, dock.handle, &pText_, &pText_n), "rfDockSaveLayout")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why).
+    @discardableResult public func dockRestoreLayout(_ dock: Node, _ text: String) throws -> Int32 {
+        let text_ = Array(text.utf8CString)
+        let res__ = try check(rfDockRestoreLayout(handle, dock.handle, text_, text_.count - 1), "rfDockRestoreLayout")
+        return res__
+    }
+
+    /// Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel).
+    @discardableResult public func dockMovePanel(_ panel: Node, _ area: Node, _ zone: DockZone) throws -> Int32 {
+        let res__ = try check(rfDockMovePanel(handle, panel.handle, area.handle, zone.c), "rfDockMovePanel")
+        return res__
+    }
+
+    /// Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels.
+    @discardableResult public func dockRemovePanel(_ panel: Node) throws -> Int32 {
+        let res__ = try check(rfDockRemovePanel(handle, panel.handle), "rfDockRemovePanel")
+        return res__
+    }
+
+    /// Bring a panel's tab to the front.
+    @discardableResult public func dockActivatePanel(_ panel: Node) throws -> Int32 {
+        let res__ = try check(rfDockActivatePanel(handle, panel.handle), "rfDockActivatePanel")
+        return res__
+    }
+
+    /// Let the area of a node fill the whole dock, or give it back its place.
+    @discardableResult public func dockToggleMaximize(_ node: Node) throws -> Int32 {
+        let res__ = try check(rfDockToggleMaximize(handle, node.handle), "rfDockToggleMaximize")
+        return res__
+    }
+
+    /// Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES.
+    @discardableResult public func propertyGridSetValues(_ grid: Node, _ field: String, _ pValues: [RfValue]) throws -> Int32 {
+        let field_ = Array(field.utf8CString)
+        let res__ = try check(rfPropertyGridSetValues(handle, grid.handle, field_, field_.count - 1, pValues, UInt32(truncatingIfNeeded: pValues.count)), "rfPropertyGridSetValues")
+        return res__
+    }
+
+    /// Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste').
+    public func propertyGridNextEvent(_ grid: Node) throws -> RfPropertyEvent {
+        var pEvent_ = RfPropertyEvent()
+        pEvent_.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT
+        let res__ = try check(rfPropertyGridNextEvent(handle, grid.handle, &pEvent_), "rfPropertyGridNextEvent")
+        _ = res__
+        return pEvent_
+    }
+
+    /// Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field.
+    @discardableResult public func propertyGridPaste(_ grid: Node, _ field: String, _ text: String) throws -> Int32 {
+        let field_ = Array(field.utf8CString)
+        let text_ = Array(text.utf8CString)
+        let res__ = try check(rfPropertyGridPaste(handle, grid.handle, field_, field_.count - 1, text_, text_.count - 1), "rfPropertyGridPaste")
+        return res__
+    }
+
+    /// Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.
+    @discardableResult public func openContextMenu(_ menu: Node, _ x: Float, _ y: Float) throws -> Int32 {
+        let res__ = try check(rfOpenContextMenu(handle, menu.handle, x, y), "rfOpenContextMenu")
+        return res__
+    }
+
+    // rfShowToast: not wrapped by the rules, call the C function.
+    /// Close a toast now.
+    @discardableResult public func dismissToast(_ toast: Node) throws -> Int32 {
+        let res__ = try check(rfDismissToast(handle, toast.handle), "rfDismissToast")
+        return res__
+    }
+
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
     @discardableResult public func codeEditorRegister() throws -> Int32 {
         let res__ = try check(rfCodeEditorRegister(handle), "rfCodeEditorRegister")
@@ -1746,6 +2057,208 @@ public final class Context {
         let res__ = try check(rfCodeEditorGetLanguageServerStatus(handle, node.handle, &pText_, &pText_n), "rfCodeEditorGetLanguageServerStatus")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets.
+    @discardableResult public func dataGridSetData(_ grid: Node, _ pColumns: [RfGridColumn], _ pRows: [RfRow]) throws -> Int32 {
+        let res__ = try check(rfDataGridSetData(handle, grid.handle, pColumns, UInt32(truncatingIfNeeded: pColumns.count), pRows, UInt32(truncatingIfNeeded: pRows.count)), "rfDataGridSetData")
+        return res__
+    }
+
+    /// Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit.
+    @discardableResult public func dataGridSetCell(_ grid: Node, _ row: UInt32, _ column: UInt32, _ pValue: RfValue) throws -> Int32 {
+        var pValue_ = pValue
+        let res__ = try check(rfDataGridSetCell(handle, grid.handle, row, column, &pValue_), "rfDataGridSetCell")
+        return res__
+    }
+
+    /// Read a cell. String data is valid until the next rfDataGridGetCell.
+    public func dataGridGetCell(_ grid: Node, _ row: UInt32, _ column: UInt32) throws -> RfValue {
+        var pValue_ = RfValue()
+        let res__ = try check(rfDataGridGetCell(handle, grid.handle, row, column, &pValue_), "rfDataGridGetCell")
+        _ = res__
+        return pValue_
+    }
+
+    /// The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows).
+    public func dataGridGetDataRow(_ grid: Node, _ row: UInt32) throws -> UInt32 {
+        var pDataRow_ = UInt32()
+        let res__ = try check(rfDataGridGetDataRow(handle, grid.handle, row, &pDataRow_), "rfDataGridGetDataRow")
+        _ = res__
+        return pDataRow_
+    }
+
+    /// Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle).
+    public func dataGridNextEvent(_ grid: Node) throws -> RfGridEvent {
+        var pEvent_ = RfGridEvent()
+        pEvent_.sType = RF_STRUCTURE_TYPE_GRID_EVENT
+        let res__ = try check(rfDataGridNextEvent(handle, grid.handle, &pEvent_), "rfDataGridNextEvent")
+        _ = res__
+        return pEvent_
+    }
+
+    // rfDataGridGetSelection: not wrapped by the rules, call the C function.
+    /// Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
+    @discardableResult public func dataGridPaste(_ grid: Node, _ text: String) throws -> Int32 {
+        let text_ = Array(text.utf8CString)
+        let res__ = try check(rfDataGridPaste(handle, grid.handle, text_, text_.count - 1), "rfDataGridPaste")
+        return res__
+    }
+
+    // rfUndoPush: not wrapped by the rules, call the C function.
+    /// Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
+    @discardableResult public func undo() throws -> Int32 {
+        let res__ = try check(rfUndo(handle), "rfUndo")
+        return res__
+    }
+
+    /// Do the step taken back last again. RF_EMPTY when there is nothing to redo.
+    @discardableResult public func redo() throws -> Int32 {
+        let res__ = try check(rfRedo(handle), "rfRedo")
+        return res__
+    }
+
+    /// The newest step takes no more merges (a drag ended, a field lost the focus).
+    @discardableResult public func undoSeal() throws -> Int32 {
+        let res__ = try check(rfUndoSeal(handle), "rfUndoSeal")
+        return res__
+    }
+
+    /// Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step.
+    @discardableResult public func undoBeginGroup(_ label: String) throws -> Int32 {
+        let label_ = Array(label.utf8CString)
+        let res__ = try check(rfUndoBeginGroup(handle, label_, label_.count - 1), "rfUndoBeginGroup")
+        return res__
+    }
+
+    /// End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open.
+    @discardableResult public func undoEndGroup(_ cancel: RfBool32) throws -> Int32 {
+        let res__ = try check(rfUndoEndGroup(handle, cancel), "rfUndoEndGroup")
+        return res__
+    }
+
+    /// The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it.
+    @discardableResult public func undoSetClean() throws -> Int32 {
+        let res__ = try check(rfUndoSetClean(handle), "rfUndoSetClean")
+        return res__
+    }
+
+    /// Drop every step (a new document). The state is clean.
+    @discardableResult public func undoClear() throws -> Int32 {
+        let res__ = try check(rfUndoClear(handle), "rfUndoClear")
+        return res__
+    }
+
+    /// What can be undone and redone, with the labels, and whether the document is clean.
+    public func undoGetState() throws -> RfUndoState {
+        var pState_ = RfUndoState()
+        pState_.sType = RF_STRUCTURE_TYPE_UNDO_STATE
+        let res__ = try check(rfUndoGetState(handle, &pState_), "rfUndoGetState")
+        _ = res__
+        return pState_
+    }
+
+    /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner.
+    public func createOwner(_ name: String) throws -> RfOwner {
+        let name_ = Array(name.utf8CString)
+        var pOwner_ = RfOwner()
+        let res__ = try check(rfCreateOwner(handle, name_, name_.count - 1, &pOwner_), "rfCreateOwner")
+        _ = res__
+        return pOwner_
+    }
+
+    /// Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.
+    @discardableResult public func destroyOwner(_ owner: RfOwner) throws -> Int32 {
+        let res__ = try check(rfDestroyOwner(handle, owner), "rfDestroyOwner")
+        return res__
+    }
+
+    // rfSetCurrentOwner: not wrapped by the rules, call the C function.
+    /// Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById).
+    @discardableResult public func beginOwnerReload(_ owner: RfOwner) throws -> Int32 {
+        let res__ = try check(rfBeginOwnerReload(handle, owner), "rfBeginOwnerReload")
+        return res__
+    }
+
+    /// Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again.
+    @discardableResult public func endOwnerReload(_ owner: RfOwner) throws -> Int32 {
+        let res__ = try check(rfEndOwnerReload(handle, owner), "rfEndOwnerReload")
+        return res__
+    }
+
+    /// A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself.
+    @discardableResult public func setOwnerBudget(_ owner: RfOwner, _ microseconds: UInt32) throws -> Int32 {
+        let res__ = try check(rfSetOwnerBudget(handle, owner, microseconds), "rfSetOwnerBudget")
+        return res__
+    }
+
+    /// Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped.
+    @discardableResult public func reportDiagnostic(_ pDiagnostic: RfDiagnostic) throws -> Int32 {
+        var pDiagnostic_ = pDiagnostic
+        let res__ = try check(rfReportDiagnostic(handle, &pDiagnostic_), "rfReportDiagnostic")
+        return res__
+    }
+
+    /// Take the oldest diagnostic, or RF_EMPTY when there is none.
+    public func nextDiagnostic() throws -> RfDiagnostic {
+        var pDiagnostic_ = RfDiagnostic()
+        pDiagnostic_.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
+        let res__ = try check(rfNextDiagnostic(handle, &pDiagnostic_), "rfNextDiagnostic")
+        _ = res__
+        return pDiagnostic_
+    }
+
+    /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
+    @discardableResult public func setTimer(_ name: String, _ intervalMs: UInt32, _ `repeat`: RfBool32) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfSetTimer(handle, name_, name_.count - 1, intervalMs, `repeat`), "rfSetTimer")
+        return res__
+    }
+
+    /// Stop the timer with this name. RF_EMPTY when there is none.
+    @discardableResult public func cancelTimer(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfCancelTimer(handle, name_, name_.count - 1), "rfCancelTimer")
+        return res__
+    }
+
+    /// Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
+    @discardableResult public func createMesh(_ name: String, _ pVertices: [RfMeshVertex], _ pIndices: [UInt32]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfCreateMesh(handle, name_, name_.count - 1, pVertices, UInt32(truncatingIfNeeded: pVertices.count), pIndices, UInt32(truncatingIfNeeded: pIndices.count)), "rfCreateMesh")
+        return res__
+    }
+
+    /// Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
+    @discardableResult public func destroyMesh(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfDestroyMesh(handle, name_, name_.count - 1), "rfDestroyMesh")
+        return res__
+    }
+
+    /// Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes.
+    @discardableResult public func setTargetScene(_ name: String, _ pScene: RfScene3d, _ pDraws: [RfDraw3d]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        var pScene_ = pScene
+        let res__ = try check(rfSetTargetScene(handle, name_, name_.count - 1, &pScene_, pDraws, UInt32(truncatingIfNeeded: pDraws.count)), "rfSetTargetScene")
+        return res__
+    }
+
+    /// Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead).
+    @discardableResult public func setTargetRenderer(_ name: String, _ renderer: TargetRenderHandler?) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let renderer_box = renderer.map { CallbackBox($0) }
+        let renderer_c: RfTargetRenderFn = { u, a0 in Unmanaged<CallbackBox<TargetRenderHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0) }
+        let res__ = try check(rfSetTargetRenderer(handle, name_, name_.count - 1, renderer_box == nil ? nil : renderer_c, renderer_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfSetTargetRenderer")
+        callbacks["rfSetTargetRenderer"] = renderer_box
+        return res__
+    }
+
+    /// The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
+    @discardableResult public func markTargetDirty(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfMarkTargetDirty(handle, name_, name_.count - 1), "rfMarkTargetDirty")
+        return res__
     }
 
 }

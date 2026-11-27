@@ -255,21 +255,7 @@ impl SwapchainTarget {
                 })?;
             }
             None => {
-                let desc = DXGI_SWAP_CHAIN_DESC1 {
-                    Width: width,
-                    Height: height,
-                    Format: TARGET_FORMAT,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                    BufferCount: BUFFER_COUNT,
-                    Scaling: DXGI_SCALING_STRETCH,
-                    SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                    // an opaque window: the UI's alpha is not for the desktop.
-                    // A transparent one: the desktop reads it, premultiplied.
-                    AlphaMode: if self.transparent { DXGI_ALPHA_MODE_PREMULTIPLIED } else { DXGI_ALPHA_MODE_IGNORE },
-                    Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
-                    ..Default::default()
-                };
+                let desc = swapchain_desc(width, height, self.transparent);
                 // a Direct3D 12 swapchain is made on the queue, not on the device
                 let first: Com<IDXGISwapChain1> = if self.transparent {
                     self.create_composed(&desc)?
@@ -303,10 +289,61 @@ impl SwapchainTarget {
     }
 }
 
+/// How a window's swapchain is made.
+///
+/// Scaling: while the user makes a window larger, the desktop (DWM) shows
+/// the last frame until the frame at the new size comes. With
+/// `DXGI_SCALING_STRETCH` (the default) it stretches that old frame to the
+/// new window size: for a moment the whole UI looks too large, then the
+/// next frame is right. With `DXGI_SCALING_NONE` the old frame stays 1:1 at
+/// the top-left corner, and only the new strip at the edge is empty until
+/// the new frame. (rf-platform also draws the new frame from inside
+/// Windows' resize loop, see its windows/fiber.rs, so that strip is short.)
+///
+/// A composition swapchain (transparent windows) must use
+/// `DXGI_SCALING_STRETCH`: `CreateSwapChainForComposition` fails with any
+/// other value. It does not stretch on a resize: the DirectComposition
+/// visual shows the buffer at its own size, from the top-left corner.
+fn swapchain_desc(width: u32, height: u32, transparent: bool) -> DXGI_SWAP_CHAIN_DESC1 {
+    DXGI_SWAP_CHAIN_DESC1 {
+        Width: width,
+        Height: height,
+        Format: TARGET_FORMAT,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: BUFFER_COUNT,
+        Scaling: if transparent { DXGI_SCALING_STRETCH } else { DXGI_SCALING_NONE },
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        // an opaque window: the UI's alpha is not for the desktop.
+        // A transparent one: the desktop reads it, premultiplied.
+        AlphaMode: if transparent { DXGI_ALPHA_MODE_PREMULTIPLIED } else { DXGI_ALPHA_MODE_IGNORE },
+        Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
+        ..Default::default()
+    }
+}
+
 impl Drop for SwapchainTarget {
     fn drop(&mut self) {
         // the GPU must be done with the buffers before they are released
         self.gpu.wait_idle();
         self.close_waitable();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_swapchain_never_stretches_an_old_frame() {
+        let opaque = swapchain_desc(800, 600, false);
+        assert_eq!(opaque.Scaling, DXGI_SCALING_NONE);
+        assert_eq!(opaque.SwapEffect, DXGI_SWAP_EFFECT_FLIP_DISCARD);
+        assert_eq!(opaque.AlphaMode, DXGI_ALPHA_MODE_IGNORE);
+        // composition swapchains must say "stretch" (DirectComposition
+        // shows them 1:1 anyway)
+        let transparent = swapchain_desc(800, 600, true);
+        assert_eq!(transparent.Scaling, DXGI_SCALING_STRETCH);
+        assert_eq!(transparent.AlphaMode, DXGI_ALPHA_MODE_PREMULTIPLIED);
     }
 }

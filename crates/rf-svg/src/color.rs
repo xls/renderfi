@@ -31,7 +31,8 @@ pub(crate) fn parse_color(s: &str) -> Option<Col> {
     }
     if let Some(open) = l.find('(') {
         let name = l[..open].trim();
-        if name != "rgb" && name != "rgba" {
+        let hsl = name == "hsl" || name == "hsla";
+        if name != "rgb" && name != "rgba" && !hsl {
             return None;
         }
         let close = l.rfind(')')?;
@@ -53,9 +54,13 @@ pub(crate) fn parse_color(s: &str) -> Option<Col> {
                 num(t)
             }
         };
-        let r = chan(toks[0])?;
-        let g = chan(toks[1])?;
-        let b = chan(toks[2])?;
+        let (r, g, b) = if hsl {
+            let h = toks[0].strip_suffix("deg").unwrap_or(toks[0]);
+            let pct = |t: &str| num(t.strip_suffix('%').unwrap_or(t)).map(|v| (v / 100.0).clamp(0.0, 1.0));
+            hsl_to_rgb(num(h)?, pct(toks[1])?, pct(toks[2])?)
+        } else {
+            (chan(toks[0])?, chan(toks[1])?, chan(toks[2])?)
+        };
         let a = match toks.get(3) {
             None => 1.0,
             Some(t) => match t.strip_suffix('%') {
@@ -66,6 +71,23 @@ pub(crate) fn parse_color(s: &str) -> Option<Col> {
         return Some(Col::Rgba(pack(r, g, b, a.clamp(0.0, 1.0))));
     }
     named(&l).map(Col::Rgba)
+}
+
+/// HSL (hue in degrees, saturation and lightness 0 to 1) to RGB 0 to 255.
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
+    let h = h.rem_euclid(360.0) / 60.0;
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    ((r + m) * 255.0, (g + m) * 255.0, (b + m) * 255.0)
 }
 
 fn num(t: &str) -> Option<f64> {

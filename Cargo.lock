@@ -42,6 +42,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mixer"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-audio",
+ "rf-platform",
+]
+
+[[package]]
 name = "modeler"
 version = "0.1.0"
 dependencies = [
@@ -155,6 +165,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-audio"
+version = "0.1.0"
+dependencies = [
+ "rf-dbus",
+ "rf-syslib",
+]
+
+[[package]]
 name = "rf-bench"
 version = "0.1.0"
 dependencies = [
@@ -177,9 +195,11 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-app-kit",
  "rf-bundle",
  "rf-lsp",
  "rf-platform",
+ "rf-render",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -211,6 +231,7 @@ dependencies = [
  "rf-text",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -263,6 +284,16 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-inspect",
+]
+
+[[package]]
+name = "rf-inspect-ui"
+version = "0.1.0"
+dependencies = [
+ "rf-app",
+ "rf-inspect",
+ "rf-inspector",
+ "rf-platform",
 ]
 
 [[package]]
@@ -330,6 +361,7 @@ dependencies = [
  "rf-text",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -456,6 +488,7 @@ dependencies = [
  "rf-text",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -513,6 +546,15 @@ dependencies = [
  "rf-app",
  "rf-platform",
  "rf-widgets",
+]
+
+[[package]]
+name = "thumbnails"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
 ]
 
 [[package]]

@@ -1,9 +1,10 @@
-//! Presentation properties, the `style` attribute and inheritance.
+//! Presentation properties, the `style` attribute, `<style>` rules,
+//! custom properties (`var()`) and inheritance.
 
 use crate::color::{Col, parse_color};
 use crate::num::{length, parse_number};
 use crate::xml::Element;
-use crate::{FillRule, LineCap, LineJoin};
+use crate::{Anchor, FillRule, LineCap, LineJoin};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PaintSpec {
@@ -12,6 +13,8 @@ pub(crate) enum PaintSpec {
     Current,
     /// `url(#id)` with an optional fallback.
     Url(String, Option<Box<PaintSpec>>),
+    /// `var(--name)` that the SVG does not set, with an optional fallback.
+    Var(String, Option<Box<PaintSpec>>),
 }
 
 /// The inherited properties of one element.
@@ -20,6 +23,7 @@ pub(crate) struct Style {
     pub fill: PaintSpec,
     pub fill_opacity: f64,
     pub fill_rule: FillRule,
+    pub clip_rule: FillRule,
     pub stroke: PaintSpec,
     pub stroke_width: f64,
     pub stroke_opacity: f64,
@@ -30,7 +34,21 @@ pub(crate) struct Style {
     pub dash_offset: f64,
     pub color: u32,
     pub visible: bool,
+    pub stroke_first: bool,
+    /// `marker-start`, `marker-mid`, `marker-end`: ids.
+    pub markers: [Option<String>; 3],
+    pub font_size: f64,
+    pub font_family: String,
+    pub font_weight: u16,
+    pub italic: bool,
+    pub anchor: Anchor,
+    /// Custom properties (`--name: value`) set inside the SVG.
+    pub vars: Vec<(String, String)>,
 }
+
+/// Most `var()` lookups inside one value (a chain of variables that name
+/// each other).
+const MAX_VAR_DEPTH: usize = 16;
 
 impl Style {
     pub fn initial() -> Style {
@@ -38,6 +56,7 @@ impl Style {
             fill: PaintSpec::Color(0xff00_0000),
             fill_opacity: 1.0,
             fill_rule: FillRule::NonZero,
+            clip_rule: FillRule::NonZero,
             stroke: PaintSpec::None,
             stroke_width: 1.0,
             stroke_opacity: 1.0,
@@ -48,7 +67,100 @@ impl Style {
             dash_offset: 0.0,
             color: 0xff00_0000,
             visible: true,
+            stroke_first: false,
+            markers: [None, None, None],
+            font_size: 16.0,
+            font_family: String::new(),
+            font_weight: 400,
+            italic: false,
+            anchor: Anchor::Start,
+            vars: Vec::new(),
         }
+    }
+
+    /// Apply the declarations of one element (in cascade order): custom
+    /// properties first, then the rest with `var()` resolved.
+    pub fn apply_all(&mut self, props: &[(String, String)], pct_base: f64) {
+        for (k, v) in props {
+            if k.starts_with("--") {
+                match self.vars.iter_mut().find(|(n, _)| n == k) {
+                    Some(slot) => slot.1 = v.trim().to_string(),
+                    None => self.vars.push((k.clone(), v.trim().to_string())),
+                }
+            }
+        }
+        for (k, v) in props {
+            if k.starts_with("--") {
+                continue;
+            }
+            if v.contains("var(") {
+                match self.substitute(v, 0) {
+                    Subst::Text(t) => self.apply(k, &t, pct_base),
+                    Subst::Host(name, fallback) => {
+                        if k == "fill" || k == "stroke" {
+                            let fb = fallback.and_then(|f| parse_paint(&f)).map(Box::new);
+                            let p = PaintSpec::Var(name, fb);
+                            if k == "fill" {
+                                self.fill = p;
+                            } else {
+                                self.stroke = p;
+                            }
+                        } else if let Some(f) = fallback {
+                            self.apply(k, &f, pct_base);
+                        }
+                    }
+                    Subst::Invalid => {}
+                }
+            } else {
+                self.apply(k, v, pct_base);
+            }
+        }
+    }
+
+    /// Replace `var()` in `v` with the custom properties set inside the
+    /// SVG. A value that is one `var()` of a property the SVG does not set
+    /// becomes `Host`: the UI may know it.
+    pub fn substitute(&self, v: &str, depth: usize) -> Subst {
+        if depth > MAX_VAR_DEPTH {
+            return Subst::Invalid;
+        }
+        let t = v.trim();
+        if let Some((name, fallback, rest)) = split_var(t)
+            && rest.trim().is_empty()
+            && t.starts_with("var(")
+        {
+            return match self.vars.iter().rev().find(|(n, _)| *n == name) {
+                Some((_, val)) => self.substitute(val, depth + 1),
+                None => match fallback {
+                    Some(f) => match self.substitute(f, depth + 1) {
+                        Subst::Text(f) => Subst::Host(name.to_string(), Some(f)),
+                        _ => Subst::Host(name.to_string(), None),
+                    },
+                    None => Subst::Host(name.to_string(), None),
+                },
+            };
+        }
+        // var() inside a longer value: only the SVG's own properties
+        let mut out = String::new();
+        let mut rest = t;
+        while let Some(i) = rest.find("var(") {
+            out.push_str(&rest[..i]);
+            let Some((name, fallback, after)) = split_var(&rest[i..]) else { return Subst::Invalid };
+            let val = match self.vars.iter().rev().find(|(n, _)| *n == name) {
+                Some((_, val)) => val.as_str(),
+                None => match fallback {
+                    Some(f) => f,
+                    None => return Subst::Invalid,
+                },
+            };
+            match self.substitute(val, depth + 1) {
+                Subst::Text(s) => out.push_str(&s),
+                _ => return Subst::Invalid,
+            }
+            rest = after;
+        }
+        out.push_str(rest);
+        Subst::Text(out)
     }
 
     /// Apply one declaration. Unknown names and bad values are ignored.
@@ -78,11 +190,18 @@ impl Style {
                     self.stroke_opacity = o;
                 }
             }
-            "fill-rule" => match v {
-                "evenodd" => self.fill_rule = FillRule::EvenOdd,
-                "nonzero" => self.fill_rule = FillRule::NonZero,
-                _ => {}
-            },
+            "fill-rule" | "clip-rule" => {
+                let r = match v {
+                    "evenodd" => FillRule::EvenOdd,
+                    "nonzero" => FillRule::NonZero,
+                    _ => return,
+                };
+                if name == "fill-rule" {
+                    self.fill_rule = r;
+                } else {
+                    self.clip_rule = r;
+                }
+            }
             "stroke-width" => {
                 if let Some(w) = length(v, pct_base).filter(|w| *w >= 0.0) {
                     self.stroke_width = w;
@@ -95,7 +214,7 @@ impl Style {
                 _ => {}
             },
             "stroke-linejoin" => match v {
-                "miter" | "miter-clip" => self.join = LineJoin::Miter,
+                "miter" | "miter-clip" | "arcs" => self.join = LineJoin::Miter,
                 "round" => self.join = LineJoin::Round,
                 "bevel" => self.join = LineJoin::Bevel,
                 _ => {}
@@ -125,9 +244,131 @@ impl Style {
                 "visible" => self.visible = true,
                 _ => {}
             },
+            "paint-order" => {
+                // the first of fill and stroke that is named decides
+                let first = v.split_ascii_whitespace().find(|t| *t == "fill" || *t == "stroke");
+                self.stroke_first = v != "normal" && first == Some("stroke");
+            }
+            "marker-start" | "marker-mid" | "marker-end" | "marker" => {
+                let id = if v == "none" { None } else { url_id(v).map(str::to_string) };
+                if v != "none" && id.is_none() {
+                    return;
+                }
+                match name {
+                    "marker-start" => self.markers[0] = id,
+                    "marker-mid" => self.markers[1] = id,
+                    "marker-end" => self.markers[2] = id,
+                    _ => self.markers = [id.clone(), id.clone(), id],
+                }
+            }
+            "font-size" => {
+                let size = match v {
+                    "xx-small" => Some(9.0),
+                    "x-small" => Some(10.0),
+                    "small" => Some(13.0),
+                    "medium" => Some(16.0),
+                    "large" => Some(18.0),
+                    "x-large" => Some(24.0),
+                    "xx-large" => Some(32.0),
+                    _ => match v.strip_suffix("em") {
+                        Some(e) if !v.ends_with("rem") => parse_number(e).map(|e| e * self.font_size),
+                        _ => length(v, self.font_size),
+                    },
+                };
+                if let Some(s) = size.filter(|s| *s >= 0.0 && *s < 1e6) {
+                    self.font_size = s;
+                }
+            }
+            "font-family" => self.font_family = v.to_string(),
+            "font-weight" => {
+                self.font_weight = match v {
+                    "normal" => 400,
+                    "bold" => 700,
+                    "bolder" => (self.font_weight + 300).min(900),
+                    "lighter" => self.font_weight.saturating_sub(300).max(100),
+                    _ => match parse_number(v) {
+                        Some(n) if (1.0..=1000.0).contains(&n) => n as u16,
+                        _ => return,
+                    },
+                }
+            }
+            "font-style" => self.italic = matches!(v, "italic" | "oblique") || v.starts_with("oblique"),
+            "font" => {
+                // `font: italic bold 12px serif`: size and family at least
+                let mut toks = v.split_ascii_whitespace().peekable();
+                while let Some(t) = toks.next() {
+                    match t {
+                        "italic" | "oblique" => self.italic = true,
+                        "bold" | "bolder" | "lighter" | "normal" => self.apply("font-weight", t, pct_base),
+                        _ if t.bytes().all(|b| b.is_ascii_digit()) && t.len() == 3 => self.apply("font-weight", t, pct_base),
+                        _ if t.starts_with(|c: char| c.is_ascii_digit() || c == '.') => {
+                            let size = t.split('/').next().unwrap_or(t);
+                            self.apply("font-size", size, pct_base);
+                            let family: Vec<&str> = toks.by_ref().collect();
+                            if !family.is_empty() {
+                                self.font_family = family.join(" ");
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "text-anchor" => match v {
+                "start" => self.anchor = Anchor::Start,
+                "middle" => self.anchor = Anchor::Middle,
+                "end" => self.anchor = Anchor::End,
+                _ => {}
+            },
             _ => {}
         }
     }
+}
+
+/// What a value with `var()` turned into.
+pub(crate) enum Subst {
+    Text(String),
+    /// A custom property for the UI to look up, and the fallback text.
+    Host(String, Option<String>),
+    Invalid,
+}
+
+/// `var(--name[, fallback])` at the start of `s`: the name, the fallback
+/// and the text after the closing parenthesis.
+fn split_var(s: &str) -> Option<(&str, Option<&str>, &str)> {
+    let inner_start = s.find("var(")? + 4;
+    let mut depth = 1usize;
+    let mut close = None;
+    for (i, b) in s.bytes().enumerate().skip(inner_start) {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let inner = &s[inner_start..close];
+    let (name, fallback) = match inner.split_once(',') {
+        Some((n, f)) => (n.trim(), Some(f.trim())),
+        None => (inner.trim(), None),
+    };
+    name.starts_with("--").then_some((name, fallback, &s[close + 1..]))
+}
+
+/// The id in `url(#id)`.
+pub(crate) fn url_id(v: &str) -> Option<&str> {
+    let v = v.trim();
+    if v.len() < 4 || !v.is_char_boundary(4) || !v[..4].eq_ignore_ascii_case("url(") {
+        return None;
+    }
+    let close = v.find(')')?;
+    let inner = v[4..close].trim().trim_matches(['"', '\'']).trim();
+    inner.strip_prefix('#').filter(|id| !id.is_empty())
 }
 
 fn parse_dashes(v: &str, base: f64) -> Option<Vec<f32>> {
@@ -170,8 +411,7 @@ pub(crate) fn parse_paint(s: &str) -> Option<PaintSpec> {
     }
     if s.len() >= 4 && s.is_char_boundary(4) && s[..4].eq_ignore_ascii_case("url(") {
         let close = s.find(')')?;
-        let inner = s[4..close].trim().trim_matches(['"', '\'']).trim();
-        let id = inner.strip_prefix('#')?;
+        let id = url_id(&s[..=close])?;
         let rest = s[close + 1..].trim();
         // the fallback is a color or none, never another url(): a chain of
         // url() parts would nest as deep as the attribute is long
@@ -187,37 +427,39 @@ pub(crate) fn parse_paint(s: &str) -> Option<PaintSpec> {
     }
 }
 
-/// Split a `style` attribute into `name: value` pairs.
-pub(crate) fn parse_style_attr(s: &str) -> Vec<(String, String)> {
-    let mut clean = String::new();
-    let mut rest = s;
-    while let Some(i) = rest.find("/*") {
-        clean.push_str(&rest[..i]);
-        match rest[i + 2..].find("*/") {
-            Some(j) => rest = &rest[i + 2 + j + 2..],
-            None => {
-                rest = "";
-            }
-        }
-    }
-    clean.push_str(rest);
+/// Split declarations (`a: b; c: d !important`) into names, values and
+/// whether they are important. Comments are removed.
+pub(crate) fn parse_declarations(s: &str) -> Vec<(String, String, bool)> {
+    let clean = crate::css::strip_comments(s);
     clean
         .split(';')
         .filter_map(|decl| {
             let (k, v) = decl.split_once(':')?;
             let v = v.trim();
-            let v = v.strip_suffix("!important").unwrap_or(v).trim();
-            let k = k.trim().to_ascii_lowercase();
-            (!k.is_empty() && !v.is_empty()).then(|| (k, v.to_string()))
+            let (v, important) = match v.strip_suffix("!important") {
+                Some(v) => (v.trim(), true),
+                None => (v, false),
+            };
+            let k = k.trim();
+            // custom property names are case-sensitive
+            let k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
+            (!k.is_empty() && !v.is_empty()).then(|| (k, v.to_string(), important))
         })
         .collect()
 }
 
-/// Attributes first, then `style` declarations. Later entries win.
+/// Presentation attributes, then `<style>` rules, then the `style`
+/// attribute, then important rules. Later entries win.
 pub(crate) fn props(el: &Element) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = el.attrs.iter().filter(|(k, _)| k != "style").cloned().collect();
+    out.extend(el.css.iter().cloned());
     if let Some(s) = el.attr("style") {
-        out.extend(parse_style_attr(s));
+        let decls = parse_declarations(s);
+        out.extend(decls.iter().filter(|d| !d.2).map(|(k, v, _)| (k.clone(), v.clone())));
+        out.extend(el.css_important.iter().cloned());
+        out.extend(decls.into_iter().filter(|d| d.2).map(|(k, v, _)| (k, v)));
+    } else {
+        out.extend(el.css_important.iter().cloned());
     }
     out
 }

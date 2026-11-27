@@ -242,10 +242,11 @@ pub trait WindowImpl {
     /// See `Window::request_frame`. A backend keeps a
     /// `frame_clock::DisplayClock` per window and feeds it.
     fn request_frame(&mut self) -> Option<FrameTime>;
-    /// See `Window::will_present`: a frame is on its way. Tell the frame
-    /// clock (`DisplayClock::presented`), so the next request waits for
-    /// the display.
-    fn will_present(&mut self);
+    /// See `Window::will_present`: a frame of `width x height` device
+    /// pixels is on its way. Tell the frame clock
+    /// (`DisplayClock::presented`), so the next request waits for the
+    /// display.
+    fn will_present(&mut self, width: u32, height: u32);
     /// See `Window::frame_count`.
     fn frame_count(&self) -> u64 {
         0

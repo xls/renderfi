@@ -1,0 +1,7 @@
+shape 5 cmds [1 0 0 1 0 0] fill linear(3 stops)
+shape 6 cmds [1 0 0 1 0 0] fill radial(2 stops)
+shape 5 cmds [1 0 0 1 0 0] fill linear(2 stops)
+--- display list
+path fill linear
+path fill radial
+path fill linear

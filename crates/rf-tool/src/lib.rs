@@ -88,6 +88,8 @@ pub fn own_ui(app: &Ui) -> Ui {
     let mut own = Ui::with_threads(1);
     // a tool's own UI is never inspected or edited itself
     own.set_mode(renderfi::Mode::Release);
+    // nor does it print memory summaries (`RF_MEMORY_LOG` is about the app's)
+    own.set_memory_log(None);
     share_fonts(&mut own, app);
     own
 }

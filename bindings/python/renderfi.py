@@ -81,6 +81,16 @@ RF_STRUCTURE_TYPE_FILE_DIALOG_INFO = 29
 RF_STRUCTURE_TYPE_DOCUMENT_POLICY = 30
 RF_STRUCTURE_TYPE_DOCUMENT_INFO = 31
 RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO = 32
+RF_STRUCTURE_TYPE_DIAGNOSTIC = 33
+RF_STRUCTURE_TYPE_PROPERTY_EVENT = 34
+RF_STRUCTURE_TYPE_SCENE_3D = 35
+RF_STRUCTURE_TYPE_DRAW_3D = 36
+RF_STRUCTURE_TYPE_TARGET_PASS = 37
+RF_STRUCTURE_TYPE_UNDO_STATE = 38
+RF_STRUCTURE_TYPE_GRID_EVENT = 39
+RF_STRUCTURE_TYPE_GRID_COLUMN = 40
+RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41
+RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -161,6 +171,7 @@ RF_ACTION_DROP_LEAVE = 16
 RF_ACTION_DROP = 17
 RF_ACTION_LOAD = 18
 RF_ACTION_ERROR = 19
+RF_ACTION_TIMER = 20
 
 RfValueType = ctypes.c_int32
 RF_VALUE_TYPE_NULL = 0
@@ -360,6 +371,8 @@ class RfAction(ctypes.Structure):
         ("character", ctypes.c_uint32),
         ("modifiers", RfModifierFlags),
         ("payload", RfValue),
+        ("eventName", ctypes.POINTER(ctypes.c_char)),
+        ("eventNameLength", ctypes.c_size_t),
     ]
 
     def __init__(self, *args, **kwargs):
@@ -683,6 +696,8 @@ class RfPropertyField(ctypes.Structure):
         ("visibleValue", RfValue),
         ("doc", ctypes.POINTER(ctypes.c_char)),
         ("docLength", ctypes.c_size_t),
+        ("editor", ctypes.POINTER(ctypes.c_char)),
+        ("editorLength", ctypes.c_size_t),
     ]
 
     def __init__(self, *args, **kwargs):
@@ -762,6 +777,52 @@ class RfRenderToPngInfo(ctypes.Structure):
         super().__init__(*args, **kwargs)
         if not args and "sType" not in kwargs:
             self.sType = RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO
+
+
+class RfPropertyValue(ctypes.Structure):
+    """One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("property", RfAtom),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("value", RfValue),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE
+
+
+class RfNodeCreateInfo(ctypes.Structure):
+    """Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("typeName", ctypes.POINTER(ctypes.c_char)),
+        ("typeNameLength", ctypes.c_size_t),
+        ("parent", RfNode),
+        ("hasInsertIndex", RfBool32),
+        ("insertIndex", ctypes.c_uint32),
+        ("id", ctypes.POINTER(ctypes.c_char)),
+        ("idLength", ctypes.c_size_t),
+        ("classes", ctypes.POINTER(ctypes.c_char)),
+        ("classesLength", ctypes.c_size_t),
+        ("style", ctypes.POINTER(ctypes.c_char)),
+        ("styleLength", ctypes.c_size_t),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("pProperties", ctypes.POINTER(RfPropertyValue)),
+        ("propertyCount", ctypes.c_uint32),
+        ("userData", ctypes.c_void_p),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO
 
 RfDocumentFlags = ctypes.c_uint32
 RF_DOCUMENT_POPUPS_BIT = 1
@@ -887,6 +948,7 @@ RF_COMMAND_INSERT_CHILD = 3
 RF_COMMAND_DETACH_NODE = 4
 RF_COMMAND_SET_ROOT = 5
 RF_COMMAND_SET_PROPERTY = 6
+RF_COMMAND_SET_STYLE = 7
 
 
 class RfCommand(ctypes.Structure):
@@ -1148,6 +1210,47 @@ class RfTreeEvent(ctypes.Structure):
         ("on", RfBool32),
     ]
 
+RfDockZone = ctypes.c_int32
+RF_DOCK_ZONE_CENTER = 0
+RF_DOCK_ZONE_LEFT = 1
+RF_DOCK_ZONE_RIGHT = 2
+RF_DOCK_ZONE_TOP = 3
+RF_DOCK_ZONE_BOTTOM = 4
+
+RfPropertyEventType = ctypes.c_int32
+RF_PROPERTY_EVENT_CHANGE = 0
+RF_PROPERTY_EVENT_BROWSE = 1
+RF_PROPERTY_EVENT_COPY = 2
+RF_PROPERTY_EVENT_PASTE = 3
+
+
+class RfPropertyEvent(ctypes.Structure):
+    """What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", RfPropertyEventType),
+        ("field", ctypes.POINTER(ctypes.c_char)),
+        ("fieldLength", ctypes.c_size_t),
+        ("component", ctypes.c_int32),
+        ("commit", RfBool32),
+        ("value", RfValue),
+        ("oldValue", RfValue),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT
+
+RfToastKind = ctypes.c_int32
+RF_TOAST_INFO = 0
+RF_TOAST_SUCCESS = 1
+RF_TOAST_WARNING = 2
+RF_TOAST_ERROR = 3
+
 RfCodeSeverity = ctypes.c_int32
 RF_CODE_SEVERITY_ERROR = 0
 RF_CODE_SEVERITY_WARNING = 1
@@ -1266,6 +1369,252 @@ class RfCodeEvent(ctypes.Structure):
             self.sType = RF_STRUCTURE_TYPE_CODE_EVENT
 
 RfWakeFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+RfGridColumnKind = ctypes.c_int32
+RF_GRID_COLUMN_TEXT = 0
+RF_GRID_COLUMN_NUMBER = 1
+RF_GRID_COLUMN_BOOL = 2
+RF_GRID_COLUMN_CHOICE = 3
+RF_GRID_COLUMN_COLOR = 4
+
+RfGridColumnFlags = ctypes.c_uint32
+RF_GRID_COLUMN_READ_ONLY_BIT = 1
+RF_GRID_COLUMN_NOT_SORTABLE_BIT = 2
+RF_GRID_COLUMN_THOUSANDS_BIT = 4
+
+
+class RfGridColumn(ctypes.Structure):
+    """One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("key", ctypes.POINTER(ctypes.c_char)),
+        ("keyLength", ctypes.c_size_t),
+        ("title", ctypes.POINTER(ctypes.c_char)),
+        ("titleLength", ctypes.c_size_t),
+        ("kind", RfGridColumnKind),
+        ("flags", RfGridColumnFlags),
+        ("width", ctypes.c_float),
+        ("precision", ctypes.c_int32),
+        ("options", ctypes.POINTER(ctypes.c_char)),
+        ("optionsLength", ctypes.c_size_t),
+        ("prefix", ctypes.POINTER(ctypes.c_char)),
+        ("prefixLength", ctypes.c_size_t),
+        ("suffix", ctypes.POINTER(ctypes.c_char)),
+        ("suffixLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_GRID_COLUMN
+
+RfGridEventType = ctypes.c_int32
+RF_GRID_EVENT_SELECT = 0
+RF_GRID_EVENT_CHANGE = 1
+RF_GRID_EVENT_SORT = 2
+RF_GRID_EVENT_COPY = 3
+RF_GRID_EVENT_CUT = 4
+RF_GRID_EVENT_PASTE = 5
+RF_GRID_EVENT_COLUMN_RESIZE = 6
+RF_GRID_EVENT_COLUMN_MOVE = 7
+RF_GRID_EVENT_GROUP_TOGGLE = 8
+RF_GRID_EVENT_CELL_EDIT = 9
+RF_GRID_EVENT_CELL_ACTION = 10
+
+RfGridSortOrder = ctypes.c_int32
+RF_GRID_SORT_NONE = 0
+RF_GRID_SORT_ASCENDING = 1
+RF_GRID_SORT_DESCENDING = 2
+
+
+class RfGridEvent(ctypes.Structure):
+    """One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", RfGridEventType),
+        ("row", ctypes.c_uint32),
+        ("dataRow", ctypes.c_uint32),
+        ("column", ctypes.c_uint32),
+        ("index", ctypes.c_uint32),
+        ("collapsed", RfBool32),
+        ("sortOrder", RfGridSortOrder),
+        ("value", RfValue),
+        ("oldValue", RfValue),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_GRID_EVENT
+
+
+class RfGridRange(ctypes.Structure):
+    """A block of cells of a data grid, both ends included: grid rows and column positions on screen."""
+    _fields_ = [
+        ("row0", ctypes.c_uint32),
+        ("row1", ctypes.c_uint32),
+        ("column0", ctypes.c_uint32),
+        ("column1", ctypes.c_uint32),
+    ]
+
+RfUndoFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfBool32)
+RfUndoFreeFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+
+class RfUndoState(ctypes.Structure):
+    """What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("canUndo", RfBool32),
+        ("canRedo", RfBool32),
+        ("clean", RfBool32),
+        ("undoLabel", ctypes.POINTER(ctypes.c_char)),
+        ("undoLabelLength", ctypes.c_size_t),
+        ("redoLabel", ctypes.POINTER(ctypes.c_char)),
+        ("redoLabelLength", ctypes.c_size_t),
+        ("undoCount", ctypes.c_uint32),
+        ("redoCount", ctypes.c_uint32),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_UNDO_STATE
+
+RfOwner = ctypes.c_uint64
+RfSeverity = ctypes.c_int32
+RF_SEVERITY_INFO = 0
+RF_SEVERITY_WARNING = 1
+RF_SEVERITY_ERROR = 2
+
+
+class RfDiagnostic(ctypes.Structure):
+    """An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("severity", RfSeverity),
+        ("owner", RfOwner),
+        ("node", RfNode),
+        ("type", RfTypeId),
+        ("message", ctypes.POINTER(ctypes.c_char)),
+        ("messageLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
+
+
+class RfMeshVertex(ctypes.Structure):
+    """One vertex of a mesh (rfCreateMesh)."""
+    _fields_ = [
+        ("position", ctypes.c_float * 3),
+        ("normal", ctypes.c_float * 3),
+        ("uv", ctypes.c_float * 2),
+        ("color", ctypes.c_uint32),
+    ]
+
+RfShade = ctypes.c_int32
+RF_SHADE_FLAT = 0
+RF_SHADE_LIT = 1
+RF_SHADE_STUDIO = 2
+RF_SHADE_MATCAP = 3
+
+RfPrimitive = ctypes.c_int32
+RF_PRIMITIVE_TRIANGLES = 0
+RF_PRIMITIVE_LINES = 1
+RF_PRIMITIVE_POINTS = 2
+
+RfCull = ctypes.c_int32
+RF_CULL_NONE = 0
+RF_CULL_BACK = 1
+RF_CULL_FRONT = 2
+
+
+class RfDraw3d(ctypes.Structure):
+    """One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("mesh", ctypes.POINTER(ctypes.c_char)),
+        ("meshLength", ctypes.c_size_t),
+        ("model", ctypes.c_float * 16),
+        ("color", ctypes.c_uint32),
+        ("shade", RfShade),
+        ("primitive", RfPrimitive),
+        ("size", ctypes.c_float),
+        ("cull", RfCull),
+        ("depthTest", RfBool32),
+        ("depthWrite", RfBool32),
+        ("depthBias", ctypes.c_float),
+        ("inflate", ctypes.c_float),
+        ("specular", ctypes.c_float),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_DRAW_3D
+
+
+class RfScene3d(ctypes.Structure):
+    """The camera and the light of a scene (rfSetTargetScene)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("clearColor", ctypes.c_uint32),
+        ("view", ctypes.c_float * 16),
+        ("projection", ctypes.c_float * 16),
+        ("light", ctypes.c_float * 3),
+        ("lightInView", RfBool32),
+        ("ambient", ctypes.c_uint32),
+        ("samples", ctypes.c_uint32),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_SCENE_3D
+
+RfGpuApi = ctypes.c_int32
+RF_GPU_API_VULKAN = 1
+RF_GPU_API_D3D12 = 2
+RF_GPU_API_METAL = 3
+RF_GPU_API_WEBGPU = 4
+
+
+class RfTargetPass(ctypes.Structure):
+    """The native handles for one fill of a render target by app code (RfTargetRenderFn). A field the API does not have is 0. Record into commandBuffer only (do not begin, end or submit it); leave the image in the layout it came in (Vulkan: COLOR_ATTACHMENT_OPTIMAL); write premultiplied alpha; keep framesInFlight copies of data that changes per frame."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("api", RfGpuApi),
+        ("instance", ctypes.c_void_p),
+        ("physicalDevice", ctypes.c_void_p),
+        ("queueFamily", ctypes.c_uint32),
+        ("device", ctypes.c_void_p),
+        ("queue", ctypes.c_void_p),
+        ("commandBuffer", ctypes.c_void_p),
+        ("image", ctypes.c_uint64),
+        ("view", ctypes.c_uint64),
+        ("format", ctypes.c_int64),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("frameIndex", ctypes.c_uint32),
+        ("framesInFlight", ctypes.c_uint32),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_TARGET_PASS
+
+RfTargetRenderFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfTargetPass))
 
 _SIGNATURES = {
     "rfGetApiVersion": (ctypes.c_uint32, []),
@@ -1335,13 +1684,15 @@ _SIGNATURES = {
     "rfGetPropertyInfo": (RfResult, [RfContext, RfTypeId, ctypes.c_uint32, ctypes.POINTER(RfPropertyInfo)]),
     "rfBeginTransaction": (RfResult, [RfContext]),
     "rfCommitTransaction": (RfResult, [RfContext]),
-    "rfCreateNode": (RfResult, [RfContext, RfAtom, ctypes.POINTER(RfNode)]),
+    "rfCreateNode": (RfResult, [RfContext, ctypes.POINTER(RfNodeCreateInfo), ctypes.POINTER(RfNode)]),
     "rfDestroyNode": (RfResult, [RfContext, RfNode]),
     "rfAppendChild": (RfResult, [RfContext, RfNode, RfNode]),
     "rfInsertChild": (RfResult, [RfContext, RfNode, ctypes.c_uint32, RfNode]),
     "rfDetachNode": (RfResult, [RfContext, RfNode]),
     "rfSetRoot": (RfResult, [RfContext, RfNode]),
     "rfSetProperty": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(RfValue)]),
+    "rfSetProperties": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfPropertyValue), ctypes.c_uint32]),
+    "rfSetStyle": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfGetProperty": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(RfValue)]),
     "rfUpdate": (RfResult, [RfContext, ctypes.c_float, ctypes.c_float]),
     "rfGetLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfRect)]),
@@ -1349,6 +1700,7 @@ _SIGNATURES = {
     "rfLoadMarkup": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
     "rfSetStylesheet": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetLanguageText": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfUseLanguage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetAssetBundle": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
     "rfSetAssetBundleSigned": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8)]),
     "rfLoadDocument": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfDocumentInfo)]),
@@ -1362,6 +1714,8 @@ _SIGNATURES = {
     "rfSetStylesheetFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfLoadLanguageFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfAssetsPending": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
+    "rfSetImageBudget": (RfResult, [RfContext, ctypes.c_uint64]),
+    "rfGetImageStats": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64)]),
     "rfAddSvg": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]),
     "rfCreateTarget": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]),
@@ -1436,6 +1790,19 @@ _SIGNATURES = {
     "rfTreeGetSelection": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
     "rfTreeGetMovedItems": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
     "rfTreeApplyMove": (RfResult, [RfContext, RfNode]),
+    "rfDockAttach": (RfResult, [RfContext, RfNode]),
+    "rfDockSaveLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfDockRestoreLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfDockMovePanel": (RfResult, [RfContext, RfNode, RfNode, RfDockZone]),
+    "rfDockRemovePanel": (RfResult, [RfContext, RfNode]),
+    "rfDockActivatePanel": (RfResult, [RfContext, RfNode]),
+    "rfDockToggleMaximize": (RfResult, [RfContext, RfNode]),
+    "rfPropertyGridSetValues": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue), ctypes.c_uint32]),
+    "rfPropertyGridNextEvent": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfPropertyEvent)]),
+    "rfPropertyGridPaste": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfOpenContextMenu": (RfResult, [RfContext, RfNode, ctypes.c_float, ctypes.c_float]),
+    "rfShowToast": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfToastKind, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
+    "rfDismissToast": (RfResult, [RfContext, RfNode]),
     "rfCreateWindow": (RfResult, [RfApp, ctypes.POINTER(RfWindowCreateInfo), ctypes.POINTER(RfWindow)]),
     "rfDestroyWindow": (None, [RfWindow]),
     "rfGetWindowState": (RfResult, [RfWindow, ctypes.POINTER(RfWindowState)]),
@@ -1473,6 +1840,38 @@ _SIGNATURES = {
     "rfCodeEditorStartLanguageServer": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfCodeEditorStopLanguageServer": (RfResult, [RfContext, RfNode]),
     "rfCodeEditorGetLanguageServerStatus": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfDataGridSetData": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfGridColumn), ctypes.c_uint32, ctypes.POINTER(RfRow), ctypes.c_uint32]),
+    "rfDataGridSetCell": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(RfValue)]),
+    "rfDataGridGetCell": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(RfValue)]),
+    "rfDataGridGetDataRow": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]),
+    "rfDataGridNextEvent": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfGridEvent)]),
+    "rfDataGridGetSelection": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfGridRange)]),
+    "rfDataGridPaste": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfUndoPush": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint64, RfUndoFn, ctypes.c_void_p, RfUndoFreeFn, RfBool32]),
+    "rfUndo": (RfResult, [RfContext]),
+    "rfRedo": (RfResult, [RfContext]),
+    "rfUndoSeal": (RfResult, [RfContext]),
+    "rfUndoBeginGroup": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfUndoEndGroup": (RfResult, [RfContext, RfBool32]),
+    "rfUndoSetClean": (RfResult, [RfContext]),
+    "rfUndoClear": (RfResult, [RfContext]),
+    "rfUndoGetState": (RfResult, [RfContext, ctypes.POINTER(RfUndoState)]),
+    "rfCreateOwner": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfOwner)]),
+    "rfDestroyOwner": (RfResult, [RfContext, RfOwner]),
+    "rfSetCurrentOwner": (RfResult, [RfContext, RfOwner, ctypes.POINTER(RfOwner)]),
+    "rfBeginOwnerReload": (RfResult, [RfContext, RfOwner]),
+    "rfEndOwnerReload": (RfResult, [RfContext, RfOwner]),
+    "rfSetOwnerBudget": (RfResult, [RfContext, RfOwner, ctypes.c_uint32]),
+    "rfReportDiagnostic": (RfResult, [RfContext, ctypes.POINTER(RfDiagnostic)]),
+    "rfNextDiagnostic": (RfResult, [RfContext, ctypes.POINTER(RfDiagnostic)]),
+    "rfWidgetFail": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSetTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, RfBool32]),
+    "rfCancelTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfCreateMesh": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfMeshVertex), ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32]),
+    "rfDestroyMesh": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSetTargetScene": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfScene3d), ctypes.POINTER(RfDraw3d), ctypes.c_uint32]),
+    "rfSetTargetRenderer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfTargetRenderFn, ctypes.c_void_p]),
+    "rfMarkTargetDirty": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
 }
 
 def load(path):
