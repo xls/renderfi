@@ -560,7 +560,7 @@ impl Ui {
         let v = (x.clamp(0.0, mx), y.clamp(0.0, my));
         if self.input.scroll.insert(node, v) != Some(v) {
             // (virtual lists check their window after every update)
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 
@@ -647,7 +647,13 @@ impl Ui {
         // or the node takes text (as browsers do)
         let input = self.ctx.registry().find(atoms::INPUT);
         let takes_text = |n: NodeId| matches!((self.ctx.node(n), input), (Some(x), Some(t)) if self.ctx.registry().is_a(x.ty, t));
-        let visible = node.filter(|&n| !self.input.focus_by_pointer || takes_text(n));
+        // (focus given again to the focused node, as a widget does after a
+        // click, keeps how it shows)
+        let visible = if node.is_some() && node == old {
+            self.input.focus_visible
+        } else {
+            node.filter(|&n| !self.input.focus_by_pointer || takes_text(n))
+        };
         if visible != self.input.focus_visible {
             let before = std::mem::replace(&mut self.input.focus_visible, visible);
             changed.extend(self.update_bits(before.into_iter().collect(), visible.into_iter().collect(), state::FOCUS_VISIBLE));

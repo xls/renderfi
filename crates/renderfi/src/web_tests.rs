@@ -413,6 +413,7 @@ fn focus_and_placeholder_states() {
 /// The fill colors of the display list's rectangles, in paint order.
 fn fills(ui: &mut Ui) -> Vec<u32> {
     ui.display_list()
+        .flatten()
         .cmds
         .iter()
         .filter_map(|c| match c {
@@ -692,7 +693,7 @@ fn sizes_from_the_content() {
 /// The solid rects of `color` in the display list.
 fn rects_of(ui: &mut Ui, color: u32) -> Vec<(f32, f32, f32, f32)> {
     let mut out = Vec::new();
-    for cmd in &ui.display_list().cmds {
+    for cmd in &ui.display_list().flatten().cmds {
         if let rf_render::Cmd::Rect { rect, fill: rf_render::Fill::Solid(c), .. } = cmd
             && *c == color
         {
@@ -864,7 +865,7 @@ fn text_decoration_lines() {
     assert_eq!(ui.layout(t[2]).unwrap().style.text.rare().decoration_color, 0xFFFF_0000);
     assert_eq!(lines(&ui, t[3]).len(), line_count(&ui, t[3]), "one underline per text line");
     // the lines are drawn: more rectangles than without them
-    let rects = |ui: &mut Ui| ui.display_list().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { .. })).count();
+    let rects = |ui: &mut Ui| ui.display_list().flatten().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { .. })).count();
     let with = rects(&mut ui);
     // a class change takes them away and brings them back
     ui.set(t[1], "class", "u off").unwrap();

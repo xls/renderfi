@@ -29,8 +29,12 @@ const MAX_GLYPH: u32 = 4096;
 /// Drop all masks when they use more bytes than this.
 const BUDGET: usize = 64 << 20;
 /// Line images may use this many bytes. Above it only the runs of the
-/// last frame stay.
-const RUN_BUDGET: usize = 128 << 20;
+/// last frame stay. (The runs a frame draws always stay, however many
+/// they are: the budget is for the ones that are not shown any more.
+/// Text that moves in every frame leaves one such run per frame, so a
+/// big budget is memory for nothing: with 128 MB, 500 moving cards held
+/// 210 MB.)
+const RUN_BUDGET: usize = 32 << 20;
 const MAX_RUNS: usize = 1 << 16;
 
 /// A glyph of a line: the device position of its mask and the mask's index

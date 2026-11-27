@@ -1613,7 +1613,7 @@ impl Ui {
         let store = self.native.get_mut();
         if out.repaint || out.relayout {
             store.mark_dirty(node);
-            self.frame.invalidate_paint();
+            self.frame.repaint_node(node);
         }
         if out.relayout {
             if let Some(s) = store.slot_mut(node) {
@@ -1686,7 +1686,7 @@ impl Ui {
             let time = self.now();
             for node in frames {
                 self.native.get_mut().mark_dirty(node);
-                self.frame.invalidate_paint();
+                self.frame.repaint_node(node);
                 self.native_event(node, &Event::Frame { time });
             }
         }
