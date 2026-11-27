@@ -1,0 +1,14 @@
+# Made by `flutter create` and `flutter build`. Not committed.
+build/
+.dart_tool/
+linux/
+windows/
+macos/
+test/
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+.idea/
+*.iml
+pubspec.lock
+analysis_options.yaml

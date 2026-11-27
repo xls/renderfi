@@ -41,7 +41,8 @@ unsafe extern "C" {
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     fn dlerror() -> *mut c_char;
     fn dlclose(handle: *mut c_void) -> c_int;
-    fn poll(fds: *mut PollFd, nfds: std::ffi::c_ulong, timeout: c_int) -> c_int;
+    fn ppoll(fds: *mut PollFd, nfds: std::ffi::c_ulong, timeout: *const Timespec, sigmask: *const c_void) -> c_int;
+    fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
     fn eventfd(initval: u32, flags: c_int) -> c_int;
     fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
     fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
@@ -134,14 +135,45 @@ pub(crate) use dylib;
 
 /// Waits for one of `fds`. `None` waits forever. Returns false on timeout
 /// or when a signal interrupted the wait.
+///
+/// The timeout is exact to the nanosecond (`ppoll`): frame timers must
+/// not be rounded to whole milliseconds.
 pub fn poll_fds(fds: &mut [PollFd], timeout: Option<Duration>) -> bool {
-    let ms = match timeout {
-        None => -1,
-        // Round up, so a 0.5 ms timer does not spin.
-        Some(t) => t.as_micros().div_ceil(1000).min(c_int::MAX as u128) as c_int,
-    };
-    // SAFETY: `fds` is a valid array of `fds.len()` entries for the whole call.
-    unsafe { poll(fds.as_mut_ptr(), fds.len() as _, ms) > 0 }
+    let time = timeout.map(|t| Timespec { sec: t.as_secs().min(c_long::MAX as u64) as c_long, nsec: t.subsec_nanos() as c_long });
+    let time = time.as_ref().map_or(std::ptr::null(), |t| t as *const Timespec);
+    // SAFETY: `fds` is a valid array of `fds.len()` entries and `time` is
+    // null or a valid timespec, both for the whole call. No signal mask.
+    unsafe { ppoll(fds.as_mut_ptr(), fds.len() as _, time, std::ptr::null()) > 0 }
+}
+
+/// `struct timespec` (64 bit Linux).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Timespec {
+    pub sec: c_long,
+    pub nsec: c_long,
+}
+
+/// `CLOCK_MONOTONIC`: the clock of `Instant`.
+pub const CLOCK_MONOTONIC: c_int = 1;
+
+/// A time of the system clock `clock` (a `clockid_t`) as an `Instant`.
+/// Window systems give the times of display frames this way. `None`: the
+/// clock cannot be read, or the time is not near now (more than a minute
+/// away: not a frame time).
+pub fn instant_of(clock: c_int, sec: u64, nsec: u32) -> Option<std::time::Instant> {
+    let mut now = Timespec::default();
+    // SAFETY: `now` is a valid timespec to write.
+    if unsafe { clock_gettime(clock, &mut now) } != 0 {
+        return None;
+    }
+    let here = std::time::Instant::now();
+    let now_ns = now.sec as i128 * 1_000_000_000 + now.nsec as i128;
+    let ns = sec as i128 * 1_000_000_000 + nsec as i128 - now_ns;
+    if ns.abs() > 60_000_000_000 {
+        return None;
+    }
+    if ns >= 0 { here.checked_add(Duration::from_nanos(ns as u64)) } else { here.checked_sub(Duration::from_nanos((-ns) as u64)) }
 }
 
 /// Makes reads and writes on `fd` return at once instead of waiting.

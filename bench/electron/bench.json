@@ -1,0 +1,11 @@
+{
+  "toolkit": "electron",
+  "version": ["node_modules/electron/dist/electron", "--version"],
+  "check": ["node_modules/electron/dist/electron"],
+  "build": [["npm", "install"], ["node", "node_modules/electron/install.js"]],
+  "run": ["node_modules/electron/dist/electron", ".", "{scenario}"],
+  "env": {},
+  "env_vsync_off": {},
+  "size": ["node_modules/electron/dist", "package.json", "main.js", "preload.js", "src"],
+  "scenarios": ["hello", "list", "form", "dashboard", "editor", "cards", "app"]
+}

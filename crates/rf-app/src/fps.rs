@@ -1,0 +1,151 @@
+//! The frame rate overlay: `RF_SHOW_FPS=1` shows a small line in the top
+//! right corner of every window that draws with [`Renderer`](crate::Renderer):
+//! frames per second, the time between the last two frames, and (in a
+//! window with a [`FrameClock`](crate::FrameClock)) the display's frames
+//! that were missed and the latency from input to the screen.
+//!
+//! It is a UI of its own that is drawn last, after the app and its tools.
+//! Its work is recorded on the profiler lane "fps overlay", never as the
+//! app's. It never makes a window draw: the numbers change when the app
+//! draws a frame anyway, so an idle app stays idle.
+
+use crate::frame_clock::FrameStats;
+use renderfi::Ui;
+use rf_platform as pf;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// True when `RF_SHOW_FPS` asks for the overlay.
+pub fn enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RF_SHOW_FPS").is_some_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// The overlay of one window.
+pub struct FpsOverlay {
+    pub ui: Ui,
+    pub lane: Mutex<rf_trace::Lane>,
+    text: renderfi::NodeId,
+    /// The times of the last frames (one second of them at most).
+    frames: VecDeque<Instant>,
+    stats: Option<FrameStats>,
+    shown: String,
+}
+
+const MARKUP: &str = r##"<box style="flex-direction: column; align-items: flex-end; padding: 4; width: 100%; height: 100%">
+  <box style="padding: 1 6; border-radius: 3; background-color: #000000c0">
+    <text id="fps" style="color: #8dff7a; font-size: 11">-</text>
+  </box>
+</box>"##;
+
+impl FpsOverlay {
+    fn new(app: &Ui) -> Option<FpsOverlay> {
+        let mut ui = rf_tool::own_ui(app);
+        let root = ui.load_markup(MARKUP).ok()?;
+        ui.set_root(root).ok()?;
+        let text = ui.find("fps")?;
+        Some(FpsOverlay { ui, lane: Mutex::new(rf_trace::Lane::new("fps overlay", rf_trace::LaneKind::Tool)), text, frames: VecDeque::new(), stats: None, shown: String::new() })
+    }
+
+    /// A frame is drawn now: count it and bring the line up to date.
+    fn frame(&mut self, app: &Ui, now: Instant) {
+        if self.ui.fonts().len() != app.fonts().len() {
+            rf_tool::share_fonts(&mut self.ui, app);
+        }
+        self.frames.push_back(now);
+        while self.frames.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(1)) {
+            self.frames.pop_front();
+        }
+        let line = line(&self.frames, self.stats);
+        if line != self.shown {
+            let _ = self.ui.set(self.text, "text", line.as_str());
+            self.shown = line;
+        }
+    }
+}
+
+/// The overlay's line for the frame times of the last second.
+fn line(frames: &VecDeque<Instant>, stats: Option<FrameStats>) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let n = frames.len();
+    if n >= 2 {
+        let (first, last, before) = (frames[0], frames[n - 1], frames[n - 2]);
+        let fps = (n - 1) as f64 / (last - first).as_secs_f64().max(1e-6);
+        let _ = write!(out, "{fps:.0} fps  {:.1} ms", (last - before).as_secs_f64() * 1e3);
+    } else {
+        out.push_str("- fps");
+    }
+    if let Some(s) = stats {
+        if s.missed > 0 {
+            let _ = write!(out, "  missed {}", s.missed);
+        }
+        if let Some(latency) = s.latency_shown.or(s.latency) {
+            let _ = write!(out, "  input {:.1} ms", latency.as_secs_f64() * 1e3);
+        }
+    }
+    out
+}
+
+thread_local! {
+    /// The overlays of this thread's windows (windows are drawn on the UI thread).
+    static OVERLAYS: RefCell<HashMap<pf::WindowId, FpsOverlay>> = RefCell::default();
+}
+
+/// The numbers of the window's frame clock, for its overlay.
+pub fn note(window: pf::WindowId, stats: FrameStats) {
+    if enabled() {
+        OVERLAYS.with_borrow_mut(|all| {
+            if let Some(o) = all.get_mut(&window) {
+                o.stats = Some(stats);
+            }
+        });
+    }
+}
+
+/// The overlay of `window` for the frame that is drawn now, taken out of
+/// the table: give it back with [`put`] after the frame. `None`: the
+/// overlay is off.
+pub fn take(window: pf::WindowId, app: &Ui) -> Option<FpsOverlay> {
+    if !enabled() {
+        return None;
+    }
+    let mut overlay = OVERLAYS.with_borrow_mut(|all| all.remove(&window)).or_else(|| FpsOverlay::new(app))?;
+    overlay.frame(app, Instant::now());
+    Some(overlay)
+}
+
+pub fn put(window: pf::WindowId, overlay: FpsOverlay) {
+    OVERLAYS.with_borrow_mut(|all| all.insert(window, overlay));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_shows_rate_frame_time_and_the_clocks_numbers() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let frames: VecDeque<Instant> = (0..61).map(|i| t0 + ms(10) * i).collect();
+        assert_eq!(line(&frames, None), "100 fps  10.0 ms");
+        assert_eq!(line(&VecDeque::from([t0]), None), "- fps");
+        let stats = FrameStats { missed: 3, latency: Some(ms(12)), latency_shown: Some(Duration::from_micros(14_500)), ..Default::default() };
+        assert_eq!(line(&frames, Some(stats)), "100 fps  10.0 ms  missed 3  input 14.5 ms");
+        assert_eq!(line(&frames, Some(FrameStats { latency: Some(ms(12)), ..Default::default() })), "100 fps  10.0 ms  input 12.0 ms");
+    }
+
+    #[test]
+    fn the_overlay_is_a_small_ui_with_the_apps_fonts() {
+        let app = Ui::with_threads(1);
+        let mut o = FpsOverlay::new(&app).expect("the overlay's markup loads");
+        let t0 = Instant::now();
+        o.frame(&app, t0);
+        o.frame(&app, t0 + Duration::from_millis(20));
+        assert_eq!(o.shown, "50 fps  20.0 ms");
+        let (list, _) = o.ui.prepare_frame(300.0, 200.0);
+        assert!(!list.cmds.is_empty(), "it draws something");
+    }
+}

@@ -16,6 +16,30 @@ pub struct OverlayFrame<'a> {
     pub lane: std::sync::MutexGuard<'a, rf_trace::Lane>,
 }
 
+/// The frame rate line (`RF_SHOW_FPS`) is a developer tool too: without
+/// the `tools` feature there is none.
+pub(crate) mod fps {
+    use crate::frame_clock::FrameStats;
+    use renderfi::Ui;
+    use rf_platform as pf;
+
+    pub struct FpsOverlay {
+        pub ui: Ui,
+        pub lane: std::sync::Mutex<rf_trace::Lane>,
+    }
+
+    #[inline]
+    pub fn note(_window: pf::WindowId, _stats: FrameStats) {}
+
+    #[inline]
+    pub fn take(_window: pf::WindowId, _app: &Ui) -> Option<FpsOverlay> {
+        None
+    }
+
+    #[inline]
+    pub fn put(_window: pf::WindowId, _overlay: FpsOverlay) {}
+}
+
 /// The developer tools, left out of this build (rf-app's `tools` feature
 /// is off). Each call does nothing and costs nothing.
 #[derive(Debug, Default)]

@@ -129,29 +129,31 @@ fn main() {
     // RF_RECORD=file writes the input as a test script (rf-testkit replays it)
     let mut recorder = rf_testkit::Recorder::from_env();
 
-    let mut dirty = true;
+    // the render thread and the present mode, as the environment asks
+    // (RF_RENDER_THREAD, RF_PRESENT_MODE)
+    renderer = renderer.with_options(&platform, ui.render_threads(), &rf_app::AppOptions::default());
+    // frames follow the display: one per display frame while something
+    // animates, none (and no timer) while nothing does
+    let mut clock = rf_app::FrameClock::new();
     let mut force = true;
     let mut last_cursor = pf::CursorIcon::Default;
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
 
     'run: loop {
-        // wake up for running transitions, waiting tooltips and the next
-        // frame of the playing animation; otherwise sleep until an event
+        // wake up for waiting tooltips and the next frame of the playing
+        // animation; otherwise sleep until an event. Running transitions
+        // need no timer: the display's frame events wake the loop.
+        // (the live profiler looks for new records ten times a second)
         let tooltip = widgets.wake_at().map(|t| Duration::from_secs_f64((t - ui.now()).max(0.0)));
         let play = app.playing.map(|next| next.saturating_duration_since(Instant::now()));
-        let timeout = if ui.is_animating() {
-            Some(Duration::from_millis(4))
-        } else {
-            // (the live profiler looks for new records ten times a second)
-            [tooltip, play, tools.timeout(&ui), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
-        };
-        let _ = dirty;
+        let timeout = [clock.timeout(), tooltip, play, tools.timeout(&ui), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min();
         // (input sent by tools such as rf-inspect comes with the events)
         let events = tools.events(&window, platform.wait_events(timeout));
         app.play(&mut ui, &widgets, &mut timeline, &mut scene);
         for event in events {
-            if tools.event(&mut ui, &event) {
+            // the display's frame events are the clock's
+            if clock.event(window.id(), &event) || tools.event(&mut ui, &event) {
                 continue;
             }
             // the timeline takes the wheel over it and its own actions; the
@@ -309,13 +311,21 @@ fn main() {
         if auto_close.is_some_and(|d| started.elapsed() >= d) {
             break;
         }
+        // the profiler's own window, when it is in one (it draws by itself)
+        force |= tools.frame(&mut platform, &renderer, &mut ui);
+        // All input of this turn is in. May the window draw now? If a
+        // frame is still on its way to the screen, the display's next
+        // frame event wakes the loop, and what came meanwhile is in that
+        // frame. The UI clock is at the time the frame will be shown.
+        if !clock.begin(&mut window, &mut renderer, &mut ui) {
+            continue;
+        }
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
-        // 3D views that changed (size, frame, camera) are drawn again
-        let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
-        // (and the profiler's own window, when it is in one)
-        let profiler_changed = tools.frame(&mut platform, &renderer, &mut ui);
+        // 3D views that changed (size, frame, camera) are drawn again (on
+        // the render thread when there is one: `Renderer::targets`)
+        let views_changed = app.views.update(&mut ui, scale, renderer.targets().as_mut());
         // Attach into the panel, a hidden panel goes, the menu's check marks
         tool_panel::PROFILER.frame(&mut ui, &mut dock, &mut tools.profiler);
         tool_panel::INSPECTOR.frame(&mut ui, &mut dock, &mut tools.inspector);
@@ -337,9 +347,10 @@ fn main() {
         for e in timeline.take_events() {
             app.timeline_event(&mut ui, &scene, e);
         }
-        dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
+        let dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || force;
         rf_app::update_access(&mut access, &window, &ui, dirty);
         if !dirty {
+            clock.end(&mut window, &mut renderer, &ui, false);
             continue;
         }
         force = false;
@@ -351,6 +362,10 @@ fn main() {
             let st = ui.stats();
             println!("frame {pw}x{ph} @{scale} ({}): layout {} us (relayout {}), frame total {} us", renderer.name(), st.layout_micros, st.relayout, t.elapsed().as_micros());
         }
+        // the frame is out: while something animates, the next one is
+        // asked of the display
+        clock.end(&mut window, &mut renderer, &ui, true);
+        force |= renderer.take_skipped();
         // the input method is on only while a text field is edited, and its
         // candidate window sits at the caret
         window.set_ime_allowed(ui.editing().is_some());

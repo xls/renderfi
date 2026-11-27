@@ -1,0 +1,73 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>bench list</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { display: flex; flex-direction: column; }
+  h1 { margin: 0; padding: 8px 12px; font-size: 18px; font-weight: bold; }
+  #view { flex: 1; overflow-y: auto; position: relative; }
+  #spacer { position: relative; }
+  .row { position: absolute; left: 0; right: 0; height: 24px; line-height: 24px; display: flex; white-space: nowrap; }
+  .row.odd { background: var(--panel); }
+  .row span { flex: none; overflow: hidden; padding-left: 8px; }
+  .c0 { width: 60px; } .c1 { width: 200px; } .c2 { width: 100px; } .c3 { width: 100px; }
+</style>
+</head>
+<body>
+<h1>10,000 rows</h1>
+<div id="view"><div id="spacer"></div></div>
+<script src="bench.js"></script>
+<script>
+  // A small virtual list: a tall spacer, and only the visible rows exist.
+  // Rows come from a fixed pool; row i always uses pool[i % pool.length].
+  const COUNT = 10000, ROW_H = 24, OVERSCAN = 4;
+  const STATUS = ['Open', 'Closed', 'Pending', 'Review'];
+  const view = document.getElementById('view');
+  const spacer = document.getElementById('spacer');
+  spacer.style.height = COUNT * ROW_H + 'px';
+
+  const poolSize = Math.ceil(view.clientHeight / ROW_H) + 1 + 2 * OVERSCAN;
+  const pool = [];
+  for (let p = 0; p < poolSize; p++) {
+    const el = document.createElement('div');
+    el.className = 'row';
+    el.innerHTML = '<span class="c0"></span><span class="c1"></span><span class="c2"></span><span class="c3"></span>';
+    el.style.display = 'none';
+    spacer.appendChild(el);
+    pool.push({ el, cells: el.children, index: -1 });
+  }
+
+  function fill(slot, i) {
+    const h = bench.hash(i);
+    slot.index = i;
+    slot.el.style.display = '';
+    slot.el.style.top = i * ROW_H + 'px';
+    slot.el.classList.toggle('odd', i % 2 === 1);
+    slot.cells[0].textContent = String(i + 1).padStart(5, '0');
+    slot.cells[1].textContent = 'Item ' + (i + 1);
+    slot.cells[2].textContent = ((h % 100000) / 100).toFixed(2);
+    slot.cells[3].textContent = STATUS[h % 4];
+  }
+
+  function render() {
+    const top = view.scrollTop;
+    const first = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
+    const last = Math.min(COUNT - 1, Math.floor((top + view.clientHeight) / ROW_H) + OVERSCAN);
+    for (let i = first; i <= last; i++) {
+      const slot = pool[i % poolSize];
+      if (slot.index !== i) fill(slot, i);
+    }
+  }
+
+  view.addEventListener('scroll', render);
+  render();
+
+  bench.run(600, (k) => {
+    view.scrollTop = k * 40;
+    render(); // right away, so the new rows are in this frame
+  });
+</script>
+</body>
+</html>

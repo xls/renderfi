@@ -20,6 +20,7 @@ accessibility = ["rf-access/bridge"]
 [dependencies]
 renderfi = { path = "../renderfi", default-features = false }
 rf-trace = { path = "../rf-trace" }
+rf-render = { path = "../rf-render" }
 rf-profiler = { path = "../rf-profiler", optional = true }
 rf-tool = { path = "../rf-tool", optional = true }
 rf-inspect = { path = "../rf-inspect", optional = true }
@@ -38,5 +39,9 @@ rf-d3d12 = { path = "../rf-d3d12" }
 [target.'cfg(not(any(target_vendor = "apple", windows)))'.dependencies]
 rf-vulkan = { path = "../rf-vulkan" }
 
+
 [dev-dependencies]
-rf-render = { path = "../rf-render" }
+rf-testkit = { path = "../rf-testkit" }
+
+[target.'cfg(not(any(target_vendor = "apple", windows)))'.dev-dependencies]
+rf-vulkan = { path = "../rf-vulkan" }

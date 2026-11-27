@@ -1,0 +1,50 @@
+[package]
+name = "rf-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The seven benchmark scenarios of bench/SCENARIOS.md for renderfi: one window app per scenario, and a headless runner for regressions"
+publish = false
+
+# Not a test crate: `cargo test` only builds it. Run the apps through
+# bench/run.py, or the headless set with bench/renderfi-only/run.sh.
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-widgets = { path = "../../crates/rf-widgets" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }
+
+[[bin]]
+name = "rf-bench-hello"
+path = "src/bin/hello.rs"
+
+[[bin]]
+name = "rf-bench-list"
+path = "src/bin/list.rs"
+
+[[bin]]
+name = "rf-bench-form"
+path = "src/bin/form.rs"
+
+[[bin]]
+name = "rf-bench-dashboard"
+path = "src/bin/dashboard.rs"
+
+[[bin]]
+name = "rf-bench-editor"
+path = "src/bin/editor.rs"
+
+[[bin]]
+name = "rf-bench-cards"
+path = "src/bin/cards.rs"
+
+[[bin]]
+name = "rf-bench-app"
+path = "src/bin/app.rs"
+
+# All seven scenarios without a window (fatmap, the CPU renderer): the
+# regression set of bench/renderfi-only.
+[[bin]]
+name = "rf-bench-headless"
+path = "src/bin/headless.rs"

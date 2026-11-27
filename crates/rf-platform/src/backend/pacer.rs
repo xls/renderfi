@@ -1,21 +1,13 @@
-//! Frame pacing for backends whose window system has no frame callback
-//! (X11, Windows): `request_redraw` leads to one `RedrawRequested` per
-//! frame interval, not to a busy loop. No OS code.
+//! Pacing of `request_redraw` for backends whose window system has no
+//! frame callback (X11, Windows): it leads to one `RedrawRequested` per
+//! frame interval, not to a busy loop. No OS code. (Frames that the app
+//! draws by itself are paced by the frame clock: `frame_clock.rs`.)
 
 // Only the Windows backend uses this so far. X11 has the same rule in
 // its own code and should move here.
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
 use std::time::{Duration, Instant};
-
-/// The frame interval when the screen's refresh rate is not known.
-pub const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_micros(16_600);
-
-/// The frame interval of a screen with `hz` frames per second. Values
-/// that cannot be right (0 and 1 mean "default" on Windows) give 60 Hz.
-pub fn frame_interval(hz: u32) -> Duration {
-    if (24..=1000).contains(&hz) { Duration::from_nanos(1_000_000_000 / hz as u64) } else { DEFAULT_FRAME_INTERVAL }
-}
 
 /// What to do about a window's redraw now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,15 +71,6 @@ impl FramePacer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn intervals() {
-        assert_eq!(frame_interval(60), Duration::from_nanos(16_666_666));
-        assert_eq!(frame_interval(144), Duration::from_nanos(6_944_444));
-        assert_eq!(frame_interval(0), DEFAULT_FRAME_INTERVAL);
-        assert_eq!(frame_interval(1), DEFAULT_FRAME_INTERVAL);
-        assert_eq!(frame_interval(100_000), DEFAULT_FRAME_INTERVAL);
-    }
 
     #[test]
     fn one_redraw_per_interval() {
