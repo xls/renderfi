@@ -2191,24 +2191,23 @@ nor the frame rate here. It is for apps whose renderer part is large.
 - **Drawing the damage** (`FatmapRenderer::render_changes`). fatmap cuts a
   shape at the clip before it computes coverage, so a round rectangle
   under a smaller clip can differ in the last bit (the random test shows
-  it at once). So a changed box is not drawn with a clip on the window's
-  surface. It is drawn into a second surface of the same size, where
-  shapes get the same clips as in a full frame, and the box is copied
-  back. Commands that fatmap draws pixel by pixel (rectangles on whole
-  pixels, text and shadow images, pictures copied pixel for pixel) are
-  exact under a clip and are clipped to the box; they are most of a UI.
-  Other shapes are drawn whole; what they draw outside the box is never
-  shown. The memory of the second surface is taken only where something
-  is drawn. A box under 256x256 pixels is drawn on the calling thread:
-  waking the pool costs more.
+  it at once). So a changed box is not drawn with a clip. It is drawn
+  with fatmap's scissor (`fm2d_set_scissor`, fatmap 0.13): the commands
+  that can touch the box are drawn into the window's surface with the
+  same clips as in a full frame, and fatmap writes only the pixels of the
+  box. Those pixels are, bit for bit, the ones of a full frame. fatmap
+  skips the rows, the strips and the parts of clip masks outside the box.
+  A box under 256x256 pixels is drawn on the calling thread: waking the
+  pool costs more.
 - **Exact by test.** `rf-render/src/damage_tests.rs`: random scenes of
   every kind of command that change from frame to frame, drawn in part
   and in full, at five scales, on one thread and on all: every pixel is
   equal (24,000 frames in the long run). `rf-widgets/tests/damage.rs`
   does the same with the skin gallery and random input.
 - **Clips that change nothing are left out.** For fatmap a clip that is
-  not a whole-pixel rectangle is a mask of the size of the target,
-  allocated and cleared for each clip (8 MB at 3840x2160). A clip goes to
+  not a whole-pixel rectangle is a mask as large as the clip (inside the
+  box that is drawn), cleared for each clip; fatmap keeps the masks for
+  the next frame (`RF_CPU_CACHE_MB`, 96 MB by default). A clip goes to
   the canvas only when a command needs it: a command whose box is well
   inside the clip gets the same pixels without it. A rectangle or a
   picture that covers a round clip fills the clip's shape instead (the
@@ -2227,7 +2226,7 @@ nor the frame rate here. It is for apps whose renderer part is large.
   `Renderer::damage` gives the boxes; GPU backends do not use them yet.
 - **Zones** (rf-trace): `cpu.render` and inside it `cpu.damage` (the
   walk and the diff), `cpu.record` (commands to fatmap), `cpu.flush`
-  (fatmap draws, on all threads), `cpu.copy`, `cpu.text`, `cpu.shadow`,
+  (fatmap draws, on all threads), `cpu.text`, `cpu.shadow`,
   `cpu.image`; `cpu.present` is the copy to the window. fatmap records
   first and draws later, so there is no zone per kind of command; the
   bench draws each kind alone instead.
@@ -2236,25 +2235,30 @@ nor the frame rate here. It is for apps whose renderer part is large.
 
 Render time on Linux (32 threads, AVX-512), modeler, median of the frames
 that changed. "Before" is every frame in full with every clip as a mask.
+"fatmap 0.12" is the damage code with masks of the size of the window and
+a second surface for changed boxes.
 
 | | 1920x1080 scale 1 | 2560x1440 scale 1.5 | 3840x2160 scale 2 |
 |---|---|---|---|
 | full frame, before | 4.8 ms | 19.8 ms | 34.4 ms |
-| full frame | 2.2 ms | 10.1 ms | 13.0 ms |
-| hover | 0.07 ms | 0.11 ms | 0.16 ms |
+| full frame, fatmap 0.12 | 2.6 ms | 10.5 ms | 13.5 ms |
+| full frame | 1.1 ms | 1.4 ms | 2.2 ms |
+| hover | 0.04 ms | 0.04 ms | 0.05 ms |
 | click | 0.03 ms | 0.03 ms | 0.03 ms |
-| animation (a transition) | 0.07 ms | 0.09 ms | 0.12 ms |
-| slider drag (a fifth of the window changes) | 6.0 ms | 11.6 ms | 17.5 ms |
+| animation (a transition) | 0.06 ms | 0.06 ms | 0.09 ms |
+| slider drag (a fifth of the window changes), fatmap 0.12 | 6.8 ms | 12.8 ms | 19.9 ms |
+| slider drag | 0.6 ms | 0.8 ms | 1 to 2 ms |
 
-The skin gallery: a full frame 1.9, 3.3 and 10.9 ms; hover, click, slider
-drag and animation 0.02 to 0.28 ms at all three sizes.
+The skin gallery: a full frame 1.1, 1.1 and 1.3 ms; hover, click, slider
+drag and animation 0.02 to 0.08 ms at all three sizes.
 
-Open: the slider drag in the modeler redraws a large box that holds round
-clips which still need masks; the masks are the cost. The fix belongs in
-fatmap (a mask as large as the clip, not as the target; or a scissor
-that limits writing without cutting shapes, which also makes the second
-surface unnecessary). See `docs/platforms/windows.md`, "CPU renderer:
-open work".
+Page faults per frame (the bench prints them) are 0 for a hover, a click
+and an animation and under 20 for the slider drag, also with a heap that
+gives freed memory back to the system as the Windows heap does (glibc
+with `MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072`; with
+fatmap 0.12 the slider drag had 11,000 to 17,000). fatmap 0.13 makes a
+clip mask as large as the clip, keeps masks and buffers for the next
+frame and has the scissor that draws a changed box in place.
 
 ### 4.0.1 The modeler app
 
@@ -3222,7 +3226,7 @@ The engine measures itself, and the viewer is made with renderfi.
 | GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
 | Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
 | Direct3D 12 (CPU side) | `d3d12.record`, `d3d12.submit`, `d3d12.present`, `d3d12.wait_gpu`, `d3d12.shader` | the same |
-| CPU renderer | `cpu.render` (`cpu.damage`, `cpu.record`, `cpu.flush`, `cpu.copy`, `cpu.text`, `cpu.shadow`, `cpu.image`), `cpu.present`, `soft3d.render`, `targets.fill` | `glyphs` |
+| CPU renderer | `cpu.render` (`cpu.damage`, `cpu.record`, `cpu.flush`, `cpu.text`, `cpu.shadow`, `cpu.image`), `cpu.present`, `soft3d.render`, `targets.fill` | `glyphs` |
 | rf-app | `app.draw`, and the frame mark after each present; `profiler.window`, `profiler.layout` (the profiler's own window, on its lane, no frame mark) | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
 

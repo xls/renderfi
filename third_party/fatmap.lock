@@ -3,4 +3,4 @@
 # checks out this commit. To update fatmap, change both lines and run the
 # script again.
 url = https://github.com/xls/fatmap
-commit = b63b24a26353f7204330758f9568be2db6e2d66f
+commit = ffd2c0d91ba50de8a5e27a89ff27ceba8cab00f0
