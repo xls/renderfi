@@ -1,23 +1,27 @@
-//! rf-svg: an SVG subset (icons and simple illustrations) -> a flat vector scene.
+//! rf-svg: SVG for icons and illustrations -> a vector scene.
 //!
-//! Zero dependencies. Output is renderer-neutral: absolute path commands with
-//! a transform per item, so fatmap and GPU backends can draw it directly.
+//! Zero dependencies. Output is renderer-neutral: a tree of shapes and
+//! groups with absolute path commands and a transform per shape, so fatmap
+//! and GPU backends can draw it directly. A group stands for a picture of
+//! its own (group opacity, a mask or a clip, a filter, a blend mode).
 //!
-//! Supported elements: `svg` (also nested), `g`, `a`, `path`, `rect`, `circle`,
-//! `ellipse`, `line`, `polyline`, `polygon`, `defs`, `use`, `symbol` (only via
-//! `use`), `linearGradient`, `radialGradient` and `stop`.
+//! Supported elements: `svg` (also nested), `g`, `a`, `switch`, `path`,
+//! `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`,
+//! `use`, `symbol`, `linearGradient`, `radialGradient`, `stop`, `pattern`,
+//! `clipPath`, `mask`, `marker`, `filter` (see [`FilterOp`] and
+//! `filter.rs` for the parts that work), `image` (embedded `data:` URLs
+//! only), `text` and `tspan` (as [`Node::Text`]: the caller lays out the
+//! glyphs) and `style` (CSS with simple selectors).
 //!
-//! Skipped without error (children too): `text`, `tspan`, `filter`, `mask`,
-//! `clipPath`, `image`, `pattern`, `marker`, `style`, `switch`, `foreignObject`
-//! and any unknown element. There is no clipping, so `slice` in
-//! `preserveAspectRatio` does not cut the content.
-//!
-//! Properties come from attributes and the `style` attribute. CSS rules from a
-//! `<style>` element are not supported. Invalid values are ignored, and
+//! Skipped without error (children too): `foreignObject`, animation
+//! elements and any unknown element. Invalid values are ignored, and
 //! `parse` never panics.
 
 mod build;
 mod color;
+mod css;
+mod filter;
+mod marker;
 mod num;
 mod paint;
 mod path;
@@ -68,6 +72,11 @@ pub enum Paint {
     /// Coordinates in user space (objectBoundingBox already resolved).
     Linear { x1: f32, y1: f32, x2: f32, y2: f32, stops: Vec<Stop>, spread: Spread, transform: [f32; 6] },
     Radial { cx: f32, cy: f32, r: f32, fx: f32, fy: f32, stops: Vec<Stop>, spread: Spread, transform: [f32; 6] },
+    /// `var(--name, fallback)` with a custom property the SVG does not set:
+    /// the UI looks it up on the node that shows the picture. The value is
+    /// a colour (or `currentColor`). Without the property the fallback is
+    /// used, and without a fallback nothing is drawn.
+    Var { name: String, fallback: Option<Box<Paint>> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -99,7 +108,8 @@ pub struct Stroke {
     pub opacity: f32,
 }
 
-/// One drawable shape. Draw `fill` first, then `stroke`.
+/// One drawable shape. Draw `fill` first, then `stroke` (the other way
+/// round when `stroke_first` is set: `paint-order: stroke`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub path: Vec<PathCmd>,
@@ -110,8 +120,157 @@ pub struct Item {
     /// fill-opacity
     pub fill_opacity: f32,
     pub stroke: Option<Stroke>,
-    /// Product of the element's and its ancestors' `opacity`.
+    /// The element's own `opacity` when it needs no group (it has one
+    /// paint only). Group opacity is on [`Group`].
     pub opacity: f32,
+    pub stroke_first: bool,
+}
+
+/// CSS `mix-blend-mode`: the separable modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Darken,
+    Lighten,
+    ColorDodge,
+    ColorBurn,
+    HardLight,
+    SoftLight,
+    Difference,
+    Exclusion,
+}
+
+/// One step of a group's filter. Lengths are in viewport units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FilterOp {
+    /// A Gaussian blur with this standard deviation.
+    Blur(f32),
+    /// A 4 x 5 colour matrix, row after row, on straight colour (0 to 1).
+    Matrix([f32; 20]),
+    /// `feColorMatrix type="saturate"`: 1 changes nothing, 0 is gray.
+    Saturate(f32),
+    /// `feColorMatrix type="hueRotate"`, in degrees.
+    HueRotate(f32),
+    /// The picture's alpha in `color` (straight 0xAARRGGBB), blurred by
+    /// `blur` (a standard deviation), moved and drawn under the picture.
+    DropShadow { dx: f32, dy: f32, blur: f32, color: u32 },
+}
+
+/// A mask of a group. A clip path is a mask of white shapes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mask {
+    /// Drawn in the same coordinates as the group's children.
+    pub nodes: Vec<Node>,
+    /// The mask's value is the luminance of its pixels (SVG `mask`), not
+    /// their alpha. The drawer turns each paint's colour into an alpha.
+    pub luminance: bool,
+}
+
+impl Mask {
+    /// The rectangle `[x, y, w, h]` (viewport coordinates) when the mask
+    /// is one axis-aligned white rectangle: a plain clip.
+    pub fn as_rect(&self) -> Option<[f32; 4]> {
+        let [Node::Shape(it)] = self.nodes.as_slice() else { return None };
+        let t = it.transform;
+        if it.stroke.is_some() || it.opacity < 1.0 || it.fill_opacity < 1.0 || t[1] != 0.0 || t[2] != 0.0 {
+            return None;
+        }
+        match it.fill {
+            Some(Paint::Color(0xffff_ffff)) => {}
+            Some(Paint::Color(c)) if !self.luminance && c >> 24 == 0xff => {}
+            _ => return None,
+        }
+        let r = build::axis_rect(&it.path)?;
+        let (x0, y0) = (t[0] * r[0] + t[4], t[3] * r[1] + t[5]);
+        let (x1, y1) = (t[0] * (r[0] + r[2]) + t[4], t[3] * (r[1] + r[3]) + t[5]);
+        Some([x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()])
+    }
+}
+
+/// Children drawn into a picture of their own, then put down with the
+/// effects in this order: filter, mask, opacity, blend.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub opacity: f32,
+    pub blend: BlendMode,
+    pub mask: Option<Mask>,
+    pub filter: Vec<FilterOp>,
+    /// `[x, y, w, h]` in viewport coordinates: everything the children can
+    /// touch (the reach of a blur or a shadow is not included).
+    pub bounds: [f32; 4],
+    pub children: Vec<Node>,
+}
+
+/// An embedded picture (`<image href="data:...">`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    /// The encoded file (PNG, JPEG, ...).
+    pub data: Vec<u8>,
+    /// The image's box `[x, y, w, h]` in its user space.
+    pub rect: [f32; 4],
+    pub transform: [f32; 6],
+    /// `preserveAspectRatio`: where the picture goes in `rect` (0, 0.5 or
+    /// 1 on each axis), or `None` to stretch it. `slice`: cover the box
+    /// (and cut what is outside) instead of fitting into it.
+    pub align: Option<(f32, f32)>,
+    pub slice: bool,
+    pub opacity: f32,
+}
+
+/// `text-anchor`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Anchor {
+    #[default]
+    Start,
+    Middle,
+    End,
+}
+
+/// One run of text with one style.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextSpan {
+    pub text: String,
+    /// Where the run starts on the baseline, in the text's user space.
+    /// `None`: right after the run before it.
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    /// Moves after `x` and `y`.
+    pub dx: f32,
+    pub dy: f32,
+    pub font_size: f32,
+    /// The `font-family` list as written.
+    pub family: String,
+    /// 100 to 900.
+    pub weight: u16,
+    pub italic: bool,
+    pub fill: Option<Paint>,
+    pub fill_opacity: f32,
+    pub stroke: Option<Stroke>,
+}
+
+/// A `text` element. Spans follow each other. `anchor` places each chunk:
+/// the spans from one with an `x` to the next one with an `x`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Text {
+    pub spans: Vec<TextSpan>,
+    pub anchor: Anchor,
+    pub transform: [f32; 6],
+    pub opacity: f32,
+}
+
+/// One part of the picture.
+// Shapes are most nodes: they stay unboxed (one allocation less each).
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum Node {
+    Shape(Item),
+    Group(Box<Group>),
+    Image(Box<Image>),
+    Text(Box<Text>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,8 +278,41 @@ pub struct Svg {
     /// Intrinsic size (width/height attributes, else the viewBox size, else 100x100).
     pub width: f32,
     pub height: f32,
-    /// Items in painting order, viewBox mapping already applied to `transform`.
-    pub items: Vec<Item>,
+    /// The picture in painting order, the viewBox mapping already applied.
+    pub nodes: Vec<Node>,
+}
+
+impl Svg {
+    /// Every shape in painting order without the groups: their opacity is
+    /// multiplied into the shapes; masks, filters, images and text are
+    /// left out. For simple drawers (and tests).
+    pub fn flat_items(&self) -> Vec<Item> {
+        fn walk(nodes: &[Node], op: f32, out: &mut Vec<Item>) {
+            for n in nodes {
+                match n {
+                    Node::Shape(it) => {
+                        let mut it = it.clone();
+                        it.opacity *= op;
+                        out.push(it);
+                    }
+                    Node::Group(g) => walk(&g.children, op * g.opacity, out),
+                    Node::Image(_) | Node::Text(_) => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.nodes, 1.0, &mut out);
+        out
+    }
+}
+
+/// A CSS colour (`#rgb`, `rgb()`, `hsl()`, a name) as straight 0xAARRGGBB.
+/// `currentColor` and invalid text give `None`.
+pub fn parse_color(s: &str) -> Option<u32> {
+    match color::parse_color(s)? {
+        color::Col::Rgba(c) => Some(c),
+        color::Col::Current => None,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,7 +336,8 @@ pub(crate) fn error_at(src: &str, pos: usize, msg: impl Into<String>) -> Error {
 
 /// Parse an SVG document.
 pub fn parse(src: &str) -> Result<Svg, Error> {
-    let root = xml::parse(src)?;
+    let mut root = xml::parse(src)?;
+    css::apply_style_sheets(&mut root);
     build::build(&root, src)
 }
 

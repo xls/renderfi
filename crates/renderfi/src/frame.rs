@@ -561,6 +561,13 @@ pub(crate) struct FrameState {
     /// `svg` and `image` nodes laid out without their image: (node, src,
     /// is svg). The Ui takes them after each update (assets/mod.rs).
     pub(crate) missing: Vec<(NodeId, String, bool)>,
+    /// `image` nodes with a `src` (shown or still missing). The image
+    /// cache looks at where they are on screen (image_cache.rs). Destroyed
+    /// nodes stay until it sees they have no layout.
+    pub(crate) image_nodes: HashSet<NodeId>,
+    /// Image nodes laid out since the image cache last looked: their `src`
+    /// may be new.
+    pub(crate) image_touched: Vec<NodeId>,
     pub(crate) animator: Animator,
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
@@ -4238,8 +4245,12 @@ impl FrameState {
                 _ => None,
             };
             let icon = nl.icon().cloned();
+            let mut pixels = false;
             let image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images) {
-                Some(Ok(img)) => Some(img),
+                Some(Ok(img)) => {
+                    pixels = matches!(img, Graphic::Pixels(_));
+                    Some(img)
+                }
                 Some(Err(NoImage::Bad(e))) => {
                     self.warn(e);
                     None
@@ -4249,11 +4260,21 @@ impl FrameState {
                     // Not for a node its widget hid: it asks when it shows.
                     if !self.local.get_mut().hidden.contains(&id) {
                         self.missing.push((id, src, svg));
+                        pixels = !svg;
                     }
                     placeholder
                 }
                 None => None,
             };
+            if pixels {
+                self.image_nodes.insert(id);
+                self.image_touched.push(id);
+            } else if !self.image_nodes.is_empty() {
+                self.image_nodes.remove(&id);
+            }
+            if let (Some(Graphic::Vector(v)), Some(set)) = (&image, &font_set) {
+                v.prepare_text(fonts, set);
+            }
             // a field scrolls over its text (plus room for the caret)
             nl.content_size = match &field {
                 Some(b) => (rect.width - content.width + b.width + 2.0, rect.height - content.height + b.height),
@@ -4904,7 +4925,13 @@ impl FrameState {
                         let c = l.content;
                         let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
                         match img {
-                            Graphic::Vector(v) => v.draw(&mut dl, content, l.style.text.color, op),
+                            Graphic::Vector(v) => {
+                                // `var()` in the SVG reads the node's custom properties
+                                let vars = self.vars_of(id);
+                                let var = |name: &str| vars.and_then(|v| v.get(name)).map(|s| s.to_string());
+                                let env = rf_render::svg::DrawEnv { current_color: l.style.text.color, opacity: op, var: &var };
+                                v.draw_env(&mut dl, content, &env);
+                            }
                             Graphic::Pixels(p) => {
                                 // the newest pixels (an image can change without a new layout)
                                 kept.shows_outside(id);
@@ -4913,7 +4940,8 @@ impl FrameState {
                                     Ok(Value::Atom(a)) => ctx.atom_name(a).map(|s| s.to_string()).unwrap_or_default(),
                                     _ => String::new(),
                                 };
-                                let r = fit_rect(content, p.width as f32, p.height as f32, &fit);
+                                let (nw, nh) = p.natural_size();
+                                let r = fit_rect(content, nw as f32, nh as f32, &fit);
                                 let cut = r.width > content.width + 0.01 || r.height > content.height + 0.01;
                                 if cut {
                                     dl.push_clip(content, 0.0);
@@ -5206,6 +5234,49 @@ impl FrameState {
             }
         }
         out
+    }
+
+    /// Where the content boxes of many nodes are on screen: `f(node,
+    /// layout, box, clip)` for each node that has a layout, with `clip`
+    /// the part of the screen the boxes above it let it show in (the
+    /// scroll containers and other clipping boxes). The box is the same as
+    /// `rect_to_screen` gives, but a node without a transform of its own
+    /// is placed from its parent's transform, and the clip is found once
+    /// per parent: a grid of thousands of pictures costs one walk up the tree.
+    pub(crate) fn screen_boxes(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, nodes: impl Iterator<Item = NodeId>, mut f: impl FnMut(NodeId, &NodeLayout, Rect, Rect)) {
+        const ALL: Rect = Rect { x: -1e30, y: -1e30, width: 2e30, height: 2e30 };
+        let mut parents: HashMap<NodeId, (Option<Transform>, Rect)> = HashMap::new();
+        for id in nodes {
+            let Some(l) = self.layout(id) else { continue };
+            let plain = !self.spaces && l.placing().is_none() && l.style.paint.transform.is_none() && !self.fixed.contains(&id) && !self.sticky.contains(&id);
+            let parent = ctx.node(id).and_then(|n| n.parent);
+            let (t, clip) = match parent {
+                Some(p) => *parents.entry(p).or_insert_with(|| {
+                    let t = self.layout(p).and_then(|pl| {
+                        let t = self.to_screen(ctx, scroll, p).ok()?;
+                        // a child of a scroll container moves with its scroll
+                        let s = if pl.style.paint.clip { scroll.get(&p).copied().unwrap_or((0.0, 0.0)) } else { (0.0, 0.0) };
+                        Some(rf_render::mul(&t, &[1.0, 0.0, 0.0, 1.0, -s.0, -s.1]))
+                    });
+                    // the boxes at and above the parent that clip
+                    let mut clip = ALL;
+                    let mut cur = Some(p);
+                    while let Some(c) = cur {
+                        if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip) {
+                            clip = clip.intersect(&self.rect_to_screen(ctx, scroll, c, cl.rect));
+                        }
+                        cur = ctx.node(c).and_then(|n| n.parent);
+                    }
+                    (t, clip)
+                }),
+                None => (None, ALL),
+            };
+            let r = match t.filter(|_| plain) {
+                Some(t) => rf_render::map_rect(&t, &l.content),
+                None => self.rect_to_screen(ctx, scroll, id, l.content),
+            };
+            f(id, l, r, clip);
+        }
     }
 
     /// Hook for native widgets (native.rs): the other way of `point_in`.

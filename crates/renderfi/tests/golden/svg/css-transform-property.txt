@@ -1,0 +1,3 @@
+shape 5 cmds [0.71 0.71 -0.71 0.71 24 24] fill #ffcc8800
+--- display list
+path fill #ffcc8800

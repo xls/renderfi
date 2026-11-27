@@ -667,6 +667,8 @@ fn rfEnumerateComponents(RfContext, uint32_t*, RfTypeId*) -> RfResult
 fn rfSetStylesheetFile(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfLoadLanguageFile(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfAssetsPending(RfContext, uint32_t*) -> RfResult
+fn rfSetImageBudget(RfContext, uint64_t) -> RfResult
+fn rfGetImageStats(RfContext, uint64_t*, uint64_t*, uint64_t*, uint64_t*) -> RfResult
 fn rfAddSvg(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfSetImage(RfContext, const char*, size_t, uint32_t, uint32_t, const uint32_t*, size_t) -> RfResult
 fn rfCreateTarget(RfContext, const char*, size_t, uint32_t, uint32_t) -> RfResult

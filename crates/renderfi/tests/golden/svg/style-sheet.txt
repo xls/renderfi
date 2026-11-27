@@ -1,0 +1,11 @@
+shape 6 cmds [1 0 0 1 0 0] fill #ffee4400
+shape 6 cmds [1 0 0 1 0 0] stroke #ff0044ee 3
+shape 5 cmds [1 0 0 1 0 0] fill #ff00aa00
+shape 5 cmds [1 0 0 1 0 0] fill #ff00aa00 opacity 0.5
+shape 6 cmds [1 0 0 1 0 0] fill #ff880088
+--- display list
+path fill #ffee4400
+path stroke #ff0044ee 3
+path fill #ff00aa00
+path fill #8000aa00
+path fill #ff880088

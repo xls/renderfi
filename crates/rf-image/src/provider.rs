@@ -127,12 +127,30 @@ pub struct DecodeOptions {
     /// small file that claims a huge size fails at once. Set it for files
     /// that are not trusted.
     pub max_pixels: Option<u64>,
+    /// The size the image is shown at, in pixels (upright, as `ImageMeta`
+    /// gives it), or None for the full size. With it, [`Registry::decode`]
+    /// and [`Registry::load`] give a still image at the smallest size that
+    /// covers this box ([`crate::resize::cover_size`]): never larger than
+    /// the file, the aspect ratio kept, a side of 0 does not count.
+    /// Decoders that can scale while they decode do so (JPEG: 1/2, 1/4 or
+    /// 1/8 in the inverse DCT, much faster); the rest is scaled down after
+    /// ([`crate::resize::downscale`]). A decoder may ignore it: the
+    /// registry makes the image the right size.
+    pub target: Option<(u32, u32)>,
 }
 
 impl DecodeOptions {
     /// Options with a cancel token.
     pub fn with_cancel(cancel: CancelToken) -> DecodeOptions {
         DecodeOptions { cancel, ..DecodeOptions::default() }
+    }
+
+    /// `image` at the size [`DecodeOptions::target`] asks for: scaled down
+    /// when it is larger than the cover size, else as it is.
+    pub fn fit(&self, image: ImageBuf) -> ImageBuf {
+        let Some(target) = self.target else { return image };
+        let (w, h) = crate::resize::cover_size(image.width(), image.height(), target);
+        if (w, h) == (image.width(), image.height()) { image } else { crate::resize::downscale(&image, w, h) }
     }
 }
 
@@ -172,7 +190,9 @@ pub trait DecoderProvider: Send + Sync {
     }
 
     /// Decode the file, upright (any stored orientation applied). Must be
-    /// safe to call from several threads at once.
+    /// safe to call from several threads at once. With
+    /// `options.target`, the image may come back smaller than the file, as
+    /// long as it still covers the target; the registry does the rest.
     fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf>;
 
     /// Decode keeping more than 8 bits per sample, when the file has them
@@ -204,7 +224,7 @@ impl Default for EncodeOptions {
     }
 }
 
-/// Writes images in one file format. No encoders are built in yet.
+/// Writes images in one file format (built in: BMP and JPEG).
 pub trait EncoderProvider: Send + Sync {
     /// Stable lowercase id, for example `"png"`. Unique in a registry.
     fn id(&self) -> &'static str;
@@ -234,7 +254,7 @@ impl Registry {
         Registry::default()
     }
 
-    /// All built-in decoders, and the BMP encoder (only those whose Cargo
+    /// All built-in decoders, and the BMP and JPEG encoders (only those whose Cargo
     /// features are on; PNG is always there).
     pub fn standard() -> Registry {
         use crate::decoders::*;
@@ -264,6 +284,8 @@ impl Registry {
         r.add_decoder(Arc::new(TgaDecoder));
         #[cfg(feature = "bmp")]
         r.add_encoder(Arc::new(crate::bmp::BmpEncoder));
+        #[cfg(feature = "jpeg")]
+        r.add_encoder(Arc::new(crate::jpeg::JpegEncoder));
         r
     }
 
@@ -359,7 +381,7 @@ impl Registry {
     /// a decoder becomes `Error::Corrupt`.
     pub fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf> {
         options.cancel.check()?;
-        self.run(source, options.max_pixels, |p| p.decode(source, options))
+        self.run(source, options.max_pixels, |p| p.decode(source, options)).map(|img| options.fit(img))
     }
 
     /// Decode a source keeping 16-bit or float samples when the file has
@@ -388,7 +410,7 @@ impl Registry {
         options.cancel.check()?;
         self.run(source, options.max_pixels, |p| match p.decode_animation(source, options)? {
             Some(dec) if dec.frame_count() > 1 => Ok(Loaded::Animated(dec)),
-            _ => Ok(Loaded::Still(p.decode(source, options)?)),
+            _ => Ok(Loaded::Still(options.fit(p.decode(source, options)?))),
         })
     }
 

@@ -1,0 +1,12 @@
+[package]
+name = "thumbnails"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A photo grid of 10,000 pictures made at run time: plain image nodes in a flex-wrap box or a virtual list, decoded at the shown size by the image cache, with a bench"
+publish = false
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }

@@ -1,0 +1,5 @@
+shape 6 cmds [1 0 0 1 0 0] fill #ffaa4400
+shape 10 cmds [1 0 0 1 0 0] fill #ff0044aa
+--- display list
+path fill #ffaa4400
+path fill #ff0044aa

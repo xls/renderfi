@@ -5,7 +5,7 @@ use std::fmt;
 use crate::cursor::{Cursor, diag};
 use crate::{Generated, AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Element, Nth, Pos, PseudoClass, Relative, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :broken, :host";
 
 /// Parse a selector list. `base` is the position of the first char of `src`.
 pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>, Diagnostic> {
@@ -479,6 +479,7 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "last-child" => PseudoClass::LastChild,
         "root" => PseudoClass::Root,
         "loading" => PseudoClass::Loading,
+        "broken" => PseudoClass::Broken,
         "first-line" | "first-letter" => {
             return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::part(name)")));
         }
@@ -575,6 +576,7 @@ impl fmt::Display for PseudoClass {
             PseudoClass::LastChild => ":last-child",
             PseudoClass::Root => ":root",
             PseudoClass::Loading => ":loading",
+            PseudoClass::Broken => ":broken",
         })
     }
 }
@@ -876,6 +878,7 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 }
                 PseudoClass::Root => el.parent().is_none(),
                 PseudoClass::Loading => st & state::LOADING != 0,
+                PseudoClass::Broken => st & state::BROKEN != 0,
                 PseudoClass::FocusWithin => st & state::FOCUS_WITHIN != 0,
                 PseudoClass::PlaceholderShown => el.placeholder_shown(),
                 PseudoClass::Enabled => st & state::DISABLED == 0,

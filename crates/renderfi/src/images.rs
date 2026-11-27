@@ -6,8 +6,14 @@
 //! Decoding goes through an [`rf_image::Registry`], so an app can add its
 //! own decoders (`ui.decoders_mut().add_decoder_first(...)`). Errors never
 //! panic: they are returned and also reported by `take_warnings`.
+//!
+//! Async decodes wait in a queue with priorities (`pool::Queue`); the
+//! image cache (image_cache.rs) decides the priority and the size of the
+//! decodes of pictures from asset files.
 
 use crate::Ui;
+use crate::image_cache::Cache;
+use crate::pool::{HELD, Queue, Ticket};
 use rf_image::{AnimFrame, AnimationDecoder, CancelToken, DecodeOptions, Error, ImageBuf, Loaded, Registry, Source};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -23,10 +29,32 @@ pub(crate) enum Input {
     Asset(Arc<dyn crate::AssetSource>, String),
 }
 
+/// How to run one async decode.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Job {
+    /// Lower runs first (`pool::Queue`).
+    pub priority: u32,
+    /// Decode at this size (`DecodeOptions::target`); None: the full size.
+    pub target: Option<(u32, u32)>,
+    /// The pixel limit for a file that is not trusted.
+    pub max_pixels: Option<u64>,
+    /// Also make a preview this many pixels on its longest side (0: none).
+    pub preview: u32,
+}
+
+impl Job {
+    /// An app's own load: first in line, the full size.
+    pub(crate) fn app(max_pixels: Option<u64>) -> Job {
+        Job { priority: 0, target: None, max_pixels, preview: 0 }
+    }
+}
+
 /// A decoded file: a still image, or the first frame of an animation and
 /// the decoder for the others.
 enum Decoded {
-    Still(ImageBuf),
+    /// The image, the size of the picture in the file when the image is a
+    /// smaller copy, and a tiny preview (when asked for).
+    Still(ImageBuf, Option<(u32, u32)>, Option<ImageBuf>),
     /// The last part is the pixel limit of the load (sandboxed documents).
     Animated(AnimFrame, Box<dyn AnimationDecoder>, Option<u64>),
 }
@@ -44,6 +72,16 @@ struct Done {
     name: String,
     ticket: u64,
     result: Result<Decoded, Error>,
+    /// Time the decode took, in microseconds.
+    micros: u64,
+    /// Bytes added to the queue's `landed` counter for this result.
+    landed: usize,
+}
+
+/// An async load on its way.
+struct Pending {
+    id: u64,
+    ticket: Arc<Ticket>,
 }
 
 /// Frames decoded ahead of time, shared with the worker that decodes them.
@@ -154,70 +192,139 @@ impl Player {
     }
 }
 
-/// Decoders, the worker threads for async loads and animation frames, and
-/// the animations that play.
+/// Decoders, the worker threads for async loads and animation frames, the
+/// animations that play, and the image cache.
 pub(crate) struct Loader {
     registry: Registry,
-    pool: crate::pool::Pool,
+    queue: Queue,
     done: Arc<Mutex<Vec<Done>>>,
     /// The latest async load per image name; older results are dropped.
-    pending: HashMap<String, (u64, CancelToken)>,
+    pending: HashMap<String, Pending>,
     next_ticket: u64,
     pub(crate) notify: Option<Notify>,
     players: HashMap<String, Player>,
+    /// Sizes, priorities and the memory budget of pictures from asset files.
+    pub(crate) cache: Cache,
+}
+
+/// Decode threads by default. Each decode can also use several threads
+/// inside (JPEG IDCT, colour conversion), so a few workers are enough.
+fn default_threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4)
 }
 
 impl Default for Loader {
     fn default() -> Self {
-        // Each decode can also use several threads inside (JPEG IDCT,
-        // colour conversion), so a few workers are enough.
-        let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4);
         Loader {
             registry: Registry::standard(),
-            pool: crate::pool::Pool::new("renderfi-image", threads),
+            queue: Queue::new("renderfi-image", default_threads()),
             done: Arc::default(),
             pending: HashMap::new(),
             next_ticket: 0,
             notify: None,
             players: HashMap::new(),
+            cache: Cache::default(),
         }
     }
 }
 
 impl Drop for Loader {
     fn drop(&mut self) {
-        // Stop running decodes; workers end when the pool is dropped.
-        for (_, cancel) in self.pending.values() {
-            cancel.cancel();
+        // Stop running decodes; workers end when the queue is dropped.
+        for p in self.pending.values() {
+            p.ticket.cancel();
         }
     }
 }
 
 impl Loader {
-    /// Forget an async load and stop an animation (the image was set or
-    /// removed meanwhile).
+    /// Forget an async load, stop an animation and stop managing the
+    /// picture (the image was set or removed meanwhile).
     pub(crate) fn forget(&mut self, name: &str) {
-        if let Some((_, cancel)) = self.pending.remove(name) {
-            cancel.cancel();
-        }
+        self.cancel(name);
         self.players.remove(name);
+        self.cache.forget(name);
     }
 
-    /// `max_pixels`: the pixel limit for a file that is not trusted.
-    pub(crate) fn submit(&mut self, name: &str, input: Input, max_pixels: Option<u64>) {
-        self.forget(name);
+    /// Cancel the async load of `name`, if there is one.
+    pub(crate) fn cancel(&mut self, name: &str) {
+        if let Some(p) = self.pending.remove(name) {
+            p.ticket.cancel();
+            self.cache.stats.cancelled += 1;
+        }
+    }
+
+    /// Move the waiting decode of `name` in the queue.
+    pub(crate) fn set_priority(&mut self, name: &str, priority: u32) {
+        if let Some(p) = self.pending.get(name) {
+            p.ticket.set_priority(priority);
+        }
+    }
+
+    /// Wake idle decode threads (priorities changed).
+    pub(crate) fn poke(&self) {
+        if !self.pending.is_empty() {
+            self.queue.poke();
+        }
+    }
+
+    /// Decodes far from the screen wait while the cache holds `limit`
+    /// bytes (with the decodes that finished and wait for `update`).
+    pub(crate) fn set_fill(&self, bytes: usize, limit: usize) {
+        self.queue.set_fill(bytes, limit);
+    }
+
+    /// (waiting, held, running) decodes.
+    pub(crate) fn queue_counts(&self) -> (usize, usize, usize) {
+        let held = self.pending.values().filter(|p| p.ticket.priority() >= HELD).count();
+        (self.pending.len() - held, held, self.queue.running())
+    }
+
+    /// Change the number of decode threads. Waiting decodes go to the new
+    /// threads; running ones finish on the old.
+    pub(crate) fn set_threads(&mut self, threads: usize) {
+        if threads == self.queue.threads() {
+            return;
+        }
+        let old = std::mem::replace(&mut self.queue, Queue::new("renderfi-image", threads));
+        drop(old); // (cancels what waited there)
+        let waiting: Vec<String> = self.pending.keys().cloned().collect();
+        for name in waiting {
+            self.cancel(&name);
+            if let Some(e) = self.cache.entries.get_mut(&name) {
+                e.forget_job();
+            }
+        }
+    }
+
+    /// Decode `input` as image `name` on a worker; a load of the same name
+    /// that waits or runs is cancelled.
+    pub(crate) fn submit(&mut self, name: &str, input: Input, job: Job) {
+        self.cancel(name);
+        self.players.remove(name);
         self.next_ticket += 1;
-        let cancel = CancelToken::new();
-        self.pending.insert(name.to_string(), (self.next_ticket, cancel.clone()));
-        let (name, ticket, registry) = (name.to_string(), self.next_ticket, self.registry.clone());
+        let ticket = Ticket::new(job.priority);
+        self.pending.insert(name.to_string(), Pending { id: self.next_ticket, ticket: ticket.clone() });
+        let (name, id, registry) = (name.to_string(), self.next_ticket, self.registry.clone());
         let (done, notify) = (self.done.clone(), self.notify.clone());
-        self.pool.run(move || {
-            if cancel.is_cancelled() {
+        let t = ticket.clone();
+        let landed = self.queue.landed();
+        self.queue.push(ticket, move || {
+            if t.is_cancelled() {
                 return;
             }
-            let result = decode_input(&registry, input, &cancel, max_pixels);
+            let start = rf_util::time::Instant::now();
+            let result = decode_input(&registry, input, t.token(), job);
+            let micros = start.elapsed().as_micros() as u64;
+            // a picture of the cache counts against its budget at once, so
+            // that held decodes stay held before `update` takes it
+            let bytes = match &result {
+                Ok(Decoded::Still(img, ..)) if job.preview > 0 => img.pixels().len() * 4,
+                _ => 0,
+            };
+            landed.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
             if let Ok(mut d) = done.lock() {
-                d.push(Done { name, ticket, result });
+                d.push(Done { name, ticket: id, result, micros, landed: bytes });
             }
             if let Some(f) = &notify {
                 f();
@@ -228,12 +335,18 @@ impl Loader {
     /// Decode the next frames of an animation on a worker.
     fn decode_frames(&self, ahead: Arc<Mutex<Ahead>>) {
         let notify = self.notify.clone();
-        self.pool.run(move || {
+        self.queue.push(Ticket::new(0), move || {
             decode_ahead(&ahead);
             if let Some(f) = &notify {
                 f();
             }
         });
+    }
+
+    /// With no decode threads (the web): run decodes for a slice of time.
+    /// Returns true when decodes are left.
+    fn run_on_this_thread(&self) -> bool {
+        self.queue.threads() == 0 && self.queue.run_for(self.cache.slice)
     }
 }
 
@@ -275,7 +388,7 @@ fn decode_ahead(ahead: &Arc<Mutex<Ahead>>) {
     }
 }
 
-fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken, max_pixels: Option<u64>) -> Result<Decoded, Error> {
+fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken, job: Job) -> Result<Decoded, Error> {
     let src = match input {
         Input::Bytes(b) => Source::from_vec(b, None),
         Input::File(p) => Source::from_path(p)?,
@@ -286,18 +399,31 @@ fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken, max_pix
             Source::from_vec(bytes.into_owned(), Some(PathBuf::from(&path)))
         }
     };
-    decode_source(registry, &src, cancel, max_pixels)
+    decode_source(registry, &src, cancel, job)
 }
 
 /// Decode a file: a still image, or the first frame of an animation.
-fn decode_source(registry: &Registry, src: &Source<'static>, cancel: &CancelToken, max_pixels: Option<u64>) -> Result<Decoded, Error> {
+fn decode_source(registry: &Registry, src: &Source<'static>, cancel: &CancelToken, job: Job) -> Result<Decoded, Error> {
     static DECODED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     rf_trace::zone!("image.decode");
     rf_trace::counter!("images decoded", DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+    let max_pixels = job.max_pixels;
     let mut options = DecodeOptions::with_cancel(cancel.clone());
     options.max_pixels = max_pixels;
+    options.target = job.target;
+    // the size in the file, when the decode may give a smaller copy
+    // (reading the header costs little next to the decode)
+    let natural = job.target.and_then(|_| registry.probe(src).ok()).map(|m| (m.width, m.height));
     match registry.load(src, &options)? {
-        Loaded::Still(img) => Ok(Decoded::Still(img)),
+        Loaded::Still(img) => {
+            let preview = (job.preview > 0).then(|| {
+                let (w, h) = (img.width(), img.height());
+                let s = job.preview as f64 / w.max(h) as f64;
+                let size = |n: u32| ((n as f64 * s).round() as u32).clamp(1, n);
+                if s >= 1.0 { img.clone() } else { rf_image::resize::downscale(&img, size(w), size(h)) }
+            });
+            Ok(Decoded::Still(img, natural, preview))
+        }
         Loaded::Animated(mut dec) => {
             // under a limit, all frames together may take 8 times the
             // pixels of one image (they are kept decoded while they play)
@@ -335,9 +461,9 @@ impl Ui {
     pub fn load_image(&mut self, name: &str, bytes: &[u8]) -> Result<(), Error> {
         let opts = DecodeOptions::default();
         let r = match self.loader.registry.load(&Source::from_bytes(bytes, None), &opts) {
-            Ok(Loaded::Still(img)) => Ok(Decoded::Still(img)),
+            Ok(Loaded::Still(img)) => Ok(Decoded::Still(img, None, None)),
             // an animation goes on decoding later: it needs its own copy of the bytes
-            Ok(Loaded::Animated(_)) => decode_source(&self.loader.registry, &Source::from_vec(bytes.to_vec(), None), &opts.cancel, None),
+            Ok(Loaded::Animated(_)) => decode_source(&self.loader.registry, &Source::from_vec(bytes.to_vec(), None), &opts.cancel, Job::app(None)),
             Err(e) => Err(e),
         };
         self.finish_load(name, r)
@@ -347,7 +473,7 @@ impl Ui {
     /// without a signature (TGA).
     pub fn load_image_file(&mut self, name: &str, path: impl AsRef<Path>) -> Result<(), Error> {
         let path = path.as_ref();
-        let r = Source::from_path(path).and_then(|s| decode_source(&self.loader.registry, &s, &CancelToken::new(), None));
+        let r = Source::from_path(path).and_then(|s| decode_source(&self.loader.registry, &s, &CancelToken::new(), Job::app(None)));
         self.finish_load(name, r)
     }
 
@@ -355,17 +481,21 @@ impl Ui {
     /// after the decode ends; errors become warnings. A later load or
     /// `set_image` / `remove_image` of the same name wins over this one.
     pub fn load_image_async(&mut self, name: &str, bytes: Vec<u8>) {
-        self.loader.submit(name, Input::Bytes(bytes), None);
+        self.loader.cache.forget(name);
+        self.loader.submit(name, Input::Bytes(bytes), Job::app(None));
     }
 
     /// Like [`Ui::load_image_async`]; the file is also read on the worker.
     pub fn load_image_file_async(&mut self, name: &str, path: impl Into<PathBuf>) {
-        self.loader.submit(name, Input::File(path.into()), None);
+        self.loader.cache.forget(name);
+        self.loader.submit(name, Input::File(path.into()), Job::app(None));
     }
 
-    /// Number of async loads not yet shown.
+    /// Number of async loads not yet shown. Decodes the image cache holds
+    /// back (pictures far from the screen while the cache is half full)
+    /// do not count.
     pub fn images_loading(&self) -> usize {
-        self.loader.pending.len()
+        self.loader.pending.values().filter(|p| p.ticket.priority() < HELD).count()
     }
 
     /// Called on a worker thread each time an async decode ends (and when
@@ -394,20 +524,36 @@ impl Ui {
             // a late frame that is still decoding: look again soon
             if now + EPSILON >= p.due && p.stalled() { 0.01 } else { (p.due - now).max(0.0) }
         });
-        waits.chain(self.scroll_wait()).chain(self.native_wait()).reduce(f64::min)
+        // decodes that run in `update` (no decode threads): soon again
+        let decoding = (self.loader.queue.threads() == 0 && self.images_loading() > 0).then_some(0.0);
+        waits.chain(self.scroll_wait()).chain(self.native_wait()).chain(decoding).reduce(f64::min)
     }
 
     fn finish_load(&mut self, name: &str, r: Result<Decoded, Error>) -> Result<(), Error> {
+        let managed = self.loader.cache.entries.contains_key(name);
         match r {
-            Ok(Decoded::Still(img)) => {
+            Ok(Decoded::Still(img, natural, preview)) => {
                 let (w, h, px) = img.into_parts();
-                self.set_image(name, w, h, px);
+                if managed {
+                    let natural = natural.unwrap_or((w, h));
+                    self.loader.players.remove(name);
+                    self.store_sized(name, w, h, px, natural);
+                    self.cache_decoded(name, Some((w, h)), Some(natural), preview);
+                } else {
+                    self.set_image(name, w, h, px);
+                }
                 Ok(())
             }
             Ok(Decoded::Animated(first, dec, limit)) => {
                 let player = Player::new(&first, dec, self.now(), limit);
                 let (w, h, px) = first.image.into_parts();
-                self.set_image(name, w, h, px);
+                if managed {
+                    self.loader.players.remove(name);
+                    self.store_image(name, w, h, px);
+                    self.cache_decoded(name, None, None, None);
+                } else {
+                    self.set_image(name, w, h, px);
+                }
                 if let Some(ahead) = player.want_frames() {
                     self.loader.decode_frames(ahead);
                 }
@@ -415,25 +561,45 @@ impl Ui {
                 Ok(())
             }
             Err(e) => {
+                if let Some(c) = self.loader.cache.entries.get_mut(name) {
+                    c.fail();
+                }
                 self.frame.warn(format!("image '{name}': {e}"));
                 Err(e)
             }
         }
     }
 
-    /// Show finished async decodes. Called by `update`.
+    /// Show finished async decodes. Called by `update`. Without decode
+    /// threads (the web) it first runs decodes for a slice of time.
     pub(crate) fn apply_loaded_images(&mut self) {
+        // (also the frames of animations, which have no pending load)
+        self.loader.run_on_this_thread();
         let done = match self.loader.done.lock() {
             Ok(mut d) => std::mem::take(&mut *d),
             Err(_) => return,
         };
+        let dropped = self.loader.queue.take_dropped() as u64;
+        self.loader.cache.stats.cancelled += dropped;
+        let landed = self.loader.queue.landed();
         for d in done {
+            self.loader.cache.stats.decodes += 1;
+            self.loader.cache.stats.decode_micros += d.micros;
+            // (saturating: a decode of a queue replaced by `set_threads`
+            // counted on that queue)
+            let mut v = landed.load(std::sync::atomic::Ordering::Relaxed);
+            while let Err(now) = landed.compare_exchange_weak(v, v.saturating_sub(d.landed), std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed) {
+                v = now;
+            }
             // only the latest load of a name counts
-            if self.loader.pending.get(&d.name).is_none_or(|(t, _)| *t != d.ticket) {
+            if self.loader.pending.get(&d.name).is_none_or(|p| p.id != d.ticket) {
                 continue;
             }
             self.loader.pending.remove(&d.name);
             if let Err(Error::Cancelled) = d.result {
+                if let Some(c) = self.loader.cache.entries.get_mut(&d.name) {
+                    c.forget_job();
+                }
                 continue;
             }
             let r = self.finish_load(&d.name, d.result).map_err(|e| e.to_string());

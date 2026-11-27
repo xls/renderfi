@@ -45,6 +45,7 @@ mod placing;
 mod space3d;
 mod inspect;
 mod lang;
+mod image_cache;
 mod images;
 pub mod locale;
 mod markup;
@@ -62,6 +63,7 @@ pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
 pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
+pub use image_cache::ImageStats;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
@@ -652,13 +654,42 @@ impl Ui {
             Some(old) => old.next(width, height, pixels),
             None => rf_render::Image::new(width, height, pixels),
         };
-        let size_changed = self.images.get(name).is_none_or(|o| (o.width, o.height) != (width, height));
+        let size_changed = self.images.get(name).is_none_or(|o| o.natural_size() != (width, height));
         self.images.insert(name.to_string(), std::sync::Arc::new(img));
         if size_changed {
             self.frame.invalidate(); // the natural size may change the layout
         } else {
             self.frame.repaint_outside();
         }
+    }
+
+    /// Put pixels that stand for a picture of size `natural` under a name
+    /// (the image cache: a copy at the size it is shown at, or a preview).
+    /// A new picture, or one of a new natural size, lays out only the nodes
+    /// that show it; new pixels of the same picture only repaint.
+    pub(crate) fn store_sized(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>, natural: (u32, u32)) {
+        let old = self.images.get(name);
+        let fresh = old.is_none_or(|o| o.natural_size() != natural);
+        let img = match old {
+            Some(old) => old.next(width, height, pixels),
+            None => rf_render::Image::new(width, height, pixels),
+        };
+        self.images.insert(name.to_string(), std::sync::Arc::new(img.with_natural_size(natural.0, natural.1)));
+        if fresh {
+            for n in self.nodes_showing(name) {
+                self.frame.invalidate_layout_of(n);
+            }
+        }
+        self.frame.repaint_outside();
+    }
+
+    /// The `image` nodes whose `src` is `name`.
+    fn nodes_showing(&self, name: &str) -> Vec<NodeId> {
+        if let Some(nodes) = self.image_load_nodes(name) {
+            return nodes;
+        }
+        let src = |n: NodeId| self.ctx.get_set(n, atoms::SRC).and_then(Value::as_str) == Some(name);
+        self.frame.image_nodes.iter().copied().filter(|&n| src(n)).collect()
     }
 
     /// Set or replace the drawing shown by `<canvas src="name"/>`. Only a
@@ -684,6 +715,13 @@ impl Ui {
     /// The size of the image `name` (set, or loaded and applied), if there
     /// is one. An app can wait for an async load with it.
     pub fn image_size(&self, name: &str) -> Option<(u32, u32)> {
+        self.images.get(name).map(|i| i.natural_size())
+    }
+
+    /// The size of the pixels kept for image `name`. Smaller than
+    /// [`Ui::image_size`] when the image cache keeps a copy at the size the
+    /// picture is shown at, or only a preview of a dropped picture.
+    pub fn image_pixel_size(&self, name: &str) -> Option<(u32, u32)> {
         self.images.get(name).map(|i| (i.width, i.height))
     }
 
@@ -742,6 +780,8 @@ impl Ui {
         if !self.frame.missing.is_empty() && self.assets_after_update() {
             return self.update(width, height);
         }
+        // pictures from asset files: sizes, decode order, memory (image_cache.rs)
+        self.image_cache_pass(&stats);
         // virtual lists follow the scroll position: build what came into view
         if self.sync_virtual() {
             return self.update(width, height);
