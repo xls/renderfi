@@ -93,6 +93,47 @@ pub(crate) fn timer_clock_forced() -> bool {
     *ON.get_or_init(|| std::env::var("RF_FRAME_CLOCK").is_ok_and(|v| v.eq_ignore_ascii_case("timer")))
 }
 
+/// `RF_MAX_FPS=n`: the frame clock asks the display for at most `n`
+/// frames per second (macOS: the display link's frame rate range, and
+/// the timer). `None`: as many as the display has.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn max_fps() -> Option<u32> {
+    static FPS: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *FPS.get_or_init(|| std::env::var("RF_MAX_FPS").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=1000).contains(n)))
+}
+
+/// Counts what happens in the event loop, by kind, and gives the counts
+/// once a second, for `RF_PLATFORM_LOG` lines like "120 display frames/s".
+/// One line a second, however fast the loop runs. `Copy`, so it fits in
+/// a `Cell`.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+pub(crate) struct Tally<const N: usize> {
+    since: Option<std::time::Instant>,
+    counts: [u32; N],
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+impl<const N: usize> Tally<N> {
+    pub const fn new() -> Self {
+        Tally { since: None, counts: [0; N] }
+    }
+
+    /// Counts one of kind `kind`. Once a second has passed since the
+    /// first count, gives the seconds and the counts, and starts again.
+    pub fn add(&mut self, kind: usize, now: std::time::Instant) -> Option<(f64, [u32; N])> {
+        let since = *self.since.get_or_insert(now);
+        self.counts[kind] += 1;
+        let secs = now.saturating_duration_since(since).as_secs_f64();
+        if secs < 1.0 {
+            return None;
+        }
+        let counts = self.counts;
+        *self = Tally::new();
+        Some((secs, counts))
+    }
+}
+
 /// One connection to a windowing system.
 pub trait BackendImpl {
     fn kind(&self) -> Backend;
@@ -124,6 +165,10 @@ pub trait BackendImpl {
     fn set_virtual_clock(&mut self, _interval: Duration) {}
     /// See `Platform::advance_clock`. Only the headless backend takes it.
     fn advance_clock(&mut self, _by: Duration) {}
+    /// See `Platform::display_ticker`. Only the headless backend has one.
+    fn display_ticker(&self) -> Option<Arc<dyn TickImpl>> {
+        None
+    }
     /// See `Platform::set_app_handler`.
     fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
         drop(handler);
@@ -254,6 +299,11 @@ pub trait WindowImpl {
 /// The part of a `Waker` that a backend provides.
 pub trait WakeImpl: Send + Sync {
     fn wake(&self);
+}
+
+/// See `DisplayTicker`.
+pub trait TickImpl: Send + Sync {
+    fn tick(&self, by: Duration);
 }
 
 /// Picks the backend for `Platform::new`. This is the one place where

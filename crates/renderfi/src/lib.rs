@@ -74,7 +74,7 @@ pub use rf_markup::Diagnostic;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
-pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState};
+pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState, Picked};
 /// The clock: `Instant` that also works in a browser.
 pub use rf_util::time;
 #[cfg(not(target_arch = "wasm32"))]

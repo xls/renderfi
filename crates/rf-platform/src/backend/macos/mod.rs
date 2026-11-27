@@ -22,9 +22,27 @@
 //! the window's view (`-[NSView displayLinkWithTarget:selector:]`, macOS
 //! 14): it follows the screen the window is on and its refresh rate
 //! (ProMotion too), and it gives the time the next frame will be on the
-//! screen. The link is paused while nobody waits for a frame, so an idle
-//! app has no wake-ups. Before macOS 14 (and with `RF_FRAME_CLOCK=timer`)
-//! a timer at the screen's refresh rate stands in.
+//! screen. The link runs while the app takes a frame event at each of its
+//! callbacks, and pauses at the first callback that nobody waited for, so
+//! an idle app has no wake-ups. Before macOS 14 (and with
+//! `RF_FRAME_CLOCK=timer`) a timer at the screen's refresh rate stands in.
+//!
+//! What makes the frames follow the display and not the mouse:
+//!
+//! - the link is on the main run loop in `NSRunLoopCommonModes`, so it
+//!   fires inside our wait (default mode) and inside AppKit's own loops;
+//! - its callback ends the wait at once: it posts the wake event and stops
+//!   the run loop (`Shared::wake_if_waiting`). A posted event alone can
+//!   wait in the queue until the next input event;
+//! - the link asks for the screen's full rate
+//!   (`preferredFrameRateRange`, minimum 80 on a ProMotion screen;
+//!   `RF_MAX_FPS` lowers it);
+//! - while frames run, the app holds an `NSProcessInfo` activity (no App
+//!   Nap, no timer coalescing); it ends when the app is idle.
+//!
+//! `RF_PLATFORM_LOG=1` prints, once a second, the link's measured callback
+//! rate and why the waits ended (see `docs/platforms/macos.md`, "Frame
+//! pacing").
 //!
 //! # Pixels
 //!
@@ -125,6 +143,7 @@ use rf_objc::{Bool, CGFloat, Id, NIL, NO, NSPoint, NSRect, NSSize, NSUInteger, P
 
 use super::clipboard::{Answer, Want};
 use super::frame_clock::{DEFAULT_FRAME_INTERVAL, DisplayClock};
+use super::Tally;
 use super::ime::Preedit;
 use super::popup::place_popup;
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
@@ -175,7 +194,22 @@ pub(super) struct Shared {
     /// Requests that came before a handler was set: macOS sends the files
     /// to open while the app finishes launching.
     app_events: RefCell<Vec<AppEvent>>,
+    /// The `NSProcessInfo` activity (retained) held while a window
+    /// animates, or nil. See `Shared::update_activity`.
+    activity: Cell<Id>,
+    /// Why the waits of `wait_events` ended, for `RF_PLATFORM_LOG`: see
+    /// `WAIT_*`.
+    wait_log: Cell<Tally<3>>,
 }
+
+/// A wait of `wait_events` ended for our wake event (a display frame,
+/// another thread, a notification), ...
+const WAIT_WAKE: usize = 0;
+/// ... for another event (input, a window event of AppKit), ...
+const WAIT_INPUT: usize = 1;
+/// ... or with no event: its time was over (a timer of the frame clock,
+/// the app's timeout), or the run loop was stopped (`wake_if_waiting`).
+const WAIT_NONE: usize = 2;
 
 thread_local! {
     static SHARED: Rc<Shared> = Rc::new(Shared {
@@ -186,6 +220,8 @@ thread_local! {
         appearance: Cell::new(Appearance::default()),
         app_handler: RefCell::new(None),
         app_events: RefCell::new(Vec::new()),
+        activity: Cell::new(NIL),
+        wait_log: Cell::new(Tally::new()),
     });
 }
 
@@ -199,10 +235,76 @@ impl Shared {
         self.wake_if_waiting();
     }
 
+    /// Ends the wait of `wait_events` when it is blocked. This runs on
+    /// the main thread, inside that wait: a display link callback, a
+    /// notification or a drag callback queued an event.
+    ///
+    /// The wake event alone is not enough here: the wait is
+    /// `nextEventMatchingMask:untilDate:...`, which runs the run loop and
+    /// looks into its event queue only when the run loop returns. Whether
+    /// a callback makes it return depends on how AppKit and Core
+    /// Animation deliver it, and when it does not, the posted event waits
+    /// for the next input event: frames then follow the mouse. So the run
+    /// loop is also stopped (`CFRunLoopStop`, public CoreFoundation API):
+    /// it returns at once, AppKit finds the wake event (or gives nil),
+    /// and `wait_events` reads the queue. `waiting` is only true inside
+    /// our own wait, never inside an inner loop of AppKit (a menu, a
+    /// window resize), so only our wait is stopped.
     fn wake_if_waiting(&self) {
         if self.waiting.get() {
             self.wake.wake();
+            // SAFETY: the main thread's own run loop; it runs (we are inside it).
+            unsafe { CFRunLoopStop(CFRunLoopGetCurrent()) };
         }
+    }
+
+    /// Holds an `NSProcessInfo` activity while a window animates (its
+    /// display link gives frame events, or its timer does), and ends it
+    /// when all are idle. With it, macOS does not put the app into App
+    /// Nap or coalesce its timers while frames run, even when the window
+    /// is not in front. An idle app holds none, so it still costs nothing.
+    fn update_activity(&self) {
+        let on = self.windows.borrow().iter().any(|w| w.animating.get());
+        let token = self.activity.get();
+        if on == !token.is_null() {
+            return;
+        }
+        // SAFETY: main thread; `processInfo` is a shared object;
+        // `beginActivityWithOptions:reason:` gives an autoreleased token
+        // that we retain until `endActivity:`.
+        unsafe {
+            let _pool = Pool::new();
+            let info = msg![Id; class!("NSProcessInfo"), "processInfo"];
+            if on {
+                let reason = nsstring("renderfi animation");
+                let token = msg![Id; info, "beginActivityWithOptions:reason:", ACTIVITY_ANIMATING, reason.id()];
+                self.activity.set(rf_objc::retain(token));
+                trace!("macos: activity begins (an animation runs: no App Nap, no timer coalescing)");
+            } else {
+                msg![(); info, "endActivity:", token];
+                rf_objc::release(token);
+                self.activity.set(NIL);
+                trace!("macos: activity ends (idle)");
+            }
+        }
+    }
+
+    /// Notes why a wait ended; prints the counts once a second.
+    fn log_wait(&self, kind: usize) {
+        if !super::log_enabled() {
+            return;
+        }
+        let mut tally = self.wait_log.get();
+        if let Some((secs, [wake, input, none])) = tally.add(kind, Instant::now()) {
+            let per = |n: u32| n as f64 / secs;
+            trace!(
+                "macos: waits ended per second: {:.0} by the wake event (display frames, other threads), {:.0} by input or AppKit events, {:.0} by a timer or a stopped run loop",
+                per(wake),
+                per(input),
+                per(none)
+            );
+        }
+        self.wait_log.set(tally);
     }
 
     /// Queues a `Resized`. A drag on the window edge sends many; only the
@@ -280,6 +382,7 @@ impl Shared {
             let mut clock = w.clock.get();
             if let Some(time) = clock.poll(now) {
                 self.events.borrow_mut().push(Event::Frame { window: w.id, time });
+                w.animating.set(true);
             }
             w.clock.set(clock);
             if let Some(wait) = clock.deadline().map(|d| d.saturating_duration_since(now)) {
@@ -326,6 +429,16 @@ pub(super) struct WindowState {
     /// The view's `CADisplayLink` (owned), or nil: not made yet, or this
     /// macOS has none (then a timer drives the clock).
     link: Cell<Id>,
+    /// The link is not paused.
+    link_running: Cell<bool>,
+    /// The refresh rate of the window's screen (0: not known).
+    screen_fps: Cell<u32>,
+    /// Frame events come one after the other: an animation runs. See
+    /// `Shared::update_activity`.
+    animating: Cell<bool>,
+    /// Display link callbacks without and with a frame event, for
+    /// `RF_PLATFORM_LOG`.
+    link_log: Cell<Tally<2>>,
     pub shared: Rc<Shared>,
 
     // input (used by view.rs)
@@ -400,18 +513,56 @@ impl WindowState {
         }
     }
 
-    /// Redraws are paced by the refresh rate of the window's screen.
+    /// Redraws are paced by the refresh rate of the window's screen
+    /// (`RF_MAX_FPS` can lower it).
     fn refresh_frame_interval(&self) {
         // SAFETY: live window; `maximumFramesPerSecond` is checked first
         // (macOS 12 and later).
-        unsafe {
+        let fps = unsafe {
             let screen = msg![Id; self.window, "screen"];
-            let fps = if !screen.is_null() && rf_objc::responds_to(screen, rf_objc::sel!("maximumFramesPerSecond")) {
-                msg![isize; screen, "maximumFramesPerSecond"]
+            if !screen.is_null() && rf_objc::responds_to(screen, rf_objc::sel!("maximumFramesPerSecond")) {
+                msg![isize; screen, "maximumFramesPerSecond"].clamp(0, 1000) as u32
             } else {
                 0
-            };
-            self.frame_interval.set(if fps > 0 { Duration::from_secs_f64(1.0 / fps as f64) } else { DEFAULT_FRAME_INTERVAL });
+            }
+        };
+        let paced = match (fps, super::max_fps()) {
+            (0, cap) => cap.unwrap_or(0),
+            (fps, Some(cap)) => fps.min(cap),
+            (fps, None) => fps,
+        };
+        self.frame_interval.set(if paced > 0 { Duration::from_secs_f64(1.0 / paced as f64) } else { DEFAULT_FRAME_INTERVAL });
+        if self.screen_fps.replace(fps) != fps {
+            trace!("macos: window {} is on a screen of {fps} Hz (0: not known); frame interval {:.2} ms", self.id.0, self.frame_interval.get().as_secs_f64() * 1e3);
+            self.apply_rate_range();
+        }
+    }
+
+    /// Asks the display link for the screen's full frame rate. A
+    /// ProMotion screen changes its rate by what is shown: without this,
+    /// macOS may run the link at a lower rate than the screen can, and
+    /// only go up while the user moves the mouse. `RF_MAX_FPS` lowers it.
+    fn apply_rate_range(&self) {
+        let link = self.link.get();
+        if link.is_null() {
+            return;
+        }
+        let range = rate_range(self.screen_fps.get(), super::max_fps());
+        // SAFETY: our live link; `setPreferredFrameRateRange:` (macOS 14)
+        // is checked first. `CAFrameRateRange` is three floats by value.
+        unsafe {
+            if rf_objc::responds_to(link, rf_objc::sel!("setPreferredFrameRateRange:")) {
+                msg![(); link, "setPreferredFrameRateRange:", range];
+                trace!(
+                    "macos: window {} display link frame rate range: minimum {}, maximum {}, preferred {}",
+                    self.id.0,
+                    range.minimum,
+                    range.maximum,
+                    range.preferred
+                );
+            } else {
+                trace!("macos: window {} display link has no preferredFrameRateRange: the system picks the rate", self.id.0);
+            }
         }
     }
 
@@ -444,8 +595,10 @@ impl WindowState {
         self.run_link();
     }
 
-    /// Lets the display link fire at the display's next frame (it pauses
-    /// itself again there). Makes the link at the first call. Without
+    /// Lets the display link fire at the display's next frame. It keeps
+    /// running while the app takes a frame event at every callback, and
+    /// pauses itself at the first callback that nobody waited for. Makes
+    /// the link at the first call. Without
     /// `-[NSView displayLinkWithTarget:selector:]` (before macOS 14) the
     /// clock goes to its timer for good.
     fn run_link(&self) {
@@ -457,6 +610,11 @@ impl WindowState {
         unsafe {
             if self.link.get().is_null() {
                 if !rf_objc::responds_to(self.view, rf_objc::sel!("displayLinkWithTarget:selector:")) {
+                    trace!(
+                        "macos: window {}: no -[NSView displayLinkWithTarget:selector:] (before macOS 14): a timer at {:.1} Hz drives the frame clock",
+                        self.id.0,
+                        1.0 / self.frame_interval.get().as_secs_f64()
+                    );
                     let mut clock = self.clock.get();
                     clock.set_source(self.frame_interval.get(), FrameSource::Timer);
                     self.clock.set(clock);
@@ -464,12 +622,20 @@ impl WindowState {
                 }
                 let link = msg![Id; self.view, "displayLinkWithTarget:selector:", self.view, rf_objc::sel!("rfDisplayFrame:")];
                 if link.is_null() {
+                    trace!("macos: window {}: displayLinkWithTarget:selector: gave nil", self.id.0);
                     return;
                 }
+                // Common modes: the default mode (our wait) and the modes
+                // of AppKit's own loops.
                 msg![(); link, "addToRunLoop:forMode:", msg![Id; class!("NSRunLoop"), "mainRunLoop"], NSRunLoopCommonModes];
                 self.link.set(rf_objc::retain(link));
+                self.link_running.set(false);
+                trace!("macos: window {} display link made (-[NSView displayLinkWithTarget:selector:]), on the main run loop in NSRunLoopCommonModes", self.id.0);
+                self.apply_rate_range();
             }
-            msg![(); self.link.get(), "setPaused:", NO];
+            if !self.link_running.replace(true) {
+                msg![(); self.link.get(), "setPaused:", NO];
+            }
         }
     }
 
@@ -479,11 +645,7 @@ impl WindowState {
         let now = Instant::now();
         // SAFETY: AppKit gives the live link; main thread. The times are
         // seconds of the clock that `CACurrentMediaTime` reads.
-        let (target, duration, media_now) = unsafe {
-            // one event per request: an idle app has no wake-ups
-            msg![(); link, "setPaused:", YES];
-            (msg![f64; link, "targetTimestamp"], msg![f64; link, "duration"], CACurrentMediaTime())
-        };
+        let (target, duration, media_now) = unsafe { (msg![f64; link, "targetTimestamp"], msg![f64; link, "duration"], CACurrentMediaTime()) };
         let ahead = target - media_now;
         let shown = if ahead >= 0.0 { now + Duration::from_secs_f64(ahead.min(1.0)) } else { now.checked_sub(Duration::from_secs_f64((-ahead).min(1.0))).unwrap_or(now) };
         let mut clock = self.clock.get();
@@ -492,9 +654,47 @@ impl WindowState {
         }
         let frame = clock.display_frame(now);
         self.clock.set(clock);
-        if let Some(time) = frame {
-            self.shared.push(Event::Frame { window: self.id, time });
+        self.log_link(now, frame.is_some(), duration, target - media_now);
+        match frame {
+            Some(time) => {
+                // An animation runs: the link keeps running, so the app's
+                // next request costs nothing and the display keeps seeing
+                // that we want every frame.
+                self.animating.set(true);
+                self.shared.update_activity();
+                self.shared.push(Event::Frame { window: self.id, time });
+            }
+            None => {
+                // Nobody waited for this frame: pause until the next
+                // request. An idle app has no wake-ups.
+                // SAFETY: AppKit gives the live link; main thread.
+                unsafe { msg![(); link, "setPaused:", YES] };
+                self.link_running.set(false);
+                self.animating.set(false);
+                self.shared.update_activity();
+            }
         }
+    }
+
+    /// `RF_PLATFORM_LOG`: the measured callback rate of the display link,
+    /// once a second.
+    fn log_link(&self, now: Instant, gave: bool, duration: f64, ahead: f64) {
+        if !super::log_enabled() {
+            return;
+        }
+        let mut tally = self.link_log.get();
+        if let Some((secs, [idle, frames])) = tally.add(gave as usize, now) {
+            let hz = if duration > 0.0 { 1.0 / duration } else { 0.0 };
+            trace!(
+                "macos: window {} display link: {:.1} callbacks/s, {:.1} frame events/s; the link's interval {:.2} ms ({hz:.0} Hz); the frame is on the screen in {:.2} ms",
+                self.id.0,
+                (idle + frames) as f64 / secs,
+                frames as f64 / secs,
+                duration * 1e3,
+                ahead * 1e3,
+            );
+        }
+        self.link_log.set(tally);
     }
 
     /// The window closes: the link lets go of the view.
@@ -504,7 +704,19 @@ impl WindowState {
             msg![(); self.link.get(), "invalidate"];
             rf_objc::release(self.link.replace(NIL));
         }
+        self.link_running.set(false);
+        self.animating.set(false);
     }
+}
+
+/// The frame rates to ask a display link for: the screen's own rate
+/// (`screen_fps`, 0: not known, then up to 120), at most `max_fps`
+/// (`RF_MAX_FPS`). The minimum is 80 where the screen can do more (a
+/// ProMotion screen then does not drop to 60 or lower), else the maximum.
+fn rate_range(screen_fps: u32, max_fps: Option<u32>) -> CAFrameRateRange {
+    let screen = if screen_fps > 0 { screen_fps } else { 120 };
+    let max = max_fps.map_or(screen, |cap| cap.min(screen)) as f32;
+    CAFrameRateRange { minimum: max.min(80.0), maximum: max, preferred: max }
 }
 
 impl Drop for WindowState {
@@ -693,6 +905,10 @@ impl BackendImpl for MacosBackend {
                 frame_interval: Cell::new(DEFAULT_FRAME_INTERVAL),
                 clock: Cell::new(DisplayClock::new(DEFAULT_FRAME_INTERVAL, if super::timer_clock_forced() { FrameSource::Timer } else { FrameSource::Display })),
                 link: Cell::new(NIL),
+                link_running: Cell::new(false),
+                screen_fps: Cell::new(0),
+                animating: Cell::new(false),
+                link_log: Cell::new(Tally::new()),
                 shared: self.shared.clone(),
                 mods: Cell::default(),
                 mod_keys: Cell::new(0),
@@ -771,6 +987,14 @@ impl BackendImpl for MacosBackend {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+            if until.is_none() {
+                // Nothing is timed: windows that a timer drove are idle.
+                // (A running display link wakes us; its window stays.)
+                for w in self.shared.windows.borrow().iter().filter(|w| !w.link_running.get()) {
+                    w.animating.set(false);
+                }
+                self.shared.update_activity();
+            }
             // SAFETY: main thread; NSDate class methods give live dates.
             unsafe {
                 let date = match until {
@@ -780,7 +1004,11 @@ impl BackendImpl for MacosBackend {
                 self.shared.waiting.set(true);
                 let event = next_event(date);
                 self.shared.waiting.set(false);
-                if !event.is_null() {
+                if event.is_null() {
+                    self.shared.log_wait(WAIT_NONE);
+                } else {
+                    let ours = msg![NSUInteger; event, "type"] == EVENT_APPLICATION_DEFINED;
+                    self.shared.log_wait(if ours { WAIT_WAKE } else { WAIT_INPUT });
                     self.dispatch(event);
                 }
             }
@@ -1047,6 +1275,7 @@ impl Drop for MacWindow {
         let _pool = Pool::new();
         let st = &self.st;
         st.shared.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, st));
+        st.shared.update_activity();
         view::unlock_pointer(st, false);
         // SAFETY: live objects; main thread. After `detach` no callback
         // reaches the state any more.

@@ -353,12 +353,28 @@ impl View {
         let node = node.filter(|n| app.context().node(*n).is_some());
         self.selected = node;
         self.part = None;
-        let mut cur = node.and_then(|n| app.context().node(n)).and_then(|n| n.parent);
-        while let Some(p) = cur {
-            self.expanded.insert(p.0);
-            cur = app.context().node(p).and_then(|n| n.parent);
+        let mut cur = node;
+        while let Some(n) = cur {
+            if Some(n) != node {
+                self.expanded.insert(n.0);
+            }
+            // a node a part holds shows under the part: the part opens too
+            if let Some((owner, path)) = app.part_holding(n) {
+                self.expanded.insert(owner.0);
+                self.open_part(&format!("{}/{path}", owner.0));
+            }
+            cur = app.context().node(n).and_then(|n| n.parent);
         }
         (self.dirty, self.reveal) = (true, true);
+    }
+
+    /// Open the part `id` and the parts above it in the tree.
+    fn open_part(&mut self, id: &str) {
+        let mut at = id.len();
+        while let Some(k) = id[..at].rfind('/') {
+            self.expanded_parts.insert(id[..at].to_string());
+            at = k;
+        }
     }
 
     /// The panel closes: nothing stays marked in the app.
@@ -372,12 +388,8 @@ impl View {
         self.select(app, Some(owner));
         self.expanded.insert(owner.0);
         // the parts above it in the tree open too
-        let mut at = part.len();
-        while let Some(k) = part[..at].rfind('/') {
-            if part[..k].contains('/') {
-                self.expanded_parts.insert(part[..k].to_string());
-            }
-            at = k;
+        if let Some(k) = part.rfind('/') {
+            self.open_part(&part[..k]);
         }
         self.part = Some(part.to_string());
     }

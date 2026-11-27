@@ -67,7 +67,10 @@
 //! (committed text).
 //!
 //! - `RF_PLATFORM_LOG=1`: print backend activity (configure, present, frame
-//!   callbacks) to stderr.
+//!   callbacks; once a second the display's callback rate and why the
+//!   loop woke up) to stderr.
+//! - `RF_MAX_FPS=n` (macOS): ask the display for at most `n` frames per
+//!   second.
 //!
 //! # Pointer lock
 //!
@@ -612,6 +615,28 @@ impl Waker {
     }
 }
 
+/// Moves the headless backend's virtual clock from any thread. Get one
+/// from [`Platform::display_ticker`].
+#[derive(Clone)]
+pub struct DisplayTicker {
+    imp: Arc<dyn backend::TickImpl>,
+}
+
+impl DisplayTicker {
+    /// The display's time moves on by `by` (as [`Platform::advance_clock`]
+    /// does), and a blocked [`Platform::wait_events`] returns with the
+    /// frame events that are due.
+    pub fn tick(&self, by: std::time::Duration) {
+        self.imp.tick(by);
+    }
+}
+
+impl fmt::Debug for DisplayTicker {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("DisplayTicker")
+    }
+}
+
 impl fmt::Debug for Waker {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("Waker")
@@ -741,6 +766,16 @@ impl Platform {
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {
         Waker { imp: self.backend.waker() }
+    }
+    /// Headless only: a handle that moves the virtual clock
+    /// ([`Platform::set_virtual_clock`]) from another thread, like a real
+    /// display that takes its frames while the loop sleeps. Each
+    /// [`DisplayTicker::tick`] ends a blocked [`Platform::wait_events`],
+    /// which then gives the frame events that are due, with no input
+    /// event. Tests use it to check that frames follow the display, not
+    /// the mouse. `None` on real backends.
+    pub fn display_ticker(&self) -> Option<DisplayTicker> {
+        self.backend.display_ticker().map(|imp| DisplayTicker { imp })
     }
 }
 
