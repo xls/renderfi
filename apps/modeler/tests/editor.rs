@@ -284,3 +284,52 @@ fn an_operation_takes_well_under_a_frame() {
     println!("layout editor over the modeler: an attribute edit (the text of modeler.rfml parsed again, the layout brought up to date) {edit:?}, the marks of a turn {marks:?}");
     assert!(edit < std::time::Duration::from_millis(8) && marks < std::time::Duration::from_micros(500), "{edit:?} {marks:?}");
 }
+
+/// A text of a language key edited in the panel while editing: the
+/// language file is one more file of the Changes tab, and Save writes
+/// only that line. A translation costs well under a frame.
+#[test]
+fn translations_are_saved_to_the_language_files() {
+    let dir = copy_of_the_files("lang");
+    let mut ui = Ui::with_threads(1);
+    ui.set_assets(DirAssets::new(&dir));
+    let mut app = editing(App::with_ui(ui));
+    let before = std::fs::read_to_string(dir.join("lang/en.lang")).unwrap();
+    let de_before = std::fs::read_to_string(dir.join("lang/de.lang")).unwrap();
+    let keyed = app.ui.select(".toolbar button text").unwrap()[0];
+    call(&mut app, "Editor.select", &[("nodeIds", Json::arr([Json::from(keyed.0)]))]);
+    app.turn();
+    app.click_part("ins-tab", Some("Props"));
+    app.edit_value("text", "Pick");
+    assert_eq!(app.ui.shown_text(keyed), "Pick");
+    // the Lang tab: the German text beside it
+    app.click_part("ins-tab", Some("Lang"));
+    app.edit_value("de", "Wählen");
+    app.click_part("ins-tab", Some("Changes"));
+    app.scroll_to_top();
+    let diff = app.texts("ins-diff").join("\n");
+    assert!(diff.contains("-tool.select = Select") && diff.contains("+tool.select = Pick") && diff.contains("+tool.select = Wählen"), "{diff}");
+    assert!(app.texts("ins-head").iter().any(|t| t == "lang/en.lang") && app.texts("ins-head").iter().any(|t| t == "lang/de.lang"), "{:?}", app.texts("ins-head"));
+    // undo takes the German text back, redo brings it again
+    app.click_part("ins-btn", Some("Undo: Translate tool.select"));
+    assert_eq!(app.ui.language_table("de").unwrap()["tool.select"], "Auswählen");
+    app.click_part("ins-btn", Some("Redo: Translate tool.select"));
+    app.click_part("ins-btn", Some("Save all"));
+    let (gone, new) = changed_lines(&before, &std::fs::read_to_string(dir.join("lang/en.lang")).unwrap());
+    assert_eq!((gone, new), (vec!["tool.select = Select".to_string()], vec!["tool.select = Pick".to_string()]));
+    let (gone, new) = changed_lines(&de_before, &std::fs::read_to_string(dir.join("lang/de.lang")).unwrap());
+    assert_eq!((gone, new), (vec!["tool.select = Auswählen".to_string()], vec!["tool.select = Wählen".to_string()]));
+    assert!(std::fs::read_to_string(dir.join("modeler.rfml")).unwrap() == std::fs::read_to_string(modeler::dir().join("modeler.rfml")).unwrap(), "the markup is not touched");
+    // what a translation costs: every node with the key laid out again
+    let rounds = 100u32;
+    let t = std::time::Instant::now();
+    for i in 0..rounds {
+        call(&mut app, "Language.setTranslation", &[("key", "tool.select".into()), ("text", format!("Pick {}", i % 7).into())]);
+        app.ui.update(W, H);
+    }
+    let each = t.elapsed() / rounds;
+    println!("a translation over the modeler (an undo step, the text of lang/en.lang, the nodes with the key laid out again): {each:?}");
+    assert!(each < std::time::Duration::from_millis(8), "{each:?}");
+    assert_eq!(app.inspector.take_warnings(), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
