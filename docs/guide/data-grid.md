@@ -25,7 +25,7 @@ It is a [native widget](native-widgets.md). One node paints the header, the cell
 | `on-change` | | action when a cell was edited (payload `change`) |
 | `on-select` | | the selection or the active cell changed (`select`) |
 | `on-sort` | | a header was clicked (`sort`) |
-| `on-clipboard` | | Ctrl+C, Ctrl+X, Ctrl+V (`copy`, `cut`, `paste`) |
+| `on-clipboard` | | copy, cut, paste happened (`copy`, `cut`, `paste`). The keys are the platform's (Ctrl+C or Cmd+C, Ctrl+Insert, Shift+Insert, Shift+Delete), and in a window the clipboard works with no app code (TSV); an app that keeps the clipboard itself calls `ui.set_clipboard_keys(false)` and answers these, as below |
 | `on-column` | | a column was resized or moved (`resize`, `move`) |
 | `on-toggle` | | a group row was opened or closed (`toggle`) |
 
@@ -79,12 +79,12 @@ pub fn orders_action(ui: &mut Ui, grid: NodeId, a: &Action, clipboard: &mut Stri
             GridEvent::Change { row, col, new, .. } => format!("row {row}, column {col} is now {new:?}"),
             GridEvent::Sort { column, order } => format!("sorted by {column:?} {order:?}"),
             GridEvent::Select => format!("active cell: {:?}", datagrid::selection(ui, grid).active),
-            // a real app calls window.set_clipboard(&text) here ...
+            // (in a window rf-app serves the clipboard by itself; this app
+            // keeps it in a String: `ui.set_clipboard_keys(false)`)
             GridEvent::Copy(text) | GridEvent::Cut(text) => {
                 *clipboard = text;
                 continue;
             }
-            // ... and window.request_clipboard(), then pastes when the text arrives
             GridEvent::Paste => format!("pasted {} cells", datagrid::paste(ui, grid, clipboard)),
             _ => continue,
         };

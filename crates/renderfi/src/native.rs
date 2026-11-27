@@ -56,7 +56,8 @@ use crate::canvas::{Drawing, Prepared};
 use crate::frame::{NodeLayout, TextCache};
 use crate::parts::Part;
 pub use crate::parts::{InspectBuilder, PartPath};
-use crate::{AccessNode, Action, FontSet, Input, Key, Modifiers, PointerButton, Ui};
+use crate::clipboard::EditEnv;
+use crate::{AccessNode, Action, ClipboardRequest, EditCommand, FontSet, Input, Key, Modifiers, PointerButton, Ui};
 use rf_core::style::{ComputedStyle, TextStyle};
 use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
@@ -218,6 +219,30 @@ pub trait NativeWidget: Any + Send {
     /// Asked after `measure`. `None`: the bottom of the box sits on the
     /// baseline (or what `vertical-align` says).
     fn baseline(&self) -> Option<f32> {
+        None
+    }
+
+    /// Run an edit command (copy, cut, paste, select all, undo, redo):
+    /// from rf-widgets' edit menu, a screen reader or `Ui::edit_command`.
+    /// A widget that edits text maps its keys with
+    /// [`WidgetCx::edit_command`] and runs the same code for both. Copy
+    /// and cut give the text with [`WidgetCx::copy_to_clipboard`], paste
+    /// asks with [`WidgetCx::request_paste`].
+    fn command(&mut self, cx: &mut WidgetCx, command: EditCommand) -> Handled {
+        let _ = (cx, command);
+        Handled::No
+    }
+
+    /// Pasted text arrived (the answer to [`WidgetCx::request_paste`], or
+    /// `Ui::paste` while this widget has the focus). Default: the same as
+    /// typed text ([`Event::Text`]).
+    fn paste(&mut self, cx: &mut WidgetCx, text: &str) -> Handled {
+        self.event(cx, &Event::Text(text.to_string()))
+    }
+
+    /// The selected text (`Ui::selected_text`, the primary selection on
+    /// Linux). `None`: nothing is selected.
+    fn selected_text(&self) -> Option<String> {
         None
     }
 }
@@ -467,11 +492,24 @@ pub(crate) struct Outbox {
     moves: Vec<(usize, Placing)>,
     /// `set_child_space`.
     space: Option<ChildSpace>,
+    /// What the widget asks of the clipboard (clipboard.rs).
+    clipboard: Vec<ClipboardRequest>,
+    /// The widget's selection changed (for the primary selection).
+    selection_changed: bool,
 }
 
 impl Outbox {
     fn is_empty(&self) -> bool {
-        !(self.repaint || self.relayout || self.frame) && self.focus.is_none() && self.capture.is_none() && self.actions.is_empty() && self.sets.is_empty() && self.ime.is_none() && self.tick.is_none() && self.moves.is_empty() && self.space.is_none()
+        !(self.repaint || self.relayout || self.frame || self.selection_changed)
+            && self.focus.is_none()
+            && self.capture.is_none()
+            && self.actions.is_empty()
+            && self.sets.is_empty()
+            && self.ime.is_none()
+            && self.tick.is_none()
+            && self.moves.is_empty()
+            && self.space.is_none()
+            && self.clipboard.is_empty()
     }
 }
 
@@ -495,6 +533,8 @@ pub struct WidgetCx<'a> {
     scroll: crate::ScrollConfig,
     /// Measures child nodes; only while measuring and laying out.
     sizer: Option<&'a dyn ChildSizer>,
+    /// The edit keys and the clipboard settings of the UI (in event callbacks).
+    edit: EditEnv,
     out: &'a mut Outbox,
 }
 
@@ -732,6 +772,58 @@ impl WidgetCx<'_> {
     /// The keyboard focus is on the node or on a node inside it.
     pub fn focus_within(&self) -> bool {
         self.focus_within
+    }
+
+    /// The edit command of a key press (copy, paste, undo...), with the
+    /// UI's key table: Cmd+C on macOS, Ctrl+C or Ctrl+Insert on Windows
+    /// and Linux (see `renderfi::EditKeys`). Map keys with this before
+    /// your own shortcuts, so every editable widget has the same keys.
+    pub fn edit_command(&self, key: &Key, mods: Modifiers) -> Option<EditCommand> {
+        self.edit.keys.command(key, mods)
+    }
+
+    /// True when the UI serves copy, cut and paste (`Ui::set_clipboard_keys`).
+    /// When false, the app does: send your copy and paste events only.
+    pub fn clipboard_keys(&self) -> bool {
+        self.edit.clipboard
+    }
+
+    /// True when the host has a primary selection (X11, Wayland): a middle
+    /// click then pastes it ([`WidgetCx::request_primary_paste`]).
+    pub fn primary_selection(&self) -> bool {
+        self.edit.primary
+    }
+
+    /// Put text on the clipboard (the host does it after the event). Does
+    /// nothing when the app serves the clipboard itself
+    /// ([`WidgetCx::clipboard_keys`] is false).
+    pub fn copy_to_clipboard(&mut self, text: String) {
+        if self.edit.clipboard {
+            self.out.clipboard.push(ClipboardRequest::Set { primary: false, clip: crate::Clip { text, html: None } });
+        }
+    }
+
+    /// Ask for the clipboard: the text comes to [`NativeWidget::paste`].
+    /// Does nothing when the app serves the clipboard itself.
+    pub fn request_paste(&mut self) {
+        if self.edit.clipboard {
+            self.out.clipboard.push(ClipboardRequest::Paste { primary: false, rich: false });
+        }
+    }
+
+    /// Ask for the primary selection (a middle click): the text comes to
+    /// [`NativeWidget::paste`]. Does nothing without a primary selection.
+    pub fn request_primary_paste(&mut self) {
+        if self.edit.primary {
+            self.out.clipboard.push(ClipboardRequest::Paste { primary: true, rich: false });
+        }
+    }
+
+    /// The selection changed: once the mouse button is up, the UI asks
+    /// [`NativeWidget::selected_text`] for the primary selection. Cheap;
+    /// call it at every change.
+    pub fn selection_changed(&mut self) {
+        self.out.selection_changed = true;
     }
 
     /// Take the keyboard focus.
@@ -1466,7 +1558,7 @@ impl<'a> LayoutHook<'a> {
         let mut out = Outbox::default();
         let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
         let focus_within = focus_within(ctx, self.focused, node);
-        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, scroll, sizer, out: &mut out };
+        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, scroll, sizer, edit: EditEnv::default(), out: &mut out };
         let r = f(&mut slot, &mut cx);
         self.store.borrow_mut().put(slot);
         Some((r, out))
@@ -1633,6 +1725,7 @@ impl<'a> PaintHook<'a> {
                 focus_within: focus_within(a.ctx, self.focused, id),
                 scroll,
                 sizer: None,
+                edit: EditEnv::default(),
                 out: &mut out,
             };
             // Record into the old list when nobody else holds it (the frame's
@@ -1787,6 +1880,7 @@ impl Ui {
                 focus_within: focus_within(&self.ctx, self.input.focused, node),
                 scroll: self.input.physics.config,
                 sizer: None,
+                edit: self.edit_env(),
                 out: &mut out,
             };
             f(&mut *slot.widget, &mut cx)
@@ -1844,6 +1938,10 @@ impl Ui {
             s.ime = area;
         }
         self.input.pending.extend(out.actions);
+        self.input.clip.requests.extend(out.clipboard);
+        if out.selection_changed {
+            self.input.clip.native_changes += 1;
+        }
         match out.focus {
             Some(true) => self.focus(Some(node)),
             Some(false) if self.input.focused == Some(node) => self.focus(None),
@@ -1925,6 +2023,7 @@ impl Ui {
                 focus_within: false,
                 scroll: self.input.physics.config,
                 sizer: None,
+                edit: self.edit_env(),
                 out: &mut out,
             };
             factory(&mut cx)
@@ -2230,6 +2329,34 @@ impl Ui {
         }
     }
 
+    /// Pasted text for the focused native widget (hook in `Ui::paste`).
+    pub(crate) fn native_paste(&mut self, s: &str) -> Vec<Action> {
+        match self.input.focused.filter(|&f| self.native.get_mut().has(f)) {
+            Some(f) if self.native_call(f, |w, cx| w.paste(cx, s)) == Some(Handled::Yes) => self.take_actions(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// An edit command for a native widget (hook in `Ui::edit_command`).
+    pub(crate) fn native_command(&mut self, node: NodeId, command: EditCommand) -> Vec<Action> {
+        match self.native_call(node, |w, cx| w.command(cx, command)) {
+            Some(Handled::Yes) => self.take_actions(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The selected text of the focused native widget, if one has the focus.
+    pub(crate) fn native_selected_text(&self) -> Option<Option<String>> {
+        let store = self.native.borrow();
+        let f = self.input.focused.filter(|&f| store.has(f))?;
+        Some(store.slot(f).and_then(|s| s.widget.selected_text()))
+    }
+
+    /// A mouse button is held on a native widget (a drag may be selecting).
+    pub(crate) fn native_buttons_down(&self) -> bool {
+        self.native.borrow().buttons != 0
+    }
+
     /// Is the focus on a native widget? Apps turn the input method on then,
     /// as they do while a text field is edited.
     pub fn native_focused(&self) -> bool {
@@ -2330,6 +2457,7 @@ impl Ui {
             focus_within: focus_within(&self.ctx, self.input.focused, node),
             scroll: self.input.physics.config,
             sizer: None,
+            edit: self.edit_env(),
             out: &mut out,
         };
         // The widget gives rectangles in its content box. On screen they are

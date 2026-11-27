@@ -22,9 +22,11 @@
 //! the window's view (`-[NSView displayLinkWithTarget:selector:]`, macOS
 //! 14): it follows the screen the window is on and its refresh rate
 //! (ProMotion too), and it gives the time the next frame will be on the
-//! screen. The link runs while the app takes a frame event at each of its
-//! callbacks, and pauses at the first callback that nobody waited for, so
-//! an idle app has no wake-ups. Before macOS 14 (and with
+//! screen. The link runs while frame events come one per callback (a
+//! run: something animates; a frame shown during a run is the request
+//! for the next one, see `frame_clock.rs`), and for a short grace after
+//! the last one (three callbacks, at least 50 ms). Then it pauses, so an
+//! idle app has no wake-ups. Before macOS 14 (and with
 //! `RF_FRAME_CLOCK=timer`) a timer at the screen's refresh rate stands in.
 //!
 //! What makes the frames follow the display and not the mouse:
@@ -34,6 +36,11 @@
 //! - its callback ends the wait at once: it posts the wake event and stops
 //!   the run loop (`Shared::wake_if_waiting`). A posted event alone can
 //!   wait in the queue until the next input event;
+//! - and in case the wait still does not end (the frame event then waits
+//!   for the next callback, and the app draws at half the display rate):
+//!   while the app waits for a frame, the wait has a deadline just after
+//!   the link's next callback (`WindowState::link_due`), so a frame event
+//!   in the queue is seen at the latest then;
 //! - the link asks for the screen's full rate
 //!   (`preferredFrameRateRange`, minimum 80 on a ProMotion screen;
 //!   `RF_MAX_FPS` lowers it);
@@ -41,8 +48,10 @@
 //!   Nap, no timer coalescing); it ends when the app is idle.
 //!
 //! `RF_PLATFORM_LOG=1` prints, once a second, the link's measured callback
-//! rate and why the waits ended (see `docs/platforms/macos.md`, "Frame
-//! pacing").
+//! rate, the frames served of those callbacks, the requests that came
+//! after their callback, the frame events that the app had not taken by
+//! the next callback, and why the waits ended (see
+//! `docs/platforms/macos.md`, "Frame pacing").
 //!
 //! # Pixels
 //!
@@ -198,7 +207,7 @@ pub(super) struct Shared {
     activity: Cell<Id>,
     /// Why the waits of `wait_events` ended, for `RF_PLATFORM_LOG`: see
     /// `WAIT_*`.
-    wait_log: Cell<Tally<3>>,
+    wait_log: Cell<Tally<4>>,
 }
 
 /// A wait of `wait_events` ended for our wake event (a display frame,
@@ -207,8 +216,11 @@ const WAIT_WAKE: usize = 0;
 /// ... for another event (input, a window event of AppKit), ...
 const WAIT_INPUT: usize = 1;
 /// ... or with no event: its time was over (a timer of the frame clock,
-/// the app's timeout), or the run loop was stopped (`wake_if_waiting`).
+/// the app's timeout), or the run loop was stopped (`wake_if_waiting`), ...
 const WAIT_NONE: usize = 2;
+/// ... or at the deadline after a display link callback, with a frame
+/// event in the queue: the callback's wake-up did not end the wait.
+const WAIT_LATE_FRAME: usize = 3;
 
 thread_local! {
     static SHARED: Rc<Shared> = Rc::new(Shared {
@@ -294,16 +306,22 @@ impl Shared {
             return;
         }
         let mut tally = self.wait_log.get();
-        if let Some((secs, [wake, input, none])) = tally.add(kind, Instant::now()) {
+        if let Some((secs, [wake, input, none, late])) = tally.add(kind, Instant::now()) {
             let per = |n: u32| n as f64 / secs;
             trace!(
-                "macos: waits ended per second: {:.0} by the wake event (display frames, other threads), {:.0} by input or AppKit events, {:.0} by a timer or a stopped run loop",
+                "macos: waits ended per second: {:.0} by the wake event (display frames, other threads), {:.0} by input or AppKit events, {:.0} by a timer or a stopped run loop, {:.0} by the deadline after a display link callback with a frame event waiting (the wake-up came late)",
                 per(wake),
                 per(input),
-                per(none)
+                per(none),
+                per(late)
             );
         }
         self.wait_log.set(tally);
+    }
+
+    /// True when a frame event of `window` is still in the queue.
+    fn queued_frame(&self, window: WindowId) -> bool {
+        self.events.borrow().iter().any(|e| matches!(e, Event::Frame { window: w, .. } if *w == window))
     }
 
     /// Queues a `Resized`. A drag on the window edge sends many; only the
@@ -443,9 +461,12 @@ pub(super) struct WindowState {
     /// Frame events come one after the other: an animation runs. See
     /// `Shared::update_activity`.
     animating: Cell<bool>,
-    /// Display link callbacks without and with a frame event, for
-    /// `RF_PLATFORM_LOG`.
-    link_log: Cell<Tally<2>>,
+    /// Display link callbacks without and with a frame event, and with
+    /// the last frame event still in the queue, for `RF_PLATFORM_LOG`.
+    link_log: Cell<Tally<3>>,
+    /// When the link's last callback came: the next one is expected one
+    /// link interval later (`link_due`).
+    last_callback: Cell<Option<(Instant, Duration)>>,
     pub shared: Rc<Shared>,
 
     // input (used by view.rs)
@@ -679,12 +700,20 @@ impl WindowState {
         let ahead = target - media_now;
         let shown = if ahead >= 0.0 { now + Duration::from_secs_f64(ahead.min(1.0)) } else { now.checked_sub(Duration::from_secs_f64((-ahead).min(1.0))).unwrap_or(now) };
         let mut clock = self.clock.get();
-        if duration.is_finite() && duration > 0.0 {
-            clock.feedback(shown, Some(Duration::from_secs_f64(duration.min(1.0))), None);
+        let known = duration.is_finite() && duration > 0.0;
+        let link_interval = if known { Duration::from_secs_f64(duration.min(1.0)) } else { clock.interval() };
+        if known {
+            clock.feedback(shown, Some(link_interval), None);
         }
+        self.last_callback.set(Some((now, link_interval)));
+        // The frame event of the last callback is still in the queue: the
+        // app has not woken up for it (that callback's wake-up did not end
+        // its wait). Counted for the log.
+        let stale = self.shared.queued_frame(self.id);
         let frame = clock.display_frame(now);
+        let holds = clock.holds(now);
         self.clock.set(clock);
-        self.log_link(now, frame.is_some(), duration, target - media_now);
+        self.log_link(now, if stale { 2 } else { frame.is_some() as usize }, duration, ahead);
         match frame {
             Some(time) => {
                 // An animation runs: the link keeps running, so the app's
@@ -692,11 +721,20 @@ impl WindowState {
                 // that we want every frame.
                 self.animating.set(true);
                 self.shared.update_activity();
+                // one frame event, the newest: never a burst
+                if stale {
+                    self.shared.events.borrow_mut().retain(|e| !matches!(e, Event::Frame { window, .. } if *window == self.id));
+                }
                 self.shared.push(Event::Frame { window: self.id, time });
             }
+            // Nobody waited for this frame, but a run goes on (the grace):
+            // the link keeps running and the activity is held, so a
+            // request that comes a little late still makes this display
+            // frame (the clock answers it at once).
+            None if holds => {}
             None => {
-                // Nobody waited for this frame: pause until the next
-                // request. An idle app has no wake-ups.
+                // Idle: pause until the next request. An idle app has no
+                // wake-ups.
                 // SAFETY: AppKit gives the live link; main thread.
                 unsafe { msg![(); link, "setPaused:", YES] };
                 self.link_running.set(false);
@@ -706,20 +744,60 @@ impl WindowState {
         }
     }
 
-    /// `RF_PLATFORM_LOG`: the measured callback rate of the display link,
-    /// once a second.
-    fn log_link(&self, now: Instant, gave: bool, duration: f64, ahead: f64) {
+    /// When the wait of `wait_events` must end at the latest for this
+    /// window: just after the link's next callback, while the app waits
+    /// for a frame event. The callback ends the wait by itself
+    /// (`Shared::wake_if_waiting`); this deadline is for the case that
+    /// it does not, so that a frame event never waits in the queue for
+    /// the callback after (that halves the frame rate). `None`: no
+    /// deadline is needed.
+    fn link_due(&self, now: Instant) -> Option<Instant> {
+        if !self.link_running.get() || !self.clock.get().is_requested() {
+            return None;
+        }
+        let (last, interval) = self.last_callback.get()?;
+        // A little after the expected callback (callbacks come a little
+        // early or late). While a callback is late, look every millisecond
+        // for half an interval; then wait for the one after.
+        let margin = Duration::from_micros(1500);
+        let step = Duration::from_millis(1);
+        let n = (now.saturating_duration_since(last).as_nanos() / interval.as_nanos().max(1)).clamp(1, u32::MAX as u128) as u32;
+        for k in [n, n + 1] {
+            let expected = last + interval * k;
+            if now < expected + margin {
+                return Some(expected + margin);
+            }
+            if now < expected + interval / 2 {
+                return Some(now + step);
+            }
+        }
+        Some(now + interval)
+    }
+
+    /// `RF_PLATFORM_LOG`: once a second, the measured callback rate of the
+    /// display link, the frames it served and the requests that came late.
+    /// `kind`: 0 no frame event, 1 a frame event, 2 the last frame event
+    /// was still in the queue.
+    fn log_link(&self, now: Instant, kind: usize, duration: f64, ahead: f64) {
         if !super::log_enabled() {
             return;
         }
         let mut tally = self.link_log.get();
-        if let Some((secs, [idle, frames])) = tally.add(gave as usize, now) {
+        if let Some((secs, [idle, frames, stale])) = tally.add(kind, now) {
             let hz = if duration > 0.0 { 1.0 / duration } else { 0.0 };
+            let mut clock = self.clock.get();
+            let counts = clock.take_counts();
+            self.clock.set(clock);
+            let per = |n: u32| n as f64 / secs;
             trace!(
-                "macos: window {} display link: {:.1} callbacks/s, {:.1} frame events/s; the link's interval {:.2} ms ({hz:.0} Hz); the frame is on the screen in {:.2} ms",
+                "macos: window {} display link: {:.1} callbacks/s, {:.1} frames served/s ({} of {} callbacks served a frame); {} requests came after their callback; {} frame events were not taken by the next callback; the link's interval {:.2} ms ({hz:.0} Hz); the frame is on the screen in {:.2} ms",
                 self.id.0,
-                (idle + frames) as f64 / secs,
-                frames as f64 / secs,
+                per(idle + frames + stale),
+                per(counts.served),
+                counts.served,
+                counts.display_frames,
+                counts.late_requests,
+                stale,
                 duration * 1e3,
                 ahead * 1e3,
             );
@@ -959,6 +1037,7 @@ impl BackendImpl for MacosBackend {
                 screen_fps: Cell::new(0),
                 animating: Cell::new(false),
                 link_log: Cell::new(Tally::new()),
+                last_callback: Cell::new(None),
                 shared: self.shared.clone(),
                 mods: Cell::default(),
                 mod_keys: Cell::new(0),
@@ -1042,10 +1121,10 @@ impl BackendImpl for MacosBackend {
             if woken || !self.shared.events.borrow().is_empty() || deadline.is_some_and(|d| d <= now) {
                 break;
             }
-            let until = match (deadline, next_redraw.map(|d| now + d)) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            // (just after the display link's next callback, while a frame
+            // is asked for: see `WindowState::link_due`)
+            let link_due = self.shared.windows.borrow().iter().filter_map(|w| w.link_due(now)).min();
+            let until = [deadline, next_redraw.map(|d| now + d), link_due].into_iter().flatten().min();
             if until.is_none() {
                 // Nothing is timed: windows that a timer drove are idle.
                 // (A running display link wakes us; its window stays.)
@@ -1064,7 +1143,10 @@ impl BackendImpl for MacosBackend {
                 let event = next_event(date);
                 self.shared.waiting.set(false);
                 if event.is_null() {
-                    self.shared.log_wait(WAIT_NONE);
+                    // a frame event that waited for this deadline: the
+                    // callback's wake-up did not end the wait
+                    let late = link_due.is_some_and(|d| Instant::now() >= d) && self.shared.events.borrow().iter().any(|e| matches!(e, Event::Frame { .. }));
+                    self.shared.log_wait(if late { WAIT_LATE_FRAME } else { WAIT_NONE });
                 } else {
                     let ours = msg![NSUInteger; event, "type"] == EVENT_APPLICATION_DEFINED;
                     self.shared.log_wait(if ours { WAIT_WAKE } else { WAIT_INPUT });

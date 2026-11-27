@@ -186,6 +186,8 @@ public enum Key: Int32 {
     case pageDown = 14
     /// A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1.
     case function = 15
+    /// Insert. Ctrl+Insert copies and Shift+Insert pastes in text fields (Windows, Linux).
+    case insert = 16
     /// The C value, for the C functions.
     public var c: RfKey { RfKey(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1297,6 +1299,12 @@ public final class Context {
         return res__
     }
 
+    /// On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText.
+    @discardableResult public func setClipboardKeys(_ enabled: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSetClipboardKeys(handle, enabled), "rfSetClipboardKeys")
+        return res__
+    }
+
     /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
     @discardableResult public func focus(_ node: Node) throws -> Int32 {
         let res__ = try check(rfFocus(handle, node.handle), "rfFocus")
@@ -1836,7 +1844,7 @@ public final class Window {
         return res__
     }
 
-    /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves.
+    /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys).
     @discardableResult public func setClipboardText(_ text: String) throws -> Int32 {
         let text_ = Array(text.utf8CString)
         let res__ = try check(rfSetClipboardText(handle, text_, text_.count - 1), "rfSetClipboardText")

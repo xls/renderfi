@@ -9,12 +9,21 @@
   height: 38; justify-content: flex-start; gap: 10; padding: 0 14;
   border-radius: 0; border-width: 0; background-color: var(--panel);
 }
-.t-accordion .arrow { transition: transform 250ms ease }
+/* The arrow is an svg node: the CSS property `icon` gives its picture,
+   so a skin or an app can draw another one (see the skinning guide). */
+.t-accordion .arrow {
+  width: 12; height: 12; flex-shrink: 0; color: var(--muted);
+  icon: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 L8 6 L4.5 9.5"/></svg>';
+  transition: transform 250ms ease
+}
 .t-accordion .head.on .arrow { transform: rotate(90deg) }
 .t-accordion .body {
   height: 0; overflow: hidden; padding: 0 16; background-color: var(--bg);
   transition: height 320ms ease-in-out, padding 320ms ease-in-out;
 }
 .t-accordion .head.on + .body { height: auto; padding: 12 16 }
-/* with reduced motion the body still fades in */
-.reduce-motion .t-accordion .body { transition: opacity 200ms linear !important }
+/* with reduced motion the body opens at once and fades in: no slide */
+@media (prefers-reduced-motion: reduce) {
+  .t-accordion .body { opacity: 0; transition: opacity 200ms linear }
+  .t-accordion .head.on + .body { opacity: 1 }
+}

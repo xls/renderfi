@@ -54,6 +54,7 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
 | `popup_open()`, `popup_node()` | is a list, menu or picker open |
 | `close_popup(&mut ui)` | close it |
 | `open_context_menu(&mut ui, menu, x, y)` | open a `context-menu` at a point |
+| `set_edit_menu(on)` | the [edit menu](#the-edit-menu) of text fields and code editors on a right click (on by default) |
 | `tooltip_node()` | the tooltip node, if shown |
 | `sync(&mut ui, node)` | show one widget's properties in its parts now (after `ui.set`), which saves a second layout |
 | `wants_key(&ui, &key, mods) -> bool` | the focused widget takes this key itself: do not use it as a shortcut |
@@ -510,6 +511,18 @@ Modifiers are `Ctrl`, `Shift`, `Alt`, `Cmd` (also `Super`, `Meta`). Keys are one
 Shortcuts work while no text is typed and no popup is open. Disabled items are skipped. `rf_widgets::widgets::shortcut::parse(text)` shows how a text is read.
 
 **Context menus.** Put `on-press` on the area. When the action has `button == 1` (right click), call `widgets.open_context_menu(&mut ui, menu, a.x, a.y)`. See [the cookbook](cookbook.md#a-context-menu).
+
+### The edit menu
+
+A right click on a text field (`input`), a text area (`textarea`, rich or plain) or a `code-editor` opens the edit menu by itself: Undo, Redo, Cut, Copy, Paste and Select All. The field gets the focus; a click outside its selection moves the caret there first. Cut and Copy are off when nothing is selected (and always in a password). Each item shows the keys of the platform (`Ctrl+C`, or `Cmd+C` on macOS), and a chosen item does what those keys do (`Ui::edit_command`): the clipboard goes through the window, as for the keys (see [the app loop](app-loop.md#clipboard)).
+
+It opens only when the app does not take the right click itself:
+
+- an `on-press` on the field or around it that gets the right click (`button == 1`) is the app's menu, so the edit menu stays closed;
+- a widget that opens its own menu (a property grid) wins;
+- `widgets.set_edit_menu(false)` turns it off for an app with menus of its own.
+
+The items have the language keys `rf.edit.undo`, `rf.edit.redo`, `rf.edit.cut`, `rf.edit.copy`, `rf.edit.paste` and `rf.edit.select-all`. `rf_widgets::LANG_EN` and `LANG_DE` have them; add your language's lines to your table. The menu is a `context-menu` with the id `rf-edit-menu`, made at the first right click, so skins style it like every menu.
 
 ## time-ruler
 

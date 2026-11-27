@@ -15,7 +15,8 @@
 //!   while something animates. `RF_RENDER_THREAD=1` and `RF_PRESENT_MODE`
 //!   work as in every rf-app window (`rf_app::AppOptions`);
 //! - the screen reader bridge, the desktop services, the clipboard
-//!   (`rf_app::clipboard_key`, `rf_app::clipboard_action`) and the
+//!   (`rf_app::ClipboardHost` in each `AppWindow`: copy and paste in text
+//!   fields and the code editor need no app code) and the
 //!   profiler (`ProfilerHost`, `AppWindow::draw_profiled`) are rf-app's.
 //!
 //! What is the C API's own: window events become `RfAppEvent`s, input
@@ -752,12 +753,11 @@ fn pump(a: &CApp, limit: Option<Duration>) {
     for &w in &st.windows {
         let w = unsafe { &mut *w };
         let (Some(aw), Some(c)) = (w.win.as_mut(), unsafe { w.ctx.as_ref() }) else { continue };
-        let mut asked = aw.access_actions(&mut st.access);
+        // (copy, cut and paste for a screen reader are done in there)
+        let asked = aw.access_actions(&mut st.access);
         if asked.is_empty() {
             continue;
         }
-        // copy, cut and paste for a screen reader: the clipboard is the app's
-        asked.retain(|act| !rf_app::clipboard_action(&mut aw.window, aw.ui.ui_mut(), act));
         let ui = aw.ui.ui_mut();
         let asked = match unsafe { &mut *c.widgets.get() } {
             Some(widgets) => widgets.handle_all(ui, asked),
@@ -807,10 +807,6 @@ fn dispatch(st: &mut AppState, a: &CApp, e: pf::Event) {
             w.pastes -= 1;
             st.events.push_back(event(RF_APP_EVENT_CLIPBOARD_TEXT).text(text.clone().unwrap_or_default()));
             Vec::new()
-        }
-        pf::Event::Key { .. } => {
-            rf_app::clipboard_key(&mut aw.window, aw.ui.ui_mut(), &e);
-            aw.event(&e)
         }
         pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } if w.accept_files => {
             if let pf::Event::DragEnter { mimes, .. } = &e {

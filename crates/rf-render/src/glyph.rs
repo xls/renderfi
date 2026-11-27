@@ -182,6 +182,8 @@ pub struct GlyphKey {
     /// Bits of the size in device pixels per em.
     pub size: u32,
     pub sub_x: u8,
+    /// Quarter pixels down (0 for hinted text: its baseline is on a row).
+    pub sub_y: u8,
     pub mode: GlyphMode,
 }
 
@@ -240,8 +242,16 @@ impl GlyphRun {
             Smoothing::None => (round_i32(gx * self.scale), 0),
             _ => split_subpixel(gx * self.scale),
         };
-        let key = GlyphKey { font: g.font, glyph: g.glyph, size: self.device_size, sub_x, mode: self.mode };
-        (key, [x, round_i32(gy * self.scale)])
+        // Hinted text sits on whole pixel rows (hinting fits it to them);
+        // unhinted text (moving, growing, geometricPrecision) on quarter
+        // pixels, so it moves smoothly.
+        let (y, sub_y) = match self.smoothing {
+            _ if self.hint => (round_i32(gy * self.scale), 0),
+            Smoothing::None => (round_i32(gy * self.scale), 0),
+            _ => split_subpixel(gy * self.scale),
+        };
+        let key = GlyphKey { font: g.font, glyph: g.glyph, size: self.device_size, sub_x, sub_y, mode: self.mode };
+        (key, [x, y])
     }
 }
 
@@ -330,7 +340,7 @@ const LCD_REACH: i32 = 2;
 pub(crate) fn rasterize(fonts: &FontCollection, key: &GlyphKey, max_size: u32) -> Option<GlyphMask> {
     let ppem = f32::from_bits(key.size);
     let fit = Fit { ppem, hint: key.mode.hint(), embolden: key.mode.embolden() as f32 / 64.0 };
-    rasterize_with(fonts, key.font, key.glyph, &fit, [ppem, 0.0, 0.0, ppem], [key.sub_x, 0], key.mode.smoothing(), max_size)
+    rasterize_with(fonts, key.font, key.glyph, &fit, [ppem, 0.0, 0.0, ppem], [key.sub_x, key.sub_y], key.mode.smoothing(), max_size)
 }
 
 /// Draw a glyph as it shows through a transform that stays (rotated or
@@ -439,7 +449,10 @@ mod tests {
         let place = |g: &GlyphInstance, render: TextRender, lcd: bool| GlyphRun::new(&render, 1.0, lcd).place(g);
         let lcd = |order| TextRender { smoothing: Smoothing::Lcd(order), ..base };
         let (hinted, at) = place(&g, base, true);
-        assert_eq!((at, hinted.sub_x), ([3, 8], 1), "x in quarter pixels, the baseline on a whole row");
+        assert_eq!((at, hinted.sub_x, hinted.sub_y), ([3, 8], 1, 0), "x in quarter pixels, the baseline on a whole row");
+        // unhinted (moving) text: the baseline on quarter pixels too
+        let (loose, at) = place(&g, TextRender { hint: false, ..base }, true);
+        assert_eq!((at, loose.sub_x, loose.sub_y), ([3, 7], 1, 2), "7.6 is 7 and two quarters");
         let keys = [
             hinted,
             place(&g, TextRender { hint: false, ..base }, true).0,

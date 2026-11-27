@@ -19,7 +19,7 @@
 //!
 //! This crate has no OS code.
 
-use renderfi::{Action, Error, Input, Key, Modifiers, NodeId, Ui};
+use renderfi::{Action, ClipboardRequest, Error, Input, Key, Modifiers, NodeId, Ui};
 use rf_trace::Lane;
 use std::sync::MutexGuard;
 use std::time::Duration;
@@ -369,6 +369,13 @@ pub trait Tool {
 
     /// Pasted text for the tool's text field.
     fn insert_text(&mut self, app: &mut Ui, text: &str);
+
+    /// What the tool's own UI asked of the clipboard (copy, cut, paste in
+    /// its text fields; `Ui::take_clipboard_requests`). The host serves
+    /// them; pasted text comes back through [`Tool::insert_text`].
+    fn take_clipboard_requests(&mut self) -> Vec<ClipboardRequest> {
+        Vec::new()
+    }
 
     /// An input event of the app's window, before the app uses it. True
     /// when the tool used it (its shortcut, input over its area).

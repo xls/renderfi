@@ -936,6 +936,72 @@ fn keyframe_animations() {
 }
 
 #[test]
+fn prefers_reduced_motion_media_query() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "#a { width: 10; height: 10 }
+         @media (prefers-reduced-motion: reduce) { #a { width: 20 } }
+         @media (prefers-reduced-motion: no-preference) and (min-width: 100px) { #a { height: 30 } }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "align-items: flex-start").unwrap();
+    let a = ui.add(Some(root), "box", "").unwrap();
+    ui.set(a, "id", "a").unwrap();
+    ui.set_root(root).unwrap();
+    let size = |ui: &mut Ui| {
+        ui.update(400.0, 200.0);
+        let r = ui.layout(a).unwrap().rect;
+        (r.width, r.height)
+    };
+    assert_eq!(size(&mut ui), (10.0, 30.0), "no preference: the second block holds");
+    // the setting restyles: the blocks turn on and off
+    ui.set_reduced_motion(true);
+    assert_eq!(size(&mut ui), (20.0, 10.0), "reduce: the first block holds");
+    ui.set_reduced_motion(false);
+    assert_eq!(size(&mut ui), (10.0, 30.0));
+    // a sheet set while the setting is on gets it at once
+    ui.set_reduced_motion(true);
+    ui.set_stylesheet("u", "@media (prefers-reduced-motion: reduce) { #a { height: 5 } }").unwrap();
+    assert_eq!(size(&mut ui), (20.0, 5.0));
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
+fn animations_run_under_reduced_motion_unless_a_rule_stops_them() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "@keyframes grow { from { width: 0 } to { width: 100 } }
+         .run, .stop { height: 10; animation: grow 1s linear infinite }
+         @media (prefers-reduced-motion: reduce) { .stop { animation: none; width: 50 } }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let run = ui.add(Some(root), "box", "").unwrap();
+    ui.set(run, "class", "run").unwrap();
+    let stop = ui.add(Some(root), "box", "").unwrap();
+    ui.set(stop, "class", "stop").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_reduced_motion(true);
+    let at = |ui: &mut Ui, t: f64| {
+        ui.set_time(t);
+        ui.update(400.0, 200.0);
+        (ui.layout(run).unwrap().rect.width, ui.layout(stop).unwrap().rect.width)
+    };
+    at(&mut ui, 10.0);
+    assert_eq!(at(&mut ui, 10.25), (25.0, 50.0), "the animation runs, the stopped one does not");
+    assert_eq!(at(&mut ui, 10.5).0, 50.0);
+    assert!(ui.is_animating());
+    // without reduced motion the rule is gone and both run
+    ui.set_reduced_motion(false);
+    at(&mut ui, 11.0);
+    let (r, s) = at(&mut ui, 11.25);
+    assert!(r != 50.0 && s != 50.0 && s < 100.0, "both move: {r} {s}");
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
 fn ime_preedit_in_text_field() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "padding: 10").unwrap();
@@ -3473,4 +3539,170 @@ fn a_focus_ring_shadow_is_a_ring() {
     for s in shadows {
         assert!(matches!(s.cut, rf_render::ShadowCut::Outside { rect, .. } if rect.width == 80.0 && rect.height == 20.0), "{s:?}");
     }
+}
+
+/// A blurred or spread box-shadow of a box with no background still
+/// glows around the box (the game HUD's glows on see-through boxes), and
+/// not inside it: CSS clips an outer shadow to the outside of the box.
+#[test]
+fn a_shadow_of_a_box_with_no_background_glows_outside() {
+    for shadow in ["0 0 10px #ff0000", "0 0 6px 4px #ff0000", "0 4px 12px #ff0000"] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&format!(r##"<box style="padding: 40"><box style="width: 60; height: 40; box-shadow: {shadow}"/></box>"##)).unwrap();
+        ui.set_root(root).unwrap();
+        let s = ui.render(140, 120, 1.0);
+        let (px, stride) = s.pixels();
+        let red = |x: u32, y: u32| (px[(y * stride + x) as usize] >> 16) & 0xFF;
+        // just outside the bottom edge, in the middle
+        assert!(red(70, 83) > 20, "{shadow}: no glow outside the box ({:#x})", px[(83 * stride + 70) as usize]);
+        // the middle of the box shows what is behind it
+        assert!(red(70, 60) < 8, "{shadow}: the shadow fills the box ({:#x})", px[(60 * stride + 70) as usize]);
+    }
+}
+
+/// `background-gradient-to` with a fully transparent end is a gradient to
+/// transparent (it used to turn the gradient off: the box was all red),
+/// and the fade keeps the start's color (no gray in the middle).
+#[test]
+fn a_gradient_to_transparent_fades_out() {
+    for end in ["transparent", "#ff000000", "#00000000"] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&format!(r##"<box style="background-color: #000000; padding: 0"><box style="width: 40; height: 100; background-color: #ff0000; background-gradient-to: {end}"/></box>"##)).unwrap();
+        ui.set_root(root).unwrap();
+        let s = ui.render(40, 100, 1.0);
+        let (red, green) = (|y: u32| (s.pixel(20, y) >> 16) & 0xFF, |y: u32| (s.pixel(20, y) >> 8) & 0xFF);
+        assert!(red(2) > 240, "{end}: red at the top");
+        assert!(red(97) < 16, "{end}: clear at the bottom ({:#x})", s.pixel(20, 97));
+        assert!((100..160).contains(&red(50)) && green(50) == 0, "{end}: half red in the middle ({:#x})", s.pixel(20, 50));
+    }
+    // no gradient set, or `none`: one color
+    for style in ["", "background-gradient-to: none"] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&format!(r##"<box style="width: 40; height: 100; background-color: #ff0000; {style}"/>"##)).unwrap();
+        ui.set_root(root).unwrap();
+        assert_eq!(ui.render(40, 100, 1.0).pixel(20, 97), 0xFFFF_0000, "{style}");
+    }
+}
+
+/// The game HUD's inventory: a panel that came in with a transform
+/// animation, slots with text in it (one scaled), and an opaque tooltip
+/// with a z-index over the slots. During and after the animation the
+/// tooltip covers the slots' text, and the list made from kept pieces
+/// draws what a list made from scratch draws.
+#[test]
+fn an_opaque_tooltip_covers_a_panel_that_ran_a_transform_animation() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "hud",
+        r##"
+        .overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; align-items: center; justify-content: center;
+                   background-color: #02050ab8; animation: fade 180ms ease-out }
+        .panel { position: relative; flex-direction: row; flex-wrap: wrap; gap: 4; width: 200; padding: 10;
+                 background-color: #101820; animation: rise 240ms ease-out }
+        .slot { width: 40; height: 40; align-items: center; justify-content: center; background-color: #ffffff06;
+                transition: transform 120ms ease-out }
+        .slot text { color: #ffffff; font-size: 14 }
+        .slot.selected { transform: scale(1.04) }
+        .tip { position: absolute; z-index: 10; left: 10; top: 10; width: 200; height: 120; background-color: #0d151e }
+        @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+        @keyframes rise { from { transform: translateY(12px); opacity: 0 } to { transform: translateY(0px); opacity: 1 } }
+        "##,
+    )
+    .unwrap();
+    let slots: String = (0..8).map(|i| format!(r#"<box class="slot{}"><text>S{i}</text></box>"#, if i == 1 { " selected" } else { "" })).collect();
+    let root = ui.load_markup(&format!(r#"<box style="width: 300; height: 200"><box class="overlay"><box class="panel">{slots}</box><box class="tip"/></box></box>"#)).unwrap();
+    ui.set_root(root).unwrap();
+    let tip = ui.select(".tip").unwrap()[0];
+    let mut window = Surface::new(300, 200);
+    let mut damage = Vec::new();
+    for step in 0..40 {
+        ui.set_time(step as f64 * 0.016);
+        if step == 20 {
+            // the selection moves (a transition of the scale)
+            let all = ui.select(".slot").unwrap();
+            ui.set_class(all[1], "selected", false).unwrap();
+            ui.set_class(all[2], "selected", true).unwrap();
+        }
+        ui.render_changes_into(&mut window, 1.0, &mut damage);
+        let r = ui.screen_rect(tip).unwrap();
+        let (px, stride) = window.pixels();
+        let colors: std::collections::HashSet<u32> =
+            ((r.y + 2.0) as u32..(r.y + r.height - 2.0) as u32).flat_map(|y| ((r.x + 2.0) as u32..(r.x + r.width - 2.0) as u32).map(move |x| (x, y))).map(|(x, y)| px[(y * stride + x) as usize]).collect();
+        // (while the overlay fades in, the tooltip fades with it)
+        assert!(step < 16 || colors.len() == 1, "step {step}: something shows through the tooltip: {:x?}", colors.iter().take(6).collect::<Vec<_>>());
+        let kept = ui.display_list().clone();
+        assert_eq!(kept.flatten().cmds, ui.flat_display_list().flatten().cmds, "step {step}: kept pieces differ");
+    }
+}
+
+/// While a box grows (here its width, by a keyframe animation), it and the
+/// text in it are drawn off the pixel grid: the box is not snapped and the
+/// text is unhinted (placed on quarter pixels), so centred text glides
+/// with the box instead of jumping a pixel now and then. At rest the
+/// text is hinted and sharp again. The same goes for a font size that
+/// animates.
+#[test]
+fn text_in_a_growing_box_is_drawn_off_the_grid_until_it_rests() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "#shelf { width: 100; height: 40; align-items: center; justify-content: center; animation: grow 1s ease-in-out }
+         #word { font-size: 14; transition: font-size 500ms }
+         #word.big { font-size: 30 }
+         @keyframes grow { from { width: 100 } to { width: 301 } }",
+    )
+    .unwrap();
+    let root = ui.load_markup(r#"<box><box id="shelf"><text>centred</text></box><text id="word">grows</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let hinted = |ui: &mut Ui| -> Vec<bool> {
+        ui.update(400.0, 200.0);
+        ui.display_list().flatten().cmds.iter().filter_map(|c| if let rf_render::Cmd::Glyphs { render, .. } = c { Some(render.hint) } else { None }).collect()
+    };
+    ui.set_time(0.0);
+    assert_eq!(hinted(&mut ui), [false, true], "the box grows: its text is unhinted");
+    ui.set_time(0.5);
+    let word = ui.find("word").unwrap();
+    ui.set_class(word, "big", true).unwrap();
+    assert_eq!(hinted(&mut ui), [false, false], "the size animates");
+    ui.set_time(2.0);
+    assert_eq!(hinted(&mut ui), [true, true], "at rest, sharp");
+}
+
+#[test]
+fn a_press_sets_the_press_point_in_the_nodes_own_box() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "a",
+        ".scroller { width: 100; height: 50; overflow: scroll; flex-direction: column; align-items: flex-start }
+         .spacer { height: 100; flex-shrink: 0 }
+         .b { width: 80; height: 40; flex-shrink: 0; margin-left: 10; transform: translateX(5px) }
+         .b:active { background-color: #ff0000 }
+         .dot { position: absolute; width: 2; height: 2; left: calc(var(--press-x, 0px) - 1px); top: calc(var(--press-y, 0px) - 1px) }",
+    )
+    .unwrap();
+    let root = ui.load_markup(r#"<box class="scroller"><box class="spacer"/><box class="b" id="b"><box class="dot" id="d"/></box></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    ui.set_scroll_offset(root, 0.0, 60.0);
+    ui.update(100.0, 100.0);
+    let (b, d) = (ui.find("b").unwrap(), ui.find("d").unwrap());
+    assert_eq!(ui.css_var(b, "--press-x"), None, "no press yet");
+    // the button is at x 10 + 5 (its transform) and y 100 - 60 (the scroll)
+    let press = |ui: &mut Ui, x: f32, y: f32| {
+        ui.input(Input::PointerMove { x, y });
+        ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+        ui.update(100.0, 100.0);
+    };
+    press(&mut ui, 35.0, 45.0);
+    assert_eq!((ui.css_var(b, "--press-x"), ui.css_var(b, "--press-y")), (Some("20px"), Some("5px")));
+    assert_eq!(ui.css_var(d, "--press-x"), Some("20px"), "the children inherit it");
+    assert_eq!(ui.css_var(root, "--press-x"), None, "no :active rule styles the scroller: it gets nothing");
+    let (dot, button) = (ui.layout(d).unwrap().rect, ui.layout(b).unwrap().rect);
+    assert_eq!((dot.x - button.x, dot.y - button.y), (19.0, 4.0), "a child is placed at the point");
+    // the release keeps the point (a fade-out starts there); the next press moves it
+    ui.input(Input::PointerUp { x: 35.0, y: 45.0, button: PointerButton::Primary });
+    ui.update(100.0, 100.0);
+    assert_eq!(ui.css_var(d, "--press-x"), Some("20px"));
+    press(&mut ui, 80.5, 48.0);
+    assert_eq!((ui.css_var(d, "--press-x"), ui.css_var(d, "--press-y")), (Some("65.5px"), Some("8px")));
 }

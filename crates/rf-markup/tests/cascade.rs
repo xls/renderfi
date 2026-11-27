@@ -387,21 +387,21 @@ fn toolbar_example() {
     let tb = ix.cascade(t.el(toolbar), vp, &[], &Vars::new());
     let d = |c: &Cascaded| c.declarations.iter().map(|(n, v)| format!("{n}: {v}")).collect::<Vec<_>>().join("; ");
     // a shorthand shows as its single properties, also one with var()
-    assert_eq!(d(&tb), "background-color: #1d1f23; background-gradient-to: transparent; background-image: none; display: flex; gap: 4px");
+    assert_eq!(d(&tb), "background-color: #1d1f23; background-gradient-to: none; background-image: none; display: flex; gap: 4px");
 
     let save = ix.cascade(t.el(buttons[0]), vp, &[], &tb.vars);
     // (the `background: var(--accent)` of the hover rule wins over the
     // parts of the weaker `background: transparent`)
-    assert_eq!(d(&save), "background-color: #4a8cff; background-gradient-to: transparent; background-image: none; color: white; font-weight: bold; padding: 4px 8px");
+    assert_eq!(d(&save), "background-color: #4a8cff; background-gradient-to: none; background-image: none; color: white; font-weight: bold; padding: 4px 8px");
 
     let open_inline = parse_declarations("--fg: #fff").unwrap();
     let open = ix.cascade(t.el(buttons[1]), vp, &open_inline, &tb.vars);
-    assert_eq!(d(&open), "background-color: transparent; background-gradient-to: transparent; background-image: none; color: #fff; padding: 4px 8px");
+    assert_eq!(d(&open), "background-color: transparent; background-gradient-to: none; background-image: none; color: #fff; padding: 4px 8px");
 
     t.nodes[buttons[2]].state = state::HOVER;
     let quit = ix.cascade(t.el(buttons[2]), vp, &[], &tb.vars);
     // (the parts of the weaker `background: var(--accent)` lose)
-    assert_eq!(d(&quit), "background-color: transparent; background-gradient-to: transparent; background-image: none; color: #ddd; opacity: 0.5; padding: 4px 8px");
+    assert_eq!(d(&quit), "background-color: transparent; background-gradient-to: none; background-image: none; color: #ddd; opacity: 0.5; padding: 4px 8px");
 
     let narrow = (500.0, 600.0);
     let tb = ix.cascade(t.el(toolbar), narrow, &[], &Vars::new());

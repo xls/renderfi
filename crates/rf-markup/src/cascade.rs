@@ -4,7 +4,7 @@
 
 use crate::invalidation::{AncestorFilter, Sets, ancestor_hashes};
 use crate::selector::matches;
-use crate::{Cascaded, Combinator, Compound, Declaration, Element, MatchedRule, Material, MediaQuery, Mode, PseudoClass, Reach, Selector, Stylesheet, Vars, state};
+use crate::{Cascaded, Combinator, Compound, Declaration, Element, MatchedRule, MediaQuery, PseudoClass, Reach, Selector, Stylesheet, Vars, state};
 
 use rf_util::FastMap as FxMap;
 
@@ -272,7 +272,7 @@ fn layer(sel: &Selector) -> u64 {
 }
 
 impl Index {
-    pub(crate) fn new(sheets: &[Stylesheet], mode: Mode, material: Material, supports: &dyn Fn(&str, &str) -> bool) -> Index {
+    pub(crate) fn new(sheets: &[Stylesheet], env: crate::MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> Index {
         let mut ix = Index::default();
         // (a later rule for the same name wins)
         for rule in sheets.iter().flat_map(|s| &s.properties) {
@@ -290,12 +290,9 @@ impl Index {
         let split = crate::shorthand::families(sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.declarations));
         let rules = sheets.iter().enumerate().flat_map(|(s, sheet)| sheet.rules.iter().enumerate().map(move |(i, r)| ((s as u32, i as u32), r, sheet.scope)));
         for (origin, rule, scope) in rules {
-            // rules for another mode are not indexed at all
-            if rule.media.and_then(|m| m.mode).is_some_and(|wanted| !mode.fits(wanted)) {
-                continue;
-            }
-            // nor are rules for another material of the window
-            if rule.media.and_then(|m| m.material).is_some_and(|wanted| !wanted.fits(material)) {
+            // rules for another mode, motion setting or window material are
+            // not indexed at all
+            if rule.media.is_some_and(|m| !env.fits(&m)) {
                 continue;
             }
             // nor are rules in an `@supports` block that does not hold

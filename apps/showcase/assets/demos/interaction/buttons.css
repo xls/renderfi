@@ -1,6 +1,11 @@
 /* Micro-interactions: lift on hover, a press that sinks, a ripple from
    ::after, and a focus ring for the keyboard (:focus-visible). Press
-   Tab to see the rings. */
+   Tab to see the rings.
+   The ripple: a press gives the button --press-x and --press-y (the
+   point in its box), and ::after starts there. While the button is held,
+   a keyframe animation grows the circle from nothing. On release the
+   circle keeps its full size and fades out. overflow: hidden clips it to
+   the rounded corners. */
 .i-buttons .btn {
   height: 40; padding: 0 20; border-radius: 8; border-width: 0; background-color: var(--accent);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
@@ -13,11 +18,13 @@
 .i-buttons .press:active { transform: translateY(0px) scale(0.92) }
 .i-buttons .ripple { overflow: hidden }
 .i-buttons .ripple::after {
-  content: ""; position: absolute; left: 50%; top: 50%; width: 20; height: 20; margin: -10 0 0 -10;
-  border-radius: 10; background-color: #ffffff; opacity: 0; transform: scale(0);
-  transition: transform 500ms ease-out, opacity 500ms ease-out;
+  content: ""; position: absolute; width: 40; height: 40; border-radius: 20;
+  left: calc(var(--press-x, 50%) - 20px); top: calc(var(--press-y, 50%) - 20px);
+  background-color: #ffffff; opacity: 0; transform: scale(8);
+  transition: opacity 600ms ease-out;
 }
-.i-buttons .ripple:active::after { opacity: 0.35; transform: scale(9); transition: none }
+.i-buttons .ripple:active::after { opacity: 0.35; transition: none; animation: ripple-grow 400ms ease-out }
+@keyframes ripple-grow { from { transform: scale(0) } to { transform: scale(8) } }
 .i-buttons .ghost { background-color: transparent; border-width: 2; border-color: var(--accent); box-shadow: none }
 .i-buttons .ghost text { color: var(--accent) }
 .i-buttons .ghost:hover { background-color: var(--accent) }

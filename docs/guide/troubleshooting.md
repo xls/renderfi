@@ -161,10 +161,13 @@ CSS: width: wide: expected a length value, got string
 
 The full list of what is and is not supported is in [CSS](css.md#what-is-not-supported).
 
-### `flex: 1` does nothing, and no warning
+### `flex: 1` does nothing
 
-`flex` is not a property. Because the name is a known word, a stylesheet drops it without a warning. Write `flex-grow: 1`. The same goes for any unsupported shorthand whose name is also a value (`grid`, `row`, `wrap`...).
-Setting it from code is an error: `ui.set(node, "flex", "1")` returns `Err`.
+`flex: 1` works: it is `flex-grow: 1; flex-shrink: 1; flex-basis: 0%`. A child only grows into free space along its parent's main axis. Check these:
+
+- The default `display` is `flex` with `flex-direction: row`. To grow in height, give the parent `flex-direction: column`.
+- The parent must have room to share. A column with no height (and no parent that stretches it) is only as tall as its content, so there is nothing to grow into. Give the parent a size, or `flex: 1` too.
+- A `width` or `height` on the child does not stop it from growing, but a `max-width` or `max-height` does.
 
 ### `var()` has no effect
 

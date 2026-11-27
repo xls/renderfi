@@ -56,12 +56,12 @@ pub fn orders_action(ui: &mut Ui, grid: NodeId, a: &Action, clipboard: &mut Stri
             GridEvent::Change { row, col, new, .. } => format!("row {row}, column {col} is now {new:?}"),
             GridEvent::Sort { column, order } => format!("sorted by {column:?} {order:?}"),
             GridEvent::Select => format!("active cell: {:?}", datagrid::selection(ui, grid).active),
-            // a real app calls window.set_clipboard(&text) here ...
+            // (in a window rf-app serves the clipboard by itself; this app
+            // keeps it in a String: `ui.set_clipboard_keys(false)`)
             GridEvent::Copy(text) | GridEvent::Cut(text) => {
                 *clipboard = text;
                 continue;
             }
-            // ... and window.request_clipboard(), then pastes when the text arrives
             GridEvent::Paste => format!("pasted {} cells", datagrid::paste(ui, grid, clipboard)),
             _ => continue,
         };
@@ -176,6 +176,8 @@ fn orders_table() {
     let grid = h.ui.find("orders").unwrap();
     datagrid::set_source(&mut h.ui, grid, Box::new(orders()));
     h.frame();
+    // the app keeps the clipboard itself (see orders_action)
+    h.ui.set_clipboard_keys(false);
     let mut clipboard = String::new();
     let none = Modifiers::default();
     let ctrl = Modifiers { ctrl: true, ..Default::default() };

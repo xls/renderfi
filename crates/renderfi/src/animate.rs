@@ -1,4 +1,4 @@
-//! CSS transitions.
+//! CSS transitions, keyframe animations and layout glides ([`Glides`]).
 //!
 //! Styles are computed as usual. Then, for each node with a `transition`
 //! value, the new computed style is compared with the last one, field by
@@ -13,6 +13,7 @@ use rf_core::effects::{Blend, ClipPath, FilterList, MaskImage};
 use rf_core::style::{ComputedStyle, TransformList, TransformOrigin};
 use rf_layout::{Dimension, Edges};
 use crate::custom::Typed;
+use rf_util::FastMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -33,6 +34,9 @@ enum Target {
     Field(usize),
     /// A custom property (it moves when `@property` gives it a type).
     Var(Arc<str>),
+    /// `layout`: the node glides when the layout moves it (see [`Glides`]).
+    /// Not part of `all`: a glide is asked for by name.
+    Layout,
 }
 
 impl Target {
@@ -44,7 +48,7 @@ impl Target {
         match self {
             Target::All => true,
             Target::Var(v) => &**v == name,
-            Target::Field(_) => false,
+            Target::Field(_) | Target::Layout => false,
         }
     }
 }
@@ -160,6 +164,7 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
             // `none`: no transitions (a rule that turns off the ones of another)
             "none" => continue,
             "all" => Target::All,
+            "layout" => Target::Layout,
             name if name.len() > 2 && name.starts_with("--") => Target::Var(Arc::from(name)),
             name => match FIELDS.iter().position(|f| f.name == name) {
                 Some(f) => Target::Field(f),
@@ -1352,6 +1357,162 @@ impl CodeMoves {
             }
             moving
         });
+    }
+}
+
+// ---- layout glides ------------------------------------------------------------
+
+/// How a node glides to a new place: the `layout` entry of its
+/// `transition` list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GlideSpec {
+    duration: f64,
+    delay: f64,
+    easing: Easing,
+}
+
+/// The `layout` entry of a transition list (the last one wins), if any.
+pub(crate) fn layout_glide(specs: &[Transition]) -> Option<GlideSpec> {
+    specs.iter().rev().find(|s| s.target == Target::Layout).map(|s| GlideSpec { duration: s.duration, delay: s.delay, easing: s.easing })
+}
+
+/// Layout glides: `transition: layout 250ms ease`.
+///
+/// When the layout puts a node that asks for it at another place in its
+/// parent, the node is drawn at its old place first and glides to the new
+/// one. This is paint only, like a `translate` transform: the layout is
+/// done once, at the new place; each frame only moves the drawing of the
+/// node and its subtree by an offset that goes to zero. Hit tests use the
+/// new place.
+///
+/// - The place is measured in the parent. When the parent moves, its
+///   children go with it (and glide with it when the parent glides); a
+///   child glides by itself only when its place in the parent changes.
+/// - A box with no size before or after (0 wide or 0 high, or hidden)
+///   does not glide: there is nothing to see at the old place.
+/// - A move during a glide starts a new glide from where the node is
+///   drawn now, with no second delay.
+/// - With reduced motion (`Ui::set_reduced_motion`) nodes jump.
+///
+/// Only nodes with a `layout` transition are in the maps: for all other
+/// nodes this costs one check of an empty map.
+#[derive(Default)]
+pub(crate) struct Glides {
+    /// The nodes that ask for glides: how they glide, and their last box
+    /// in the parent (x, y, width, height; None: no place yet).
+    nodes: FastMap<NodeId, (GlideSpec, Option<[f32; 4]>)>,
+    /// The glides that run now.
+    runs: FastMap<NodeId, Glide>,
+}
+
+/// One running glide.
+struct Glide {
+    /// The offset from the new place at the start.
+    from: (f32, f32),
+    start: f64,
+    spec: GlideSpec,
+    /// The offset the node is drawn at now.
+    now: (f32, f32),
+}
+
+impl Glide {
+    /// The offset at `now`, and whether the glide is over.
+    fn at(&self, now: f64) -> ((f32, f32), bool) {
+        let t = ((now - self.start - self.spec.delay) / self.spec.duration).clamp(0.0, 1.0) as f32;
+        if t >= 1.0 {
+            return ((0.0, 0.0), true);
+        }
+        let k = 1.0 - self.spec.easing.apply(t);
+        ((self.from.0 * k, self.from.1 * k), false)
+    }
+}
+
+impl Glides {
+    /// No node asks for glides.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// The transition list of `node` gives this (None: no `layout` entry).
+    /// True when a running glide stopped: the node jumps to its place.
+    pub fn set(&mut self, node: NodeId, spec: Option<GlideSpec>) -> bool {
+        match spec {
+            Some(spec) => {
+                self.nodes.entry(node).and_modify(|n| n.0 = spec).or_insert((spec, None));
+                false
+            }
+            None if !self.nodes.is_empty() => self.nodes.remove(&node).is_some() && self.runs.remove(&node).is_some(),
+            None => false,
+        }
+    }
+
+    /// The layout gave `node` the box `local` in its parent (x, y, width,
+    /// height). True when the node's drawing changed: a glide started or
+    /// stopped.
+    pub fn moved(&mut self, node: NodeId, local: [f32; 4], now: f64, reduced: bool) -> bool {
+        let Some((spec, last)) = self.nodes.get_mut(&node) else { return false };
+        let Some(last) = last.replace(local) else { return false };
+        if (last[0], last[1]) == (local[0], local[1]) {
+            return false;
+        }
+        let empty = |b: [f32; 4]| b[2] <= 0.0 || b[3] <= 0.0;
+        if reduced || empty(last) || empty(local) {
+            return self.runs.remove(&node).is_some();
+        }
+        // from where it is drawn now: a running glide goes on from there
+        let running = self.runs.get(&node).map(|g| g.at(now).0);
+        let shown = running.unwrap_or((0.0, 0.0));
+        let from = (last[0] + shown.0 - local[0], last[1] + shown.1 - local[1]);
+        let start = if running.is_some() { now - spec.delay } else { now };
+        self.runs.insert(node, Glide { from, start, spec: *spec, now: from });
+        true
+    }
+
+    /// Move the running glides on to `now`. `touch` gets each node whose
+    /// drawing changed. True while a glide runs.
+    pub fn step(&mut self, now: f64, mut touch: impl FnMut(NodeId)) -> bool {
+        if self.runs.is_empty() {
+            return false;
+        }
+        self.runs.retain(|n, g| {
+            let (off, done) = g.at(now);
+            if off != g.now {
+                g.now = off;
+                touch(*n);
+            }
+            !done
+        });
+        !self.runs.is_empty()
+    }
+
+    /// How far `node` is drawn from its place in the layout (None: it
+    /// does not glide now).
+    #[inline]
+    pub fn offset(&self, node: NodeId) -> Option<(f32, f32)> {
+        if self.runs.is_empty() { None } else { self.runs.get(&node).map(|g| g.now) }
+    }
+
+    /// `node` has no place any more: when it gets one again it does not
+    /// glide there.
+    pub fn unplaced(&mut self, node: NodeId) {
+        if let Some(n) = self.nodes.get_mut(&node) {
+            n.1 = None;
+            self.runs.remove(&node);
+        }
+    }
+
+    /// Forget `node` (it left the tree).
+    pub fn forget(&mut self, node: NodeId) {
+        if !self.nodes.is_empty() {
+            self.nodes.remove(&node);
+            self.runs.remove(&node);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.nodes.clear();
+        self.runs.clear();
     }
 }
 

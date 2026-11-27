@@ -114,9 +114,9 @@ number-field:disabled, combo-box:disabled, segmented:disabled { opacity: 0.45 }
 /* toolbar: flat buttons that darken */
 toolbar { gap: 3; padding: 3 }
 toolbar > button { height: 24; padding: 0 8; border-radius: 6; border-color: transparent; background-color: transparent;
-                   background-gradient-to: transparent; box-shadow: none }
+                   background-gradient-to: none; box-shadow: none }
 toolbar > button:hover { background-color: var(--hover) }
-toolbar > button:active { background-color: var(--pressed); background-gradient-to: transparent }
+toolbar > button:active { background-color: var(--pressed); background-gradient-to: none }
 toolbar > button:checked { background-color: var(--pressed); color: var(--fg) }
 toolbar > button:focus { border-color: transparent }
 toolbar > button:focus-visible { box-shadow: 0 0 0 3px var(--focus-ring) }
@@ -301,4 +301,4 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 
 /* data-grid editors */
 .grid-editor { border-color: var(--accent-top) }
-select.grid-editor { background-gradient-to: transparent; box-shadow: none; border-radius: 0 }
+select.grid-editor { background-gradient-to: none; box-shadow: none; border-radius: 0 }

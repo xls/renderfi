@@ -113,13 +113,14 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
     let border = ps.border_sides().map(|(width, color, line)| BorderSide { width, color: with_opacity(color, op), style: border_style(line) });
     outer_shadows(dl, ps, d, args);
 
-    let base = if ps.gradient_to >> 24 != 0 {
+    let base = match gradient_ends(ps) {
         // the old two color gradient, top to bottom
         // (exact points: `styled_box` knows this one as the plain gradient)
-        let middle = r.x + r.width * 0.5;
-        BoxFill::Linear { from: (middle, r.y), to: (middle, r.y + r.height), stops: [(0.0, with_opacity(ps.background, op)), (1.0, with_opacity(ps.gradient_to, op))].into(), repeating: false }
-    } else {
-        BoxFill::Solid(with_opacity(ps.background, op))
+        Some((top, bottom)) => {
+            let middle = r.x + r.width * 0.5;
+            BoxFill::Linear { from: (middle, r.y), to: (middle, r.y + r.height), stops: [(0.0, with_opacity(top, op)), (1.0, with_opacity(bottom, op))].into(), repeating: false }
+        }
+        None => BoxFill::Solid(with_opacity(ps.background, op)),
     };
     let has_inset = d.shadows.iter().any(|s| s.inset);
     if d.layers.is_empty() && !has_inset {
@@ -137,6 +138,18 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
     paint_outline(dl, ps, d, args);
 }
 
+/// The top and bottom colors of the old two color gradient
+/// (`background-gradient-to`), or `None` when the box has none. A
+/// transparent end is the other end's color with no alpha, so the fade
+/// does not pass through gray.
+pub(crate) fn gradient_ends(ps: &PaintStyle) -> Option<(u32, u32)> {
+    if ps.gradient_to == 0 {
+        return None;
+    }
+    let clear = |c: u32, other: u32| if c >> 24 == 0 { other & 0x00FF_FFFF } else { c };
+    Some((clear(ps.background, ps.gradient_to), clear(ps.gradient_to, ps.background)))
+}
+
 /// The padding box of the border box `r`: inside the border.
 fn padding_box(ps: &PaintStyle, r: &Rect) -> Rect {
     let w = ps.border_sides().map(|s| s.0);
@@ -148,7 +161,7 @@ fn padding_box(ps: &PaintStyle, r: &Rect) -> Rect {
 /// Under a box one can see through, it is cut out, as in CSS.
 pub(crate) fn outer_shadows(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &BoxArgs) {
     let (r, op) = (args.rect, args.opacity);
-    let hides = op >= 1.0 && ps.background >> 24 == 0xFF && matches!(ps.gradient_to >> 24, 0 | 0xFF);
+    let hides = op >= 1.0 && ps.background >> 24 == 0xFF && (ps.gradient_to == 0 || ps.gradient_to >> 24 == 0xFF);
     for s in d.shadows.iter().rev().filter(|s| !s.inset) {
         let mut shadow = BoxShadow::outer(r, radii(ps), s.dx, s.dy, s.blur, s.spread, with_opacity(s.color, op));
         if hides {

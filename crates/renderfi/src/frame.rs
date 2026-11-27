@@ -83,6 +83,12 @@ pub struct NodeLayout {
     pub is_span: bool,
     /// A transition or animation is changing the `transform` in this frame.
     pub transform_animating: bool,
+    /// A transition or animation is changing a property that moves or
+    /// sizes boxes (`width`, `font-size`, ...) in this frame. The node and
+    /// what is in it are drawn off the pixel grid while it does (text
+    /// unhinted, on quarter pixels), so they move smoothly; at rest they
+    /// are sharp on the grid again.
+    pub layout_animating: bool,
     /// The node has a place in the layout. False for a node that only has
     /// a style so far (`FrameState::layout` does not show it).
     pub(crate) placed: bool,
@@ -451,6 +457,8 @@ pub(crate) struct StyleInputs<'a> {
     pub native: Option<&'a RefCell<crate::native::NativeStore>>,
     /// The focused node (native widgets ask for it).
     pub focused: Option<NodeId>,
+    /// The user asked for less motion: layout glides jump.
+    pub reduced_motion: bool,
 }
 
 #[derive(Default)]
@@ -556,6 +564,8 @@ pub(crate) struct FrameState {
     animator: Animator,
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
+    /// Nodes that glide to a new place (`transition: layout ...`).
+    glides: crate::animate::Glides,
     /// A transition is running: the next update must restyle.
     animating: bool,
     /// Every style may have changed (stylesheets): restyle all nodes.
@@ -587,6 +597,12 @@ pub(crate) struct FrameState {
     child_vars: FastMap<NodeId, (Arc<Vars>, Arc<Vars>)>,
     /// CSS variables in effect at each node (by node index), for reuse.
     vars: Vec<Option<Arc<Vars>>>,
+    /// `--press-x` and `--press-y` of the nodes a press gave them (see
+    /// `press_point`), as declarations set on the node itself. They stay
+    /// after the release, so that a fade-out still starts at the point.
+    press: FastMap<NodeId, Arc<[Declaration]>>,
+    /// Nodes whose press point changed: their selectors are matched again.
+    press_dirty: Vec<NodeId>,
     /// CSS text -> typed value, per node type and property. The same few
     /// declarations repeat on many nodes and every frame; parse them once.
     converted: FastMap<(TypeId, Atom), FastMap<String, Option<Converted>>>,
@@ -1015,10 +1031,9 @@ fn ring(outer: Rect, inner: Rect) -> [Rect; 4] {
 /// The box of a node without decorations: its background and border.
 #[inline]
 fn plain_box(dl: &mut DisplayList, ps: &rf_core::style::PaintStyle, r: Rect, op: f32) {
-    let fill = if ps.gradient_to >> 24 != 0 {
-        Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))
-    } else {
-        Fill::Solid(with_opacity(ps.background, op))
+    let fill = match crate::deco::gradient_ends(ps) {
+        Some((top, bottom)) => Fill::VerticalGradient(with_opacity(top, op), with_opacity(bottom, op)),
+        None => Fill::Solid(with_opacity(ps.background, op)),
     };
     let border = with_opacity(ps.border_color, op);
     // Under an opaque border, end the background in the middle of
@@ -1440,9 +1455,11 @@ pub(crate) fn mask_text(text: &str) -> String {
     out
 }
 
-/// A byte offset in `text` as a byte offset in its dots.
+/// A byte offset in `text` as a byte offset in its dots. (An offset kept
+/// from an older text, inside a character now, counts from the start of
+/// that character.)
 pub(crate) fn mask_offset(text: &str, i: usize) -> usize {
-    text[..i.min(text.len())].chars().count() * MASK.len_utf8()
+    text[..text.floor_char_boundary(i)].chars().count() * MASK.len_utf8()
 }
 
 /// A byte offset in the dots of `text` as a byte offset in `text`.
@@ -2495,6 +2512,7 @@ impl FrameState {
         self.chunks.clear();
         self.root = None;
         self.count = 0;
+        self.glides.clear();
         self.kept.drop_all();
     }
 
@@ -2537,9 +2555,13 @@ impl FrameState {
             if self.layouts.get(i).is_some_and(|l| l.as_ref().is_some_and(|l| l.id == n)) {
                 self.layouts[i] = None;
                 self.kept.forget(n);
+                self.glides.forget(n);
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
+                if !self.press.is_empty() {
+                    self.press.remove(&n);
+                }
                 let local = self.local.get_mut();
                 if let Some(l) = local.rects.get_mut(i) {
                     *l = None;
@@ -2676,7 +2698,8 @@ impl FrameState {
     /// tree's list of such changes, with the old values), a state (hover,
     /// focus...), a child list. `dirty`: nodes to match again with their
     /// subtrees; `states`: state bits that changed per node.
-    fn mark_changes(&self, ctx: &Context, pass: &mut StylePass, root: NodeId, same_size: bool, dirty: &FastSet<NodeId>, states: &FastMap<NodeId, u32>) {
+    #[allow(clippy::too_many_arguments)]
+    fn mark_changes(&self, ctx: &Context, pass: &mut StylePass, root: NodeId, same_size: bool, dirty: &FastSet<NodeId>, states: &FastMap<NodeId, u32>, press: &[NodeId]) {
         use rf_core::tree::dirty::{CHILDREN, SELECTORS};
         let names = pass.names.clone();
         let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated };
@@ -2718,6 +2741,9 @@ impl FrameState {
         }
         for &id in dirty {
             *pass.marks.entry(id).or_insert(0) |= MATCH_ALL;
+        }
+        for &id in press {
+            *pass.marks.entry(id).or_insert(0) |= MATCH;
         }
         if !same_size {
             pass.todo.push(root);
@@ -2857,8 +2883,13 @@ impl FrameState {
             matched.iter().for_each(|m| h.write_u32(m.1));
             h.finish()
         };
+        // (a node with a press point has its own declarations: its sheet is not shared)
+        let press = match self.press.is_empty() {
+            true => None,
+            false => self.press.get(&node).cloned(),
+        };
         let same = |s: &&Arc<Sheet>| s.ty == ty && Arc::ptr_eq(&s.parent_vars, parent_vars) && s.rules.len() == matched.len() && s.rules.iter().zip(&matched).all(|(a, b)| *a == b.1);
-        if let Some(sheet) = self.sheet_cache.get(&key).and_then(|list| list.iter().find(same)) {
+        if let Some(sheet) = self.sheet_cache.get(&key).filter(|_| press.is_none()).and_then(|list| list.iter().find(same)) {
             let sheet = sheet.clone();
             pass.rules = matched;
             if !self.inheriting.is_empty() {
@@ -2866,14 +2897,15 @@ impl FrameState {
             }
             return sheet;
         }
-        let mut decls = std::mem::take(&mut pass.decls);
-        let own_vars = index.cascade_matched(&matched, &[], parent_vars, &mut decls);
-        let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
-        let mut inherits = false;
-        for (name, value) in decls.drain(..) {
-            self.convert_decl(ctx, node, ty, name, value, &mut pass.warnings, &mut inherits, &mut vals);
-        }
-        pass.decls = decls;
+        let (own_vars, vals, inherits) = match &press {
+            None => {
+                let mut decls = std::mem::take(&mut pass.decls);
+                let out = self.cascade_values(ctx, index, &matched, &[], parent_vars, node, ty, &mut pass.warnings, &mut decls);
+                pass.decls = decls;
+                out
+            }
+            Some(own) => self.cascade_values(ctx, index, &matched, own, parent_vars, node, ty, &mut pass.warnings, &mut Vec::new()),
+        };
         if inherits {
             self.inheriting.insert(node);
         } else if !self.inheriting.is_empty() {
@@ -2884,7 +2916,7 @@ impl FrameState {
         let sheet = Arc::new(Sheet { rules: matched.iter().map(|m| m.1).collect(), ty, values: vals.into(), parent_vars: parent_vars.clone(), vars });
         pass.rules = matched;
         // (a value read from a node above is this node's alone)
-        if !inherits {
+        if !inherits && press.is_none() {
             if self.sheet_cache_len >= SHEET_CACHE_MAX {
                 self.sheet_cache.clear();
                 self.sheet_cache_len = 0;
@@ -2980,14 +3012,61 @@ impl FrameState {
         let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
         let mut matched = Vec::new();
         index.matching_into(el, pass.viewport, None, &mut matched);
-        let mut decls = Vec::new();
-        let own = index.cascade_matched(&matched, &strongest, &parent.vars, &mut decls);
         let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
-        let mut vals = Vec::with_capacity(decls.len());
-        for (name, value) in decls {
-            self.convert_decl(ctx, id, ty, name, value, &mut pass.warnings, &mut false, &mut vals);
-        }
+        // (the press point first: the moving values are stronger)
+        let strongest: Vec<Declaration> = self.press.get(&id).into_iter().flat_map(|p| p.iter().cloned()).chain(strongest).collect();
+        let (own, vals, _) = self.cascade_values(ctx, index, &matched, &strongest, &parent.vars, id, ty, &mut pass.warnings, &mut Vec::new());
         Some((vals.into(), own.map_or_else(|| parent.vars.clone(), Arc::new)))
+    }
+
+    /// The cascade of the rules `matched` and the `inline` declarations
+    /// for `node` (of type `ty`), converted: (the node's own variables,
+    /// the values, whether a value is read from a node above). `decls` is
+    /// scratch.
+    #[allow(clippy::too_many_arguments)]
+    fn cascade_values<'d>(
+        &mut self,
+        ctx: &Context,
+        index: &'d StyleIndex,
+        matched: &[(u64, u32)],
+        inline: &'d [Declaration],
+        parent_vars: &Vars,
+        node: NodeId,
+        ty: TypeId,
+        warnings: &mut Vec<String>,
+        decls: &mut Vec<(&'d str, Cow<'d, str>)>,
+    ) -> (Option<Vars>, Vec<(Atom, Value)>, bool) {
+        let own = index.cascade_matched(matched, inline, parent_vars, decls);
+        let mut vals = Vec::with_capacity(decls.len());
+        let mut inherits = false;
+        for (name, value) in decls.drain(..) {
+            self.convert_decl(ctx, node, ty, name, value, warnings, &mut inherits, &mut vals);
+        }
+        (own, vals, inherits)
+    }
+
+    /// A press at the window point (x, y) on `node`: the nodes from it up
+    /// whose `:active` state a rule reacts to (they are restyled for the
+    /// press anyway) get `--press-x` and `--press-y`, the point in px from
+    /// the top left corner of their border box, with the scrolling and the
+    /// transforms undone. Their subtrees inherit the values. Call it after
+    /// the press set the `:active` state (`invalidate_states`).
+    pub(crate) fn press_point(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) {
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            cur = ctx.node(n).and_then(|n| n.parent);
+            if self.state_changes.get(&n).is_none_or(|bits| bits & rf_markup::state::ACTIVE == 0) {
+                continue;
+            }
+            let (px, py) = self.point_in_box(ctx, scroll, n, x, y);
+            // (two decimals: enough for a pixel, and short text)
+            let decl = |name: &str, v: f32| Declaration { name: name.into(), value: format!("{}px", (v * 100.0).round() / 100.0), important: false, pos: Default::default() };
+            let own: Arc<[Declaration]> = Arc::new([decl("--press-x", px), decl("--press-y", py)]);
+            if self.press.get(&n).is_none_or(|old| **old != *own) {
+                self.press.insert(n, own);
+                self.press_dirty.push(n);
+            }
+        }
     }
 
     /// The value a CSS-wide keyword (see `css_wide`) stands for at `node`.
@@ -3149,6 +3228,12 @@ impl FrameState {
         let mut cs = style::compute_layered(ctx, id, &parent.text, values, &env, &mut pass.warnings);
         self.units_used |= env.used.get();
         if id == pass.root {
+            // A new `rem`: a node that uses it may sit below a node whose
+            // children inherit the same as before, where this walk stops.
+            // Style every node again in one more round (rare).
+            if self.root_font.to_bits() != cs.text.font_size.to_bits() && self.units_used & rf_core::LenEnv::REM != 0 {
+                self.style_dirty.insert(id);
+            }
             self.root_font = cs.text.font_size;
         }
         if !self.contained.is_empty() && self.contained.contains_key(&id) {
@@ -3171,7 +3256,7 @@ impl FrameState {
         // set on the node, else CSS, else the node type's own default
         let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
         let now = pass.inputs.now;
-        let (mut transform_animating, mut origin_animated) = (false, false);
+        let (mut transform_animating, mut origin_animated, mut layout_animating) = (false, false, false);
         let no_transform = cs.paint.transform.is_none();
         match &transition {
             Some(t) => {
@@ -3180,8 +3265,17 @@ impl FrameState {
                 let r = self.animator.apply(id, &mut cs, &specs, now, last);
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
+                layout_animating |= r.layout;
+                if self.glides.set(id, crate::animate::layout_glide(&specs)) {
+                    self.kept.touch(id);
+                }
             }
-            _ => self.animator.clear(id),
+            _ => {
+                self.animator.clear(id);
+                if self.glides.set(id, None) {
+                    self.kept.touch(id);
+                }
+            }
         }
         match &animation {
             Some(a) => {
@@ -3193,6 +3287,7 @@ impl FrameState {
                 self.units_used |= node_env.used.get() | font_env.used.get();
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
+                layout_animating |= r.layout;
                 origin_animated = r.origin;
             }
             _ => self.animator.stop_animations(id),
@@ -3226,7 +3321,17 @@ impl FrameState {
                 Some(c) => (c.names, c.inline_only, c.state) = (names, inline_only, u64::MAX),
                 None => {
                     let unknown = (f32::NAN, f32::NAN);
-                    let state = pass.inputs.index.map_or(0, |i| i.container_state(&names, unknown));
+                    // A node styled before that becomes a container: the
+                    // nodes inside were matched against another container
+                    // (or none), and this pass may not style them again.
+                    // The next look at the sizes styles them again. (A new
+                    // node's insides are styled after it, with this state.)
+                    let styled_before = self.layouts[i].as_ref().is_some_and(|l| l.id == id);
+                    let state = match pass.inputs.index {
+                        Some(_) if styled_before => u64::MAX,
+                        Some(index) => index.container_state(&names, unknown),
+                        None => 0,
+                    };
                     self.containers.insert(id, Container { names, inline_only, size: unknown, state });
                 }
             }
@@ -3329,7 +3434,7 @@ impl FrameState {
                 // list reads: a node styled again to the same values (below
                 // a hovered node, say) keeps its kept piece (kept.rs).
                 let same_vars = self.vars[i].as_ref().is_some_and(|v| Arc::ptr_eq(v, &vars));
-                if !(same_vars && *l.style == cs && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating) {
+                if !(same_vars && *l.style == cs && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
                     self.kept.touch(id);
                 }
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
@@ -3344,6 +3449,7 @@ impl FrameState {
                 l.edges = edges;
                 (l.inert, l.modal) = (inert, modal);
                 l.transform_animating = transform_animating;
+                l.layout_animating = layout_animating;
                 let equal = *l.style == cs;
                 let same = equal || same_layout(&l.style, &cs, whole_text);
                 if !equal {
@@ -3381,6 +3487,7 @@ impl FrameState {
                     decorations: None,
                     is_span: false,
                     transform_animating,
+                    layout_animating,
                     placed: false,
                     rare: None,
                 };
@@ -3491,7 +3598,7 @@ impl FrameState {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
         let same_tree = key == self.layout_key && !self.force;
         let paint_same = ctx.paint_version() == self.styled_paint;
-        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.layout_dirty.is_empty() {
+        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
             (self.stats.styled, self.stats.matched) = (0, 0);
@@ -3535,6 +3642,7 @@ impl FrameState {
         self.media = media;
         let dirty = std::mem::take(&mut self.style_dirty);
         let states = std::mem::take(&mut self.state_changes);
+        let press = std::mem::take(&mut self.press_dirty);
         self.force = false;
         self.restyle = false;
         self.layout_key = key;
@@ -3608,7 +3716,7 @@ impl FrameState {
             pass.marks.insert(root, MATCH_ALL);
             self.style_walk(ctx, &mut pass, root, top);
         } else {
-            self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states);
+            self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states, &press);
             // parents first, siblings next to each other (their walks share
             // the ancestors in the filter)
             let parent = |id: NodeId| ctx.node(id).and_then(|n| n.parent).unwrap_or(NodeId::NULL);
@@ -3705,6 +3813,7 @@ impl FrameState {
             if !self.lifted.is_empty() || !self.layers.is_empty() {
                 self.build_layers(ctx, root);
             }
+            self.step_glides(inputs.now);
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, ..Default::default() };
             return self.stats;
@@ -3876,6 +3985,7 @@ impl FrameState {
         if !self.lifted.is_empty() || !self.layers.is_empty() {
             self.build_layers(ctx, root);
         }
+        self.step_glides(inputs.now);
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
         if rf_trace::startup::on() {
@@ -3888,12 +3998,19 @@ impl FrameState {
         self.stats
     }
 
+    /// Move the layout glides on to `now` (paint only: nothing is laid out).
+    fn step_glides(&mut self, now: f64) {
+        let kept = &mut self.kept;
+        self.animating |= self.glides.step(now, |n| kept.touch(n));
+    }
+
     /// The lifted nodes of every stacking context, in paint order. A node
     /// is a stacking context when it is lifted itself (it has a z-index or
     /// is fixed), has an opacity below 1, a transform or an effect (`filter`,
     /// `clip-path`, ...: its picture is one layer); the root is one.
     /// A node with a z-index belongs to the nearest context above it; a
-    /// fixed node to the root.
+    /// fixed node to the root; a sticky node without a z-index to its
+    /// scroll container, if that comes first.
     fn build_layers(&mut self, ctx: &Context, root: NodeId) {
         let mut layers = std::mem::take(&mut self.layers);
         layers.clear();
@@ -3902,6 +4019,11 @@ impl FrameState {
             let Some(l) = self.layout(n) else { continue };
             let fixed = l.style.layout.position == L::Position::Fixed;
             let z = l.style.z_index.unwrap_or(0);
+            // A sticky node without a z-index stays in its scroll container
+            // (the nearest clipping node above it): drawn above the rest of
+            // the container's content, but below the container's scroll
+            // bar, which is drawn when the container is left.
+            let in_scroller = l.style.z_index.is_none() && self.sticky.contains(&n);
             let (mut context, mut opacity, mut shown) = (root, 1.0, n != root);
             let mut cur = ctx.node(n).and_then(|x| x.parent);
             while let Some(p) = cur {
@@ -3913,7 +4035,7 @@ impl FrameState {
                     // nothing above a fixed node holds it, but it fades and hides with them
                     opacity *= pl.paint.opacity;
                     shown &= pl.layout.display != L::Display::None;
-                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() {
+                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) {
                     context = p;
                     break;
                 }
@@ -4025,6 +4147,17 @@ impl FrameState {
         // (a node that was a span in a text has nothing of a box yet)
         let full = rebuild.remove(&id) || !nl.placed || nl.is_span;
         let moved = !nl.placed || (rect.x, rect.y) != (nl.rect.x, nl.rect.y);
+        // the clip a widget gave the node goes when the node has left that
+        // widget (also when its box stays where it was: a hidden node at 0, 0)
+        let old_clip = nl.clip().is_some() && !ctx.node(id).and_then(|n| n.parent).is_some_and(|p| self.placing.contains(&p));
+        if old_clip {
+            self.kept.touch(id);
+            nl.edit_rare(true, |r| r.clip = None);
+        }
+        // (a node with `transition: layout`: a new place in its parent starts a glide)
+        if !self.glides.is_empty() && self.glides.moved(id, [l.rect.x, l.rect.y, l.rect.width, l.rect.height], inputs.now, inputs.reduced_motion) {
+            self.kept.touch(id);
+        }
         if !full && !moved {
             self.layouts[i] = Some(nl);
             return;
@@ -4032,10 +4165,6 @@ impl FrameState {
         self.kept.touch(id);
         let content = content_box(rect, &nl.style.layout);
         (nl.rect, nl.content, nl.placed, nl.is_span) = (rect, content, true, false);
-        // the clip a widget gave the node goes when the node has left that widget
-        if nl.clip().is_some() && !ctx.node(id).and_then(|n| n.parent).is_some_and(|p| self.placing.contains(&p)) {
-            nl.edit_rare(true, |r| r.clip = None);
-        }
         let is_text = is_kind(ctx, id, types.text);
         if full {
             let mut placeholder = false;
@@ -4087,7 +4216,7 @@ impl FrameState {
                                 tl = Arc::new(cut);
                             }
                             // a text broken across columns: its later lines move
-                            if let Some(pieces) = self.pieces_of(ctx, id) {
+                            if let Some(pieces) = self.pieces_of(ctx, &types, id) {
                                 tl = Arc::new(tl.fragmented(&pieces));
                             }
                             if !decorated.is_empty() {
@@ -4133,11 +4262,12 @@ impl FrameState {
                     self.kept.touch(sp);
                     (s.rect, s.content, s.placed, s.is_span, s.ignores_pointer) = (rect, content, true, true, true);
                     // nothing of a box (it may have been one, elsewhere)
-                    (s.content_size, s.text, s.placeholder, s.field, s.transform_animating) = ((0.0, 0.0), None, false, None, false);
+                    (s.content_size, s.text, s.placeholder, s.field, s.transform_animating, s.layout_animating) = ((0.0, 0.0), None, false, None, false, false);
                     s.edit_rare(true, |r| {
                         r.image = None;
                         r.spans.clear();
                         r.inlines.clear();
+                        r.clip = None;
                     });
                 }
             }
@@ -4177,13 +4307,15 @@ impl FrameState {
 
     /// The pieces of a text node that its parent's columns broke, as moves
     /// of its lines (None: it is whole).
-    fn pieces_of(&self, ctx: &Context, id: NodeId) -> Option<Vec<rf_text::TextPiece>> {
+    fn pieces_of(&self, ctx: &Context, types: &TextTypes, id: NodeId) -> Option<Vec<rf_text::TextPiece>> {
         let frags = self.local.borrow();
         let frags = frags.frags.get(&id)?;
-        // (pieces from a parent it has left, or that has no columns now, are old)
+        // (pieces from a parent it has left, or that has no columns now, are
+        // old; so are they in a text or a widget that places its children,
+        // which lay out what is inside them themselves, columns or not)
         let parent = ctx.node(id)?.parent?;
         let ps = &self.layout_style(parent)?.layout;
-        if ps.display != L::Display::Block || !ps.columns.any() {
+        if ps.display != L::Display::Block || !ps.columns.any() || is_kind(ctx, parent, types.text) || self.placing.contains(&parent) {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
@@ -4198,6 +4330,7 @@ impl FrameState {
             let Some(l) = n.index().and_then(|i| self.layouts.get_mut(i)).and_then(|l| l.as_mut()).filter(|l| l.id == n && l.placed) else { continue };
             l.placed = false;
             self.kept.touch(n);
+            self.glides.unplaced(n);
             if let Some(n) = ctx.node(n) {
                 stack.extend(n.children.iter().copied());
             }
@@ -4390,7 +4523,10 @@ impl FrameState {
     /// LCD smoothing blends each color channel on its own, which is only
     /// right for opaque text. `auto` also wants a known stripe order and a
     /// scale below 2 (above that the pixels are too small to gain from it).
-    pub(crate) fn text_render(&self, t: &TextStyle, color: u32) -> rf_render::TextRender {
+    /// How a run of text is drawn. `moving`: the text is off the pixel
+    /// grid (it moves or grows, or a transform turns it): no hinting, so
+    /// it is placed on quarter pixels in both directions.
+    pub(crate) fn text_render(&self, t: &TextStyle, color: u32, moving: bool) -> rf_render::TextRender {
         use rf_render::Smoothing;
         use style::{FontSmooth, TextRendering};
         let lcd = match t.smooth {
@@ -4403,7 +4539,7 @@ impl FrameState {
             Some(order) if lcd && color >> 24 == 0xFF => Smoothing::Lcd(order),
             _ => Smoothing::Gray,
         };
-        rf_render::TextRender { smoothing, hint: t.rendering != TextRendering::GeometricPrecision, contrast: self.text_contrast.unwrap_or(rf_render::TextRender::CONTRAST) }
+        rf_render::TextRender { smoothing, hint: !moving && t.rendering != TextRendering::GeometricPrecision, contrast: self.text_contrast.unwrap_or(rf_render::TextRender::CONTRAST) }
     }
 
     /// Identifies what the display list would show; changes whenever it would.
@@ -4627,6 +4763,11 @@ impl FrameState {
                 if !self.sticky.is_empty() && self.sticky.contains(&id) {
                     off = self.sticky_off(ctx, scroll, id, l, off);
                 }
+                // a layout glide: drawn this far from its place (animate.rs)
+                // (the top of a subtree list stays at 0,0)
+                if let Some(g) = self.glides.offset(id).filter(|_| self.paint_root != Some(id)) {
+                    off = (off.0 - g.0, off.1 - g.1);
+                }
                 match self.placement(ctx, scroll, id, l, off) {
                     None => {}
                     Some(Placement::Offset(moved)) => off = moved,
@@ -4646,6 +4787,10 @@ impl FrameState {
                             spaces.push((id, crate::space3d::total(outer.as_ref(), &matrix, flatten)));
                         }
                     }
+                }
+                if l.layout_animating {
+                    // moving or growing: off the pixel grid, so it moves smoothly
+                    snapping = false;
                 }
                 let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
                 let mut r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
@@ -4732,7 +4877,7 @@ impl FrameState {
                         self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width);
                     }
                     // text, and the selection, composition and caret of the edited field
-                    crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op);
+                    crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op, !snapping);
                     // a canvas: the app's drawing, in its content box
                     if !drawings.is_empty()
                         && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)
@@ -5025,10 +5170,16 @@ impl FrameState {
     /// from the content box of `node`, with the scrolling and the transforms
     /// at and above the node undone (the way `hit` walks down).
     pub(crate) fn point_in(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
+        let (bx, by) = self.point_in_box(ctx, scroll, node, x, y);
+        self.layout(node).map_or((x, y), |l| (bx + l.rect.x - l.content.x, by + l.rect.y - l.content.y))
+    }
+
+    /// `point_in`, from the top left corner of the border box.
+    pub(crate) fn point_in_box(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
         let Some(l) = self.layout(node) else { return (x, y) };
         // (a node squashed to nothing cannot be hit: any answer will do)
         let (x, y) = self.point_to_node(ctx, scroll, node, x, y).unwrap_or((x, y));
-        (x - l.content.x, y - l.content.y)
+        (x - l.rect.x, y - l.rect.y)
     }
 
     /// The names of the images that `image` nodes show on screen (inside

@@ -646,9 +646,36 @@ pub struct MediaQuery {
     /// for it: [`StyleIndex::for_mode`] leaves the other rules out.
     pub mode: Option<Mode>,
     /// `(window-material: none|blur|mica|acrylic|vibrancy|any)`: the rules
-    /// hold only when the window shows that material of the OS. Like the
-    /// mode it is fixed for an index: [`StyleIndex::for_window`].
+    /// hold only when the window shows that material of the OS
+    /// ([`MediaEnv::material`]). Like `mode`, the index leaves the other
+    /// rules out.
     pub material: Option<MaterialQuery>,
+    /// `(prefers-reduced-motion: reduce)` is `Some(true)`,
+    /// `(prefers-reduced-motion: no-preference)` is `Some(false)`: the rules
+    /// hold only when the user's setting is the same
+    /// ([`MediaEnv::reduced_motion`]). Like `mode`, the index leaves the
+    /// other rules out.
+    pub reduced_motion: Option<bool>,
+}
+
+/// What the `@media` features that do not depend on the viewport ask:
+/// how the app runs, what the user asked for and what the window shows.
+/// [`StyleIndex::with_supports`] leaves out the rules whose query does not
+/// fit, so a change of one of these needs a new index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MediaEnv {
+    pub mode: Mode,
+    /// The user asked for less motion: `(prefers-reduced-motion: reduce)`.
+    pub reduced_motion: bool,
+    /// The material the OS draws behind the window: `(window-material: ...)`.
+    pub material: Material,
+}
+
+impl MediaEnv {
+    /// True when the parts of `mq` that do not depend on the viewport hold.
+    pub fn fits(&self, mq: &MediaQuery) -> bool {
+        mq.mode.is_none_or(|wanted| self.mode.fits(wanted)) && mq.reduced_motion.is_none_or(|wanted| wanted == self.reduced_motion) && mq.material.is_none_or(|wanted| wanted.fits(self.material))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -875,7 +902,15 @@ pub fn parse_media_query(src: &str) -> Result<MediaQuery, Diagnostic> {
 impl fmt::Display for MediaQuery {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let px = |name: &str, v: Option<f32>| v.map(|v| format!("({name}: {v}px)"));
-        let parts = [px("min-width", self.min_width), px("max-width", self.max_width), px("min-height", self.min_height), px("max-height", self.max_height), self.mode.map(|m| format!("(renderfi-mode: {})", m.name())), self.material.map(|m| format!("(window-material: {})", m.name()))];
+        let parts = [
+            px("min-width", self.min_width),
+            px("max-width", self.max_width),
+            px("min-height", self.min_height),
+            px("max-height", self.max_height),
+            self.mode.map(|m| format!("(renderfi-mode: {})", m.name())),
+            self.reduced_motion.map(|r| format!("(prefers-reduced-motion: {})", if r { "reduce" } else { "no-preference" })),
+            self.material.map(|m| format!("(window-material: {})", m.name())),
+        ];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
         f.write_str(&parts.join(" and "))
     }
@@ -1066,23 +1101,22 @@ impl StyleIndex {
     /// (renderfi-mode: ...)` blocks that do not fit the mode are left out
     /// here, so they cost nothing afterwards.
     pub fn for_mode(sheets: &[Stylesheet], mode: Mode) -> StyleIndex {
-        // without the engine's property tables: every declaration counts as known
-        StyleIndex::for_window(sheets, mode, Material::None, &|_, _| true)
+        StyleIndex::for_env(sheets, MediaEnv { mode, ..MediaEnv::default() })
     }
 
-    /// [`StyleIndex::for_mode`] with the answer to `@supports (name:
+    /// [`StyleIndex::for_mode`] that also answers
+    /// `(prefers-reduced-motion: ...)`: see [`MediaEnv`].
+    pub fn for_env(sheets: &[Stylesheet], env: MediaEnv) -> StyleIndex {
+        // without the engine's property tables: every declaration counts as known
+        StyleIndex::with_supports(sheets, env, &|_, _| true)
+    }
+
+    /// [`StyleIndex::for_env`] with the answer to `@supports (name:
     /// value)`: `supports(name, value)` says if the engine takes that
     /// declaration. Rules in `@supports` blocks whose condition fails are
     /// left out here. (`selector(...)` is answered by this crate's parser.)
-    pub fn with_supports(sheets: &[Stylesheet], mode: Mode, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
-        StyleIndex::for_window(sheets, mode, Material::None, supports)
-    }
-
-    /// [`StyleIndex::with_supports`] for a window that shows `material`
-    /// (what the OS draws behind it): rules inside `@media
-    /// (window-material: ...)` blocks that do not fit it are left out too.
-    pub fn for_window(sheets: &[Stylesheet], mode: Mode, material: Material, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
-        StyleIndex { inner: cascade::Index::new(sheets, mode, material, supports) }
+    pub fn with_supports(sheets: &[Stylesheet], env: MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
+        StyleIndex { inner: cascade::Index::new(sheets, env, supports) }
     }
 
     /// Check the values of the custom properties that `@property` gives a

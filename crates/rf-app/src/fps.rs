@@ -6,8 +6,15 @@
 //!
 //! It is a UI of its own that is drawn last, after the app and its tools.
 //! Its work is recorded on the profiler lane "fps overlay", never as the
-//! app's. It never makes a window draw: the numbers change when the app
-//! draws a frame anyway, so an idle app stays idle.
+//! app's. The numbers change when the app draws a frame anyway. The rate
+//! is measured over the frames that come one after the other, never over
+//! a time without frames.
+//!
+//! When nothing animates, renderfi draws nothing, and a frame rate would
+//! stand still or show 0. So [`IDLE`] after the last frame the line says
+//! `idle (no frames needed)`: an [`AppWindow`](crate::AppWindow) draws one
+//! frame for that ([`wake_in`], [`idle_due`]), and then the app is idle.
+//! Loops of their own see the new line with their next frame.
 
 use crate::frame_clock::FrameStats;
 use renderfi::Ui;
@@ -32,7 +39,15 @@ pub struct FpsOverlay {
     frames: VecDeque<Instant>,
     stats: Option<FrameStats>,
     shown: String,
+    /// The next frame is drawn only to show [`IDLE_LINE`].
+    refresh: bool,
 }
+
+/// After this long without a frame, the line says [`IDLE_LINE`].
+pub const IDLE: Duration = Duration::from_millis(500);
+
+/// The line while the app draws no frames.
+pub const IDLE_LINE: &str = "idle (no frames needed)";
 
 const MARKUP: &str = r##"<box style="flex-direction: column; align-items: flex-end; padding: 4; width: 100%; height: 100%">
   <box style="padding: 1 6; border-radius: 3; background-color: #000000c0">
@@ -46,7 +61,7 @@ impl FpsOverlay {
         let root = ui.load_markup(MARKUP).ok()?;
         ui.set_root(root).ok()?;
         let text = ui.find("fps")?;
-        Some(FpsOverlay { ui, lane: Mutex::new(rf_trace::Lane::new("fps overlay", rf_trace::LaneKind::Tool)), text, frames: VecDeque::new(), stats: None, shown: String::new() })
+        Some(FpsOverlay { ui, lane: Mutex::new(rf_trace::Lane::new("fps overlay", rf_trace::LaneKind::Tool)), text, frames: VecDeque::new(), stats: None, shown: String::new(), refresh: false })
     }
 
     /// A frame is drawn now: count it and bring the line up to date.
@@ -54,11 +69,26 @@ impl FpsOverlay {
         if self.ui.fonts().len() != app.fonts().len() {
             rf_tool::share_fonts(&mut self.ui, app);
         }
-        self.frames.push_back(now);
-        while self.frames.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(1)) {
-            self.frames.pop_front();
-        }
-        let line = line(&self.frames, self.stats);
+        let line = if std::mem::take(&mut self.refresh) {
+            // (this frame is not counted: it only shows that frames stopped)
+            self.frames.clear();
+            IDLE_LINE.to_string()
+        } else {
+            // after a pause, the rate starts again: it is never measured
+            // over the time without frames
+            if self.frames.back().is_some_and(|t| now.duration_since(*t) >= IDLE) {
+                self.frames.clear();
+            }
+            self.frames.push_back(now);
+            while self.frames.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(1)) {
+                self.frames.pop_front();
+            }
+            match line(&self.frames, self.stats) {
+                // one frame after a pause: no rate yet; the idle line stays
+                _ if self.frames.len() < 2 && self.shown == IDLE_LINE => IDLE_LINE.to_string(),
+                l => l,
+            }
+        };
         if line != self.shown {
             let _ = self.ui.set(self.text, "text", line.as_str());
             self.shown = line;
@@ -121,6 +151,33 @@ pub fn put(window: pf::WindowId, overlay: FpsOverlay) {
     OVERLAYS.with_borrow_mut(|all| all.insert(window, overlay));
 }
 
+/// When the overlay of `window` is due to say [`IDLE_LINE`]: [`IDLE`]
+/// after its last frame, unless it says so already. Add it to the loop's
+/// timeout. `None`: the overlay is off, or nothing is due.
+pub fn wake_in(window: pf::WindowId) -> Option<Duration> {
+    if !enabled() {
+        return None;
+    }
+    OVERLAYS.with_borrow(|all| {
+        let o = all.get(&window)?;
+        let last = *o.frames.back()?;
+        (o.shown != IDLE_LINE).then(|| (last + IDLE).saturating_duration_since(Instant::now()))
+    })
+}
+
+/// True when the window must draw one frame now, only so that its overlay
+/// says [`IDLE_LINE`] (see [`wake_in`]).
+pub fn idle_due(window: pf::WindowId) -> bool {
+    if !enabled() {
+        return false;
+    }
+    let due = wake_in(window).is_some_and(|d| d.is_zero());
+    if due {
+        OVERLAYS.with_borrow_mut(|all| all.get_mut(&window).iter_mut().for_each(|o| o.refresh = true));
+    }
+    due
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +204,34 @@ mod tests {
         assert_eq!(o.shown, "50 fps  20.0 ms");
         let (list, _) = o.ui.prepare_frame(300.0, 200.0);
         assert!(!list.cmds.is_empty(), "it draws something");
+    }
+
+    #[test]
+    fn without_frames_the_line_says_idle_and_the_rate_is_never_measured_over_idle_time() {
+        let app = Ui::with_threads(1);
+        let mut o = FpsOverlay::new(&app).unwrap();
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        for i in 0..11 {
+            o.frame(&app, t0 + ms(10) * i);
+        }
+        assert_eq!(o.shown, "100 fps  10.0 ms");
+        // no frames for a while: the window draws one frame to say so
+        o.refresh = true;
+        o.frame(&app, t0 + ms(700));
+        assert_eq!(o.shown, IDLE_LINE);
+        assert!(o.frames.is_empty(), "that frame is not counted");
+        // one frame (a click): still no rate
+        o.frame(&app, t0 + ms(2000));
+        assert_eq!(o.shown, IDLE_LINE);
+        // an animation again: the rate of its frames only, not of the pause
+        o.frame(&app, t0 + ms(2020));
+        assert_eq!(o.shown, "50 fps  20.0 ms");
+        o.frame(&app, t0 + ms(2040));
+        assert_eq!(o.shown, "50 fps  20.0 ms");
+        // a pause, then frames again: the pause is not in the rate
+        o.frame(&app, t0 + ms(3000));
+        o.frame(&app, t0 + ms(3010));
+        assert_eq!(o.shown, "100 fps  10.0 ms");
     }
 }

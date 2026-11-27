@@ -1,4 +1,4 @@
-//! The words the widgets show (OK, Cancel, Today), as language keys with
+//! The words the widgets show (OK, Cancel, Today, the edit menu), as language keys with
 //! English and German tables.
 //!
 //! Every text node a widget makes has a `text-key` and the English text, so
@@ -25,6 +25,12 @@ rf.cancel = Cancel
 rf.close = Close
 rf.today = Today
 rf.week.short = Wk
+rf.edit.undo = Undo
+rf.edit.redo = Redo
+rf.edit.cut = Cut
+rf.edit.copy = Copy
+rf.edit.paste = Paste
+rf.edit.select-all = Select All
 locale.months = January, February, March, April, May, June, July, August, September, October, November, December
 locale.months-short = Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec
 locale.days = Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday
@@ -40,6 +46,12 @@ rf.cancel = Abbrechen
 rf.close = Schließen
 rf.today = Heute
 rf.week.short = KW
+rf.edit.undo = Rückgängig
+rf.edit.redo = Wiederholen
+rf.edit.cut = Ausschneiden
+rf.edit.copy = Kopieren
+rf.edit.paste = Einfügen
+rf.edit.select-all = Alles auswählen
 locale.months = Januar, Februar, März, April, Mai, Juni, Juli, August, September, Oktober, November, Dezember
 locale.months-short = Jan., Feb., März, Apr., Mai, Juni, Juli, Aug., Sept., Okt., Nov., Dez.
 locale.days = Montag, Dienstag, Mittwoch, Donnerstag, Freitag, Samstag, Sonntag

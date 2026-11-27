@@ -135,8 +135,8 @@ pub(crate) fn parse_container(src: &str, pos: Pos) -> Result<ContainerQuery, Dia
         return Err(diag(pos, format!("'{name}' is not a container name; write @container [name] (min-width: 400px)")));
     }
     let size = crate::css::parse_media(&s[open..], pos)?;
-    if size.mode.is_some() {
-        return Err(diag(pos, "(renderfi-mode: ...) belongs in @media, not in @container"));
+    if size.mode.is_some() || size.reduced_motion.is_some() {
+        return Err(diag(pos, "(renderfi-mode: ...) and (prefers-reduced-motion: ...) belong in @media, not in @container"));
     }
     Ok(ContainerQuery { name: (!name.is_empty()).then(|| name.to_string()), size })
 }

@@ -56,6 +56,8 @@ pub struct App {
     /// Frames in step with the display: one per display frame while
     /// something animates, none while nothing does.
     pub clock: rf_app::FrameClock,
+    /// Copy, cut and paste of the text fields through the window's clipboard.
+    pub clipboard: rf_app::ClipboardHost,
 }
 
 impl App {
@@ -65,7 +67,7 @@ impl App {
         ui.set_root(root).unwrap();
         let widgets = Widgets::new(&mut ui).unwrap(); // after the markup: it builds the widgets' parts
         let tools = rf_app::ToolHost::new(&mut ui).unwrap();
-        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools, clock: rf_app::FrameClock::new() };
+        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools, clock: rf_app::FrameClock::new(), clipboard: rf_app::ClipboardHost::new() };
         app.show_notes();
         app
     }
@@ -133,21 +135,6 @@ impl App {
                     _ => {}
                 }
                 ui.set_modifiers(m);
-                // The app owns the clipboard: copy and cut here, paste arrives later as Event::Clipboard.
-                if pressed && mods.command() && ui.editing().is_some() {
-                    match key {
-                        pf::Key::Char('c') | pf::Key::Char('x') => {
-                            if let Some(text) = ui.selected_text() {
-                                window.set_clipboard(&text);
-                                if key == pf::Key::Char('x') {
-                                    ui.insert_text("");
-                                }
-                            }
-                        }
-                        pf::Key::Char('v') => window.request_clipboard(),
-                        _ => {}
-                    }
-                }
                 // App shortcuts only while no text is typed and no popup is open.
                 if pressed && mods.command() && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
                     return false;
@@ -165,9 +152,12 @@ impl App {
             // Typed text and input-method results. Only a text field takes them.
             pf::Event::Text { text, .. } if ui.editing().is_some() => self.widgets.input(ui, Input::Text(text)),
             pf::Event::ImePreedit { text, .. } => self.widgets.input(ui, Input::ImePreedit(text)),
-            pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
+            // Pasted text: the answer to what the ClipboardHost asked for.
+            e @ (pf::Event::Clipboard { .. } | pf::Event::ClipboardData { .. }) => self.clipboard.answer(ui, &e).unwrap_or_default(),
             _ => Vec::new(),
         };
+        // Copy, cut and paste (Ctrl+C, Cmd+C, Shift+Insert...) are requests of the UI: the window carries them out.
+        self.clipboard.serve(window, &mut self.ui);
         actions.iter().all(|a| self.action(a))
     }
 
@@ -260,8 +250,10 @@ pub fn run() -> Result<(), pf::Error> {
             }
         }
         // What a screen reader asked for (press a button, set a field's text), handled like input.
-        let mut asked = access.actions(&mut app.ui);
-        asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut app.ui, a)); // copy, cut, paste: the app owns the clipboard
+        // (its copy, cut and paste become requests of the UI, which the window serves)
+        let asked = access.actions(&mut app.ui);
+        let asked = rf_app::clipboard_actions(&mut app.ui, asked);
+        app.clipboard.serve(&mut window, &mut app.ui);
         if !app.asked(asked) {
             return Ok(());
         }

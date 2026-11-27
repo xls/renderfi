@@ -118,6 +118,10 @@ fn main() {
     let mut ui = Ui::new();
     // the system asks for less motion: scrolls jump instead of gliding
     ui.set_reduced_motion(platform.appearance().reduced_motion);
+    // copy and paste of text fields through the window's clipboard (and
+    // the primary selection on Linux)
+    ui.set_primary_selection(rf_app::has_primary_selection(&platform));
+    let mut clipboard = rf_app::ClipboardHost::new();
     // region: use-assets
     // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
     // reads the files from disk instead and reloads CSS, languages and icons live
@@ -289,21 +293,6 @@ fn main() {
                             pf::Key::Numpad('.') => ['.', 'f'].into_iter().any(|c| app.view_key(&mut ui, &renderfi::Key::Char(c), renderfi::Modifiers::default(), pressed)),
                             _ => map_key(&key).is_some_and(|k| app.view_key(&mut ui, &k, map_mods(mods), pressed)),
                         };
-                    // clipboard in text fields (Cmd on macOS, Ctrl elsewhere)
-                    if pressed && mods.command() && ui.editing().is_some() {
-                        match key {
-                            pf::Key::Char('c') | pf::Key::Char('x') => {
-                                if let Some(t) = ui.selected_text() {
-                                    window.set_clipboard(&t);
-                                    if key == pf::Key::Char('x') {
-                                        ui.insert_text("");
-                                    }
-                                }
-                            }
-                            pf::Key::Char('v') => window.request_clipboard(),
-                            _ => {}
-                        }
-                    }
                     match map_key(&key) {
                         // what the view sent (a new shading mode, fly mode)
                         _ if in_view => ui.take_actions(),
@@ -322,7 +311,8 @@ fn main() {
                     }
                     widgets.take_actions()
                 }
-                pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
+                // pasted text for a text field (`ClipboardHost` asked for it)
+                e @ (pf::Event::Clipboard { .. } | pf::Event::ClipboardData { .. }) => clipboard.answer(&mut ui, &e).unwrap_or_default(),
                 // drags from other apps: the UI finds the node that takes them
                 e @ (pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } | pf::Event::DragLeave { .. } | pf::Event::Drop { .. }) => {
                     let actions = rf_app::map_event(&e).map(|i| input(&mut ui, &mut widgets, i)).unwrap_or_default();
@@ -358,7 +348,9 @@ fn main() {
             for e in timeline.take_events() {
                 app.timeline_event(&mut ui, &scene, e);
             }
-            // the app owns the clipboard: "Copy value" and "Paste value" of the Properties panel
+            // copy, cut and paste in text fields
+            clipboard.serve(&mut window, &mut ui);
+            // "Copy value" and "Paste value" of the Properties panel
             if let Some(text) = app.copy.take() {
                 window.set_clipboard(&text);
             }
@@ -386,8 +378,10 @@ fn main() {
         }
         // endregion
         // what a screen reader asked for, as if the user did it
-        let mut asked = access.actions(&mut ui);
-        asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut ui, a)); // copy, cut, paste: the app owns the clipboard
+        // (its copy, cut and paste go through the window's clipboard)
+        let asked = access.actions(&mut ui);
+        let asked = rf_app::clipboard_actions(&mut ui, asked);
+        clipboard.serve(&mut window, &mut ui);
         for a in widgets.handle_all(&mut ui, asked) {
             if !timeline.handle(&mut ui, &mut widgets, &mut scene, &a) && !dock.handle(&mut ui, &a) {
                 app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);

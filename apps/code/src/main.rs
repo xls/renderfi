@@ -69,15 +69,9 @@ fn main() {
             actions.extend(win.access_actions(&mut access));
             // handling an action can make more (a tab that opens a file)
             while !actions.is_empty() {
+                // (copy and paste go through the window's clipboard by themselves)
                 for a in &actions {
-                    for effect in app.handle(&mut win.ui, a) {
-                        match effect {
-                            demo::Effect::Copy(text) => win.window.set_clipboard(&text),
-                            // the text comes back as Event::Clipboard; AppWindow
-                            // gives it to the focused editor
-                            demo::Effect::Paste => win.window.request_clipboard(),
-                        }
-                    }
+                    app.handle(&mut win.ui, a);
                 }
                 actions = win.ui.take_actions();
             }

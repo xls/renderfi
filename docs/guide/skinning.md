@@ -132,7 +132,7 @@ States are pseudo-classes of the widget, or classes and attributes the widget se
 
 ### Icons
 
-Every icon of a widget is an `svg` node. The widget sets its built-in picture as `src`. The CSS property `icon` shows another picture in its place:
+Every icon of a widget is an `svg` node. The widget sets its built-in picture as `src`. The CSS property `icon` shows another picture in its place. It works on an `svg` node of your own markup too, so an app's own marks (the arrow of an accordion, say: see the showcase's `transitions/accordion` demo) can be skinned the same way:
 
 | `icon` value | meaning |
 |---|---|

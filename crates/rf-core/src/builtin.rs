@@ -411,6 +411,8 @@ pub const ATOMS: &[&str] = &[
     "scroll-snap-type",
     "scroll-snap-align",
     "scroll-padding",
+    "scroll-drag",
+    "mouse",
     "click",
     "press",
     "release",
@@ -880,66 +882,68 @@ pub mod atoms {
     pub const SCROLL_SNAP_TYPE: Atom = Atom(402);
     pub const SCROLL_SNAP_ALIGN: Atom = Atom(403);
     pub const SCROLL_PADDING: Atom = Atom(404);
-    pub const CLICK: Atom = Atom(405);
-    pub const PRESS: Atom = Atom(406);
-    pub const RELEASE: Atom = Atom(407);
-    pub const DOUBLE_CLICK: Atom = Atom(408);
-    pub const KEY: Atom = Atom(409);
-    pub const ENTER: Atom = Atom(410);
-    pub const LEAVE: Atom = Atom(411);
-    pub const DISMISS: Atom = Atom(412);
-    pub const DRAG_START: Atom = Atom(413);
-    pub const DRAG: Atom = Atom(414);
-    pub const DRAG_END: Atom = Atom(415);
-    pub const DRAG_CANCEL: Atom = Atom(416);
-    pub const DROP_ENTER: Atom = Atom(417);
-    pub const DROP_LEAVE: Atom = Atom(418);
-    pub const DROP: Atom = Atom(419);
-    pub const BOX: Atom = Atom(420);
-    pub const TEXT_KEY: Atom = Atom(421);
-    pub const TEXT_ARGS: Atom = Atom(422);
-    pub const SVG: Atom = Atom(423);
-    pub const SRC: Atom = Atom(424);
-    pub const PLACEHOLDER: Atom = Atom(425);
-    pub const ICON: Atom = Atom(426);
-    pub const ON_LOAD: Atom = Atom(427);
-    pub const ON_ERROR: Atom = Atom(428);
-    pub const LOAD: Atom = Atom(429);
-    pub const ERROR: Atom = Atom(430);
-    pub const INPUT: Atom = Atom(431);
-    pub const PLACEHOLDER_KEY: Atom = Atom(432);
-    pub const ON_CHANGE: Atom = Atom(433);
-    pub const ON_SUBMIT: Atom = Atom(434);
-    pub const PASSWORD: Atom = Atom(435);
-    pub const REQUIRED: Atom = Atom(436);
-    pub const MIN_LENGTH: Atom = Atom(437);
-    pub const MAX_LENGTH: Atom = Atom(438);
-    pub const PATTERN: Atom = Atom(439);
-    pub const MIN: Atom = Atom(440);
-    pub const MAX: Atom = Atom(441);
-    pub const VALIDATE: Atom = Atom(442);
-    pub const CHANGE: Atom = Atom(443);
-    pub const SUBMIT: Atom = Atom(444);
-    pub const TEXTAREA: Atom = Atom(445);
-    pub const TAB_INSERTS: Atom = Atom(446);
-    pub const RESIZES: Atom = Atom(447);
-    pub const AXIS: Atom = Atom(448);
-    pub const HORIZONTAL: Atom = Atom(449);
-    pub const VERTICAL: Atom = Atom(450);
-    pub const INVERT: Atom = Atom(451);
-    pub const SPAN: Atom = Atom(452);
-    pub const B: Atom = Atom(453);
-    pub const CODE: Atom = Atom(454);
-    pub const I: Atom = Atom(455);
-    pub const REPEAT: Atom = Atom(456);
-    pub const ROW_HEIGHT: Atom = Atom(457);
-    pub const FIT: Atom = Atom(458);
-    pub const COVER: Atom = Atom(459);
-    pub const FILL: Atom = Atom(460);
-    pub const PLAYING: Atom = Atom(461);
-    pub const INCLUDE: Atom = Atom(462);
-    pub const CANVAS: Atom = Atom(463);
-    pub const CURRENTCOLOR: Atom = Atom(464);
+    pub const SCROLL_DRAG: Atom = Atom(405);
+    pub const MOUSE: Atom = Atom(406);
+    pub const CLICK: Atom = Atom(407);
+    pub const PRESS: Atom = Atom(408);
+    pub const RELEASE: Atom = Atom(409);
+    pub const DOUBLE_CLICK: Atom = Atom(410);
+    pub const KEY: Atom = Atom(411);
+    pub const ENTER: Atom = Atom(412);
+    pub const LEAVE: Atom = Atom(413);
+    pub const DISMISS: Atom = Atom(414);
+    pub const DRAG_START: Atom = Atom(415);
+    pub const DRAG: Atom = Atom(416);
+    pub const DRAG_END: Atom = Atom(417);
+    pub const DRAG_CANCEL: Atom = Atom(418);
+    pub const DROP_ENTER: Atom = Atom(419);
+    pub const DROP_LEAVE: Atom = Atom(420);
+    pub const DROP: Atom = Atom(421);
+    pub const BOX: Atom = Atom(422);
+    pub const TEXT_KEY: Atom = Atom(423);
+    pub const TEXT_ARGS: Atom = Atom(424);
+    pub const SVG: Atom = Atom(425);
+    pub const SRC: Atom = Atom(426);
+    pub const PLACEHOLDER: Atom = Atom(427);
+    pub const ICON: Atom = Atom(428);
+    pub const ON_LOAD: Atom = Atom(429);
+    pub const ON_ERROR: Atom = Atom(430);
+    pub const LOAD: Atom = Atom(431);
+    pub const ERROR: Atom = Atom(432);
+    pub const INPUT: Atom = Atom(433);
+    pub const PLACEHOLDER_KEY: Atom = Atom(434);
+    pub const ON_CHANGE: Atom = Atom(435);
+    pub const ON_SUBMIT: Atom = Atom(436);
+    pub const PASSWORD: Atom = Atom(437);
+    pub const REQUIRED: Atom = Atom(438);
+    pub const MIN_LENGTH: Atom = Atom(439);
+    pub const MAX_LENGTH: Atom = Atom(440);
+    pub const PATTERN: Atom = Atom(441);
+    pub const MIN: Atom = Atom(442);
+    pub const MAX: Atom = Atom(443);
+    pub const VALIDATE: Atom = Atom(444);
+    pub const CHANGE: Atom = Atom(445);
+    pub const SUBMIT: Atom = Atom(446);
+    pub const TEXTAREA: Atom = Atom(447);
+    pub const TAB_INSERTS: Atom = Atom(448);
+    pub const RESIZES: Atom = Atom(449);
+    pub const AXIS: Atom = Atom(450);
+    pub const HORIZONTAL: Atom = Atom(451);
+    pub const VERTICAL: Atom = Atom(452);
+    pub const INVERT: Atom = Atom(453);
+    pub const SPAN: Atom = Atom(454);
+    pub const B: Atom = Atom(455);
+    pub const CODE: Atom = Atom(456);
+    pub const I: Atom = Atom(457);
+    pub const REPEAT: Atom = Atom(458);
+    pub const ROW_HEIGHT: Atom = Atom(459);
+    pub const FIT: Atom = Atom(460);
+    pub const COVER: Atom = Atom(461);
+    pub const FILL: Atom = Atom(462);
+    pub const PLAYING: Atom = Atom(463);
+    pub const INCLUDE: Atom = Atom(464);
+    pub const CANVAS: Atom = Atom(465);
+    pub const CURRENTCOLOR: Atom = Atom(466);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -1149,6 +1153,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "scroll-snap-type", kind: PropKind::String, default: "", flags: 0, category: "Scrolling", doc: "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near." },
             BuiltinProp { name: "scroll-snap-align", kind: PropKind::String, default: "", flags: 0, category: "Scrolling", doc: "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'." },
             BuiltinProp { name: "scroll-padding", kind: PropKind::Edges, default: "0", flags: 0, category: "Scrolling", doc: "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left." },
+            BuiltinProp { name: "scroll-drag", kind: PropKind::Enum(&["none", "mouse"]), default: "none", flags: 0, category: "Scrolling", doc: "mouse: a press and drag with the mouse scrolls this scroll container, and it flings on when you let go (a carousel). A press that moves less than a few pixels is still a click. Text fields, sliders and other children that take their own drag keep it. Plain text in it cannot be selected with the mouse. none: only the wheel, touchpads and touch screens scroll it." },
         ],
         events: &[
             BuiltinEvent { name: "click", handler: "on-click", payload: None, doc: "The node (or a child without its own handler) was clicked." },

@@ -227,7 +227,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | property | values | default |
 |---|---|---|
 | `background-color` | color | transparent |
-| `background-gradient-to` | color. With it, the background is a vertical gradient from `background-color` (top) to this color (bottom) | transparent |
+| `background-gradient-to` | color, or `none`. With a color, the background is a vertical gradient from `background-color` (top) to this color (bottom). `transparent` (or any color with no alpha) fades the top color out. `none` turns the gradient off | none |
 | `background-image` | layers separated by commas: `linear-gradient(...)`, `radial-gradient(...)`, their `repeating-` forms, `url(name)`, or `none` (see [Backgrounds](#backgrounds)) | none |
 | `background-size` | per layer: `auto`, `cover`, `contain`, or a width and a height | `auto` |
 | `background-position` | per layer: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the top left corner |
@@ -317,6 +317,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `scroll-snap-type` | `none`, or `x`, `y`, `both`, then `mandatory` or `proximity` | `none` |
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
+| `scroll-drag` | `none`, `mouse` (a mouse drag scrolls the container, and it flings on) | `none` |
 
 They are explained in [Scrolling](scrolling.md).
 
@@ -421,6 +422,32 @@ Variables are the way to make themes: see [themes and languages](themes-and-lang
 
 (The message names `style` because the whole attribute failed. Look at the declarations inside it.)
 
+#### The press point: --press-x and --press-y
+
+When the primary button goes down, renderfi gives the pressed node two variables: `--press-x` and `--press-y`. They are the press point in px (like `12.5px`), from the top left corner of the node's border box. Scrolling and transforms are undone, so the values are in the node's own box. Children and `::before` / `::after` inherit them, so they can use them in `calc()` for `left`, `top` or `transform-origin`.
+
+Not every node gets them. A node gets them only when an `:active` rule styles it or its subtree (like `.btn:active::after`). These nodes are styled again for the press anyway, so the variables cost almost nothing: only the pressed node and its subtree are styled again, once per press, and nothing happens per frame. If the pressed node and a node above it both have `:active` rules, each one gets the point in its own box.
+
+The values stay after the release, so a fade-out still starts at the press point. The next press changes them. Before the first press they are not set: give `var()` a fallback.
+
+`left` and `top` of a child are measured from the inside of the border. On a node with a border, subtract the border width.
+
+A ripple that starts where the button was pressed (the showcase's "Buttons" demo, `apps/showcase/assets/demos/interaction/buttons.css`):
+
+```css
+@keyframes ripple-grow { from { transform: scale(0) } to { transform: scale(8) } }
+.ripple { overflow: hidden; border-radius: 8 }
+.ripple::after {
+  content: ""; position: absolute; width: 40; height: 40; border-radius: 20;
+  left: calc(var(--press-x, 50%) - 20px); top: calc(var(--press-y, 50%) - 20px);
+  background-color: #ffffff; opacity: 0; transform: scale(8);
+  transition: opacity 600ms ease-out;
+}
+.ripple:active::after { opacity: 0.35; transition: none; animation: ripple-grow 400ms ease-out }
+```
+
+The circle grows from the press point while the button is held. On release, the animation ends, the circle keeps its full size (`scale(8)`) and the transition fades it out. `overflow: hidden` with the radius clips it to the rounded button.
+
 ### @media
 
 Conditions on the window size, with `min-width`, `max-width`, `min-height` and `max-height` in pixels, joined with `and`. `screen` and `all` are allowed in front.
@@ -457,6 +484,20 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 @media (window-material: mica) {
   .side { background-color: #ffffff10 }
+}
+```
+
+`(prefers-reduced-motion: reduce)` holds when the user asked the system for less motion, and `(prefers-reduced-motion: no-preference)` holds when they did not. The value comes from `ui.set_reduced_motion` (rf-app's `AppWindow` sets it from the system). When it changes, the rules turn on or off and the UI is styled again. Like on the web, renderfi does not stop CSS animations and transitions by itself: the stylesheet says what to do in such a block. Stop large motion (slides, bounces, parallax), or turn it into a fade. Let small signs of work, like a spinner, go on, perhaps slower. Scroll glides and the built-in widgets (a tree that slides open) follow the setting without CSS.
+
+```css
+@keyframes spin { to { transform: rotate(360deg) } }
+@keyframes slide-in { from { transform: translateX(-40px) } }
+@keyframes fade-in { from { opacity: 0 } }
+.spinner { animation: spin 0.9s linear infinite }
+.toast { animation: slide-in 300ms ease-out }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 1.8s }
+  .toast { animation-name: fade-in }
 }
 ```
 
@@ -1243,6 +1284,26 @@ A box can change its whole look in one transition. This button becomes a pill wi
 
 A transition starts at the first `update` that sees the change. The core runs it. While it runs, `ui.is_animating()` is true and the app loop should draw again soon.
 
+#### Layout glides
+
+`layout` is not a real property. Put it in the transition list to make a node glide when the layout moves it:
+
+```css
+.card { transition: opacity 200ms ease, layout 300ms ease }
+```
+
+When a change elsewhere gives the node a new place in its parent (a sibling goes away, the list is sorted again, the window gets narrower), the node is first drawn at its old place. Then it glides to the new place over the duration, with the easing and the delay. This is often called FLIP.
+
+- The layout is done once, at the new place. Each frame only moves the drawing of the node and of everything in it, like a `translate` transform. A glide costs no layout.
+- The place is measured in the parent. When the parent moves, its children go with it. A child glides by itself only when its place in the parent changes.
+- A box that had no size before, or has none after (0 wide, 0 high or `display: none`), does not glide. There is nothing to see at its old place.
+- When the node moves again during a glide, the new glide starts from where the node is drawn now. It does not wait for the delay again.
+- When the user asks for less motion (`ui.set_reduced_motion(true)`), nodes jump to their new place.
+- Hit tests and `ui.layout()` use the new place, also during the glide.
+- `all` does not include `layout`: write it by name. Nodes without it cost nothing.
+
+To let an item leave without a jump, keep its space while it fades, then take the space away after a delay. The others then glide into it. The showcase's "Filtered grid" demo (`apps/showcase/assets/demos/layout/filter.css`) does this.
+
 ### Keyframes and animation
 
 `@keyframes name { from { ... } 50% { ... } to { ... } }` and `animation: name duration [easing] [delay] [count|infinite] [direction] [fill-mode] [play-state]`.
@@ -1382,5 +1443,5 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 2:6: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
 3:9: expected a property name, found '.'
 4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
-5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'; the @media block was skipped
+5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (prefers-reduced-motion: reduce|no-preference), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'; the @media block was skipped
 ```

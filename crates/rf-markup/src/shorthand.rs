@@ -387,7 +387,7 @@ fn background(value: &str) -> Option<[Option<String>; 6]> {
     }
     let color = Some(color.unwrap_or_else(|| "transparent".to_string()));
     // (the old two color gradient is a background too)
-    let gradient_to = Some("transparent".to_string());
+    let gradient_to = Some("none".to_string());
     if images.iter().all(|i| *i == "none") {
         return Some([color, Some("none".to_string()), None, None, None, gradient_to]);
     }
@@ -985,11 +985,11 @@ mod tests {
 
     #[test]
     fn background() {
-        assert_eq!(ex("background", "#123456"), "background-color: #123456; background-image: none; background-gradient-to: transparent");
+        assert_eq!(ex("background", "#123456"), "background-color: #123456; background-image: none; background-gradient-to: none");
         assert_eq!(
             ex("background", "url(\"a b.png\") center / cover no-repeat, linear-gradient(to right, red, blue) rgba(0, 0, 0, 0.5)"),
             "background-color: rgba(0, 0, 0, 0.5); background-image: url(\"a b.png\"), linear-gradient(to right, red, blue); background-size: cover, auto; \
-             background-position: center, 0 0; background-repeat: no-repeat, repeat; background-gradient-to: transparent"
+             background-position: center, 0 0; background-repeat: no-repeat, repeat; background-gradient-to: none"
         );
         assert!(ex("background", "url(x.png) 10px 20px/30px auto repeat-x").contains("background-size: 30px auto; background-position: 10px 20px; background-repeat: repeat-x"));
         assert!(ex("background", "none").starts_with("background-color: transparent; background-image: none"));

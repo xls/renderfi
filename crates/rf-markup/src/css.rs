@@ -641,7 +641,7 @@ fn top_level_rfind_bang(v: &str) -> Option<usize> {
 /// Parse an `@media` prelude: `[screen|all and] (feature: Npx) [and (...)]*`.
 pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
     const SUPPORTED: &str =
-        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'";
+        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (prefers-reduced-motion: reduce|no-preference), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'";
     let mut c = Cursor::new(src, base);
     let mut mq = MediaQuery::default();
     let mut had_type = false;
@@ -679,13 +679,14 @@ pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic
                 }
                 let is_mode = name == "renderfi-mode";
                 let is_material = name == "window-material";
+                let is_motion = name == "prefers-reduced-motion";
                 let mut unused = None;
                 let slot = match name.as_str() {
                     "min-width" => &mut mq.min_width,
                     "max-width" => &mut mq.max_width,
                     "min-height" => &mut mq.min_height,
                     "max-height" => &mut mq.max_height,
-                    _ if is_mode || is_material => &mut unused,
+                    _ if is_mode || is_material || is_motion => &mut unused,
                     _ => return Err(diag(pos, format!("unsupported media feature '({name})'; {SUPPORTED}"))),
                 };
                 if c.peek() != Some(':') {
@@ -717,6 +718,17 @@ pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic
                         return Err(diag(vpos, "two different window materials in one @media never hold together"));
                     }
                     mq.material = Some(material);
+                } else if is_motion {
+                    // the user's "reduce motion" setting (`MediaEnv::reduced_motion`)
+                    let reduce = match v.to_ascii_lowercase().as_str() {
+                        "reduce" => true,
+                        "no-preference" => false,
+                        _ => return Err(diag(vpos, format!("'{v}' is not a value of prefers-reduced-motion; write reduce or no-preference"))),
+                    };
+                    if mq.reduced_motion.is_some_and(|r| r != reduce) {
+                        return Err(diag(vpos, "reduce and no-preference in one @media never hold together"));
+                    }
+                    mq.reduced_motion = Some(reduce);
                 } else {
                     let px = parse_px(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)")))?;
                     // Several bounds of the same kind: keep the tightest one.

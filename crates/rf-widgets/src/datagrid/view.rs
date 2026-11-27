@@ -10,7 +10,7 @@ use super::{CellRange, GridEvent, INTERNAL_ACTION, Selection};
 use crate::reuse::Window;
 use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
 use renderfi::scrollbar::{Axis, BarGeom, Scrollbar, ScrollbarStyle};
-use renderfi::{Atom, Key, Modifiers, PathVerb, PointerButton};
+use renderfi::{Atom, EditCommand, Key, Modifiers, PathVerb, PointerButton};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -1491,6 +1491,30 @@ impl DataGrid {
         self.changed(cx);
     }
 
+    /// Copy (TSV), cut (the cells are cleared), paste and select all; the
+    /// clipboard goes through the host (`WidgetCx::copy_to_clipboard`).
+    fn edit_command(&mut self, cx: &mut WidgetCx, command: EditCommand) -> Handled {
+        match command {
+            EditCommand::Copy | EditCommand::Cut => {
+                let Some(text) = self.copy() else { return Handled::Yes };
+                cx.copy_to_clipboard(text.clone());
+                if command == EditCommand::Cut {
+                    self.clear_selected(cx);
+                    self.notify(cx, "on-clipboard", "cut", GridEvent::Cut(text));
+                } else {
+                    self.notify(cx, "on-clipboard", "copy", GridEvent::Copy(text));
+                }
+            }
+            EditCommand::Paste => {
+                cx.request_paste();
+                self.notify(cx, "on-clipboard", "paste", GridEvent::Paste);
+            }
+            EditCommand::SelectAll => self.select_all(cx),
+            EditCommand::Undo | EditCommand::Redo => return Handled::No,
+        }
+        Handled::Yes
+    }
+
     fn key(&mut self, cx: &mut WidgetCx, key: &Key, mods: Modifiers) -> Handled {
         if self.empty() {
             return Handled::No;
@@ -1502,23 +1526,11 @@ impl DataGrid {
             RowRef::Group(g) => Some(g),
             RowRef::Data(_) => None,
         };
+        // copy, cut, paste and select all: the keys of every editable widget
+        if let Some(command) = cx.edit_command(key, mods) {
+            return self.edit_command(cx, command);
+        }
         match key {
-            Key::Char(ch) if mods.ctrl || mods.logo => match ch.to_ascii_lowercase() {
-                'c' => {
-                    if let Some(text) = self.copy() {
-                        self.notify(cx, "on-clipboard", "copy", GridEvent::Copy(text));
-                    }
-                }
-                'x' => {
-                    if let Some(text) = self.copy() {
-                        self.clear_selected(cx);
-                        self.notify(cx, "on-clipboard", "cut", GridEvent::Cut(text));
-                    }
-                }
-                'v' => self.notify(cx, "on-clipboard", "paste", GridEvent::Paste),
-                'a' => self.select_all(cx),
-                _ => return Handled::No,
-            },
             Key::Up => self.go(cx, (if mods.ctrl { 0 } else { r.saturating_sub(1) }, c), mods.shift),
             Key::Down => self.go(cx, (if mods.ctrl { last_r } else { r + 1 }, c), mods.shift),
             Key::Left if group.is_some() && !self.rows.groups[group.unwrap()].collapsed => self.toggle_group(cx, group.unwrap()),
@@ -1926,6 +1938,15 @@ impl NativeWidget for DataGrid {
         }
         self.buf = text;
         self.skin.put(c);
+    }
+
+    fn command(&mut self, cx: &mut WidgetCx, command: EditCommand) -> Handled {
+        if self.empty() { Handled::No } else { self.edit_command(cx, command) }
+    }
+
+    fn paste(&mut self, cx: &mut WidgetCx, text: &str) -> Handled {
+        self.paste(cx, text);
+        Handled::Yes
     }
 
     fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
