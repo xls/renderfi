@@ -7,6 +7,13 @@ use renderfi_c::generated::*;
 use renderfi_c::*;
 use std::ffi::{c_char, c_void};
 
+/// A node of the type `name` (rfCreateNode with only the type).
+unsafe fn make_node(ctx: RfContext, name: &str, pNode: *mut RfNode) -> RfResult {
+    let mut ci: RfNodeCreateInfo = unsafe { std::mem::zeroed() };
+    (ci.sType, ci.typeName, ci.typeNameLength) = (RF_STRUCTURE_TYPE_NODE_CREATE_INFO, name.as_ptr() as *const std::ffi::c_char, name.len());
+    unsafe { rfCreateNode(ctx, &ci, pNode) }
+}
+
 unsafe fn context() -> RfContext {
     let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 0 };
     let mut ctx: RfContext = std::ptr::null_mut();
@@ -127,7 +134,7 @@ fn tree_reads_walk_and_query() {
 
         // a detached node is not laid out; a destroyed one is gone
         let mut lone = 0;
-        assert_eq!(rfCreateNode(ctx, atom(ctx, "box"), &mut lone), RF_SUCCESS);
+        assert_eq!(make_node(ctx, "box", &mut lone), RF_SUCCESS);
         assert_eq!(rfGetNodeBox(ctx, lone, &mut bx), RF_EMPTY);
         assert_eq!(rfDestroyNode(ctx, lone), RF_SUCCESS);
         assert_eq!(rfGetParent(ctx, lone, &mut n), RF_ERROR_INVALID_HANDLE);
@@ -238,7 +245,7 @@ fn user_data_and_the_destroy_callback() {
 
         // a node made and destroyed in code, without user data
         let mut n = 0;
-        assert_eq!(rfCreateNode(ctx, atom(ctx, "box"), &mut n), RF_SUCCESS);
+        assert_eq!(make_node(ctx, "box", &mut n), RF_SUCCESS);
         assert_eq!(rfDestroyNode(ctx, n), RF_SUCCESS);
         assert_eq!(rfUpdate(ctx, 100.0, 100.0), RF_SUCCESS);
         assert_eq!(seen.batches[1], [(n, 0)]);

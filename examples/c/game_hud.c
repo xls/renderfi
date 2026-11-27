@@ -105,9 +105,12 @@ static void set_float(RfContext ctx, RfNode n, const char* prop, double x) {
 /* A new node of type `type` with the classes `cls` at the end of `parent`. */
 static RfNode child(RfContext ctx, RfNode parent, const char* type, const char* cls) {
     RfNode n = 0;
-    rfCreateNode(ctx, atom(ctx, type), &n);
-    set_str(ctx, n, "class", cls);
-    rfAppendChild(ctx, parent, n);
+    RfNodeCreateInfo ci; memset(&ci, 0, sizeof ci);
+    ci.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
+    ci.typeName = type; ci.typeNameLength = strlen(type);
+    ci.parent = parent;
+    ci.classes = cls; ci.classesLength = strlen(cls);
+    rfCreateNode(ctx, &ci, &n);
     return n;
 }
 
@@ -361,10 +364,17 @@ int main(int argc, char** argv) {
        version draws into */
     CHECK(rfDestroyNode(ctx, node(ctx, "scene")));
     RfNode canvas = 0;
-    CHECK(rfCreateNode(ctx, atom(ctx, "canvas"), &canvas));
-    set_str(ctx, canvas, "id", "scene");
-    set_str(ctx, canvas, "src", "scene");
-    CHECK(rfInsertChild(ctx, root, 0, canvas));
+    RfNodeCreateInfo ni; memset(&ni, 0, sizeof ni);
+    ni.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
+    ni.typeName = "canvas"; ni.typeNameLength = 6;
+    ni.parent = root; ni.hasInsertIndex = 1; /* insertIndex 0: the first child */
+    ni.id = "scene"; ni.idLength = 5;
+    RfPropertyValue src; memset(&src, 0, sizeof src);
+    src.sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE;
+    src.name = "src"; src.nameLength = 3;
+    src.value.type = RF_VALUE_TYPE_STRING; src.value.string = "scene"; src.value.stringLength = 5;
+    ni.pProperties = &src; ni.propertyCount = 1;
+    CHECK(rfCreateNode(ctx, &ni, &canvas));
 
     Hud hud;
     build_hud(ctx, &hud);

@@ -182,6 +182,10 @@ impl HostImpl for AlsaHost {
     fn open_input(&self, config: &StreamConfig, make: MakeInput<'_>) -> Result<Box<dyn StreamImpl>, Error> {
         open(&self.events, config, Make::Input(make))
     }
+
+    fn default_reason(&self, _direction: Direction) -> String {
+        "the ALSA PCM named \"default\" (on a PipeWire system the pipewire-alsa plugin sends it to PipeWire's default device)".into()
+    }
 }
 
 enum Make<'a> {
@@ -289,12 +293,14 @@ fn open(events: &Arc<EventQueue>, config: &StreamConfig, make: Make<'_>) -> Resu
     let mut handle: *mut c_void = ptr::null_mut();
     let stream = if dir == Direction::Output { STREAM_PLAYBACK } else { STREAM_CAPTURE };
     // SAFETY: a valid name and out pointer.
+    audio_log!("alsa: opening the PCM {name:?} for {dir:?}");
     let r = unsafe { (a.snd_pcm_open)(&mut handle, cname.as_ptr(), stream, 0) };
     if r < 0 {
         return Err(Error::new(kind_of(r), format!("ALSA cannot open {name}: {}", strerror(a, r))));
     }
     let pcm = Pcm(handle, a);
-    let (format, rate, ch, period, buffer) = configure(a, &pcm, config)?;
+    let (format, rate, ch, period, buffer) = configure(a, &pcm, config).inspect_err(|e| audio_log!("alsa: {e}"))?;
+    audio_log!("alsa: asked for {} Hz, {} channels, {} frames; got {format:?}, {rate} Hz, {ch} channels, period {period} frames, buffer {buffer} frames", config.sample_rate.unwrap_or(48_000), config.channel_count(), config.buffer_frames.unwrap_or(256));
     let info = StreamInfo {
         host: HostKind::Alsa,
         direction: dir,
@@ -348,14 +354,26 @@ fn run(pcm: Pcm, mut cb: Cbk, info: StreamInfo, status: Arc<StreamStatus>, stop:
             Cbk::Output(cb) => {
                 f.fill(0.0);
                 cb.process(&mut f, ch, &cbinfo);
-                let buf: *const c_void = if info.format == SampleFormat::F32 {
-                    f.as_ptr().cast()
+                status.record(frames, &f);
+                let (buf, frame_bytes): (*const u8, usize) = if info.format == SampleFormat::F32 {
+                    (f.as_ptr().cast(), ch * 4)
                 } else {
                     convert::from_f32(&f, info.format, &mut raw);
-                    raw.as_ptr().cast()
+                    (raw.as_ptr(), ch * info.format.bytes())
                 };
-                // SAFETY: the buffer holds `frames` frames.
-                unsafe { (a.snd_pcm_writei)(pcm.0, buf, frames as c_ulong) }
+                // snd_pcm_writei may take fewer frames than given (a
+                // signal, or a non-blocking plugin): write the rest too
+                let mut written = 0usize;
+                let mut r: c_long = 0;
+                while written < frames && !stop.load(Ordering::Acquire) {
+                    // SAFETY: the buffer holds `frames` frames; `written` is under it.
+                    r = unsafe { (a.snd_pcm_writei)(pcm.0, buf.add(written * frame_bytes).cast(), (frames - written) as c_ulong) };
+                    if r < 0 {
+                        break;
+                    }
+                    written += r as usize;
+                }
+                if r < 0 { r } else { written as c_long }
             }
             Cbk::Input(cb) => {
                 // SAFETY: the buffer has room for `frames` frames.
@@ -364,13 +382,13 @@ fn run(pcm: Pcm, mut cb: Cbk, info: StreamInfo, status: Arc<StreamStatus>, stop:
                     let n = r as usize * ch;
                     convert::to_f32(&raw, info.format, &mut f[..n]);
                     cb.capture(&f[..n], ch, &cbinfo);
+                    status.record(r as usize, &f[..n]);
                 }
                 r
             }
         };
         if r >= 0 {
             position += r as u64;
-            status.tick();
             continue;
         }
         let e = r as c_int;

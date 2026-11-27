@@ -15,6 +15,13 @@ fn text_of(p: *const c_char, n: usize) -> String {
     String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned()
 }
 
+/// A node of the type `name` (rfCreateNode with only the type).
+unsafe fn make_node(ctx: RfContext, name: &str, pNode: *mut RfNode) -> RfResult {
+    let mut ci: RfNodeCreateInfo = unsafe { std::mem::zeroed() };
+    (ci.sType, ci.typeName, ci.typeNameLength) = (RF_STRUCTURE_TYPE_NODE_CREATE_INFO, name.as_ptr() as *const std::ffi::c_char, name.len());
+    unsafe { rfCreateNode(ctx, &ci, pNode) }
+}
+
 unsafe fn setup(markup: &str) -> (RfContext, RfNode) {
     let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 1 };
     let mut ctx: RfContext = std::ptr::null_mut();
@@ -74,9 +81,8 @@ fn a_dock_from_c_with_a_plugin_panel() {
         let (pn, pl) = s("terrain");
         assert_eq!(rfCreateOwner(ctx, pn, pl, &mut plugin), RF_SUCCESS);
         assert_eq!(rfSetCurrentOwner(ctx, plugin, std::ptr::null_mut()), RF_SUCCESS);
-        let (t, tl) = s("dock-panel");
         let mut panel = 0;
-        assert_eq!(rfCreateNode(ctx, rfIntern(ctx, t, tl), &mut panel), RF_SUCCESS);
+        assert_eq!(make_node(ctx, "dock-panel", &mut panel), RF_SUCCESS);
         let (id, idl) = s("id");
         assert_eq!(rfSetProperty(ctx, panel, rfIntern(ctx, id, idl), &string_value("terrain")), RF_SUCCESS);
         assert_eq!(rfSetCurrentOwner(ctx, 0, std::ptr::null_mut()), RF_SUCCESS);

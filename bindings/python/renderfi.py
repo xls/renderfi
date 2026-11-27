@@ -89,6 +89,8 @@ RF_STRUCTURE_TYPE_TARGET_PASS = 37
 RF_STRUCTURE_TYPE_UNDO_STATE = 38
 RF_STRUCTURE_TYPE_GRID_EVENT = 39
 RF_STRUCTURE_TYPE_GRID_COLUMN = 40
+RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41
+RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -776,6 +778,52 @@ class RfRenderToPngInfo(ctypes.Structure):
         if not args and "sType" not in kwargs:
             self.sType = RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO
 
+
+class RfPropertyValue(ctypes.Structure):
+    """One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("property", RfAtom),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("value", RfValue),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE
+
+
+class RfNodeCreateInfo(ctypes.Structure):
+    """Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("typeName", ctypes.POINTER(ctypes.c_char)),
+        ("typeNameLength", ctypes.c_size_t),
+        ("parent", RfNode),
+        ("hasInsertIndex", RfBool32),
+        ("insertIndex", ctypes.c_uint32),
+        ("id", ctypes.POINTER(ctypes.c_char)),
+        ("idLength", ctypes.c_size_t),
+        ("classes", ctypes.POINTER(ctypes.c_char)),
+        ("classesLength", ctypes.c_size_t),
+        ("style", ctypes.POINTER(ctypes.c_char)),
+        ("styleLength", ctypes.c_size_t),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("pProperties", ctypes.POINTER(RfPropertyValue)),
+        ("propertyCount", ctypes.c_uint32),
+        ("userData", ctypes.c_void_p),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO
+
 RfDocumentFlags = ctypes.c_uint32
 RF_DOCUMENT_POPUPS_BIT = 1
 RF_DOCUMENT_APP_STYLES_BIT = 2
@@ -900,6 +948,7 @@ RF_COMMAND_INSERT_CHILD = 3
 RF_COMMAND_DETACH_NODE = 4
 RF_COMMAND_SET_ROOT = 5
 RF_COMMAND_SET_PROPERTY = 6
+RF_COMMAND_SET_STYLE = 7
 
 
 class RfCommand(ctypes.Structure):
@@ -1646,13 +1695,15 @@ _SIGNATURES = {
     "rfGetPropertyInfo": (RfResult, [RfContext, RfTypeId, ctypes.c_uint32, ctypes.POINTER(RfPropertyInfo)]),
     "rfBeginTransaction": (RfResult, [RfContext]),
     "rfCommitTransaction": (RfResult, [RfContext]),
-    "rfCreateNode": (RfResult, [RfContext, RfAtom, ctypes.POINTER(RfNode)]),
+    "rfCreateNode": (RfResult, [RfContext, ctypes.POINTER(RfNodeCreateInfo), ctypes.POINTER(RfNode)]),
     "rfDestroyNode": (RfResult, [RfContext, RfNode]),
     "rfAppendChild": (RfResult, [RfContext, RfNode, RfNode]),
     "rfInsertChild": (RfResult, [RfContext, RfNode, ctypes.c_uint32, RfNode]),
     "rfDetachNode": (RfResult, [RfContext, RfNode]),
     "rfSetRoot": (RfResult, [RfContext, RfNode]),
     "rfSetProperty": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(RfValue)]),
+    "rfSetProperties": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfPropertyValue), ctypes.c_uint32]),
+    "rfSetStyle": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfGetProperty": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(RfValue)]),
     "rfUpdate": (RfResult, [RfContext, ctypes.c_float, ctypes.c_float]),
     "rfGetLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfRect)]),
