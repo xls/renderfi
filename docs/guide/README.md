@@ -176,11 +176,12 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 |---|---|
 | [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
+| [porting-from-the-web.md](porting-from-the-web.md) | the HTML preset (`div`, `p`, `h1`, `a`, `ul`, `table` as elements), a web page and its renderfi version side by side, what differs from a browser |
 | [components.md](components.md) | reusable markup components: `<component>`, props, `{prop}` bindings, slots, scoped style, `::part`, actions, files and hot reload |
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
 | [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
 | [math.md](math.md) | `rf-math`: formulas from MathML or TeX, in a line of text or on their own, laid out with the font's MATH table |
-| [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion |
+| [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion, scroll bars (drag, page, jump, hover) and their look |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [skinning.md](skinning.md) | skins: a whole look for every widget as one CSS file (macOS-inspired, Windows-11-inspired, flat), parts, icons, metrics, how to write a skin |

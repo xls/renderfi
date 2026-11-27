@@ -10,7 +10,9 @@ use Dimension::{Auto, Percent, Px};
 mod block;
 mod grid;
 mod incremental;
+mod multicol;
 mod rtl;
+mod web;
 
 #[derive(Clone, Copy)]
 enum Measure {
@@ -107,6 +109,10 @@ impl LayoutTree for Tree {
                 Some(Size { width: w, height: known.height.unwrap_or(lines * 16.0) })
             }
         }
+    }
+    /// Text has its baseline 12 below the top of its first line.
+    fn baseline(&self, node: usize, _size: Size<f32>) -> Option<f32> {
+        matches!(self.nodes[node].measure, Measure::Text { .. }).then_some(12.0)
     }
     fn set_layout(&mut self, node: usize, layout: Layout) {
         self.nodes[node].layout = Some(layout);

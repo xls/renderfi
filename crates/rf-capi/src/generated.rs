@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, c_void};
 
-pub const RF_HEADER_VERSION: u32 = 0x00002006; // 0.2.6
+pub const RF_HEADER_VERSION: u32 = 0x00002008; // 0.2.8
 
 /// 0 = false, 1 = true
 pub type RfBool32 = u32;
@@ -310,6 +310,30 @@ pub const RF_LENGTH_UNIT_PERCENT: RfLengthUnit = 1;
 pub const RF_LENGTH_UNIT_AUTO: RfLengthUnit = 2;
 /// calc(): number[0] percent plus number[1] px.
 pub const RF_LENGTH_UNIT_CALC: RfLengthUnit = 3;
+/// Times the node's font size.
+pub const RF_LENGTH_UNIT_EM: RfLengthUnit = 4;
+/// Times the root node's font size.
+pub const RF_LENGTH_UNIT_REM: RfLengthUnit = 5;
+/// Percent of the window's width.
+pub const RF_LENGTH_UNIT_VW: RfLengthUnit = 6;
+/// Percent of the window's height.
+pub const RF_LENGTH_UNIT_VH: RfLengthUnit = 7;
+/// Percent of the smaller side of the window.
+pub const RF_LENGTH_UNIT_VMIN: RfLengthUnit = 8;
+/// Percent of the larger side of the window.
+pub const RF_LENGTH_UNIT_VMAX: RfLengthUnit = 9;
+/// The width of a '0' (taken as half an em).
+pub const RF_LENGTH_UNIT_CH: RfLengthUnit = 10;
+/// The height of an 'x' (taken as half an em).
+pub const RF_LENGTH_UNIT_EX: RfLengthUnit = 11;
+/// A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value.
+pub const RF_LENGTH_UNIT_EXPR: RfLengthUnit = 12;
+/// min-content: the smallest size the content can take (number ignored).
+pub const RF_LENGTH_UNIT_MIN_CONTENT: RfLengthUnit = 13;
+/// max-content: the size of the content without wrapping (number ignored).
+pub const RF_LENGTH_UNIT_MAX_CONTENT: RfLengthUnit = 14;
+/// fit-content: the content's size, within the space offered (number ignored).
+pub const RF_LENGTH_UNIT_FIT_CONTENT: RfLengthUnit = 15;
 
 /// How the color stripes of the screen's pixels are laid out (for LCD text).
 pub type RfSubpixelOrder = i32;

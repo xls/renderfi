@@ -32,7 +32,7 @@ extern "C" {
 #define RF_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)
 #define RF_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)
 #define RF_API_VERSION_0_2 RF_MAKE_VERSION(0, 2, 0)
-#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 6)
+#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 8)
 
 /* Enum values from RF_EXTENSION_ENUM_BASE up are reserved for extensions: extension n uses
  * RF_EXTENSION_ENUM_BASE + (n - 1) * 1000 + i. Code that reads an enum or an sType from the
@@ -252,6 +252,18 @@ typedef enum RfLengthUnit {
     RF_LENGTH_UNIT_PERCENT = 1, /* Percent of the containing block (50 = 50%). */
     RF_LENGTH_UNIT_AUTO = 2, /* Automatic (number ignored). */
     RF_LENGTH_UNIT_CALC = 3, /* calc(): number[0] percent plus number[1] px. */
+    RF_LENGTH_UNIT_EM = 4, /* Times the node's font size. */
+    RF_LENGTH_UNIT_REM = 5, /* Times the root node's font size. */
+    RF_LENGTH_UNIT_VW = 6, /* Percent of the window's width. */
+    RF_LENGTH_UNIT_VH = 7, /* Percent of the window's height. */
+    RF_LENGTH_UNIT_VMIN = 8, /* Percent of the smaller side of the window. */
+    RF_LENGTH_UNIT_VMAX = 9, /* Percent of the larger side of the window. */
+    RF_LENGTH_UNIT_CH = 10, /* The width of a '0' (taken as half an em). */
+    RF_LENGTH_UNIT_EX = 11, /* The height of an 'x' (taken as half an em). */
+    RF_LENGTH_UNIT_EXPR = 12, /* A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value. */
+    RF_LENGTH_UNIT_MIN_CONTENT = 13, /* min-content: the smallest size the content can take (number ignored). */
+    RF_LENGTH_UNIT_MAX_CONTENT = 14, /* max-content: the size of the content without wrapping (number ignored). */
+    RF_LENGTH_UNIT_FIT_CONTENT = 15, /* fit-content: the content's size, within the space offered (number ignored). */
     RF_LENGTH_UNIT_MAX_ENUM = 0x7FFFFFFF
 } RfLengthUnit;
 

@@ -34,7 +34,7 @@
   --grid-header-font-weight: normal; --grid-line: #3d3d3d; --grid-cell-line: #ffffff0f;
   --grid-selection: #60cdff33; --grid-selection-inactive: #ffffff17;
   --grid-row-height: 28; --grid-header-height: 30; --grid-cell-padding: 10; --grid-check-size: 16; --grid-check-radius: 3;
-  --grid-scrollbar-size: 10; --grid-scrollbar-radius: 3; --grid-scrollbar-thumb: #ffffff70; --grid-scrollbar-thumb-active: #ffffffa0;
+  --grid-scrollbar-size: 5; --grid-scrollbar-radius: 3; --grid-scrollbar-color: #ffffff70; --grid-scrollbar-active-color: #ffffffa0;
   --grid-icon-check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3 L6.8 11 L12 5.2"/></svg>';
   --grid-icon-sort-asc: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10 L6 2.5 M3 5.2 L6 2.2 L9 5.2"/></svg>';
   --grid-icon-sort-desc: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L6 9.5 M3 6.8 L6 9.8 L9 6.8"/></svg>';
@@ -69,7 +69,7 @@
 
   --grid-bg: #ffffff; --grid-header-bg: #ffffff; --grid-header-fg: #5f5f5f; --grid-line: #e2e2e2; --grid-cell-line: #0000000a;
   --grid-selection: #005fb82e; --grid-selection-inactive: #0000000f;
-  --grid-scrollbar-thumb: #00000070; --grid-scrollbar-thumb-active: #000000a0;
+  --grid-scrollbar-color: #00000070; --grid-scrollbar-active-color: #000000a0;
 
   --graph-bg: #f9f9f9; --graph-grid: #ececec; --graph-node: #ffffff; --graph-header: #f0f0f0; --graph-text: #1b1b1b;
   --graph-wire: #868686; --graph-node-line: #d6d6d6; --graph-shadow: #00000024;

@@ -133,6 +133,8 @@ toolbar.vertical toolbar-overflow > svg { transform: rotate(90deg) }
 
 /* tabs: the strip, an indicator that slides to the active tab, scroll arrows */
 tab-strip { height: 30; background-color: var(--header, #2b2e34) }
+/* the tab list scrolls with its arrows and the wheel: no scroll bar over the tabs */
+tab-list { --scrollbar-size: 0 }
 tab-button { padding: 0 12; gap: 6; color: var(--muted, #9aa0aa) }
 tab-button:hover { color: var(--fg, #d8dbe0); background-color: var(--tab-hover, #ffffff0a) }
 tab-button.active { color: var(--fg, #d8dbe0) }

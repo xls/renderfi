@@ -12,7 +12,7 @@ use crate::atom::{Atom, Interner};
 use crate::builtin::atoms;
 use crate::error::Error;
 use crate::tree::{HandleAllocator, Node, NodeId, Tree, dirty};
-use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce, flags};
+use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce_prop, flags};
 use crate::value::Value;
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::ThreadId;
@@ -435,7 +435,7 @@ impl Context {
         }
         let v = {
             let mut interner = self.shared.interner.write().unwrap();
-            coerce(&value, &pinfo.kind, &mut interner)?
+            coerce_prop(prop, &value, &pinfo.kind, &mut interner)?
         };
         let pflags = pinfo.flags;
         // can stylesheet selectors see the change?
@@ -460,6 +460,15 @@ impl Context {
         Ok(())
     }
 
+    /// True when some node type has a property `name` that takes `value`
+    /// (CSS text). For `@supports`.
+    pub fn accepts(&self, name: &str, value: &str) -> bool {
+        let Some(prop) = self.lookup_atom(name) else { return false };
+        let value = Value::from(value);
+        let mut interner = self.shared.interner.write().unwrap();
+        self.registry.ids().filter_map(|t| self.registry.get(t)?.property(prop)).any(|p| coerce_prop(prop, &value, &p.kind, &mut interner).is_ok())
+    }
+
     /// Convert `value` to the kind of `prop` on `node`'s type, without setting it.
     /// Used by the CSS cascade.
     pub fn convert(&self, node: NodeId, prop: Atom, value: &Value) -> Result<Value, Error> {
@@ -467,7 +476,12 @@ impl Context {
         let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
         let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
         let mut interner = self.shared.interner.write().unwrap();
-        coerce(value, &pinfo.kind, &mut interner)
+        coerce_prop(prop, value, &pinfo.kind, &mut interner)
+    }
+
+    /// How many atoms there are (atoms are never taken away).
+    pub fn atom_count(&self) -> usize {
+        self.shared.interner.read().unwrap().len()
     }
 
     /// All atom strings, indexed by atom id (a snapshot; cheap Arc clones).

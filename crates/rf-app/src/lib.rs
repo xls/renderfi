@@ -146,7 +146,9 @@ impl<U: WindowUi> AppWindow<U> {
     /// [`AppWindow::open`] for a window the caller made, with the renderer
     /// it picked (the CPU one, when the app asks for it).
     pub fn with_renderer(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, mut ui: U) -> AppWindow<U> {
-        ui.ui_mut().set_reduced_motion(platform.appearance().reduced_motion);
+        let look = platform.appearance();
+        ui.ui_mut().set_reduced_motion(look.reduced_motion);
+        ui.ui_mut().set_jump_to_click(look.scroll_jump);
         AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, last_cursor: pf::CursorIcon::Default }
     }
 
@@ -817,16 +819,25 @@ pub fn profiler_event(profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: 
 /// The `cursor` CSS value under the pointer as a platform cursor.
 pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
     let name = ui.context().atom_name(ui.cursor()).unwrap_or_default();
-    match &*name {
-        "pointer" => pf::CursorIcon::Pointer,
-        "text" => pf::CursorIcon::Text,
-        "move" => pf::CursorIcon::Move,
-        "ew-resize" => pf::CursorIcon::ResizeHorizontal,
-        "ns-resize" => pf::CursorIcon::ResizeVertical,
+    cursor_for(&name)
+}
+
+/// The platform cursor for a CSS `cursor` keyword. A keyword the
+/// platforms have no cursor for gets the nearest one.
+pub fn cursor_for(name: &str) -> pf::CursorIcon {
+    match name {
+        "pointer" | "alias" | "copy" | "context-menu" | "help" => pf::CursorIcon::Pointer,
+        "text" | "vertical-text" => pf::CursorIcon::Text,
+        "move" | "all-scroll" => pf::CursorIcon::Move,
+        "ew-resize" | "col-resize" | "e-resize" | "w-resize" => pf::CursorIcon::ResizeHorizontal,
+        "ns-resize" | "row-resize" | "n-resize" | "s-resize" => pf::CursorIcon::ResizeVertical,
+        "nwse-resize" | "nw-resize" | "se-resize" => pf::CursorIcon::ResizeNwse,
+        "nesw-resize" | "ne-resize" | "sw-resize" => pf::CursorIcon::ResizeNesw,
         "grab" => pf::CursorIcon::Grab,
         "grabbing" => pf::CursorIcon::Grabbing,
-        "not-allowed" => pf::CursorIcon::NotAllowed,
-        "crosshair" => pf::CursorIcon::Crosshair,
+        "not-allowed" | "no-drop" => pf::CursorIcon::NotAllowed,
+        "crosshair" | "cell" => pf::CursorIcon::Crosshair,
+        // auto, default, none, progress, wait, zoom-in, zoom-out
         _ => pf::CursorIcon::Default,
     }
 }

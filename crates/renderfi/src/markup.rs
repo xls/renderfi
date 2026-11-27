@@ -62,6 +62,9 @@ impl Ui {
             d
         };
         let mut doc = rf_markup::parse_document_with(src, self.parse_options()).map_err(in_file)?;
+        if doc.html {
+            self.use_html_preset(); // <link rel="preset" href="html"> (html.rs)
+        }
         // <component> elements and <link rel="component"> (component.rs)
         self.take_components(&mut doc, file).map_err(in_file)?;
         self.assets.new_includes.clear();
@@ -218,6 +221,10 @@ impl Ui {
         };
         created.push(node);
         self.note_source(node, doc, i);
+        if self.html.is_some() && tag == "br" {
+            // the HTML preset: a line break is a span whose text is a new line
+            let _ = self.ctx.set(node, atoms::TEXT, "\n");
+        }
         if let Some(r) = self.components.record.as_mut() {
             r.push((i, node)); // a component's prototype is being built (component.rs)
         }
@@ -260,6 +267,15 @@ impl Ui {
                     continue;
                 }
             }
+            // what HTML writes another way (html.rs)
+            match self.html_attr(node, tag, &a.name, &a.value) {
+                Some(Ok(())) => continue,
+                Some(Err(why)) => {
+                    errors.push(diag(a.pos, why));
+                    continue;
+                }
+                None => {}
+            }
             match self.apply_attr(node, a) {
                 // a component whose file is loading: its props come with it
                 Err(Error::UnknownProperty) if waiting => self.components.stash(node, a),
@@ -300,15 +316,19 @@ impl Ui {
             // order; other elements are boxes that flow in the text
             let boxes = !self.is_type(node, atoms::INPUT);
             for &c in &mnode.children {
-                let child = match &doc.nodes[c].kind {
-                    NodeKind::Text(t) => self.text_child(atoms::SPAN, t, doc, c, errors, created),
-                    NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
+                let mut children = Vec::new();
+                match &doc.nodes[c].kind {
+                    NodeKind::Text(t) => children.extend(self.text_child(atoms::SPAN, t, doc, c, errors, created)),
+                    // (the HTML preset: spans in spans become spans side by side, html.rs)
+                    NodeKind::Element { .. } if self.html.is_some() => self.html_inline(doc, c, "", errors, created, &mut children),
+                    NodeKind::Element { .. } => children.extend(self.build_element(doc, c, errors, created)),
                 };
-                let Some(child) = child else { continue };
-                if !boxes && !self.is_type(child, atoms::SPAN) {
-                    errors.push(diag(doc.nodes[c].pos, format!("only <span>, <b> and <code> can be inside <{tag}>")));
+                for child in children {
+                    if !boxes && !self.is_type(child, atoms::SPAN) {
+                        errors.push(diag(doc.nodes[c].pos, format!("only <span>, <b> and <code> can be inside <{tag}>")));
+                    }
+                    let _ = self.ctx.append_child(node, child);
                 }
-                let _ = self.ctx.append_child(node, child);
             }
         } else if has_text {
             let mut text = String::new();
@@ -331,6 +351,9 @@ impl Ui {
             if !text.is_empty() {
                 let _ = self.ctx.set(node, atoms::TEXT, text);
             }
+        } else if self.html_block(node) {
+            // text and inline elements in an HTML block flow in lines (html.rs)
+            self.html_children(doc, i, node, errors, created);
         } else {
             self.build_children(doc, i, node, errors, created);
         }
@@ -372,7 +395,7 @@ impl Ui {
 
     /// A new node of type `ty` (text or span) holding `text`, the text of
     /// node `i` of `doc`.
-    fn text_child(&mut self, ty: rf_core::Atom, text: &str, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+    pub(crate) fn text_child(&mut self, ty: rf_core::Atom, text: &str, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         let (idx, pos) = (i, doc.nodes[i].pos);
         if self.sandbox.building.is_some()
             && let Some(why) = self.document_node(None)

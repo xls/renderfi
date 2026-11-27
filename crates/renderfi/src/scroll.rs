@@ -117,11 +117,16 @@ pub struct ScrollConfig {
     /// nothing glides, flings or bounces; the view jumps to where it would
     /// have come to rest.
     pub reduced_motion: bool,
+    /// A click on a scroll bar's track jumps the thumb to the pointer
+    /// (Shift+click then pages). Off: a click pages towards the pointer
+    /// (Shift+click jumps). rf-app follows the system: macOS "Click in the
+    /// scroll bar to: Jump to the spot", or `RF_SCROLLBAR_JUMP=1`.
+    pub jump_to_click: bool,
 }
 
 impl Default for ScrollConfig {
     fn default() -> Self {
-        ScrollConfig { rubber_band: cfg!(target_os = "macos"), smooth_wheel: true, reduced_motion: false }
+        ScrollConfig { rubber_band: cfg!(target_os = "macos"), smooth_wheel: true, reduced_motion: false, jump_to_click: false }
     }
 }
 
@@ -174,10 +179,10 @@ impl Curve {
         Some(match *self {
             Curve::Still => return None,
             Curve::Glide { from, to, start, time } => {
-                let s = ((now - start) / time).clamp(0.0, 1.0) as f32;
-                let r = 1.0 - s;
+                let s = ((now - start) / time).clamp(0.0, 1.0);
+                let r = 1.0 - s as f32;
                 let speed = 3.0 * r * r * (to - from) / time as f32;
-                if s >= 1.0 { (to, 0.0, true) } else { (from + (to - from) * (1.0 - r * r * r), speed, false) }
+                if s >= 1.0 { (to, 0.0, true) } else { (from + (to - from) * ease_out(s) as f32, speed, false) }
             }
             Curve::Fling { to, speed, start } => {
                 let e = (-(now - start).max(0.0) as f32 / FLING_TAU as f32).exp();
@@ -275,8 +280,14 @@ fn sign(v: f32) -> i8 {
     }
 }
 
-/// How long a programmatic or key scroll over `distance` px glides.
-fn glide_time(distance: f32) -> f64 {
+/// The ease-out curve of glides (cubic): 0 at `s` = 0, 1 at `s` = 1.
+pub(crate) fn ease_out(s: f64) -> f64 {
+    let r = 1.0 - s;
+    1.0 - r * r * r
+}
+
+/// How long a programmatic, key or scroll bar page scroll over `distance` px glides.
+pub(crate) fn glide_time(distance: f32) -> f64 {
     (0.15 + distance as f64 / 4000.0).min(0.35)
 }
 
@@ -321,6 +332,13 @@ impl Ui {
         self.set_scroll_config(config);
     }
 
+    /// Follow the system's scroll bar setting
+    /// (`rf_platform::Appearance::scroll_jump`): a click on a scroll bar's
+    /// track jumps there instead of paging. rf-app's `AppWindow` sets it.
+    pub fn set_jump_to_click(&mut self, jump: bool) {
+        self.input.physics.config.jump_to_click = jump;
+    }
+
     /// True when the user asked for less motion ([`Ui::set_reduced_motion`]).
     /// Widgets that animate from code then jump to the end.
     pub fn reduced_motion(&self) -> bool {
@@ -351,7 +369,9 @@ impl Ui {
     /// [`Ui::next_frame_in`]. None when nothing waits.
     pub(crate) fn scroll_wait(&self) -> Option<f64> {
         let now = self.now();
-        self.input.physics.motions.iter().filter(|m| !m.curves_run() && m.snap).map(|m| (m.snap_at - now).max(0.0)).reduce(f64::min)
+        let snaps = self.input.physics.motions.iter().filter(|m| !m.curves_run() && m.snap).map(|m| (m.snap_at - now).max(0.0));
+        // and the next page of a held scroll bar track
+        snaps.chain(self.bar_wait()).reduce(f64::min)
     }
 
     // ---- programmatic scrolling ------------------------------------------
@@ -598,6 +618,7 @@ impl Ui {
 
     /// Move what moves to where it is at `now`. Called at the start of each update.
     pub(crate) fn scroll_tick(&mut self) {
+        self.bar_tick(); // a held scroll bar track pages on (scrollbar.rs)
         if self.input.physics.motions.is_empty() {
             return;
         }
@@ -703,7 +724,20 @@ impl Ui {
         if let Some((x, y)) = self.input.pointer {
             let hit = self.hit_test(x, y);
             self.set_hovered(hit);
+            self.bar_hover(hit, x, y); // the thumb may have moved under it
         }
+    }
+
+    /// A scroll bar's thumb drag: `node` shows `pos` at once, and what
+    /// moved it by itself stops.
+    pub(crate) fn scroll_hold(&mut self, node: NodeId, pos: (f32, f32)) {
+        self.input.physics.motions.retain(|m| m.node != node);
+        self.place(node, pos);
+    }
+
+    /// A scroll bar let go of `node`: a snapping container snaps.
+    pub(crate) fn scroll_settle(&mut self, node: NodeId) {
+        self.release(node, (0.0, 0.0), false);
     }
 
     /// Glide `node` to `to` in `time` seconds (a jump for 0 or with reduced

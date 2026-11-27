@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002006 // 0.2.6
+public let headerVersion: UInt32 = 0x00002008 // 0.2.8
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -285,6 +285,30 @@ public enum LengthUnit: Int32 {
     case auto = 2
     /// calc(): number[0] percent plus number[1] px.
     case calc = 3
+    /// Times the node's font size.
+    case em = 4
+    /// Times the root node's font size.
+    case rem = 5
+    /// Percent of the window's width.
+    case vw = 6
+    /// Percent of the window's height.
+    case vh = 7
+    /// Percent of the smaller side of the window.
+    case vmin = 8
+    /// Percent of the larger side of the window.
+    case vmax = 9
+    /// The width of a '0' (taken as half an em).
+    case ch = 10
+    /// The height of an 'x' (taken as half an em).
+    case ex = 11
+    /// A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value.
+    case expr = 12
+    /// min-content: the smallest size the content can take (number ignored).
+    case minContent = 13
+    /// max-content: the size of the content without wrapping (number ignored).
+    case maxContent = 14
+    /// fit-content: the content's size, within the space offered (number ignored).
+    case fitContent = 15
     /// The C value, for the C functions.
     public var c: RfLengthUnit { RfLengthUnit(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.

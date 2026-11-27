@@ -12,6 +12,7 @@ use super::services::{CompletionPopup, Completions, SignatureHelp};
 use super::{CodeEvent, MarkerKind};
 use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::TextStyle;
+use renderfi::scrollbar::{Axis, BarGeom, Scrollbar, ScrollbarStyle};
 use renderfi::{Atom, Image, Key, Modifiers, PathVerb, PointerButton};
 use rf_syntax::{Kind, Token};
 use std::sync::Arc;
@@ -23,8 +24,9 @@ const SYNC_BUDGET: usize = 20_000;
 /// Seconds of tokenizing per idle frame.
 const IDLE_BUDGET: f64 = 0.004;
 /// Widths of the columns around the text. A skin sets them with the
-/// variables `--code-marker-width`, `--code-fold-width`,
-/// `--code-change-width` and `--code-scrollbar-size`.
+/// variables `--code-marker-width`, `--code-fold-width` and
+/// `--code-change-width`; the scroll bar's column follows from its look
+/// (`--code-scrollbar-size` is the thumb's thickness).
 #[derive(Clone, Copy, PartialEq)]
 struct Columns {
     /// Breakpoints and other markers, left of the line numbers.
@@ -33,8 +35,19 @@ struct Columns {
     fold: f32,
     /// The strip that shows added, modified and deleted lines.
     change: f32,
-    /// The scroll bar.
+    /// The scroll bar (and its overview of matches and problems).
     bar: f32,
+}
+
+/// The scroll bars at rest: the thumb's thickness and the room between it
+/// and the edge. With the hover size (the size + 3) the bar's column is 12 px.
+const BAR_SIZE: f32 = 6.0;
+const BAR_GAP: f32 = 1.5;
+
+/// The look of the scroll bars from `--code-scrollbar` (the color) and
+/// the shared `--code-scrollbar-*` variables (see renderfi::scrollbar).
+fn bar_style(cx: &WidgetCx, color: u32) -> ScrollbarStyle {
+    cx.scrollbar_style("code-", ScrollbarStyle::from_color_size(color, BAR_SIZE, Some(3.0), BAR_GAP, 20.0))
 }
 
 impl Default for Columns {
@@ -60,8 +73,8 @@ enum Drag {
     Text { unit: u8, origin: (usize, usize) },
     /// Alt+drag: a column; the start (line, x).
     Column { line: usize, x: f32, moved: bool },
-    /// The scroll bar thumb; the grab offset.
-    Bar { grab: f32 },
+    /// A scroll bar holds the pointer (0 vertical, 1 horizontal).
+    Bar(usize),
     Minimap,
 }
 
@@ -79,8 +92,9 @@ struct Colors {
     added: u32,
     modified: u32,
     deleted: u32,
-    /// Radius of the scroll thumb and of the popups.
-    bar_radius: f32,
+    /// The scroll bars.
+    scrollbar: ScrollbarStyle,
+    /// Radius of the popups.
     popup_radius: f32,
     /// Icons of the fold arrows (names or inline SVG). None: the built-in arrows.
     fold_open: Option<std::sync::Arc<str>>,
@@ -100,7 +114,6 @@ struct Colors {
     guide: u32,
     fold: u32,
     folded: u32,
-    bar: u32,
     popup: u32,
     popup_fg: u32,
     popup_border: u32,
@@ -118,8 +131,10 @@ fn colors(cx: &WidgetCx) -> Colors {
     }
     let d = Columns::default();
     let px = |name: &str, fallback: f32| crate::skin::px_or(cx, name, fallback).max(0.0);
+    let scrollbar = bar_style(cx, c("--code-scrollbar"));
     Colors {
-        m: Columns { marker: px("--code-marker-width", d.marker), fold: px("--code-fold-width", d.fold), change: px("--code-change-width", d.change), bar: px("--code-scrollbar-size", d.bar).max(4.0) },
+        m: Columns { marker: px("--code-marker-width", d.marker), fold: px("--code-fold-width", d.fold), change: px("--code-change-width", d.change), bar: scrollbar.strip().max(4.0) },
+        scrollbar,
         severity: [Severity::Error, Severity::Warning, Severity::Info, Severity::Hint].map(|s| cx.color_var(s.css_var(), 0xFFF1_4C4C)),
         breakpoint: c("--code-breakpoint"),
         bookmark: c("--code-info"),
@@ -128,7 +143,6 @@ fn colors(cx: &WidgetCx) -> Colors {
         added: c("--code-added"),
         modified: c("--code-modified"),
         deleted: c("--code-deleted"),
-        bar_radius: px("--code-scrollbar-radius", 3.0),
         popup_radius: px("--code-popup-radius", 4.0),
         fold_open: crate::skin::icon(cx, "--code-icon-fold-open"),
         fold_closed: crate::skin::icon(cx, "--code-icon-fold-closed"),
@@ -147,7 +161,6 @@ fn colors(cx: &WidgetCx) -> Colors {
         guide: c("--code-indent-guide"),
         fold: c("--code-fold"),
         folded: c("--code-folded"),
-        bar: c("--code-scrollbar"),
         popup: c("--code-popup"),
         popup_fg: c("--code-popup-fg"),
         popup_border: c("--code-popup-border"),
@@ -241,6 +254,9 @@ pub struct CodeEditor {
     /// The widest line laid out so far (for the horizontal scroll range).
     max_w: f32,
     drag: Drag,
+    /// The vertical and the horizontal scroll bar, and their look.
+    bars: [Scrollbar; 2],
+    bar_style: ScrollbarStyle,
     /// The last press: time, place, count (double and triple clicks).
     last_click: (f64, f32, f32, u8),
     /// The pointer (local) and since when it rests there.
@@ -287,6 +303,8 @@ impl CodeEditor {
             style: cx.text_style(),
             max_w: 0.0,
             drag: Drag::None,
+            bars: [Scrollbar::default(); 2],
+            bar_style: bar_style(cx, rf_syntax::theme::DARK.get("--code-scrollbar").unwrap_or(0x80FF_FFFF)),
             last_click: (-1.0, 0.0, 0.0, 0),
             pointer: None,
             rest_since: 0.0,
@@ -773,19 +791,20 @@ impl CodeEditor {
             self.accept_completion(cx);
             return Handled::Yes;
         }
-        // the scroll bar and the minimap
+        // the scroll bars (renderfi::scrollbar): drag the thumb, page on the track
+        for i in 0..2 {
+            let Some(g) = self.bar_geom(i).filter(|_| button == PointerButton::Primary) else { continue };
+            // a click on an overview mark goes there, as Shift+click does
+            let mods = if i == 0 && g.contains(x, y) && self.mark_at(y) { Modifiers { shift: !cx.scroll_config().jump_to_click, ..m } } else { m };
+            if let Some(p) = self.bars[i].widget_press(cx, &g, &self.bar_style, x, y, mods, self.bar_pos(i)) {
+                self.drag = Drag::Bar(i);
+                self.set_bar_pos(i, p);
+                return Handled::Yes;
+            }
+        }
+        // the minimap, left of the scroll bar
         let bar_x = w - self.m.bar;
         if x >= bar_x {
-            let (top, len) = self.thumb();
-            let grab = if y >= top && y <= top + len {
-                y - top
-            } else {
-                // jump so the thumb's middle is at the pointer
-                len / 2.0
-            };
-            self.drag = Drag::Bar { grab };
-            self.drag_bar(y);
-            cx.request_repaint();
             return Handled::Yes;
         }
         if self.minimap_on && x >= bar_x - MINIMAP_W {
@@ -892,15 +911,19 @@ impl CodeEditor {
                 self.autoscroll(cx, y);
                 self.flush(cx);
             }
-            Drag::Bar { .. } => {
-                self.drag_bar(y);
-                cx.request_repaint();
+            Drag::Bar(i) => {
+                if let Some(g) = self.bar_geom(i)
+                    && let Some(p) = self.bars[i].widget_drag(cx, &g, &self.bar_style, x, y, self.bar_pos(i))
+                {
+                    self.set_bar_pos(i, p);
+                }
             }
             Drag::Minimap => {
                 self.drag_minimap(y);
                 cx.request_repaint();
             }
             Drag::None => {
+                self.hover_bars(cx, Some((x, y)));
                 self.pointer = Some((x, y));
                 self.rest_since = self.now;
                 if self.tooltip.take().is_some() {
@@ -925,25 +948,63 @@ impl CodeEditor {
             self.notify(cx, CodeEvent::Definition { offset });
             self.flush(cx);
         }
+        if let Drag::Bar(i) = self.drag {
+            self.bars[i].release();
+            cx.request_repaint();
+        }
         self.drag = Drag::None;
     }
 
-    /// The scroll bar thumb: top and length.
-    fn thumb(&self) -> (f32, f32) {
-        let h = self.size.height;
-        let total = (self.content_h() + h as f64).max(1.0);
-        let len = ((h as f64 / total) * h as f64).max(20.0) as f32;
-        let max = self.max_scroll_y().max(1.0);
-        let top = (self.scroll_y / max) as f32 * (h - len);
-        (top, len.min(h))
+    /// Scroll bar `i` (0 vertical, 1 horizontal) when there is something
+    /// to scroll that way. The vertical one runs in its own column at the
+    /// right; the horizontal one over the bottom of the text.
+    fn bar_geom(&self, i: usize) -> Option<BarGeom> {
+        let (w, h) = (self.size.width, self.size.height);
+        if i == 0 {
+            if self.content_h() <= h as f64 {
+                return None;
+            }
+            BarGeom::new(Axis::Vertical, Rect::new(w - self.m.bar, 0.0, self.m.bar, h), false, h as f64, self.max_scroll_y(), self.scroll_y)
+        } else {
+            let (tw, total) = (self.text_w(), self.max_w + self.cw * 4.0);
+            let t = self.bar_style.strip();
+            (total > tw && tw > 0.0).then(|| BarGeom::new(Axis::Horizontal, Rect::new(self.text_x(), h - t, tw, t), false, tw as f64, (total - tw) as f64, self.scroll_x as f64)).flatten()
+        }
     }
 
-    fn drag_bar(&mut self, y: f32) {
-        let Drag::Bar { grab } = self.drag else { return };
-        let (_, len) = self.thumb();
-        let room = (self.size.height - len).max(1.0);
-        self.scroll_y = ((y - grab) / room).clamp(0.0, 1.0) as f64 * self.max_scroll_y();
+    /// The scroll position bar `i` moves.
+    fn bar_pos(&self, i: usize) -> f64 {
+        if i == 0 { self.scroll_y } else { self.scroll_x as f64 }
+    }
+
+    fn set_bar_pos(&mut self, i: usize, p: f64) {
+        if i == 0 {
+            self.scroll_y = p;
+        } else {
+            self.scroll_x = p as f32;
+        }
         self.clamp_scroll();
+        self.tooltip = None;
+    }
+
+    /// The pointer moved to `at` (None: it left): the bar under it is drawn hovered.
+    fn hover_bars(&mut self, cx: &mut WidgetCx, at: Option<(f32, f32)>) {
+        for i in 0..2 {
+            let g = self.bar_geom(i);
+            self.bars[i].widget_hover(cx, g.as_ref(), &self.bar_style, at);
+        }
+    }
+
+    /// The height of the overview mark of `line` in the scroll bar.
+    fn mark_y(&self, line: usize) -> f32 {
+        (self.doc.folds.row_of(line) as f32 / self.rows().max(1) as f32 * (self.size.height - 2.0)).floor()
+    }
+
+    /// Is an overview mark (a find match, a problem) at height `y` of the
+    /// scroll bar? A click there goes to it.
+    fn mark_at(&self, y: f32) -> bool {
+        let near = |line: usize| (self.mark_y(line) + 1.0 - y).abs() <= 3.0;
+        self.doc.find.as_ref().is_some_and(|f| f.matches.iter().any(|(m, _)| near(m.line))) || self.doc.diagnostics.iter().any(|d| near(d.start.line))
     }
 
     fn drag_minimap(&mut self, y: f32) {
@@ -957,6 +1018,13 @@ impl CodeEditor {
     fn frame(&mut self, cx: &mut WidgetCx, time: f64) {
         self.now = time;
         let mut again = false;
+        // a page of a scroll bar glides, a held track pages on
+        for i in 0..2 {
+            let g = self.bar_geom(i);
+            if let Some(p) = self.bars[i].widget_frame(cx, g.as_ref(), &self.bar_style, self.bar_pos(i)) {
+                self.set_bar_pos(i, p);
+            }
+        }
         // tokenize on idle frames, a few milliseconds at a time
         if self.working {
             let start = std::time::Instant::now();
@@ -1116,7 +1184,7 @@ impl CodeEditor {
         self.skin.refresh(cx, colors);
         // (taken out while painting: the code below borrows `self`)
         let Some(col) = self.skin.take() else { return };
-        self.m = col.m;
+        (self.m, self.bar_style) = (col.m, col.scrollbar);
         let (w, h) = (self.size.width, self.size.height);
         if self.reveal {
             self.reveal = false;
@@ -1379,9 +1447,8 @@ impl CodeEditor {
 
         // ---- the scroll bar with its overview of matches, problems and carets
         let bx = w - self.m.bar;
-        let rows = self.rows().max(1) as f32;
         let mark = |p: &mut Painter, line: usize, color: u32, x: f32, wd: f32, last: &mut i32| {
-            let y = (self.doc.folds.row_of(line) as f32 / rows * (h - 2.0)).floor();
+            let y = self.mark_y(line);
             if y as i32 != *last {
                 *last = y as i32;
                 p.rect(Rect::new(bx + x, y, wd, 2.0), color);
@@ -1399,16 +1466,12 @@ impl CodeEditor {
         for s in &self.doc.sels {
             mark(p, self.doc.pos(s.head).line, col.caret, 3.0, self.m.bar - 6.0, &mut last);
         }
-        if self.content_h() > h as f64 {
-            let (top, len) = self.thumb();
-            p.rounded_rect(Rect::new(bx + 2.0, top, self.m.bar - 4.0, len), col.bar_radius, col.bar);
-        }
-        if self.max_w + self.cw * 4.0 > self.text_w() && self.text_w() > 0.0 {
-            let total = self.max_w + self.cw * 4.0;
-            let tw = self.text_w();
-            let len = (tw / total * tw).max(20.0);
-            let x = tx + self.scroll_x / (total - tw).max(1.0) * (tw - len);
-            p.rounded_rect(Rect::new(x, h - 6.0, len, 4.0), 2.0, col.bar);
+        for i in 0..2 {
+            if let Some(g) = self.bar_geom(i) {
+                for (r, radius, color) in self.bars[i].paint(&g, &col.scrollbar).rects() {
+                    p.rounded_rect(r, radius, color);
+                }
+            }
         }
 
         // ---- popups: signature help, completions, the tooltip
@@ -1604,6 +1667,7 @@ impl NativeWidget for CodeEditor {
                 Handled::Yes
             }
             Event::PointerLeave => {
+                self.hover_bars(cx, None);
                 self.pointer = None;
                 if self.tooltip.take().is_some() {
                     cx.request_repaint();
@@ -1612,6 +1676,7 @@ impl NativeWidget for CodeEditor {
             }
             Event::Wheel { dx, dy, mods, .. } => {
                 let before = (self.scroll_x, self.scroll_y);
+                self.bars.iter_mut().for_each(Scrollbar::stop);
                 let (dx, dy) = if mods.shift && *dx == 0.0 { (*dy, 0.0) } else { (*dx, *dy) };
                 self.scroll_x += dx;
                 self.scroll_y += dy as f64;
@@ -1650,12 +1715,20 @@ impl NativeWidget for CodeEditor {
                 self.frame(cx, *time);
                 Handled::Yes
             }
+            Event::AccessSetValue { id, value } if matches!(*id, ACCESS_VBAR | ACCESS_HBAR) => {
+                let i = (*id == ACCESS_HBAR) as usize;
+                self.bars[i].stop();
+                self.set_bar_pos(i, *value);
+                cx.request_repaint();
+                Handled::Yes
+            }
             _ => Handled::No,
         }
     }
 
-    fn cursor(&self, x: f32, _y: f32) -> Option<&str> {
-        if x >= self.text_x() && x < self.size.width - self.right_w() { Some("text") } else { Some("default") }
+    fn cursor(&self, x: f32, y: f32) -> Option<&str> {
+        let on_bar = matches!(self.drag, Drag::Bar(_)) || self.bar_geom(1).is_some_and(|g| g.contains(x, y));
+        if !on_bar && x >= self.text_x() && x < self.size.width - self.right_w() { Some("text") } else { Some("default") }
     }
 
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {
@@ -1670,8 +1743,18 @@ impl NativeWidget for CodeEditor {
         b.value(self.doc.line(p.line));
         b.focused(cx.is_focused());
         b.end();
+        // the scroll bars: a screen reader can set where they are
+        for (i, id) in [ACCESS_VBAR, ACCESS_HBAR].into_iter().enumerate() {
+            if let Some(g) = self.bar_geom(i) {
+                g.describe(b, id);
+            }
+        }
     }
 }
+
+/// Accessibility ids of the scroll bars (the text box is 1).
+const ACCESS_VBAR: u64 = 2;
+const ACCESS_HBAR: u64 = 3;
 
 impl CodeEditor {
     pub(crate) fn reveal_next(&mut self) {
