@@ -37,6 +37,9 @@
 .ins-arrow > svg { width: 8; height: 8 }
 .ins-tag { color: #e0a3c1; flex-shrink: 0 }
 .ins-id { color: #f3b86b; flex-shrink: 0 }
+/* parts inside native widgets: drawn by the widget, not markup */
+.ins-part { color: #8fc7e8; font-style: italic; flex-shrink: 0 }
+.ins-part-badge { color: var(--muted, #8a909a); font-style: italic; font-size: 10; margin-left: 6; flex-shrink: 0 }
 .ins-class { color: #8fc7ff; flex-shrink: 0 }
 .ins-snip { color: var(--muted, #9aa0aa); margin: 0 0 0 5; flex-shrink: 0 }
 .ins-row.sel > text { color: var(--accent-fg, #ffffff) }
@@ -105,7 +108,8 @@
 .ins-value.keyed { color: #f3b86b }
 .ins-keyed { flex-direction: column; align-items: flex-start; flex-shrink: 0; gap: 2; padding: 0 10 4 168 }
 .ins-keyed-text { color: #f3b86b; font-size: 11; flex-shrink: 1; min-width: 0 }
-.ins-own { height: 18; font-size: 11 }
+/* "edit only this node" (not `.ins-own`: that marks the inspector in its own window) */
+.ins-only-node { height: 18; font-size: 11 }
 .ins-tpl { flex-direction: row; flex-wrap: wrap; flex-shrink: 0; padding: 0 10 2 168; font-family: mono; font-size: 11; white-space: pre }
 .ins-tpl-text { color: var(--muted, #9aa0aa) }
 .ins-param { color: #1b1d21; background-color: #8fc7ff; border-radius: 3; padding: 0 2 }

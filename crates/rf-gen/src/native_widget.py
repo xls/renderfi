@@ -5,7 +5,8 @@
 # what else the widget needs, and register the class with
 # register_native_widget. The helper wraps the ctypes callbacks, keeps them
 # and the instances alive, and gives the callbacks small wrapper objects
-# (Widget, Painter, TextLayout, Children, AccessBuilder) instead of raw handles.
+# (Widget, Painter, TextLayout, Children, AccessBuilder, InspectBuilder)
+# instead of raw handles.
 # Colors are straight alpha 0xAARRGGBB; coordinates are local to the node's
 # content box. A callback in Python costs microseconds per call: fine for a
 # chart or a custom control, too slow for 100 000 rectangles per frame.
@@ -279,6 +280,53 @@ class AccessBuilder:
     def end(self):
         _check(self._lib.rfAccessEnd(self.handle), "rfAccessEnd")
 
+class InspectBuilder:
+    """Describes the parts inside a widget to tools (an RfInspectBuilder)."""
+
+    def __init__(self, lib, handle):
+        self._lib, self.handle = lib, handle
+
+    def begin(self, kind, id, x, y, width, height):
+        """Start a part; parts begun before its end() are inside it. id: a stable name or index."""
+        kp, kn = utf8(kind)
+        ip, iname = utf8(str(id))
+        _check(self._lib.rfInspectBegin(self.handle, kp, kn, ip, iname, _rect(x, y, width, height)), "rfInspectBegin")
+
+    def end(self):
+        _check(self._lib.rfInspectEnd(self.handle), "rfInspectEnd")
+
+    def label(self, text):
+        p, n = utf8(text)
+        _check(self._lib.rfInspectSetLabel(self.handle, p, n), "rfInspectSetLabel")
+
+    def state(self, selected=False, hover=False, focused=False, disabled=False):
+        flags = (RF_PART_STATE_SELECTED_BIT if selected else 0) | (RF_PART_STATE_HOVER_BIT if hover else 0) | (RF_PART_STATE_FOCUSED_BIT if focused else 0) | (RF_PART_STATE_DISABLED_BIT if disabled else 0)
+        _check(self._lib.rfInspectSetState(self.handle, flags), "rfInspectSetState")
+
+    def prop(self, name, value, editable=False):
+        """A property. editable: a tool may change it (NativeWidget.set_part gets it)."""
+        p, n = utf8(name)
+        v = to_value(value)
+        _check(self._lib.rfInspectAddProperty(self.handle, p, n, ctypes.byref(v), int(editable)), "rfInspectAddProperty")
+
+    def edit(self, name, value):
+        self.prop(name, value, True)
+
+    def choice(self, name, value, choices, editable=False):
+        """A property that is one of some words."""
+        p, n = utf8(name)
+        vp, vn = utf8(value)
+        cp, cn = utf8("\n".join(choices))
+        _check(self._lib.rfInspectAddChoice(self.handle, p, n, vp, vn, cp, cn, int(editable)), "rfInspectAddChoice")
+
+    def var(self, name):
+        """A CSS variable that styles the part ('--grid-row-height')."""
+        p, n = utf8(name)
+        _check(self._lib.rfInspectAddVariable(self.handle, p, n), "rfInspectAddVariable")
+
+    def access(self, access_id):
+        _check(self._lib.rfInspectSetAccessId(self.handle, access_id), "rfInspectSetAccessId")
+
 class Children:
     """The child nodes during NativeWidget.layout (an RfChildren)."""
 
@@ -337,6 +385,15 @@ class NativeWidget:
 
     def layout(self, widget, width, height, children):
         """Place the child nodes. Overriding this makes the widget place them itself."""
+
+    def inspect(self, widget, builder):
+        """Describe the parts inside for tools with the InspectBuilder. Not
+        overridden: the parts are the nodes of access()."""
+
+    def set_part(self, widget, path, name, value):
+        """A tool changes an editable property of a part (path: 'row:12/cell:3').
+        Return None when done, or a text that says why it cannot be done."""
+        return "the widget does not change parts"
 
     def destroy(self):
         """The node was destroyed."""
@@ -432,6 +489,23 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
     def layout(instance, widget, width, height, children):
         instances[instance].layout(Widget(lib, widget), width, height, Children(lib, children))
 
+    @guard(None)
+    def inspect(instance, widget, builder):
+        instances[instance].inspect(Widget(lib, widget), InspectBuilder(lib, builder))
+
+    def set_part(instance, widget, path, path_length, name, name_length, value):
+        try:
+            text = lambda p, n: ctypes.string_at(p, n).decode("utf-8")
+            error = instances[instance].set_part(Widget(lib, widget), text(path, path_length), text(name, name_length), from_value(value[0]))
+        except Exception as e:
+            traceback.print_exc()
+            error = str(e) or type(e).__name__
+        if error is None:
+            return RF_SUCCESS
+        p, n = utf8(str(error))
+        lib.rfWidgetSetPartError(widget, p, n)
+        return RF_ERROR_INVALID_ARGUMENT
+
     info = RfNativeWidgetInfo()
     info.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
     info.create = RfWidgetCreateFn(create)
@@ -450,8 +524,17 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
         info.access = RfWidgetAccessFn(access)
     if overrides("layout"):
         info.layout = RfWidgetLayoutFn(layout)
+    # the callbacks for tools, chained to the table
+    tools = RfNativeWidgetInspectInfo()
+    tools.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO
+    if overrides("inspect"):
+        tools.inspect = RfWidgetInspectFn(inspect)
+    if overrides("set_part"):
+        tools.setPart = RfWidgetSetPartFn(set_part)
+    if overrides("inspect") or overrides("set_part"):
+        info.pNext = ctypes.cast(ctypes.pointer(tools), ctypes.c_void_p)
 
-    keep = [info, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout]
+    keep = [info, tools, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout, inspect, set_part]
 
     def chars(text):
         b = text.encode("utf-8")

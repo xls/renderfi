@@ -12,6 +12,7 @@ mod clips;
 mod graph;
 mod keys;
 mod nav;
+mod parts;
 mod rows;
 
 use crate::axis::TimeAxis;
@@ -249,6 +250,8 @@ impl TimelineView {
             markers: Vec::new(),
         };
         tree::show(ui, n.marquee, false)?;
+        // tools ask the view for its parts (parts.rs)
+        ui.set_part_host(node, true);
         let graph = graph::Graph::new(ui, node, id)?;
         let mut view = TimelineView {
             id,
@@ -482,6 +485,7 @@ impl TimelineView {
         self.sync_scroll(ui);
         let mut drawn = self.clips_frame(ui, model);
         drawn |= self.graph_frame(ui, model);
+        drawn |= self.parts_frame(ui, widgets, model);
         scrolled || drawn || ui.context().paint_version() != before
     }
 

@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002009 // 0.2.9
+public let headerVersion: UInt32 = 0x00001000 // 0.1.0
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -83,6 +83,7 @@ public enum StructureType: Int32 {
     case fileDialogInfo = 29
     case documentPolicy = 30
     case documentInfo = 31
+    case nativeWidgetInspectInfo = 32
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -430,6 +431,16 @@ public enum WidgetEventType: Int32 {
     public var c: RfWidgetEventType { RfWidgetEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfWidgetEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The states of a part (rfInspectSetState).
+public struct PartStateFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let selected = PartStateFlags(rawValue: 1)
+    public static let hover = PartStateFlags(rawValue: 2)
+    public static let focused = PartStateFlags(rawValue: 4)
+    public static let disabled = PartStateFlags(rawValue: 8)
 }
 
 /// What a field of a property schema holds, and so which editor a property grid gives it.
@@ -1206,6 +1217,24 @@ public final class Context {
         let res__ = try check(rfDumpAccessibility(handle, &pText_, &pText_n), "rfDumpAccessibility")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.
+    public func dumpParts(_ node: Node) throws -> String {
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try check(rfDumpParts(handle, node.handle, &pText_, &pText_n), "rfDumpParts")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed.
+    @discardableResult public func setPartProperty(_ node: Node, _ path: String, _ name: String, _ pValue: RfValue) throws -> Int32 {
+        let path_ = Array(path.utf8CString)
+        let name_ = Array(name.utf8CString)
+        var pValue_ = pValue
+        let res__ = try check(rfSetPartProperty(handle, node.handle, path_, path_.count - 1, name_, name_.count - 1, &pValue_), "rfSetPartProperty")
+        return res__
     }
 
     /// Outline and label the hovered node (type, id, classes, size).

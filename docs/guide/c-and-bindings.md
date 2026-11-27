@@ -43,7 +43,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | your own types | `rfRegisterType` (a widget type for markup, with new properties and defaults) |
 | frames | `rfUpdate`, `rfGetLayout`, `rfRenderToPng` |
 | input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea`, `rfAcceptDrop` |
-| debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfSetDebugOverlay`, `rfGetLastError` |
+| debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfDumpParts`, `rfSetPartProperty`, `rfSetDebugOverlay`, `rfGetLastError` |
 | threads | `rfBeginTransaction`, `rfCommitTransaction` |
 | apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen` |
 | the run loop | `rfRun` (a callback per turn), `rfPollEvents` and `rfRenderWindow` (for hosts with their own loop), `rfWakeApp`, `rfQuit`, `rfNextAppEvent` |
@@ -78,7 +78,7 @@ Functions marked `read` in the spec (the header says `[thread: owner, read]`) ch
 |---|---|
 | functions marked `free` (`rfIntern`, reflection, tracing) | work |
 | `rfSetNodeUserData`, `rfGetNodeUserData` | work |
-| the `rfWidget*`, `rfPaint*`, `rfAccess*`, `rfChildren*`, `rfTextLayout*` functions of the callback's handles | work |
+| the `rfWidget*`, `rfPaint*`, `rfAccess*`, `rfInspect*`, `rfChildren*`, `rfTextLayout*` functions of the callback's handles | work |
 | functions marked `any` (`rfSetProperty`, `rfCreateNode`, `rfApplyCommands`...) | queued for the next frame (`RF_QUEUED`) |
 | other `owner` functions (`rfUpdate`, `rfInput`, tree reads...) | `RF_ERROR_BUSY` |
 
@@ -121,7 +121,7 @@ Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfActio
 |---|---|
 | `RfAction.name` | the next `rfInput` or `rfUpdate` |
 | the MIME type from `rfAcceptDrop` | the next `rfAcceptDrop` call |
-| text from `rfDumpTree` and `rfDumpAccessibility` | the next dump call |
+| text from `rfDumpTree`, `rfDumpAccessibility` and `rfDumpParts` | the next dump call |
 | text from `rfGetLastError` | the next failing call |
 | text from `rfGetText` and `rfGetTextContent` | the next call of either |
 | `rfGetComputedValue` string data | the next `rfGetComputedValue` call |
@@ -133,7 +133,7 @@ Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfActio
 
 **Enums.** Values from `RF_EXTENSION_ENUM_BASE` (1000000000) up are kept for extensions. A newer library may return enum values (an action event, an `sType`) that your code does not know: skip them, never fail.
 
-**Versioning** follows Vulkan: `RF_MAKE_VERSION(major, minor, patch)`; `RF_HEADER_VERSION` is the version of the header you compile against, `rfGetApiVersion()` the version of the library. A context accepts callers written for the same major version and an older or equal minor version. While the major version is 0, the minor version must be the same: 0.2 breaks callers of 0.1. `spec/renderfi.abi` records every struct size and offset, enum value and function signature; `spec/ABI-CHANGES.md` says what each version changed. CI fails when the ABI changes without a new version and a note.
+**Versioning** follows Vulkan: `RF_MAKE_VERSION(major, minor, patch)`; `RF_HEADER_VERSION` is the version of the header you compile against, `rfGetApiVersion()` the version of the library. A context accepts callers written for the same major version and an older or equal minor version. **Before 1.0 nothing is released and the API changes freely**: the version stays 0.1.0, so rebuild your bindings with the library. `spec/renderfi.abi` records every struct size and offset, enum value and function signature, and the C and Rust compilers are checked against it on every build. From 1.0 on, `spec/ABI-CHANGES.md` says what each version changed, and CI fails when the ABI changes without a new version and a note.
 
 **Loaders.** `rfGetProcAddress("rfCreateContext", 15)` returns any function of the library by name (cast it to its `PFN_rfCreateContext` type), for bindings that open the library at run time. `rfEnumerateExtensions` lists the extensions (none yet).
 

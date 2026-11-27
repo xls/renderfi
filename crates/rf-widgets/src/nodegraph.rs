@@ -26,7 +26,7 @@
 //! `--graph-node`, `--graph-header`, `--graph-text`, `--graph-wire` and
 //! `--accent`, so themes apply.
 
-use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx, prop};
+use renderfi::native::{AccessBuilder, Event, Handled, InspectBuilder, NativeWidget, Painter, PartPath, Rect, Size, WidgetCx, prop};
 use renderfi::{Atom, Error, Key, Kind, NodeId, Path, PathVerb, PointerButton, TypeId, Ui, Value};
 use std::sync::Arc;
 
@@ -84,6 +84,19 @@ impl Metrics {
     /// The middle of a port: inputs on the left edge, outputs on the right.
     fn port(&self, n: &GraphNode, output: bool, index: usize) -> (f32, f32) {
         (if output { n.x + self.node_w } else { n.x }, n.y + self.header_h + self.row_h * index as f32 + self.row_h * 0.5 + 2.0)
+    }
+
+    /// The dot of a port.
+    fn port_rect(&self, n: &GraphNode, output: bool, index: usize) -> Rect {
+        let (x, y) = self.port(n, output, index);
+        Rect::new(x - self.port_r, y - self.port_r, self.port_r * 2.0, self.port_r * 2.0)
+    }
+
+    /// The ends of a wire and the box its curve stays in.
+    fn wire(&self, nodes: &[GraphNode], w: &Wire) -> ((f32, f32), (f32, f32), Rect) {
+        let (a, b) = (self.port(&nodes[w.from.0], true, w.from.1), self.port(&nodes[w.to.0], false, w.to.1));
+        let reach = ((b.0 - a.0).abs() * 0.5).max(30.0);
+        (a, b, Rect::new(a.0.min(b.0) - reach, a.1.min(b.1) - 2.0, (a.0 - b.0).abs() + 2.0 * reach, (a.1 - b.1).abs() + 4.0))
     }
 }
 
@@ -293,6 +306,24 @@ impl NodeGraph {
     /// (pan x, pan y, zoom): graph point p is at `p * zoom + pan`.
     pub fn view(&self) -> (f32, f32, f32) {
         (self.pan.0, self.pan.1, self.zoom)
+    }
+
+    /// A rectangle in graph units in local pixels.
+    fn local(&self, r: Rect) -> Rect {
+        let (z, pan) = (self.zoom, self.pan);
+        Rect::new(r.x * z + pan.0, r.y * z + pan.1, r.width * z, r.height * z)
+    }
+
+    /// The ports at the other end of the wires of a port, joined by ", ".
+    fn linked(&self, i: usize, k: usize, output: bool) -> String {
+        let mut out = String::new();
+        for w in self.graph.wires.iter().filter(|w| if output { w.from == (i, k) } else { w.to == (i, k) }) {
+            if !out.is_empty() {
+                out.push_str(", ");
+            }
+            out.push_str(&self.graph.port_name(!output, if output { w.to } else { w.from }));
+        }
+        out
     }
 
     /// Local pixels to graph units.
@@ -593,9 +624,7 @@ impl NativeWidget for NodeGraph {
         // wires go under the nodes
         let nodes = &self.graph.nodes;
         for (w, path) in self.graph.wires.iter().zip(&mut self.wire_paths) {
-            let (a, b) = (m.port(&nodes[w.from.0], true, w.from.1), m.port(&nodes[w.to.0], false, w.to.1));
-            let reach = ((b.0 - a.0).abs() * 0.5).max(30.0);
-            let bounds = Rect::new(a.0.min(b.0) - reach, a.1.min(b.1) - 2.0, (a.0 - b.0).abs() + 2.0 * reach, (a.1 - b.1).abs() + 4.0);
+            let (a, b, bounds) = m.wire(nodes, w);
             if !visible(bounds) {
                 continue;
             }
@@ -746,30 +775,20 @@ impl NativeWidget for NodeGraph {
     fn access(&self, cx: &WidgetCx, b: &mut AccessBuilder) {
         // the nodes in view; each with its ports and what they connect to
         let size = cx.size();
-        let (z, pan) = (self.zoom, self.pan);
-        let local = |r: Rect| Rect::new(r.x * z + pan.0, r.y * z + pan.1, r.width * z, r.height * z);
         for (i, n) in self.graph.nodes.iter().enumerate() {
-            let r = local(self.m.rect(n));
+            let r = self.local(self.m.rect(n));
             if r.x > size.width || r.y > size.height || r.x + r.width < 0.0 || r.y + r.height < 0.0 {
                 continue;
             }
-            b.begin(i as u64 + 1, "group", &n.title, r);
+            b.begin(node_access(i), "group", &n.title, r);
             b.action("select");
             b.focused(self.selected == Some(i));
             for (output, ports) in [(false, &n.inputs), (true, &n.outputs)] {
                 for (k, name) in ports.iter().enumerate() {
-                    let (px, py) = self.m.port(n, output, k);
-                    let id = ((i as u64 + 1) << 16) | ((output as u64) << 15) | (k as u64 + 1);
-                    b.begin(id, "button", &format!("{} {name}", if output { "output" } else { "input" }), local(Rect::new(px - self.m.port_r, py - self.m.port_r, self.m.port_r * 2.0, self.m.port_r * 2.0)));
-                    let linked: Vec<String> = self
-                        .graph
-                        .wires
-                        .iter()
-                        .filter(|w| if output { w.from == (i, k) } else { w.to == (i, k) })
-                        .map(|w| self.graph.port_name(!output, if output { w.to } else { w.from }))
-                        .collect();
+                    b.begin(port_access(i, k, output), "button", &format!("{} {name}", if output { "output" } else { "input" }), self.local(self.m.port_rect(n, output, k)));
+                    let linked = self.linked(i, k, output);
                     if !linked.is_empty() {
-                        b.value(&linked.join(", "));
+                        b.value(&linked);
                     }
                     b.end();
                 }
@@ -777,6 +796,108 @@ impl NativeWidget for NodeGraph {
             b.end();
         }
     }
+
+    /// Parts for tools: the wires in view (under the nodes, as drawn),
+    /// then the nodes in view with their ports. A node's id is its id in
+    /// the graph; a port's is `in.<name>` or `out.<name>`; a wire's is the
+    /// input it goes to (`mix.a`: an input takes one wire).
+    fn inspect(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
+        let size = cx.size();
+        let view = Rect::new(0.0, 0.0, size.width, size.height);
+        let (m, nodes) = (self.m, &self.graph.nodes);
+        for w in &self.graph.wires {
+            let rect = self.local(m.wire(nodes, w).2).intersect(&view);
+            if rect.is_empty() {
+                continue;
+            }
+            let (from, to) = (self.graph.port_name(true, w.from), self.graph.port_name(false, w.to));
+            b.begin("wire", &to, rect);
+            b.label(&self.graph.wire_name(w));
+            b.prop("from", from);
+            b.prop("to", to);
+            b.vars(&["--graph-wire", "--graph-wire-width"]);
+            b.end();
+        }
+        for (i, n) in nodes.iter().enumerate() {
+            let rect = self.local(m.rect(n)).intersect(&view);
+            if rect.is_empty() {
+                continue;
+            }
+            b.begin("node", &n.id, rect);
+            b.label(&n.title);
+            b.selected(self.selected == Some(i));
+            b.hover(self.hover == Hit::Node(i));
+            b.focused(self.selected == Some(i) && cx.is_focused());
+            b.prop("title", n.title.as_str());
+            b.edit("x", n.x as f64);
+            b.edit("y", n.y as f64);
+            b.vars(NODE_VARS);
+            b.access(node_access(i));
+            for (output, ports) in [(false, &n.inputs), (true, &n.outputs)] {
+                let dir = if output { "out" } else { "in" };
+                for (k, name) in ports.iter().enumerate() {
+                    let rect = self.local(m.port_rect(n, output, k)).intersect(&view);
+                    if rect.is_empty() {
+                        continue;
+                    }
+                    b.begin("port", format!("{dir}.{name}"), rect);
+                    b.label(&format!("{dir} {name}"));
+                    b.hover(self.hover == Hit::Port(i, k, output));
+                    b.prop("name", name.as_str());
+                    b.prop("direction", dir);
+                    b.prop("wires", self.linked(i, k, output));
+                    b.vars(PORT_VARS);
+                    b.access(port_access(i, k, output));
+                    b.end();
+                }
+            }
+            b.end();
+        }
+    }
+
+    /// A tool moves a node (`x`, `y`) as a drag by the user does: the
+    /// same `graph.move` action follows. Nothing else can change.
+    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+        let (Some(id), "node", "x" | "y") = (part.id("node"), part.kind(), name) else { return Err(format!("the node graph does not change '{name}' of '{part}'")) };
+        let i = self.graph.nodes.iter().position(|n| n.id == id).ok_or_else(|| format!("no node '{id}'"))?;
+        let v = value.as_f32().filter(|v| v.is_finite()).ok_or_else(|| format!("{name}: give a number"))?;
+        let n = &mut self.graph.nodes[i];
+        if name == "x" {
+            n.x = v;
+        } else {
+            n.y = v;
+        }
+        self.wires_moved(i);
+        let n = &self.graph.nodes[i];
+        cx.emit("graph.move", format!("{} {} {}", n.id, n.x, n.y));
+        cx.request_repaint();
+        Ok(())
+    }
+}
+
+const NODE_VARS: &[&str] = &[
+    "--graph-node",
+    "--graph-header",
+    "--graph-title",
+    "--graph-node-line",
+    "--graph-accent",
+    "--graph-shadow",
+    "--graph-node-radius",
+    "--graph-node-width",
+    "--graph-header-height",
+    "--graph-row-height",
+    "--graph-title-size",
+    "--graph-title-weight",
+];
+const PORT_VARS: &[&str] = &["--graph-port", "--graph-port-radius", "--graph-text", "--graph-label-size", "--graph-accent"];
+
+/// Accessibility ids: a node is its index + 1, a port is under it.
+fn node_access(i: usize) -> u64 {
+    i as u64 + 1
+}
+
+fn port_access(i: usize, k: usize, output: bool) -> u64 {
+    (node_access(i) << 16) | ((output as u64) << 15) | (k as u64 + 1)
 }
 
 /// Register the `node-graph` type. Call once per `Ui`, before loading
@@ -831,7 +952,7 @@ pub fn sample(count: usize) -> Graph {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use renderfi::{Input, Modifiers};
+    use renderfi::{Input, Modifiers, Part};
 
     const PAGE: &str = "<box style=\"padding: 20\"><node-graph id=\"g\" style=\"width: 600; height: 400\" \
         src=\"node noise 'Noise' 40 40 in: scale out: value; node mix 'Mix' 260 60 in: a b out: color; wire noise.value mix.a\"/></box>";
@@ -941,5 +1062,53 @@ mod tests {
         ui.render(640, 440, 1.0);
         let all = ui.native_stats(g).unwrap().commands;
         assert!(all > 2000 * 5, "{all} commands for 2000 nodes");
+    }
+
+    #[test]
+    fn tools_see_nodes_ports_and_wires() {
+        let (mut ui, g) = setup();
+        // no tool asks: the graph is never asked for its parts
+        for _ in 0..5 {
+            ui.update(640.0, 440.0);
+            ui.render(640, 440, 1.0);
+        }
+        assert_eq!(ui.native_stats(g).unwrap().inspects, 0);
+
+        let parts = ui.parts(g).unwrap();
+        assert_eq!(parts.iter().map(|p| p.key()).collect::<Vec<_>>(), ["wire:mix.a", "node:noise", "node:mix"]);
+        let view = ui.layout(g).unwrap().rect;
+        Part::walk(&parts, "", &mut |path, p| {
+            let r = p.rect;
+            assert!(r.width > 0.0 && r.height > 0.0, "{path}: {r:?}");
+            assert!(r.x >= view.x && r.y >= view.y && r.x + r.width <= view.x + view.width && r.y + r.height <= view.y + view.height, "{path}: {r:?} in {view:?}");
+        });
+        // the content box starts at (20, 20); "Noise" is at (40, 40), 150 wide, one row of ports
+        let noise = Part::find(&parts, "node:noise").unwrap();
+        assert_eq!((noise.rect, noise.label.as_str()), (Rect::new(60.0, 60.0, 150.0, 24.0 + 20.0 + 8.0), "Noise"));
+        let ports: Vec<String> = Part::find(&parts, "node:mix").unwrap().children.iter().map(|p| p.key()).collect();
+        assert_eq!(ports, ["port:in.a", "port:in.b", "port:out.color"]);
+        let out = Part::find(&parts, "node:noise/port:out.value").unwrap();
+        assert_eq!((out.prop("direction").unwrap().value.clone(), out.prop("wires").unwrap().value.clone()), (Value::from("out"), Value::from("mix.a")));
+        let wire = Part::find(&parts, "wire:mix.a").unwrap();
+        assert_eq!(wire.prop("from").unwrap().value, Value::from("noise.value"));
+        // a point finds the part: the port dot sticks out of its node
+        assert_eq!(ui.part_at(g, 210.0, 96.0).as_deref(), Some("node:noise/port:out.value"));
+        assert_eq!(ui.part_at(g, 100.0, 70.0).as_deref(), Some("node:noise"));
+
+        // a tool moves a node as a drag does: the same action
+        ui.take_actions();
+        ui.set_part_property(g, "node:noise", "x", Value::Float(100.0)).unwrap();
+        assert_eq!(graph(&mut ui, g).unwrap().nodes[0].x, 100.0);
+        assert_eq!(emitted(&ui.take_actions()), ["graph.move noise 100 40"]);
+        assert!(ui.set_part_property(g, "node:noise", "title", Value::from("Other")).is_err(), "no way to rename");
+
+        // hover and selection show as states
+        ui.input(Input::PointerMove { x: 300.0, y: 90.0 });
+        ui.input(Input::PointerDown { x: 300.0, y: 90.0, button: PointerButton::Primary, mods: Modifiers::default() });
+        ui.input(Input::PointerUp { x: 300.0, y: 90.0, button: PointerButton::Primary });
+        let parts = ui.parts(g).unwrap();
+        let mix = Part::find(&parts, "node:mix").unwrap();
+        assert!(mix.state.selected && mix.state.hover, "{:?}", mix.state);
+        assert!(!Part::find(&parts, "node:noise").unwrap().state.selected);
     }
 }

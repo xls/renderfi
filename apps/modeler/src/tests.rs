@@ -783,3 +783,147 @@ fn a_splitter_drag_with_the_cpu_renderer() {
     assert!(frames > 100);
     assert!(sizes.len() > 20, "the 3D view changed size while dragging: {} sizes", sizes.len());
 }
+
+// ---- parts: what tools see inside a 3D view ----------------------------------------------
+
+fn inside(inner: &renderfi::Rect, outer: &renderfi::Rect) -> bool {
+    const E: f32 = 0.5;
+    inner.width > 0.0 && inner.height > 0.0 && inner.x >= outer.x - E && inner.y >= outer.y - E && inner.x + inner.width <= outer.x + outer.width + E && inner.y + inner.height <= outer.y + outer.height + E
+}
+
+fn middle(r: &renderfi::Rect) -> (f32, f32) {
+    (r.x + r.width / 2.0, r.y + r.height / 2.0)
+}
+
+fn find<'a>(parts: &'a [renderfi::Part], path: &str) -> &'a renderfi::Part {
+    renderfi::Part::find(parts, path).unwrap_or_else(|| panic!("no {path} in\n{}", renderfi::parts::parts_text(parts)))
+}
+
+#[test]
+fn no_view_is_inspected_while_no_tool_asks() {
+    let mut t = T::new();
+    for i in 0..30 {
+        t.move_to((400.0 + i as f32 * 3.0, 300.0));
+        t.frame();
+        let _ = t.ui.prepare_frame(W, H);
+    }
+    for id in ["view-persp", "view-top", "view-front", "view-right"] {
+        let node = t.view(id);
+        assert_eq!(t.ui.native_stats(node).unwrap().inspects, 0, "{id}");
+    }
+}
+
+#[test]
+fn a_pick_in_a_view_gets_the_widgets_of_its_title_and_its_objects() {
+    let t = T::new();
+    let node = t.view("view-persp");
+    let parts = t.ui.parts(node).unwrap();
+    // on the view's picture: the deepest part there (the cube, or the gizmo on it)
+    let cube_path = format!("object:{}", t.doc().scene().roots()[0].0);
+    let (x, y) = middle(&find(&parts, &cube_path).rect);
+    let deepest = t.ui.part_at(node, x, y).unwrap();
+    assert_eq!(t.ui.pick_at(x, y), Some(renderfi::Picked::Part(node, deepest)));
+    // the shading dropdown of the title is a real node over the picture
+    let select = t.ui.find_by_class("view-shading").into_iter().find(|&n| t.ui.context().tree().is_ancestor(node, n)).unwrap();
+    let r = t.ui.screen_rect(select).unwrap();
+    match t.ui.pick_at(r.x + r.width / 2.0, r.y + r.height / 2.0) {
+        Some(renderfi::Picked::Node(n)) => assert!(t.ui.context().tree().is_ancestor(select, n), "picked {n:?}"),
+        other => panic!("picked {other:?}"),
+    }
+}
+
+#[test]
+fn a_view_shows_its_camera_objects_and_gizmo_as_parts() {
+    let mut t = T::new();
+    // nothing selected: no gizmo
+    let floor = t.part("view-persp", 0.08, 0.9);
+    t.click(floor, NONE);
+    let node = t.view("view-persp");
+    let view = t.ui.screen_rect(node).unwrap();
+    let parts = t.ui.parts(node).unwrap();
+    let cube_path = format!("object:{}", t.doc().scene().roots()[0].0);
+    let cube = find(&parts, &cube_path);
+    assert_eq!(cube.label, "Cube");
+    assert!(!cube.state.selected);
+    assert!(inside(&cube.rect, &view), "{:?} in {view:?}", cube.rect);
+    assert_eq!(cube.prop("position-y").and_then(|p| p.value.as_f32()), Some(1.0));
+    assert!(cube.prop("position-x").unwrap().editable);
+    let camera = find(&parts, "camera:0");
+    assert!(inside(&camera.rect, &view));
+    assert_eq!(camera.prop("projection").unwrap().value.as_str(), Some("perspective"));
+    assert!(renderfi::Part::find(&parts, "gizmo:move").is_none());
+    // the middle of the cube's box is the cube
+    let (x, y) = middle(&cube.rect);
+    assert_eq!(t.ui.part_at(node, x, y), Some(cube_path.clone()));
+    // the top view is orthographic and says which view it is
+    let top = t.ui.parts(t.view("view-top")).unwrap();
+    assert_eq!(find(&top, "camera:0").prop("view").unwrap().value.as_str(), Some("top"));
+
+    // select the cube: the move gizmo and its handles, inside the view and the gizmo
+    let cube_at = t.at("view-front", CUBE);
+    t.click(cube_at, NONE);
+    let front = t.view("view-front");
+    let fview = t.ui.screen_rect(front).unwrap();
+    let parts = t.ui.parts(front).unwrap();
+    assert!(find(&parts, &cube_path).state.selected);
+    let gizmo = find(&parts, "gizmo:move");
+    assert!(inside(&gizmo.rect, &fview));
+    let names: Vec<&str> = gizmo.children.iter().map(|h| h.id.as_str()).collect();
+    for h in ["x", "y", "center"] {
+        assert!(names.contains(&h), "{h} in {names:?}");
+    }
+    for h in &gizmo.children {
+        assert!(h.rect.width >= 0.0 && h.rect.height >= 0.0, "{}", h.id);
+        assert!(h.rect.width == 0.0 || h.rect.height == 0.0 || inside(&h.rect, &gizmo.rect), "{} {:?} in {:?}", h.id, h.rect, gizmo.rect);
+    }
+    // the middle of the x arrow is the x handle, and a drag from there moves along x
+    let from = middle(&find(&parts, "gizmo:move/handle:x").rect);
+    assert_eq!(t.ui.part_at(front, from.0, from.1).as_deref(), Some("gizmo:move/handle:x"));
+    t.drag(from, (from.0 + 80.0, from.1), PointerButton::Primary, NONE);
+    let p = t.cube_position();
+    assert!(p.x > 0.5 && (p.y - 1.0).abs() < 1e-4, "{p:?}");
+
+    // edit mode: the selected faces as one part with a count
+    let top_face = t.at("view-persp", Vec3::new(p.x, 2.0, 0.0));
+    t.move_to(top_face);
+    t.key(Key::Tab, NONE);
+    t.ch('3');
+    t.click(top_face, NONE);
+    let parts = t.ui.parts(node).unwrap();
+    let sel = find(&parts, "selection:face");
+    assert_eq!(sel.prop("count").unwrap().value, Value::Int(1));
+    assert!(inside(&sel.rect, &view), "{:?}", sel.rect);
+}
+
+#[test]
+fn a_tool_moves_an_object_and_undo_puts_it_back() {
+    let mut t = T::new();
+    let node = t.view("view-persp");
+    let path = format!("object:{}", t.doc().scene().roots()[0].0);
+    t.ui.set_part_property(node, &path, "position-x", Value::Float(3.0)).unwrap();
+    t.frame();
+    assert!((t.cube_position() - Vec3::new(3.0, 1.0, 0.0)).length() < 1e-5, "{:?}", t.cube_position());
+    // the view shows it, and the undo history has the step
+    let parts = t.ui.parts(node).unwrap();
+    assert_eq!(find(&parts, &path).prop("position-x").unwrap().value.as_f32(), Some(3.0));
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Transform"));
+    t.move_to((5.0, 5.0)); // not over a view: the menu's shortcut
+    t.key(Key::Char('z'), CTRL);
+    assert_eq!(t.cube_position(), CUBE);
+    assert_eq!(t.undo_item(), None);
+    // a wrong value and a read-only property are refused
+    assert!(t.ui.set_part_property(node, &path, "position-x", Value::from("far")).is_err());
+    assert!(t.ui.set_part_property(node, &path, "mesh", Value::Bool(false)).is_err());
+    // hide it: a step too
+    t.ui.set_part_property(node, &path, "visible", Value::Bool(false)).unwrap();
+    t.frame();
+    let id = t.doc().scene().roots()[0];
+    assert!(!t.doc().scene().get(id).unwrap().visible);
+    assert!(t.undo_item().is_some());
+    // the camera: a view along an axis, as the number pad gives
+    t.ui.set_part_property(node, "camera:0", "view", Value::from("front")).unwrap();
+    let cam = t.cam("view-persp");
+    assert!(cam.ortho && cam.yaw == 0.0 && cam.pitch == 0.0, "{cam:?}");
+    let parts = t.ui.parts(node).unwrap();
+    assert_eq!(find(&parts, "camera:0").prop("view").unwrap().value.as_str(), Some("front"));
+}

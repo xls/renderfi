@@ -718,13 +718,17 @@ impl Doc {
         let mut b = Aabb::EMPTY;
         for id in ids {
             let world = self.state.scene.world_matrix(id);
-            if self.ensure(id) {
-                b = b.union(&self.caches[&id].bounds.transformed(&world));
-            } else {
-                b.grow(world.transform_point(Vec3::ZERO));
+            match self.object_bounds(id) {
+                Some(bounds) => b = b.union(&bounds.transformed(&world)),
+                None => b.grow(world.transform_point(Vec3::ZERO)),
             }
         }
         b
+    }
+
+    /// The box around the mesh of `id` in its own space. `None`: it has no mesh.
+    pub fn object_bounds(&mut self, id: ObjectId) -> Option<Aabb> {
+        self.ensure(id).then(|| self.caches[&id].bounds)
     }
 
     // ---- picking and selecting ---------------------------------------------------

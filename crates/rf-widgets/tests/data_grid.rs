@@ -5,7 +5,7 @@
 mod common;
 
 use common::{Test, WidgetTest};
-use renderfi::{Input, Key, Modifiers, NodeId, PointerButton};
+use renderfi::{Input, Key, Modifiers, NodeId, Part, PointerButton, Value};
 use rf_widgets::datagrid::{self, Aggregate, CellValue, Column, GridEvent, GridSource, SortOrder, VecSource};
 
 const MARKUP: &str = r#"<box style="flex-direction: column; width: 800; height: 600">
@@ -515,4 +515,75 @@ fn screen_readers_see_a_grid() {
     let target = cells.iter().find(|c| c.name == "Name" && c.value.as_deref() == Some("item 4")).unwrap();
     assert!(t.ui.access_action(g, target.virtual_id, "select"));
     assert_eq!(active(&mut t, g), (4, 0));
+}
+
+#[test]
+fn tools_see_the_parts_and_change_cells() {
+    let (mut t, g) = grid(100);
+    // no tool asks: the grid is never asked for its parts
+    for _ in 0..5 {
+        t.update();
+        t.ui.display_list();
+    }
+    assert_eq!(t.ui.native_stats(g).unwrap().inspects, 0);
+
+    let at = cell(&mut t, g, 2, 1);
+    t.click(at);
+    t.ui.display_list();
+    let parts = t.ui.parts(g).unwrap();
+    assert_eq!(t.ui.native_stats(g).unwrap().inspects, 1);
+    common::check_parts(&parts, t.rect_of(g), true);
+    let headers: Vec<&str> = parts.iter().filter(|p| p.kind == "header").map(|p| p.label.as_str()).collect();
+    assert_eq!(headers, ["Name", "Qty", "Price", "Done", "Kind", "Color"]);
+    let rows = parts.iter().filter(|p| p.kind == "row").count();
+    assert!(rows > 10 && rows < 40, "only the rows in view: {rows}");
+    assert!(parts.iter().any(|p| p.kind == "thumb" && p.id == "vertical"));
+    let footer = Part::find(&parts, "footer:0").expect("a footer");
+    assert_eq!(footer.children.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(), ["Sum", "Avg"]);
+    // the active cell: selected, focused, its value typed
+    let qty = Part::find(&parts, "row:2/cell:1").unwrap();
+    assert!(qty.state.selected && qty.state.focused, "{:?}", qty.state);
+    assert_eq!(qty.prop("value").map(|p| (&p.value, p.editable)), Some((&Value::Float(4.0), true)));
+    assert!(Part::find(&parts, "row:2").unwrap().state.selected);
+    assert_eq!(Part::find(&parts, "row:2/cell:4").unwrap().prop("value").unwrap().type_name(), "choice");
+    // a point finds the part
+    assert_eq!(common::part_at_middle(&t.ui, g, qty.rect).as_deref(), Some("row:2/cell:1"));
+    let name = Part::find(&parts, "header:0").unwrap();
+    assert_eq!(common::part_at_middle(&t.ui, g, name.rect).as_deref(), Some("header:0"));
+
+    // a tool edits cells as the user does: the same events and actions
+    datagrid::take_events(&mut t.ui, g);
+    t.ui.take_actions();
+    t.ui.set_part_property(g, "row:3/cell:0", "value", "renamed".into()).unwrap();
+    assert_eq!(value(&mut t, g, 3, 0), "renamed".into());
+    t.ui.set_part_property(g, "row:3/cell:1", "value", "12".into()).unwrap();
+    assert_eq!(value(&mut t, g, 3, 1), CellValue::Number(12.0));
+    let events = datagrid::take_events(&mut t.ui, g);
+    assert!(events.contains(&GridEvent::Change { row: 3, col: 0, old: "item 3".into(), new: "renamed".into() }), "{events:?}");
+    let actions = t.ui.take_actions();
+    assert_eq!(actions.iter().filter(|a| &*a.name == "edit").count(), 2, "{:?}", Test::names(&actions));
+    assert!(t.ui.set_part_property(g, "row:3/cell:1", "value", "lots".into()).is_err(), "no number");
+    assert!(t.ui.set_part_property(g, "row:3/cell:4", "value", "spring".into()).is_err(), "not a choice");
+    t.ui.set_part_property(g, "row:3/cell:4", "value", "gear".into()).unwrap();
+    assert_eq!(value(&mut t, g, 3, 4), "gear".into());
+
+    // the scroll bar and the column width
+    t.ui.set_part_property(g, "thumb:vertical", "scroll", Value::Float(240.0)).unwrap();
+    assert_eq!(datagrid::scroll(&mut t.ui, g).1, 240.0);
+    t.ui.set_part_property(g, "header:0", "width", Value::Float(150.0)).unwrap();
+    assert_eq!(datagrid::column_width(&mut t.ui, g, 0), Some(150.0));
+    assert!(datagrid::take_events(&mut t.ui, g).contains(&GridEvent::ColumnResize { column: 0, width: 150.0 }));
+
+    // the open editor is a part too
+    let at = cell(&mut t, g, 12, 0);
+    t.click(at);
+    type_text(&mut t, "x");
+    let parts = t.ui.parts(g).unwrap();
+    let editor = parts.iter().find(|p| p.kind == "editor").expect("the editor");
+    assert_eq!(editor.prop("row").unwrap().value, Value::Int(12));
+    t.key(Key::Escape);
+
+    // sorting from a tool, as a header click does
+    t.ui.set_part_property(g, "header:1", "sort", "descending".into()).unwrap();
+    assert_eq!(datagrid::sort(&mut t.ui, g), Some((1, SortOrder::Descending)));
 }
