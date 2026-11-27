@@ -3,7 +3,7 @@
 //! stylesheets. The frame's own matching and cascade code answers them, so
 //! the answers are what the styling saw.
 
-use crate::frame::{El, type_names};
+use crate::frame::{El, ElEnv, type_names};
 use crate::{Diagnostic, NodeId, Ui, Value, flags};
 use rf_markup::Selector;
 
@@ -60,7 +60,7 @@ impl Ui {
     }
 
     fn match_any(&self, list: &[Selector], id: NodeId, types: &[std::sync::Arc<str>], names: &[std::sync::Arc<str>]) -> bool {
-        let el = El { ctx: &self.ctx, id, type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers };
+        let el = El { ctx: &self.ctx, id, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers } };
         list.iter().any(|s| rf_markup::matches(s, el))
     }
 
@@ -102,7 +102,7 @@ impl Ui {
     fn sheet_value(&self, node: NodeId, prop: &str) -> Option<Value> {
         let index = self.style_index.as_ref()?;
         let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
-        let el = El { ctx: &self.ctx, id: node, type_names: &types, atom_names: &names, states: &self.input.states, containers: &self.frame.containers };
+        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: &types, atom_names: &names, states: &self.input.states, containers: &self.frame.containers } };
         let parent = self.ctx.node(node)?.parent;
         let parent_vars = parent.and_then(|p| self.frame.vars_of(p)).map(|v| (**v).clone()).unwrap_or_default();
         let mut decls = Vec::new();

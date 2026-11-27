@@ -1119,7 +1119,7 @@ pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, stat
         .iter()
         .copied()
         .filter(|&id| ctx.node(id).is_some())
-        .filter(|&id| index.reacts_to_state(El { ctx, id, type_names: &type_names, atom_names: &atom_names, states, containers: &NO_CONTAINERS }, bits))
+        .filter(|&id| index.reacts_to_state(El { ctx, id, env: &ElEnv { type_names: &type_names, atom_names: &atom_names, states, containers: &NO_CONTAINERS } }, bits))
         .collect()
 }
 
@@ -1188,6 +1188,13 @@ fn wider_restyle(el: El, index: &rf_markup::StyleIndex, seeds: impl Iterator<Ite
 pub(crate) struct El<'a> {
     pub ctx: &'a Context,
     pub id: NodeId,
+    /// What every element of one walk shares (one pointer: an `El` is
+    /// copied at every step of selector matching).
+    pub env: &'a ElEnv<'a>,
+}
+
+/// What the elements of one tree share when selectors are matched.
+pub(crate) struct ElEnv<'a> {
     pub type_names: &'a [Arc<str>],
     pub atom_names: &'a [Arc<str>],
     pub states: &'a HashMap<NodeId, u32>,
@@ -1220,6 +1227,7 @@ const CONTAINER_PASSES: usize = 8;
 
 /// A keyword every property takes: 0 `inherit`, 1 `initial`, 2 `unset`,
 /// 3 `revert` (and `revert-layer`).
+#[inline]
 fn css_wide(v: &str) -> Option<u8> {
     let b = v.as_bytes();
     if !(5..=12).contains(&b.len()) || !matches!(b[0] | 0x20, b'i' | b'u' | b'r') {
@@ -1236,7 +1244,7 @@ impl<'a> El<'a> {
 
 impl Element for El<'_> {
     fn tag(&self) -> &str {
-        self.type_names.get(self.node().ty.0 as usize).map(|s| &**s).unwrap_or("")
+        self.env.type_names.get(self.node().ty.0 as usize).map(|s| &**s).unwrap_or("")
     }
     fn id(&self) -> Option<&str> {
         self.node().get_set(atoms::ID).and_then(Value::as_str)
@@ -1252,7 +1260,7 @@ impl Element for El<'_> {
         let a = self.ctx.lookup_atom(name)?;
         match self.node().get_set(a)? {
             Value::String(s) => Some(s),
-            Value::Atom(x) => self.atom_names.get(x.0 as usize).map(|s| &**s),
+            Value::Atom(x) => self.env.atom_names.get(x.0 as usize).map(|s| &**s),
             Value::Bool(true) => Some("true"),
             Value::Bool(false) => None,
             _ => Some(""),
@@ -1291,12 +1299,12 @@ impl Element for El<'_> {
         if self.ctx.registry().get(ty).is_some_and(|t| t.component) { ty.0 } else { self.ctx.document_scope(self.id).map_or(0, |s| s.0) }
     }
     fn container_size(&self, name: Option<&str>) -> Option<(f32, f32)> {
-        if self.containers.is_empty() {
+        if self.env.containers.is_empty() {
             return None;
         }
         let mut cur = self.node().parent;
         while let Some(p) = cur {
-            if let Some(c) = self.containers.get(&p)
+            if let Some(c) = self.env.containers.get(&p)
                 && name.is_none_or(|n| c.names.split_ascii_whitespace().any(|x| x == n))
             {
                 return Some(c.size);
@@ -1330,7 +1338,7 @@ impl Element for El<'_> {
         (n.get_set(atoms::PLACEHOLDER).is_some() || n.get_set(atoms::PLACEHOLDER_KEY).is_some()) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty)
     }
     fn state(&self) -> u32 {
-        let mut s = self.states.get(&self.id).copied().unwrap_or(0);
+        let mut s = self.env.states.get(&self.id).copied().unwrap_or(0);
         if self.node().get_set(atoms::DISABLED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::DISABLED;
         }
@@ -2053,7 +2061,7 @@ impl FrameState {
     /// What the stylesheets give `node`: the cascade's winning values,
     /// converted to their property kinds, and the node's variables.
     fn cascade<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, parent_vars: &Arc<Vars>) -> Sheet {
-        let el = El { ctx, id: node, type_names: &pass.type_names, atom_names: &pass.atom_names, states: pass.inputs.states, containers: &self.containers };
+        let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.type_names, atom_names: &pass.atom_names, states: pass.inputs.states, containers: &self.containers } };
         let mut decls = std::mem::take(&mut pass.decls);
         let own_vars = index.cascade_into(el, pass.viewport, &[], parent_vars, &mut decls);
         let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
@@ -2588,7 +2596,7 @@ impl FrameState {
             // selectors that look past a node's subtree widen the restyle
             // (sheets without `+`, `~`, `:has()`, `:nth-child(of)`: nothing)
             if let Some(index) = inputs.index.filter(|i| i.reach().siblings || i.reach().nth_of || i.reach().has) {
-                let el = El { ctx, id: root, type_names: &pass.type_names, atom_names: &pass.atom_names, states: inputs.states, containers: &self.containers };
+                let el = El { ctx, id: root, env: &ElEnv { type_names: &pass.type_names, atom_names: &pass.atom_names, states: inputs.states, containers: &self.containers } };
                 let by_props = ctx.tree().changed().iter().filter(|&&id| ctx.node(id).is_some_and(|n| n.dirty & rf_core::tree::dirty::SELECTORS != 0)).map(|&id| (id, true));
                 let wider = wider_restyle(el, index, by_props.chain(pass.states.iter().map(|&id| (id, false))));
                 pass.states.extend(wider);
