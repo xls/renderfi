@@ -32,7 +32,7 @@ renderer) and quits. `scripts/check_features.sh size` makes this table.
 | build | what is in | binary | resident |
 |---|---|---|---|
 | hello | core only: `default-fonts`, PNG; rf-app without tools | 5.9 MB | 12 MB |
-| game HUD | core only: `default-fonts`, `animations`, PNG; rf-app without tools; its own native widget | 5.8 MB | 36 MB |
+| game HUD | core only: `default-fonts`, `animations`, PNG; rf-app without tools; its own native widget | 5.9 MB | 53 MB |
 | slim | core with `default-fonts`, PNG and JPEG; rf-widgets `basic`; rf-app without tools | 6.3 MB | 16 MB |
 | full | the modeler: every feature, every widget, the tools | 11.0 MB | 125 MB |
 
