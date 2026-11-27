@@ -334,7 +334,11 @@ impl Server {
                 out.push((conn, event("CSS.styleSheetChanged", Json::obj::<&str>([]))));
             }
             if c.seen.pick != now.pick {
-                out.push((conn, event("Overlay.inspectNodeRequested", Json::obj([("nodeId", Json::Int(agent.picked().map_or(0, |n| n.0 as i64)))]))));
+                let mut picked = Json::obj([("nodeId", Json::Int(agent.picked().map_or(0, |n| n.0 as i64)))]);
+                if let Some(part) = agent.picked_part() {
+                    picked.set("partId", part);
+                }
+                out.push((conn, event("Overlay.inspectNodeRequested", picked)));
             }
             c.seen = now;
         }

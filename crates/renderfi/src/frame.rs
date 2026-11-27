@@ -762,6 +762,8 @@ pub(crate) struct DebugOverlay {
     pub fonts: Option<FontCollection>,
     /// How to draw it (`None`: an outline and a label).
     pub look: Option<Highlight>,
+    /// The label of a part (`Ui::highlight_part`) instead of the node's.
+    pub label: Option<String>,
 }
 
 /// What [`crate::Ui::set_highlight`] draws over a node, like the highlight
@@ -777,12 +779,15 @@ pub struct Highlight {
     /// For a flex or grid container: outline its items and tint the room
     /// between them (gaps and free space).
     pub layout: bool,
+    /// A part inside the node (`Ui::highlight_part`): this window
+    /// rectangle is marked instead of the node's box.
+    pub part: Option<Rect>,
 }
 
 impl Highlight {
     /// The full highlight: box model, label and layout overlay.
     pub fn new(node: NodeId) -> Highlight {
-        Highlight { node, box_model: true, label: true, layout: true }
+        Highlight { node, box_model: true, label: true, layout: true, part: None }
     }
 }
 
@@ -3686,7 +3691,15 @@ impl FrameState {
     /// The debug overlay and the inspector's highlight: `node` marked
     /// where it is on screen, and a label with its type, id, classes and size.
     #[allow(clippy::too_many_arguments)]
-    fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, look: Option<Highlight>, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
+    fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, look: Option<Highlight>, part_label: Option<&str>, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
+        if let Some(r) = look.and_then(|h| h.part) {
+            // a part inside a widget: its rectangle, and a label with its kind and size
+            dl.rect(r, 0.0, Fill::Solid(0x664A_8CFF));
+            dl.border(r, 0.0, 1.0, 0xFF4A_8CFF);
+            let text = format!("{}  {} x {}", part_label.unwrap_or("part"), r.width.round(), r.height.round());
+            self.plate(dl, text, node, set, fonts, |_, h| (r.x.max(0.0), if r.y >= h { r.y - h } else { r.y + r.height }));
+            return;
+        }
         let (Some(l), Some(bm)) = (self.layout(node), self.box_model(ctx, scroll, node)) else { return };
         let r = bm.border;
         match look {
@@ -4036,7 +4049,8 @@ impl FrameState {
         }
         for overlay in [&self.debug, &self.highlight] {
             if let Some((node, look, font_set, fonts)) = overlay.as_ref().and_then(|d| Some((d.node?, d.look, d.font_set?, d.fonts.clone()?))) {
-                self.debug_outline(&mut dl, ctx, node, look, font_set, &fonts, scroll);
+                let label = overlay.as_ref().and_then(|d| d.label.as_deref());
+                self.debug_outline(&mut dl, ctx, node, look, label, font_set, &fonts, scroll);
             }
         }
         if !self.marks.is_empty() {

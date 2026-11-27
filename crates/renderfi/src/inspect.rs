@@ -40,6 +40,8 @@ pub(crate) struct ToolState {
     next_edit: u32,
     /// Grows whenever the style index is made again (sheets or edits changed).
     pub(crate) style_version: u64,
+    /// Widgets made of nodes that describe their parts (parts.rs).
+    pub(crate) hosts: std::cell::RefCell<crate::parts::Hosts>,
 }
 
 /// Where a node came from in markup ([`Ui::node_source`]).
@@ -778,7 +780,7 @@ impl Ui {
     /// the frame (and of screenshots) and costs nothing while unset.
     pub fn set_highlight(&mut self, highlight: Option<Highlight>) {
         if self.highlight() != highlight {
-            self.frame.highlight = highlight.map(|h| DebugOverlay { node: Some(h.node), font_set: self.font_set, fonts: Some(self.fonts.clone()), look: Some(h) });
+            self.frame.highlight = highlight.map(|h| DebugOverlay { node: Some(h.node), font_set: self.font_set, fonts: Some(self.fonts.clone()), look: Some(h), label: None });
             self.frame.invalidate_paint();
         }
     }

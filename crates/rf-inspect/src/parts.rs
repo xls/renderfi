@@ -1,0 +1,290 @@
+//! The parts inside native widgets and part hosts (renderfi::parts) in
+//! the protocol: as virtual children in the DOM methods, and
+//! `Renderfi.getParts`, `Renderfi.setPartProperty`, the `>>` selectors
+//! of `Renderfi.find` and `Renderfi.click`.
+//!
+//! A part's id is the node id and the part's path: `4294967338/row:12/cell:3`.
+//!
+//! A part host (a widget made of nodes by app code, such as the timeline)
+//! gives its parts in its own frame function. A remote call that needs
+//! them waits for that frame ([`crate::Outcome::Wait`]), so it always sees
+//! the parts as they are now; the inspector in the same process gets the
+//! parts of the last frame and is told when new ones came
+//! ([`crate::Versions::parts`]).
+
+use crate::agent::{Agent, Error, Params, Waiting, node_id, rect_json};
+use renderfi::{DeclState, NodeId, Part, PartSelector, PartSet, Ui, Value};
+use rf_util::Json;
+use std::sync::Arc;
+
+/// A part's id: the node and the path.
+pub(crate) fn part_id(node: NodeId, path: &str) -> String {
+    format!("{}/{path}", node.0)
+}
+
+/// The node and the path of a part id.
+pub(crate) fn split_id(ui: &Ui, id: &str) -> Result<(NodeId, String), Error> {
+    let (n, path) = id.split_once('/').ok_or_else(|| Error::params(format!("'{id}' is not a part id (<nodeId>/<kind>:<id>/...)")))?;
+    let node = NodeId(n.parse().map_err(|_| Error::params(format!("'{id}' is not a part id (<nodeId>/<kind>:<id>/...)")))?);
+    if ui.context().node(node).is_none() {
+        return Err(Error::failed(format!("no node with the id {n}")));
+    }
+    Ok((node, path.to_string()))
+}
+
+/// A value as JSON.
+fn value_json(v: &Value) -> Json {
+    match v {
+        Value::Null => Json::Null,
+        Value::Bool(b) => Json::Bool(*b),
+        Value::Int(i) => Json::Int(*i),
+        Value::Float(f) => Json::Num(*f),
+        other => Json::Str(renderfi::parts::value_text(other)),
+    }
+}
+
+/// The rules that set CSS variables at a node, by variable name: the
+/// style id of the declaration in use (the node's own style, a rule, or
+/// a rule of an ancestor).
+fn var_rules(ui: &Ui, node: NodeId) -> Vec<(String, String)> {
+    let styles = ui.matched_styles(node);
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut take = |rules: &mut dyn Iterator<Item = &renderfi::StyleRule>| {
+        for r in rules {
+            for d in r.declarations.iter().filter(|d| d.name.starts_with("--") && d.state == DeclState::Active) {
+                if !out.iter().any(|(n, _)| *n == d.name) {
+                    out.push((d.name.clone(), crate::agent::style_id(ui, &r.target)));
+                }
+            }
+        }
+    };
+    take(&mut styles.own.iter());
+    take(&mut styles.rules.iter().rev());
+    for (_, rules) in &styles.inherited {
+        // (the own values are the last of an ancestor's list and win)
+        take(&mut rules.iter().rev());
+    }
+    out
+}
+
+impl Agent {
+    /// The parts of `node` (see the module docs). A part host is asked
+    /// for new ones, unless this call is the answer to a wait for them.
+    pub(crate) fn parts_of(&mut self, ui: &Ui, node: NodeId) -> Option<Arc<Vec<Part>>> {
+        if self.reuse_parts && !ui.is_native(node) {
+            return ui.cached_parts(node);
+        }
+        let parts = ui.parts(node);
+        if ui.parts_pending(node) && !self.asked.contains(&node) {
+            self.asked.push(node);
+        }
+        parts
+    }
+
+    /// True while a part host this call asked has not given its parts.
+    pub(crate) fn parts_pending(&self, ui: &Ui) -> bool {
+        self.asked.iter().any(|n| ui.parts_pending(*n))
+    }
+
+    /// A part as the DOM methods give it, with children down to `depth`.
+    pub(crate) fn part_json(&self, ui: &Ui, node: NodeId, path: &str, p: &Part, depth: i64, rules: &[(String, String)]) -> Json {
+        let id = part_id(node, path);
+        let props = p.props.iter().map(|q| {
+            let mut j = Json::obj([("name", q.name.as_str().into()), ("value", value_json(&q.value)), ("type", q.type_name().into()), ("editable", q.editable.into())]);
+            if !q.choices.is_empty() {
+                j.set("choices", Json::arr(q.choices.iter().map(String::as_str)));
+            }
+            j
+        });
+        let vars = p.vars.iter().map(|(name, value)| {
+            let style = rules.iter().find(|(n, _)| n == name).map_or_else(|| format!("node:{}", node.0), |(_, s)| s.clone());
+            Json::obj([("name", name.as_str().into()), ("value", value.as_str().into()), ("styleId", style.into())])
+        });
+        let mut attrs = vec![Json::from("id"), Json::from(p.id.as_str())];
+        if !p.label.is_empty() {
+            attrs.extend([Json::from("text"), Json::from(p.label.as_str())]);
+        }
+        let mut j = Json::obj([
+            ("nodeId", id.as_str().into()),
+            ("partId", id.as_str().into()),
+            ("virtual", true.into()),
+            ("ownerNodeId", node_id(node)),
+            ("nodeType", 1u32.into()),
+            ("nodeName", p.kind.as_str().into()),
+            ("localName", p.kind.as_str().into()),
+            ("kind", p.kind.as_str().into()),
+            ("id", p.id.as_str().into()),
+            ("label", p.label.as_str().into()),
+            ("attributes", Json::Arr(attrs)),
+            ("bounds", rect_json(p.rect)),
+            ("states", Json::arr(p.state.words())),
+            ("properties", Json::arr(props)),
+            ("vars", Json::arr(vars)),
+            ("childNodeCount", p.children.len().into()),
+        ]);
+        if p.access != 0 {
+            j.set("axId", format!("{}.{}", node.0, p.access));
+        }
+        if depth != 0 {
+            j.set("children", Json::arr(p.children.iter().map(|c| self.part_json(ui, node, &format!("{path}/{}", c.key()), c, depth - 1, rules))));
+        }
+        j
+    }
+
+    /// The top parts of `node` as DOM children (none when it has none).
+    pub(crate) fn part_children(&mut self, ui: &Ui, node: NodeId, depth: i64) -> Vec<Json> {
+        if !ui.has_parts(node) {
+            return Vec::new();
+        }
+        let Some(parts) = self.parts_of(ui, node) else { return Vec::new() };
+        // (the style ids of the variables only when someone looks at them)
+        let rules = if depth != 0 && parts.iter().any(|p| !p.vars.is_empty()) { var_rules(ui, node) } else { Vec::new() };
+        parts.iter().map(|p| self.part_json(ui, node, &p.key(), p, depth, &rules)).collect()
+    }
+
+    /// The part a part id names, as JSON with children down to `depth`.
+    pub(crate) fn describe_part(&mut self, ui: &Ui, id: &str, depth: i64) -> Result<Json, Error> {
+        let (node, path) = split_id(ui, id)?;
+        let parts = self.parts_of(ui, node).ok_or_else(|| Error::failed(no_parts(ui, node)))?;
+        let part = Part::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}' in node {} (parts come and go with what is in view)", node.0)))?;
+        Ok(self.part_json(ui, node, &path, part, depth, &var_rules(ui, node)))
+    }
+
+    /// The parts a `node selector >> part selector` finds, with their rects.
+    pub(crate) fn find_parts(&mut self, ui: &Ui, selector: &str) -> Result<Vec<(NodeId, String, Part)>, Error> {
+        let (nodes, parts) = selector.split_once(">>").map_or((None, selector), |(n, p)| (Some(n.trim()), p));
+        let sel = PartSelector::parse(parts).map_err(Error::params)?;
+        let hosts: Vec<NodeId> = match nodes {
+            Some(n) => ui.select(n).map_err(|d| Error::params(format!("selector '{n}': {}", d.message)))?,
+            None => ui.context().tree().iter().map(|n| n.id).collect(),
+        };
+        let mut out = Vec::new();
+        for node in hosts.into_iter().filter(|n| ui.has_parts(*n)) {
+            let Some(list) = self.parts_of(ui, node) else { continue };
+            for path in sel.select(&list) {
+                if let Some(p) = Part::find(&list, &path) {
+                    out.push((node, path, Part { children: Vec::new(), ..p.clone() }));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The part methods: `Renderfi.getParts`, `Renderfi.setPartProperty`.
+    pub(crate) fn parts_call(&mut self, ui: &mut Ui, method: &str, params: &Json) -> Option<Result<Json, Error>> {
+        let p = Params(params);
+        Some(match method {
+            "Renderfi.getParts" => (|| {
+                if let Some(id) = p.opt_str("partId") {
+                    return Ok(Json::obj([("part", self.describe_part(ui, id, -1)?)]));
+                }
+                let node = p.node(ui)?;
+                if !ui.has_parts(node) {
+                    return Err(Error::failed(no_parts(ui, node)));
+                }
+                let parts = self.part_children(ui, node, -1);
+                let mut j = Json::obj([("nodeId", node_id(node)), ("parts", Json::Arr(parts))]);
+                if ui.parts_pending(node) && ui.cached_parts(node).is_none() {
+                    j.set("pending", true);
+                }
+                Ok(j)
+            })(),
+            "Renderfi.setPartProperty" => (|| {
+                let (node, path) = split_id(ui, p.str("partId")?)?;
+                let name = p.str("name")?;
+                let value = match params.get("value") {
+                    Json::Null => Value::Null,
+                    Json::Bool(b) => Value::Bool(*b),
+                    Json::Int(i) => Value::Int(*i),
+                    Json::Num(n) => Value::Float(*n),
+                    Json::Str(s) => Value::from(s.as_str()),
+                    _ => return Err(Error::params("a value is text, a number or a boolean")),
+                };
+                let done = ui.set_part_property(node, &path, name, value).map_err(Error::failed)?;
+                Ok(Json::obj([("queued", (done == PartSet::Queued).into())]))
+            })(),
+            _ => return None,
+        })
+    }
+
+    /// Wait for the part hosts a call asked, when it needs their parts now.
+    pub(crate) fn wait_for_parts(&self, ui: &Ui, method: &str, params: &Json) -> Option<Waiting> {
+        let needs = matches!(method, "Renderfi.getParts" | "Renderfi.find" | "Renderfi.click" | "Renderfi.hover" | "Renderfi.scroll" | "DOM.describeNode" | "DOM.getDocument" | "DOM.requestChildNodes");
+        (needs && self.parts_pending(ui)).then(|| Waiting::Parts { method: method.to_string(), params: params.clone() })
+    }
+
+    /// Mark a part in the app (`Overlay.highlightNode` with a part id).
+    pub(crate) fn highlight_part(&mut self, ui: &mut Ui, id: &str) -> Result<(), Error> {
+        let (node, path) = split_id(ui, id)?;
+        let parts = self.parts_of(ui, node).ok_or_else(|| Error::failed(no_parts(ui, node)))?;
+        let part = Part::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}'")))?;
+        let label = if part.label.is_empty() { part.key() } else { format!("{} {:?}", part.key(), part.label) };
+        let rect = part.rect;
+        ui.highlight_part(node, rect, &label);
+        Ok(())
+    }
+
+    /// The part under a window point inside `node`, as a part id.
+    pub(crate) fn part_at(&mut self, ui: &Ui, node: NodeId, x: f32, y: f32) -> Option<String> {
+        if !ui.has_parts(node) {
+            return None;
+        }
+        let parts = self.parts_of(ui, node)?;
+        Part::at(&parts, x, y).map(|path| part_id(node, &path))
+    }
+
+    /// In pick mode: the widget with parts at or above the node `at`, and
+    /// the part under the point (both `None` when there is no part there).
+    pub(crate) fn pick_part(&mut self, ui: &Ui, at: Option<NodeId>, x: f32, y: f32) -> (Option<NodeId>, Option<String>) {
+        let mut cur = at;
+        while let Some(n) = cur {
+            if ui.has_parts(n) {
+                return match self.part_at(ui, n, x, y) {
+                    Some(part) => (Some(n), Some(part)),
+                    None => (None, None),
+                };
+            }
+            cur = ui.context().node(n).and_then(|x| x.parent);
+        }
+        (None, None)
+    }
+
+    /// The point of a pointer method that names a part (`partId`, or a
+    /// selector with `>>`): its middle, when it is in view and not
+    /// covered. `None` when no part is named.
+    pub(crate) fn aim_part(&mut self, ui: &Ui, p: &Params, need: rf_testkit::Need) -> Result<Option<(f32, f32, String)>, Error> {
+        let (node, path, rect) = match (p.opt_str("partId"), p.opt_str("selector").filter(|s| s.contains(">>"))) {
+            (Some(id), _) => {
+                let (node, path) = split_id(ui, id)?;
+                let parts = self.parts_of(ui, node).ok_or_else(|| Error::failed(no_parts(ui, node)))?;
+                let rect = Part::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}'")))?.rect;
+                (node, path, rect)
+            }
+            (None, Some(sel)) => {
+                let nth = p.0.get("nth").as_u64().unwrap_or(0) as usize;
+                let (node, path, part) = self.find_parts(ui, sel)?.into_iter().nth(nth).ok_or_else(|| Error::failed(format!("'{sel}' finds no part")))?;
+                (node, path, part.rect)
+            }
+            _ => return Ok(None),
+        };
+        let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        let (w, h) = ui.viewport();
+        if rect.width <= 0.0 || rect.height <= 0.0 || x < 0.0 || y < 0.0 || x >= w || y >= h {
+            return Err(Error::failed(format!("the part {path} is not in view (bounds {} {} {}x{})", rect.x, rect.y, rect.width, rect.height)));
+        }
+        let tree = ui.context().tree();
+        if need == rf_testkit::Need::Act && !ui.hit_test(x, y).is_some_and(|hit| hit == node || tree.is_ancestor(node, hit)) {
+            return Err(Error::failed(format!("the part {path} is covered at ({x}, {y})")));
+        }
+        Ok(Some((x, y, format!("{} >> {path}", ui.describe(node)))))
+    }
+}
+
+/// Why a node has no parts.
+fn no_parts(ui: &Ui, node: NodeId) -> String {
+    if ui.has_parts(node) {
+        format!("node {} gave no parts yet (a part host gives them in its frame; is the app's loop running?)", node.0)
+    } else {
+        format!("node {} has no parts: it is not a native widget or a part host", node.0)
+    }
+}
