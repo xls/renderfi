@@ -4,14 +4,15 @@
 
 renderfi is a UI library in Rust. You write the UI in markup and real,
 modern CSS. renderfi draws it with Vulkan, Direct3D 12, Metal or WebGPU.
-Your app logic stays in Rust, C, C++, Python or Swift. The result is one
-small native program instead of an Electron app with a browser inside.
+Your app logic stays in Rust, C, C++, Python, Swift or AngelScript. The
+result is one small native program instead of an Electron app with a
+browser inside.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
 [![Rust edition 2024](https://img.shields.io/badge/Rust-edition%202024-orange.svg)](Cargo.toml)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Web-informational.svg)](#platforms)
 [![GPU](https://img.shields.io/badge/GPU-Vulkan%20%7C%20D3D12%20%7C%20Metal%20%7C%20WebGPU-informational.svg)](#rendering-backends)
-[![Bindings](https://img.shields.io/badge/bindings-C%20%7C%20C%2B%2B%20%7C%20Rust%20%7C%20Python%20%7C%20Swift-informational.svg)](#language-bindings)
+[![Bindings](https://img.shields.io/badge/bindings-C%20%7C%20C%2B%2B%20%7C%20Rust%20%7C%20Python%20%7C%20Swift%20%7C%20AngelScript-informational.svg)](#language-bindings)
 [![Status: pre-1.0](https://img.shields.io/badge/status-pre--1.0-yellow.svg)](#status)
 
 ![The showcase app: a glass demo with backdrop-filter, and its CSS in a live editor](docs/images/showcase.webp)
@@ -30,8 +31,8 @@ small native program instead of an Electron app with a browser inside.
   over a protocol, so an agent can port a page, look at the result and fix
   the CSS itself.
 - **One API for every language.** A C API in the style of Vulkan is
-  generated from one spec file, with bindings for C, C++, Rust, Python and
-  Swift.
+  generated from one spec file, with bindings for C, C++, Rust, Python,
+  Swift and AngelScript.
 - **No third-party crates.** Nothing from crates.io, no browser engine, no
   Skia. The OS and GPU libraries are opened directly.
 
@@ -89,7 +90,7 @@ from the library.
 | Python | `bindings/python/renderfi.py`, a `ctypes` module |
 | Swift | a Swift package with a generated wrapper (`examples/swift`) |
 | Tools and AI | `docs/api.json`: the whole API as data (also served at run time by `rfGetSchemaJson`) |
-| AngelScript | coming: the mapping is planned in [docs/scripting.md](docs/scripting.md) |
+| AngelScript | `bindings/angelscript`, and an example host with plugins and hot reload (`examples/angelscript`, Linux; [guide](docs/guide/scripting.md)) |
 
 From C you can build a whole app: windows, the run loop, widgets, the
 clipboard, file dialogs and the profiler. Widgets can also be written in
@@ -300,6 +301,7 @@ Other languages:
 scripts/build_c_example.sh                                             # C -> out/hello_c.png
 scripts/build_cpp_example.sh                                           # C++
 cargo build --release -p rf-capi && python3 examples/python/hello.py   # Python
+scripts/build_angelscript_example.sh                                   # AngelScript host (fetches AngelScript)
 cargo run -p rf-gen                                                    # regenerate the bindings from the spec
 ```
 
@@ -343,7 +345,7 @@ detailed notes on what works and what does not:
   in a browser yet.
 - Planned next: screen reader bridges for Windows and macOS, more of the
   text stack (Indic scripts, variable fonts), a rich text editor,
-  packaging, iOS and Android, and a first script language (AngelScript).
+  packaging, iOS and Android, and more script languages after AngelScript.
 
 The full list is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -355,6 +357,7 @@ The full list is in [docs/ROADMAP.md](docs/ROADMAP.md).
 | [Porting from the web](docs/guide/porting-from-the-web.md) | what carries over from HTML and CSS, and what is different |
 | [CSS reference](docs/guide/css.md) | every property and selector |
 | [C and other languages](docs/guide/c-and-bindings.md) | the C API, C++, Python, Swift and the binding rules |
+| [Scripting](docs/guide/scripting.md) | AngelScript: plugins, hot reload, the generated bindings |
 | [Inspecting a running app](docs/guide/inspecting.md) | the inspector, the protocol, and how an AI agent drives an app |
 | [Slim builds](docs/guide/slim-builds.md) | Cargo features and sizes |
 | [Security](docs/security.md) | the sandbox for markup that is not trusted, signed bundles |
