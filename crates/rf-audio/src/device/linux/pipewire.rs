@@ -246,6 +246,8 @@ struct MonitorData {
     events: Weak<EventQueue>,
     metadata: Mutex<Option<(*mut c_void, Box<Hook>)>>,
     sync_seq: Mutex<c_int>,
+    /// The last round trip came back.
+    done: std::sync::atomic::AtomicBool,
 }
 
 struct Monitor {
@@ -345,9 +347,7 @@ unsafe extern "C" fn on_done(data: *mut c_void, _id: u32, seq: c_int) {
     // SAFETY: `data` is our MonitorData.
     let d = unsafe { &*(data as *const MonitorData) };
     if d.sync_seq.lock().map(|s| *s == seq).unwrap_or(false) {
-        if let Ok(mut n) = d.nodes.lock() {
-            n.synced = true;
-        }
+        d.done.store(true, Ordering::Release);
         // SAFETY: called on the loop's thread.
         unsafe { (d.pw.pw_thread_loop_signal)(d.lp, false) };
     }
@@ -446,7 +446,7 @@ impl Monitor {
             let (f, obj) = method(core, 48);
             let get_registry: unsafe extern "C" fn(*mut c_void, u32, usize) -> *mut c_void = std::mem::transmute(f);
             let registry = get_registry(obj, VERSION_REGISTRY, 0);
-            let data = Box::new(MonitorData { pw, lp, registry, nodes: Mutex::new(Nodes::default()), events: Arc::downgrade(events), metadata: Mutex::new(None), sync_seq: Mutex::new(-1) });
+            let data = Box::new(MonitorData { pw, lp, registry, nodes: Mutex::new(Nodes::default()), events: Arc::downgrade(events), metadata: Mutex::new(None), sync_seq: Mutex::new(-1), done: std::sync::atomic::AtomicBool::new(false) });
             let dp = &*data as *const MonitorData as *mut c_void;
             let reg_hook = Box::new(Hook([0; 6]));
             let core_hook = Box::new(Hook([0; 6]));
@@ -458,18 +458,26 @@ impl Monitor {
             let (f, obj) = method(core, 8);
             let add: unsafe extern "C" fn(*mut c_void, *mut Hook, *const CoreEvents, *mut c_void) -> c_int = std::mem::transmute(f);
             add(obj, &*core_hook as *const Hook as *mut Hook, &CORE_EVENTS, dp);
+            // Round trips: the first lists the nodes and the metadata
+            // object; the second brings the metadata's values (the
+            // defaults). At most 2 seconds each.
             let (f, obj) = method(core, 24);
             let sync: unsafe extern "C" fn(*mut c_void, u32, c_int) -> c_int = std::mem::transmute(f);
-            let seq = sync(obj, 0, 0);
-            if let Ok(mut s) = data.sync_seq.lock() {
-                *s = seq;
-            }
-            // wait for the first listing (a round trip), at most 2 seconds
             for _ in 0..2 {
-                if data.nodes.lock().map(|n| n.synced).unwrap_or(true) {
-                    break;
+                data.done.store(false, Ordering::Release);
+                let seq = sync(obj, 0, 0);
+                if let Ok(mut s) = data.sync_seq.lock() {
+                    *s = seq;
                 }
-                (pw.pw_thread_loop_timed_wait)(lp, 1);
+                for _ in 0..2 {
+                    if data.done.load(Ordering::Acquire) {
+                        break;
+                    }
+                    (pw.pw_thread_loop_timed_wait)(lp, 1);
+                }
+            }
+            if let Ok(mut n) = data.nodes.lock() {
+                n.synced = true;
             }
             (pw.pw_thread_loop_unlock)(lp);
             Ok(Monitor { lp, context, core, data, _core_hook: core_hook, _reg_hook: reg_hook })

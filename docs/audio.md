@@ -34,7 +34,7 @@ lives in one module per OS behind one `cfg`, as in `rf-platform`
 
 | Host | OS | How | Status |
 |---|---|---|---|
-| PipeWire | Linux | `libpipewire-0.3` with `dlopen`; feature `pipewire-linked` links it instead | Type-checked and unit-tested on Linux (struct layouts and the format POD are compared with the C headers). Not run against a real daemon by the tests. |
+| PipeWire | Linux | `libpipewire-0.3` with `dlopen`; feature `pipewire-linked` links it instead | Unit-tested on Linux: the struct layouts and the format POD are compared with the C headers. The device list, the default device and the monitor were checked by hand against a real PipeWire 1.x daemon (`cargo run -p mixer -- --list`; no stream opened). Streams are not run by the tests. |
 | ALSA | Linux | `libasound` with `dlopen`; feature `alsa-linked` links it instead | Type-checked. Not run by the tests. |
 | WASAPI | Windows | COM by hand; shared mode and exclusive mode | Type-checked and linted for `x86_64-pc-windows-msvc`. Not run on Windows yet. |
 | CoreAudio | macOS | AUHAL (the HAL output unit) and the default output unit; public APIs only, safe in the App Store sandbox | Type-checked and linted for both Apple targets. Not run on a Mac yet. |
@@ -320,7 +320,25 @@ The numbers in the table come from one run on the development machine
 
 | scene | tracks | mean µs | p99 µs | worst µs | of budget |
 |---|---|---|---|---|---|
-| (see the commit message of the bench, or run it) | | | | | |
+| tones | 64 | 13.6 | 17.2 | 66.0 | 0.5% |
+| tones | 256 | 48.2 | 53.7 | 102.6 | 1.8% |
+| clips | 64 | 43.4 | 46.0 | 57.5 | 1.6% |
+| clips | 256 | 168.2 | 184.4 | 362.9 | 6.3% |
+| busy | 64 | 101.6 | 108.7 | 166.2 | 3.8% |
+| busy | 256 | 408.8 | 717.3 | 832.3 | 15.3% |
+
+The machine was building other code during the run, so the worst-case
+column is noisy (the bench thread had normal priority). In the clips scene
+with 256 tracks, the SIMD level changes the mean from 210 µs (plain code)
+to 184 µs (SSE2) to 172 µs (AVX2). Most of that scene's time is the cubic
+interpolation, which is plain code per sample. A 128-sample `add` takes
+9.1 ns in plain code, 7.4 ns with SSE2 and 4.9 ns with AVX2; `peak` takes
+17.1, 6.2 and 4.4 ns.
+
+Where the time goes, and what comes next: the busy scene spends most of
+its time in sinc interpolation (16 taps per sample per side) and in
+per-sample pan laws (a sine and a cosine per sample while pan moves). Next
+steps are SIMD interpolation across frames and a pan law table.
 
 Each callback also measures its own time. `EngineStats` reports the last
 and the worst callback, the load (callback time divided by the audio
