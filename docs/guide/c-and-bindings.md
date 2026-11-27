@@ -48,7 +48,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen` |
 | the run loop | `rfRun` (a callback per turn), `rfPollEvents` and `rfRenderWindow` (for hosts with their own loop), `rfWakeApp`, `rfQuit`, `rfNextAppEvent` |
 | widgets | `rfEnableWidgets`: rf-widgets (button, select, slider, menus, tree-view, property-grid, dialogs, code-editor...) in a context |
-| services | `rfSetClipboardText`, `rfRequestClipboardText`, `rfShowFileDialog`, `rfOpenUrl` |
+| services | `rfSetClipboardText`, `rfRequestClipboardText`, `rfSetClipboardKeys`, `rfShowFileDialog`, `rfOpenUrl` |
 
 What it does **not** have yet:
 
@@ -984,7 +984,7 @@ Build and run it: `scripts/build_c_example.sh window` (`RF_AUTOCLOSE_MS=2000` cl
 
 **Window events** come from `rfNextAppEvent` as `RfAppEvent`s, in the frame callback or after `rfPollEvents`: `RF_APP_EVENT_CLOSE_REQUESTED` (the window stays until `rfDestroyWindow`), `RESIZED`, `SCALE_CHANGED`, `FOCUS_CHANGED`, `APPEARANCE_CHANGED` (dark mode, accent colour, reduced motion, high contrast), `FILE_DROP` (files dropped where no node takes them, with `acceptFileDrops`), `OPEN_URLS` and `REOPEN` (what the OS asks of the app), `CLIPBOARD_TEXT`, `FILES_CHOSEN` and `REQUEST_FAILED`. `text` holds the paths, URLs or clipboard text, one per line; it is valid until the next call.
 
-**Services.** Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves, and a screen reader's copy and paste work too. `rfSetClipboardText` puts the app's own text on the clipboard; `rfRequestClipboardText` asks for it, and the text comes as `RF_APP_EVENT_CLIPBOARD_TEXT`. `rfShowFileDialog` opens the system's file dialog without waiting (`RfFileDialogInfo`: `type`, `parent`, `title`, `filters` as lines like `Images|*.png;*.jpg`, `folder`, `name`, `acceptLabel`) and returns a request id; the answer is `RF_APP_EVENT_FILES_CHOSEN` with that id. `rfOpenUrl` opens a link in the user's browser.
+**Services.** Text fields, rich text, the code editor and the data grid copy, cut and paste by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux; see [the app loop](app-loop.md#clipboard)), the edit menu on a right click (with `rfEnableWidgets`), and on Linux the primary selection and a middle click; a screen reader's copy and paste work too. An app that handles these keys itself calls `rfSetClipboardKeys(ctx, 0)`. `rfSetClipboardText` puts the app's own text on the clipboard; `rfRequestClipboardText` asks for it, and the text comes as `RF_APP_EVENT_CLIPBOARD_TEXT`. `rfShowFileDialog` opens the system's file dialog without waiting (`RfFileDialogInfo`: `type`, `parent`, `title`, `filters` as lines like `Images|*.png;*.jpg`, `folder`, `name`, `acceptLabel`) and returns a request id; the answer is `RF_APP_EVENT_FILES_CHOSEN` with that id. `rfOpenUrl` opens a link in the user's browser.
 
 **Your own loop.** A game engine or a REPL that owns the loop calls `rfPollEvents(app, timeoutNs)` (0: do not wait) and then `rfRenderWindow(window)` for each window. `rfPollEvents` never sleeps longer than the windows need, and returns `RF_EMPTY` once the app should end.
 

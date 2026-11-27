@@ -32,7 +32,7 @@ extern "C" {
 #define RF_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)
 #define RF_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)
 #define RF_API_VERSION_0_2 RF_MAKE_VERSION(0, 2, 0)
-#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 10)
+#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 11)
 
 /* Enum values from RF_EXTENSION_ENUM_BASE up are reserved for extensions: extension n uses
  * RF_EXTENSION_ENUM_BASE + (n - 1) * 1000 + i. Code that reads an enum or an sType from the
@@ -198,6 +198,7 @@ typedef enum RfKey {
     RF_KEY_PAGE_UP = 13,
     RF_KEY_PAGE_DOWN = 14,
     RF_KEY_FUNCTION = 15, /* A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1. */
+    RF_KEY_INSERT = 16, /* Insert. Ctrl+Insert copies and Shift+Insert pastes in text fields (Windows, Linux). */
     RF_KEY_MAX_ENUM = 0x7FFFFFFF
 } RfKey;
 
@@ -1249,6 +1250,7 @@ typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
 typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
+typedef RfResult (RF_CALL *PFN_rfSetClipboardKeys)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
@@ -1876,6 +1878,9 @@ RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder or
 /* How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. [thread: owner] */
 RF_API RfResult RF_CALL rfSetTextContrast(RfContext context, float contrast);
 
+/* On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText. [thread: owner] */
+RF_API RfResult RF_CALL rfSetClipboardKeys(RfContext context, RfBool32 enabled);
+
 /* Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus. [thread: owner] */
 RF_API RfResult RF_CALL rfFocus(RfContext context, RfNode node);
 
@@ -2106,7 +2111,7 @@ RF_API RfResult RF_CALL rfFocusWindow(RfWindow window);
 /* Fill the screen, or go back. RF_APP_EVENT_RESIZED follows. [thread: owner] */
 RF_API RfResult RF_CALL rfSetWindowFullscreen(RfWindow window, RfBool32 fullscreen);
 
-/* Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves. [thread: owner]
+/* Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys). [thread: owner]
  * text (in, len=textLength)
  */
 RF_API RfResult RF_CALL rfSetClipboardText(RfWindow window, const char* text, size_t textLength);

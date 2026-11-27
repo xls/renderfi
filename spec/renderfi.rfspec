@@ -45,7 +45,7 @@
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
 
-api renderfi 0.2.10
+api renderfi 0.2.11
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
@@ -170,6 +170,7 @@ enum RfKey int32_t "Named keys. Printable keys use RF_KEY_CHARACTER with the Uni
   RF_KEY_PAGE_UP 13 ""
   RF_KEY_PAGE_DOWN 14 ""
   RF_KEY_FUNCTION 15 "A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1."
+  RF_KEY_INSERT 16 "Insert. Ctrl+Insert copies and Shift+Insert pastes in text fields (Windows, Linux)."
 end
 
 flags RfModifierFlags uint32_t "Modifier keys held during an input event."
@@ -1483,6 +1484,11 @@ fn rfSetTextContrast -> RfResult thread=owner "How much light text is strengthen
   in float contrast ""
 end
 
+fn rfSetClipboardKeys -> RfResult thread=owner "On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText."
+  in RfContext context ""
+  in RfBool32 enabled ""
+end
+
 fn rfFocus -> RfResult thread=owner "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus."
   in RfContext context ""
   in RfNode node ""
@@ -2005,7 +2011,7 @@ fn rfSetWindowFullscreen -> RfResult thread=owner "Fill the screen, or go back. 
   in RfBool32 fullscreen ""
 end
 
-fn rfSetClipboardText -> RfResult thread=owner "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves."
+fn rfSetClipboardText -> RfResult thread=owner "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys)."
   in RfWindow window ""
   in const char* text len=textLength ""
   in size_t textLength ""

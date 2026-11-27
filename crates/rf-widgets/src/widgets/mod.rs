@@ -67,6 +67,7 @@
 #[cfg(feature = "pickers")]
 mod color_popup;
 mod composite;
+mod edit_menu;
 mod field;
 mod lang;
 mod list;
@@ -596,6 +597,8 @@ pub struct Widgets {
     data_grid_ty: Option<TypeId>,
     /// State of the second pack (overflow, debounce, roving focus).
     pub(crate) pack: pack::State,
+    /// The edit menu of text fields and code editors (edit_menu.rs).
+    pub(crate) edit_menu: edit_menu::EditMenu,
 }
 
 impl Widgets {
@@ -626,6 +629,7 @@ impl Widgets {
             data_grids: Vec::new(),
             data_grid_ty: crate::tree::type_id(ui, "data-grid").ok(),
             pack: pack::State::default(),
+            edit_menu: edit_menu::EditMenu::default(),
         };
         w.sync_all(ui);
         Ok(w)
@@ -725,6 +729,9 @@ impl Widgets {
         if let Some((x, y)) = menu_at {
             let r = self.prop_context_menu(ui, x, y);
             debug_assert!(r.is_ok(), "property-grid menu: {r:?}");
+            // a text field or code editor: the edit menu, unless someone took the click
+            let r = self.edit_menu_click(ui, x, y, &rest);
+            debug_assert!(r.is_ok(), "edit menu: {r:?}");
         }
         self.gesture.pointer_down &= !up;
         self.prop_after_input(ui);
@@ -777,9 +784,11 @@ impl Widgets {
     /// letters while a tree-view has the focus (type-ahead).
     pub fn wants_key(&self, ui: &Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
         let letter = matches!(key, Key::Char(c) if !c.is_control() && *c != ' ') && !mods.ctrl && !mods.alt && !mods.logo && !mods.shift;
-        // data-grid: letters start an edit, Ctrl+C/X/V/A are the grid's
-        let grid = (letter || (mods.ctrl && matches!(key, Key::Char('c' | 'x' | 'v' | 'a')))) && self.grid_focused(ui);
-        ui.editing().is_some() || (letter && self.tree_focused(ui)) || grid || self.composite_wants_key(ui, key, mods)
+        // data-grid: letters start an edit; copy, paste and friends are the
+        // focused native widget's (a data-grid, a code editor)
+        let grid = letter && self.grid_focused(ui);
+        let edit = ui.native_focused() && ui.edit_command_of(key, mods).is_some();
+        ui.editing().is_some() || (letter && self.tree_focused(ui)) || grid || edit || self.composite_wants_key(ui, key, mods)
     }
 
     /// The actions the widgets made since the last call (only needed when

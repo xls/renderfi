@@ -11,6 +11,21 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
+## 0.2.11
+
+Adds (callers of 0.2.0 to 0.2.10 keep working):
+
+- `RF_KEY_INSERT` (16): the Insert key. Ctrl+Insert copies and
+  Shift+Insert pastes in text fields and the code editor on Windows and
+  Linux.
+- `rfSetClipboardKeys`: copy, cut and paste now work by themselves in
+  text fields, rich text and the code editor (in the `rfRun` and
+  `rfPollEvents` loops), with the keys of the platform, a right-click
+  menu, and the primary selection on Linux. An app that copies and
+  pastes for itself turns this off. Note: an app that answered
+  `RF_CODE_EVENT_PASTE` with `rfRequestClipboardText` would now paste
+  twice; drop that code or call `rfSetClipboardKeys(ctx, 0)`.
+
 ## 0.2.10
 
 Adds (callers of 0.2.0 to 0.2.9 keep working):

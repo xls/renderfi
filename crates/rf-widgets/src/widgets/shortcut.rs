@@ -79,6 +79,7 @@ pub fn parse(text: &str) -> Option<(Key, Modifiers)> {
             "end" => Key::End,
             "pageup" => Key::PageUp,
             "pagedown" => Key::PageDown,
+            "insert" => Key::Insert,
             f if f.len() > 1 && f.starts_with('f') && f[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) => Key::F(f[1..].parse().unwrap()),
             _ => return None,
         },
@@ -115,6 +116,10 @@ impl Widgets {
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
             let node = ctx.node(n)?;
+            // the edit menu shows the keys of the text fields: no app shortcuts
+            if self.is_edit_menu(n) {
+                continue;
+            }
             if node.ty == self.n.menu_item
                 && let Some(Value::String(text)) = ctx.get_set(n, self.n.shortcut)
                 && split(text).any(|t| parse(t).is_some_and(|s| matches(&s, key, mods)))

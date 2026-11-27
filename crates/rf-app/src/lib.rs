@@ -29,8 +29,10 @@
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
-//! - [`clipboard_key`]: Ctrl+C, X and V in text fields.
-//! - [`accessibility`], [`update_access`], [`clipboard_action`]: the screen
+//! - [`ClipboardHost`]: copy, cut and paste of the UI (the keys of the
+//!   platform, the edit menu, the primary selection on Linux) through the
+//!   window's clipboard. `AppWindow` has one, so this needs no app code.
+//! - [`accessibility`], [`update_access`], [`clipboard_actions`]: the screen
 //!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
 //!   gives it each window of an app with several.
 //! - [`ToolHost`]: the developer tools of an app with a few lines in its
@@ -50,6 +52,7 @@ pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
 
+mod clipboard;
 #[cfg(feature = "tools")]
 mod fps;
 mod frame_clock;
@@ -62,6 +65,7 @@ mod tools;
 mod tools;
 #[cfg(not(feature = "tools"))]
 use tools::fps;
+pub use clipboard::{ClipboardHost, clipboard_actions};
 pub use frame_clock::{FrameClock, FrameStats};
 #[cfg(feature = "tools")]
 pub use rf_inspect;
@@ -156,6 +160,8 @@ pub struct AppWindow<U: WindowUi = Ui> {
     pub focused: bool,
     /// The window's frames in step with its display.
     pub clock: FrameClock,
+    /// Copy and paste of the UI through the window's clipboard.
+    pub clipboard: ClipboardHost,
     last_cursor: pf::CursorIcon,
 }
 
@@ -220,7 +226,8 @@ impl<U: WindowUi> AppWindow<U> {
         let look = platform.appearance();
         ui.ui_mut().set_reduced_motion(look.reduced_motion);
         ui.ui_mut().set_jump_to_click(look.scroll_jump);
-        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), last_cursor: pf::CursorIcon::Default }
+        ui.ui_mut().set_primary_selection(has_primary_selection(platform));
+        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -229,14 +236,24 @@ impl<U: WindowUi> AppWindow<U> {
 
     /// Gives one event to the UI and returns its actions: input, drags
     /// from other apps (accepted or refused for the node under the
-    /// pointer), pasted text for a text field, and a frame after a resize.
-    /// Events of other windows are ignored. Quit, close and app shortcuts
-    /// are the app's: look at the event first.
+    /// pointer), pasted text for a text field or a code editor, and a
+    /// frame after a resize. Copy, cut and paste go through the window's
+    /// clipboard ([`ClipboardHost`]). Events of other windows are ignored.
+    /// Quit, close and app shortcuts are the app's: look at the event first.
     pub fn event(&mut self, event: &pf::Event) -> Vec<Action> {
         // (the frame events of the window are the clock's)
         if event.window() != self.id() || self.clock.event(self.id(), event) {
             return Vec::new();
         }
+        if let Some(pasted) = self.clipboard.answer(self.ui.ui_mut(), event) {
+            return pasted;
+        }
+        let actions = self.ui_event(event);
+        self.clipboard.serve(&mut self.window, self.ui.ui_mut());
+        actions
+    }
+
+    fn ui_event(&mut self, event: &pf::Event) -> Vec<Action> {
         match event {
             pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
                 self.force = true;
@@ -253,7 +270,6 @@ impl<U: WindowUi> AppWindow<U> {
             }
             // typed text only goes to a text field or a native widget (a code editor)
             pf::Event::Text { .. } if self.ui.ui().editing().is_none() && !self.ui.ui().native_focused() => Vec::new(),
-            pf::Event::Clipboard { text: Some(text), .. } => self.ui.ui_mut().insert_text(text),
             _ => {
                 let actions = map_event(event).map(|i| self.ui.input(i)).unwrap_or_default();
                 answer_drag(self.ui.ui(), &mut self.window, event);
@@ -295,6 +311,8 @@ impl<U: WindowUi> AppWindow<U> {
         if let Some((platform, p)) = profiler.as_mut() {
             self.force |= p.frame(platform, &self.renderer, self.ui.ui_mut());
         }
+        // what the app, the tools or a timer asked of the clipboard
+        self.clipboard.serve(&mut self.window, self.ui.ui_mut());
         if !self.clock.begin(&mut self.window, &mut self.renderer, self.ui.ui_mut()) {
             return false; // the display (or the render thread) is not ready for a frame
         }
@@ -340,9 +358,13 @@ impl<U: WindowUi> AppWindow<U> {
     }
 
     /// What a screen reader asked of this window (press, set a value...),
-    /// as actions: handle them like those of [`AppWindow::event`].
+    /// as actions: handle them like those of [`AppWindow::event`]. Its
+    /// copy, cut and paste are done here, through the window's clipboard.
     pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
-        access.window(self.access_key()).actions(self.ui.ui_mut())
+        let asked = access.window(self.access_key()).actions(self.ui.ui_mut());
+        let actions = clipboard_actions(self.ui.ui_mut(), asked);
+        self.clipboard.serve(&mut self.window, self.ui.ui_mut());
+        actions
     }
 
     /// After [`AppWindow::draw`] (`drew`: what it returned): this window's
@@ -1123,6 +1145,7 @@ pub fn map_key(k: &pf::Key) -> Option<Key> {
         pf::Key::End => Key::End,
         pf::Key::PageUp => Key::PageUp,
         pf::Key::PageDown => Key::PageDown,
+        pf::Key::Insert => Key::Insert,
         _ => return None,
     })
 }
@@ -1279,50 +1302,19 @@ pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &U
     }
 }
 
-/// Carries out a screen reader's copy, cut or paste (an action named
-/// `rf_access::CLIPBOARD`) as the keys do: copy and cut put the selected
-/// text on the clipboard, paste asks for the clipboard (the text comes as
-/// `Event::Clipboard`). Returns false for other actions.
-pub fn clipboard_action(window: &mut pf::Window, ui: &mut Ui, action: &Action) -> bool {
-    if &*action.name != rf_access::CLIPBOARD {
-        return false;
-    }
-    clipboard_op(window, ui, action.event);
-    true
+/// True when the window system has a primary selection (X11, Wayland;
+/// the headless backend has one for tests).
+pub fn has_primary_selection(platform: &pf::Platform) -> bool {
+    matches!(platform.backend(), pf::Backend::Wayland | pf::Backend::X11 | pf::Backend::Headless)
 }
 
-/// The clipboard keys of a text field: Ctrl+C, Ctrl+X and Ctrl+V (Command
-/// on macOS) while a field is edited do what [`clipboard_action`] does.
-/// True when the event was such a key: then do not use it as a shortcut,
-/// but still give it to the UI (it does nothing with it). Apps that handle
-/// these keys themselves do not call it.
-pub fn clipboard_key(window: &mut pf::Window, ui: &mut Ui, event: &pf::Event) -> bool {
-    let pf::Event::Key { key: pf::Key::Char(c), pressed: true, mods, .. } = event else { return false };
-    if !mods.command() || ui.editing().is_none() {
-        return false;
-    }
-    match c {
-        'c' => clipboard_op(window, ui, "copy"),
-        'x' => clipboard_op(window, ui, "cut"),
-        'v' => clipboard_op(window, ui, "paste"),
-        _ => return false,
-    }
-    true
-}
-
-/// Copy, cut or paste ("copy", "cut", "paste") for the edited text.
-fn clipboard_op(window: &mut pf::Window, ui: &mut Ui, op: &str) {
-    match op {
-        "paste" => window.request_clipboard(),
-        cut_or_copy => {
-            if let Some(text) = ui.selected_text() {
-                window.set_clipboard(&text);
-                if cut_or_copy == "cut" {
-                    ui.insert_text("");
-                }
-            }
-        }
-    }
+/// True when a key press is an edit command of the UI's key table (copy,
+/// paste, undo...) that the focused text field or native widget takes:
+/// do not use it as an app shortcut then.
+pub fn is_edit_key(ui: &Ui, event: &pf::Event) -> bool {
+    let pf::Event::Key { key, pressed: true, mods, .. } = event else { return false };
+    let Some(key) = map_key(key) else { return false };
+    (ui.editing().is_some() || ui.native_focused()) && ui.edit_command_of(&key, map_mods(*mods)).is_some()
 }
 
 /// Desktop services (see `rf_services`) whose answers wake

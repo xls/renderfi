@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 10
+RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 11
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch
@@ -132,6 +132,7 @@ RF_KEY_END = 12
 RF_KEY_PAGE_UP = 13
 RF_KEY_PAGE_DOWN = 14
 RF_KEY_FUNCTION = 15
+RF_KEY_INSERT = 16
 
 RfModifierFlags = ctypes.c_uint32
 RF_MODIFIER_SHIFT_BIT = 1
@@ -1316,6 +1317,7 @@ _SIGNATURES = {
     "rfSetMode": (RfResult, [RfContext, RfMode]),
     "rfSetSubpixelOrder": (RfResult, [RfContext, RfSubpixelOrder]),
     "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
+    "rfSetClipboardKeys": (RfResult, [RfContext, RfBool32]),
     "rfFocus": (RfResult, [RfContext, RfNode]),
     "rfNextAction": (RfResult, [RfContext, ctypes.POINTER(RfAction)]),
     "rfRenderToPng": (RfResult, [RfContext, ctypes.POINTER(RfRenderToPngInfo)]),
