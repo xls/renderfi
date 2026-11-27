@@ -63,7 +63,7 @@ pub const DEMOS: &[Demo] = &[
     live("keyframes/chain", "A chain", "three animations, one after another"),
     live("interaction/buttons", "Buttons", "lift, press, ripple, focus rings"),
     live("interaction/cards", "Cards", "lift, tilt and zoom under the pointer"),
-    live("layout/filter", "Filtered grid", "cards that fold away and slide over"),
+    live("layout/filter", "Filtered grid", "cards fade out, the rest glide over"),
     live("layout/order", "Order", "flex items placed with order"),
     live("layout/tree", "Tree", "branches that slide open"),
     live("scrolling/snap", "Snapping carousel", "scroll-snap-type and smooth scroll_into_view"),
