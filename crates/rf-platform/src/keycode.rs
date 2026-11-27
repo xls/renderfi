@@ -95,6 +95,7 @@ pub fn mac_numpad_key(code: u16, typed: Option<char>) -> Option<Key> {
 /// `"Enter"`, `"ArrowLeft"`); `code` names the physical key (`"KeyA"`,
 /// `"Numpad1"`) and is used for the number pad and for keys whose `key`
 /// says nothing (`"Dead"`, `"Unidentified"`).
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn web_key(key: &str, code: &str) -> Key {
     let named = match key {
         "Enter" => Key::Enter,
@@ -153,6 +154,7 @@ pub fn web_key(key: &str, code: &str) -> Key {
 /// - paste (Ctrl or Command + V), so the page gets the `paste` event with
 ///   the clipboard's text and no permission question;
 /// - the browser's own keys: reload, the developer tools, full screen.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn web_key_stays(key: &Key, ctrl: bool, shift: bool, alt: bool, logo: bool) -> bool {
     let command = ctrl || logo;
     match key {

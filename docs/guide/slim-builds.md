@@ -47,6 +47,15 @@ off `default-fonts` too. A build without rf-app's `tools` has none of the
 profiler, inspector, editor or protocol code: `nm` on a release build of
 the game HUD finds no symbol of those crates.
 
+## The web
+
+A web build is downloaded before it starts, so its size counts more. The
+numbers and a slim preset for `wasm32-unknown-unknown` are in
+[docs/platforms/web.md](../platforms/web.md#size): 1.9 MB (0.7 MB gzipped)
+for a hello world that loads its font from the page, 3.7 MB with the
+bundled fonts, 4.6 MB for the showcase. The web build never has the CPU
+renderer (fatmap), the developer tools or the screen reader bridge.
+
 ## The features
 
 ### renderfi (the core)

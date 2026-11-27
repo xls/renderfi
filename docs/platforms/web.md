@@ -175,7 +175,84 @@ Three more things differ from native code:
 
 ## Size
 
-@SIZES@
+A page downloads the program before it starts, so the web builds are
+kept small. `scripts/build_web.sh` prints these numbers (the `web`
+profile: LTO, one codegen unit, no symbols, `opt-level = "s"`; no
+`wasm-opt`; gzip -9; 2026-11-27):
+
+| Build | What is in | `app.wasm` | gzipped |
+|---|---|---|---|
+| events probe (`web-events`) | the window backend and `rf_app::run`, no UI | 117 KB | 49 KB |
+| hello, font fetched (`web-hello --no-default-features`) | the core, PNG; one font file comes from the page (622 KB, 314 KB gzipped, kept in the browser's cache) | 1.88 MB | 0.73 MB |
+| hello (`web-hello`) | the core with the three bundled fonts, PNG | 3.72 MB | 1.67 MB |
+| game HUD (`game-hud`) | the core with the bundled fonts and animations, its own native widget | 3.84 MB | 1.71 MB |
+| showcase (`showcase`) | the core with the bundled fonts, bidi, components, the HTML preset, animations; rf-widgets `basic`, `skins`, `code-editor` | 4.64 MB | 1.98 MB |
+
+What the numbers say:
+
+- **The bundled fonts are half of a small app**: three Noto faces, 1.85 MB
+  of data that gzip only halves. The hello app without them is 1.88 MB.
+- **The engine is about 1.6 MB of code** (0.6 MB gzipped) in the smallest
+  app: `renderfi` 0.5 MB, the Rust standard library with its hash map
+  0.9 MB, markup and CSS 0.2 MB, text 0.15 MB, layout 0.1 MB, PNG and
+  inflate 0.07 MB, the GPU builder with the sprite rasterizer 0.07 MB, SVG
+  0.06 MB. (Shares of a `release` build, which is larger in all parts.)
+- **The web parts are small**: rf-webgpu 15 KB, the window backend 17 KB,
+  `fetch` 11 KB, the loader `renderfi.js` 20 KB as text.
+- **`opt-level = "s"` saves 17%**: the hello app is 4.48 MB with the
+  `dist` profile (`opt-level = 3`) and 3.72 MB with `web`.
+- **Features count**: the showcase with every feature of renderfi and
+  rf-widgets is 5.33 MB (2.22 MB gzipped); with the ones it uses, 4.64 MB.
+
+`node web/tests/size.mjs out/web/<app>/app.wasm` lists the code by crate
+and the largest functions (build with `RF_WEB_PROFILE=release`, which
+keeps the names).
+
+### A slim web build
+
+```toml
+[dependencies]
+# no `default-fonts`: the fonts come from the page (below);
+# no `system-fonts`, `color-emoji`: a page cannot read the machine's fonts;
+# no `images`: PNG is always in, add `jpeg` or `webp` when the app shows them;
+# add `animations`, `bidi`, `components`, `html-preset` when the app uses them
+renderfi = { path = "...", default-features = false }
+# no `tools`, no `accessibility`: they need threads, sockets and D-Bus
+rf-app = { path = "...", default-features = false }
+# only the widget groups the app uses
+rf-widgets = { path = "...", default-features = false, features = ["basic"] }
+```
+
+An app that also builds natively keeps the full set there with a second
+table, as `apps/showcase/Cargo.toml` does:
+
+```toml
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+renderfi = { path = "..." }
+rf-app = { path = "..." }
+```
+
+Fonts from the page instead of the program (`examples/web_hello` without
+its `bundled-fonts` feature does this; `web.files` in the package lists the
+files `build_web.sh` puts next to the page):
+
+```rust
+ui.set_assets(renderfi::HttpAssets::new());   // paths are relative to the page
+rf_app::wake_on_assets(&mut ui, platform);    // the loop wakes when a file is there
+ui.load_file("fonts/NotoSans-Regular.ttf")?;
+// later, after a draw:
+for event in ui.asset_events() {
+    if let renderfi::AssetEvent::File { data: Ok(bytes), .. } = event {
+        let font = ui.fonts_mut().add(renderfi::Font::from_bytes(bytes.to_vec())?);
+        ui.fonts_mut().set_fallbacks(vec![font]);
+        ui.set_font_set(renderfi::FontSet::new(font, font, font));
+    }
+}
+```
+
+The text shows when the font has arrived; until then the page shows the
+boxes without text. The browser caches the font file apart from the
+program, so a new build of the app does not download it again.
 
 ## How it is put together
 
@@ -214,15 +291,27 @@ scripts/test_web.sh           # build and run the apps without a browser
 `test_web.sh` (see `web/tests/`) runs each app in Node or Deno with a
 host of the test in the place of the page:
 
+- a probe app writes every event it gets; the test sends what the loader
+  sends for DOM events (pointer, wheel, keys, text, IME, focus, clipboard,
+  drops, size and scale, the look) and checks each `rf_platform::Event`
+  and each call the app makes on the page (`web/tests/events.mjs`);
 - the app starts, takes pointer, wheel and key input through the
-  exported functions, and draws;
+  exported functions, and draws, with no warning and no error;
 - for the hello app, the bytes it gives the GPU (instances, clips, draw
   calls) are compared with the native GPU builder's for the same UI and
   input: equal bytes mean markup, CSS, layout, shaping, input and batching
   give the same result in WebAssembly;
-- with Deno, which has a real WebGPU: the shaders compile, every frame is
-  drawn with no validation error, and the hello app's pixels are compared
-  with rf-vulkan's picture.
+- the hello app without its fonts fetches the font file through the
+  test's host: `fetch`, the asset system and the wake-up work together;
+- with Deno, which has a real WebGPU: the shaders compile, every frame of
+  every app is drawn with no validation error, and the hello app's pixels
+  are compared with rf-vulkan's picture of the same frames (they are the
+  same). Pictures of the showcase and the game HUD are saved in
+  `out/web/test/` to look at.
+
+What no test covers: the DOM side of `renderfi.js` (`domHost`: the event
+listeners, the hidden text field, `navigator.clipboard`, the canvas's
+WebGPU context). It needs a browser.
 
 `cargo test -p rf-d3d12 --test shader_sync` checks that the WGSL shaders
 have the functions and constants of the GLSL ones. The scripts skip, with
