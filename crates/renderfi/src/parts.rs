@@ -150,20 +150,20 @@ impl Part {
         }
     }
 
-    /// The path of the deepest part at a point (the last drawn wins).
+    /// The path of the deepest part at a point (among equals, the last drawn wins).
     pub fn at(parts: &[Part], x: f32, y: f32) -> Option<String> {
         fn inside(r: &Rect, x: f32, y: f32) -> bool {
             x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
         }
+        // A part inside any of the siblings first: the box of a later
+        // sibling (a series around its points) must not hide the points
+        // of an earlier one. Then the siblings themselves.
         for p in parts.iter().rev() {
             if let Some(deeper) = Part::at(&p.children, x, y) {
                 return Some(format!("{}/{deeper}", p.key()));
             }
-            if inside(&p.rect, x, y) {
-                return Some(p.key());
-            }
         }
-        None
+        parts.iter().rev().find(|p| inside(&p.rect, x, y)).map(Part::key)
     }
 
     fn move_by(&mut self, map: &impl Fn(Rect) -> Rect) {
@@ -733,7 +733,7 @@ pub(crate) fn coerce(prop: &PartProp, value: Value) -> Result<Value, String> {
     Ok(match (&prop.value, value.clone()) {
         (_, v) if !prop.choices.is_empty() => {
             let w = value_text(&v);
-            if !prop.choices.iter().any(|c| *c == w) {
+            if !prop.choices.contains(&w) {
                 return bad(&format!("'{w}' is not one of {}", prop.choices.join(", ")));
             }
             Value::from(w.as_str())

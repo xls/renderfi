@@ -155,8 +155,8 @@ impl TimelineView {
                 b.prop("property", prop.name.as_str());
                 b.prop("keys", prop.keys().len() as i64);
                 let now = prop.evaluate(model.playhead);
-                for d in 0..prop.dims {
-                    b.prop(&value_name(prop.dims, d), now[d]);
+                for (d, v) in now.iter().enumerate().take(prop.dims) {
+                    b.prop(&value_name(prop.dims, d), *v);
                 }
                 b.vars(&["--tl-lane", "--tl-lane-prop", "--tl-lane-selected"]);
                 for (key, &node) in prop.keys().iter().zip(&lane.keys) {
@@ -168,8 +168,8 @@ impl TimelineView {
                     b.prop("layer", ti as i64);
                     b.prop("property", prop.name.as_str());
                     b.edit("time", key.time);
-                    for d in 0..prop.dims {
-                        b.edit(&value_name(prop.dims, d), key.value[d]);
+                    for (d, v) in key.value.iter().enumerate().take(prop.dims) {
+                        b.edit(&value_name(prop.dims, d), *v);
                     }
                     b.choice("ease-in", ease_word(key.interp_in), &EASES, true);
                     b.choice("ease-out", ease_word(key.interp_out), &EASES, true);

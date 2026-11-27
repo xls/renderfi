@@ -170,9 +170,7 @@ pub trait NativeWidget: Any + Send {
     /// nodes of [`NativeWidget::access`] as parts, so a widget that
     /// describes itself for screen readers can be inspected at once.
     fn inspect(&self, cx: &WidgetCx, builder: &mut InspectBuilder) {
-        let mut access = AccessBuilder { node: cx.node(), origin: (0.0, 0.0), open: Vec::new(), done: Vec::new() };
-        self.access(cx, &mut access);
-        builder.add_access(&access.finish());
+        access_parts(self, cx, builder);
     }
 
     /// A tool changes a property that [`NativeWidget::inspect`] gave with
@@ -210,6 +208,14 @@ pub trait NativeWidget: Any + Send {
     fn baseline(&self) -> Option<f32> {
         None
     }
+}
+
+/// The default of [`NativeWidget::inspect`]: the nodes the widget gives
+/// screen readers, as parts. An `inspect` of its own may call it too.
+pub fn access_parts<W: NativeWidget + ?Sized>(widget: &W, cx: &WidgetCx, builder: &mut InspectBuilder) {
+    let mut access = AccessBuilder { node: cx.node(), origin: (0.0, 0.0), open: Vec::new(), done: Vec::new() };
+    widget.access(cx, &mut access);
+    builder.add_access(&access.finish());
 }
 
 /// How the engine measures a child for a widget (frame.rs).

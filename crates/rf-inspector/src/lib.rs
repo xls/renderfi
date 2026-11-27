@@ -215,6 +215,12 @@ impl Inspector {
         self.view.selected
     }
 
+    /// The part of the selected node the inspector shows (a part id such
+    /// as `4294967338/row:12/cell:3`), when a part is selected.
+    pub fn selected_part(&self) -> Option<&str> {
+        self.view.part.as_deref()
+    }
+
     /// Show `node` in the inspector: select it, and open the tree down to it.
     pub fn select(&mut self, app: &Ui, node: Option<NodeId>) {
         self.view.select(app, node);

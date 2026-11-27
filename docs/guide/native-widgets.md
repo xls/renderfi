@@ -195,6 +195,8 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `cursor(x, y) -> Option<&str>` | the pointer is over the widget | a `cursor` keyword; `None` uses the node's `cursor` property |
 | `props_changed(cx, changed)` | at `update`, when properties of the node changed | the widget is painted again after it |
 | `access(cx, builder)` | the accessibility tree is built | describe the parts inside (`begin`, `value`, `action`, `checked`, `selected`, `focused`, `end`; `table(rows, cols)` and `cell(row, col)` make them a table that counts the rows not in view, as the data grid does) |
+| `inspect(cx, builder)` | only when a tool asks for the parts (never in a frame) | describe the parts inside for the inspector, `rf-inspect` and tests (see [Parts for tools](#parts-for-tools)). Default: the nodes of `access` |
+| `set_part(cx, path, name, value) -> Result` | a tool changes a part's property | change the data as a user's edit does; `Err` says why not |
 | `places_children() -> bool` | once, when the instance is made | `true`: the widget places its child nodes in `layout` (see [Children](#children)) |
 | `layout(cx, size, children)` | the widget's layout is computed again | give each child a rectangle |
 | `baseline() -> Option<f32>` | the widget is a box inside a `text`, after `measure` | how far below the top of the content box the text's baseline goes (a formula, a chip with a label). `None`: the bottom of the box sits on the baseline, or what `vertical-align` says |
@@ -449,6 +451,56 @@ pub fn masonry_and_text() -> (Rect, String) {
 }
 ```
 
+### Parts for tools
+
+To the node tree a native widget is one node. So the inspector, `rf-inspect` and AI agents ask it for its **parts**: what it draws inside (see [inspecting.md](inspecting.md#parts-of-native-widgets)). Each part has a kind, an id, a rectangle in local coordinates, states, properties and the CSS variables that style it. Give the kinds the names of the skin parts and variables you already use: `row`, `cell`, `key`, `port`, `thumb`.
+
+By default the parts are the nodes of `access`, so a widget that serves screen readers can be inspected at once. A widget can describe more, and make some properties editable:
+
+```rust
+use renderfi::native::{InspectBuilder, NativeWidget, Painter, PartPath, Rect, WidgetCx};
+use renderfi::Value;
+
+struct Mixer {
+    levels: Vec<f64>,
+}
+
+impl NativeWidget for Mixer {
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) { /* the faders */ }
+
+    // Called only when a tool asks. Describe what is in view.
+    fn inspect(&self, _cx: &WidgetCx, b: &mut InspectBuilder) {
+        for (i, level) in self.levels.iter().enumerate() {
+            b.begin("fader", i, Rect::new(i as f32 * 40.0, 0.0, 32.0, 120.0)); // kind, id, local rect
+            b.label(&format!("Channel {}", i + 1));
+            b.edit("level", *level);               // a tool can change it
+            b.prop("peak", *level * 1.2);          // a tool can only read it
+            b.var("--mixer-fader");                // the CSS variable that styles it
+            b.begin("thumb", "", Rect::new(i as f32 * 40.0, (1.0 - *level as f32) * 110.0, 32.0, 10.0));
+            b.end();
+            b.end();
+        }
+    }
+
+    // A tool changed `level` of `fader:<i>`. Do what a drag of the user does.
+    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+        let i = part.index("fader").filter(|&i| i < self.levels.len()).ok_or("no such fader")?;
+        let (Value::Float(v), "level") = (value, name) else { return Err(format!("{name} cannot be changed")) };
+        cx.emit("mixer.level", format!("{i} {v}")); // the action a drag sends: the app's undo sees it
+        self.levels[i] = v.clamp(0.0, 1.0);
+        cx.request_repaint();
+        Ok(())
+    }
+}
+```
+
+- The builder: `begin(kind, id, rect)` and `end()` make a part. Parts begun before `end` are inside it. Then `label`, `selected`, `hover`, `focused`, `disabled`, `prop`, `edit`, `choice(name, word, words, editable)`, `var` and `vars` (the value is read at the node), and `access(id)` (the matching node of `access`). `renderfi::native::access_parts` gives the default parts, for an `inspect` that adds to them.
+- The **id** names the part among the parts of its kind beside it. Give one that stays while the data stays (a row's index in the data, a key's id), not its place in view. A part without an id gets its place. The path of a part is its `kind:id` pieces: `row:12/cell:3`. In `set_part`, `part.index("row")` and `part.id("cell")` read it.
+- A tool's value comes in the type the property was given with. Text "1.5" becomes a number. A choice is checked against its words.
+- **No cost in frames.** Keep nothing for `inspect`. When it needs what `paint` computes (a rect), compute it again with the same function. `Ui::native_stats(node).inspects` counts the calls. A test can check that it stays 0 while no tool asks.
+- **A widget made of nodes** by app code (the timeline) is a *part host*. Call `ui.set_part_host(node, true)` once. Then in its frame function: `if ui.parts_wanted(node) { ui.put_parts(node, |ui, b| ...) }` (window rectangles) and `for e in ui.take_part_edits(node) { ... }`. Both cost nothing while no tool asks.
+- From code and tests: `ui.parts(node)` (window coordinates), `ui.part_at(node, x, y)`, `ui.select_parts("mixer >> fader[level>0.5]")`, `ui.set_part_property(node, "fader:2", "level", Value::Float(0.8))`, and `renderfi::parts::parts_text` for one line per part.
+
 ## A real one: the node graph
 
 `rf_widgets::nodegraph` is a node editor written this way: nodes with ports, curved wires, drag to move and connect, middle drag to pan, the wheel to zoom. Register it with `rf_widgets::nodegraph::register(&mut ui)`.
@@ -487,6 +539,15 @@ In C a native widget is a table of callbacks, `RfNativeWidgetInfo`, chained to `
 | `access(instance, widget, builder)` | |
 | `layout(instance, widget, width, height, children)` | place the child nodes. Not NULL: the widget places its children itself. |
 
+The callbacks for tools (the inspector, `rf-inspect`, tests) are in a second struct, `RfNativeWidgetInspectInfo`, chained to `RfNativeWidgetInfo.pNext` (since 0.2.10):
+
+| callback | |
+|---|---|
+| `inspect(instance, widget, builder)` | describe the parts inside (rows, cells, keys) with the `rfInspect*` functions, in local coordinates. Called only when a tool asks, never in a frame. NULL, or no struct: the parts are the nodes of `access` |
+| `setPart(instance, widget, path, pathLength, name, nameLength, pValue) -> RfResult` | a tool changes an editable property of a part (`path` is `row:12/cell:3`, `pValue` has the property's type). Change the data as a user edit does and ask for a repaint. A negative result says no; `rfWidgetSetPartError` says why |
+
+`rfDumpParts(ctx, node, ...)` gives the parts of a node as text (window coordinates) and `rfSetPartProperty(ctx, node, path, name, pValue)` changes a property, as a tool does. Tests use them.
+
 Inside a callback use the handles it gets. They are valid until the callback returns.
 
 | handle | functions |
@@ -494,6 +555,7 @@ Inside a callback use the handles it gets. They are valid until the callback ret
 | `RfWidget` | `rfWidgetGetState` (context, node, size, scale, time, focus, computed text style), `rfWidgetGetProperty`, `rfWidgetGetVariable`, `rfWidgetMeasureText`, `rfWidgetLayoutText`, `rfWidgetRequestRepaint`, `rfWidgetRequestLayout`, `rfWidgetRequestFrame`, `rfWidgetFocus`, `rfWidgetEmit`, `rfWidgetSetProperty`, `rfWidgetSetImeArea`, `rfWidgetGetChildren`, `rfWidgetMeasureChild` |
 | `RfPainter` | `rfPaintRect`, `rfPaintGradient`, `rfPaintBorder`, `rfPaintText`, `rfPaintTextLayout`, `rfPaintPath` (canvas commands), `rfPaintImage`, `rfPaintPushClip` / `rfPaintPopClip`, `rfPaintPushTransform` / `rfPaintPopTransform` |
 | `RfAccessBuilder` | `rfAccessBegin`, `rfAccessSetValue`, `rfAccessAddAction`, `rfAccessEnd` |
+| `RfInspectBuilder` (inspect callback) | `rfInspectBegin` (kind, id, rectangle), `rfInspectEnd`, `rfInspectSetLabel`, `rfInspectSetState` (`RfPartStateFlags`: selected, hover, focused, disabled), `rfInspectAddProperty` (name, `RfValue`, editable), `rfInspectAddChoice` (name, word, the words one per line, editable), `rfInspectAddVariable` (a CSS variable that styles the part), `rfInspectSetAccessId` |
 | `RfChildren` (layout callback) | `rfChildrenGetCount`, `rfChildrenGetNode`, `rfChildrenMeasure`, `rfChildrenPlace` |
 | `RfTextLayout` (from `rfWidgetLayoutText`) | `rfTextLayoutGetMetrics` (`RfTextMetrics`), `rfTextLayoutGetLine` (`RfTextLine`), `rfTextLayoutGetCaret`, `rfTextLayoutHitTest`, `rfTextLayoutGetSelectionRects` |
 
@@ -744,11 +806,12 @@ class BarChart(rf.NativeWidget):
 | | |
 |---|---|
 | `rf.register_native_widget(lib, ctx, name, cls, base="box", properties={...}, defaults={...})` | registers the class. `properties`: new properties by name with their default (a `float`, `int`, `bool` or `str`). `defaults`: CSS text for properties of the base. It wraps the methods in ctypes callbacks and keeps them, and the instances, alive as long as the module. Only methods the class overrides become callbacks. |
-| `rf.NativeWidget` | `measure(widget, available_width, available_height) -> (w, h) or None`, `paint(widget, painter)`, `event(widget, event) -> bool` (an `RfWidgetEvent`; `rf.event_text(event)` is its text), `cursor(x, y) -> keyword or None`, `props_changed(widget, names)`, `access(widget, builder)`, `layout(widget, width, height, children)`, `destroy()` |
+| `rf.NativeWidget` | `measure(widget, available_width, available_height) -> (w, h) or None`, `paint(widget, painter)`, `event(widget, event) -> bool` (an `RfWidgetEvent`; `rf.event_text(event)` is its text), `cursor(x, y) -> keyword or None`, `props_changed(widget, names)`, `access(widget, builder)`, `layout(widget, width, height, children)`, `inspect(widget, builder)` (parts for tools), `set_part(widget, path, name, value) -> None or a text that says why not`, `destroy()` |
 | `rf.Widget` | `state()`, `size()`, `prop(name)`, `var(name)`, `measure_text`, `layout_text`, `request_repaint()`, `request_layout()`, `request_frame()`, `focus()`, `emit(name, payload)`, `set(name, value)`, `set_ime_area(x, y, w, h)`, `clear_ime_area()`, `children()`, `measure_child(node, w, h)` |
 | `rf.Painter` | `rect`, `gradient`, `border`, `text(text, x, y, style)`, `text_layout(layout, x, y, color)`, `path(points, fill, stroke, stroke_width, close)`, `commands(array)`, `image`, `push_clip` / `pop_clip`, `push_transform` / `pop_transform` |
 | `rf.TextLayout` | `metrics()`, `line(i)`, `caret(offset)`, `hit_test(x, y)`, `selection_rects(start, end)` |
 | `rf.Children`, `rf.AccessBuilder` | `len()`, `node(i)`, `measure(i, w, h)`, `place(i, x, y, w, h)`; `begin`, `value`, `action`, `end` |
+| `rf.InspectBuilder` | `begin(kind, id, x, y, w, h)`, `end()`, `label(text)`, `state(selected, hover, focused, disabled)`, `prop(name, value, editable)`, `edit(name, value)`, `choice(name, value, words, editable)`, `var(name)`, `access(id)` |
 | `rf.to_value(v)`, `rf.from_value(v)`, `rf.text_style(color, size, bold, monospace)` | Python values to and from `RfValue`; a text style |
 
 An exception in a method is printed and the call does nothing: it never crosses into the engine. The wrapper objects are valid only during the call. Run the example with `python3 examples/python/widget.py` (writes `out/widget_python.png`); `scripts/check_guide.sh` runs it too. A callback in Python costs some microseconds: fine for a chart or a control, since paint is cached; write widgets with many thousands of shapes in Rust, C or C++.

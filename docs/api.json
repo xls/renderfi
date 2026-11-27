@@ -1,6 +1,6 @@
 {
   "api": "renderfi",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "items": [
     {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
     {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
@@ -14,6 +14,7 @@
     {"kind": "handle", "name": "RfAccessBuilder", "dispatchable": true, "doc": "Builds the accessibility nodes inside a native widget. Valid only during the access callback."},
     {"kind": "handle", "name": "RfApp", "dispatchable": true, "doc": "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread)."},
     {"kind": "handle", "name": "RfWindow", "dispatchable": true, "doc": "A native window that shows one context. Owned by the app's thread."},
+    {"kind": "handle", "name": "RfInspectBuilder", "dispatchable": true, "doc": "Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback."},
     {"kind": "enum", "name": "RfResult", "type": "int32_t", "doc": "Result codes. Negative values are errors.", "values": [
       {"name": "RF_SUCCESS", "value": 0, "doc": "The call succeeded."},
       {"name": "RF_INCOMPLETE", "value": 1, "doc": "The output array was too small; the count holds the number written."},
@@ -65,7 +66,8 @@
       {"name": "RF_STRUCTURE_TYPE_APP_EVENT", "value": 28, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_FILE_DIALOG_INFO", "value": 29, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_DOCUMENT_POLICY", "value": 30, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_DOCUMENT_INFO", "value": 31, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_DOCUMENT_INFO", "value": 31, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO", "value": 32, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -469,6 +471,32 @@
       {"name": "access", "type": "RfWidgetAccessFn", "array": null, "len": null, "doc": ""},
       {"name": "layout", "type": "RfWidgetLayoutFn", "array": null, "len": null, "doc": "NULL: child nodes are laid out by the node's display (flex, grid, block)."}
     ]},
+    {"kind": "callback", "name": "RfWidgetInspectFn", "returns": "void", "doc": "Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here.", "params": [
+      {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfWidgetSetPartFn", "returns": "RfResult", "doc": "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetPartError.", "params": [
+      {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": "The part: kind:id pieces from the top, joined by '/' ('row:12/cell:3')."},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "The property's name."},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": "The new value. String data is valid during the call."}
+    ]},
+    {"kind": "struct", "name": "RfNativeWidgetInspectInfo", "sType": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO", "doc": "Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "inspect", "type": "RfWidgetInspectFn", "array": null, "len": null, "doc": "NULL: the parts are the accessibility nodes."},
+      {"name": "setPart", "type": "RfWidgetSetPartFn", "array": null, "len": null, "doc": "NULL: no property can be changed (except values of accessibility nodes)."}
+    ]},
+    {"kind": "flags", "name": "RfPartStateFlags", "type": "uint32_t", "doc": "The states of a part (rfInspectSetState).", "values": [
+      {"name": "RF_PART_STATE_SELECTED_BIT", "value": 1, "doc": ""},
+      {"name": "RF_PART_STATE_HOVER_BIT", "value": 2, "doc": ""},
+      {"name": "RF_PART_STATE_FOCUSED_BIT", "value": 4, "doc": ""},
+      {"name": "RF_PART_STATE_DISABLED_BIT", "value": 8, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfRow", "sType": null, "doc": "One row of a data list: a key unique in the list, and its fields.", "fields": [
       {"name": "key", "type": "const char*", "array": null, "len": null, "doc": ""},
       {"name": "keyLength", "type": "size_t", "array": null, "len": null, "doc": ""},
@@ -803,6 +831,57 @@
     ]},
     {"kind": "function", "name": "rfAccessEnd", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Finish the node begun last.", "params": [
       {"name": "builder", "type": "RfAccessBuilder", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectBegin", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Start a part inside the widget. Parts begun before its rfInspectEnd are inside it.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "kind", "type": "const char*", "dir": "in", "len": "kindLength", "optional": false, "doc": "What it is: a skin part name ('row', 'cell', 'key', 'port')."},
+      {"name": "kindLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "id", "type": "const char*", "dir": "in", "len": "idLength", "optional": false, "doc": "Names it among the parts of its kind beside it, and stays while the data stays (a row's index in the data). Empty: its place among them. '/' and ':' become '_'."},
+      {"name": "idLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": "Local coordinates."}
+    ]},
+    {"kind": "function", "name": "rfInspectEnd", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Finish the part begun last.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectSetLabel", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "What a person reads for the part begun last (a column's title).", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "label", "type": "const char*", "dir": "in", "len": "labelLength", "optional": false, "doc": ""},
+      {"name": "labelLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectSetState", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "The states of the part begun last.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "state", "type": "RfPartStateFlags", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectAddProperty", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setPart callback gets the change with a value of the same type.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "editable", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectAddChoice", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setPart gets a STRING.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "value", "type": "const char*", "dir": "in", "len": "valueLength", "optional": false, "doc": "The word it is now."},
+      {"name": "valueLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "choices", "type": "const char*", "dir": "in", "len": "choicesLength", "optional": false, "doc": "The words it may be, one per line."},
+      {"name": "choicesLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "editable", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectAddVariable", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectSetAccessId", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "The part begun last is the accessibility node with this id (rfAccessBegin).", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "accessId", "type": "uint64_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetSetPartError", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "In the setPart callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "message", "type": "const char*", "dir": "in", "len": "messageLength", "optional": false, "doc": ""},
+      {"name": "messageLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfFindType", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "Look a type up by name.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -1141,6 +1220,21 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDumpParts", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetPartProperty", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetDebugOverlay", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Outline and label the hovered node (type, id, classes, size).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},

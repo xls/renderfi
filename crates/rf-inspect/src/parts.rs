@@ -87,7 +87,7 @@ impl Agent {
     }
 
     /// A part as the DOM methods give it, with children down to `depth`.
-    pub(crate) fn part_json(&self, ui: &Ui, node: NodeId, path: &str, p: &Part, depth: i64, rules: &[(String, String)]) -> Json {
+    pub(crate) fn part_json(node: NodeId, path: &str, p: &Part, depth: i64, rules: &[(String, String)]) -> Json {
         let id = part_id(node, path);
         let props = p.props.iter().map(|q| {
             let mut j = Json::obj([("name", q.name.as_str().into()), ("value", value_json(&q.value)), ("type", q.type_name().into()), ("editable", q.editable.into())]);
@@ -126,7 +126,7 @@ impl Agent {
             j.set("axId", format!("{}.{}", node.0, p.access));
         }
         if depth != 0 {
-            j.set("children", Json::arr(p.children.iter().map(|c| self.part_json(ui, node, &format!("{path}/{}", c.key()), c, depth - 1, rules))));
+            j.set("children", Json::arr(p.children.iter().map(|c| Self::part_json(node, &format!("{path}/{}", c.key()), c, depth - 1, rules))));
         }
         j
     }
@@ -139,7 +139,7 @@ impl Agent {
         let Some(parts) = self.parts_of(ui, node) else { return Vec::new() };
         // (the style ids of the variables only when someone looks at them)
         let rules = if depth != 0 && parts.iter().any(|p| !p.vars.is_empty()) { var_rules(ui, node) } else { Vec::new() };
-        parts.iter().map(|p| self.part_json(ui, node, &p.key(), p, depth, &rules)).collect()
+        parts.iter().map(|p| Self::part_json(node, &p.key(), p, depth, &rules)).collect()
     }
 
     /// The part a part id names, as JSON with children down to `depth`.
@@ -147,7 +147,7 @@ impl Agent {
         let (node, path) = split_id(ui, id)?;
         let parts = self.parts_of(ui, node).ok_or_else(|| Error::failed(no_parts(ui, node)))?;
         let part = Part::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}' in node {} (parts come and go with what is in view)", node.0)))?;
-        Ok(self.part_json(ui, node, &path, part, depth, &var_rules(ui, node)))
+        Ok(Self::part_json(node, &path, part, depth, &var_rules(ui, node)))
     }
 
     /// The parts a `node selector >> part selector` finds, with their rects.
