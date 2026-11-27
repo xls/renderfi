@@ -42,6 +42,7 @@ mod mark;
 mod math;
 mod reader;
 mod seq;
+mod var;
 mod visual;
 pub mod system;
 pub mod words;
@@ -49,9 +50,10 @@ pub mod words;
 pub use color::{BitmapGlyph, Brush, ColorPainter, ColorStop, CompositeMode, Extend, GlyphKind};
 pub use bytes::FontBytes;
 pub use bidi::Direction;
-pub use collection::FontCollection;
+pub use collection::{FaceDesc, FontCollection};
 pub use hint::{Fit, Zone, Zones};
 pub use math::{Math, MathConstant, MathCorner, MathPart};
+pub use var::Axis;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct GlyphId(pub u16);
@@ -73,6 +75,8 @@ impl FontId {
     pub const BOLD: u32 = 1 << 30;
     pub const OBLIQUE: u32 = 1 << 29;
     pub const COLOR: u32 = 1 << 28;
+    /// An instance of a variable font ([`FontCollection::instance`]).
+    pub const INSTANCE: u32 = 1 << 27;
     pub(crate) const STYLE: u32 = Self::BOLD | Self::OBLIQUE | Self::COLOR;
 
     /// The font without the drawing flags.
@@ -156,6 +160,19 @@ pub trait OutlineSink {
 pub struct Font {
     data: Arc<FontBytes>,
     info: Arc<font::FontInfo>,
+    /// An instance of a variable font ([`Font::with_variations`]); `None`
+    /// for the default instance.
+    var: Option<Arc<Instance>>,
+}
+
+/// A place in the design space of a variable font.
+struct Instance {
+    /// Normalized coordinates, one per axis of `fvar`.
+    coords: Vec<f32>,
+    /// The axis values asked for (for [`Font::variations`]).
+    settings: Vec<([u8; 4], f32)>,
+    /// Hinting zones of this instance, measured on first use.
+    zones: std::sync::OnceLock<Zones>,
 }
 
 impl std::fmt::Debug for Font {
@@ -181,7 +198,7 @@ impl Font {
     /// ([`FontBytes::open`]): only the pages that are read get loaded.
     pub fn from_font_bytes(data: FontBytes, index: u32) -> Result<Font, FontError> {
         let info = font::parse(&data, index)?;
-        Ok(Font { data: Arc::new(data), info: Arc::new(info) })
+        Ok(Font { data: Arc::new(data), info: Arc::new(info), var: None })
     }
     /// What kind of face this is: its weight, and whether it is italic or
     /// monospace (from the font's own tables).
@@ -216,7 +233,64 @@ impl Font {
             return 0.0;
         }
         let i = glyph.0.min(info.num_hmetrics - 1) as usize;
-        reader::u16_at(info.hmtx.get(&self.data), 4 * i).unwrap_or(0) as f32
+        let base = reader::u16_at(info.hmtx.get(&self.data), 4 * i).unwrap_or(0) as f32;
+        match &self.var {
+            None => base,
+            Some(v) => base + self.advance_delta(glyph, &v.coords),
+        }
+    }
+
+    /// How much the advance of `glyph` changes in a variable instance:
+    /// from `HVAR`, else from the phantom points of `gvar`.
+    fn advance_delta(&self, glyph: GlyphId, coords: &[f32]) -> f32 {
+        let info = &*self.info;
+        if let Some(hvar) = info.var.hvar
+            && let Some(d) = var::advance_delta(hvar.get(&self.data), glyph.0, coords)
+        {
+            return d;
+        }
+        glyf::phantom_advance_delta(&self.data, info, glyph.0, coords).unwrap_or(0.0)
+    }
+
+    /// The axes of a variable font (`wght`, `wdth`, `slnt`, `ital`, `opsz`,
+    /// ...); empty for other fonts. CFF2 (variable CFF) fonts have none here.
+    pub fn axes(&self) -> &[Axis] {
+        &self.info.var.axes
+    }
+
+    /// Does the font have the axis `tag` (like `*b"wght"`)?
+    pub fn has_axis(&self, tag: [u8; 4]) -> bool {
+        self.info.var.axes.iter().any(|a| a.tag == tag)
+    }
+
+    /// This font at a place of its design space: `settings` are axis values
+    /// in the axis' own units (`wght` 100 to 900, `wdth` in percent, `slnt`
+    /// in degrees, `opsz` in points), as CSS `font-variation-settings`
+    /// writes them. Values are clamped to each axis' range; axes not named
+    /// keep their default. Outlines and advances follow; the other tables
+    /// (kerning, metrics) stay those of the default instance. For a font
+    /// without axes the result is the same font.
+    pub fn with_variations(&self, settings: &[([u8; 4], f32)]) -> Font {
+        let t = &self.info.var;
+        if t.axes.is_empty() {
+            return self.clone();
+        }
+        let coords = var::normalize(&self.data, t, settings);
+        if coords.iter().all(|&c| c == 0.0) {
+            return Font { var: None, ..self.clone() };
+        }
+        let settings = settings.iter().filter(|s| t.axes.iter().any(|a| a.tag == s.0)).copied().collect();
+        Font { var: Some(Arc::new(Instance { coords, settings, zones: Default::default() })), ..self.clone() }
+    }
+
+    /// The axis values of this instance ([`Font::with_variations`]).
+    pub fn variations(&self) -> &[([u8; 4], f32)] {
+        self.var.as_ref().map_or(&[], |v| &v.settings)
+    }
+
+    /// The normalized coordinates of this instance (`None`: the default one).
+    pub(crate) fn coords(&self) -> Option<&[f32]> {
+        self.var.as_ref().map(|v| v.coords.as_slice())
     }
     /// Pair kerning adjustment in font units (0 when none).
     ///
@@ -248,7 +322,7 @@ impl Font {
                 None => false,
             };
         }
-        glyf::outline(&self.data, &self.info, glyph.0, sink)
+        glyf::outline(&self.data, &self.info, glyph.0, self.coords(), sink)
     }
     /// Like [`Font::outline`], fitted to the pixel grid of one size: light
     /// hinting (only `y` moves) and wider stems. See [`Fit`]. The result
@@ -270,6 +344,9 @@ impl Font {
     /// The heights that hinting aligns to. Measured from the outlines on
     /// first use, then kept.
     pub fn zones(&self) -> &Zones {
+        if let Some(v) = &self.var {
+            return v.zones.get_or_init(|| hint::find_zones(self));
+        }
         self.info.zones.get_or_init(|| hint::find_zones(self))
     }
     /// The font's `MATH` table: `None` for a font that is not a math font.

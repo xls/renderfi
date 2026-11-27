@@ -1050,12 +1050,31 @@ fn plain_box(dl: &mut DisplayList, ps: &rf_core::style::PaintStyle, r: Rect, op:
 /// then remembered by the font collection.
 #[inline]
 pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
-    match (t.family, t.weight, t.italic) {
-        (FontFamily::SANS, 400, false) => set.sans,
-        (FontFamily::SANS, 700, false) => set.sans_bold,
-        (FontFamily::MONO, 400, false) => set.mono,
-        _ => styled_font(fonts, set, t),
+    match (t.family, t.weight, t.italic, t.rare) {
+        (FontFamily::SANS, 400, false, 0) => set.sans,
+        (FontFamily::SANS, 700, false, 0) => set.sans_bold,
+        (FontFamily::MONO, 400, false, 0) => set.mono,
+        _ => axes(fonts, styled_font(fonts, set, t), t),
     }
+}
+
+/// `id` with the axes of a variable font the style sets: the optical
+/// size from the font size (`opsz`, as `font-optical-sizing: auto`),
+/// then `font-variation-settings`. The same id for other fonts.
+fn axes(fonts: &FontCollection, id: FontId, t: &TextStyle) -> FontId {
+    let Some(font) = fonts.get(id) else { return id };
+    if font.axes().is_empty() {
+        return id;
+    }
+    let mut settings = Vec::new();
+    if font.has_axis(*b"opsz") {
+        // (whole pixels: one instance per size)
+        settings.push((*b"opsz", t.font_size.round()));
+    }
+    if t.rare != 0 {
+        settings.extend(rf_core::style::tag_settings(t.rare().variations));
+    }
+    fonts.instance(id, &settings)
 }
 
 fn styled_font(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {

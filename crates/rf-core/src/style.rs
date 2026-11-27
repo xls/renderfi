@@ -1080,6 +1080,70 @@ pub struct TextRare {
     pub decoration_color: u32,
     /// `text-decoration-thickness` in px; 0 means auto.
     pub decoration_thickness: f32,
+    /// `font-variation-settings`: a number for [`tag_settings`]; 0: normal.
+    pub variations: u16,
+    /// `font-feature-settings`: a number for [`tag_settings`]; 0: normal.
+    pub features: u16,
+}
+
+/// Every different list of `font-variation-settings` and
+/// `font-feature-settings` in use (number - 1 is the place).
+static TAG_LISTS: std::sync::RwLock<Vec<TagSettings>> = std::sync::RwLock::new(Vec::new());
+
+/// Axis values or feature switches: (tag, value).
+pub type TagSettings = Vec<([u8; 4], f32)>;
+
+/// The list of [`TextRare::variations`] or [`TextRare::features`].
+pub fn tag_settings(n: u16) -> TagSettings {
+    if n == 0 {
+        return Vec::new();
+    }
+    let table = TAG_LISTS.read().unwrap_or_else(|p| p.into_inner());
+    table.get(n as usize - 1).cloned().unwrap_or_default()
+}
+
+/// The number of a list for [`tag_settings`] (0 for an empty list, and
+/// when 65535 lists are in use).
+fn tag_list_number(list: TagSettings) -> u16 {
+    if list.is_empty() {
+        return 0;
+    }
+    let mut table = TAG_LISTS.write().unwrap_or_else(|p| p.into_inner());
+    match table.iter().position(|x| *x == list) {
+        Some(i) => i as u16 + 1,
+        None if table.len() < u16::MAX as usize => {
+            table.push(list);
+            table.len() as u16
+        }
+        None => 0,
+    }
+}
+
+/// Read CSS `font-variation-settings` (`"wght" 650, "wdth" 80`) or
+/// `font-feature-settings` (`"liga" 0, "tnum"`; a tag alone is 1, `on` 1,
+/// `off` 0). `normal` is an empty list; `None`: not a valid value.
+pub fn parse_tag_settings(s: &str) -> Option<TagSettings> {
+    let s = s.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("normal") {
+        return Some(Vec::new());
+    }
+    s.split(',')
+        .map(|item| {
+            let item = item.trim();
+            let q = item.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+            let end = item[1..].find(q)? + 1;
+            let tag = item[1..end].as_bytes();
+            if tag.len() != 4 || !tag.iter().all(|b| (0x20..0x7F).contains(b)) {
+                return None;
+            }
+            let v = match item[end + 1..].trim().to_ascii_lowercase().as_str() {
+                "" | "on" => 1.0,
+                "off" => 0.0,
+                n => n.parse::<f32>().ok().filter(|v| v.is_finite())?,
+            };
+            Some(([tag[0], tag[1], tag[2], tag[3]], v))
+        })
+        .collect()
 }
 
 /// Every different [`TextRare`] in use (a handful per app).
@@ -1340,7 +1404,7 @@ impl StyleBase {
             match p.name {
                 name if is_effect(name) && declared => own.push(name),
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
-                | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC => {
+                | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -1680,7 +1744,10 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 cs.text.font_size = size.max(1.0);
             }
         }
-        a::FONT_WEIGHT => cs.text.weight = font_weight(atom(v())),
+        a::FONT_WEIGHT => cs.text.weight = match value {
+            Value::Int(n) => (*n).clamp(1, 1000) as u16,
+            _ => font_weight(atom(v())),
+        },
         a::FONT_STYLE => cs.text.italic = atom(v()) != a::NORMAL,
         a::LETTER_SPACING => {
             if let Some(space) = num(value, env).filter(|v| v.is_finite()) {
@@ -1800,6 +1867,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 }
                 cs.text.bits &= !TextStyle::INDENT_PERCENT;
             }
+        },
+        a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS => match parse_tag_settings(text()) {
+            Some(list) => {
+                let n = tag_list_number(list);
+                if n != 0 || cs.text.rare != 0 {
+                    if name == a::FONT_VARIATION_SETTINGS {
+                        cs.text.set_rare(|r| r.variations = n);
+                    } else {
+                        cs.text.set_rare(|r| r.features = n);
+                    }
+                }
+            }
+            None => late.space_warnings.push(format!("{}: '{}' is not a list like '\"wght\" 650, \"wdth\" 80'", if name == a::FONT_VARIATION_SETTINGS { "font-variation-settings" } else { "font-feature-settings" }, text())),
         },
         a::FONT_VARIANT_NUMERIC => {
             let on = text().split_ascii_whitespace().any(|w| w == "tabular-nums");

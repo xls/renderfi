@@ -58,9 +58,51 @@ fn glyph_data<'a>(data: &'a [u8], info: &FontInfo, gid: u16) -> Option<&'a [u8]>
     glyf.get(start..end)
 }
 
-pub(crate) fn outline(data: &[u8], info: &FontInfo, gid: u16, sink: &mut dyn OutlineSink) -> bool {
+/// The outline of `gid`; `coords`: the normalized coordinates of a
+/// variable font instance (the points move by the deltas of `gvar`).
+pub(crate) fn outline(data: &[u8], info: &FontInfo, gid: u16, coords: Option<&[f32]>, sink: &mut dyn OutlineSink) -> bool {
     let mut budget = MAX_COMPONENTS;
-    outline_rec(data, info, gid, &Xf::IDENTITY, 0, &mut budget, sink).unwrap_or(false)
+    let var = coords.zip(info.var.gvar.map(|t| t.get(data)));
+    outline_rec(data, info, gid, &Xf::IDENTITY, 0, &mut budget, var, sink).unwrap_or(false)
+}
+
+/// The advance width and left side bearing of `gid` from `hmtx`.
+fn h_metrics(data: &[u8], info: &FontInfo, gid: u16) -> (f32, f32) {
+    let hmtx = info.hmtx.get(data);
+    let n = info.num_hmetrics.max(1) as usize;
+    let g = gid as usize;
+    let adv = u16_at(hmtx, 4 * g.min(n - 1)).unwrap_or(0) as f32;
+    let lsb = if g < n { i16_at(hmtx, 4 * g + 2) } else { i16_at(hmtx, 4 * n + 2 * (g - n)) };
+    (adv, lsb.unwrap_or(0) as f32)
+}
+
+/// The four phantom points of `gid` (origin, advance, and two for
+/// vertical text) with the glyph's xMin.
+fn phantoms(data: &[u8], info: &FontInfo, gid: u16, x_min: f32) -> [(f32, f32); 4] {
+    let (adv, lsb) = h_metrics(data, info, gid);
+    let x0 = x_min - lsb;
+    [(x0, 0.0), (x0 + adv, 0.0), (0.0, 0.0), (0.0, 0.0)]
+}
+
+/// The change of the advance of `gid` at `coords`, from the moves of its
+/// phantom points (for variable fonts without `HVAR`).
+pub(crate) fn phantom_advance_delta(data: &[u8], info: &FontInfo, gid: u16, coords: &[f32]) -> Option<f32> {
+    let gvar = info.var.gvar?.get(data);
+    let g = glyph_data(data, info, gid)?;
+    let (mut points, ends) = match i16_at(g, 0) {
+        None => (Vec::new(), Vec::new()),
+        Some(n) if n >= 0 => {
+            let (p, _, e) = decode_simple(g, n as usize)?;
+            (p, e)
+        }
+        Some(_) => (vec![(0.0, 0.0); component_count(data, info, gid)], Vec::new()),
+    };
+    let x_min = i16_at(g, 2).unwrap_or(0) as f32;
+    points.extend(phantoms(data, info, gid, x_min));
+    let mut d = vec![(0.0, 0.0); points.len()];
+    crate::var::glyph_deltas(gvar, gid, coords, &points, &ends, &mut d)?;
+    let n = points.len();
+    Some(d[n - 3].0 - d[n - 4].0)
 }
 
 /// Number of components if `gid` is a composite glyph (0 for simple/empty glyphs).
@@ -88,6 +130,7 @@ fn outline_rec(
     xf: &Xf,
     depth: u32,
     budget: &mut u32,
+    var: Option<(&[f32], &[u8])>,
     sink: &mut dyn OutlineSink,
 ) -> Option<bool> {
     let g = glyph_data(data, info, gid)?;
@@ -95,7 +138,46 @@ fn outline_rec(
         return Some(false);
     }
     let n = i16_at(g, 0)?;
-    if n >= 0 { simple(g, n as usize, xf, sink) } else { composite(data, info, g, xf, depth, budget, sink) }
+    match var {
+        _ if n < 0 => composite(data, info, gid, g, xf, depth, budget, var, sink),
+        None => simple(g, n as usize, xf, sink),
+        Some((coords, gvar)) => {
+            // a variable instance: move the points, then draw them
+            let (mut points, on, ends) = decode_simple(g, n as usize)?;
+            let real = points.len();
+            points.extend(phantoms(data, info, gid, i16_at(g, 2)? as f32));
+            let mut d = vec![(0.0, 0.0); points.len()];
+            crate::var::glyph_deltas(gvar, gid, coords, &points, &ends, &mut d);
+            let mut emitted = false;
+            let mut first = 0;
+            for &end in &ends {
+                let mut cb = Contour::default();
+                for i in first..=end.min(real - 1) {
+                    let (x, y) = xf.apply(points[i].0 + d[i].0, points[i].1 + d[i].1);
+                    cb.push(x, y, on[i], sink);
+                }
+                emitted |= cb.close(sink);
+                first = end + 1;
+            }
+            Some(emitted)
+        }
+    }
+}
+
+/// The points of a simple glyph: places, on-curve flags and the last
+/// point of each contour.
+type Points = (Vec<(f32, f32)>, Vec<bool>, Vec<usize>);
+
+fn decode_simple(g: &[u8], n_contours: usize) -> Option<Points> {
+    let mut out: Points = (Vec::new(), Vec::new(), Vec::with_capacity(n_contours));
+    for c in 0..n_contours {
+        out.2.push(u16_at(g, 10 + 2 * c)? as usize);
+    }
+    for_points(g, n_contours, &mut |_, x, y, on| {
+        out.0.push((x as f32, y as f32));
+        out.1.push(on);
+    })?;
+    Some(out)
 }
 
 const ON_CURVE: u8 = 0x01;
@@ -132,6 +214,27 @@ impl Flags<'_> {
 fn simple(g: &[u8], n_contours: usize, xf: &Xf, sink: &mut dyn OutlineSink) -> Option<bool> {
     if n_contours == 0 {
         return Some(false);
+    }
+    let (mut c, mut end) = (0, u16_at(g, 10)? as usize);
+    let mut cb = Contour::default();
+    let mut emitted = false;
+    for_points(g, n_contours, &mut |i, x, y, on| {
+        let (px, py) = xf.apply(x as f32, y as f32);
+        cb.push(px, py, on, sink);
+        if i == end {
+            emitted |= cb.close(sink);
+            cb = Contour::default();
+            c += 1;
+            end = u16_at(g, 10 + 2 * c).map_or(usize::MAX, |e| e as usize);
+        }
+    })?;
+    Some(emitted)
+}
+
+/// Decode the points of a simple glyph: `f(index, x, y, on_curve)` for each.
+fn for_points(g: &[u8], n_contours: usize, f: &mut impl FnMut(usize, i32, i32, bool)) -> Option<()> {
+    if n_contours == 0 {
+        return Some(());
     }
     // Validate end points and compute the point count.
     let mut prev: i32 = -1;
@@ -172,40 +275,31 @@ fn simple(g: &[u8], n_contours: usize, xf: &Xf, sink: &mut dyn OutlineSink) -> O
         return None;
     }
 
-    // Pass 2: decode and emit.
+    // Pass 2: decode.
     let mut fl = Flags { d: g, pos: flags_off, repeat: 0, cur: 0 };
     let (mut xp, mut yp) = (x_off, y_off);
     let (mut x, mut y) = (0i32, 0i32);
-    let mut point = 0usize;
-    let mut emitted = false;
-    for c in 0..n_contours {
-        let end = u16_at(g, 10 + 2 * c)? as usize;
-        let mut cb = Contour::default();
-        while point <= end {
-            let f = fl.next()?;
-            if f & X_SHORT != 0 {
-                let v = u8_at(g, xp)? as i32;
-                xp += 1;
-                x += if f & X_SAME_POS != 0 { v } else { -v };
-            } else if f & X_SAME_POS == 0 {
-                x += i16_at(g, xp)? as i32;
-                xp += 2;
-            }
-            if f & Y_SHORT != 0 {
-                let v = u8_at(g, yp)? as i32;
-                yp += 1;
-                y += if f & Y_SAME_POS != 0 { v } else { -v };
-            } else if f & Y_SAME_POS == 0 {
-                y += i16_at(g, yp)? as i32;
-                yp += 2;
-            }
-            let (px, py) = xf.apply(x as f32, y as f32);
-            cb.push(px, py, f & ON_CURVE != 0, sink);
-            point += 1;
+    for point in 0..n_points {
+        let fb = fl.next()?;
+        if fb & X_SHORT != 0 {
+            let v = u8_at(g, xp)? as i32;
+            xp += 1;
+            x += if fb & X_SAME_POS != 0 { v } else { -v };
+        } else if fb & X_SAME_POS == 0 {
+            x += i16_at(g, xp)? as i32;
+            xp += 2;
         }
-        emitted |= cb.close(sink);
+        if fb & Y_SHORT != 0 {
+            let v = u8_at(g, yp)? as i32;
+            yp += 1;
+            y += if fb & Y_SAME_POS != 0 { v } else { -v };
+        } else if fb & Y_SAME_POS == 0 {
+            y += i16_at(g, yp)? as i32;
+            yp += 2;
+        }
+        f(point, x, y, fb & ON_CURVE != 0);
     }
-    Some(emitted)
+    Some(())
 }
 
 /// Streams one quadratic contour, handling implied on-curve midpoints and
@@ -303,20 +397,33 @@ fn component_len(flags: u16) -> usize {
     n
 }
 
+#[allow(clippy::too_many_arguments)]
 fn composite(
     data: &[u8],
     info: &FontInfo,
+    gid: u16,
     g: &[u8],
     xf: &Xf,
     depth: u32,
     budget: &mut u32,
+    var: Option<(&[f32], &[u8])>,
     sink: &mut dyn OutlineSink,
 ) -> Option<bool> {
     if depth >= MAX_DEPTH {
         return None;
     }
+    // a variable instance: each component's offset is a point that moves
+    let moves = var.map(|(coords, gvar)| {
+        let n = component_count(data, info, gid);
+        let mut points = vec![(0.0, 0.0); n];
+        points.extend(phantoms(data, info, gid, i16_at(g, 2).unwrap_or(0) as f32));
+        let mut d = vec![(0.0, 0.0); points.len()];
+        crate::var::glyph_deltas(gvar, gid, coords, &points, &[], &mut d);
+        d
+    });
     let mut off = 10usize;
     let mut emitted = false;
+    let mut index = 0;
     loop {
         if *budget == 0 {
             return Some(emitted);
@@ -369,8 +476,15 @@ fn composite(
             l.e = dx;
             l.f = dy;
         }
+        if flags & ARGS_ARE_XY_VALUES != 0
+            && let Some(&(mx, my)) = moves.as_ref().and_then(|m| m.get(index))
+        {
+            l.e += mx;
+            l.f += my;
+        }
+        index += 1;
         let combined = xf.then(&l);
-        if let Some(e) = outline_rec(data, info, child, &combined, depth + 1, budget, sink) {
+        if let Some(e) = outline_rec(data, info, child, &combined, depth + 1, budget, var, sink) {
             emitted |= e;
         }
         off = p;
@@ -475,7 +589,7 @@ mod tests {
     fn simple_square() {
         let (data, info) = build();
         let mut r = Rec::default();
-        assert!(outline(&data, &info, 0, &mut r));
+        assert!(outline(&data, &info, 0, None, &mut r));
         let ops: String = r.pts.iter().map(|p| p.0).collect();
         assert_eq!(ops, "MLLLLZ"); // explicit closing line back to the start
         assert_eq!(r.pts[2], ('L', 100.0, 100.0));
@@ -486,7 +600,7 @@ mod tests {
     fn all_off_curve_contour() {
         let (data, info) = build();
         let mut r = Rec::default();
-        assert!(outline(&data, &info, 1, &mut r));
+        assert!(outline(&data, &info, 1, None, &mut r));
         let ops: String = r.pts.iter().map(|p| p.0).collect();
         assert_eq!(ops, "MQQQQZ");
         // Starts at the implied midpoint of the first two off-curve points and ends there.
@@ -498,7 +612,7 @@ mod tests {
     fn composite_transforms() {
         let (data, info) = build();
         let mut r = Rec::default();
-        assert!(outline(&data, &info, 2, &mut r));
+        assert!(outline(&data, &info, 2, None, &mut r));
         assert_eq!(component_count(&data, &info, 2), 2);
         let ops: String = r.pts.iter().map(|p| p.0).collect();
         assert_eq!(ops, "MLLLLZMLLLLZ");
@@ -515,7 +629,7 @@ mod tests {
         for cut in 0..data.len() {
             let d = &data[..cut];
             for g in 0..4 {
-                let _ = outline(d, &info, g, &mut Rec::default());
+                let _ = outline(d, &info, g, None, &mut Rec::default());
                 let _ = component_count(d, &info, g);
             }
         }

@@ -17,7 +17,7 @@ pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>, valu
     p.offset = spans.unwrap_or(0) as usize;
     let mut rules = Vec::new();
     p.parse_rules(&Scope::default(), None, &mut rules);
-    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0, spans: p.spans.map(Box::new), layers: p.layers, properties: p.properties }, p.diags)
+    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0, spans: p.spans.map(Box::new), layers: p.layers, properties: p.properties, font_faces: p.font_faces }, p.diags)
 }
 
 /// Parse a declaration list (the `style` attribute).
@@ -47,6 +47,7 @@ struct CssParser<'a> {
     /// `@layer` names, in the order they are first named.
     layers: Vec<String>,
     properties: Vec<crate::PropertyRule>,
+    font_faces: Vec<crate::FontFace>,
     c: Cursor<'a>,
     diags: Vec<Diagnostic>,
     keyframes: Vec<crate::Keyframes>,
@@ -70,7 +71,7 @@ enum Stop {
 
 impl<'a> CssParser<'a> {
     fn new(src: &'a str, base: Pos) -> CssParser<'a> {
-        CssParser { layers: Vec::new(), properties: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None }
+        CssParser { layers: Vec::new(), properties: Vec::new(), font_faces: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None }
     }
 
     /// A span of the file from two byte offsets of the source text.
@@ -495,12 +496,29 @@ impl<'a> CssParser<'a> {
         if self.web_at_rule(scope, parent, &name, prelude, pos, has_block.then_some(open), nested, out) {
             return;
         }
+        if name == "font-face" && has_block {
+            let decls = self.parse_decl_list(Some(open));
+            if nested {
+                self.error(pos, "@font-face must be at the top level of the sheet");
+                return;
+            }
+            let mut warnings = Vec::new();
+            match crate::atrule::font_face(&decls, pos, &mut |p, m| warnings.push((p, m))) {
+                Ok(face) => self.font_faces.push(face),
+                Err(d) => self.error(d.pos, format!("{}; the @font-face rule was skipped", d.message)),
+            }
+            for (p, m) in warnings {
+                self.error(p, m);
+            }
+            return;
+        }
         if name != "media" {
             let hint = match name.as_str() {
-                "font-face" => "; it is not supported yet",
+                "namespace" => "; renderfi has no XML namespaces: leave it out",
+                "page" => "; there is no printing: leave it out",
                 _ => "",
             };
-            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property{hint}"));
+            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face{hint}"));
             if has_block {
                 self.skip_block(open);
             }
@@ -750,7 +768,7 @@ pub(crate) fn nested_selectors(parent: &[Selector], prelude: &str, pos: Pos) -> 
 
 /// The parts of `text` between top-level `sep` chars (outside brackets
 /// and strings).
-fn split_top_level(text: &str, sep: char) -> Vec<&str> {
+pub(crate) fn split_top_level(text: &str, sep: char) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut depth, mut quote, mut start, mut escaped) = (0i32, None, 0, false);
     for (i, ch) in text.char_indices() {

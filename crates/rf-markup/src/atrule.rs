@@ -1,7 +1,7 @@
 //! The conditions of `@supports` and `@container`, and `@property`.
 
 use crate::cursor::diag;
-use crate::{ContainerQuery, Declaration, Diagnostic, Pos, PropertyRule, Supports, Syntax, SyntaxKind, SyntaxList, SyntaxPart, ValueCheck};
+use crate::{ContainerQuery, Declaration, Diagnostic, FontFace, FontSrc, Pos, PropertyRule, Supports, Syntax, SyntaxKind, SyntaxList, SyntaxPart, ValueCheck};
 
 /// The byte offset of the `)` that closes the `(` at `open`.
 fn closing(s: &str, open: usize) -> Option<usize> {
@@ -211,9 +211,144 @@ pub(crate) fn property_rule(name: &str, decls: &[Declaration], pos: Pos, check: 
     Ok(PropertyRule { name: name.to_string(), syntax, types, inherits, initial, pos })
 }
 
+/// The descriptors of an `@font-face` block. Problems that do not stop the
+/// face (an unknown descriptor) go to `warn`.
+pub(crate) fn font_face(decls: &[Declaration], pos: Pos, warn: &mut dyn FnMut(Pos, String)) -> Result<FontFace, Diagnostic> {
+    let mut face = FontFace { weight: (400, 400), pos, ..FontFace::default() };
+    for d in decls {
+        let v = d.value.trim();
+        let bad = || diag(d.pos, format!("'{v}' is not a value of the @font-face descriptor '{}'", d.name));
+        match d.name.as_str() {
+            "font-family" => face.family = unquote(v).to_string(),
+            "src" => face.src = font_sources(v).ok_or_else(bad)?,
+            "font-weight" => {
+                let w: Vec<u16> = v.split_whitespace().map(|w| font_weight(w).ok_or_else(bad)).collect::<Result<_, _>>()?;
+                face.weight = match w.as_slice() {
+                    [one] => (*one, *one),
+                    [a, b] => ((*a).min(*b), (*a).max(*b)),
+                    _ => return Err(bad()),
+                };
+            }
+            "font-style" => {
+                let first = v.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                face.italic = match first.as_str() {
+                    "normal" => false,
+                    "italic" | "oblique" => true,
+                    _ => return Err(bad()),
+                };
+            }
+            "unicode-range" => face.ranges = unicode_ranges(v).ok_or_else(bad)?,
+            "font-display" => match v.to_ascii_lowercase().as_str() {
+                "auto" | "block" | "swap" | "fallback" | "optional" => face.display = v.to_ascii_lowercase(),
+                _ => return Err(bad()),
+            },
+            "font-variation-settings" => face.variation_settings = v.to_string(),
+            "font-feature-settings" => face.feature_settings = v.to_string(),
+            // read, and without effect
+            "font-stretch" | "ascent-override" | "descent-override" | "line-gap-override" | "size-adjust" | "font-named-instance" => {}
+            other => warn(d.pos, format!("unknown @font-face descriptor '{other}' was skipped; known: font-family, src, font-weight, font-style, unicode-range, font-display, font-variation-settings")),
+        }
+    }
+    if face.family.is_empty() {
+        return Err(diag(pos, "@font-face needs font-family: @font-face { font-family: Inter; src: url(fonts/Inter.ttf) }"));
+    }
+    if face.src.is_empty() {
+        return Err(diag(pos, format!("@font-face '{}' needs src: url(file.ttf) or local(Name)", face.family)));
+    }
+    Ok(face)
+}
+
+fn unquote(v: &str) -> &str {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if let Some(inner) = v.strip_prefix(q).and_then(|r| r.strip_suffix(q)) {
+            return inner;
+        }
+    }
+    v
+}
+
+/// A CSS font weight: `normal`, `bold` or 1 to 1000.
+pub(crate) fn font_weight(w: &str) -> Option<u16> {
+    match w.to_ascii_lowercase().as_str() {
+        "normal" => Some(400),
+        "bold" => Some(700),
+        n => n.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| n.round() as u16),
+    }
+}
+
+/// `url(a.woff) format("woff"), local("Inter")`.
+fn font_sources(v: &str) -> Option<Vec<FontSrc>> {
+    let mut out = Vec::new();
+    for item in crate::css::split_top_level(v, ',') {
+        let item = item.trim();
+        let lower = item.to_ascii_lowercase();
+        if lower.starts_with("local(") {
+            let close = closing(item, 5)?;
+            out.push(FontSrc::Local(unquote(&item[6..close]).to_string()));
+        } else if lower.starts_with("url(") {
+            let close = closing(item, 3)?;
+            let url = unquote(&item[4..close]).to_string();
+            let rest = item[close + 1..].trim();
+            let format = match rest.to_ascii_lowercase().find("format(") {
+                Some(at) => {
+                    let close = closing(rest, at + 6)?;
+                    Some(unquote(&rest[at + 7..close]).to_ascii_lowercase())
+                }
+                None => None,
+            };
+            out.push(FontSrc::Url { url, format });
+        } else {
+            return None;
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// `U+0000-00FF, U+0131, U+4??`.
+fn unicode_ranges(v: &str) -> Option<Vec<(u32, u32)>> {
+    v.split(',')
+        .map(|r| {
+            let r = r.trim();
+            let hex = r.strip_prefix("U+").or_else(|| r.strip_prefix("u+"))?;
+            let range = match hex.split_once('-') {
+                Some((a, b)) => (u32::from_str_radix(a, 16).ok()?, u32::from_str_radix(b, 16).ok()?),
+                None if hex.contains('?') => (u32::from_str_radix(&hex.replace('?', "0"), 16).ok()?, u32::from_str_radix(&hex.replace('?', "F"), 16).ok()?),
+                None => {
+                    let c = u32::from_str_radix(hex, 16).ok()?;
+                    (c, c)
+                }
+            };
+            (range.0 <= range.1 && range.1 <= 0x10FFFF).then_some(range)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_face_descriptors() {
+        let d = |n: &str, v: &str| Declaration { name: n.into(), value: v.into(), important: false, pos: Pos::default() };
+        let decls = [
+            d("font-family", "\"Inter Var\""),
+            d("src", "local(\"Inter\"), url(fonts/inter.woff2) format(\"woff2\"), url('fonts/inter.ttf')"),
+            d("font-weight", "100 900"),
+            d("font-style", "oblique 0deg 10deg"),
+            d("unicode-range", "U+0000-00FF, U+0131, U+4??"),
+            d("font-display", "swap"),
+        ];
+        let f = font_face(&decls, Pos::default(), &mut |_, m| panic!("{m}")).unwrap();
+        assert_eq!(f.family, "Inter Var");
+        assert_eq!(f.src, vec![FontSrc::Local("Inter".into()), FontSrc::Url { url: "fonts/inter.woff2".into(), format: Some("woff2".into()) }, FontSrc::Url { url: "fonts/inter.ttf".into(), format: None }]);
+        assert_eq!(f.weight, (100, 900));
+        assert!(f.italic);
+        assert_eq!(f.ranges, vec![(0, 0xFF), (0x131, 0x131), (0x400, 0x4FF)]);
+        assert_eq!(f.display, "swap");
+        assert!(font_face(&[d("src", "url(a.ttf)")], Pos::default(), &mut |_, _| {}).is_err());
+        assert!(font_face(&[d("font-family", "x"), d("src", "nonsense")], Pos::default(), &mut |_, _| {}).is_err());
+    }
 
     fn sup(s: &str) -> Supports {
         parse_supports(s, Pos::default()).unwrap()

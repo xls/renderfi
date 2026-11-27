@@ -806,6 +806,8 @@ pub struct Stylesheet {
     pub layers: Vec<String>,
     /// `@property` rules, in source order.
     pub properties: Vec<PropertyRule>,
+    /// The `@font-face` rules, in order.
+    pub font_faces: Vec<FontFace>,
 }
 
 impl Stylesheet {
@@ -845,10 +847,45 @@ impl Stylesheet {
             }
         }
         self.properties.extend(part.properties.iter().cloned());
+        self.font_faces.extend(part.font_faces.iter().map(|f| FontFace { base: f.base.clone().or_else(|| file.map(str::to_string)), ..f.clone() }));
     }
 }
 
 /// A stylesheet file to load: from `@import` or `<link rel="stylesheet">`.
+/// An `@font-face` rule: a font file for a family name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FontFace {
+    /// `font-family`: the name CSS uses for it.
+    pub family: String,
+    /// `src`: where the font is, tried in order.
+    pub src: Vec<FontSrc>,
+    /// `font-weight`: the weights it is for (`100 900` for a variable font).
+    pub weight: (u16, u16),
+    /// `font-style: italic` or `oblique`.
+    pub italic: bool,
+    /// `unicode-range`: the characters it is used for (inclusive ranges);
+    /// empty: all.
+    pub ranges: Vec<(u32, u32)>,
+    /// `font-display`, as written (empty: auto).
+    pub display: String,
+    /// `font-variation-settings`, as written (empty: none).
+    pub variation_settings: String,
+    /// `font-feature-settings`, as written (empty: none).
+    pub feature_settings: String,
+    /// The file the rule is in, when known: relative urls are from there.
+    pub base: Option<String>,
+    pub pos: Pos,
+}
+
+/// One place of an `@font-face` `src`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FontSrc {
+    /// `url(file) [format(hint)]`: a file of the assets or a URL.
+    Url { url: String, format: Option<String> },
+    /// `local(name)`: an installed font (with system fonts on).
+    Local(String),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Import {
     pub href: String,

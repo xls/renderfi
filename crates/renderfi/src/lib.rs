@@ -31,6 +31,7 @@ mod data;
 mod clipboard;
 mod deco;
 mod edit;
+mod fontface;
 mod textfield;
 mod richtext;
 mod sandbox;
@@ -152,6 +153,8 @@ pub struct Ui {
     threads: u32,
     /// Named stylesheets in cascade order (later wins). A theme is one slot.
     sheets: Vec<(String, rf_markup::Stylesheet)>,
+    /// The `@font-face` rules of the sheets and their loads (fontface.rs).
+    font_faces: fontface::FontFaces,
     style_index: Option<rf_markup::StyleIndex>,
     /// The material the window shows, the last wish of the root that the
     /// app's loop took, and the color frames start from (material.rs).
@@ -222,6 +225,7 @@ impl Ui {
             renderer: None,
             threads,
             sheets: Vec::new(),
+            font_faces: Default::default(),
             style_index: None,
             window_material: rf_util::Material::None,
             material_wish: rf_util::Material::None,
@@ -577,6 +581,9 @@ impl Ui {
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
         self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
+        if sheets.iter().any(|s| !s.font_faces.is_empty()) {
+            self.load_font_faces(&sheets);
+        }
         // properties the selectors read: a change of one restyles the subtree
         // (also the ones inside :not(), :is(), :has() ...)
         let mut props: Vec<Atom> = Vec::new();

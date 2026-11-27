@@ -37,7 +37,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 
 | selector | example | notes |
 |---|---|---|
-| type | `box`, `text`, `slider` | the exact type name. `text` does not match `input` or `b` |
+| type | `box`, `text`, `slider`, `mylib\:card` | the exact type name. `text` does not match `input` or `b`. A name with a package (`mylib:card`, see [components](components.md#names-for-packages)) escapes the colon |
+| escapes | `.w-1\/2`, `#x\ y`, `.\31 0` | as in CSS: a backslash makes the next char part of the name, or gives a char by its hex code (`\3A ` is `:`; one space after the code ends it) |
 | universal | `*` | |
 | id | `#save` | the `id` property |
 | class | `.card` | one name from the `class` list. Several: `.a.b` |
@@ -191,7 +192,7 @@ How it works, and what differs from the web:
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
 
-**Not supported** (the rule is skipped and reported): pseudo-elements other than `::before`, `::after` and `::part()`, `:lang()`, `:dir()`, `:visited`, `:target`, escapes.
+**Not supported** (the rule is skipped and reported): pseudo-elements other than `::before`, `::after` and `::part()`, `:lang()`, `:dir()`, `:visited`, `:target`.
 
 ```css bad
 .a:lang(en) { color: #ff0000 }
@@ -974,6 +975,44 @@ Two fonts are built in: `sans` (Noto Sans, regular and bold) and `mono` (Noto Sa
 
 A font the app ships: `ui.fonts_mut().add(Font::from_bytes(bytes)?)`, then name its family in `font-family`. It works without system fonts. An emoji font added this way and put in the fallback chain (`fonts_mut().set_fallbacks`) gives the same emoji on every machine.
 
+#### @font-face
+
+A stylesheet can name font files itself, like on the web:
+
+```css
+@font-face {
+  font-family: Brand;
+  src: local("Brand"), url(fonts/brand.woff2) format("woff2"), url(fonts/brand.ttf) format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  unicode-range: U+0000-00FF, U+0131;
+  font-display: swap;
+}
+.title { font-family: Brand, sans }
+```
+
+- `src` places are tried in order. `url()` is a file of the assets or a URL, read through the asset sources (`ui.set_assets`, `ui.set_url_source`); a relative path is from the sheet's file. A network font never blocks: the text uses the next family of its `font-family` list until the font is there (as `font-display: swap` does in browsers; every `font-display` value works like that). `local()` is an installed font, when system fonts are on.
+- TrueType (`.ttf`), OpenType (`.otf`) and WOFF (`.woff`) files work. **WOFF2 does not**: a warning says so and the next place is tried, so list a `.ttf` or `.woff` after it.
+- `font-weight` (one weight, or a range like `100 900` for a variable font), `font-style` and `unicode-range` say which text the face is for. Faces of one family with different `unicode-range`s share the text by character.
+- `font-variation-settings` in the rule sets axes of a variable font for every use of the face. Other descriptors (`font-stretch`, `size-adjust`, the `*-override`s) are read and change nothing; an unknown one gives a warning.
+- A rule is loaded once: a sheet loaded again does not load its fonts again. A sandboxed document's `@font-face` rules are not loaded.
+
+#### Variable fonts
+
+A variable font (one file with axes, like `Inter[wght].ttf`) is one face for every weight of its `wght` axis:
+
+- `font-weight` takes any number from 1 to 1000 (`font-weight: 450`) and sets the `wght` axis.
+- `font-style: italic` sets the `ital` axis, else `slnt` (to -14 degrees).
+- The font size sets the `opsz` axis (as `font-optical-sizing: auto` does), in whole pixels.
+- `font-variation-settings: "wght" 650, "wdth" 80, "GRAD" 50` sets any axis; it comes after the three above. Axes the font lacks are left out; values are clamped to each axis.
+
+TrueType outlines (`glyf`) vary, with the advances (`HVAR`, or the phantom points of `gvar`). Variable CFF fonts (CFF2) draw their default instance. Kerning and line heights stay those of the default instance.
+
+```css
+.light { font-family: Inter; font-weight: 300 }
+.wide { font-family: "Roboto Flex"; font-variation-settings: "wdth" 120, "GRAD" -50 }
+```
+
 Text is handled in **grapheme clusters** (Unicode UAX #29): a letter with its accents, a flag (two code points), a family emoji (seven code points joined by `U+200D`), a thumb with a skin tone. A cluster is one glyph or one group, a line never breaks inside it, and in an `input` or `textarea` the caret, the selection, Backspace and Delete treat it as one character. The same functions are public as `renderfi::rf_text::grapheme` for your own text code.
 
 ```rust
@@ -1022,7 +1061,7 @@ pub fn fonts_and_emoji() {
 }
 ```
 
-Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter), `@font-face`, variable font axes. On Windows and macOS only the font folders are scanned.
+Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter). On Windows and macOS only the font folders are scanned.
 
 ### Right to left
 
