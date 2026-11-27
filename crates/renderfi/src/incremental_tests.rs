@@ -509,7 +509,8 @@ fn shrink(mut steps: Vec<Step>) -> Vec<Step> {
     steps
 }
 
-/// A number from the environment, for long runs: `RF_SEED`, `RF_CASES`.
+/// A number from the environment, for long runs of the random tests:
+/// `RF_SEED`, `RF_CASES`.
 fn env_number(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
@@ -734,9 +735,9 @@ fn selector_change(r: &mut Rng, uis: &mut [&mut Ui], size: (f32, f32)) {
 /// same styles, boxes and pictures as restyling everything.
 #[test]
 fn selector_changes_match_a_full_restyle() {
-    let mut r = Rng::new(0x51EC_7012_A11C_E5ED);
+    let mut r = Rng::new(env_number("RF_SEED", 0x51EC_7012_A11C_E5ED));
     let (mut matched, mut styled) = (0, 0);
-    for case in 0..60 {
+    for case in 0..env_number("RF_CASES", 60) {
         let css = selector_sheet(&mut r);
         let (mut inc, mut full) = (selector_ui(&css), selector_ui(&css));
         let size = (420.0, 900.0);
