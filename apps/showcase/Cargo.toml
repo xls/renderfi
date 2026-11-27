@@ -9,15 +9,22 @@ publish = false
 [build-dependencies]
 rf-bundle = { path = "../../crates/rf-bundle" }
 
+# The web build is slim (docs/platforms/web.md, "Size"): a page downloads
+# the program before it starts. It has what the demos use and leaves out
+# what a browser cannot give or the showcase does not need there: the fonts
+# of the system and colour emoji (a page cannot read the machine's fonts),
+# the image decoders but PNG (the demos have no pictures), documents that
+# are not trusted, the tools' source positions, the screen reader tree, and
+# in rf-app the developer tools and the screen reader bridge (threads,
+# sockets, D-Bus). Native builds have everything: the second table adds it.
 [dependencies]
-renderfi = { path = "../../crates/renderfi" }
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "components", "html-preset", "animations"] }
 rf-widgets = { path = "../../crates/rf-widgets" }
-# The web build leaves the developer tools and the screen reader bridge out
-# (they use threads, sockets and D-Bus); native builds have all of rf-app.
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+renderfi = { path = "../../crates/renderfi" }
 rf-app = { path = "../../crates/rf-app" }
 
 [dev-dependencies]

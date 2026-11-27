@@ -93,7 +93,9 @@ const check = (ok, text) => {
   check(host.cursor === "default", `the cursor after the pointer left is "${host.cursor}"`);
   check(gpu.shaders.length >= 2 && gpu.shaders.every((s) => s.includes("fn main(")), `${gpu.shaders.length} shaders`);
   check(gpu.textureWrites > 0, `${gpu.textureWrites} atlas uploads`);
-  check(!host.logs.some(([level]) => level === 2), "no errors in the console");
+  // warnings of the UI (markup or CSS it does not know) and errors
+  const notes = host.logs.filter(([level]) => level >= 1).map(([, text]) => text);
+  check(notes.length === 0, notes.length ? `the console has ${notes.length} warning(s) or error(s):\n     ${notes.slice(0, 8).join("\n     ")}` : "no warnings and no errors in the console");
 }
 
 // ---- the pixels of a real GPU ---------------------------------------------------

@@ -90,7 +90,9 @@ async function play(gpu, after) {
   check(most >= 10, `the largest frame has ${most} instances`);
   check(seen.size >= 3, `${seen.size} different pictures: input changes what is drawn`);
   check(gpu.width === (WIDTH - 200) * 2 && gpu.height === (HEIGHT - 100) * 2, `after the resize the canvas is ${gpu.width} x ${gpu.height}`);
-  check(!host.logs.some(([level]) => level === 2), "no errors in the console");
+  // warnings of the UI (markup or CSS it does not know) and errors
+  const notes = host.logs.filter(([level]) => level >= 1).map(([, text]) => text);
+  check(notes.length === 0, notes.length ? `the console has ${notes.length} warning(s) or error(s):\n     ${notes.slice(0, 8).join("\n     ")}` : "no warnings and no errors in the console");
 }
 
 if (flag === "--pixels") {

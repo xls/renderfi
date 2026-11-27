@@ -15,7 +15,7 @@ const HELLO: &str = r##"
     .title { font-size: 22; font-weight: bold }
     .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42; cursor: pointer }
     .btn:hover { background-color: #454953 }
-    .card { padding: 12; border-radius: 8; border: 1 solid #3a3d44; background-color: #24262b; box-shadow: 0 4 12 #00000060 }
+    .card { padding: 12; border-radius: 8; border-width: 1; border-color: #3a3d44; background-color: #24262b; box-shadow: 0 4 12 #00000060 }
   </style>
   <text class="title">Hello renderfi</text>
   <text text={msg}>Click the button.</text>

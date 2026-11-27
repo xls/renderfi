@@ -47,6 +47,22 @@
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
+/// A note for the developer (a warning of the UI, a renderer that could
+/// not start): a line on stderr, or in the browser's console on the web,
+/// which has no stderr.
+macro_rules! note {
+    ($($arg:tt)*) => {
+        $crate::note_line(format_args!($($arg)*))
+    };
+}
+
+fn note_line(text: std::fmt::Arguments) {
+    #[cfg(target_arch = "wasm32")]
+    pf::web::log(1, &text.to_string());
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{text}");
+}
+
 use renderfi::{Action, Input, Key, Modifiers, PointerButton, ScrollPhase, ScrollSource, Surface, Ui};
 pub use rf_access;
 pub use rf_services;
@@ -324,7 +340,7 @@ impl<U: WindowUi> AppWindow<U> {
                 None => self.renderer.draw(ui, &mut self.window, pw, ph, scale),
             };
             if let Err(e) = drawn {
-                eprintln!("render failed: {e}");
+                note!("render failed: {e}");
             }
             follow_ui(ui, &mut self.window, &mut self.last_cursor);
         }
@@ -401,7 +417,7 @@ pub(crate) fn follow_ui(ui: &mut Ui, window: &mut pf::Window, last_cursor: &mut 
         *last_cursor = cursor;
     }
     for w in ui.take_warnings() {
-        eprintln!("warning: {w}");
+        note!("warning: {w}");
     }
 }
 
@@ -760,7 +776,7 @@ impl Renderer {
                 // that is "cannot run here" for this kind.
                 Ok(gpu) => Some(Renderer::on_window(Box::new(gpu), window)).filter(|r| !matches!(r, Renderer::Cpu(..))),
                 Err(e) => {
-                    eprintln!("{GPU_API} not available ({e}); trying the next renderer");
+                    note!("{GPU_API} not available ({e}); trying the next renderer");
                     None
                 }
             },
@@ -781,7 +797,7 @@ impl Renderer {
             Renderer::Gpu { gpu, .. } => match gpu.share_device(&GpuOptions::default()) {
                 Ok(g) => Renderer::on_window(Box::new(g), window),
                 Err(e) => {
-                    eprintln!("no second {GPU_API} renderer ({e}); using the CPU renderer");
+                    note!("no second {GPU_API} renderer ({e}); using the CPU renderer");
                     Renderer::cpu()
                 }
             },
@@ -830,7 +846,7 @@ impl Renderer {
         match target {
             Ok(target) => Renderer::Gpu { gpu, target },
             Err(e) => {
-                eprintln!("no {GPU_API} surface ({e}); using the CPU renderer");
+                note!("no {GPU_API} surface ({e}); using the CPU renderer");
                 Renderer::cpu()
             }
         }
@@ -1065,7 +1081,7 @@ fn log_present(window: &pf::Window, took: std::time::Duration) {
             cell.set((Some(since), n, slow, longest));
             return;
         }
-        eprintln!(
+        note!(
             "[rf-app] window {}: {:.0} GPU presents/s, {slow} took longer than {} ms (the longest {:.2} ms)",
             window.id().0,
             n as f64 / secs,
@@ -1078,7 +1094,7 @@ fn log_present(window: &pf::Window, took: std::time::Duration) {
 
 fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, skipped: &mut bool, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) {
     if let Some(e) = &done.error {
-        eprintln!("render failed: {e}");
+        note!("render failed: {e}");
     }
     if is_gpu {
         wait_on_swapchain(window, done.waitable);
@@ -1092,7 +1108,7 @@ fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarge
     cpu.surface = done.surface;
     cpu.damage = done.damage;
     if let Err(e) = cpu.show(overlays, window, scale) {
-        eprintln!("render failed: {e}");
+        note!("render failed: {e}");
     }
 }
 
