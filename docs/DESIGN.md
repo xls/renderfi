@@ -1948,11 +1948,12 @@ so the UI does not care where the pixels come from.
      app takes them with `Ui::take_target_jobs` and calls
      `run_target_job` for each.
   2. *A 3D scene* with the built-in pipeline: `set_target_scene(name,
-     Scene3d)`. `Scene3d` (`rf_render::scene3d`) is a camera and a list of
-     draw calls (mesh, model matrix, color, lit or unlit). The CPU
-     (`Soft3d::render`) and the GPU (`rf-vulkan/src/mesh3d.rs`: 4x MSAA,
-     depth, one light) draw the same scene to the same picture, so an app
-     writes its view code once (`apps/modeler/src/views.rs`).
+     Scene3d)`. `Scene3d` (`rf_render::scene3d`) is a camera, the lights
+     and a list of draw calls (mesh, model matrix, color, style, texture). The
+     CPU (`Soft3d::render`) and the GPU (`rf-vulkan/src/mesh3d.rs`: 4x
+     MSAA, depth) draw the same scene to the same picture, so an app
+     writes its view code once (`apps/modeler/src/views.rs`). See "3D draw
+     styles" below.
   3. *App code* (bring your own engine): `set_target_renderer(name,
      callback)`. The callback gets the backend's native handles. On Vulkan
      that is `rf_vulkan::TargetPass`: instance, physical device, device,
@@ -1979,6 +1980,96 @@ so the UI does not care where the pixels come from.
 - **3D lighting** uses the normal matrix (`soft3d::normal_matrix`), so a
   model stretched along one axis is lit right, on the CPU and in the
   three shader languages.
+- **3D draw styles.** A draw call has a `DrawStyle` (`rf_render::scene3d`).
+  It is the smallest set of switches a modeler's viewport modes need
+  (wireframe, solid, material preview, x-ray, grid, selection outline,
+  vertex dots), and it is general: nothing in it knows about a modeler.
+  - `shade`: `Flat` (the color as it is), `Lit` (ambient plus one light),
+    `Studio` (the scene's ambient color, the key light, a fixed fill
+    light and a highlight of strength `specular`) or `Matcap` (a fixed
+    clay look from the normal in the view; no light). Lighting is per
+    vertex and in view space. `Scene3d::light` is a direction in the
+    world, or in the view when `light_in_view` is set (a head light).
+  - `primitive`: `Triangles`, `Lines { width }` (two indices per
+    segment) or `Points { size }` (one dot per index). Width and size
+    are device pixels and do not change with the distance.
+  - `cull` (`None`, `Back`, `Front`), `depth_test`, `depth_write`.
+    Blending is always premultiplied source-over, so a color with alpha
+    and `depth_write: false` is an x-ray look.
+  - `depth_bias`: `z -= depth_bias * w` in clip space. Lines that lie in
+    faces get a small positive bias; faces that only hide lines
+    (hidden-line wireframe) a small negative one.
+  - `inflate`: moves each vertex of a triangle mesh this many pixels
+    along its normal as it shows on the screen. With `cull: Front` and
+    one color this is an outline of constant width around a mesh.
+  - A mesh can have a color per vertex (`Mesh::colors`); it is multiplied
+    with the color of the draw. (`Mesh::uvs` is there for textures later.)
+- **One vertex stage for all styles** (`rf_render::mesh3d`). The vertex
+  shader has a mode word: it shades, or it moves the corners of a line or
+  a dot, or it inflates. The fragment shader only premultiplies. The same
+  functions exist in GLSL, HLSL, MSL and in Rust (`vertex_stage`): the
+  CPU renderer runs the Rust ones and gives fatmap vertices that are
+  already in clip space, so all four paths do the same maths. A test
+  compares the names of the functions and the values of the constants in
+  the four files. Per draw call 128 bytes change (`MeshPush`: the
+  matrix, three rows whose meaning depends on the mode, color, ambient
+  color, mode, depth bias): Vulkan push constants, Direct3D root
+  constants, Metal vertex bytes.
+- **Lines and points are quads** that the vertex stage turns to the
+  screen. The shared code expands a mesh once, when it is uploaded: four
+  vertices per line segment (each knows the other end and its side) or
+  per dot (each knows its corner), six indices each. So 100 000 dots or
+  100 000 lines are one draw call of the same triangle pipeline, with no
+  work per dot on the CPU in a frame (about 0.6 ms for both on a laptop
+  GPU at 800 x 600, see the test `scene3d`). The mesh cache keys on the
+  mesh pointer and the kind of primitive. A line is cut at the near plane
+  in the vertex stage before its direction on the screen is found, so a
+  grid line that passes behind a perspective camera draws right. Edges
+  are smoothed by the 4x MSAA of the pass.
+- **States.** A vertex has 36 bytes: position, normal, texture
+  coordinates, color. The three states that are not shader work (culling,
+  depth test, depth write: `MeshState`) are dynamic state on Vulkan (core
+  in 1.3), up to 12 pipeline states made on first use on Direct3D 12, and
+  a cull mode plus four depth-stencil states on Metal. A draw without the
+  depth test compares with "always", so it can still write depth.
+- **Exact colors and picking.** `Scene3d::samples` is 4 or 1. With 1
+  nothing is smoothed, so a flat draw with alpha 255 puts its exact 8-bit
+  color into the target (the target is BGRA8 UNORM, not sRGB; source-over
+  with alpha 1 writes the color as it is). An app draws object ids as
+  colors into a target that no frame needs to show and reads the pixel
+  under the pointer. On Vulkan such a scene is drawn straight into the
+  target with a one-sample pipeline and depth image. Direct3D 12 and Metal
+  still draw every scene with 4 samples. The CPU and the GPU agree on all
+  pixels but a few on edges (the rasterizers place vertices on grids of
+  different fineness); the colors themselves are the ids.
+- **Reading a target back.** `RenderTargets::request_target_pixels(name,
+  rect)` gives a ticket and returns at once. The next frame of any kind
+  fills the target if it is dirty (also when it does not show it), then
+  copies the rectangle into a host-visible buffer. `take_target_pixels`
+  hands out the pixels (straight 0xAARRGGBB) once the fence of that frame
+  has signaled; it asks the fence and does not wait. Nothing stalls: an
+  answer comes one frame later (about 0.05 to 0.5 ms after the request in
+  the test, for 5 x 5 and for 64 x 64 pixels). A target that was destroyed
+  or never filled answers with no pixels. The rules (tickets, which frame
+  holds which read, a frame that was never submitted) are shared code
+  (`TargetReads`); only Vulkan implements the two calls so far. The trait's
+  defaults say "not supported", and an app then picks on the CPU with
+  `Soft3d` and the same scene.
+- **Base color textures.** `Draw3d::texture` is an `Arc<Texture3d>`
+  (straight 0xAARRGGBB texels). The pixel color is the shaded vertex color
+  times the texel. Texels are stored premultiplied, read with bilinear
+  smoothing and repeat outside 0..1; there are no mipmaps (the CPU and the
+  GPU would pick levels differently). Triangles only. A renderer uploads a
+  texture once per `Arc` pointer and frees it some frames after the app
+  dropped it (`ArcCache`, the same code as for meshes). The CPU uses an
+  fm3d texture. Vulkan has a second fragment shader (`mesh3d.frag` with
+  `TEXTURED`), pipeline and layout with one set for the texture, all made
+  when a scene first has a texture: a draw without a texture uses the
+  pipeline it always used and binds nothing. **Direct3D 12 and Metal do
+  not draw textures yet**: they draw the mesh in its plain color. Their
+  shaders have the textured variant (the HLSL one is tested through
+  Vulkan), but the code that uploads and binds a texture is not written,
+  because nobody could run it.
 - **The end of a target.** `Ui::destroy_target` queues a job like a
   drawing does; `run_target_job` frees the backend's texture. The app
   calls nothing else.
@@ -2164,6 +2255,77 @@ fatmap (a mask as large as the clip, not as the target; or a scissor
 that limits writing without cutting shapes, which also makes the second
 surface unnecessary). See `docs/platforms/windows.md`, "CPU renderer:
 open work".
+
+### 4.0.1 The modeler app
+
+`apps/modeler` is a small 3D modeler written as app code on the public
+API. It is the proof that the framework needs no "3D viewport widget":
+the parts are enough. The guide walks through it
+(`docs/guide/custom-widgets-modeler.md`).
+
+- **In the framework** (general, nothing knows a modeler): render targets
+  and `Scene3d` with its draw styles on every backend and on the CPU;
+  `Camera` (project, unproject, ray, world units per pixel) and
+  `Anchor3d`; native widgets with the `Painter`, pointer capture and
+  actions; pointer lock in rf-platform; reading target pixels back; the
+  undo stack (rf-app-kit), the timeline, the tree view, the property grid
+  and the asset loader.
+- **In the app**: the mesh crate (`apps/modeler/crates/mesh`: polygon
+  mesh, edit tools, BVH, picking, scene, OBJ and glTF; it does not use
+  renderfi), the document (`doc.rs`), the `<viewport-3d>` native widget
+  (`viewport.rs`), the camera (`nav.rs`), the shading modes as draws
+  (`shading.rs`), the gizmo (`gizmo.rs`, written to be reused: it needs a
+  camera, a frame and a painter), the panels, files and keyframes.
+- **One widget per view.** The widget says what to draw (`take_scene`)
+  and the app fills a render target or CPU pixels (`views.rs`), only for
+  a view whose document revision, camera, size or mode changed. Overlays
+  (gizmo, rubber band, axis widget, pie menu) are painted in screen space
+  over the picture: a change is a repaint of one widget and never a
+  layout.
+- **Undo by snapshot.** `State` (scene, mode, selection) is cheap to
+  clone, because meshes and textures sit behind `Arc`. An edit is
+  `begin_edit`, changes, then `commit` (one `Step` with the state before
+  and after, into the document's outbox) or `cancel`. The app records
+  each step as a `DocStep` command of the one `UndoStack` that also holds
+  timeline edits and widget values. A drag is one step. A step costs the
+  meshes the two states do not share. We chose snapshots over one command
+  type per tool: a new tool needs no undo code, and a wrong undo is not
+  possible.
+- **Draw caches.** The document keeps the draw data of each object
+  (triangles, edge lines, the outline mesh, the BVH, the id mesh of the
+  faces) and makes it again only when that object's mesh changed (the key
+  is the mesh pointer, a counter and the normals mode). The edit mode
+  overlays are made again when the selection changed. A camera move or an
+  object move makes nothing new. The BVH is built at the first pick after
+  a change.
+- **Picking.** Clicks, box and lasso use the CPU (a ray against the BVH;
+  vertices and edges by distance on screen): the answer is needed at
+  once. The hover highlight reads one pixel of an id picture on the GPU
+  when the backend can read targets back (Vulkan), one frame late, and
+  falls back to the ray cast elsewhere.
+- **The document is `Arc<Mutex<Doc>>`**, because a native widget must be
+  `Send`. The lock is never contended. The rule: never hold it across a
+  call that runs widget code (`input`, `update`, rendering,
+  `with_native`).
+- **Keys** go to the view under the pointer, not to the focused node: the
+  app routes them with `with_native` before it gives them to the UI.
+
+Measured numbers (the test `numbers` in `apps/modeler/src/tests.rs`):
+
+**Measured** (release build, Radeon 8060S with RADV, Vulkan, a 1600 x 1000 window, the test `numbers` in apps/modeler/src/tests.rs: `cargo test --release -p modeler numbers -- --ignored --nocapture`; a frame is everything from the scene of the view to the GPU being done with the whole window):
+
+| What | Time |
+|---|---|
+| Orbit around a mesh of 100 480 triangles, solid | 0.73 ms per frame (about 1350 frames per second) |
+| The same in material, wireframe (100k edges as lines), x-ray | 0.67 ms, 0.63 ms, 0.68 ms |
+| Orbit in edit mode: 50 242 vertex dots and every edge as a line (one draw call each) | 0.66 ms per frame |
+| Drag the gizmo of that object: all four views draw again | 1.69 ms per frame; 0 nodes are laid out again |
+| Pick an object (a ray against the BVH) | 0.35 us |
+| Pick a face, an edge, a vertex of the 100k mesh on the CPU | 0.3 us, 198 us, 225 us |
+| Build the BVH of the 100k mesh (once per mesh change, at the first pick) | 26 ms |
+| Hover pick on the GPU: an id picture, one pixel read back | the answer is there 0.5 ms after the request, with the next frame; nothing waits |
+
+A drag of vertices in edit mode makes the mesh's draw data again in every frame (triangles, edge lines, dots). This is not measured here and is the cost to cut next (`TriBuffers::update_positions` in the mesh crate is there for it).
 
 ### 4.1 fatmap API v2 (planned)
 
@@ -2645,6 +2807,12 @@ example of each step.
    A layout's AltGr key is not `ctrl` + `alt`. One wheel notch is
    `backend::WHEEL_NOTCH_PX`. Windows virtual keys are in `vkey.rs`.
    The OS's shortcut modifier is `Modifiers::command()`.
+   The pointer lock (`WindowImpl::set_pointer_lock`): hide and hold the
+   cursor, send the mouse's raw motion as `PointerDelta` (say the unit in
+   the docs of the event), stop `PointerMoved` meanwhile, put the cursor
+   back at unlock, and end the lock with `PointerLockChanged` when the
+   window loses the focus. Packet decoding without OS calls goes in
+   `backend/pointer_lock.rs`, with tests.
 5. **Input methods.** Feed every IME update to `backend/ime.rs`
    (`Preedit::update`), which makes the `ImePreedit` and `Text` events in
    the same order on every OS. Place the candidate window from

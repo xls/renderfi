@@ -33,6 +33,7 @@ pub(crate) mod clipboard;
 pub(crate) mod frame_clock;
 mod ime;
 mod pacer;
+mod pointer_lock;
 mod popup;
 mod win_formats;
 pub mod headless;
@@ -173,6 +174,11 @@ pub trait WindowImpl {
         None
     }
     fn set_cursor(&mut self, cursor: CursorIcon);
+    /// See `Window::set_pointer_lock`. The backend must also end the lock
+    /// when the window loses the focus, with `Event::PointerLockChanged`.
+    fn set_pointer_lock(&mut self, lock: bool) -> bool;
+    /// See `Window::pointer_locked`.
+    fn pointer_locked(&self) -> bool;
     fn request_redraw(&mut self);
     /// See `Window::request_frame`. A backend keeps a
     /// `frame_clock::DisplayClock` per window and feeds it.

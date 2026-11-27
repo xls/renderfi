@@ -8,9 +8,9 @@
 
 mod common;
 
-use common::{CLEAR, Limits, compare_surfaces, renderer};
+use common::{CLEAR, EDGES_3D, Limits, compare_surfaces, cpu, renderer, soft};
 use rf_render::scene3d::Scene3d;
-use rf_render::soft3d::{IDENTITY4, Mesh, Soft3d, look_at, mat_mul, orthographic, perspective, rotate_yx};
+use rf_render::soft3d::{IDENTITY4, Mesh, look_at, mat_mul, orthographic, perspective, rotate_yx};
 use rf_render::{DisplayList, FatmapRenderer, Fill, Image, Rect, Surface};
 use rf_text::FontCollection;
 use std::sync::Arc;
@@ -43,14 +43,6 @@ fn scene(aspect: f32, turn: f32, ortho: bool) -> Scene3d {
     s
 }
 
-/// The scene drawn by the CPU with 4x MSAA.
-fn soft(scene: &Scene3d, width: u32, height: u32) -> Arc<Image> {
-    let mut r = Soft3d::new(width, height);
-    r.set_msaa(4);
-    r.render(scene);
-    Arc::new(Image::new(width, height, r.pixels()))
-}
-
 /// A list that shows `image` in a frame with a border around it.
 fn framed(image: Arc<Image>, width: f32, height: f32) -> DisplayList {
     let mut dl = DisplayList::new();
@@ -58,12 +50,6 @@ fn framed(image: Arc<Image>, width: f32, height: f32) -> DisplayList {
     dl.image(Rect::new(20.0, 20.0, width, height), image);
     dl.border(Rect::new(19.0, 19.0, width + 2.0, height + 2.0), 0.0, 1.0, 0xFF60_6670);
     dl
-}
-
-fn cpu(list: &DisplayList, width: u32, height: u32) -> Surface {
-    let mut s = Surface::new(width, height);
-    FatmapRenderer::new(0).render(list, &FontCollection::new(), &mut s, 1.0, CLEAR);
-    s
 }
 
 /// A UI that draws one of its own nodes into a target and shows it.
@@ -132,10 +118,6 @@ fn a_ui_subtree_in_a_target_matches_the_cpu() {
     gpu.render_to_surface(list, fonts, 200, 120, 1.0, 0xFF00_0000).unwrap();
     assert_eq!(gpu.target_size("copy"), None);
 }
-
-/// 3D edges: the GPU and fatmap place their 4 samples differently, so some
-/// pixels on edges (and on the thin grid lines) differ. Flat areas match.
-const EDGES_3D: Limits = Limits { exact: 3, edge_fraction: 0.015, worst: 90 };
 
 #[test]
 fn a_display_list_in_a_target_matches_fatmap() {

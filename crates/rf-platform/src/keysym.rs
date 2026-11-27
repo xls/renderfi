@@ -50,15 +50,25 @@ pub fn keysym_char(sym: u32) -> Option<char> {
     }
 }
 
+/// The number pad keys that are [`Key::Numpad`]: the digits and the decimal
+/// key, with NumLock on.
+pub fn numpad_key(sym: u32) -> Option<Key> {
+    match sym {
+        0xffb0..=0xffb9 | 0xffac | 0xffae => keysym_char(sym).map(Key::Numpad), // KP_0..KP_9, KP_Separator, KP_Decimal
+        _ => None,
+    }
+}
+
 /// Builds a [`Key`] from two keysyms of one physical key.
 ///
 /// `effective` is the keysym with the current modifiers (Shift+1 gives `!`).
 /// `base` is the keysym with no modifiers (`1`). Named keys use `effective`
-/// so the keypad follows NumLock. Characters use `base`, so shortcuts see
+/// so the keypad follows NumLock; its digits and decimal key use it too and
+/// become [`Key::Numpad`]. Characters use `base`, so shortcuts see
 /// `Char('1')` plus the shift modifier. `more` converts keysyms that
 /// [`keysym_char`] does not know (xkbcommon knows all of them).
 pub fn key_from_keysyms(effective: u32, base: u32, more: impl Fn(u32) -> Option<char>) -> Key {
-    if let Some(k) = named_key(effective) {
+    if let Some(k) = named_key(effective).or_else(|| numpad_key(effective)) {
         return k;
     }
     let to_char = |sym: u32| keysym_char(sym).or_else(|| more(sym)).filter(|c| !c.is_control());
@@ -121,9 +131,26 @@ mod tests {
     #[test]
     fn keypad_follows_numlock() {
         // NumLock on: KP_7. NumLock off: KP_Home.
-        assert_eq!(key(0xffb7, 0xff95), Key::Char('7'));
+        assert_eq!(key(0xffb7, 0xff95), Key::Numpad('7'));
         assert_eq!(key(0xff95, 0xff95), Key::Home);
         assert_eq!(key(0xffab, 0xffab), Key::Char('+'));
+    }
+
+    #[test]
+    fn numpad_digits_and_decimal() {
+        for d in 0..10u32 {
+            // NumLock on: KP_0..KP_9; the base keysym is a navigation key.
+            assert_eq!(key(0xffb0 + d, 0xff9e), Key::Numpad(char::from_digit(d, 10).unwrap()));
+        }
+        assert_eq!(key(0xffae, 0xff9f), Key::Numpad('.')); // KP_Decimal over KP_Delete
+        assert_eq!(key(0xffac, 0xff9f), Key::Numpad(',')); // KP_Separator
+        assert_eq!(key(0xff9f, 0xff9f), Key::Delete); // NumLock off
+        // The digit row stays a plain character.
+        assert_eq!(key('7' as u32, '7' as u32), Key::Char('7'));
+        // The other keypad keys are plain characters.
+        assert_eq!(numpad_key(0xffaa), None); // KP_Multiply
+        assert_eq!(numpad_key(0xffaf), None); // KP_Divide
+        assert_eq!(numpad_key(0xff8d), None); // KP_Enter
     }
 
     #[test]

@@ -43,6 +43,7 @@ members = [
     "crates/rf-http",
     "tools/rf-inspect",
     "apps/modeler",
+    "apps/modeler/crates/mesh",
     "apps/vterm",
     "apps/nodegraph",
     "apps/multiwindow",

@@ -86,6 +86,8 @@
 //!   `invalidateCharacterCoordinates`;
 //! - scrolling and gestures: `scrollingDeltaX/Y`, `hasPreciseScrollingDeltas`,
 //!   `phase`, `momentumPhase`, `magnification`;
+//! - pointer lock: `CGAssociateMouseAndMouseCursorPosition` (CoreGraphics),
+//!   `+[NSCursor hide]` and `unhide`, `-[NSEvent deltaX]` and `deltaY`;
 //! - cursors: the `NSCursor` class cursors, and
 //!   `+[NSCursor frameResizeCursorFromPosition:inDirections:]` (macOS 15;
 //!   older systems have no public diagonal resize cursor and get the arrow);
@@ -331,6 +333,8 @@ pub(super) struct WindowState {
     pub mod_keys: Cell<u8>,
     pub cursor: Cell<CursorIcon>,
     pub pointer_inside: Cell<bool>,
+    /// `Window::set_pointer_lock` is on (see `view::lock_pointer`).
+    pub pointer_lock: Cell<bool>,
     /// The last mouse-down or drag `NSEvent`, retained: a drag out of the
     /// window must name the event that started it.
     pub last_mouse: Cell<Id>,
@@ -693,6 +697,7 @@ impl BackendImpl for MacosBackend {
                 mod_keys: Cell::new(0),
                 cursor: Cell::new(CursorIcon::Default),
                 pointer_inside: Cell::new(false),
+                pointer_lock: Cell::new(false),
                 last_mouse: Cell::new(NIL),
                 ime_allowed: Cell::new(false),
                 ime_area: Cell::new((0.0, 0.0, 0.0, 0.0)),
@@ -929,6 +934,18 @@ impl WindowImpl for MacWindow {
         }
     }
 
+    fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        if lock {
+            return view::lock_pointer(&self.st);
+        }
+        view::unlock_pointer(&self.st, false);
+        false
+    }
+
+    fn pointer_locked(&self) -> bool {
+        self.st.pointer_lock.get()
+    }
+
     fn request_redraw(&mut self) {
         self.st.want_redraw();
     }
@@ -1029,6 +1046,7 @@ impl Drop for MacWindow {
         let _pool = Pool::new();
         let st = &self.st;
         st.shared.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, st));
+        view::unlock_pointer(st, false);
         // SAFETY: live objects; main thread. After `detach` no callback
         // reaches the state any more.
         unsafe {

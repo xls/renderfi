@@ -27,12 +27,24 @@
 //!
 //! The window captures the mouse while a button is down, so a drag keeps
 //! getting moves (and the button release) outside the window.
+//!
+//! ## Pointer lock
+//!
+//! `Window::set_pointer_lock` holds the cursor on one pixel (`ClipCursor`
+//! with a 1x1 rectangle), shows no cursor there (`WM_SETCURSOR` sets
+//! none), and asks for raw mouse input (`RegisterRawInputDevices`, usage
+//! page 1, usage 2) for the time of the lock. `WM_INPUT` then brings the
+//! mouse's own moves, without acceleration (`pointer_lock::RawMouse`
+//! turns the packets into deltas). Windows forgets the clip when windows
+//! move, so it is set again after a move or a resize. `WM_KILLFOCUS`
+//! ends the lock. At unlock the cursor goes back where it was.
 
 use std::cell::Cell;
 
 use super::ffi::*;
 use super::window::WindowState;
 use crate::backend::WHEEL_NOTCH_PX;
+use crate::backend::pointer_lock::{MOUSE_VIRTUAL_DESKTOP, RawMouse};
 use crate::keysym::is_text;
 use crate::utf16::Utf16Decoder;
 use crate::vkey::{VK_CONTROL, VK_LWIN, VK_MENU, VK_PACKET, VK_PROCESSKEY, VK_RCONTROL, VK_RMENU, VK_RWIN, VK_SHIFT, key_from_vk};
@@ -64,6 +76,18 @@ pub struct InputState {
     decoder: Cell<Utf16Decoder>,
     /// AltGr is down.
     altgr: Cell<bool>,
+    /// The pointer lock: where the cursor was on the screen when the lock
+    /// started (it goes back there). `None`: not locked.
+    lock: Cell<Option<POINT>>,
+    /// Turns the raw mouse packets of a lock into moves.
+    raw_mouse: Cell<RawMouse>,
+}
+
+/// What `RegisterRawInputDevices` takes for the mouse: start sending
+/// `WM_INPUT` to `target`, or stop (`target` 0).
+fn raw_mouse_device(target: HWND) -> RAWINPUTDEVICE {
+    let flags = if target == 0 { RIDEV_REMOVE } else { 0 };
+    RAWINPUTDEVICE { usUsagePage: HID_USAGE_PAGE_GENERIC, usUsage: HID_USAGE_GENERIC_MOUSE, dwFlags: flags, hwndTarget: target }
 }
 
 impl InputState {
@@ -88,6 +112,105 @@ impl WindowState {
             ctrl: key_down(if altgr { VK_RCONTROL } else { VK_CONTROL }),
             alt: key_down(if altgr { VK_LMENU } else { VK_MENU }),
             logo: key_down(VK_LWIN) || key_down(VK_RWIN),
+        }
+    }
+
+    pub(super) fn pointer_locked(&self) -> bool {
+        self.input.lock.get().is_some()
+    }
+
+    /// See `Window::set_pointer_lock`.
+    pub(super) fn lock_pointer(&self) -> bool {
+        if self.pointer_locked() {
+            return true;
+        }
+        let hwnd = self.hwnd();
+        let mut start = POINT::default();
+        // SAFETY: plain calls with valid pointers to locals.
+        unsafe {
+            // Only the window with the keyboard focus: losing the focus
+            // is what ends a lock.
+            if hwnd == 0 || GetFocus() != hwnd || GetCursorPos(&mut start) == 0 {
+                return false;
+            }
+            if RegisterRawInputDevices(&raw_mouse_device(hwnd), 1, size_of::<RAWINPUTDEVICE>() as u32) == 0 {
+                return false;
+            }
+        }
+        self.input.lock.set(Some(start));
+        self.input.raw_mouse.set(RawMouse::default());
+        self.clip_cursor();
+        // SAFETY: no cursor is a valid cursor.
+        unsafe { SetCursor(0) };
+        true
+    }
+
+    /// Holds the cursor of a locked pointer on one pixel: where it is,
+    /// or the middle of the client area when it is not over it (then the
+    /// mouse buttons would go to another window). Called again after the
+    /// window moved or changed its size, because Windows drops the clip
+    /// then.
+    pub(super) fn clip_cursor(&self) {
+        if !self.pointer_locked() {
+            return;
+        }
+        let hwnd = self.hwnd();
+        let mut at = POINT::default();
+        // SAFETY: valid pointers to locals; our own window.
+        unsafe {
+            GetCursorPos(&mut at);
+            let mut inside = at;
+            ScreenToClient(hwnd, &mut inside);
+            if !self.in_client(inside.x, inside.y) {
+                let (w, h) = self.client.get();
+                at = POINT { x: w as i32 / 2, y: h as i32 / 2 };
+                ClientToScreen(hwnd, &mut at);
+            }
+            ClipCursor(&RECT { left: at.x, top: at.y, right: at.x + 1, bottom: at.y + 1 });
+        }
+    }
+
+    /// Ends the pointer lock, if there is one: the cursor is free, back
+    /// where it was, and shows again. `by_system`: the app did not ask
+    /// for it, so it is told.
+    pub(super) fn unlock_pointer(&self, by_system: bool) {
+        let Some(start) = self.input.lock.take() else { return };
+        // SAFETY: a null rectangle frees the cursor; the other calls take
+        // plain values.
+        unsafe {
+            ClipCursor(std::ptr::null());
+            RegisterRawInputDevices(&raw_mouse_device(0), 1, size_of::<RAWINPUTDEVICE>() as u32);
+            SetCursorPos(start.x, start.y);
+            SetCursor(self.cursor.get());
+        }
+        if by_system {
+            self.push(Event::PointerLockChanged { window: self.id(), locked: false });
+        }
+    }
+
+    /// `WM_INPUT`: one raw mouse packet while the pointer is locked.
+    pub(super) fn on_raw_input(&self, lparam: LPARAM) {
+        if !self.pointer_locked() {
+            return;
+        }
+        let mut raw = RAWINPUT::default();
+        let mut size = size_of::<RAWINPUT>() as u32;
+        // SAFETY: `raw` is a buffer of `size` bytes. A packet that does
+        // not fit (not a mouse) makes the call fail.
+        let read = unsafe { GetRawInputData(lparam, RID_INPUT, (&raw mut raw).cast(), &mut size, size_of::<RAWINPUTHEADER>() as u32) };
+        if read == u32::MAX || raw.header.dwType != RIM_TYPEMOUSE {
+            return;
+        }
+        let mouse = raw.mouse;
+        // What the positions of a tablet or a remote desktop span.
+        let (cx, cy) = if mouse.usFlags & MOUSE_VIRTUAL_DESKTOP != 0 { (SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN) } else { (SM_CXSCREEN, SM_CYSCREEN) };
+        // SAFETY: reads two system numbers.
+        let screen = unsafe { (GetSystemMetrics(cx), GetSystemMetrics(cy)) };
+        let mut decoder = self.input.raw_mouse.get();
+        let delta = decoder.delta(mouse.usFlags, mouse.lLastX, mouse.lLastY, screen);
+        self.input.raw_mouse.set(decoder);
+        if let Some((dx, dy)) = delta {
+            self.push(Event::PointerDelta { window: self.id(), dx, dy });
         }
     }
 
@@ -213,7 +336,11 @@ impl WindowState {
                     input.tracking.set(unsafe { TrackMouseEvent(&mut track) } != 0);
                 }
                 input.hovered.set(true);
-                self.push(Event::PointerMoved { window: id, x, y });
+                // A locked pointer has no position (its moves come as
+                // `WM_INPUT`).
+                if !self.pointer_locked() {
+                    self.push(Event::PointerMoved { window: id, x, y });
+                }
             }
             WM_MOUSELEAVE => {
                 input.tracking.set(false);

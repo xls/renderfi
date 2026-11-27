@@ -19,6 +19,7 @@ mod access;
 mod assets;
 mod pool;
 pub mod canvas;
+mod anchor;
 mod animate;
 mod builder;
 mod component;
@@ -45,6 +46,7 @@ mod targets;
 mod vectors;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
+pub use anchor::Anchor3d;
 pub use animate::Easing;
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};

@@ -182,14 +182,21 @@ pub fn load_app(ui: &mut Ui, files: impl AssetSource, name: &str, theme: &str, l
 }
 // endregion
 
+/// Stands in for the modeler's `<viewport-3d>` (apps/modeler/src/viewport.rs).
+struct EmptyView;
+
+impl renderfi::NativeWidget for EmptyView {
+    fn paint(&mut self, _cx: &mut renderfi::WidgetCx, _p: &mut renderfi::native::Painter) {}
+}
+
 fn app_files() {
     let mut ui = Ui::new();
     rf_widgets::dock::register(&mut ui).unwrap();
     rf_widgets::register(&mut ui).unwrap();
     rf_timeline::register(&mut ui).unwrap(); // the modeler's timeline panel
-    for view in ["top", "front", "right", "persp"] {
-        ui.set_image(&format!("view-{view}-3d"), 1, 1, vec![0xFF2A_2D33]); // the modeler's 3D views
-    }
+    // the modeler's 3D views are a widget type of that app: here an empty stand-in
+    let props = vec![renderfi::native::prop("view", renderfi::Kind::String, "persp"), renderfi::native::prop("shading", renderfi::Kind::String, "solid")];
+    ui.register_native("viewport-3d", "box", props, &[], |_| Box::new(EmptyView)).unwrap();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/modeler");
     load_app(&mut ui, DirAssets::new(dir), "modeler", "light", "de").unwrap();
     let mut widgets = rf_widgets::Widgets::new(&mut ui).unwrap();

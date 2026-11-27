@@ -48,12 +48,22 @@ pub fn named_key(vk: u32) -> Option<Key> {
     })
 }
 
-/// The character of a keypad key (NumLock on). With NumLock off Windows
-/// sends the navigation keys (`VK_HOME`, ...) instead, so the keypad
+/// The number pad keys that are [`Key::Numpad`] (NumLock on): the digits
+/// and the decimal key. `base` is the key's character on the layout: it
+/// decides between `.` and `,` for the decimal key.
+fn numpad_key(vk: u32, base: Option<char>) -> Option<Key> {
+    match vk {
+        0x60..=0x69 => char::from_u32(vk - 0x60 + '0' as u32).map(Key::Numpad), // VK_NUMPAD0..9
+        0x6E => Some(Key::Numpad(if base == Some(',') { ',' } else { '.' })),   // VK_DECIMAL
+        _ => None,
+    }
+}
+
+/// The character of the other keypad keys. With NumLock off Windows sends
+/// the navigation keys (`VK_HOME`, ...) for the digits, so the keypad
 /// follows NumLock like on Linux.
 fn keypad_char(vk: u32) -> Option<char> {
     match vk {
-        0x60..=0x69 => char::from_u32(vk - 0x60 + '0' as u32), // VK_NUMPAD0..9
         0x6A => Some('*'),
         0x6B => Some('+'),
         0x6D => Some('-'),
@@ -67,9 +77,10 @@ fn keypad_char(vk: u32) -> Option<char> {
 /// `base` is the key's character on the current layout without modifiers
 /// (`MapVirtualKeyW` with `MAPVK_VK_TO_CHAR`), so shortcuts see `Char('1')`
 /// plus the shift modifier, like on the other backends. Letters become
-/// lowercase.
+/// lowercase. The digits and the decimal key of the number pad become
+/// [`Key::Numpad`].
 pub fn key_from_vk(vk: u32, base: Option<char>) -> Key {
-    if let Some(k) = named_key(vk) {
+    if let Some(k) = named_key(vk).or_else(|| numpad_key(vk, base)) {
         return k;
     }
     match keypad_char(vk).or(base).filter(|c| !c.is_control()) {
@@ -123,10 +134,26 @@ mod tests {
 
     #[test]
     fn keypad() {
-        assert_eq!(key_from_vk(0x67, None), Key::Char('7'));
+        assert_eq!(key_from_vk(0x67, None), Key::Numpad('7'));
         assert_eq!(key_from_vk(0x6B, Some('+')), Key::Char('+'));
+        assert_eq!(key_from_vk(0x6F, None), Key::Char('/'));
+    }
+
+    #[test]
+    fn numpad_digits_and_decimal() {
+        for d in 0..10u32 {
+            // MapVirtualKeyW gives the digit as the base character
+            let c = char::from_digit(d, 10).unwrap();
+            assert_eq!(key_from_vk(0x60 + d, Some(c)), Key::Numpad(c));
+        }
         // VK_DECIMAL: the layout decides between '.' and ','
-        assert_eq!(key_from_vk(0x6E, Some(',')), Key::Char(','));
+        assert_eq!(key_from_vk(0x6E, Some('.')), Key::Numpad('.'));
+        assert_eq!(key_from_vk(0x6E, Some(',')), Key::Numpad(','));
+        assert_eq!(key_from_vk(0x6E, None), Key::Numpad('.'));
+        // The digit row stays a plain character.
+        assert_eq!(key_from_vk('7' as u32, Some('7')), Key::Char('7'));
+        // NumLock off: Windows sends the navigation keys.
+        assert_eq!(key_from_vk(0x24, None), Key::Home);
     }
 
     #[test]

@@ -71,6 +71,20 @@
 //! text, so `delete_surrounding_text` is ignored. The serial of `done` is
 //! not checked: the protocol says to apply the text anyway.
 //!
+//! # Pointer lock
+//!
+//! `zwp_pointer_constraints_v1.lock_pointer` holds the pointer, and a
+//! `zwp_relative_pointer_v1` (made for the time of the lock only, so its
+//! events wake nobody otherwise) sends the motion; we pass on the values
+//! without pointer acceleration. The lock is `oneshot`: when the
+//! compositor ends it (the window lost the focus), it stays ended, and
+//! the app gets `PointerLockChanged`. A `persistent` lock would come back
+//! by itself when the pointer returns, in the middle of whatever the user
+//! does then. The compositor does not hide the cursor of a locked
+//! pointer, so we set an empty cursor while the lock is active (only with
+//! `wp_cursor_shape_v1`: without it we could not bring the cursor back).
+//! At unlock the pointer goes where it was (`set_cursor_position_hint`).
+//!
 //! # Not done yet
 //!
 //! - No client-side decorations. We ask for server-side ones
@@ -144,10 +158,12 @@ enum Kind {
     PrimarySource,
     Popup,
     Exported,
+    LockedPointer,
+    RelativePointer,
     Presentation,
     Feedback,
 }
-const KINDS: [Kind; 23] = [
+const KINDS: [Kind; 25] = [
     Kind::Registry,
     Kind::WmBase,
     Kind::Seat,
@@ -169,6 +185,8 @@ const KINDS: [Kind; 23] = [
     Kind::PrimarySource,
     Kind::Popup,
     Kind::Exported,
+    Kind::LockedPointer,
+    Kind::RelativePointer,
     Kind::Presentation,
     Kind::Feedback,
 ];
@@ -593,6 +611,21 @@ struct TextInput {
     preedit: Preedit,
 }
 
+/// A pointer lock (`Window::set_pointer_lock`). One at a time: a seat has
+/// one pointer.
+struct PointerLock {
+    window: WindowId,
+    /// `zwp_locked_pointer_v1`.
+    locked: *mut wl_proxy,
+    /// `zwp_relative_pointer_v1`: the motion while locked.
+    relative: *mut wl_proxy,
+    /// The compositor holds the pointer now (`locked` came, `unlocked`
+    /// did not).
+    active: bool,
+    /// Where the pointer was in the window when the lock became active.
+    at: Option<(f32, f32)>,
+}
+
 struct Repeat {
     window: WindowId,
     keycode: u32,
@@ -619,6 +652,11 @@ struct Conn {
     cursor_manager: *mut wl_proxy,
     /// `zxdg_exporter_v2` (xdg-foreign), or null.
     exporter: *mut wl_proxy,
+    /// `zwp_pointer_constraints_v1` and `zwp_relative_pointer_manager_v1`
+    /// (the pointer lock needs both), or null.
+    pointer_constraints: *mut wl_proxy,
+    relative_manager: *mut wl_proxy,
+    lock: Option<PointerLock>,
     pointer: *mut wl_proxy,
     keyboard: *mut wl_proxy,
     cursor_device: *mut wl_proxy,
@@ -1116,6 +1154,115 @@ impl Conn {
                     self.windows[i].export_handle = Some(portal_handle(handle));
                 }
             }
+            Kind::LockedPointer => self.on_locked_pointer(raw),
+            Kind::RelativePointer => {
+                // utime_hi, utime_lo, dx, dy, dx_unaccel, dy_unaccel
+                if let (p::zwp_relative_pointer_v1::EV_RELATIVE_MOTION, [_, _, _, _, Arg::Fixed(dx), Arg::Fixed(dy)]) = (raw.opcode, raw.args.as_slice())
+                    && let Some(lock) = self.lock.as_ref().filter(|l| l.active && l.relative == raw.proxy)
+                {
+                    self.events.push(Event::PointerDelta { window: lock.window, dx: *dx, dy: *dy });
+                }
+            }
+        }
+    }
+
+    // -- pointer lock -------------------------------------------------------
+
+    fn pointer_locked(&self, id: WindowId) -> bool {
+        self.lock.as_ref().is_some_and(|l| l.window == id)
+    }
+
+    /// See `Window::set_pointer_lock`. True when the lock is asked for (the
+    /// compositor confirms with `locked`) or held already.
+    fn lock_pointer(&mut self, id: WindowId) -> bool {
+        if self.pointer_locked(id) {
+            return true;
+        }
+        let Some(i) = self.win_index(id) else { return false };
+        if self.dead || self.pointer.is_null() || self.pointer_constraints.is_null() || self.relative_manager.is_null() {
+            return false;
+        }
+        // the lock of another window ends: there is one pointer
+        self.end_lock(true);
+        // zwp_pointer_constraints_v1.lock_pointer(id: new_id, surface: object,
+        //     pointer: object, region: ?object, lifetime: uint)
+        // No region: the whole surface.
+        let lifetime = uint(p::zwp_pointer_constraints_v1::LIFETIME_ONESHOT);
+        let args = &mut [new_id(), obj(self.windows[i].surface), obj(self.pointer), obj(ptr::null_mut()), lifetime];
+        let locked =
+            self.send_new(self.pointer_constraints, p::zwp_pointer_constraints_v1::REQ_LOCK_POINTER, &p::zwp_locked_pointer_v1::INTERFACE.0, None, args);
+        if locked.is_null() {
+            return false;
+        }
+        self.listen(locked, Kind::LockedPointer);
+        // zwp_relative_pointer_manager_v1.get_relative_pointer(id: new_id, pointer: object)
+        let relative = self.send_new(
+            self.relative_manager,
+            p::zwp_relative_pointer_manager_v1::REQ_GET_RELATIVE_POINTER,
+            &p::zwp_relative_pointer_v1::INTERFACE.0,
+            None,
+            &mut [new_id(), obj(self.pointer)],
+        );
+        self.listen(relative, Kind::RelativePointer);
+        self.lock = Some(PointerLock { window: id, locked, relative, active: false, at: None });
+        self.flush();
+        trace!("wayland: pointer lock asked for window {}", id.0);
+        true
+    }
+
+    /// Ends the pointer lock, if there is one: the pointer is free again
+    /// and the cursor shows. `by_system`: the app did not ask for it, so
+    /// it is told.
+    fn end_lock(&mut self, by_system: bool) {
+        let Some(lock) = self.lock.take() else { return };
+        if lock.active
+            && let Some((x, y)) = lock.at
+            && let Some(i) = self.win_index(lock.window)
+        {
+            // Where the pointer goes when the lock ends: where it was.
+            // The hint is surface state, so it needs a commit.
+            // zwp_locked_pointer_v1.set_cursor_position_hint(surface_x: fixed, surface_y: fixed)
+            self.send(lock.locked, p::zwp_locked_pointer_v1::REQ_SET_CURSOR_POSITION_HINT, &mut [fixed(x as f64), fixed(y as f64)]);
+            self.send(self.windows[i].surface, p::wl_surface::REQ_COMMIT, &mut []);
+        }
+        self.send_destroy(lock.relative, p::zwp_relative_pointer_v1::REQ_DESTROY);
+        self.send_destroy(lock.locked, p::zwp_locked_pointer_v1::REQ_DESTROY);
+        // the window's cursor again (`self.lock` is empty now)
+        self.apply_cursor(lock.window);
+        if by_system {
+            self.events.push(Event::PointerLockChanged { window: lock.window, locked: false });
+        }
+        self.flush();
+        trace!("wayland: pointer lock of window {} ended (by the system: {by_system})", lock.window.0);
+    }
+
+    /// Ends the lock of window `id` because the window lost the focus.
+    fn end_lock_of(&mut self, id: WindowId) {
+        if self.pointer_locked(id) {
+            self.end_lock(true);
+        }
+    }
+
+    fn on_locked_pointer(&mut self, raw: Raw) {
+        use p::zwp_locked_pointer_v1 as ev;
+        let Some(lock) = self.lock.as_mut().filter(|l| l.locked == raw.proxy) else { return };
+        let window = lock.window;
+        match raw.opcode {
+            ev::EV_LOCKED => {
+                lock.active = true;
+                lock.at = (self.pointer_focus == Some(window)).then_some(self.pointer_pos);
+                // hides the cursor
+                self.apply_cursor(window);
+                self.flush();
+                self.events.push(Event::PointerLockChanged { window, locked: true });
+                trace!("wayland: pointer locked to window {}", window.0);
+            }
+            ev::EV_UNLOCKED => {
+                // A oneshot lock is over for good now.
+                lock.active = false;
+                self.end_lock(true);
+            }
+            _ => {}
         }
     }
 
@@ -1268,6 +1415,12 @@ impl Conn {
                     "zxdg_exporter_v2" if self.exporter.is_null() => {
                         self.exporter = bind(&p::zxdg_exporter_v2::INTERFACE.0, 1);
                     }
+                    "zwp_pointer_constraints_v1" if self.pointer_constraints.is_null() => {
+                        self.pointer_constraints = bind(&p::zwp_pointer_constraints_v1::INTERFACE.0, 1);
+                    }
+                    "zwp_relative_pointer_manager_v1" if self.relative_manager.is_null() => {
+                        self.relative_manager = bind(&p::zwp_relative_pointer_manager_v1::INTERFACE.0, 1);
+                    }
                     "wp_presentation" if self.presentation.is_null() => {
                         self.presentation = bind(&p::wp_presentation::INTERFACE.0, 2);
                         self.listen(self.presentation, Kind::Presentation);
@@ -1378,6 +1531,8 @@ impl Conn {
     }
 
     fn drop_pointer(&mut self) {
+        // the lock is on this pointer
+        self.end_lock(true);
         self.send_destroy(self.cursor_device, p::wp_cursor_shape_device_v1::REQ_DESTROY);
         self.cursor_device = ptr::null_mut();
         if self.version(self.pointer) >= 3 {
@@ -1400,6 +1555,7 @@ impl Conn {
         self.keyboard = ptr::null_mut();
         self.repeat = None;
         if let Some(window) = self.keyboard_focus.take() {
+            self.end_lock_of(window);
             self.events.push(Event::Focused { window, focused: false });
         }
     }
@@ -1517,6 +1673,9 @@ impl Conn {
                 self.repeat = None;
                 self.xkb.reset_compose();
                 if let Some(window) = self.keyboard_focus.take() {
+                    // most compositors end the lock themselves here; this
+                    // makes it the rule
+                    self.end_lock_of(window);
                     self.events.push(Event::Focused { window, focused: false });
                 }
             }
@@ -1724,6 +1883,13 @@ impl Conn {
             return;
         }
         let Some(i) = self.win_index(window) else { return };
+        if self.lock.as_ref().is_some_and(|l| l.active && l.window == window) {
+            // A locked pointer shows no cursor: a cursor without a surface.
+            // wl_pointer.set_cursor(serial: uint, surface: ?object, hotspot_x: int, hotspot_y: int)
+            let args = &mut [uint(self.enter_serial), obj(ptr::null_mut()), int(0), int(0)];
+            self.send(self.pointer, p::wl_pointer::REQ_SET_CURSOR, args);
+            return;
+        }
         // wp_cursor_shape_device_v1.set_shape(serial: uint, shape: uint)
         let args = &mut [uint(self.enter_serial), uint(cursor_shape(self.windows[i].cursor))];
         self.send(self.cursor_device, p::wp_cursor_shape_device_v1::REQ_SET_SHAPE, args);
@@ -2097,6 +2263,10 @@ impl Conn {
 
     fn destroy_window(&mut self, id: WindowId) {
         let Some(i) = self.win_index(id) else { return };
+        if self.pointer_locked(id) {
+            // before its surface goes; nobody is left to tell
+            self.end_lock(false);
+        }
         let mut w = self.windows.remove(i);
         self.destroy_window_objects(&mut w);
         // popups still waiting for this window never open: close them
@@ -2241,7 +2411,13 @@ impl Drop for Conn {
         for proxy in self.data_proxies() {
             self.free_proxy(proxy);
         }
+        let lock = self.lock.take();
+        for proxy in lock.iter().flat_map(|l| [l.relative, l.locked]) {
+            self.free_proxy(proxy);
+        }
         let proxies = [
+            self.relative_manager,
+            self.pointer_constraints,
             self.text_input,
             self.text_input_manager,
             self.primary_device,
@@ -2334,6 +2510,9 @@ impl WaylandBackend {
             decoration_manager: ptr::null_mut(),
             cursor_manager: ptr::null_mut(),
             exporter: ptr::null_mut(),
+            pointer_constraints: ptr::null_mut(),
+            relative_manager: ptr::null_mut(),
+            lock: None,
             pointer: ptr::null_mut(),
             keyboard: ptr::null_mut(),
             cursor_device: ptr::null_mut(),
@@ -2392,14 +2571,15 @@ impl WaylandBackend {
         }
         trace!(
             "wayland: connected (viewporter: {}, fractional scale: {}, server decorations: {}, cursor shapes: {}, \
-             clipboard: {}, primary selection: {}, text input: {})",
+             clipboard: {}, primary selection: {}, text input: {}, pointer lock: {})",
             !conn.viewporter.is_null(),
             !conn.fractional_manager.is_null(),
             !conn.decoration_manager.is_null(),
             !conn.cursor_manager.is_null(),
             !conn.data_device.is_null(),
             !conn.primary_device.is_null(),
-            !conn.text_input.is_null()
+            !conn.text_input.is_null(),
+            !conn.pointer_constraints.is_null() && !conn.relative_manager.is_null()
         );
         let appearance = Watcher::new(wake.clone());
         Ok(WaylandBackend { conn: Rc::new(RefCell::new(conn)), wake, appearance })
@@ -2571,6 +2751,21 @@ impl WindowImpl for WaylandWindow {
             conn.apply_cursor(self.id);
             conn.flush();
         }
+    }
+
+    fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        let mut conn = self.conn.borrow_mut();
+        if lock {
+            return conn.lock_pointer(self.id);
+        }
+        if conn.pointer_locked(self.id) {
+            conn.end_lock(false);
+        }
+        false
+    }
+
+    fn pointer_locked(&self) -> bool {
+        self.conn.borrow().pointer_locked(self.id)
     }
 
     fn request_redraw(&mut self) {
