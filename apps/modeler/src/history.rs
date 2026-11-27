@@ -87,6 +87,7 @@ impl Command<Modeler> for TimelineEdit {
     }
 }
 
+// region: doc-step
 /// An edit of the document (doc.rs): the state before and after it.
 /// Undo and redo show one of the two. The states share their meshes, so
 /// a step costs only what the edit changed.
@@ -114,6 +115,7 @@ impl Command<Modeler> for DocStep {
         std::mem::size_of::<Self>() + (before.len() + after.len()) * 256 + changed.sum::<usize>()
     }
 }
+// endregion
 
 /// The modeler's undo history and its Edit menu.
 pub struct History {
@@ -151,6 +153,7 @@ impl History {
         false
     }
 
+    // region: take-doc-steps
     /// Take the document's finished edits: each becomes one step.
     pub fn take_doc_steps(&mut self, doc: &Shared) {
         let steps = std::mem::take(&mut doc.lock().unwrap_or_else(|e| e.into_inner()).outbox);
@@ -160,6 +163,7 @@ impl History {
             self.stack.seal();
         }
     }
+    // endregion
 
     /// The timeline changed the scene itself and sent the change for undo.
     pub fn timeline_event(&mut self, e: &rf_timeline::Event) {

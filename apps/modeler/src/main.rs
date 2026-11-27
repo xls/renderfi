@@ -24,6 +24,8 @@
 //!   preset); two fingers on a touchpad orbit, a pinch zooms; Alt+1, 3, 7:
 //!   front, right, top (with Ctrl: the other side), Alt+5: perspective or
 //!   orthographic; F: focus on the selection; click the axes in the corner;
+//!   the number pad does the same: 1, 3, 7 (with Ctrl: the other side), 5
+//!   and `.` (focus);
 //!   Shift+F: fly (W A S D Q E, the mouse looks, Esc ends);
 //! - shading: Z opens a pie (or 1 to 4 in object mode): wireframe, solid,
 //!   material, x-ray; each view has its own dropdown;
@@ -119,6 +121,7 @@ fn main() {
     // endregion
     // the widgets (menus, fields, popups, tooltips), and the timeline
     // panel (rf-timeline) with the animation it shows
+    // region: register-viewport
     // the document, and the app's own widget type that shows it: registered
     // before the markup that uses it (`<viewport-3d>`) is loaded
     let doc = doc::Doc::new().shared();
@@ -126,6 +129,7 @@ fn main() {
     // files the user opens are read on a thread by the asset loader
     files::Loader::install(&mut ui);
     let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
+    // endregion
     let mut app = App::new(&mut ui, &mut widgets, &mut timeline, &mut scene, doc);
     ui.set_data("status.backend", format!("backend: {}", renderer.name()));
     // file dialogs and notifications (File > Open…, Save, Export): nothing
@@ -223,6 +227,7 @@ fn main() {
                     app.with_view(&mut ui, None, |v, cx| v.pinch(cx, delta));
                     ui.take_actions()
                 }
+                // region: fly-events
                 // fly mode: the pointer is locked and sends its motion
                 pf::Event::PointerDelta { dx, dy, .. } => {
                     app.with_view(&mut ui, app.fly, |v, cx| v.fly_look(cx, dx, dy));
@@ -232,6 +237,7 @@ fn main() {
                     app.with_view(&mut ui, app.fly, |v, cx| v.stop_flying(cx));
                     ui.take_actions()
                 }
+                // endregion
                 // wheel notches glide, touchpads follow and fling (rf_app::map_event)
                 e @ (pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. }) => rf_app::map_event(&e).map(|i| input(&mut ui, &mut widgets, i)).unwrap_or_default(),
                 pf::Event::Key { key, pressed, mods, .. } => {
@@ -261,7 +267,15 @@ fn main() {
                     }
                     // the 3D view under the pointer gets the key first: its
                     // tools use plain letters (G, R, S, X, Y, Z...)
-                    let in_view = free && map_key(&key).is_some_and(|k| app.view_key(&mut ui, &k, map_mods(mods), pressed));
+                    // The number pad picks the views, as in Blender: the
+                    // viewport has them on Alt+digit. `.` is F (focus),
+                    // but a running tool takes it first for a typed number.
+                    let in_view = free
+                        && match key {
+                            pf::Key::Numpad(c @ ('1' | '3' | '5' | '7')) => app.view_key(&mut ui, &renderfi::Key::Char(c), renderfi::Modifiers { alt: true, ..map_mods(mods) }, pressed),
+                            pf::Key::Numpad('.') => ['.', 'f'].into_iter().any(|c| app.view_key(&mut ui, &renderfi::Key::Char(c), renderfi::Modifiers::default(), pressed)),
+                            _ => map_key(&key).is_some_and(|k| app.view_key(&mut ui, &k, map_mods(mods), pressed)),
+                        };
                     // clipboard in text fields (Cmd on macOS, Ctrl elsewhere)
                     if pressed && mods.command() && ui.editing().is_some() {
                         match key {
@@ -338,6 +352,7 @@ fn main() {
         // finished edits for the undo stack, the panels
         app.dialogs(&mut ui, &mut profiler.profiler);
         app.frame(&mut ui, &mut widgets, &mut timeline, &mut scene);
+        // region: lock-pointer
         // fly mode locks the pointer: the mouse looks around
         if let Some(lock) = app.want_lock.take() {
             let locked = window.set_pointer_lock(lock);
@@ -348,6 +363,7 @@ fn main() {
                 }
             }
         }
+        // endregion
         // what a screen reader asked for, as if the user did it
         let mut asked = access.actions(&mut ui);
         asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut ui, a)); // copy, cut, paste: the app owns the clipboard
@@ -363,7 +379,9 @@ fn main() {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         // 3D views that changed (size, frame, camera) are drawn again
-        let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
+        // (the hover highlight is picked on the GPU when it can read pixels back)
+        let picking = renderer.gpu().is_some_and(|gpu| app.views.pick(&mut ui, scale, gpu));
+        let views_changed = app.views.update(&mut ui, scale, renderer.gpu()) || picking;
         // (and the profiler's own window, when it is in one)
         let profiler_changed = profiler.frame(&mut platform, &renderer, &mut ui);
         // Attach into the panel, a hidden panel goes, the menu's check marks
@@ -485,6 +503,7 @@ impl App {
         app
     }
 
+    // region: view-under-pointer
     /// The 3D view under the pointer.
     fn view_at(&self, ui: &Ui) -> Option<NodeId> {
         let (x, y) = self.pointer;
@@ -504,6 +523,7 @@ impl App {
         let Some(node) = self.fly.or_else(|| self.view_at(ui)) else { return false };
         ui.with_native::<Viewport, _>(node, |v, cx| v.key(cx, key, mods, pressed)).unwrap_or(false)
     }
+    // endregion
 
     /// Answers of the file dialogs and notifications.
     fn dialogs(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler) {
@@ -524,6 +544,7 @@ impl App {
         self.sync(ui, widgets);
     }
 
+    // region: app-sync
     /// Finished edits go to the undo stack, and the panels show the document.
     fn sync(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
         self.history.take_doc_steps(&self.doc);
@@ -532,6 +553,7 @@ impl App {
             doc.trim_caches();
         }
     }
+    // endregion
 
     fn switch_theme(&mut self, ui: &mut Ui) {
         self.theme = if self.theme == "dark" { "light" } else { "dark" };
@@ -644,11 +666,13 @@ impl App {
                         widgets.open_context_menu(ui, menu, self.pointer.0, self.pointer.1).expect("context menu");
                     }
                 }
+                // region: fly-action
                 "view.fly" => {
                     let on = a.payload.as_str() == Some("on");
                     self.fly = on.then_some(a.node);
                     self.want_lock = Some(on);
                 }
+                // endregion
                 _ => {}
             }
             return;

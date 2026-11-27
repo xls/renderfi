@@ -19,10 +19,10 @@
 //!
 //! The document is shared with the app behind a mutex (doc.rs).
 
-use crate::doc::{Doc, Hover, MeshTool, Mode, Shared, SnapTo, Tool};
+use crate::doc::{Doc, Hover, IdMap, MeshTool, Mode, Shared, SnapTo, Tool};
 use crate::gizmo::{self, AXIS_COLORS, Delta, Drag, Frame, Gizmo, Handle, Kind};
 use crate::nav::{AxisView, NavAction, ViewCamera};
-use crate::shading::{self, Floor, GridPlane, Mark, Shading, ViewLook};
+use crate::shading::{self, Floor, GridPlane, Mark, Shading, Surface, ViewLook};
 use mesh::pick::View;
 use mesh::{SelectMode, Vec3};
 use renderfi::native::{Event, Handled, NativeWidget, Painter, Rect, WidgetCx, prop};
@@ -78,6 +78,33 @@ pub struct Viewport {
     pie: Option<(f32, f32)>,
     /// Fly mode: the keys held (W A S D Q E) and the time of the last step.
     fly: Option<(u8, f64)>,
+    /// Picking on the GPU (see `take_id_request`).
+    ids: IdPicking,
+}
+
+/// The state of picking with an id picture on the GPU.
+#[derive(Default)]
+struct IdPicking {
+    /// The renderer can read pixels back (false: pick on the CPU).
+    on: bool,
+    /// The pointer position a pick is wanted for.
+    want: Option<(f32, f32)>,
+    /// What the id picture was drawn for, and what its numbers mean.
+    drawn: Option<(u64, ViewCamera, (u32, u32), IdMap)>,
+    /// The read that is on its way.
+    ticket: Option<u64>,
+}
+
+/// What a view asks the GPU for to pick under the pointer.
+pub struct IdRequest {
+    /// The name of the id picture's render target.
+    pub target: String,
+    /// Its size in device pixels.
+    pub size: (u32, u32),
+    /// The scene to draw into it: `None` when the picture is up to date.
+    pub scene: Option<Scene3d>,
+    /// The pixel to read: x, y, width, height.
+    pub rect: [u32; 4],
 }
 
 const PIE: [(Shading, f32, f32); 4] = [(Shading::Wire, -1.0, 0.0), (Shading::Solid, 1.0, 0.0), (Shading::Material, 0.0, -1.0), (Shading::Xray, 0.0, 1.0)];
@@ -86,6 +113,7 @@ const PIE_RADIUS: f32 = 64.0;
 const AXES_INSET: f32 = 46.0;
 const AXES_RADIUS: f32 = 28.0;
 
+// region: viewport-register
 /// Register the `<viewport-3d view="top|front|right|persp" shading="solid">`
 /// type. Every view shows `doc`.
 pub fn register(ui: &mut Ui, doc: Shared) {
@@ -111,10 +139,12 @@ pub fn register(ui: &mut Ui, doc: Shared) {
             hot: None,
             pie: None,
             fly: None,
+            ids: IdPicking::default(),
         })
     })
     .expect("viewport-3d");
 }
+// endregion
 
 fn poly(points: &[(f32, f32)], close: bool) -> Vec<PathVerb> {
     let mut verbs: Vec<PathVerb> = points.iter().enumerate().map(|(i, &(x, y))| if i == 0 { PathVerb::MoveTo(x, y) } else { PathVerb::LineTo(x, y) }).collect();
@@ -157,6 +187,7 @@ impl Viewport {
 
     // ---- the picture ----------------------------------------------------------
 
+    // region: take-scene
     /// The scene to draw when the picture is out of date: the image name,
     /// its size in device pixels, and the scene. `None`: nothing changed.
     /// Also asks for a repaint of the overlays when the document changed.
@@ -179,6 +210,7 @@ impl Viewport {
         cx.request_repaint();
         Some((self.name.clone(), size.0, size.1, self.scene(&mut doc, size, scale)))
     }
+    // endregion
 
     /// The view as a `Scene3d`: the floor, every visible object in the
     /// view's shading mode, and the overlays of edit mode.
@@ -201,7 +233,9 @@ impl Viewport {
                 _ => Mark::None,
             };
             let (color, specular) = doc.material_look(id);
-            doc.with_parts(id, |parts| shading::object(&mut scene, parts, world.0, &look, mark, color, specular));
+            let texture = if self.shading == Shading::Material { doc.texture(id) } else { None };
+            let surface = Surface { color, specular, texture: texture.as_ref() };
+            doc.with_parts(id, |parts| shading::object(&mut scene, parts, world.0, &look, mark, surface));
             if matches!(mark, Mark::Active | Mark::Selected) {
                 shading::origin(&mut scene, &self.dot, world.0, &look, mark);
             }
@@ -213,8 +247,90 @@ impl Viewport {
         scene
     }
 
+    // ---- picking on the GPU ---------------------------------------------------------
+    //
+    // Hover asks "what is under the pointer" at every pointer move. With a
+    // GPU that can read pixels back, the view draws an id picture (every
+    // object or face in its own flat color) only when the scene or the
+    // camera changed, and reads one pixel per move: the cost does not grow
+    // with the scene. The answer comes a frame later. A click still asks
+    // the CPU (a ray against the BVH): it needs the answer at once.
+
+    /// The renderer can (or cannot) read pixels back.
+    pub fn set_gpu_picking(&mut self, on: bool) {
+        self.ids.on = on;
+    }
+
+    /// The read the view wants now: `None` when the pointer did not move
+    /// or this mode picks on the CPU.
+    pub fn take_id_request(&mut self, cx: &mut WidgetCx, scale: f32) -> Option<IdRequest> {
+        let (x, y) = self.ids.want.take()?;
+        let s = cx.size();
+        let size = (((s.width * scale).round() as u32).max(1), ((s.height * scale).round() as u32).max(1));
+        let doc = self.doc.clone();
+        let mut doc = doc.lock().unwrap_or_else(|e| e.into_inner());
+        let fresh = self.ids.drawn.as_ref().is_some_and(|d| d.0 == doc.revision && d.1 == self.cam && d.2 == size);
+        let scene = if fresh {
+            None
+        } else {
+            let (view, projection) = self.cam.matrices(size.0 as f32 / size.1 as f32);
+            let Some((scene, map)) = doc.id_scene(view.0, projection.0) else {
+                // vertices and edges: the CPU finds them
+                drop(doc);
+                self.cpu_hover(cx, x, y);
+                return None;
+            };
+            self.ids.drawn = Some((doc.revision, self.cam, size, map));
+            Some(scene)
+        };
+        let pixel = |v: f32, max: u32| ((v * scale) as u32).min(max - 1);
+        Some(IdRequest { target: format!("{}-ids", self.name), size, scene, rect: [pixel(x, size.0), pixel(y, size.1), 1, 1] })
+    }
+
+    /// The app sent the request: `ticket` names the answer. `None`: the
+    /// renderer cannot read pixels, so this view picks on the CPU from now on.
+    pub fn id_requested(&mut self, cx: &mut WidgetCx, ticket: Option<u64>) {
+        self.ids.ticket = ticket;
+        if ticket.is_none() {
+            self.ids.on = false;
+            self.ids.drawn = None;
+            let (x, y) = self.pointer;
+            self.cpu_hover(cx, x, y);
+        } else {
+            // the answer comes with a later frame: ask for one
+            cx.request_frame();
+        }
+    }
+
+    /// The pixel of a read arrived. True when it was this view's.
+    pub fn id_result(&mut self, cx: &mut WidgetCx, ticket: u64, pixels: &[u32]) -> bool {
+        if self.ids.ticket != Some(ticket) {
+            return false;
+        }
+        self.ids.ticket = None;
+        if let (Some(&pixel), Some((.., map)), Action::None) = (pixels.first(), &self.ids.drawn, &self.action) {
+            let hover = if self.hot.is_some() { Hover::None } else { map.hover(pixel) };
+            if self.lock().set_hover(hover) {
+                cx.request_repaint();
+            }
+        }
+        true
+    }
+
+    /// Find what is under the pointer on the CPU and remember it.
+    fn cpu_hover(&mut self, cx: &mut WidgetCx, x: f32, y: f32) {
+        let (view, xray) = (self.pick_view(cx), self.xray());
+        let mut doc = self.lock();
+        let hover = if self.hot.is_some() { Hover::None } else { doc.pick(&view, x, y, xray) };
+        if doc.set_hover(hover) {
+            drop(doc);
+            cx.request_repaint();
+        }
+    }
+
     // ---- what the app asks for ---------------------------------------------------
 
+    // region: set-shading
     pub fn set_shading(&mut self, cx: &mut WidgetCx, shading: Shading) {
         if self.shading != shading {
             self.shading = shading;
@@ -223,6 +339,7 @@ impl Viewport {
             cx.request_repaint();
         }
     }
+    // endregion
 
     /// Look along an axis (the number pad views).
     pub fn set_axis(&mut self, cx: &mut WidgetCx, axis: AxisView) {
@@ -301,6 +418,7 @@ impl Viewport {
         self.begin_drag(cx, kind, handle, None, label, false)
     }
 
+    // region: update-drag
     fn update_drag(&mut self, cx: &mut WidgetCx, ctrl: bool) {
         let (cam, view, (x, y)) = (self.camera(cx), self.pick_view(cx), self.pointer);
         let doc = self.doc.clone();
@@ -324,7 +442,9 @@ impl Viewport {
         doc.status = format!("{}{typed}   X Y Z: axis · Shift+X Y Z: plane · Ctrl: snap · 0-9: type a value · Enter: confirm · Esc: cancel", delta.describe(&drag.frame));
         cx.request_repaint();
     }
+    // endregion
 
+    // region: end-action
     fn end_action(&mut self, cx: &mut WidgetCx, commit: bool) {
         let mut doc = self.lock();
         match &self.action {
@@ -341,6 +461,7 @@ impl Viewport {
         self.action = Action::None;
         cx.request_repaint();
     }
+    // endregion
 
     fn update_amount(&mut self, cx: &mut WidgetCx) {
         let Action::Amount { x, typed } = &self.action else { return };
@@ -445,6 +566,7 @@ impl Viewport {
                     self.action = Action::Nav(NavAction::Orbit, (x, y));
                     return;
                 }
+                // region: press-gizmo
                 // a handle of the gizmo
                 if let Some((kind, handle)) = self.gizmo(cx).and_then(|g| Some((g.kind, g.hit(&self.camera(cx), x, y)?))) {
                     let label = match kind {
@@ -457,6 +579,7 @@ impl Viewport {
                     }
                 }
                 self.action = Action::Press { x, y, extend: mods.shift, lasso: mods.ctrl };
+                // endregion
             }
             PointerButton::Secondary if mods.shift => {
                 // Shift + right click: the 3D cursor goes to the surface, or to the ground
@@ -513,15 +636,16 @@ impl Viewport {
                 }
                 // hover: the gizmo first, then what a click would select
                 let hot = self.gizmo(cx).and_then(|g| g.hit(&self.camera(cx), x, y));
-                let view = self.pick_view(cx);
-                let xray = self.xray();
-                let mut doc = self.lock();
-                let hover = if hot.is_some() { Hover::None } else { doc.pick(&view, x, y, xray) };
-                let changed = doc.set_hover(hover);
-                drop(doc);
-                if changed || hot != self.hot {
+                if hot != self.hot {
                     self.hot = hot;
                     cx.request_repaint();
+                }
+                // x-ray picks through the mesh: the id picture has only what is in front
+                if self.ids.on && !self.xray() {
+                    self.ids.want = Some((x, y));
+                    cx.request_frame();
+                } else {
+                    self.cpu_hover(cx, x, y);
                 }
             }
         }
@@ -595,6 +719,7 @@ impl Viewport {
             cx.request_repaint();
             return true;
         }
+        // region: drag-keys
         // a running tool takes every key
         match &mut self.action {
             Action::Drag { drag, .. } => {
@@ -615,6 +740,7 @@ impl Viewport {
                 }
                 return true;
             }
+        // endregion
             Action::Amount { typed, .. } => {
                 match (key, ch) {
                     (Key::Enter, _) => self.end_action(cx, true),
@@ -670,11 +796,13 @@ impl Viewport {
                 d.set_mode(next);
             }
             (Key::Home, ..) | (_, Some('f'), false, false, false) => self.focus_selection(cx),
+            // region: fly-start
             (_, Some('f'), false, true, false) => {
                 self.fly = Some((0, cx.time()));
                 cx.emit("view.fly", "on");
                 cx.request_frame();
             }
+            // endregion
             (_, Some('g'), false, false, false) if has_selection => return self.begin_key_tool(cx, Kind::Move),
             (_, Some('r'), false, false, false) if has_selection => return self.begin_key_tool(cx, Kind::Rotate),
             (_, Some('s'), false, false, false) if has_selection => return self.begin_key_tool(cx, Kind::Scale),
@@ -815,7 +943,7 @@ impl Viewport {
         style.color = 0xFFF0_F0F0;
         p.fill(gizmo::circle(px, py, 14.0), 0x8800_0000);
         for (i, (shading, dx, dy)) in PIE.iter().enumerate() {
-            let label = format!("{}  {}", i + 1, shading.name());
+            let label = format!("{}  {}", i + 1, shading.label());
             let w = p.text_layout(&label, &style, None).width() + 20.0;
             let (x, y) = (px + dx * (PIE_RADIUS + w * 0.5 * dx.abs()) - w * 0.5, py + dy * PIE_RADIUS - 12.0);
             let active = *shading == self.shading;
@@ -827,6 +955,7 @@ impl Viewport {
 }
 
 impl NativeWidget for Viewport {
+    // region: paint-overlays
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         let s = cx.size();
         p.push_clip(Rect::new(0.0, 0.0, s.width, s.height), 0.0);
@@ -848,6 +977,7 @@ impl NativeWidget for Viewport {
             p.line(x, y - 11.0, x, y + 11.0, 0xFFF0_F0F0, 1.0);
         }
         drop(doc);
+    // endregion
         match &self.action {
             Action::Drag { drag, .. } => {
                 // the axis or the pivot of the running tool
@@ -864,6 +994,7 @@ impl NativeWidget for Viewport {
                     }
                 }
             }
+            // region: paint-tools
             Action::Box { x, y, .. } => {
                 let r = Rect::new(x.min(self.pointer.0), y.min(self.pointer.1), (self.pointer.0 - x).abs(), (self.pointer.1 - y).abs());
                 p.rect(r, 0x224A_8CFF);
@@ -881,6 +1012,7 @@ impl NativeWidget for Viewport {
                     g.paint(p, &cam, self.hot);
                 }
             }
+            // endregion
         }
         if self.fly.is_some() {
             let (x, y) = (s.width * 0.5, s.height * 0.5);
@@ -908,6 +1040,7 @@ impl NativeWidget for Viewport {
                 self.cam.zoom(dy / 40.0);
                 cx.request_repaint();
             }
+            // region: fly-frame
             // fly mode: move while keys are held
             Event::Frame { time } => {
                 if let Some((keys, last)) = &mut self.fly {
@@ -920,6 +1053,7 @@ impl NativeWidget for Viewport {
                     cx.request_repaint();
                 }
             }
+            // endregion
             _ => return Handled::No,
         }
         Handled::Yes

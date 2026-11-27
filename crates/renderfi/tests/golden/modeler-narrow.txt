@@ -6,65 +6,124 @@ box #root [0 0 860x640]
       menu-item [124 2 0x0] on-click="file.new" shortcut="Ctrl+N" text="New" text-key="file.new" shown="New"
       menu-item [124 2 0x0] on-click="file.open" shortcut="Ctrl+O" text="Open…" text-key="file.open" shown="Open…"
       menu-item [124 2 0x0] on-click="file.save" shortcut="Ctrl+S" text="Save" text-key="file.save" shown="Save"
+      menu-item [124 2 0x0] on-click="file.export" shortcut="Shift+Ctrl+E" text="Export OBJ…" text-key="file.export" shown="Export OBJ…"
       menu-separator [124 2 0x0]
       menu-item [124 2 0x0] on-click="file.quit" shortcut="Ctrl+Q" text="Quit" text-key="file.quit" shown="Quit"
     menu [162 2 38x22] title="Edit" title-key="menu.edit"
       menu-title [170 5.5 22x15] text="Edit" text-key="menu.edit" shown="Edit"
       menu-item [162 2 0x0] on-click="edit.undo" shortcut="Ctrl+Z" text="Undo" text-key="edit.undo" shown="Undo"
       menu-item [162 2 0x0] on-click="edit.redo" shortcut="Shift+Ctrl+Z, Ctrl+Y" text="Redo" text-key="edit.redo" shown="Redo"
-      menu-separator [162 2 0x0]
-      menu-item [162 2 0x0] on-click="edit.prefs" text="Preferences…" text-key="edit.prefs" shown="Preferences…"
     menu [202 2 39x22] title="Add" title-key="menu.add"
       menu-title [210 5.5 23x15] text="Add" text-key="menu.add" shown="Add"
       menu-item [202 2 0x0] on-click="add.cube" text="Cube" text-key="add.cube" shown="Cube"
+      menu-item [202 2 0x0] on-click="add.plane" text="Plane" text-key="add.plane" shown="Plane"
       menu-item [202 2 0x0] on-click="add.sphere" text="UV Sphere" text-key="add.sphere" shown="UV Sphere"
-      menu-item [202 2 0x0] on-click="add.camera" text="Camera" text-key="add.camera" shown="Camera"
-      menu-item [202 2 0x0] on-click="add.light" text="Light" text-key="add.light" shown="Light"
+      menu-item [202 2 0x0] on-click="add.cylinder" text="Cylinder" text-key="add.cylinder" shown="Cylinder"
+      menu-item [202 2 0x0] on-click="add.torus" text="Torus" text-key="add.torus" shown="Torus"
+      menu-item [202 2 0x0] on-click="add.grid" text="Grid" text-key="add.grid" shown="Grid"
+      menu-separator [202 2 0x0]
+      menu-item [202 2 0x0] on-click="add.dense" text="Dense Sphere (100 000 triangles)" text-key="add.dense" shown="Dense Sphere (100 000 triangles)"
     menu [243 2 53x22] title="Object" title-key="menu.object"
       menu-title [251 5.5 37x15] text="Object" text-key="menu.object" shown="Object"
       menu-item [243 2 0x0] on-click="object.duplicate" shortcut="Shift+D" text="Duplicate" text-key="object.duplicate" shown="Duplicate"
       menu-item [243 2 0x0] on-click="object.delete" shortcut="X" text="Delete" text-key="object.delete" shown="Delete"
       menu-separator [243 2 0x0]
-      menu-item #shade-smooth [243 2 0x0] checked=true on-click="object.smooth" text="Shade Smooth" text-key="object.smooth" shown="Shade Smooth"
-    menu [298 2 57x22] title="Render" title-key="menu.render"
-      menu-title [306 5.5 41x15] text="Render" text-key="menu.render" shown="Render"
-      menu-item [298 2 0x0] on-click="render.image" shortcut="F12" text="Render Image" text-key="render.image" shown="Render Image"
-      menu-item [298 2 0x0] on-click="render.animation" shortcut="Ctrl+F12" text="Render Animation" text-key="render.animation" shown="Render Animation"
-    menu [357 2 43x22] title="View" title-key="menu.view"
-      menu-title [365 5.5 27x15] text="View" text-key="menu.view" shown="View"
-      menu-item [357 2 0x0] on-click="profiler.toggle" shortcut="Shift+Ctrl+P" text="Show or Hide the Profiler" text-key="view.profiler" shown="Show or Hide the Profiler"
-      menu-separator [357 2 0x0]
-      menu-item #profiler-overlay [357 2 0x0] on-click="profiler.overlay" text="Profiler over the Window" text-key="view.profiler_overlay" shown="Profiler over the Window"
-      menu-item #profiler-panel [357 2 0x0] on-click="profiler.panel" text="Profiler Panel" text-key="view.profiler_panel" shown="Profiler Panel"
-      menu-item #profiler-window [357 2 0x0] on-click="profiler.window" text="Profiler in its Own Window" text-key="view.profiler_window" shown="Profiler in its Own Window"
-    menu [402 2 43x22] title="Help" title-key="menu.help"
-      menu-title [410 5.5 27x15] text="Help" text-key="menu.help" shown="Help"
-      menu-item [402 2 0x0] on-click="help.manual" text="Manual" text-key="help.manual" shown="Manual"
-      menu-item [402 2 0x0] on-click="help.about" text="About renderfi" text-key="help.about" shown="About renderfi"
+      menu-item #shade-smooth [243 2 0x0] on-click="object.smooth" text="Shade Smooth" text-key="object.smooth" shown="Shade Smooth"
+      menu-item [243 2 0x0] on-click="anim.key" shortcut="K" text="Insert Keyframe" text-key="object.key" shown="Insert Keyframe"
+    menu [298 2 47x22] title="Mesh" title-key="menu.mesh"
+      menu-title [306 5.5 31x15] text="Mesh" text-key="menu.mesh" shown="Mesh"
+      menu-item [298 2 0x0] on-click="mesh.extrude" shortcut="E" text="Extrude" text-key="tool.extrude" shown="Extrude"
+      menu-item [298 2 0x0] on-click="mesh.inset" shortcut="I" text="Inset Faces" text-key="mesh.inset" shown="Inset Faces"
+      menu-item [298 2 0x0] on-click="mesh.bevel" shortcut="Ctrl+B" text="Bevel Edges" text-key="mesh.bevel" shown="Bevel Edges"
+      menu-item [298 2 0x0] on-click="mesh.loop-cut" shortcut="Ctrl+R" text="Loop Cut (edge under the pointer)" text-key="mesh.loop-cut" shown="Loop Cut (edge under the pointer)"
+      menu-item [298 2 0x0] on-click="mesh.subdivide" text="Subdivide" text-key="mesh.subdivide" shown="Subdivide"
+      menu-separator [298 2 0x0]
+      menu-item [298 2 0x0] on-click="mesh.merge" shortcut="M" text="Merge at Center" text-key="mesh.merge" shown="Merge at Center"
+      menu-item [298 2 0x0] on-click="mesh.merge-distance" text="Merge by Distance" text-key="mesh.merge-distance" shown="Merge by Distance"
+      menu-item [298 2 0x0] on-click="mesh.dissolve" text="Dissolve Edges" text-key="mesh.dissolve" shown="Dissolve Edges"
+      menu-separator [298 2 0x0]
+      menu-item [298 2 0x0] on-click="mesh.flip" shortcut="Alt+N" text="Flip Normals" text-key="mesh.flip" shown="Flip Normals"
+      menu-item [298 2 0x0] on-click="mesh.recalc" shortcut="Shift+N" text="Recalculate Normals" text-key="mesh.recalc" shown="Recalculate Normals"
+    menu [347 2 50x22] title="Select" title-key="menu.select"
+      menu-title [355 5.5 34x15] text="Select" text-key="menu.select" shown="Select"
+      menu-item [347 2 0x0] on-click="select.all" shortcut="A" text="All" text-key="select.all" shown="All"
+      menu-item [347 2 0x0] on-click="select.none" shortcut="Alt+A" text="None" text-key="select.none" shown="None"
+      menu-item [347 2 0x0] on-click="select.invert" shortcut="Ctrl+I" text="Invert" text-key="select.invert" shown="Invert"
+      menu-item [347 2 0x0] on-click="select.linked" shortcut="Ctrl+L" text="Linked" text-key="select.linked" shown="Linked"
+    menu [399 2 43x22] title="View" title-key="menu.view"
+      menu-title [407 5.5 27x15] text="View" text-key="menu.view" shown="View"
+      menu-item [399 2 0x0] on-click="view.front" shortcut="Alt+1" text="Front" text-key="view.front" shown="Front"
+      menu-item [399 2 0x0] on-click="view.right" shortcut="Alt+3" text="Right" text-key="view.right" shown="Right"
+      menu-item [399 2 0x0] on-click="view.top" shortcut="Alt+7" text="Top" text-key="view.top" shown="Top"
+      menu-item [399 2 0x0] on-click="view.ortho" shortcut="Alt+5" text="Perspective or Orthographic" text-key="view.ortho" shown="Perspective or Orthographic"
+      menu-item [399 2 0x0] on-click="view.focus-selection" shortcut="F" text="Focus on the Selection" text-key="view.focus-selection" shown="Focus on the Selection"
+      menu-item [399 2 0x0] on-click="view.fly" shortcut="Shift+F" text="Fly (W A S D, Esc ends)" text-key="view.fly" shown="Fly (W A S D, Esc ends)"
+      menu-separator [399 2 0x0]
+      menu-item #opt-hidden-line [399 2 0x0] on-click="view.hidden-line" text="Wireframe Hides Back Edges" text-key="view.hidden-line" shown="Wireframe Hides Back Edges"
+      menu-item #opt-matcap [399 2 0x0] on-click="view.matcap" text="Solid Uses a Matcap" text-key="view.matcap" shown="Solid Uses a Matcap"
+      menu-item #opt-normals [399 2 0x0] on-click="view.normals" text="Face Normals in Edit Mode" text-key="view.normals" shown="Face Normals in Edit Mode"
+      menu-separator [399 2 0x0]
+      menu-item [399 2 0x0] on-click="profiler.toggle" shortcut="Shift+Ctrl+P" text="Show or Hide the Profiler" text-key="view.profiler" shown="Show or Hide the Profiler"
+      menu-separator [399 2 0x0]
+      menu-item #profiler-overlay [399 2 0x0] on-click="profiler.overlay" text="Profiler over the Window" text-key="view.profiler_overlay" shown="Profiler over the Window"
+      menu-item #profiler-panel [399 2 0x0] on-click="profiler.panel" text="Profiler Panel" text-key="view.profiler_panel" shown="Profiler Panel"
+      menu-item #profiler-window [399 2 0x0] on-click="profiler.window" text="Profiler in its Own Window" text-key="view.profiler_window" shown="Profiler in its Own Window"
+    menu [444 2 43x22] title="Help" title-key="menu.help"
+      menu-title [452 5.5 27x15] text="Help" text-key="menu.help" shown="Help"
+      menu-item [444 2 0x0] on-click="help.manual" text="Manual" text-key="help.manual" shown="Manual"
+      menu-item [444 2 0x0] on-click="help.about" text="About renderfi" text-key="help.about" shown="About renderfi"
   toolbar .toolbar [0 26 860x38] label="Tools" label-key="panel.tools" on-change="tool"
-    button .button [8 32.5 56x25] focusable=false group="tool" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"
-      text [19 37.5 34x15] text="Select" text-key="tool.select" shown="Select"
-    button .button [70 32.5 53x25] checked=true focusable=true group="tool" on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"
-      text [81 37.5 31x15] text="Move" text-key="tool.move" shown="Move"
-    button .button [129 32.5 59x25] focusable=false group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"
-      text [140 37.5 37x15] text="Rotate" text-key="tool.rotate" shown="Rotate"
-    button .button [194 32.5 51x25] focusable=false group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"
-      text [205 37.5 29x15] text="Scale" text-key="tool.scale" shown="Scale"
-    toolbar-separator .separator [257 34 1x22]
-    toggle #snap [270 35 61x20] focusable=false on-change="snap" text="Snap" text-key="tool.snap" tooltip="Snap to the grid while moving" tooltip-key="tip.snap" shown="Snap"
-      toggle-track [270 38 26x14]
-        toggle-knob [271 39 12x12]
-      check-label [302 37.5 29x15] text="Snap" text-key="tool.snap" shown="Snap"
-    box .spacer [337 45 379x0]
-    select #shading .shading [722 34 130x22] focusable=false on-change="shading" tooltip="Viewport shading" tooltip-key="tip.shading" value="solid"
-      select-text [731 37.5 98x15] text="Solid" text-key="shading.solid" shown="Solid"
-      svg .select-arrow [833 38 14x14] src="rf-down"
-      option [722 34 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
-      option [722 34 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
-      option [722 34 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
-      option [722 34 0x0] text="Rendered" text-key="shading.rendered" value="rendered" shown="Rendered"
-    toolbar-overflow [0 26 0x0]
-      svg [0 26 0x0] src="rf-more"
+    select #mode .mode [8 34 120x22] focusable=false on-change="mode" tooltip="Object mode or edit mode (Tab)" tooltip-key="tip.mode" value="object"
+      select-text [17 37.5 88x15] text="Object Mode" text-key="mode.object" shown="Object Mode"
+      svg .select-arrow [109 38 14x14] src="rf-down"
+      option [8 34 0x0] text="Object Mode" text-key="mode.object" value="object" shown="Object Mode"
+      option [8 34 0x0] text="Edit Mode" text-key="mode.edit" value="edit" shown="Edit Mode"
+    button .button [134 32.5 58x25] checked=true focusable=true group="elem" on-click="elem.vert" tooltip="Select vertices (1)" tooltip-key="tip.vert"
+      text [145 37.5 36x15] text="Vertex" text-key="elem.vert" shown="Vertex"
+    button .button [198 32.5 51x25] focusable=false group="elem" on-click="elem.edge" tooltip="Select edges (2)" tooltip-key="tip.edge"
+      text [209 37.5 29x15] text="Edge" text-key="elem.edge" shown="Edge"
+    button .button [255 32.5 48x25] focusable=false group="elem" on-click="elem.face" tooltip="Select faces (3)" tooltip-key="tip.face"
+      text [266 37.5 26x15] text="Face" text-key="elem.face" shown="Face"
+    toolbar-separator .separator [315 34 1x22]
+    button .button [328 32.5 56x25] focusable=false group="tool" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"
+      text [339 37.5 34x15] text="Select" text-key="tool.select" shown="Select"
+    button .button [390 32.5 53x25] checked=true focusable=false group="tool" on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"
+      text [401 37.5 31x15] text="Move" text-key="tool.move" shown="Move"
+    button .button [449 32.5 59x25] focusable=false group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"
+      text [460 37.5 37x15] text="Rotate" text-key="tool.rotate" shown="Rotate"
+    button .button [514 32.5 51x25] focusable=false group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"
+      text [525 37.5 29x15] text="Scale" text-key="tool.scale" shown="Scale"
+    toolbar-separator .separator [577 34 1x22]
+    toggle #snap [590 35 61x20] focusable=false on-change="snap" text="Snap" text-key="tool.snap" tooltip="Snap while moving, turning and scaling (Ctrl flips it)" tooltip-key="tip.snap" shown="Snap"
+      toggle-track [590 38 26x14]
+        toggle-knob [591 39 12x12]
+      check-label [622 37.5 29x15] text="Snap" text-key="tool.snap" shown="Snap"
+    select #snap-to .short [657 34 86x22] focusable=false on-change="snap-to" tooltip="What a move snaps to" tooltip-key="tip.snap-to" value="grid"
+      select-text [666 37.5 54x15] text="Grid" text-key="snap.grid" shown="Grid"
+      svg .select-arrow [724 38 14x14] src="rf-down"
+      option [657 34 0x0] text="Grid" text-key="snap.grid" value="grid" shown="Grid"
+      option [657 34 0x0] text="Vertex" text-key="snap.vertex" value="vertex" shown="Vertex"
+    select #pivot .medium [0 26 0x0] display=none focusable=false on-change="pivot" tooltip="The point a turn or a scale goes around" tooltip-key="tip.pivot" value="median"
+      select-text [0 26 0x0] text="Median Point" text-key="pivot.median" shown="Median Point"
+      svg .select-arrow [0 26 0x0] src="rf-down"
+      option [0 26 0x0] text="Median Point" text-key="pivot.median" value="median" shown="Median Point"
+      option [0 26 0x0] text="Active Element" text-key="pivot.active" value="active" shown="Active Element"
+      option [0 26 0x0] text="Individual Origins" text-key="pivot.individual" value="individual" shown="Individual Origins"
+      option [0 26 0x0] text="3D Cursor" text-key="pivot.cursor" value="cursor" shown="3D Cursor"
+    select #orientation .short [0 26 0x0] display=none focusable=false on-change="orientation" tooltip="The axes of the gizmo" tooltip-key="tip.orientation" value="global"
+      select-text [0 26 0x0] text="Global" text-key="orient.global" shown="Global"
+      svg .select-arrow [0 26 0x0] src="rf-down"
+      option [0 26 0x0] text="Global" text-key="orient.global" value="global" shown="Global"
+      option [0 26 0x0] text="Local" text-key="orient.local" value="local" shown="Local"
+      option [0 26 0x0] text="View" text-key="orient.view" value="view" shown="View"
+    box .spacer [0 26 0x0] display=none
+    select #nav .medium [0 26 0x0] display=none focusable=false on-change="nav" tooltip="Which mouse buttons move the camera" tooltip-key="tip.nav" value="blender"
+      select-text [0 26 0x0] text="Blender Mouse" text-key="nav.blender" shown="Blender Mouse"
+      svg .select-arrow [0 26 0x0] src="rf-down"
+      option [0 26 0x0] text="Blender Mouse" text-key="nav.blender" value="blender" shown="Blender Mouse"
+      option [0 26 0x0] text="Maya Mouse" text-key="nav.maya" value="maya" shown="Maya Mouse"
+    toolbar-overflow [749 32 22x26] display=flex focusable=false
+      svg [753 38 14x14] src="rf-more"
   dock #dock .dock-animate [0 64 860x554]
     dock-split [0 64 860x554] axis=column flex-direction=column
       dock-split [0 64 860x178] axis=row flex-direction=row
@@ -84,9 +143,9 @@ box #root [0 0 860x640]
                 svg .icon [14 155 18x18] src="rotate"
               button .tool [7 72 0x0] display=none focusable=false group="tool" label-key="tool.scale" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale"
                 svg .icon [7 72 0x0] src="scale"
-              button .tool [7 72 0x0] display=none focusable=false group="tool" label-key="tool.extrude" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude"
+              button .tool [7 72 0x0] display=none focusable=false label-key="tool.extrude" on-click="mesh.extrude" tooltip="Extrude (E)" tooltip-key="tip.extrude"
                 svg .icon [7 72 0x0] src="extrude"
-              button .tool [7 72 0x0] display=none focusable=false group="tool" label-key="tool.knife" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife"
+              button .tool [7 72 0x0] display=none focusable=false label-key="mesh.loop-cut" on-click="mesh.loop-cut" tooltip="Loop Cut (Ctrl+R)" tooltip-key="tip.loop-cut"
                 svg .icon [7 72 0x0] src="knife"
               toolbar-overflow [10 186 26x22] display=flex focusable=false
                 svg [16 190 14x14] src="rf-more"
@@ -99,27 +158,47 @@ box #root [0 0 860x640]
             dock-max [600 70 10x10]
           dock-panel #viewport .views [50 86 566x156] title="Viewport" title-key="panel.viewport"
             box .views-row [52 88 562x75]
-              box #view-top .view [52 88 280x75] on-click="view.focus" on-press="view.press"
-                image #view-top-3d .view-3d [53 89 278x73] fit=fill src="view-top-3d"
-                box .view-title [61 95 106x15]
-                  text .name [61 95 22x15] text="Top"
-                  text .mode [91 95 76x15] text="Orthographic"
-              box #view-front .view [334 88 280x75] on-click="view.focus" on-press="view.press"
-                image #view-front-3d .view-3d [335 89 278x73] fit=fill src="view-front-3d"
-                box .view-title [343 95 117x15]
-                  text .name [343 95 33x15] text="Front"
-                  text .mode [384 95 76x15] text="Orthographic"
+              viewport-3d #view-top .view [52 88 280x75] view="top"
+                box .view-title [61 95 134x20]
+                  text .name [61 97.5 22x15] text="Top" text-key="view.top" shown="Top"
+                  select .view-shading [91 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
+                    select-text [100 98 72x14] text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [176 98 14x14] src="rf-down"
+                    option [91 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
+                    option [91 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
+                    option [91 95 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
+                    option [91 95 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
+              viewport-3d #view-front .view [334 88 280x75] view="front"
+                box .view-title [343 95 145x20]
+                  text .name [343 97.5 33x15] text="Front" text-key="view.front" shown="Front"
+                  select .view-shading [384 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
+                    select-text [393 98 72x14] text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [469 98 14x14] src="rf-down"
+                    option [384 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
+                    option [384 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
+                    option [384 95 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
+                    option [384 95 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
             box .views-row [52 165 562x75]
-              box #view-right .view [52 165 280x75] on-click="view.focus" on-press="view.press"
-                image #view-right-3d .view-3d [53 166 278x73] fit=fill src="view-right-3d"
-                box .view-title [61 172 117x15]
-                  text .name [61 172 33x15] text="Right"
-                  text .mode [102 172 76x15] text="Orthographic"
-              box #view-persp .view .active [334 165 280x75] on-click="view.focus" on-drag="view.drag" on-press="view.press"
-                image #view-persp-3d .view-3d [335 166 278x73] fit=fill src="view-persp-3d"
-                box .view-title [343 172 177x15]
-                  text .name [343 172 70x15] text="Perspective"
-                  text .mode [421 172 99x15] text="User Persp · Solid"
+              viewport-3d #view-right .view [52 165 280x75] view="right"
+                box .view-title [61 172 145x20]
+                  text .name [61 174.5 33x15] text="Right" text-key="view.right" shown="Right"
+                  select .view-shading [102 172 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
+                    select-text [111 175 72x14] text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [187 175 14x14] src="rf-down"
+                    option [102 172 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
+                    option [102 172 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
+                    option [102 172 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
+                    option [102 172 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
+              viewport-3d #view-persp .view .active [334 165 280x75] view="persp"
+                box .view-title [343 172 182x20]
+                  text .name [343 174.5 70x15] text="Perspective" text-key="view.persp" shown="Perspective"
+                  select .view-shading [421 172 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
+                    select-text [430 175 72x14] text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [506 175 14x14] src="rf-down"
+                    option [421 172 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
+                    option [421 172 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
+                    option [421 172 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
+                    option [421 172 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
         dock-handle [616 64 4x178]
         dock-split #side [620 64 240x178] axis=column flex-basis=320px flex-direction=column flex-grow=0
           dock-area [620 64 240x174] active=0 flex-basis=210px flex-grow=0
@@ -292,7 +371,7 @@ box #root [0 0 860x640]
             text .frame-total [268 275.5 36x15] text="/ 250" text-args="total=250" text-key="anim.frame.total" shown="/ 250"
             box .spacer [310 283 542x0]
           timeline #timeline .tl [0 298 860x320]
-            box #tl-left-116 .tl-left [0 298 400x320]
+            box #tl-left-178 .tl-left [0 298 400x320]
               box .tl-info [0 298 400x30]
                 box .tl-clock [0 299.5 104x27]
                   text .tl-timecode [8 299.5 96x17] text="0:00:02:12"
@@ -653,7 +732,7 @@ box #root [0 0 860x640]
                 box .tl-grow [173 607 79x0]
                 button .tl-text-button [258 599 134x16] on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"
                   text [267 600.5 116x13] text="Toggle Switches / Modes" text-key="timeline.toggle" shown="Toggle Switches / Modes"
-            splitter .tl-split [400 298 3x320] resizes="tl-left-116"
+            splitter .tl-split [400 298 3x320] resizes="tl-left-178"
             box .tl-right [403 298 457x320]
               box .tl-nav [403 298 457x14] on-press="timeline:nav-jump"
                 box .tl-nav-thumb [403 301 457x8] left=0% on-drag="timeline:nav" width=100%
@@ -767,32 +846,32 @@ box #root [0 0 860x640]
                             svg [451.0586 543.5 10x10] src="tl-type-footage"
                             text [465.0586 542 62x13] text="Interview-HD"
                           box .tl-film [445.0586 556 372.8828x40]
-                            image .tl-thumb [445.0586 556 70x40] left=0px src="tl116-thumb4-1" width=70px
-                            image .tl-thumb [516.0586 556 70x40] left=71px src="tl116-thumb4-4" width=70px
-                            image .tl-thumb [587.0586 556 70x40] left=142px src="tl116-thumb4-7" width=70px
-                            image .tl-thumb [658.0586 556 70x40] left=213px src="tl116-thumb4-10" width=70px
-                            image .tl-thumb [729.0586 556 70x40] left=284px src="tl116-thumb4-13" width=70px
-                            image .tl-thumb [800.0586 556 70x40] left=355px src="tl116-thumb4-15" width=70px
-                          canvas .tl-wave .tl-small [445.0586 596 372.8828x20] color=#94b0ddff src="tl116-wave4"
+                            image .tl-thumb [445.0586 556 70x40] left=0px src="tl178-thumb4-1" width=70px
+                            image .tl-thumb [516.0586 556 70x40] left=71px src="tl178-thumb4-4" width=70px
+                            image .tl-thumb [587.0586 556 70x40] left=142px src="tl178-thumb4-7" width=70px
+                            image .tl-thumb [658.0586 556 70x40] left=213px src="tl178-thumb4-10" width=70px
+                            image .tl-thumb [729.0586 556 70x40] left=284px src="tl178-thumb4-13" width=70px
+                            image .tl-thumb [800.0586 556 70x40] left=355px src="tl178-thumb4-15" width=70px
+                          canvas .tl-wave .tl-small [445.0586 596 372.8828x20] color=#94b0ddff src="tl178-wave4"
                         svg .tl-clip-marker [574.23047 542 11x11] color=#4a9cffff left=38.671875% src="tl-marker"
                       box .tl-lane .tl-track [403 621 457x62] checked=false height=62px
                         box .tl-clip [451.19922 623 258.84766x57] background-color=#184f32ff border-color=#48aa76ff left=10.546875% on-click="timeline:row" on-drag="timeline:bar" width=56.640625%
                           box .tl-clip-title [452.19922 624 256.84766x15] background-color=#2f9e63ff padding=0 6 0 6
                             svg [458.19922 626.5 10x10] src="tl-type-audio"
                             text [472.19922 625 84x13] text="Special People-SD"
-                          canvas .tl-wave [452.19922 639 256.84766x40] color=#8dcaa9ff src="tl116-wave5"
+                          canvas .tl-wave [452.19922 639 256.84766x40] color=#8dcaa9ff src="tl178-wave5"
                         box .tl-stem [456.19922 617 1x7] height=7px left=calc(10.546875% + 5px) top=-4px
                       box .tl-lane .tl-track [403 684 457x62] checked=false height=62px
                         box .tl-clip [619.0039 686 223.14453x57] background-color=#184f32ff border-color=#48aa76ff left=47.265625% on-click="timeline:row" on-drag="timeline:bar" width=48.828125%
                           box .tl-clip-title [620.0039 687 221.14453x15] background-color=#2f9e63ff padding=0 6 0 6
                             svg [626.0039 689.5 10x10] src="tl-type-audio"
                             text [640.0039 688 47x13] text="Untitled-7"
-                          canvas .tl-wave [620.0039 702 221.14453x40] color=#8dcaa9ff src="tl116-wave6"
+                          canvas .tl-wave [620.0039 702 221.14453x40] color=#8dcaa9ff src="tl178-wave6"
                         box .tl-stem [624.0039 617 1x70] height=70px left=calc(47.265625% + 5px) top=-67px
                     box .tl-shade .tl-shade-before [403 346 5.3554688x400] width=1.171875%
                     box .tl-shade .tl-shade-after [854.64453 346 5.3554688x400] left=98.828125%
                 box .tl-graph [403 346 0x0] on-click="timeline:graph" on-drag="timeline:graph"
-                  canvas .tl-graph-canvas [403 346 0x0] src="tl116-graph"
+                  canvas .tl-graph-canvas [403 346 0x0] src="tl178-graph"
                   box .tl-graph-labels [403 346 0x0]
                   box .tl-scaled .tl-graph-world [403 346 0x0] left=-0% width=100%
                   box .tl-graph-tools [403 346 0x0]
@@ -838,8 +917,14 @@ box #root [0 0 860x640]
   context-menu #view-menu [0 0 0x0]
     menu-item [0 0 0x0] on-click="add.cube" text="Cube" text-key="add.cube" shown="Cube"
     menu-item [0 0 0x0] on-click="add.sphere" text="UV Sphere" text-key="add.sphere" shown="UV Sphere"
-    menu-item [0 0 0x0] on-click="add.camera" text="Camera" text-key="add.camera" shown="Camera"
+    menu-item [0 0 0x0] on-click="add.cylinder" text="Cylinder" text-key="add.cylinder" shown="Cylinder"
     menu-separator [0 0 0x0]
+    menu-item [0 0 0x0] on-click="mesh.extrude" shortcut="E" text="Extrude" text-key="tool.extrude" shown="Extrude"
+    menu-item [0 0 0x0] on-click="mesh.inset" shortcut="I" text="Inset Faces" text-key="mesh.inset" shown="Inset Faces"
+    menu-item [0 0 0x0] on-click="mesh.subdivide" text="Subdivide" text-key="mesh.subdivide" shown="Subdivide"
+    menu-item [0 0 0x0] on-click="mesh.merge" shortcut="M" text="Merge at Center" text-key="mesh.merge" shown="Merge at Center"
+    menu-separator [0 0 0x0]
+    menu-item [0 0 0x0] on-click="object.duplicate" shortcut="Shift+D" text="Duplicate" text-key="object.duplicate" shown="Duplicate"
     menu-item [0 0 0x0] on-click="object.delete" shortcut="X" text="Delete" text-key="object.delete" shown="Delete"
   context-menu #outliner-menu [0 0 0x0]
     menu-item [0 0 0x0] on-click="outliner.rename-item" shortcut="F2" text="Rename" text-key="outliner.rename" shown="Rename"
@@ -849,5 +934,6 @@ box #root [0 0 860x640]
     menu-item [0 0 0x0] on-click="outliner.delete" text="Delete" text-key="outliner.delete" shown="Delete"
   box .statusbar [0 618 860x22]
     text [10 621.5 142x15] text="Cube selected · 8 vertices" text-args="name=Cube; verts=8" text-key="status.selection" shown="Cube selected · 8 vertices"
-    box .spacer [168 629 514x0]
+    text .hint [168 621.5 0x15] text=""
+    box .spacer [184 629 498x0]
     text [698 621.5 152x15] font-family="mono" text="backend: fatmap (CPU)"

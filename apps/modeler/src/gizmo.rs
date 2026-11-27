@@ -227,6 +227,7 @@ impl Drag {
         }
     }
 
+    // region: drag-update
     /// The change for the pointer at `(x, y)`. `flip_snap`: Ctrl is held.
     pub fn update(&mut self, cam: &Camera, x: f32, y: f32, snap: &Snap, flip_snap: bool) -> Delta {
         self.last = (x, y);
@@ -237,6 +238,7 @@ impl Drag {
             Kind::Scale => self.scaled(cam, x, y, if snapping { snap.scale } else { 0.0 }),
         }
     }
+    // endregion
 
     fn moved(&self, cam: &Camera, x: f32, y: f32, step: f32) -> Delta {
         let Frame { pivot, axes } = self.frame;

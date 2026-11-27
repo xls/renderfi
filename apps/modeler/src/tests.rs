@@ -90,6 +90,7 @@ impl T {
         self.actions(actions);
     }
 
+    // region: test-key
     /// A key as main() routes it: the 3D view under the pointer first.
     fn key(&mut self, key: Key, mods: Modifiers) {
         for pressed in [true, false] {
@@ -101,6 +102,7 @@ impl T {
             }
         }
     }
+    // endregion
 
     fn ch(&mut self, c: char) {
         self.key(Key::Char(c), NONE);
@@ -237,6 +239,7 @@ fn the_views_show_the_scene_and_a_click_picks_the_cube() {
 #[test]
 fn the_gizmo_and_the_keys_move_the_cube_and_undo_puts_it_back() {
     let mut t = T::new();
+    // region: test-gizmo
     // drag the x arrow of the gizmo in the front view: 2 units to the right
     let (from, to) = (t.at("view-front", CUBE + Vec3::X * 0.6), t.at("view-front", CUBE + Vec3::X * 2.6));
     // (the arrow is 84 pixels long: 0.6 units out is on it at this zoom)
@@ -254,6 +257,7 @@ fn the_gizmo_and_the_keys_move_the_cube_and_undo_puts_it_back() {
     t.key(Key::Enter, NONE);
     let p2 = t.cube_position();
     assert!((p2 - p - Vec3::X * 1.5).length() < 1e-4, "{p2:?}");
+    // endregion
     // G then Escape changes nothing and leaves no step
     t.ch('g');
     t.move_to((to.0 + 50.0, to.1 + 30.0));
@@ -507,4 +511,71 @@ fn pictures() {
     t.png("edit-mode");
     t.ch('z');
     t.png("pie");
+}
+
+/// Picking on the GPU (an id picture, read back) and on the CPU (a ray
+/// against the BVH) say the same: objects in object mode, faces in edit
+/// mode. Skipped on machines without a GPU that can read pixels back.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_id_picture_on_the_gpu_picks_what_the_ray_cast_picks() {
+    let Ok(mut gpu) = rf_app::GpuRenderer::new(&rf_app::GpuOptions::default()) else {
+        eprintln!("SKIPPED: no GPU");
+        return;
+    };
+    let mut doc = Doc::new();
+    doc.state.scene.cursor = Vec3::new(2.5, 1.0, -2.0);
+    doc.add(doc::Primitive::Torus);
+    doc.state.scene.cursor = Vec3::new(-2.5, 1.0, -1.0);
+    doc.add(doc::Primitive::Sphere);
+    let mut t = T::with(doc);
+    let node = t.view("view-persp");
+    let (size, cam) = t.ui.with_native::<Viewport, _>(node, |v, cx| (cx.size(), v.cam)).unwrap();
+    let (w, h) = (size.width as u32, size.height as u32);
+    let (view, projection) = cam.matrices(w as f32 / h as f32);
+    let pick_view = mesh::pick::View::new(projection * view, w as f32, h as f32);
+    for edit in [false, true] {
+        if edit {
+            // the cube: its faces are large on screen
+            let mut d = t.doc();
+            let cube = d.scene().roots()[0];
+            d.state.scene.select(cube, false);
+            d.set_mode(Mode::Edit);
+            d.set_elem(SelectMode::Face);
+        }
+        let (scene, map) = t.doc().id_scene(view.0, projection.0).unwrap();
+        gpu.create_target("ids", w, h).unwrap();
+        gpu.set_target_scene("ids", scene);
+        let Some(ticket) = gpu.request_target_pixels("ids", [0, 0, w, h]) else {
+            eprintln!("SKIPPED: this GPU backend cannot read pixels back");
+            return;
+        };
+        // the answer comes with a frame; nothing waits for it
+        let mut pixels = Vec::new();
+        for _ in 0..20 {
+            let (list, fonts) = t.ui.prepare_frame(W, H);
+            gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).unwrap();
+            if let Some(read) = gpu.take_target_pixels().into_iter().find(|r| r.ticket == ticket) {
+                pixels = read.pixels;
+                break;
+            }
+        }
+        assert_eq!(pixels.len(), (w * h) as usize, "the read arrived");
+        let (mut checked, mut hits) = (0, 0);
+        for y in (2..h - 2).step_by(5) {
+            for x in (2..w - 2).step_by(5) {
+                let at = |dx: i32, dy: i32| pixels[((y as i32 + dy) as u32 * w + (x as i32 + dx) as u32) as usize];
+                // on the border between two ids the two rasterizers may differ by a pixel
+                if (-1..=1).any(|dy| (-1..=1).any(|dx| at(dx, dy) != at(0, 0))) {
+                    continue;
+                }
+                let on_gpu = map.hover(at(0, 0));
+                let on_cpu = t.doc().pick(&pick_view, x as f32 + 0.5, y as f32 + 0.5, false);
+                assert_eq!(on_gpu, on_cpu, "at {x}, {y} (edit mode: {edit})");
+                checked += 1;
+                hits += (on_gpu != crate::doc::Hover::None) as usize;
+            }
+        }
+        assert!(checked > 2000 && hits > 100, "{checked} points, {hits} on an object");
+    }
 }

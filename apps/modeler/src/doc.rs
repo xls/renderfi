@@ -19,6 +19,7 @@
 use crate::gizmo::{Delta, Frame, Snap};
 use crate::nav::NavPreset;
 use crate::shading::{self, EditParts, Parts};
+use rf_render::scene3d::{Scene3d, Texture3d};
 use mesh::pick::{self, PickTarget, View};
 use mesh::tools::{self, MergeAt};
 use mesh::{Aabb, Bvh, Mat4, Object, ObjectId, PolyMesh, Quat, Scene, SelectMode, Selection, Vec3};
@@ -88,6 +89,7 @@ pub struct Settings {
     pub show_normals: bool,
 }
 
+// region: doc-state
 /// What undo puts back.
 #[derive(Clone, PartialEq)]
 pub struct State {
@@ -100,6 +102,7 @@ pub struct State {
     /// Objects drawn with smooth normals.
     pub smooth: BTreeSet<u32>,
 }
+// endregion
 
 /// One undo step: the state before and after an edit. `label` is a
 /// language key (`undo.move`).
@@ -208,6 +211,9 @@ struct Cache {
     bvh: Option<Arc<Bvh>>,
     bounds: Aabb,
     edit: Option<EditCache>,
+    /// The triangles with the id of their face as vertex color (see
+    /// `shading::id_color`), made when a view first picks faces.
+    face_ids: Option<Arc<DrawMesh>>,
 }
 
 /// The edit mode overlays of the edit object, made from the selection.
@@ -256,6 +262,28 @@ pub struct Doc {
     mesh_rev: HashMap<ObjectId, u64>,
     sel_rev: u64,
     caches: HashMap<ObjectId, Cache>,
+    /// The scene's textures as the renderers take them, by pointer.
+    textures: HashMap<usize, Arc<Texture3d>>,
+}
+
+/// What the numbers of an id picture stand for (see `Doc::id_scene`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum IdMap {
+    /// Number i is this object.
+    Objects(Vec<ObjectId>),
+    /// Number i is face i of the edit object.
+    Faces,
+}
+
+impl IdMap {
+    /// What a pixel of the id picture is.
+    pub fn hover(&self, pixel: u32) -> Hover {
+        match (self, shading::id_of(pixel)) {
+            (IdMap::Objects(ids), Some(i)) => ids.get(i as usize).map_or(Hover::None, |id| Hover::Object(*id)),
+            (IdMap::Faces, Some(i)) => Hover::Elem(SelectMode::Face, i),
+            _ => Hover::None,
+        }
+    }
 }
 
 fn color_u32(c: [f32; 4]) -> u32 {
@@ -296,6 +324,7 @@ impl Doc {
             mesh_rev: HashMap::new(),
             sel_rev: 0,
             caches: HashMap::new(),
+            textures: HashMap::new(),
         }
     }
 
@@ -311,6 +340,7 @@ impl Doc {
 
     // ---- undo ---------------------------------------------------------------
 
+    // region: doc-undo
     /// Keep the state as it is now: the edit that follows can be
     /// committed as one step or cancelled.
     pub fn begin_edit(&mut self) {
@@ -338,6 +368,7 @@ impl Doc {
         }
         (self.grab, self.amount) = (None, None);
     }
+    // endregion
 
     /// One change as one undo step.
     pub fn edit<R>(&mut self, label: &'static str, f: impl FnOnce(&mut Doc) -> R) -> R {
@@ -527,7 +558,7 @@ impl Doc {
         let solid = to_draw(&tris);
         let outline = if key.2 { solid.clone() } else { to_draw(&mesh.triangulate(true)) };
         let wire = Arc::new(DrawMesh { positions: mesh.positions().iter().map(|p| p.to_array()).collect(), indices: mesh.edges().iter().flatten().copied().collect(), ..DrawMesh::default() });
-        self.caches.insert(id, Cache { key, solid, wire, outline, tri_face: tris.tri_face, bvh: None, bounds: mesh.bounds(), edit: None });
+        self.caches.insert(id, Cache { key, solid, wire, outline, tri_face: tris.tri_face, bvh: None, bounds: mesh.bounds(), edit: None, face_ids: None });
         true
     }
 
@@ -608,11 +639,58 @@ impl Doc {
         Some(c.bvh.get_or_insert_with(|| Arc::new(Bvh::from_mesh(&mesh))).clone())
     }
 
-    /// Forget draw data of objects that are gone.
+    /// Forget draw data of objects and textures that are gone.
     pub fn trim_caches(&mut self) {
         let scene = &self.state.scene;
         self.caches.retain(|id, _| scene.contains(*id));
         self.mesh_rev.retain(|id, _| scene.contains(*id));
+        self.textures.retain(|ptr, _| scene.textures.iter().any(|t| Arc::as_ptr(t) as usize == *ptr));
+    }
+
+    /// The base color texture of an object, when it has one with pixels.
+    pub fn texture(&mut self, id: ObjectId) -> Option<Arc<Texture3d>> {
+        let scene = &self.state.scene;
+        let texture = scene.textures.get(scene.get(id)?.material.texture?)?;
+        if texture.pixels.is_empty() || texture.pixels.len() != (texture.width * texture.height) as usize {
+            return None;
+        }
+        let made = self.textures.entry(Arc::as_ptr(texture) as usize).or_insert_with(|| Arc::new(Texture3d { width: texture.width, height: texture.height, pixels: texture.pixels.clone() }));
+        Some(made.clone())
+    }
+
+    /// The scene as an id picture for picking on the GPU, and what its
+    /// numbers stand for: objects in object mode, the faces of the edit
+    /// object in face mode. `None`: this mode is picked on the CPU
+    /// (vertices and edges are found by their distance on screen).
+    pub fn id_scene(&mut self, view: rf_render::soft3d::Mat4, projection: rf_render::soft3d::Mat4) -> Option<(Scene3d, IdMap)> {
+        let mut scene = shading::begin_ids(view, projection);
+        if let Some(id) = self.edit_object() {
+            if self.state.elem != SelectMode::Face || !self.ensure(id) {
+                return None;
+            }
+            let world = self.state.scene.world_matrix(id);
+            let cache = self.caches.get_mut(&id)?;
+            let mesh = cache.face_ids.get_or_insert_with(|| {
+                // flat triangles: every vertex belongs to one face
+                let mut colors = vec![0; cache.solid.positions.len()];
+                for (t, face) in cache.tri_face.iter().enumerate() {
+                    for &v in &cache.solid.indices[t * 3..t * 3 + 3] {
+                        colors[v as usize] = shading::id_color(*face);
+                    }
+                }
+                Arc::new(DrawMesh { positions: cache.solid.positions.clone(), colors, indices: cache.solid.indices.clone(), ..DrawMesh::default() })
+            });
+            shading::id_mesh(&mut scene, mesh, world.0, 0xFFFF_FFFF);
+            return Some((scene, IdMap::Faces));
+        }
+        let mut ids = Vec::new();
+        for (id, world) in self.pickable() {
+            if self.ensure(id) {
+                shading::id_mesh(&mut scene, &self.caches[&id].solid, world.0, shading::id_color(ids.len() as u32));
+                ids.push(id);
+            }
+        }
+        Some((scene, IdMap::Objects(ids)))
     }
 
     /// The box around the selection in world space (around everything
@@ -649,6 +727,7 @@ impl Doc {
         scene.world_matrices().into_iter().filter(|(id, _)| scene.get(*id).is_some_and(|o| o.visible && o.selectable && o.mesh.is_some())).collect()
     }
 
+    // region: pick-object
     /// The object under the pointer (a ray against the BVH of every object).
     pub fn pick_object(&mut self, view: &View, x: f32, y: f32) -> Option<(ObjectId, Vec3)> {
         let ray = view.ray(x, y);
@@ -656,6 +735,7 @@ impl Doc {
         let list: Vec<(Mat4, &Bvh)> = targets.iter().map(|(_, m, b)| (*m, &**b)).collect();
         pick::pick_object(&list, &ray).map(|(i, hit)| (targets[i].0, hit.point))
     }
+    // endregion
 
     /// The vertex, edge or face of the edit object under the pointer.
     /// `xray`: also what is hidden behind the mesh.
@@ -1059,7 +1139,8 @@ impl Doc {
         format!("name={name}; verts={verts}; faces={faces}; objects={}", scene.len())
     }
 
-    /// The material color of an object for the Material view.
+    /// The material color of an object for the Material view, and how
+    /// shiny it is (0..1).
     pub fn material_look(&self, id: ObjectId) -> (u32, f32) {
         match self.state.scene.get(id) {
             Some(o) => (color_u32(o.material.base_color), ((1.0 - o.material.roughness) * (0.35 + 0.65 * o.material.metallic)).clamp(0.0, 1.0)),

@@ -18,6 +18,8 @@ use std::collections::HashMap;
 pub struct Views {
     /// The CPU renderers by image name (made when there is no GPU renderer).
     soft: HashMap<String, Soft3d>,
+    /// The views were told that the GPU may pick for them.
+    asked: bool,
 }
 
 impl Views {
@@ -30,6 +32,7 @@ impl Views {
         ui.find_by_class("view").into_iter().filter(|&n| ui.is_native(n)).collect()
     }
 
+    // region: views-update
     /// Draw the views that changed. `scale`: device pixels per logical
     /// pixel (sharp on HiDPI). Returns true when a view changed (a new
     /// frame is needed).
@@ -57,5 +60,40 @@ impl Views {
             }
         }
         changed
+    }
+    // endregion
+
+    /// Picking on the GPU for the hover highlight: hand out the pixels
+    /// that arrived, and send the reads the views want now. A view draws
+    /// its id picture into a target of its own (no image shows it) and
+    /// reads the pixel under the pointer; the answer comes with a later
+    /// frame, so nothing waits. True when a read was sent: the frame that
+    /// carries it must be drawn. Call it before `update`.
+    pub fn pick<R: RenderTargets>(&mut self, ui: &mut Ui, scale: f32, gpu: &mut R) -> bool {
+        let nodes = Views::nodes(ui);
+        for read in gpu.take_target_pixels() {
+            for &node in &nodes {
+                if ui.with_native::<Viewport, _>(node, |view, cx| view.id_result(cx, read.ticket, &read.pixels)) == Some(true) {
+                    break;
+                }
+            }
+        }
+        let mut sent = false;
+        for &node in &nodes {
+            if !self.asked {
+                ui.with_native::<Viewport, _>(node, |view, _| view.set_gpu_picking(true));
+            }
+            let Some(Some(request)) = ui.with_native::<Viewport, _>(node, |view, cx| view.take_id_request(cx, scale)) else { continue };
+            let ticket = gpu.create_target(&request.target, request.size.0, request.size.1).ok().and_then(|()| {
+                if let Some(scene) = request.scene {
+                    gpu.set_target_scene(&request.target, scene);
+                }
+                gpu.request_target_pixels(&request.target, request.rect)
+            });
+            ui.with_native::<Viewport, _>(node, |view, cx| view.id_requested(cx, ticket));
+            sent |= ticket.is_some();
+        }
+        self.asked = true;
+        sent
     }
 }

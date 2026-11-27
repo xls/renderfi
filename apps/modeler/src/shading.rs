@@ -19,7 +19,7 @@
 //! Lines and dots are one draw call each, however many there are: the
 //! vertex shader makes them as wide as asked (see `rf_render::mesh3d`).
 
-use rf_render::scene3d::{Cull, DrawStyle, Primitive, Scene3d, Shade};
+use rf_render::scene3d::{Cull, DrawStyle, Primitive, Scene3d, Shade, Texture3d};
 use rf_render::soft3d::{IDENTITY4, Mat4, Mesh, rotate_yx};
 use std::sync::Arc;
 
@@ -47,6 +47,16 @@ impl Shading {
 
     pub fn from_name(name: &str) -> Option<Shading> {
         Shading::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// The name people read (the pie menu).
+    pub fn label(self) -> &'static str {
+        match self {
+            Shading::Wire => "Wireframe",
+            Shading::Solid => "Solid",
+            Shading::Material => "Material",
+            Shading::Xray => "X-Ray",
+        }
     }
 }
 
@@ -193,10 +203,21 @@ fn with_alpha(color: u32, alpha: u32) -> u32 {
     (color & 0x00FF_FFFF) | (alpha << 24)
 }
 
-/// Add one object in the view's shading mode. `color` is its material's
-/// base color and `specular` (0..1) how shiny it is: only the Material
-/// mode uses them.
-pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, mark: Mark, color: u32, specular: f32) {
+/// The material of an object, for the Material mode.
+#[derive(Clone, Copy)]
+pub struct Surface<'a> {
+    /// Base color, straight alpha 0xAARRGGBB.
+    pub color: u32,
+    /// How shiny it is, 0..1.
+    pub specular: f32,
+    /// The base color texture (multiplied with the color).
+    pub texture: Option<&'a Arc<Texture3d>>,
+}
+
+/// Add one object in the view's shading mode. Only the Material mode
+/// uses `surface`.
+// region: shade-object
+pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, mark: Mark, surface: Surface) {
     let line = DrawStyle { depth_bias: LINE_BIAS, ..DrawStyle::lines(look.scale) };
     match look.shading {
         Shading::Wire => {
@@ -212,11 +233,15 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
                 scene.draw(parts.outline, model, c, DrawStyle { cull: Cull::Front, inflate: 2.0 * look.scale, ..DrawStyle::flat() });
             }
             let (shade, color, specular) = match look.shading {
-                Shading::Material => (Shade::Studio, color, specular),
+                Shading::Material => (Shade::Studio, surface.color, surface.specular),
                 _ if look.matcap => (Shade::Matcap, SOLID, 0.0),
                 _ => (Shade::Studio, SOLID, 0.25),
             };
-            scene.draw(parts.solid, model, color, DrawStyle { shade, specular, ..DrawStyle::default() });
+            let style = DrawStyle { shade, specular, ..DrawStyle::default() };
+            match surface.texture.filter(|_| look.shading == Shading::Material) {
+                Some(texture) => scene.draw_textured(parts.solid, model, color, style, texture),
+                None => scene.draw(parts.solid, model, color, style),
+            }
             // the inside of an open mesh, tinted
             scene.draw(parts.solid, model, BACK_FACE, DrawStyle { cull: Cull::Front, ..DrawStyle::flat() });
         }
@@ -226,6 +251,7 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
         }
     }
 }
+// endregion
 
 /// The meshes of the object in edit mode.
 pub struct EditParts<'a> {
@@ -241,6 +267,7 @@ pub struct EditParts<'a> {
 
 /// Add the edit mode overlays of an object: edges, vertex dots, the
 /// selected faces and the face normals. X-ray shows them through the mesh.
+// region: edit-overlays
 pub fn edit_overlays(scene: &mut Scene3d, parts: &EditParts, model: Mat4, look: &ViewLook) {
     let through = look.shading == Shading::Xray;
     if let Some(faces) = parts.faces {
@@ -254,11 +281,45 @@ pub fn edit_overlays(scene: &mut Scene3d, parts: &EditParts, model: Mat4, look: 
         scene.draw(dots, model, 0xFFFF_FFFF, DrawStyle { primitive: Primitive::Points { size: 4.0 * look.scale }, depth_bias: DOT_BIAS, depth_test: !through, ..DrawStyle::flat() });
     }
 }
+// endregion
 
 /// A dot at the origin of an object, drawn over everything.
 pub fn origin(scene: &mut Scene3d, dot: &Arc<Mesh>, model: Mat4, look: &ViewLook, mark: Mark) {
     let style = DrawStyle { primitive: Primitive::Points { size: 5.0 * look.scale }, depth_test: false, depth_write: false, ..DrawStyle::flat() };
     scene.draw(dot, model, mark.color().unwrap_or(WIRE_LIGHT), style);
+}
+
+// ---- id pictures: picking on the GPU -------------------------------------------
+//
+// A view can draw its scene a second time with a number in place of each
+// color: every object (or every face) is flat and has its own color, and
+// there is no anti-aliasing (`samples: 1`), so each pixel holds exactly
+// one number. The app asks the GPU for the pixel under the pointer
+// (`RenderTargets::request_target_pixels`) and gets the answer a frame
+// later, without waiting. What is in front wins by the depth test, as in
+// the picture the user sees.
+
+/// An empty id picture for a view.
+pub fn begin_ids(view: Mat4, projection: Mat4) -> Scene3d {
+    let mut scene = Scene3d::new(0xFF00_0000, view, projection);
+    scene.samples = 1;
+    scene
+}
+
+/// The color that stands for the number `id` (0 is kept for "nothing").
+pub fn id_color(id: u32) -> u32 {
+    0xFF00_0000 | (id + 1)
+}
+
+/// The number a pixel of an id picture stands for.
+pub fn id_of(pixel: u32) -> Option<u32> {
+    (pixel & 0x00FF_FFFF).checked_sub(1)
+}
+
+/// Add a mesh to an id picture. `color` is [`id_color`] of the object,
+/// or white for a mesh whose vertex colors are the ids of its faces.
+pub fn id_mesh(scene: &mut Scene3d, mesh: &Arc<Mesh>, model: Mat4, color: u32) {
+    scene.draw(mesh, model, color, DrawStyle::flat());
 }
 
 /// The mesh of [`origin`]: one point.

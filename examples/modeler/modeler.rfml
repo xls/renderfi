@@ -220,7 +220,7 @@
             <box class="button" on-click="anim.play"><text text-key="anim.play">Play</text></box>
             <box class="button" on-click="anim.end" label-key="anim.end"><text>&gt;|</text></box>
             <text class="frame-label" text-key="anim.frame.label">Frame</text>
-            <number-field id="frame" class="frame" value="1" min="0" max="250" step="1" precision="0" speed="0.25" on-change="anim.frame" tooltip="Current frame" tooltip-key="tip.frame"/>
+            <number-field id="frame" class="frame" value="62" min="0" max="250" step="1" precision="0" speed="0.25" on-change="anim.frame" tooltip="Current frame" tooltip-key="tip.frame"/>
             <text class="frame-total" text-key="anim.frame.total" text-args="total=250">/ 250</text>
             <box class="spacer"/>
           </box>
