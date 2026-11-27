@@ -12,6 +12,11 @@
 //! queue of their own (`xcb_register_for_special_xge`). Xlib never sees
 //! them. Everything is loaded at run time (rf-syslib); when a library or
 //! the extension is missing, the backend uses a timer.
+//!
+//! Under XWayland the backend uses the timer too. XWayland counts a
+//! window's frames by the frame callbacks of its Wayland surface, which
+//! only come after new content: measured, the answer comes at once or
+//! after a quarter of a second, never with the display's frame.
 
 use std::ffi::{c_int, c_void};
 use std::time::{Duration, Instant};
@@ -52,6 +57,13 @@ rf_syslib::syslib! {
 
 unsafe extern "C" {
     fn free(p: *mut c_void);
+}
+
+/// `xcb_extension_t`: an extension's name for XCB (XCB writes the id).
+#[repr(C)]
+struct Extension {
+    name: *const std::ffi::c_char,
+    global_id: c_int,
 }
 
 /// `xcb_query_extension_reply_t`.
@@ -121,6 +133,12 @@ impl Present {
             if reply.is_null() || (*reply).present == 0 {
                 return Err("the X server has no Present extension".into());
             }
+            // (the record must live as long as the connection: XCB keeps its address)
+            let xwayland: *mut Extension = Box::leak(Box::new(Extension { name: c"XWAYLAND".as_ptr(), global_id: 0 }));
+            let reply = (xcb.xcb_get_extension_data)(conn, xwayland.cast());
+            if !reply.is_null() && (*reply).present != 0 {
+                return Err("XWayland does not tell the display's frames".into());
+            }
             Ok(Present { xcb, present, conn, ext })
         }
     }
@@ -154,10 +172,17 @@ impl Present {
         if std::mem::replace(&mut frames.asked, true) {
             return;
         }
-        // SAFETY: a live connection and window. A target of 0 with a
-        // divisor of 1: the first frame after the current one.
+        self.notify(frames);
+    }
+
+    /// Send the request: for the frame after the last one the server
+    /// told. Before it told any, a target of 0 is answered at once with
+    /// the current frame (`poll` then asks for the one after it).
+    fn notify(&self, frames: &WindowFrames) {
+        let target = frames.last.map_or(0, |(_, msc)| msc + 1);
+        // SAFETY: a live connection and window.
         unsafe {
-            (self.present.xcb_present_notify_msc)(self.conn, frames.window, 0, 0, 1, 0);
+            (self.present.xcb_present_notify_msc)(self.conn, frames.window, 0, target, 0, 0);
             (self.xcb.xcb_flush)(self.conn);
         }
     }
@@ -181,6 +206,18 @@ impl Present {
                 read
             };
             if event_type != EVENT_COMPLETE_NOTIFY || kind != KIND_NOTIFY_MSC {
+                continue;
+            }
+            let Some((_, known)) = frames.last else {
+                // the answer to the first question: the frame the screen
+                // is in now. The next one is the frame to wait for.
+                frames.last = Some((ust, msc));
+                self.notify(frames);
+                continue;
+            };
+            if msc <= known {
+                // (not a new frame: the server answered early) ask again
+                self.notify(frames);
                 continue;
             }
             frames.asked = false;

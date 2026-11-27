@@ -1876,7 +1876,7 @@ one frame for the next display frame, never a burst.
 | window system | what drives the clock | time of the frame |
 |---|---|---|
 | Wayland | `wl_surface.frame` callbacks; `wp_presentation` feedback per frame | the compositor's report: exact time, interval, count |
-| X11 | Present extension, `PresentNotifyMSC` (XCB special events next to Xlib, loaded through rf-syslib) | the server's UST and MSC |
+| X11 | Present extension, `PresentNotifyMSC` (XCB special events next to Xlib, loaded through rf-syslib). Under XWayland a timer at the RandR refresh rate: XWayland answers at once or after 250 ms, not with the display | the server's UST and MSC (the timer: one interval ahead) |
 | Windows | the swapchain's frame latency waitable object, waited on with the window messages; without a swapchain a precise timer in step with DWM (`DwmGetCompositionTimingInfo`) | the DWM frame time and period |
 | macOS | `CADisplayLink` of the view (macOS 14), paused while nobody waits; a timer before | the link's target time |
 | headless | a virtual clock that tests move (`Platform::advance_clock`) | exact |

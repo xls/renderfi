@@ -47,7 +47,7 @@ use self::selection::{Atoms, OWNED, Transfers, owned_none};
 use self::xdnd::DndAtoms;
 use self::xim::{SharedPreedit, query_styles};
 use super::clipboard::Want;
-use super::frame_clock::{DEFAULT_FRAME_INTERVAL, DisplayClock};
+use super::frame_clock::{DEFAULT_FRAME_INTERVAL, DisplayClock, frame_interval};
 use super::ime::Preedit;
 use super::linux_appearance::Watcher;
 use super::popup::{self, Rect};
@@ -627,6 +627,24 @@ impl Conn {
         next
     }
 
+    /// The frame interval of the screen, from RandR (60 Hz without it):
+    /// the first interval of a window's frame clock, and the timer's when
+    /// the server does not tell the screen's frames.
+    fn refresh_interval(&self) -> Duration {
+        let Some(r) = &self.xrandr else { return DEFAULT_FRAME_INTERVAL };
+        // SAFETY: open display and its root window; the configuration is
+        // freed here.
+        unsafe {
+            let config = (r.XRRGetScreenInfo)(self.display, self.root);
+            if config.is_null() {
+                return DEFAULT_FRAME_INTERVAL;
+            }
+            let hz = (r.XRRConfigCurrentRate)(config);
+            (r.XRRFreeScreenConfigInfo)(config);
+            frame_interval(hz.max(0) as u32)
+        }
+    }
+
     /// Window `i` showed a frame: its clock waits for the screen's next
     /// frame. The server is asked for it now, so the clock is free again
     /// one frame later even if the app asks for nothing until then (the
@@ -831,7 +849,7 @@ impl Conn {
                 redraw: true,
                 presented: None,
                 shown: None,
-                clock: DisplayClock::new(DEFAULT_FRAME_INTERVAL, if frames.is_some() { FrameSource::Display } else { FrameSource::Timer }),
+                clock: DisplayClock::new(self.refresh_interval(), if frames.is_some() { FrameSource::Display } else { FrameSource::Timer }),
                 frames,
                 popup_parent: desc.popup.map(|p| p.parent),
                 grab: desc.popup.is_some_and(|p| p.grab),

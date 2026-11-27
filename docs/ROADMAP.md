@@ -140,7 +140,7 @@ and the generated bindings must make adding one a pure extension.
 
 | Item | Status |
 |---|---|
-| Frame clock from the display; optional render thread (review 5) | done on Linux (Wayland, X11); written and type-checked for Windows and macOS, to be run there |
+| Frame clock from the display; optional render thread (review 5) | done and measured on Wayland; X11 runs on its timer under XWayland, the Present path is to be run on a real X server; written and type-checked for Windows and macOS, to be run there |
 | Frame clock, next: late frame starts on X11, Windows and macOS (they need the display's report of shown frames: Present CompleteNotify for our own pixmaps, DXGI frame statistics, `CAMetalDisplayLink`); `CVDisplayLink` before macOS 14 (a timer now); one GPU device for several windows with render threads (a queue lock); GPU time of tools apart with a render thread | next |
 | Selector invalidation sets, ancestor filter, memory per node, node id blocks (review 11, 12, 18) | in progress |
 | Benchmark suite against Electron, Flutter, Qt Quick, Slint, egui (review §5) | in progress |
