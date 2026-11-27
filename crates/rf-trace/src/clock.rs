@@ -73,8 +73,12 @@ pub fn ns_to_ticks(ns: u64) -> u64 {
 
 /// Nanoseconds since the trace epoch, on the clock the zones use. Other
 /// clocks (a GPU's) are mapped onto this one.
+///
+/// It does not pick the clock: that takes 5 ms (the CPU's tick rate is
+/// measured) and is done when tracing is turned on (`set_enabled`). Until
+/// then this reads the system's monotonic clock; both count from the same
+/// epoch, so times from before and after agree.
 pub fn now_ns() -> u64 {
-    init();
     ticks_to_ns(ticks())
 }
 

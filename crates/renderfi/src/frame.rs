@@ -296,6 +296,8 @@ const POPS: u8 = 7;
 const PASS: u8 = 8;
 /// Entering a lifted node from its layer (`Visit::Lifted`).
 const LIFTED: u8 = 16;
+/// The node's commands may become a kept piece (`Kept::close`).
+const CLOSE_KEPT: u8 = 32;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -425,8 +427,12 @@ pub(crate) struct FrameState {
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
+    /// The pieces the list is built from, kept between lists (kept.rs).
+    kept: crate::kept::Kept,
     /// Paint this node's subtree instead of the root's (see `subtree_list`).
     paint_root: Option<NodeId>,
+    /// Build the list in one piece, with nothing kept (see `flat_list`).
+    flat: bool,
     pub(crate) stats: FrameStats,
     force: bool,
     /// Bumped by scrolling and other paint-only changes.
@@ -2033,11 +2039,25 @@ impl L::LayoutTree for &Adapter<'_> {
 }
 
 impl FrameState {
+    /// `RF_PAINT_FLAT=1` in the environment builds every display list in
+    /// one piece, with nothing kept from the frame before: for measuring,
+    /// and for telling whether a wrong picture comes from a kept piece.
+    pub(crate) fn new() -> FrameState {
+        let mut frame = FrameState { flat: std::env::var_os("RF_PAINT_FLAT").is_some_and(|v| v != "0"), ..Default::default() };
+        if frame.flat {
+            // nothing is kept: no need to note what changed
+            frame.kept.drop_all();
+        }
+        frame
+    }
+
     /// Force a full restyle and relayout on the next update.
     pub fn invalidate(&mut self) {
         self.force = true;
         // types may have changed (hot reload): parse CSS values again
         self.converted.clear();
+        // (a list made before the update shows what changed already)
+        self.kept.drop_all();
     }
 
     /// Recompute all styles on the next update. Layout is redone only if a
@@ -2088,9 +2108,30 @@ impl FrameState {
         self.vars.get(node.index()?)?.as_ref()
     }
 
-    /// Force a new display list (for paint-only changes such as scrolling).
+    /// Force a new display list, with every node painted again (for
+    /// changes whose reach is not known).
     pub fn invalidate_paint(&mut self) {
         self.visual_version += 1;
+        self.kept.drop_all();
+    }
+
+    /// A new display list is needed for a change the list finds by itself:
+    /// a scroll offset, the caret and the selection, the overlays of tools.
+    pub(crate) fn repaint(&mut self) {
+        self.visual_version += 1;
+    }
+
+    /// A new display list is needed; only `node` shows something else.
+    pub(crate) fn repaint_node(&mut self, node: NodeId) {
+        self.visual_version += 1;
+        self.kept.touch(node);
+    }
+
+    /// A new display list is needed: pixels or a drawing that nodes show
+    /// were replaced.
+    pub(crate) fn repaint_outside(&mut self) {
+        self.visual_version += 1;
+        self.kept.outside_changed();
     }
 
     pub fn is_animating(&self) -> bool {
@@ -2159,6 +2200,7 @@ impl FrameState {
         self.styled_at.clear();
         self.root = None;
         self.count = 0;
+        self.kept.drop_all();
     }
 
     /// Forget the kept state of a node that left the tree: `node` was taken
@@ -2177,6 +2219,7 @@ impl FrameState {
             let Some(i) = n.index() else { continue };
             if self.layouts.get(i).is_some_and(|l| l.as_ref().is_some_and(|l| l.id == n)) {
                 self.layouts[i] = None;
+                self.kept.forget(n);
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
@@ -2863,6 +2906,13 @@ impl FrameState {
         };
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
+                // The picture of the node changes only with what the display
+                // list reads: a node styled again to the same values (below
+                // a hovered node, say) keeps its kept piece (kept.rs).
+                let same_vars = self.vars[i].as_ref().is_some_and(|v| Arc::ptr_eq(v, &vars));
+                if !(same_vars && *l.style == cs && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating) {
+                    self.kept.touch(id);
+                }
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
                 if l.icon() != icon.as_ref() {
                     // another graphic: another size, another picture
@@ -2891,6 +2941,7 @@ impl FrameState {
                 Some(same)
             }
             slot => {
+                self.kept.touch(id);
                 self.count += slot.is_none() as usize;
                 let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
                 let mut l = NodeLayout {
@@ -3034,6 +3085,10 @@ impl FrameState {
         let viewport_units = !same_size && self.units_used & rf_core::LenEnv::VIEWPORT != 0;
         let all = fresh || self.restyle || media != self.media || viewport_units;
         if all {
+            // every node is styled again: no piece of the display list holds
+            self.kept.drop_all();
+        }
+        if all {
             // what the styles use is found again
             self.units_used = 0;
             // (a type may have been made again with other defaults)
@@ -3067,9 +3122,10 @@ impl FrameState {
         self.epoch += 1;
         // transforms the app moved from code and that rest now: sharp again
         if !self.code_moves.is_empty() {
-            let layouts = &mut self.layouts;
+            let (layouts, kept) = (&mut self.layouts, &mut self.kept);
             self.code_moves.settle(inputs.now, |node| {
                 if let Some(l) = node.index().and_then(|i| layouts.get_mut(i)).and_then(Option::as_mut).filter(|l| l.id == node) {
+                    kept.touch(node);
                     l.transform_animating = false;
                 }
             });
@@ -3084,6 +3140,8 @@ impl FrameState {
         for k in 0..ctx.tree().detached().len() {
             self.drop_detached(ctx, root, ctx.tree().detached()[k]);
         }
+        // every changed node may show something else (a child list too)
+        ctx.tree().changed().iter().for_each(|&n| self.kept.touch(n));
 
         // 1. cascade + styles, parents first. Inherited properties and CSS
         //    variables flow from parent to child.
@@ -3183,6 +3241,7 @@ impl FrameState {
             for id in pending {
                 let i = id.index().unwrap();
                 if let (Some(Some(l)), Some(Some(nl))) = (side.rects.get(i), self.layouts.get_mut(i)) {
+                    self.kept.touch(id);
                     self.animator.resolve(id, (l.rect.width, l.rect.height), Arc::make_mut(&mut nl.style), inputs.now);
                 }
             }
@@ -3340,6 +3399,7 @@ impl FrameState {
         // the clips of children placed by native widgets in this layout
         for (id, clip) in std::mem::take(&mut self.local.get_mut().clips) {
             if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
+                self.kept.touch(id);
                 l.edit_rare(clip.is_none(), |r| r.clip = clip);
             }
         }
@@ -3356,6 +3416,12 @@ impl FrameState {
         }
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
+        if rf_trace::startup::on() {
+            let us = |a: u128| a as u64 * 1000;
+            rf_trace::startup::add("styles", us(total), us(t_style));
+            rf_trace::startup::add("layout", us(total - t_style), us(t_flex - t_style));
+            rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
+        }
         self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, ..Default::default() };
         self.stats
     }
@@ -3472,6 +3538,7 @@ impl FrameState {
             self.layouts[i] = Some(nl);
             return;
         }
+        self.kept.touch(id);
         let content = content_box(rect, &nl.style.layout);
         (nl.rect, nl.content, nl.placed, nl.is_span) = (rect, content, true, false);
         // the clip a widget gave the node goes when the node has left that widget
@@ -3565,6 +3632,7 @@ impl FrameState {
             // span children: no box, but they keep their style (live colors)
             for &(_, sp) in nl.spans() {
                 if let Some(s) = self.layouts.get_mut(sp.index().unwrap()).and_then(|s| s.as_mut()).filter(|s| s.id == sp) {
+                    self.kept.touch(sp);
                     (s.rect, s.content, s.placed, s.is_span, s.ignores_pointer) = (rect, content, true, true, true);
                     // nothing of a box (it may have been one, elsewhere)
                     (s.content_size, s.text, s.placeholder, s.field, s.transform_animating) = ((0.0, 0.0), None, false, None, false);
@@ -3617,6 +3685,7 @@ impl FrameState {
             // and gives it back when the node gets a place again)
             let Some(l) = n.index().and_then(|i| self.layouts.get_mut(i)).and_then(|l| l.as_mut()).filter(|l| l.id == n && l.placed) else { continue };
             l.placed = false;
+            self.kept.touch(n);
             if let Some(n) = ctx.node(n) {
                 stack.extend(n.children.iter().copied());
             }
@@ -3844,6 +3913,40 @@ impl FrameState {
         std::mem::replace(&mut self.display_list, frame_list)
     }
 
+    /// The frame's display list built in one piece from nothing: what the
+    /// list of kept pieces must be equal to. The frame's own list and its
+    /// pieces are kept.
+    #[cfg(test)]
+    pub(crate) fn flat_list(
+        &mut self,
+        ctx: &Context,
+        scroll: &HashMap<NodeId, (f32, f32)>,
+        edit: Option<EditView>,
+        images: &HashMap<String, Arc<rf_render::Image>>,
+        drawings: &HashMap<String, crate::canvas::Prepared>,
+        native: Option<crate::native::PaintHook>,
+    ) -> DisplayList {
+        let (frame_list, stats, key) = (std::mem::take(&mut self.display_list), self.stats, self.paint_key);
+        let was = std::mem::replace(&mut self.flat, true);
+        self.paint_key = (0, 0, 0);
+        self.display_list(ctx, scroll, edit, images, drawings, native);
+        self.flat = was;
+        (self.stats, self.paint_key) = (stats, key);
+        std::mem::replace(&mut self.display_list, frame_list)
+    }
+
+    /// Make kept pieces of subtrees from this weight on (for tests).
+    #[cfg(test)]
+    pub(crate) fn keep_from(&mut self, weight: usize) {
+        self.kept.set_min_weight(weight);
+    }
+
+    /// How many pieces of the display list are kept (for tests).
+    #[cfg(test)]
+    pub(crate) fn kept_pieces(&self) -> usize {
+        self.kept.len()
+    }
+
     pub fn display_list(
         &mut self,
         ctx: &Context,
@@ -3865,6 +3968,19 @@ impl FrameState {
         self.paint_key = key;
         let mut dl = std::mem::take(&mut self.display_list);
         dl.clear();
+        // The frame's list is built from kept pieces (kept.rs); the list of
+        // a subtree (a render target) is not.
+        let mut keep = self.paint_root.is_none() && !self.flat;
+        let mut kept = std::mem::take(&mut self.kept);
+        if keep {
+            let fresh = ctx.paint_version() == self.styled_paint && ctx.layout_version() == self.layout_key.0;
+            // Recorded for every list: the edited field and the container
+            // whose scroll bar the pointer is on (their looks are not in the
+            // tree), and sticky nodes (where one is drawn follows the
+            // scrolling and the boxes around it).
+            let always = edit.map(|e| e.node).into_iter().chain(self.bar.map(|b| b.node)).chain(self.sticky.iter().copied());
+            keep = kept.begin(ctx, scroll, always, fresh);
+        }
         if let Some(root) = self.paint_root.or(ctx.root()) {
             // a subtree is painted with its top left corner at 0,0
             let origin = self.paint_root.and_then(|n| self.layout(n)).map_or((0.0f32, 0.0f32), |l| (l.rect.x, l.rect.y));
@@ -3875,10 +3991,27 @@ impl FrameState {
             let layered = !self.lifted.is_empty();
             // (a subtree is painted from its top node also when that is a lifted one)
             let first = if layered && self.lifted.contains(&root) { LIFTED } else { 0 };
-            let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL)];
-            while let Some((id, parent_opacity, mut off, leave, mut snapping, target)) = stack.pop() {
+            // The field after it, `quiet`: nothing is kept of the node or
+            // looked up for it (kept.rs: it moves, or the list is built in
+            // one piece).
+            let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep)];
+            while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet)) = stack.pop() {
+                // A node entered in tree order: its kept piece, if it holds.
+                // (A lifted node is drawn from its layer, never from a piece
+                // of its own: it is part of the piece of the layer's node.)
+                let above = crate::kept::Above { opacity: parent_opacity, off, snapping };
+                if leave == 0 && !quiet && !(layered && self.lifted.contains(&id)) {
+                    match kept.reuse(id, above) {
+                        crate::kept::Reuse::Piece(piece) => {
+                            dl.cmds.push(piece);
+                            continue;
+                        }
+                        crate::kept::Reuse::Moved => quiet = true,
+                        crate::kept::Reuse::Record => {}
+                    }
+                }
                 let Some(l) = self.layout(id) else { continue };
-                if leave & POPS != 0 {
+                if leave & (POPS | CLOSE_KEPT) != 0 {
                     if leave & POP_CLIP != 0 {
                         // leaving a clipping node: draw its scrollbar on top, then pop the clip
                         // (not for a node passed on the way to a lifted one: it has drawn them)
@@ -3898,6 +4031,9 @@ impl FrameState {
                     if leave & POP_TRANSFORM != 0 {
                         dl.pop_transform();
                     }
+                    if leave & CLOSE_KEPT != 0 {
+                        kept.close(&mut dl);
+                    }
                     continue;
                 }
                 if l.style.layout.display == L::Display::None || l.is_span {
@@ -3914,6 +4050,12 @@ impl FrameState {
                     continue;
                 }
                 let mut leave = if pass { PASS } else { 0 };
+                // A node entered in tree order may become a kept piece: its
+                // commands and the ones of its subtree, from here on.
+                // (The root's commands are the frame's list itself; a lifted
+                // node is part of the piece of its layer's node.)
+                let piece = !quiet && !pass && id != root && !(layered && self.lifted.contains(&id));
+                let start = dl.cmds.len();
                 if !self.sticky.is_empty() && self.sticky.contains(&id) {
                     off = self.sticky_off(ctx, scroll, id, l, off);
                 }
@@ -3978,6 +4120,7 @@ impl FrameState {
                     {
                         let c = l.content;
                         d.draw(&mut dl, Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), op);
+                        kept.shows_outside(id);
                     }
                     // a native widget (native.rs): its own drawing, cached per node
                     if let Some(n) = &native {
@@ -3990,6 +4133,7 @@ impl FrameState {
                             Graphic::Vector(v) => v.draw(&mut dl, content, l.style.text.color, op),
                             Graphic::Pixels(p) => {
                                 // the newest pixels (an image can change without a new layout)
+                                kept.shows_outside(id);
                                 let p = ctx.get_set(id, atoms::SRC).and_then(Value::as_str).and_then(|s| images.get(s)).unwrap_or(p);
                                 let fit = match ctx.get(id, atoms::FIT) {
                                     Ok(Value::Atom(a)) => ctx.atom_name(a).map(|s| s.to_string()).unwrap_or_default(),
@@ -4017,14 +4161,25 @@ impl FrameState {
                         child_off = (off.0 + s.0, off.1 + s.1);
                     }
                 }
-                if leave & POPS != 0 {
-                    stack.push((id, op, off, leave, snapping, NodeId::NULL));
+                if piece {
+                    // nothing comes after its own commands: the piece ends here
+                    if leave == 0 && ctx.node(id).is_none_or(|n| n.children.is_empty()) && !(layered && self.layers.contains_key(&id)) {
+                        kept.leaf(&mut dl, id, start, above);
+                        continue;
+                    }
+                    kept.open(id, start, above);
+                    leave |= CLOSE_KEPT;
                 }
+                if leave & (POPS | CLOSE_KEPT) != 0 {
+                    stack.push((id, op, off, leave, snapping, NodeId::NULL, quiet));
+                }
+                // what is below a scroll container that scrolled moves
+                let quiet = quiet || (ps.clip && kept.scrolled(id));
                 // a lifted node below `id`: straight to it when it is a
                 // child, else through the nodes between
                 let toward = |to: NodeId| {
                     let next = child_toward(ctx, id, to);
-                    if next == to { (to, op, child_off, LIFTED, snapping, NodeId::NULL) } else { (next, op, child_off, PASS, snapping, to) }
+                    if next == to { (to, op, child_off, LIFTED, snapping, NodeId::NULL, quiet) } else { (next, op, child_off, PASS, snapping, to, quiet) }
                 };
                 if pass {
                     stack.push(toward(target));
@@ -4033,12 +4188,12 @@ impl FrameState {
                 let Some(n) = ctx.node(id) else { continue };
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
                 // (the stack gives back the last entry first)
-                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL) } else { toward(e.node) };
+                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL, quiet) } else { toward(e.node) };
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
                 }
                 for &c in n.children.iter().rev() {
-                    stack.push((c, op, child_off, 0, snapping, NodeId::NULL));
+                    stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet));
                 }
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z < 0).map(lifted));
@@ -4053,7 +4208,8 @@ impl FrameState {
         if !self.marks.is_empty() {
             self.draw_marks(&mut dl, ctx.root());
         }
-        self.stats.commands = dl.len();
+        self.stats.commands = dl.len() + kept.nested();
+        self.kept = kept;
         self.stats.display_list_micros = t0.elapsed().as_micros();
         self.display_list = dl;
         &self.display_list

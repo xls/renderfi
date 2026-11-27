@@ -865,8 +865,38 @@ only text nodes and widgets that changed, got another size or hold a
 changed node are asked again. Their layouts use scratch caches that share
 measured sizes during one update.
 
-The display list is still built in full when anything it shows changed
-(about 0.1 us per node); frames where nothing changed reuse it.
+4. **The display list, from kept pieces.** The commands of a node and of
+   everything below it are a list of their own (a piece) when they are
+   enough to be worth it; the list around refers to it with one nested
+   command (`Cmd::List` with offset zero, section 4). A piece is used again
+   as long as nothing in its subtree changed and the values it got from
+   above (opacity, offset, snapping) are the same. A new list then costs
+   what changed plus the path from there to the root. Frames where nothing
+   changed reuse the whole list.
+   - What changes a node's commands: its style, box, text or image (the
+     update marks the node); a scroll offset (compared with the offsets of
+     the last list); a drawing or pixels replaced from outside (the nodes
+     that show such things are remembered). The edited text field, the
+     container whose scroll bar is hovered or held, and sticky nodes are
+     recorded for every list. A change whose reach is not known
+     (`invalidate_paint`: the scale, the text contrast) drops every piece.
+   - A piece costs an allocation and a copy of its commands, so it must
+     be used again to pay, and what changed for one list mostly changes
+     for the next (a row being typed in, a playhead, a list that scrolls).
+     So a subtree becomes a piece only when it is recorded a second time
+     with nothing changed in it. A subtree that was recorded for another
+     offset or opacity before is moving, with everything below it: nothing
+     is looked up or noted there; the same holds below a scroll container
+     whose offset changed. When every node is styled again or most of the
+     tree changed, the list is built in one piece. So frames where
+     everything changes cost what a list in one piece costs, and after a
+     change the tree has its pieces back within two lists.
+   - A node drawn out of tree order (z-index, fixed) is part of the piece
+     of the node whose layer it is in.
+   - The pieces are the very commands a list in one piece has, so the
+     picture is the same bit for bit (`DisplayList::flatten`).
+     `RF_PAINT_FLAT=1` builds every list in one piece.
+   - Code: `crates/renderfi/src/kept.rs`.
 
 Checked by tests: `rf-layout` lays out random trees (flex, block with
 collapsing margins, grid, absolute boxes, hidden subtrees) after random
@@ -877,7 +907,13 @@ spans and boxes in text, text fields, native widgets with fixed and
 content sizes and ones that place their children, hover, resizes across
 a media query) go to two UIs, one updating incrementally and one starting
 over before each update; styles, boxes, text and display lists must be
-equal (`src/incremental_tests.rs`).
+equal (`src/incremental_tests.rs`). The kept pieces have a test of their
+own (`src/kept_tests.rs`): one UI gets random changes of every kind that
+can change the picture (also scrolling, the caret and the selection,
+compositions, transforms, transitions and animations, native widgets that
+repaint, drawings and pixels replaced from outside, the scale, tool
+overlays); after each step its list must be equal, command for command,
+to a list made from nothing.
 
 Measured (release, each number the best of four runs, before and after
 this work; `style_bench`, the rf-timeline `timeline` example, the vterm
@@ -903,8 +939,32 @@ this work; `style_bench`, the rf-timeline `timeline` example, the vterm
 | Textarea with 10,000 lines: typing | 0.20 ms | 0.20 ms |
 
 Typing in the big textarea is the text field's own work (finding the
-changed paragraphs), not layout. The terminal's typing frame now spends
-most of its 0.28 ms of UI time in the display list (0.25 ms).
+changed paragraphs), not layout. After this work the terminal's typing
+frame spent most of its UI time in the display list; the kept pieces
+(point 4 above) took that away. Measured the same way, a list in one
+piece (`RF_PAINT_FLAT=1`) against kept pieces, medians of runs in turns
+(the table above is older: the machine and the tree sizes differ a
+little; `docs/perf-log.md` has every number and the steps that led here):
+
+| Step | One piece | Kept pieces |
+|---|---|---|
+| Terminal (3201 nodes): typing, display list | 0.403 ms | 0.015 ms |
+| Terminal: typing, all UI work of the frame | 0.457 ms | 0.071 ms |
+| Timeline (1592 nodes): hover over keys, whole step | 55 µs | 14 µs |
+| Timeline: drag a key, whole step | 129 µs | 64 µs |
+| Timeline: scrub the playhead, whole step | 216 µs | 167 µs |
+| Timeline: pan, whole step | 151 µs | 125 µs |
+| Timeline: zoom, whole step | 233 µs | 202 µs |
+| Modeler (826 nodes): hover move, with display list | 8.6 µs | 3.5 µs |
+| Modeler: click (press and release, two frames) | 83.9 µs | 30.8 µs |
+| Tree view, template rows (1350 nodes): click on a plain box | 73 µs | 26.5 µs |
+| Tree view, template rows: click to select | 155 µs | 112 µs |
+| Terminal: all rows change, 50 colors per row, display list | 0.453 ms | 0.462 ms |
+| Tree view, template rows: fling frame | 71.1 µs | 68.9 µs |
+
+The last two rows are frames where everything changes or moves: they
+cost what they did. What is left in the timeline's scrub, pan and zoom
+is layout (83, 35 and 108 µs) and the native widgets' own painting.
 
 ### 2.5.2 Restyling big trees, and memory per node
 
@@ -3603,10 +3663,19 @@ Flutter was not installed):
 - 500 moving cards with shadows: 0.70 ms per frame (egui 1.5 ms,
   Electron 3.7 ms, Qt Quick 5 ms).
 - Start: 32 to 49 ms with only the Radeon Vulkan driver installed, but
-  190 to 210 ms as the machine is: the Vulkan loader also loads the
+  190 to 210 ms as the machine was: the Vulkan loader also loaded the
   installed NVIDIA driver (about 150 ms). Slint (66 to 116 ms) and Qt
-  Quick (118 to 128 ms) start faster then. A first frame from the CPU
-  renderer while Vulkan starts would remove this.
+  Quick (118 to 128 ms) started faster then.
+  **Since then** (`docs/perf-log.md`): renderfi does not load the Vulkan
+  drivers of GPU makers with no device on the PCI bus
+  (`rf-vulkan/src/drivers.rs`), does not measure the trace clock at the
+  start and does not copy its fonts. As the machine is, from the start
+  of the process to the first frame: hello 24 ms (it was 193 ms), the
+  app shell of about 1,000 elements 32 ms (it was 196 ms).
+  `RF_STARTUP_TRACE=1` prints where the time goes: of hello's 24 ms the
+  Vulkan driver takes 17 ms, the window system and the window 3 ms, the
+  first frame 1.6 ms and the whole UI (fonts, styles, markup, layout)
+  0.4 ms.
 - Live charts are a loss: 0.92 ms per frame for 4 charts of 200 points,
   egui 0.17 ms. Each canvas drawing is rebuilt per sample.
 

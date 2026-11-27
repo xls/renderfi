@@ -59,6 +59,7 @@ mod binary;
 mod buffer;
 mod chrome;
 pub mod clock;
+pub mod startup;
 mod collect;
 
 pub use buffer::{Lane, LaneKind, LaneScope, RING_RECORDS, Site, Zone, begin, counter_at, counter_id, end, event_at, frame_mark, frame_number, intern, set_thread_name};
