@@ -389,7 +389,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           text [1377.5 1425.8 7x14] text="×"
       box .ins-keyed [981 1442.8 418x52]
         text .ins-keyed-text [1149 1442.8 175x28] text="editing translation `tip.move` (en): lang/en.lang"
-        box #ins-r136 .ins-btn .ins-own [1149 1472.8 112x18] label="edit only this node" on-click="rf-inspector:do" role=button
+        box #ins-r136 .ins-btn .ins-only-node [1149 1472.8 112x18] label="edit only this node" on-click="rf-inspector:do" role=button
           text [1157 1474.8 96x14] text="edit only this node"
       box .ins-kv [981 1494.8 418x20]
         text .ins-key .set [991 1497.8 150x14] text="tooltip-key"

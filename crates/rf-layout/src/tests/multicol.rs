@@ -154,3 +154,81 @@ fn a_taller_child_moves_the_others() {
     assert_rect(&t, kids[1], 100.0, 0.0, 100.0, 10.0);
     assert_rect(&t, kids[3], 100.0, 20.0, 100.0, 10.0);
 }
+
+/// `(line, dx, dy, height)` of each piece after the first.
+fn frags(t: &Tree, n: usize) -> Vec<(u32, f32, f32, f32)> {
+    t.nodes[n].frags.iter().map(|f| (f.line, f.dx, f.dy, f.height)).collect()
+}
+
+#[test]
+fn a_long_text_flows_from_column_to_column() {
+    let mut t = Tree::default();
+    // 6 lines of 16 at 100 px: balanced over 3 columns, two lines each
+    let text = t.text(s(), 75, 3);
+    let root = t.node(Style { gap: Size { width: 10.0, height: 0.0 }, ..columns(3, 0.0) }, &[text]);
+    t.run(root, Definite(320.0), W);
+    assert_rect(&t, text, 0.0, 0.0, 100.0, 32.0);
+    assert_eq!(frags(&t, text), vec![(2, 110.0, -32.0, 32.0), (4, 220.0, -64.0, 32.0)]);
+    assert_eq!(t.layout(root).rect.height, 32.0);
+    assert_eq!(t.layout(root).content_size.width, 320.0);
+}
+
+#[test]
+fn a_broken_text_keeps_two_lines_on_each_side() {
+    let mut t = Tree::default();
+    // a box of 40 first, then 3 lines: one line would fit beside it, but
+    // a break needs two on each side, so the text moves on whole
+    let a = t.leaf(height(40.0));
+    let text = t.text(s(), 30, 3);
+    let root = t.node(Style { size: Size { width: Px(200.0), height: Px(56.0) }, columns: Columns { count: 2, width: 0.0, fill_auto: true }, ..columns(2, 0.0) }, &[a, text]);
+    t.run(root, Definite(200.0), W);
+    assert_rect(&t, text, 100.0, 0.0, 100.0, 48.0);
+    assert!(frags(&t, text).is_empty());
+    // after a box of 20, two of four lines stay and two go on
+    let mut t = Tree::default();
+    let a = t.leaf(height(20.0));
+    let text = t.text(s(), 50, 3);
+    let root = t.node(Style { size: Size { width: Px(200.0), height: Px(56.0) }, columns: Columns { count: 2, width: 0.0, fill_auto: true }, ..columns(2, 0.0) }, &[a, text]);
+    t.run(root, Definite(200.0), W);
+    assert_rect(&t, text, 0.0, 20.0, 100.0, 32.0);
+    assert_eq!(frags(&t, text), vec![(2, 100.0, -52.0, 32.0)]);
+}
+
+#[test]
+fn break_inside_avoid_keeps_a_text_whole() {
+    let mut t = Tree::default();
+    let text = t.text(Style { break_avoid: true, ..s() }, 75, 3);
+    let root = t.node(columns(3, 0.0), &[text]);
+    t.run(root, Definite(300.0), W);
+    assert_rect(&t, text, 0.0, 0.0, 100.0, 96.0);
+    assert!(frags(&t, text).is_empty());
+}
+
+#[test]
+fn a_spanning_child_ends_the_flow_of_a_text() {
+    let mut t = Tree::default();
+    let text = t.text(s(), 50, 3); // 4 lines
+    let title = t.leaf(Style { column_span: true, ..height(20.0) });
+    let after = t.text(s(), 50, 3);
+    let root = t.node(columns(2, 0.0), &[text, title, after]);
+    t.run(root, Definite(200.0), W);
+    assert_rect(&t, text, 0.0, 0.0, 100.0, 32.0);
+    assert_eq!(frags(&t, text), vec![(2, 100.0, -32.0, 32.0)]);
+    assert_rect(&t, title, 0.0, 32.0, 200.0, 20.0);
+    assert_rect(&t, after, 0.0, 52.0, 100.0, 32.0);
+    assert_eq!(frags(&t, after), vec![(2, 100.0, -32.0, 32.0)]);
+    assert_eq!(t.layout(root).rect.height, 84.0);
+}
+
+#[test]
+fn padding_stays_with_the_first_and_the_last_piece() {
+    let mut t = Tree::default();
+    let pad = Edges { top: Px(4.0), bottom: Px(6.0), ..Edges::all(Px(0.0)) };
+    let text = t.text(Style { padding: pad, ..s() }, 50, 3); // 4 lines: 4 + 64 + 6 = 74
+    let root = t.node(columns(2, 0.0), &[text]);
+    t.run(root, Definite(200.0), W);
+    // first piece: the top padding and two lines; second: two lines and the bottom padding
+    assert_rect(&t, text, 0.0, 0.0, 100.0, 36.0);
+    assert_eq!(frags(&t, text), vec![(2, 100.0, -36.0, 38.0)]);
+    assert_eq!(t.layout(root).rect.height, 38.0);
+}

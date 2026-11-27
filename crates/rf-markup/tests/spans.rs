@@ -1,11 +1,11 @@
 //! Byte spans (`ParseOptions::spans`) and the mode media feature.
 
-use rf_markup::{MatchedRule, Mode, ParseOptions, Span, StyleIndex, parse_document, parse_document_with, parse_media_query, parse_stylesheet, parse_stylesheet_with};
+use rf_markup::{MatchedRule, MediaEnv, Mode, ParseOptions, Span, StyleIndex, parse_document, parse_document_with, parse_media_query, parse_stylesheet, parse_stylesheet_with};
 
 mod common;
 use common::El;
 
-const SPANS: ParseOptions = ParseOptions { spans: true, html: false };
+const SPANS: ParseOptions = ParseOptions { spans: true, html: false, values: None };
 
 fn text(src: &str, s: Span) -> &str {
     &src[s.range()]
@@ -141,4 +141,36 @@ fn index_keeps_only_the_rules_of_its_mode() {
     // matched rules name their place in the sheets
     let m = StyleIndex::for_mode(&sheets, Mode::Debug).matched_rules(el, (100.0, 100.0));
     assert_eq!(m, [MatchedRule { sheet: 0, rule: 0 }, MatchedRule { sheet: 0, rule: 2 }]);
+}
+
+#[test]
+fn reduced_motion_media_feature() {
+    let q = parse_media_query("(prefers-reduced-motion: reduce)").unwrap();
+    assert_eq!(q.reduced_motion, Some(true));
+    let q = parse_media_query("(min-width: 600px) and (prefers-reduced-motion: No-Preference)").unwrap();
+    assert_eq!((q.min_width, q.reduced_motion), (Some(600.0), Some(false)));
+    assert_eq!(q.to_string(), "(min-width: 600px) and (prefers-reduced-motion: no-preference)");
+    assert!(parse_media_query("(prefers-reduced-motion: less)").unwrap_err().message.contains("reduce or no-preference"));
+    assert!(parse_media_query("(prefers-reduced-motion: reduce) and (prefers-reduced-motion: no-preference)").is_err());
+    // it asks about the user, not about a container
+    let (_, errors) = parse_stylesheet_with("@container (prefers-reduced-motion: reduce) { box { a: 1 } }", ParseOptions::default());
+    assert!(!errors.is_empty());
+}
+
+#[test]
+fn index_keeps_only_the_rules_of_its_motion_setting() {
+    let css = "box { a: all }
+        @media (prefers-reduced-motion: reduce) { box { m: reduce } }
+        @media (prefers-reduced-motion: no-preference) { box { m: full } }";
+    let sheets = [parse_stylesheet(css).unwrap()];
+    let mut tree = common::Tree::new();
+    let node = tree.add(None, "box", None, "");
+    let el: El = tree.el(node);
+    let values = |reduced_motion: bool| {
+        let env = MediaEnv { mode: Mode::Release, reduced_motion };
+        let c = StyleIndex::for_env(&sheets, env).cascade(el, (800.0, 100.0), &[], &Default::default());
+        c.declarations.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(values(true), "a=all m=reduce");
+    assert_eq!(values(false), "a=all m=full");
 }

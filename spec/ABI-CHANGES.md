@@ -11,6 +11,26 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
+## 0.2.10
+
+Adds (callers of 0.2.0 to 0.2.9 keep working):
+
+- Parts of native widgets for tools (the inspector, `rf-inspect`, tests):
+  the struct `RfNativeWidgetInspectInfo`, chained to
+  `RfNativeWidgetInfo.pNext`, with two new callbacks: `inspect`
+  (`RfWidgetInspectFn`) and `setPart` (`RfWidgetSetPartFn`).
+  `RfNativeWidgetInfo` itself does not change, so a widget built for an
+  older version keeps working: without the new struct its parts are the
+  nodes of its access callback.
+- The handle `RfInspectBuilder` and its functions `rfInspectBegin`,
+  `rfInspectEnd`, `rfInspectSetLabel`, `rfInspectSetState`
+  (`RfPartStateFlags`), `rfInspectAddProperty`, `rfInspectAddChoice`,
+  `rfInspectAddVariable`, `rfInspectSetAccessId`.
+- `rfWidgetSetPartError`: the setPart callback says why a change failed.
+- `rfDumpParts` and `rfSetPartProperty`: an app or a test reads the parts
+  of a node and changes a property of a part, as a tool does.
+- New `RfStructureType` value 32.
+
 ## 0.2.9
 
 Adds (callers of 0.2.0 to 0.2.8 keep working):

@@ -28,7 +28,7 @@ mod markup;
 mod selector;
 mod shorthand;
 
-pub use shorthand::{Expanded, expand as expand_shorthand};
+pub use shorthand::{ANIMATION_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, join_lists};
 
 pub use invalidation::{AncestorFilter, Change, HasReach, Invalidation, Targets};
 
@@ -57,7 +57,7 @@ impl Span {
 }
 
 /// What a parse keeps besides the content.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ParseOptions {
     /// Keep the byte spans of elements, attributes, rules and declarations
     /// ([`Document::spans`], [`Stylesheet::spans`]). Tools that show
@@ -69,7 +69,15 @@ pub struct ParseOptions {
     /// skipped. A `<link rel="preset" href="html">` in the text turns this
     /// on for what follows it.
     pub html: bool,
+    /// Checks a value against the syntax of an `@property` rule. With it,
+    /// an `initial-value` that does not fit the syntax is an error. This
+    /// crate cannot read colors or lengths: the engine gives the check.
+    pub values: Option<ValueCheck>,
 }
+
+/// Does `value` fit `syntax`? Given by the engine (see
+/// [`ParseOptions::values`] and [`StyleIndex::check_values`]).
+pub type ValueCheck = fn(&Syntax, &str) -> bool;
 
 /// Where one attribute is in the source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -637,6 +645,30 @@ pub struct MediaQuery {
     /// the app's mode fits ([`Mode::fits`]). The viewport does not matter
     /// for it: [`StyleIndex::for_mode`] leaves the other rules out.
     pub mode: Option<Mode>,
+    /// `(prefers-reduced-motion: reduce)` is `Some(true)`,
+    /// `(prefers-reduced-motion: no-preference)` is `Some(false)`: the rules
+    /// hold only when the user's setting is the same
+    /// ([`MediaEnv::reduced_motion`]). Like `mode`, the index leaves the
+    /// other rules out.
+    pub reduced_motion: Option<bool>,
+}
+
+/// What the `@media` features that do not depend on the viewport ask:
+/// how the app runs and what the user asked for. [`StyleIndex::with_supports`]
+/// leaves out the rules whose query does not fit, so a change of one of
+/// these needs a new index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MediaEnv {
+    pub mode: Mode,
+    /// The user asked for less motion: `(prefers-reduced-motion: reduce)`.
+    pub reduced_motion: bool,
+}
+
+impl MediaEnv {
+    /// True when the parts of `mq` that do not depend on the viewport hold.
+    pub fn fits(&self, mq: &MediaQuery) -> bool {
+        mq.mode.is_none_or(|wanted| self.mode.fits(wanted)) && mq.reduced_motion.is_none_or(|wanted| wanted == self.reduced_motion)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -695,9 +727,55 @@ pub struct PropertyRule {
     /// `<percentage>`, `<length-percentage>`, `<integer>`, `<angle>`,
     /// `<time>` or `*`.
     pub syntax: String,
+    /// The syntax, read.
+    pub types: Syntax,
     pub inherits: bool,
     pub initial: Option<String>,
     pub pos: Pos,
+}
+
+/// The `syntax` of an `@property` rule: one or more types joined with
+/// `|`. No types is `*`: any value.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Syntax {
+    pub types: Vec<SyntaxPart>,
+}
+
+/// One type of a [`Syntax`]: `<length>`, or a list of them (`<length>+`,
+/// `<color>#`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SyntaxPart {
+    pub kind: SyntaxKind,
+    pub list: SyntaxList,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyntaxKind {
+    Length,
+    Number,
+    Integer,
+    Percentage,
+    LengthPercentage,
+    Color,
+    Angle,
+    Time,
+}
+
+/// One value, or a list of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyntaxList {
+    One,
+    /// `+`: separated by spaces.
+    Spaces,
+    /// `#`: separated by commas.
+    Commas,
+}
+
+impl Syntax {
+    /// `*` (any value).
+    pub fn is_universal(&self) -> bool {
+        self.types.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -793,12 +871,12 @@ pub fn parse_stylesheet(src: &str) -> Result<Stylesheet, Vec<Diagnostic>> {
 /// with the diagnostics (useful for live reload: keep styling while the user
 /// fixes an error).
 pub fn parse_stylesheet_partial(src: &str) -> (Stylesheet, Vec<Diagnostic>) {
-    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 }, None)
+    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 }, None, None)
 }
 
 /// [`parse_stylesheet_partial`] with options (byte spans).
 pub fn parse_stylesheet_with(src: &str, options: ParseOptions) -> (Stylesheet, Vec<Diagnostic>) {
-    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 }, options.spans.then_some(0))
+    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 }, options.spans.then_some(0), options.values)
 }
 
 /// Parse inline declarations: `"width: 10; color: red"` (the `style` attribute).
@@ -817,7 +895,7 @@ pub fn parse_media_query(src: &str) -> Result<MediaQuery, Diagnostic> {
 impl fmt::Display for MediaQuery {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let px = |name: &str, v: Option<f32>| v.map(|v| format!("({name}: {v}px)"));
-        let parts = [px("min-width", self.min_width), px("max-width", self.max_width), px("min-height", self.min_height), px("max-height", self.max_height), self.mode.map(|m| format!("(renderfi-mode: {})", m.name()))];
+        let parts = [px("min-width", self.min_width), px("max-width", self.max_width), px("min-height", self.min_height), px("max-height", self.max_height), self.mode.map(|m| format!("(renderfi-mode: {})", m.name())), self.reduced_motion.map(|r| format!("(prefers-reduced-motion: {})", if r { "reduce" } else { "no-preference" }))];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
         f.write_str(&parts.join(" and "))
     }
@@ -1008,16 +1086,30 @@ impl StyleIndex {
     /// (renderfi-mode: ...)` blocks that do not fit the mode are left out
     /// here, so they cost nothing afterwards.
     pub fn for_mode(sheets: &[Stylesheet], mode: Mode) -> StyleIndex {
-        // without the engine's property tables: every declaration counts as known
-        StyleIndex::with_supports(sheets, mode, &|_, _| true)
+        StyleIndex::for_env(sheets, MediaEnv { mode, reduced_motion: false })
     }
 
-    /// [`StyleIndex::for_mode`] with the answer to `@supports (name:
+    /// [`StyleIndex::for_mode`] that also answers
+    /// `(prefers-reduced-motion: ...)`: see [`MediaEnv`].
+    pub fn for_env(sheets: &[Stylesheet], env: MediaEnv) -> StyleIndex {
+        // without the engine's property tables: every declaration counts as known
+        StyleIndex::with_supports(sheets, env, &|_, _| true)
+    }
+
+    /// [`StyleIndex::for_env`] with the answer to `@supports (name:
     /// value)`: `supports(name, value)` says if the engine takes that
     /// declaration. Rules in `@supports` blocks whose condition fails are
     /// left out here. (`selector(...)` is answered by this crate's parser.)
-    pub fn with_supports(sheets: &[Stylesheet], mode: Mode, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
-        StyleIndex { inner: cascade::Index::new(sheets, mode, supports) }
+    pub fn with_supports(sheets: &[Stylesheet], env: MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
+        StyleIndex { inner: cascade::Index::new(sheets, env, supports) }
+    }
+
+    /// Check the values of the custom properties that `@property` gives a
+    /// type: a value that does not fit is dropped in the cascade (the
+    /// property keeps its inherited or initial value). Without a check
+    /// every value is taken.
+    pub fn check_values(&mut self, check: ValueCheck) {
+        self.inner.values = Some(check);
     }
 
     /// True when some rule is in an `@container` block.

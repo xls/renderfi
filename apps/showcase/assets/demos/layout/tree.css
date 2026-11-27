@@ -10,3 +10,7 @@
 .l-tree .kids { flex-direction: column; height: 0; overflow: hidden; padding: 0 0 0 16;
                 transition: height 260ms ease-in-out }
 .l-tree .node.on + .kids { height: auto }
+/* with reduced motion a branch opens at once: no slide */
+@media (prefers-reduced-motion: reduce) {
+  .l-tree .kids { transition: none }
+}

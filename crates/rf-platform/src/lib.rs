@@ -606,6 +606,12 @@ impl fmt::Debug for Waker {
     }
 }
 
+/// True when `RF_PLATFORM_LOG` is set: crates on top of the platform
+/// (rf-app) print their window activity with the backend's.
+pub fn log_enabled() -> bool {
+    backend::log_enabled()
+}
+
 /// The buffer size for a logical size and a scale: `ceil(logical * scale)`,
 /// at least 1x1. This is the size to pass to [`Window::present`].
 pub fn physical_size(width: u32, height: u32, scale: f32) -> (u32, u32) {

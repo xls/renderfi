@@ -302,6 +302,19 @@ impl<N: Copy> LayoutCache<N> {
     pub fn propagate<T: LayoutTree<NodeId = N>>(&mut self, tree: &T, node: N) {
         let mut child = node;
         while let Some(parent) = tree.parent(child) {
+            // (walked already in this round: so is everything above it; a
+            // box with `display: contents` is never marked so)
+            if self.slots.get(tree.index(parent)).is_some_and(|s| s.flags & WALKED != 0) {
+                return;
+            }
+            // a box with `display: contents` keeps no results (its parent
+            // lays out its children), but may be hidden with its subtree
+            if tree.style(parent).display == Display::Contents && tree.child_count(parent) > 0 {
+                self.show(tree.index(parent));
+                self.empty(tree.index(parent));
+                child = parent;
+                continue;
+            }
             let cs = tree.style(child);
             // An absolute child was and is out of the flow: it never sizes its
             // parent. (A parent that is a leaf for layout measures its
@@ -309,6 +322,7 @@ impl<N: Copy> LayoutCache<N> {
             let out_of_flow = self.slot(tree.index(child)).flags & ABS != 0
                 && cs.position.out_of_flow()
                 && cs.display != Display::None
+                && !(cs.display == Display::Contents && tree.child_count(child) > 0)
                 && tree.child_count(parent) > 0;
             let pi = tree.index(parent);
             let p = self.slot(pi);
@@ -410,6 +424,17 @@ impl<N: Copy> LayoutCache<N> {
         s.flags &= USED;
         s.state = State::Hidden;
         true
+    }
+
+    /// A `display: contents` node was laid out (its children as its
+    /// parent's): a later `hide` must visit its subtree, and it is not out
+    /// of the flow (its children were in it).
+    pub(super) fn show(&mut self, i: usize) {
+        let s = self.slot(i);
+        s.flags &= !ABS;
+        if s.state == State::Hidden {
+            s.state = State::None;
+        }
     }
 
     /// The constraints and result of a boundary waiting for its layout.

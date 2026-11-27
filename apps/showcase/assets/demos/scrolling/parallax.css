@@ -13,3 +13,7 @@
 .s-parallax .near box { width: 30; height: 46; margin: 0 110 0 0; border-radius: 4; background-color: #11122a }
 .s-parallax .moon { position: absolute; right: 70; top: 30; width: 40; height: 40; border-radius: 20; background-color: #f4f1c9 }
 @keyframes s-parallax-slide { from { transform: translateX(0%) } to { transform: translateX(-50%) } }
+/* with reduced motion the scene stands still */
+@media (prefers-reduced-motion: reduce) {
+  .s-parallax .layer { animation: none }
+}

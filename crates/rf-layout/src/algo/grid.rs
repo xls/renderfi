@@ -461,7 +461,7 @@ struct Grid<N> {
 
 impl<'t, T: LayoutTree> Ctx<'t, T> {
     pub(super) fn grid(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
-        let f = Frame::new(style, &inp);
+        let f = self.frame(node, style, &inp);
         if let Some(out) = f.early(&inp) {
             return out;
         }
@@ -795,6 +795,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let spanned = &tracks[s..e];
             if resolve(ax(cs.size, a), None).is_some() {
                 Kind::MinContent // a set size: the minimum is that size
+            } else if ax(cs.min_size, a) == Dimension::MaxContent {
+                Kind::MaxContent // a minimum that is a size of the content
+            } else if ax(cs.min_size, a).is_intrinsic() {
+                Kind::MinContent
             } else if let Some(m) = resolve(ax(cs.min_size, a), None) {
                 return outer(m);
             } else if cs.overflow == Overflow::Visible
@@ -823,7 +827,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let cs = self.tree.style(it.node);
         let known = if a == 0 { NONE } else { Size { width: Some(it.size[0]), height: None } };
         let area = Size { width: Some(it.area[0]), height: (a == 1).then_some(it.area[1]) };
-        let s = node_sizes(cs, known, area, it.pb, 0);
+        let limits = self.content_limits(it.node, cs, known, area, Definite(it.area[0]), 0);
+        let s = node_sizes(cs, known, area, it.pb, 0, limits.as_ref());
         if let Some(v) = ax(s.size, a) {
             return v;
         }

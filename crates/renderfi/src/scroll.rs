@@ -318,15 +318,21 @@ impl Ui {
     }
 
     pub fn set_scroll_config(&mut self, config: ScrollConfig) {
-        self.input.physics.config = config;
+        let was = std::mem::replace(&mut self.input.physics.config, config);
         if config.reduced_motion {
             self.finish_motions();
+        }
+        if config.reduced_motion != was.reduced_motion {
+            self.reduced_motion_changed();
         }
     }
 
     /// Follow the system's "reduce motion" setting
     /// (`rf_platform::Appearance::reduced_motion`): scrolls jump instead of
-    /// gliding, flinging and bouncing. rf-app's `AppWindow` sets it.
+    /// gliding, flinging and bouncing, and the rules in
+    /// `@media (prefers-reduced-motion: reduce)` blocks hold. CSS animations
+    /// and transitions keep running: a stylesheet stops or changes them in
+    /// such a block, like on the web. rf-app's `AppWindow` sets it.
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         let config = ScrollConfig { reduced_motion: reduced, ..self.input.physics.config };
         self.set_scroll_config(config);
@@ -402,9 +408,16 @@ impl Ui {
         let Some(l) = self.frame.layout(node) else { return };
         // the node's box, moved by the scrolling of the containers inside the current one
         let (mut x, mut y, w, h) = (l.rect.x, l.rect.y, l.rect.width, l.rect.height);
-        let mut cur = self.ctx.node(node).and_then(|n| n.parent);
-        while let Some(c) = cur {
-            cur = self.ctx.node(c).and_then(|n| n.parent);
+        // a sticky node (or one inside it) is where it sticks now
+        let (sx, sy) = self.frame.sticky_shift(&self.ctx, &self.input.scroll, node);
+        (x, y) = (x + sx, y + sy);
+        let mut below = node;
+        while let Some(c) = self.ctx.node(below).and_then(|n| n.parent) {
+            // nothing above a fixed node scrolls it
+            if self.frame.is_fixed(below) {
+                return;
+            }
+            below = c;
             let Some(cl) = self.scroller(c) else { continue };
             let (r, pad, smooth) = (cl.rect, cl.style.scroll.padding, cl.style.scroll.smooth);
             let now = self.scroll_target(c);

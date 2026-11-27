@@ -9,7 +9,7 @@ use crate::vectors::{Graphic, VectorStore, fit_rect};
 use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle, VerticalAlign};
 use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
 use rf_layout as L;
-use rf_markup::{AncestorFilter, Change, Element, Invalidation, StyleIndex, Targets, Vars};
+use rf_markup::{AncestorFilter, Change, Declaration, Element, Invalidation, StyleIndex, Targets, Vars};
 use rf_render::{DisplayList, Fill, GlyphInstance, Rect, Transform, with_opacity};
 use rf_text::{FontCollection, FontId, InlineAlign, InlineBox, LayoutOptions, Span, TextLayout};
 use std::borrow::Cow;
@@ -156,7 +156,7 @@ impl NodeLayout {
 
 /// One line of a `text-decoration`: an underline, an overline or a line
 /// through one piece of one text line.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Decoration {
     /// From the top left of the text.
     pub rect: Rect,
@@ -164,6 +164,55 @@ pub(crate) struct Decoration {
     pub style: u8,
     /// The node whose style gives the color (the text node or a span).
     pub node: NodeId,
+    /// A wavy line: its shape, made with the layout so backends keep it
+    /// rasterized (paths are cached by id).
+    pub wave: Option<Arc<rf_render::Path>>,
+}
+
+impl PartialEq for Decoration {
+    fn eq(&self, o: &Decoration) -> bool {
+        // (two waves of one shape are equal, whatever their ids)
+        (self.rect, self.style, self.node) == (o.rect, o.style, o.node) && self.wave.as_ref().map(|w| &w.verbs) == o.wave.as_ref().map(|w| &w.verbs)
+    }
+}
+
+/// The text-decoration-style number of `wavy`.
+pub(crate) const DECORATION_WAVY: u8 = 4;
+
+/// The shape of a wavy line drawn in `r` (from the top left of the text):
+/// a wave of the line's thickness around the middle of `r`, as a band to
+/// fill. Its wave length and height grow with the thickness. The phase
+/// comes from x, so the pieces of one text line join; the ends are cut
+/// straight at the edges of `r`.
+fn wave_path(r: Rect) -> rf_render::Path {
+    use rf_render::PathVerb::{Close, LineTo, MoveTo};
+    let t = r.height.max(1.0);
+    // wave length, height of the middle line above and below, half thickness
+    let (len, amp, half) = (6.0 * t, t, t * 0.5);
+    let mid = r.y + r.height * 0.5;
+    let (x0, x1) = (r.x, r.x + r.width);
+    let k = std::f32::consts::TAU / len;
+    // points on the middle line, 16 per wave length, and the end
+    let step = len / 16.0;
+    let first = (x0 / step).floor() as i64;
+    let last = (x1 / step).ceil() as i64;
+    let mut top = Vec::with_capacity((last - first + 1).max(0) as usize);
+    let mut bottom = Vec::with_capacity(top.capacity());
+    for i in first..=last {
+        let x = (i as f32 * step).clamp(x0, x1);
+        let (sin, cos) = (k * x).sin_cos();
+        let (y, slope) = (mid + amp * sin, amp * k * cos);
+        // the normal of the line, times half the thickness
+        let n = half / (1.0 + slope * slope).sqrt();
+        let (nx, ny) = (-slope * n, n);
+        top.push(((x - nx).clamp(x0, x1), y - ny));
+        bottom.push(((x + nx).clamp(x0, x1), y + ny));
+    }
+    let mut verbs = Vec::with_capacity(top.len() * 2 + 1);
+    verbs.extend(top.iter().enumerate().map(|(i, &(x, y))| if i == 0 { MoveTo(x, y) } else { LineTo(x, y) }));
+    verbs.extend(bottom.iter().rev().map(|&(x, y)| LineTo(x, y)));
+    verbs.push(Close);
+    rf_render::Path::new(verbs)
 }
 
 /// The decoration lines of a laid-out text: one per text line and piece
@@ -196,7 +245,9 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
                 for (bit, up) in [(TextStyle::UNDERLINE, under), (TextStyle::OVERLINE, over), (TextStyle::LINE_THROUGH, through)] {
                     if lines & bit != 0 && x1 > x0 {
                         let y = (line.baseline - st.rise - up).round();
-                        out.push(Decoration { rect: Rect::new(x0, y, x1 - x0, thick), style: st.decoration_style() as u8, node });
+                        let (rect, style) = (Rect::new(x0, y, x1 - x0, thick), st.decoration_style() as u8);
+                        let wave = (style == DECORATION_WAVY).then(|| Arc::new(wave_path(rect)));
+                        out.push(Decoration { rect, style, node, wave });
                     }
                 }
             });
@@ -318,6 +369,10 @@ pub(crate) struct Registered {
     pub top: Arc<Vars>,
     /// The properties with `inherits: false`, each with its initial value.
     pub no_inherit: Vec<(String, Option<String>)>,
+    /// The properties with a type (a syntax other than `*`): they can move
+    /// in transitions and keyframes. Empty in most apps: then styling pays
+    /// nothing for it.
+    pub typed: Vec<(String, rf_markup::Syntax)>,
 }
 
 impl Registered {
@@ -327,6 +382,10 @@ impl Registered {
         // (a later rule for the same name wins)
         for rule in rules {
             r.no_inherit.retain(|(n, _)| *n != rule.name);
+            r.typed.retain(|(n, _)| *n != rule.name);
+            if !rule.types.is_universal() {
+                r.typed.push((rule.name.clone(), rule.types.clone()));
+            }
             match &rule.initial {
                 Some(v) => top.insert(rule.name.clone(), v.clone()),
                 None => top.remove(&rule.name),
@@ -367,6 +426,8 @@ pub(crate) struct FrameState {
     /// Style and place of every node, by node index. Kept between updates:
     /// an update only touches the nodes that changed.
     layouts: Vec<Option<NodeLayout>>,
+    /// The selected bytes of plain text nodes (select.rs), for painting.
+    pub(crate) selected: FastMap<NodeId, (usize, usize)>,
     /// Each node's box relative to its parent, as rf-layout wrote it.
     local: RefCell<Local>,
     /// rf-layout's results, kept so the next layout only visits what changed.
@@ -383,6 +444,9 @@ pub(crate) struct FrameState {
     lifted: FastSet<NodeId>,
     /// The `position: fixed` nodes (also in `lifted`).
     fixed: FastSet<NodeId>,
+    /// Nodes with `position: fixed`, also the ones under a transform
+    /// (which are placed as absolute nodes, so not in `fixed`).
+    declared_fixed: FastSet<NodeId>,
     /// The `position: sticky` nodes.
     sticky: FastSet<NodeId>,
     /// Per stacking context: its lifted nodes, in paint order (by z-index,
@@ -527,6 +591,13 @@ struct Local {
     dirty: FastSet<NodeId>,
     /// The content size each placing widget had when it last placed.
     placer_sizes: FastMap<NodeId, (f32, f32)>,
+    /// Text nodes that a box with columns broke into pieces: the pieces
+    /// after the first (`LayoutTree::set_fragments`).
+    frags: FastMap<NodeId, Box<[L::Fragment]>>,
+    /// The window has another size and fixed nodes are in the tree: the
+    /// children of widgets that place them are laid out again (a fixed
+    /// node inside is placed against the window).
+    window_moved: bool,
 }
 
 impl Local {
@@ -567,8 +638,10 @@ fn split_shorthand(ctx: &Context, node: NodeId, name: &str, value: &str) -> Opti
     (expanded == rf_markup::Expanded::Yes && ok && !out.is_empty()).then(|| out.into())
 }
 
-/// The properties `style_node` reads for every node (see there).
-const OWN_PROPS: [Atom; 7] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL];
+/// The properties `style_node` reads for every node (see there). The
+/// longhands of `transition` and of `animation` share a place each: it
+/// says that one is set (their defaults are not read).
+const OWN_PROPS: [Atom; 9] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL, atoms::TRANSITION_PROPERTY, atoms::ANIMATION_NAME];
 const OWN_TRANSITION: usize = 0;
 const OWN_ANIMATION: usize = 1;
 const OWN_CURSOR: usize = 2;
@@ -576,6 +649,46 @@ const OWN_INERT: usize = 3;
 const OWN_POINTER_EVENTS: usize = 4;
 const OWN_DISABLED: usize = 5;
 const OWN_MODAL: usize = 6;
+const OWN_TRANSITION_PARTS: usize = 7;
+const OWN_ANIMATION_PARTS: usize = 8;
+
+/// The longhands of `transition`, in the order of `rf_markup::TRANSITION_LONGHANDS`.
+const TRANSITION_PARTS: [Atom; 5] = [atoms::TRANSITION_PROPERTY, atoms::TRANSITION_DURATION, atoms::TRANSITION_TIMING_FUNCTION, atoms::TRANSITION_DELAY, atoms::TRANSITION_BEHAVIOR];
+/// The longhands of `animation`, in the order of `rf_markup::ANIMATION_LONGHANDS`.
+const ANIMATION_PARTS: [Atom; 8] = [
+    atoms::ANIMATION_DURATION,
+    atoms::ANIMATION_TIMING_FUNCTION,
+    atoms::ANIMATION_DELAY,
+    atoms::ANIMATION_ITERATION_COUNT,
+    atoms::ANIMATION_DIRECTION,
+    atoms::ANIMATION_FILL_MODE,
+    atoms::ANIMATION_PLAY_STATE,
+    atoms::ANIMATION_NAME,
+];
+
+/// The node's `transition` (or `animation`) value: the property, put
+/// together with its longhands when one is set (`parts`). The longhands
+/// come from `values` (the sheet's) and `node_props` (which win).
+fn motion(transition: bool, base: Option<&Value>, parts: bool, values: &[(Atom, Value)], node_props: &[(Atom, Value)]) -> Option<Arc<str>> {
+    let base = match base {
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s),
+        _ => None,
+    };
+    if !parts {
+        return base.cloned();
+    }
+    let (atoms, names): (&[Atom], &[&str]) = if transition { (&TRANSITION_PARTS, &rf_markup::TRANSITION_LONGHANDS) } else { (&ANIMATION_PARTS, &rf_markup::ANIMATION_LONGHANDS) };
+    let mut set: Vec<(&str, &str)> = Vec::new();
+    for (a, v) in values.iter().chain(node_props) {
+        if let (Some(i), Value::String(text)) = (atoms.iter().position(|x| x == a), v)
+            && !text.trim().is_empty()
+        {
+            set.retain(|(n, _)| *n != names[i]);
+            set.push((names[i], text));
+        }
+    }
+    rf_markup::join_lists(if transition { "transition" } else { "animation" }, base.map(|b| &**b), &set).map(Arc::from)
+}
 
 /// The place of `a` in [`OWN_PROPS`].
 #[inline]
@@ -588,9 +701,22 @@ fn own_prop(a: Atom) -> Option<usize> {
         atoms::POINTER_EVENTS => OWN_POINTER_EVENTS,
         atoms::DISABLED => OWN_DISABLED,
         atoms::MODAL => OWN_MODAL,
+        atoms::TRANSITION_PROPERTY | atoms::TRANSITION_DURATION | atoms::TRANSITION_TIMING_FUNCTION | atoms::TRANSITION_DELAY | atoms::TRANSITION_BEHAVIOR => OWN_TRANSITION_PARTS,
+        atoms::ANIMATION_NAME
+        | atoms::ANIMATION_DURATION
+        | atoms::ANIMATION_TIMING_FUNCTION
+        | atoms::ANIMATION_DELAY
+        | atoms::ANIMATION_ITERATION_COUNT
+        | atoms::ANIMATION_DIRECTION
+        | atoms::ANIMATION_FILL_MODE
+        | atoms::ANIMATION_PLAY_STATE => OWN_ANIMATION_PARTS,
         _ => return None,
     })
 }
+
+/// A node's values and variables with its moving custom properties in
+/// place (see `FrameState::move_vars`).
+type Moved = (Arc<[(Atom, Value)]>, Arc<Vars>);
 
 /// What the stylesheets give one node: the cascade's values, converted.
 /// Valid while the node matches the same rules under the same variables.
@@ -768,6 +894,8 @@ pub(crate) struct DebugOverlay {
     pub fonts: Option<FontCollection>,
     /// How to draw it (`None`: an outline and a label).
     pub look: Option<Highlight>,
+    /// The label of a part (`Ui::highlight_part`) instead of the node's.
+    pub label: Option<String>,
 }
 
 /// What [`crate::Ui::set_highlight`] draws over a node, like the highlight
@@ -783,12 +911,15 @@ pub struct Highlight {
     /// For a flex or grid container: outline its items and tint the room
     /// between them (gaps and free space).
     pub layout: bool,
+    /// A part inside the node (`Ui::highlight_part`): this window
+    /// rectangle is marked instead of the node's box.
+    pub part: Option<Rect>,
 }
 
 impl Highlight {
     /// The full highlight: box model, label and layout overlay.
     pub fn new(node: NodeId) -> Highlight {
-        Highlight { node, box_model: true, label: true, layout: true }
+        Highlight { node, box_model: true, label: true, layout: true, part: None }
     }
 }
 
@@ -1563,6 +1694,9 @@ struct Adapter<'a> {
     text_cache: &'a RefCell<TextCache>,
     /// Native widgets (native.rs) measure themselves.
     native: Option<crate::native::LayoutHook<'a>>,
+    /// The window's size: what fixed nodes are placed against, also
+    /// inside a widget that places its children.
+    window: L::Size<f32>,
 }
 
 impl<'a> Adapter<'a> {
@@ -1581,6 +1715,7 @@ impl<'a> Adapter<'a> {
         types: TextTypes,
         out: &'a RefCell<Local>,
         scratch: &'a RefCell<Vec<L::LayoutCache<NodeId>>>,
+        window: (f32, f32),
     ) -> Adapter<'a> {
         Adapter {
             ctx,
@@ -1599,6 +1734,7 @@ impl<'a> Adapter<'a> {
             scratch,
             text_cache,
             native: inputs.native.map(|store| crate::native::LayoutHook::new(store, vars, scale, inputs.now, inputs.focused)),
+            window: L::Size { width: window.0, height: window.1 },
         }
     }
 
@@ -1778,7 +1914,7 @@ impl Adapter<'_> {
         let Some(rects) = hook.layout(self.ctx, node, Some(cs), self.text_env(), self, size) else { return self.drop_boxes(node) };
         self.out.borrow_mut().unplaced.remove(&node);
         // the same room as before: children that did not change only move
-        let same_room = self.out.borrow_mut().placer_sizes.insert(node, (content.width, content.height)) == Some((content.width, content.height));
+        let same_room = self.out.borrow_mut().placer_sizes.insert(node, (content.width, content.height)) == Some((content.width, content.height)) && !self.out.borrow().window_moved;
         let (mut right, mut bottom) = (0.0f32, 0.0f32);
         let children = self.ctx.node(node).map_or(&[][..], |n| &n.children);
         for (&child, placed) in children.iter().zip(rects) {
@@ -1800,7 +1936,7 @@ impl Adapter<'_> {
             if !kept {
                 let mut tree = self;
                 let parent = L::Size { width: Some(content.width), height: Some(content.height) };
-                self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, parent, cache));
+                self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, parent, self.window, cache));
             }
             self.out.borrow_mut().edit(child, |l| {
                 l.rect.x = content.x + rc.x;
@@ -2019,6 +2155,35 @@ impl L::LayoutTree for &Adapter<'_> {
         let tl = self.paragraph(&set, &p, ts, Widths::wrap((!one_line).then_some(size.width)));
         Some(tl.lines.first()?.baseline)
     }
+    /// The lines of a text node as it is drawn (`final_text`), so a box
+    /// with columns can break it between two lines.
+    fn line_bottoms(&self, node: NodeId, width: f32) -> Option<Vec<f32>> {
+        if !is_kind(self.ctx, node, self.types.text) || is_kind(self.ctx, node, self.types.textarea) {
+            return None;
+        }
+        let (set, ts) = (self.font_set?, &self.computed(node)?.text);
+        let w = final_widths(self.ctx, node, self.types, ts, width);
+        w.wrap?;
+        let tl = self.paragraph(&set, &self.pieces(node), ts, w);
+        Some(tl.lines.iter().map(|l| l.top + l.height).collect())
+    }
+    fn set_fragments(&mut self, node: NodeId, fragments: &[L::Fragment]) {
+        let mut out = self.out.borrow_mut();
+        let same = match out.frags.get(&node) {
+            Some(old) => **old == *fragments,
+            None => fragments.is_empty(),
+        };
+        if same {
+            return;
+        }
+        if fragments.is_empty() {
+            out.frags.remove(&node);
+        } else {
+            out.frags.insert(node, fragments.into());
+        }
+        // (the text is drawn again: its lines moved)
+        out.changed.push((node, true));
+    }
     fn set_layout(&mut self, node: NodeId, layout: L::Layout) {
         let i = node.index().unwrap();
         let mut out = self.out.borrow_mut();
@@ -2167,6 +2332,14 @@ impl FrameState {
         self.vars.get(node.index()?)?.as_ref()?.get(name).map(|v| v.as_str())
     }
 
+    /// The text a text node lays out (its own text or its spans', with
+    /// `text-transform`) as one string: the offsets of its layout are
+    /// offsets in it.
+    pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<&HashMap<String, String>>) -> String {
+        let styles = |n: NodeId| self.layout_style(n).map(|c| c.text);
+        pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
+    }
+
     /// What the stylesheets give `prop` of `node` (the cascade's winning
     /// value, in the property's kind), as of the last update.
     pub fn sheet_value(&self, node: NodeId, prop: Atom) -> Option<&Value> {
@@ -2185,6 +2358,7 @@ impl FrameState {
         self.placing.clear();
         self.lifted.clear();
         self.fixed.clear();
+        self.declared_fixed.clear();
         self.sticky.clear();
         self.layers.clear();
         self.modal_set.clear();
@@ -2223,8 +2397,12 @@ impl FrameState {
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
-                if let Some(l) = self.local.get_mut().rects.get_mut(i) {
+                let local = self.local.get_mut();
+                if let Some(l) = local.rects.get_mut(i) {
                     *l = None;
+                }
+                if !local.frags.is_empty() {
+                    local.frags.remove(&n);
                 }
                 self.inline.remove(&n);
                 self.boxed.remove(&n);
@@ -2243,6 +2421,9 @@ impl FrameState {
                     self.lifted.remove(&n);
                     self.fixed.remove(&n);
                     self.sticky.remove(&n);
+                }
+                if !self.declared_fixed.is_empty() {
+                    self.declared_fixed.remove(&n);
                 }
             }
             if let Some(node) = ctx.node(n) {
@@ -2547,53 +2728,7 @@ impl FrameState {
         let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
         let mut inherits = false;
         for (name, value) in decls.drain(..) {
-            let atom = match self.names.get(name) {
-                Some(a) => *a,
-                None => {
-                    let a = ctx.lookup_atom(name);
-                    self.names.insert(name.to_string(), a);
-                    a
-                }
-            };
-            let Some(a) = atom else {
-                pass.warnings.push(format!("CSS: unknown property '{name}'"));
-                continue;
-            };
-            // inherit, initial, unset, revert
-            if let Some(keyword) = css_wide(&value) {
-                if let Some(v) = self.wide_value(ctx, node, a, keyword, &mut inherits) {
-                    vals.push((a, v));
-                }
-                continue;
-            }
-            let per_prop = self.converted.entry((ty, a)).or_default();
-            let v = match per_prop.get(value.as_ref()) {
-                Some(v) => v.clone(),
-                None => {
-                    let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
-                        Ok(v) => Some(Converted::One(v)),
-                        Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
-                        // a shorthand with a value its own property cannot hold: its longhands
-                        Err(e) => match split_shorthand(ctx, node, name, &value) {
-                            Some(parts) => Some(Converted::Many(parts)),
-                            None => {
-                                pass.warnings.push(format!("CSS: {name}: {value}: {e}"));
-                                None
-                            }
-                        },
-                    };
-                    if per_prop.len() > 1024 {
-                        per_prop.clear();
-                    }
-                    per_prop.insert(value.into_owned(), v.clone());
-                    v
-                }
-            };
-            match v {
-                Some(Converted::One(v)) => vals.push((a, v)),
-                Some(Converted::Many(parts)) => vals.extend(parts.iter().cloned()),
-                None => {}
-            }
+            self.convert_decl(ctx, node, ty, name, value, &mut pass.warnings, &mut inherits, &mut vals);
         }
         pass.decls = decls;
         if inherits {
@@ -2615,6 +2750,101 @@ impl FrameState {
             self.sheet_cache_len += 1;
         }
         sheet
+    }
+
+    /// One declaration the cascade gave `node` (of type `ty`), converted to
+    /// its property's kind and pushed to `vals`. `inherits` is set when the
+    /// value is read from a node above.
+    #[allow(clippy::too_many_arguments)]
+    fn convert_decl(&mut self, ctx: &Context, node: NodeId, ty: TypeId, name: &str, value: Cow<str>, warnings: &mut Vec<String>, inherits: &mut bool, vals: &mut Vec<(Atom, Value)>) {
+        let atom = match self.names.get(name) {
+            Some(a) => *a,
+            None => {
+                let a = ctx.lookup_atom(name);
+                self.names.insert(name.to_string(), a);
+                a
+            }
+        };
+        let Some(a) = atom else {
+            warnings.push(format!("CSS: unknown property '{name}'"));
+            return;
+        };
+        // inherit, initial, unset, revert
+        if let Some(keyword) = css_wide(&value) {
+            if let Some(v) = self.wide_value(ctx, node, a, keyword, inherits) {
+                vals.push((a, v));
+            }
+            return;
+        }
+        let per_prop = self.converted.entry((ty, a)).or_default();
+        let v = match per_prop.get(value.as_ref()) {
+            Some(v) => v.clone(),
+            None => {
+                let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
+                    Ok(v) => Some(Converted::One(v)),
+                    Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
+                    // a shorthand with a value its own property cannot hold: its longhands
+                    Err(e) => match split_shorthand(ctx, node, name, &value) {
+                        Some(parts) => Some(Converted::Many(parts)),
+                        None => {
+                            warnings.push(format!("CSS: {name}: {value}: {e}"));
+                            None
+                        }
+                    },
+                };
+                if per_prop.len() > 1024 {
+                    per_prop.clear();
+                }
+                per_prop.insert(value.into_owned(), v.clone());
+                v
+            }
+        };
+        match v {
+            Some(Converted::One(v)) => vals.push((a, v)),
+            Some(Converted::Many(parts)) => vals.extend(parts.iter().cloned()),
+            None => {}
+        }
+    }
+
+    /// Typed custom properties (`@property`) that move: in a transition of
+    /// their own, or in keyframes that set them. Returns the node's values
+    /// and variables with the moving values in place (the cascade again,
+    /// with them as the strongest declarations), or `None` when none moves.
+    #[allow(clippy::too_many_arguments)]
+    fn move_vars(&mut self, ctx: &Context, pass: &mut StylePass, id: NodeId, parent: &Inherited, vars: &Arc<Vars>, transition: Option<&Arc<str>>, animation: Option<&Arc<str>>) -> Option<Moved> {
+        if transition.is_none() && animation.is_none() {
+            self.animator.clear_vars(id);
+            return None;
+        }
+        let rem = if id == pass.root { parent.text.font_size } else { self.root_font };
+        let env = rf_core::LenEnv::new(parent.text.font_size, rem, pass.viewport);
+        let inputs = crate::animate::VarInputs {
+            vars,
+            transition,
+            animation,
+            typed: &pass.inputs.registered.typed,
+            keyframes: pass.inputs.keyframes,
+            env: &env,
+            now: pass.inputs.now,
+        };
+        let (moving, running) = self.animator.move_vars(id, &inputs, &mut pass.warnings);
+        pass.any_running |= running;
+        if moving.is_empty() {
+            return None;
+        }
+        let index = pass.inputs.index?;
+        let strongest: Vec<Declaration> = moving.into_iter().map(|(name, value)| Declaration { name: name.to_string(), value, important: true, pos: Default::default() }).collect();
+        let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
+        let mut matched = Vec::new();
+        index.matching_into(el, pass.viewport, None, &mut matched);
+        let mut decls = Vec::new();
+        let own = index.cascade_matched(&matched, &strongest, &parent.vars, &mut decls);
+        let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
+        let mut vals = Vec::with_capacity(decls.len());
+        for (name, value) in decls {
+            self.convert_decl(ctx, id, ty, name, value, &mut pass.warnings, &mut false, &mut vals);
+        }
+        Some((vals.into(), own.map_or_else(|| parent.vars.clone(), Arc::new)))
     }
 
     /// The value a CSS-wide keyword (see `css_wide`) stands for at `node`.
@@ -2730,7 +2960,45 @@ impl FrameState {
         {
             vars = old.clone();
         }
-        let values: &[(Atom, Value)] = sheet.as_deref().map_or(&[], |s| &s.values);
+        let first: &[(Atom, Value)] = sheet.as_deref().map_or(&[], |s| &s.values);
+        // The properties every node is asked for, found in one pass over
+        // the sheet's values and one over the node's own (which win); the
+        // type's defaults are kept per type.
+        let mut own: [Option<&Value>; OWN_PROPS.len()] = [None; OWN_PROPS.len()];
+        let node_props = ctx.node(id).map_or(&[][..], |n| &n.props);
+        for (a, v) in first.iter().chain(node_props) {
+            if let Some(k) = own_prop(*a) {
+                own[k] = Some(v);
+            }
+        }
+        let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
+        let defaults = match self.type_defaults.get(ty.0 as usize).and_then(Option::as_ref) {
+            Some(d) => d.clone(),
+            None => {
+                let d: Arc<[Option<Value>; OWN_PROPS.len()]> = Arc::new(OWN_PROPS.map(|a| ctx.type_default(id, a)));
+                if self.type_defaults.len() <= ty.0 as usize {
+                    self.type_defaults.resize(ty.0 as usize + 1, None);
+                }
+                self.type_defaults[ty.0 as usize] = Some(d.clone());
+                d
+            }
+        };
+        // (set on the node, else CSS, else the type's default)
+        let prop = |k: usize| own[k].or(defaults[k].as_ref());
+        // (without the `animations` feature style changes jump, and the animator is left out)
+        let animations = cfg!(feature = "animations");
+        // (a longhand of them is set: nearly never)
+        let transition = motion(true, prop(OWN_TRANSITION), own[OWN_TRANSITION_PARTS].is_some(), first, node_props).filter(|_| animations);
+        let animation = motion(false, prop(OWN_ANIMATION), own[OWN_ANIMATION_PARTS].is_some(), first, node_props).filter(|_| animations);
+        // (most apps register no typed custom property: nothing is done)
+        let moved = match pass.inputs.registered.typed.is_empty() {
+            true => None,
+            false => self.move_vars(ctx, pass, id, parent, &vars, transition.as_ref(), animation.as_ref()),
+        };
+        if let Some((_, moved_vars)) = &moved {
+            vars = moved_vars.clone();
+        }
+        let values: &[(Atom, Value)] = moved.as_ref().map_or(first, |(v, _)| v);
         let lookup = |a: Atom| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
         // (the root's own font size is its `rem`: see `compute_layered`)
         let rem = if id == pass.root { f32::NAN } else { self.root_font };
@@ -2759,36 +3027,11 @@ impl FrameState {
         }
         // set on the node, else CSS, else the node type's own default
         let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
-        // The properties every node is asked for, found in one pass over
-        // the sheet's values and one over the node's own (which win); the
-        // type's defaults are kept per type.
-        let mut own: [Option<&Value>; OWN_PROPS.len()] = [None; OWN_PROPS.len()];
-        let node_props = ctx.node(id).map_or(&[][..], |n| &n.props);
-        for (a, v) in values.iter().chain(node_props) {
-            if let Some(k) = own_prop(*a) {
-                own[k] = Some(v);
-            }
-        }
-        let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
-        let defaults = match self.type_defaults.get(ty.0 as usize).and_then(Option::as_ref) {
-            Some(d) => d.clone(),
-            None => {
-                let d: Arc<[Option<Value>; OWN_PROPS.len()]> = Arc::new(OWN_PROPS.map(|a| ctx.type_default(id, a)));
-                if self.type_defaults.len() <= ty.0 as usize {
-                    self.type_defaults.resize(ty.0 as usize + 1, None);
-                }
-                self.type_defaults[ty.0 as usize] = Some(d.clone());
-                d
-            }
-        };
-        // (set on the node, else CSS, else the type's default)
-        let prop = |k: usize| own[k].or(defaults[k].as_ref());
         let now = pass.inputs.now;
         let (mut transform_animating, mut origin_animated) = (false, false);
         let no_transform = cs.paint.transform.is_none();
-        // (without the `animations` feature style changes jump, and the animator is left out)
-        match prop(OWN_TRANSITION) {
-            Some(Value::String(t)) if cfg!(feature = "animations") && !t.is_empty() => {
+        match &transition {
+            Some(t) => {
                 let specs = self.animator.specs(t, &mut pass.warnings);
                 let last = self.layout(id).map(|l| (l.rect.width, l.rect.height));
                 let r = self.animator.apply(id, &mut cs, &specs, now, last);
@@ -2797,9 +3040,14 @@ impl FrameState {
             }
             _ => self.animator.clear(id),
         }
-        match prop(OWN_ANIMATION) {
-            Some(Value::String(a)) if cfg!(feature = "animations") && !a.is_empty() => {
-                let r = self.animator.animate(id, &mut cs, a, pass.inputs.keyframes, now, &mut pass.warnings);
+        match &animation {
+            Some(a) => {
+                // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
+                let node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
+                let font_env = rf_core::LenEnv::new(parent.text.font_size, self.root_font, pass.viewport);
+                let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env };
+                let r = self.animator.animate(id, &mut cs, a, pass.inputs.keyframes, now, env, &mut pass.warnings);
+                self.units_used |= node_env.used.get() | font_env.used.get();
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
                 origin_animated = r.origin;
@@ -2862,11 +3110,19 @@ impl FrameState {
         let text = cs.text;
         // drawn out of tree order, or moved by scrolling (nearly no node is)
         // (the root is where it is: it is the window)
+        let declared_fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
+        // CSS: a transform above a fixed node is its containing block; it
+        // is then placed and drawn like an absolute node (the walk up is
+        // for fixed nodes only)
+        if declared_fixed && self.under_transform(ctx, id) {
+            cs.layout.position = L::Position::Absolute;
+        }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
+        let has_transform = cs.paint.transform.is_some();
         // (a sticky node is drawn above what scrolls under it: it is lifted too)
         let sticky = cs.sticky && id != pass.root;
         let lifted = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
-        for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky)] {
+        for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky), (&mut self.declared_fixed, declared_fixed)] {
             if on {
                 set.insert(id);
             } else if !set.is_empty() {
@@ -2904,6 +3160,7 @@ impl FrameState {
             },
             _ => None,
         };
+        let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| l.style.paint.transform.is_some());
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 // The picture of the node changes only with what the display
@@ -2970,6 +3227,12 @@ impl FrameState {
                 None
             }
         };
+        // a transform came or went: the fixed nodes below have another
+        // containing block (styled again in this update)
+        if !self.declared_fixed.is_empty() && had_transform.is_some_and(|h| h != has_transform) {
+            let below: Vec<NodeId> = self.declared_fixed.iter().copied().filter(|&f| f != id && is_under(ctx, f, id)).collect();
+            self.style_dirty.extend(below);
+        }
         pass.restyled.push((id, old));
         self.vars[i] = Some(vars.clone());
         self.styled_at[i] = self.epoch;
@@ -3034,9 +3297,11 @@ impl FrameState {
         let mut stats = self.update_once(ctx, fonts, font_set, inputs, width, height);
         // `@container` rules read sizes the layout made: when a container's
         // new size changes what a rule says, style and lay out again
-        if let Some(index) = inputs.index.filter(|i| i.has_container_queries()) {
+        // (and a node styled once more: a fixed node whose containing block changed)
+        let queries = inputs.index.filter(|i| i.has_container_queries());
+        if queries.is_some() || !self.style_dirty.is_empty() {
             for _ in 0..CONTAINER_PASSES {
-                let changed = !self.containers.is_empty() && self.settle_containers(index);
+                let changed = queries.is_some_and(|index| !self.containers.is_empty() && self.settle_containers(index));
                 // (a node that stopped being a container also asks for it)
                 if !changed && self.style_dirty.is_empty() {
                     break;
@@ -3224,7 +3489,7 @@ impl FrameState {
                 }
             }
             let side = RefCell::new(Local::default());
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height));
             adapter.side(|cache| L::compute_layout_cached(&mut &adapter, root, viewport, cache));
             for t in by_depth(ctx, self.boxed.iter().copied()) {
                 adapter.final_text(t);
@@ -3279,11 +3544,12 @@ impl FrameState {
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
         self.local.get_mut().changed.clear();
         self.local.get_mut().dirty.clear();
+        self.local.get_mut().window_moved = !same_size && !self.fixed.is_empty();
         self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
         {
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height));
             for &n in &relaid {
                 self.cache.mark(n.index().unwrap());
             }
@@ -3342,6 +3608,9 @@ impl FrameState {
                 // the ones inside those.
                 resized(&mut seeds);
                 seeds.extend(self.local.borrow().unplaced.iter().copied());
+                if self.local.borrow().window_moved {
+                    seeds.extend(placing.iter().copied());
+                }
                 let placers = by_depth(ctx, placing.iter().copied().filter(|n| inside(&seeds, n)));
                 redo.extend(adapter.place_all(&placers, boxed));
             }
@@ -3470,6 +3739,34 @@ impl FrameState {
             list.sort_by_key(|e| e.z); // (stable)
         }
         self.layers = layers;
+    }
+
+    /// Is `node` placed against the window (`position: fixed`, not under a transform)?
+    pub(crate) fn is_fixed(&self, node: NodeId) -> bool {
+        !self.fixed.is_empty() && self.fixed.contains(&node)
+    }
+
+    /// How far the sticky nodes at and above `node` move it now, from its
+    /// place in the layout (nothing when there are none).
+    pub(crate) fn sticky_shift(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId) -> (f32, f32) {
+        if self.sticky.is_empty() {
+            return (0.0, 0.0);
+        }
+        let mut shift = (0.0, 0.0);
+        for n in std::iter::successors(Some(node), |&n| ctx.node(n).and_then(|x| x.parent)) {
+            if self.sticky.contains(&n)
+                && let Some(l) = self.layout(n)
+            {
+                let off = self.sticky_off(ctx, scroll, n, l, (0.0, 0.0));
+                shift = (shift.0 - off.0, shift.1 - off.1);
+            }
+        }
+        shift
+    }
+
+    /// Is there a node with a transform above `id`?
+    fn under_transform(&self, ctx: &Context, id: NodeId) -> bool {
+        std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.layout_style(p).is_some_and(|s| s.paint.transform.is_some()))
     }
 
     /// The offset `off` of a sticky node's box (see `display_list`) after
@@ -3601,6 +3898,10 @@ impl FrameState {
                             {
                                 tl = Arc::new(cut);
                             }
+                            // a text broken across columns: its later lines move
+                            if let Some(pieces) = self.pieces_of(ctx, id) {
+                                tl = Arc::new(tl.fragmented(&pieces));
+                            }
                             if !decorated.is_empty() {
                                 decorations = Some(self::decorations(fonts, &set, &tl, &decorated).into_boxed_slice()).filter(|d| !d.is_empty());
                             }
@@ -3683,6 +3984,20 @@ impl FrameState {
         self.layouts[i] = Some(nl);
     }
 
+    /// The pieces of a text node that its parent's columns broke, as moves
+    /// of its lines (None: it is whole).
+    fn pieces_of(&self, ctx: &Context, id: NodeId) -> Option<Vec<rf_text::TextPiece>> {
+        let frags = self.local.borrow();
+        let frags = frags.frags.get(&id)?;
+        // (pieces from a parent it has left, or that has no columns now, are old)
+        let parent = ctx.node(id)?.parent?;
+        let ps = &self.layout_style(parent)?.layout;
+        if ps.display != L::Display::Block || !ps.columns.any() {
+            return None;
+        }
+        Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
+    }
+
     /// `node` and its subtree have no place in the layout any more.
     fn unplace(&mut self, ctx: &Context, node: NodeId) {
         let mut stack = vec![node];
@@ -3761,7 +4076,15 @@ impl FrameState {
     /// The debug overlay and the inspector's highlight: `node` marked
     /// where it is on screen, and a label with its type, id, classes and size.
     #[allow(clippy::too_many_arguments)]
-    fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, look: Option<Highlight>, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
+    fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, look: Option<Highlight>, part_label: Option<&str>, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
+        if let Some(r) = look.and_then(|h| h.part) {
+            // a part inside a widget: its rectangle, and a label with its kind and size
+            dl.rect(r, 0.0, Fill::Solid(0x664A_8CFF));
+            dl.border(r, 0.0, 1.0, 0xFF4A_8CFF);
+            let text = format!("{}  {} x {}", part_label.unwrap_or("part"), r.width.round(), r.height.round());
+            self.plate(dl, text, node, set, fonts, |_, h| (r.x.max(0.0), if r.y >= h { r.y - h } else { r.y + r.height }));
+            return;
+        }
         let (Some(l), Some(bm)) = (self.layout(node), self.box_model(ctx, scroll, node)) else { return };
         let r = bm.border;
         match look {
@@ -4232,7 +4555,8 @@ impl FrameState {
         }
         for overlay in [&self.debug, &self.highlight] {
             if let Some((node, look, font_set, fonts)) = overlay.as_ref().and_then(|d| Some((d.node?, d.look, d.font_set?, d.fonts.clone()?))) {
-                self.debug_outline(&mut dl, ctx, node, look, font_set, &fonts, scroll);
+                let label = overlay.as_ref().and_then(|d| d.label.as_deref());
+                self.debug_outline(&mut dl, ctx, node, look, label, font_set, &fonts, scroll);
             }
         }
         if !self.marks.is_empty() {
@@ -4449,7 +4773,17 @@ impl FrameState {
             Some(Placement::Matrix(m)) => (x, y) = rf_render::map_point(&rf_render::invert(&m)?, x, y),
         }
         let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
-        let inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+        let mut inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+        // a text broken across columns: its other pieces count too
+        if !inside && let Some(t) = l.text.as_ref().filter(|t| !t.pieces.is_empty()) {
+            let top = l.content.y - l.rect.y;
+            inside = (0..t.pieces.len()).any(|k| {
+                let (p, end) = (&t.pieces[k], t.pieces.get(k + 1).map_or(t.lines.len(), |n| n.line));
+                let (Some(a), Some(b)) = (t.lines.get(p.line), t.lines.get(end.saturating_sub(1))) else { return false };
+                let (x0, y0, y1) = (r.x + p.dx, r.y + top + a.top, r.y + top + b.top + b.height);
+                x >= x0 && x < x0 + r.width && y >= y0 && y < y1
+            });
+        }
         if l.style.paint.clip && !inside {
             return None;
         }

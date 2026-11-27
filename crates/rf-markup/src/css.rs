@@ -8,9 +8,11 @@ use crate::{DeclSpan, Declaration, Diagnostic, MediaQuery, Mode, Pos, Rule, Rule
 
 /// Parse a whole stylesheet. `base` is the position of the first char of
 /// `src`. `spans`: keep byte spans; the number is the byte offset of `src`
-/// in its file (not 0 for a `<style>` block inside markup).
-pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>) -> (Stylesheet, Vec<Diagnostic>) {
+/// in its file (not 0 for a `<style>` block inside markup). `values`:
+/// see [`crate::ParseOptions::values`].
+pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>, values: Option<crate::ValueCheck>) -> (Stylesheet, Vec<Diagnostic>) {
     let mut p = CssParser::new(src, base);
+    p.values = values;
     p.spans = spans.map(|_| SheetSpans::default());
     p.offset = spans.unwrap_or(0) as usize;
     let mut rules = Vec::new();
@@ -55,6 +57,8 @@ struct CssParser<'a> {
     offset: usize,
     /// The declaration list being parsed is a rule's: note its spans.
     record: bool,
+    /// The engine's check of `@property` initial values.
+    values: Option<crate::ValueCheck>,
 }
 
 /// What stopped a scan of balanced CSS text.
@@ -66,7 +70,7 @@ enum Stop {
 
 impl<'a> CssParser<'a> {
     fn new(src: &'a str, base: Pos) -> CssParser<'a> {
-        CssParser { layers: Vec::new(), properties: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false }
+        CssParser { layers: Vec::new(), properties: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None }
     }
 
     /// A span of the file from two byte offsets of the source text.
@@ -351,7 +355,7 @@ impl<'a> CssParser<'a> {
                 if nested {
                     self.error(pos, "@property must be at the top level of the sheet");
                 } else {
-                    match crate::atrule::property_rule(prelude.trim(), &decls, pos) {
+                    match crate::atrule::property_rule(prelude.trim(), &decls, pos, self.values) {
                         Ok(p) => self.properties.push(p),
                         Err(d) => self.error(d.pos, d.message),
                     }
@@ -636,7 +640,7 @@ fn top_level_rfind_bang(v: &str) -> Option<usize> {
 /// Parse an `@media` prelude: `[screen|all and] (feature: Npx) [and (...)]*`.
 pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
     const SUPPORTED: &str =
-        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor) joined with 'and'";
+        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (prefers-reduced-motion: reduce|no-preference) joined with 'and'";
     let mut c = Cursor::new(src, base);
     let mut mq = MediaQuery::default();
     let mut had_type = false;
@@ -673,13 +677,14 @@ pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic
                     continue;
                 }
                 let is_mode = name == "renderfi-mode";
+                let is_motion = name == "prefers-reduced-motion";
                 let mut unused = None;
                 let slot = match name.as_str() {
                     "min-width" => &mut mq.min_width,
                     "max-width" => &mut mq.max_width,
                     "min-height" => &mut mq.min_height,
                     "max-height" => &mut mq.max_height,
-                    _ if is_mode => &mut unused,
+                    _ if is_mode || is_motion => &mut unused,
                     _ => return Err(diag(pos, format!("unsupported media feature '({name})'; {SUPPORTED}"))),
                 };
                 if c.peek() != Some(':') {
@@ -704,6 +709,17 @@ pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic
                         return Err(diag(vpos, "two different modes in one @media never hold together"));
                     }
                     mq.mode = Some(mode);
+                } else if is_motion {
+                    // the user's "reduce motion" setting (`MediaEnv::reduced_motion`)
+                    let reduce = match v.to_ascii_lowercase().as_str() {
+                        "reduce" => true,
+                        "no-preference" => false,
+                        _ => return Err(diag(vpos, format!("'{v}' is not a value of prefers-reduced-motion; write reduce or no-preference"))),
+                    };
+                    if mq.reduced_motion.is_some_and(|r| r != reduce) {
+                        return Err(diag(vpos, "reduce and no-preference in one @media never hold together"));
+                    }
+                    mq.reduced_motion = Some(reduce);
                 } else {
                     let px = parse_px(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)")))?;
                     // Several bounds of the same kind: keep the tightest one.

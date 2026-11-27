@@ -31,6 +31,8 @@ struct Node {
     children: Vec<usize>,
     measure: Measure,
     layout: Option<Layout>,
+    /// The pieces after the first, when a multi-column box broke it.
+    frags: Vec<Fragment>,
 }
 
 #[derive(Default)]
@@ -41,7 +43,7 @@ struct Tree {
 
 impl Tree {
     fn add(&mut self, style: Style, children: &[usize], measure: Measure) -> usize {
-        self.nodes.push(Node { style, children: children.to_vec(), measure, layout: None });
+        self.nodes.push(Node { style, children: children.to_vec(), measure, layout: None, frags: Vec::new() });
         self.nodes.len() - 1
     }
     fn node(&mut self, style: Style, children: &[usize]) -> usize {
@@ -113,6 +115,15 @@ impl LayoutTree for Tree {
     /// Text has its baseline 12 below the top of its first line.
     fn baseline(&self, node: usize, _size: Size<f32>) -> Option<f32> {
         matches!(self.nodes[node].measure, Measure::Text { .. }).then_some(12.0)
+    }
+    /// Text has lines of 16 px.
+    fn line_bottoms(&self, node: usize, width: f32) -> Option<Vec<f32>> {
+        let Measure::Text { chars, .. } = self.nodes[node].measure else { return None };
+        let lines = if width > 0.0 { (chars as f32 * 8.0 / width).ceil().max(1.0) as usize } else { 1 };
+        Some((1..=lines).map(|i| i as f32 * 16.0).collect())
+    }
+    fn set_fragments(&mut self, node: usize, fragments: &[Fragment]) {
+        self.nodes[node].frags = fragments.to_vec();
     }
     fn set_layout(&mut self, node: usize, layout: Layout) {
         self.nodes[node].layout = Some(layout);
@@ -1054,7 +1065,7 @@ fn a_node_is_measured_and_laid_out_for_a_given_size() {
     assert!(t.nodes.iter().all(|n| n.layout.is_none()), "measuring writes no layouts");
 
     // laid out for a size given from outside: it wins over the content size
-    compute_layout_sized(&mut t, card, Size { width: 120.0, height: 200.0 }, Size { width: None, height: None }, &mut LayoutCache::new());
+    compute_layout_sized(&mut t, card, Size { width: 120.0, height: 200.0 }, Size { width: None, height: None }, Size { width: 800.0, height: 600.0 }, &mut LayoutCache::new());
     let r = t.layout(card).rect;
     assert_eq!((r.x, r.y, r.width, r.height), (0.0, 0.0, 120.0, 200.0));
     assert_eq!(t.layout(text).rect, Rect { x: 10.0, y: 10.0, width: 100.0, height: 32.0 });
@@ -1062,6 +1073,6 @@ fn a_node_is_measured_and_laid_out_for_a_given_size() {
     assert_eq!(t.layout(fixed).rect, Rect { x: 10.0, y: 42.0, width: 30.0, height: 90.0 });
     assert_eq!(t.layout(grow).rect, Rect { x: 10.0, y: 132.0, width: 100.0, height: 58.0 });
     // a CSS size on the root does not change the size given
-    compute_layout_sized(&mut t, fixed, Size { width: 77.0, height: 9.0 }, Size { width: None, height: None }, &mut LayoutCache::new());
+    compute_layout_sized(&mut t, fixed, Size { width: 77.0, height: 9.0 }, Size { width: None, height: None }, Size { width: 800.0, height: 600.0 }, &mut LayoutCache::new());
     assert_eq!(t.layout(fixed).rect, Rect { x: 0.0, y: 0.0, width: 77.0, height: 9.0 });
 }

@@ -14,3 +14,8 @@
   24% { transform: translateX(0) }
   to { transform: translateX(0) }
 }
+/* with reduced motion the field does not shake: the red border and the
+   message say it all */
+@media (prefers-reduced-motion: reduce) {
+  .k-shake .field { animation: none }
+}

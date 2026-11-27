@@ -112,7 +112,7 @@ pub(crate) const CSS: &str = "
 
 pub(crate) const CLASSES: &[&str] = &["gen", "row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
-const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
+const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "a paragraph of many short words that goes on and on, long enough to fill a few columns of a box with columns", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
     ("container-type", &["normal", "inline-size", "size"]),
     ("pointer-events", &["auto", "none"]),
@@ -125,8 +125,10 @@ const PROPS: &[(&str, &[&str])] = &[
     ("aspect-ratio", &["auto", "2", "3 / 4"]),
     ("box-sizing", &["border-box", "content-box"]),
     ("flex-basis", &["auto", "40px", "max-content"]),
-    ("min-width", &["auto", "40"]),
-    ("max-height", &["auto", "50"]),
+    ("min-width", &["auto", "40", "min-content", "max-content"]),
+    ("max-width", &["auto", "90", "fit-content", "min-content"]),
+    ("min-height", &["auto", "max-content"]),
+    ("max-height", &["auto", "50", "min-content"]),
     ("margin", &["0", "3", "5 1 0 8", "0 auto", "1em 2%"]),
     ("padding", &["0", "4", "2px 1em"]),
     ("margin-left", &["0", "auto", "6px"]),
@@ -149,7 +151,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("z-index", &["auto", "0", "2", "-1"]),
     ("visibility", &["visible", "hidden", "collapse"]),
     ("bottom", &["auto", "3"]),
-    ("display", &["flex", "block", "none", "grid"]),
+    ("display", &["flex", "block", "none", "grid", "contents"]),
     ("overflow", &["visible", "hidden", "scroll", "auto", "clip"]),
     ("color", &["#ff0000", "#00ff00", "#8080ff"]),
     ("background-color", &["#202020", "#404060"]),
@@ -331,7 +333,7 @@ pub(crate) fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
 /// styles when painting).
 fn text_shape(t: &rf_text::TextLayout) -> impl PartialEq + std::fmt::Debug + use<> {
     let glyphs: Vec<_> = t.glyphs.iter().map(|g| (g.font, g.glyph, g.x.to_bits(), g.y.to_bits(), g.size.to_bits(), g.cluster)).collect();
-    (glyphs, t.lines.clone(), t.inlines.clone(), t.width.to_bits(), t.height.to_bits())
+    (glyphs, t.lines.clone(), t.inlines.clone(), t.pieces.clone(), t.width.to_bits(), t.height.to_bits())
 }
 
 #[track_caller]
@@ -359,8 +361,15 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     }
     assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
     assert_eq!(a.frame.modals, b.frame.modals, "{what}: focus scopes");
+    // (paths made with a layout, like wavy lines, are new objects in a full update: same shape, new id)
+    let same = |x: &rf_render::Cmd, y: &rf_render::Cmd| match (x, y) {
+        (rf_render::Cmd::Path { path: p, transform: t, fill: f, stroke: s }, rf_render::Cmd::Path { path: q, transform: u, fill: g, stroke: r }) => (&p.verbs, t, f, s) == (&q.verbs, u, g, r),
+        _ => x == y,
+    };
     // (a list is built from kept pieces: compare the commands they stand for)
-    assert!(a.display_list().flatten() == b.display_list().flatten(), "{what}: display lists differ");
+    let la = a.display_list().flatten();
+    let lb = b.display_list().flatten();
+    assert!(la.cmds.len() == lb.cmds.len() && la.cmds.iter().zip(&lb.cmds).all(|(x, y)| same(x, y)), "{what}: display lists differ");
     // what is on top where (z-index, fixed and sticky nodes change it)
     for (x, y) in [(5.0, 5.0), (40.0, 30.0), (120.0, 60.0), (250.0, 90.0), (60.0, 150.0), (290.0, 190.0)] {
         assert_eq!(a.hit_test(x, y), b.hit_test(x, y), "{what}: hit test at {x} {y}");

@@ -936,6 +936,72 @@ fn keyframe_animations() {
 }
 
 #[test]
+fn prefers_reduced_motion_media_query() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "#a { width: 10; height: 10 }
+         @media (prefers-reduced-motion: reduce) { #a { width: 20 } }
+         @media (prefers-reduced-motion: no-preference) and (min-width: 100px) { #a { height: 30 } }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "align-items: flex-start").unwrap();
+    let a = ui.add(Some(root), "box", "").unwrap();
+    ui.set(a, "id", "a").unwrap();
+    ui.set_root(root).unwrap();
+    let size = |ui: &mut Ui| {
+        ui.update(400.0, 200.0);
+        let r = ui.layout(a).unwrap().rect;
+        (r.width, r.height)
+    };
+    assert_eq!(size(&mut ui), (10.0, 30.0), "no preference: the second block holds");
+    // the setting restyles: the blocks turn on and off
+    ui.set_reduced_motion(true);
+    assert_eq!(size(&mut ui), (20.0, 10.0), "reduce: the first block holds");
+    ui.set_reduced_motion(false);
+    assert_eq!(size(&mut ui), (10.0, 30.0));
+    // a sheet set while the setting is on gets it at once
+    ui.set_reduced_motion(true);
+    ui.set_stylesheet("u", "@media (prefers-reduced-motion: reduce) { #a { height: 5 } }").unwrap();
+    assert_eq!(size(&mut ui), (20.0, 5.0));
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
+fn animations_run_under_reduced_motion_unless_a_rule_stops_them() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "@keyframes grow { from { width: 0 } to { width: 100 } }
+         .run, .stop { height: 10; animation: grow 1s linear infinite }
+         @media (prefers-reduced-motion: reduce) { .stop { animation: none; width: 50 } }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let run = ui.add(Some(root), "box", "").unwrap();
+    ui.set(run, "class", "run").unwrap();
+    let stop = ui.add(Some(root), "box", "").unwrap();
+    ui.set(stop, "class", "stop").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_reduced_motion(true);
+    let at = |ui: &mut Ui, t: f64| {
+        ui.set_time(t);
+        ui.update(400.0, 200.0);
+        (ui.layout(run).unwrap().rect.width, ui.layout(stop).unwrap().rect.width)
+    };
+    at(&mut ui, 10.0);
+    assert_eq!(at(&mut ui, 10.25), (25.0, 50.0), "the animation runs, the stopped one does not");
+    assert_eq!(at(&mut ui, 10.5).0, 50.0);
+    assert!(ui.is_animating());
+    // without reduced motion the rule is gone and both run
+    ui.set_reduced_motion(false);
+    at(&mut ui, 11.0);
+    let (r, s) = at(&mut ui, 11.25);
+    assert!(r != 50.0 && s != 50.0 && s < 100.0, "both move: {r} {s}");
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
 fn ime_preedit_in_text_field() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "padding: 10").unwrap();

@@ -17,3 +17,8 @@
 .l-filter:has(.chip.r.on) .card:not(.red),
 .l-filter:has(.chip.b.on) .card:not(.blue),
 .l-filter:has(.chip.g.on) .card:not(.green) { width: 0; margin: 4 0; padding: 8 0; opacity: 0 }
+/* with reduced motion the cards fade away and the others jump to their
+   place: no slide */
+@media (prefers-reduced-motion: reduce) {
+  .l-filter .card { transition: opacity 300ms ease }
+}

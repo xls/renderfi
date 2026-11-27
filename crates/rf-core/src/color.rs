@@ -1,5 +1,6 @@
 //! CSS colors beyond hex and `rgb()`: the named colors, `hsl()`, `hwb()`
-//! and `color-mix()`. All give straight alpha 0xAARRGGBB.
+//! and `color-mix()` (in sRGB, linear sRGB, Oklab, OkLCh, HSL and HWB).
+//! All give straight alpha 0xAARRGGBB.
 
 use crate::value::parse_color;
 
@@ -234,13 +235,153 @@ pub(crate) fn function(s: &str) -> Option<u32> {
     color_mix(s)
 }
 
-/// `color-mix(in srgb, a [p%], b [p%])`, mixed with premultiplied alpha.
+/// The color spaces `color-mix()` mixes in.
+#[derive(Clone, Copy, PartialEq)]
+enum Space {
+    Srgb,
+    SrgbLinear,
+    Oklab,
+    Oklch,
+    Hsl,
+    Hwb,
+}
+
+/// How a hue goes from one color to the other (CSS Color 4).
+#[derive(Clone, Copy)]
+enum HueWay {
+    Shorter,
+    Longer,
+    Increasing,
+    Decreasing,
+}
+
+impl Space {
+    /// The place of the hue among the channels, for the spaces with one.
+    fn hue(self) -> Option<usize> {
+        match self {
+            Space::Oklch => Some(2),
+            Space::Hsl | Space::Hwb => Some(0),
+            _ => None,
+        }
+    }
+
+    /// sRGB channels (0 to 1) in this space. A hue that means nothing
+    /// (a gray) is NaN: the other color's hue is used.
+    fn of_srgb(self, [r, g, b]: [f32; 3]) -> [f32; 3] {
+        let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        let oklab = || {
+            let (r, g, b) = (lin(r), lin(g), lin(b));
+            let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+            let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+            let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+            [
+                0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+                1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+                0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+            ]
+        };
+        // the hue of hsl and hwb, in degrees
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let d = max - min;
+        let hue = if d <= 1e-6 {
+            f32::NAN
+        } else if max == r {
+            60.0 * ((g - b) / d).rem_euclid(6.0)
+        } else if max == g {
+            60.0 * ((b - r) / d + 2.0)
+        } else {
+            60.0 * ((r - g) / d + 4.0)
+        };
+        match self {
+            Space::Srgb => [r, g, b],
+            Space::SrgbLinear => [lin(r), lin(g), lin(b)],
+            Space::Oklab => oklab(),
+            Space::Oklch => {
+                let [l, a, b] = oklab();
+                let c = (a * a + b * b).sqrt();
+                [l, c, if c < 2e-4 { f32::NAN } else { b.atan2(a).to_degrees().rem_euclid(360.0) }]
+            }
+            Space::Hsl => {
+                let l = (max + min) / 2.0;
+                let sat = if l <= 0.0 || l >= 1.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+                [hue, sat, l]
+            }
+            Space::Hwb => [if min + (1.0 - max) >= 1.0 - 1e-6 { f32::NAN } else { hue }, min, 1.0 - max],
+        }
+    }
+
+    /// Back to sRGB channels (not clamped yet).
+    fn to_srgb(self, c: [f32; 3]) -> [f32; 3] {
+        let gamma = |v: f32| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.max(0.0).powf(1.0 / 2.4) - 0.055 };
+        let from_oklab = |[l, a, b]: [f32; 3]| {
+            let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+            let m_ = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+            let s_ = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+            [
+                gamma(4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_94 * s_),
+                gamma(-1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_38 * s_),
+                gamma(-0.004_196_086_3 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_),
+            ]
+        };
+        let hue = |h: f32| if h.is_nan() { 0.0 } else { h };
+        match self {
+            Space::Srgb => c,
+            Space::SrgbLinear => c.map(gamma),
+            Space::Oklab => from_oklab(c),
+            Space::Oklch => {
+                let h = hue(c[2]).to_radians();
+                from_oklab([c[0], c[1] * h.cos(), c[1] * h.sin()])
+            }
+            Space::Hsl => {
+                let (sat, l) = (c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0));
+                let k = (1.0 - (2.0 * l - 1.0).abs()) * sat;
+                hue_rgb(hue(c[0])).map(|v| (v - 0.5) * k + l)
+            }
+            Space::Hwb => {
+                let (mut w, mut k) = (c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0));
+                if w + k > 1.0 {
+                    (w, k) = (w / (w + k), k / (w + k));
+                }
+                hue_rgb(hue(c[0])).map(|v| v * (1.0 - w - k) + w)
+            }
+        }
+    }
+}
+
+/// The start of `color-mix()`: `in <space> [<way> hue]`.
+fn mix_method(s: &str) -> Option<(Space, HueWay)> {
+    let words: Vec<&str> = s.strip_prefix("in ")?.split_ascii_whitespace().collect();
+    let space = match *words.first()? {
+        "srgb" => Space::Srgb,
+        "srgb-linear" => Space::SrgbLinear,
+        "oklab" => Space::Oklab,
+        "oklch" => Space::Oklch,
+        "hsl" => Space::Hsl,
+        "hwb" => Space::Hwb,
+        _ => return None,
+    };
+    let way = match words[1..] {
+        [] => HueWay::Shorter,
+        [way, "hue"] if space.hue().is_some() => match way {
+            "shorter" => HueWay::Shorter,
+            "longer" => HueWay::Longer,
+            "increasing" => HueWay::Increasing,
+            "decreasing" => HueWay::Decreasing,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some((space, way))
+}
+
+/// `color-mix(in <space> [<way> hue], a [p%], b [p%])` (CSS Color 5):
+/// the spaces `srgb`, `srgb-linear`, `oklab`, `oklch`, `hsl` and `hwb`,
+/// mixed with premultiplied alpha. Shares that add up to more than 100%
+/// are scaled down; less than 100% makes the result more transparent.
 fn color_mix(s: &str) -> Option<u32> {
     let inner = s.strip_prefix("color-mix(")?.strip_suffix(')')?;
     let mut parts = split_commas(inner).into_iter();
-    if parts.next()?.trim() != "in srgb" {
-        return None;
-    }
+    let (space, way) = mix_method(parts.next()?.trim())?;
     let mut item = || -> Option<(u32, Option<f32>)> {
         let part = parts.next()?.trim();
         // the percentage is before or after the color
@@ -271,16 +412,45 @@ fn color_mix(s: &str) -> Option<u32> {
     if total <= 0.0 {
         return None;
     }
-    let (w1, w2) = (p1 / total, p2 / total);
+    // (the weight of the second color)
+    let t = p2 / total;
     let ch = |c: u32, shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
+    let rgb = |c: u32| [ch(c, 16), ch(c, 8), ch(c, 0)];
     let (a1, a2) = (ch(c1, 24), ch(c2, 24));
-    let alpha = a1 * w1 + a2 * w2;
+    let alpha = a1 + (a2 - a1) * t;
     if alpha <= 0.0 {
         return Some(0);
     }
-    let mix = |shift: u32| (ch(c1, shift) * a1 * w1 + ch(c2, shift) * a2 * w2) / alpha;
-    // shares that add up to less than 100% make the result more transparent
-    Some(pack(mix(16), mix(8), mix(0), alpha * total.min(1.0)))
+    let (mut x, mut y) = (space.of_srgb(rgb(c1)), space.of_srgb(rgb(c2)));
+    let mut out = [0.0; 3];
+    for i in 0..3 {
+        if space.hue() == Some(i) {
+            // a hue that means nothing takes the other one
+            let (h1, h2) = match (x[i].is_nan(), y[i].is_nan()) {
+                (true, true) => (0.0, 0.0),
+                (true, false) => (y[i], y[i]),
+                (false, true) => (x[i], x[i]),
+                _ => (x[i], y[i]),
+            };
+            let d = h2 - h1;
+            let d = match way {
+                HueWay::Shorter if d > 180.0 => d - 360.0,
+                HueWay::Shorter if d < -180.0 => d + 360.0,
+                HueWay::Longer if (0.0..180.0).contains(&d) && d != 0.0 => d - 360.0,
+                HueWay::Longer if (-180.0..0.0).contains(&d) => d + 360.0,
+                HueWay::Increasing if d < 0.0 => d + 360.0,
+                HueWay::Decreasing if d > 0.0 => d - 360.0,
+                _ => d,
+            };
+            out[i] = (h1 + d * t).rem_euclid(360.0);
+        } else {
+            // premultiplied: each color counts by its alpha
+            (x[i], y[i]) = (x[i] * a1, y[i] * a2);
+            out[i] = (x[i] + (y[i] - x[i]) * t) / alpha;
+        }
+    }
+    let [r, g, b] = space.to_srgb(out);
+    Some(pack(r, g, b, alpha * total.min(1.0)))
 }
 
 /// Split on commas that are not inside parentheses.
@@ -336,6 +506,37 @@ mod tests {
         assert_eq!(parse_color("color-mix(in srgb, black, 25% white)"), Some(0xFF40_4040));
         assert_eq!(parse_color("color-mix(in srgb, red, transparent)"), Some(0x80FF_0000));
         assert_eq!(parse_color("color-mix(in srgb, rgb(0, 0, 0) 50%, #fff 50%)"), Some(0xFF80_8080));
-        assert_eq!(parse_color("color-mix(in oklab, red, blue)"), None);
+        assert_eq!(parse_color("color-mix(in lab, red, blue)"), None, "not a space it knows");
+        assert_eq!(parse_color("color-mix(in srgb longer hue, red, blue)"), None, "srgb has no hue");
+        assert_eq!(parse_color("color-mix(in srgb, red 0%, blue 0%)"), None);
+        // shares over 100% are scaled down, under 100% make it transparent
+        assert_eq!(parse_color("color-mix(in srgb, red 80%, blue 80%)"), Some(0xFF80_0080));
+        assert_eq!(parse_color("color-mix(in srgb, red 20%, blue 20%)"), Some(0x6680_0080));
+    }
+
+    #[test]
+    fn mixes_in_other_spaces() {
+        let mix = |s: &str| parse_color(&format!("color-mix({s})")).map(|c| format!("{c:08x}"));
+        // the ends are the colors themselves
+        for space in ["srgb-linear", "oklab", "oklch", "hsl", "hwb"] {
+            assert_eq!(mix(&format!("in {space}, #336699 100%, red")).as_deref(), Some("ff336699"), "{space}");
+            assert_eq!(mix(&format!("in {space}, #336699, red 100%")).as_deref(), Some("ffff0000"), "{space}");
+        }
+        assert_eq!(mix("in srgb-linear, black, white").as_deref(), Some("ffbcbcbc"));
+        assert_eq!(mix("in oklab, black, white").as_deref(), Some("ff636363"));
+        assert_eq!(mix("in oklch, black, white").as_deref(), Some("ff636363"), "two grays: no hue");
+        // red (0) and blue (240): the shorter way goes through 300 (magenta)
+        assert_eq!(mix("in hsl, red, blue").as_deref(), Some("ffff00ff"));
+        assert_eq!(mix("in hsl longer hue, red, blue").as_deref(), Some("ff00ff00"));
+        assert_eq!(mix("in hsl increasing hue, red, blue").as_deref(), Some("ff00ff00"));
+        assert_eq!(mix("in hsl decreasing hue, red, blue").as_deref(), Some("ffff00ff"));
+        assert_eq!(mix("in hwb, red, blue").as_deref(), Some("ffff00ff"));
+        // a gray has no hue: the other color gives it
+        assert_eq!(mix("in hsl, white, red").as_deref(), Some("ffdf9f9f"), "hsl(0 50% 75%)");
+        let (polar, flat) = (mix("in oklch, red, blue").unwrap(), mix("in oklab, red, blue").unwrap());
+        assert!(polar != flat && polar.starts_with("ff"), "{polar} {flat}: the hue keeps the color bright");
+        // premultiplied: a transparent color adds no hue of its own
+        assert_eq!(mix("in oklab, red, transparent").as_deref(), Some("80ff0000"));
+        assert_eq!(mix("in hsl, red, transparent").as_deref(), Some("80ff0000"));
     }
 }

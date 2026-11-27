@@ -187,6 +187,50 @@ fn has_handle(interp: Interp) -> bool {
 }
 
 impl TimelineView {
+    /// The graph editor's parts for tools (parts.rs): the curves, each
+    /// with its keys and handles.
+    pub(super) fn describe_graph(&self, ui: &Ui, model: &Timeline, view: renderfi::Rect, b: &mut renderfi::InspectBuilder) {
+        let g = &self.graph;
+        let rect = |n| tree::screen_rect(ui, n).unwrap_or_default();
+        // (curves are drawn over the whole canvas: their keys say where they are)
+        let canvas = tree::screen_rect(ui, g.canvas).unwrap_or(view);
+        b.begin("graph", "", canvas);
+        b.prop("kind", if g.kind == GraphKind::Value { "value" } else { "speed" });
+        b.prop("value-bottom", g.values.0);
+        b.prop("value-top", g.values.1);
+        b.vars(&["--tl-grid", "--tl-axis"]);
+        for (c, curve) in g.curves.iter().enumerate() {
+            let Some(prop) = model.tracks.get(curve.track).and_then(|t| t.properties.get(curve.prop)) else { continue };
+            b.begin("curve", c, canvas);
+            b.label(&format!("{} {}", model.tracks[curve.track].name, super::parts::value_name(prop.dims, curve.dim)));
+            b.prop("layer", curve.track as i64);
+            b.prop("property", prop.name.as_str());
+            b.prop("dim", curve.dim as i64);
+            b.var(["--tl-curve-x", "--tl-curve-y", "--tl-curve-z", "--tl-curve-a", "--tl-curve-b", "--tl-curve-c"][curve.color % 6]);
+            for key in g.keys.iter().filter(|k| k.curve == c) {
+                let Some(k) = prop.key_by_id(key.id).map(|i| &prop.keys()[i]) else { continue };
+                b.begin("key", key.id, rect(key.node));
+                b.selected(k.selected);
+                b.prop("time", k.time);
+                b.prop("value", k.value[curve.dim]);
+                b.end();
+            }
+            for h in g.handles.iter().filter(|h| h.curve == c) {
+                b.begin("handle", format!("{}-{}", h.id, if h.out { "out" } else { "in" }), rect(h.node));
+                b.prop("key", h.id as i64);
+                b.prop("side", if h.out { "out" } else { "in" });
+                if let Some(k) = prop.key_by_id(h.id).map(|i| &prop.keys()[i]) {
+                    let handle = if h.out { k.handle_out } else { k.handle_in };
+                    b.prop("dt", handle.dt[curve.dim]);
+                    b.prop("dv", handle.dv[curve.dim]);
+                }
+                b.end();
+            }
+            b.end();
+        }
+        b.end();
+    }
+
     /// Pick the curves to show.
     fn pick_curves(&self, model: &Timeline) -> Vec<Curve> {
         let shown = |pick: &dyn Fn(usize, &Property) -> bool| -> Vec<(usize, usize)> {
