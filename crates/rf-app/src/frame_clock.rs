@@ -46,6 +46,13 @@
 //!
 //! [`AppWindow`](crate::AppWindow) has a clock inside; apps with their own
 //! loop keep one per window.
+//!
+//! `RF_FRAME_CLOCK=off` turns the pacing off, for comparing and for
+//! finding problems: a window then draws whenever its loop turns, and a
+//! timer of 8 ms wakes the loop while something animates (the loop that
+//! renderfi had before the frame clock). `RF_FRAME_CLOCK=timer` keeps the
+//! clock but drives it with a timer at the refresh rate
+//! (`rf_platform::Window::request_frame`).
 
 use crate::Renderer;
 use renderfi::Ui;
@@ -78,10 +85,12 @@ pub struct FrameStats {
 
 /// A frame that was drawn and that the display has not reported yet.
 struct Drawn {
+    /// The window's count of frames after this one (`Window::frame_count`).
+    frame: u64,
     predicted: Instant,
-    /// When the app was done with it (the present returned).
-    done: Instant,
     input_at: Option<Instant>,
+    /// It came right after another frame of a running animation.
+    follows: bool,
 }
 
 /// The frame clock of one window. See the module text.
@@ -99,15 +108,36 @@ pub struct FrameClock {
     /// When the frame in work was started.
     started: Option<Instant>,
     drawn: VecDeque<Drawn>,
-    /// The display frame number of the last drawn frame, while the UI
-    /// kept animating after it: a jump from it counts missed frames.
-    animating_from: Option<u64>,
+    /// The time of the last drawn frame, while the UI kept animating
+    /// after it: more than one interval to the next frame's time counts
+    /// missed frames.
+    animating_from: Option<Instant>,
+    /// `RF_FRAME_CLOCK=off`: never ask the display.
+    off: bool,
+    /// When the display said the last frame was shown (`Event::Presented`).
+    /// While it tells, missed frames are counted from its times.
+    last_shown: Option<Instant>,
     stats: FrameStats,
 }
 
+/// The timer of a clock that is off, while something animates.
+const UNPACED_FRAME: Duration = Duration::from_millis(8);
+
 impl FrameClock {
+    /// A clock for one window. `RF_FRAME_CLOCK=off` gives one that is
+    /// [`FrameClock::unpaced`].
     pub fn new() -> FrameClock {
-        FrameClock::default()
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let off = *OFF.get_or_init(|| std::env::var("RF_FRAME_CLOCK").is_ok_and(|v| v.eq_ignore_ascii_case("off")));
+        FrameClock { off, ..FrameClock::default() }
+    }
+
+    /// A clock that never asks the display: every [`FrameClock::begin`]
+    /// says "draw now", and a timer of 8 ms stands in while the UI
+    /// animates. The numbers ([`FrameStats`]) are still kept, so the two
+    /// ways can be compared.
+    pub fn unpaced() -> FrameClock {
+        FrameClock { off: true, ..FrameClock::default() }
     }
 
     /// Give the clock every event of the loop. True for the frame events
@@ -124,8 +154,8 @@ impl FrameClock {
                 self.waiting = false;
                 true
             }
-            pf::Event::Presented { time, .. } => {
-                self.shown(*time);
+            pf::Event::Presented { time, frame, .. } => {
+                self.shown(*time, *frame);
                 true
             }
             // the window draws at once (the platform's clock was set back)
@@ -170,7 +200,8 @@ impl FrameClock {
                 return false;
             }
             self.retry_at = None;
-            match window.request_frame() {
+            let asked = if self.off { Some(pf::FrameTime { interval: UNPACED_FRAME, ..pf::FrameTime::unpaced() }) } else { window.request_frame() };
+            match asked {
                 Some(time) => self.tick = Some(time),
                 None => {
                     self.waiting = true;
@@ -198,14 +229,14 @@ impl FrameClock {
         let now = Instant::now();
         let paced = !matches!(time.source, pf::FrameSource::Unpaced);
         if drew {
-            self.note_drawn(time, now, paced);
+            self.note_drawn(time, now, paced, window.frame_count());
             crate::fps::note(window.id(), self.stats);
         }
         // a frame that the render thread already finished (it runs in
         // step with the caller in tests) is shown now
         renderer.finish(window);
         let animating = ui.is_animating();
-        self.animating_from = (animating && drew).then_some(time.seq);
+        self.animating_from = (animating && drew).then_some(time.present);
         if !animating {
             return;
         }
@@ -216,6 +247,15 @@ impl FrameClock {
             Some(None) => self.waiting = true,
             _ => self.retry_at = Some(now + time.interval),
         }
+    }
+
+    /// An input event happened at `at` (earlier than now: it waited in a
+    /// queue). The latency numbers count from the first input since the
+    /// last frame. [`FrameClock::event`] notes the window's input events
+    /// with the time it sees them; call this first when the true time is
+    /// known.
+    pub fn note_input(&mut self, at: Instant) {
+        self.input_at = Some(self.input_at.map_or(at, |old| old.min(at)));
     }
 
     /// How long the loop may sleep for this clock: `None` (until an
@@ -231,23 +271,27 @@ impl FrameClock {
     }
 
     /// A frame for `time` was drawn; the present returned at `now`.
-    fn note_drawn(&mut self, time: pf::FrameTime, now: Instant, paced: bool) {
+    fn note_drawn(&mut self, time: pf::FrameTime, now: Instant, paced: bool, frame: u64) {
         let s = &mut self.stats;
         s.frames += 1;
         s.interval = time.interval;
         s.source = Some(time.source);
-        // display frames that passed since the last frame of a running animation
-        let missed = self.animating_from.map_or(0, |last| time.seq.saturating_sub(last + 1));
-        if paced && missed > 0 {
-            s.missed += missed;
-            rf_trace::event!("frames missed", missed);
+        // Display frames that passed since the last frame of a running
+        // animation. (By the frame times, not by `seq`: the display's
+        // count can start anywhere, and it starts with its first report.)
+        // A display that reports its frames is counted there (`shown`):
+        // its times are exact, the predicted ones are not.
+        let follows = self.animating_from.is_some();
+        if paced && self.last_shown.is_none() {
+            let missed = self.animating_from.map_or(0, |last| frames_between(last, time.present, time.interval));
+            Self::count_missed(s, missed);
         }
         let input_at = self.input_at.take();
         s.latency = input_at.map(|at| time.present.saturating_duration_since(at));
         if self.drawn.len() == 8 {
             self.drawn.pop_front(); // the display reports nothing: keep the newest
         }
-        self.drawn.push_back(Drawn { predicted: time.present, done: now, input_at });
+        self.drawn.push_back(Drawn { frame, predicted: time.present, input_at, follows });
         if rf_trace::enabled() {
             let ms = |d: Duration| d.as_secs_f64() * 1e3;
             rf_trace::counter!("frame interval ms", ms(time.interval));
@@ -263,15 +307,26 @@ impl FrameClock {
         }
     }
 
-    /// The display says that a frame was on the screen at `time`.
-    fn shown(&mut self, time: Instant) {
-        // the newest frame that was done by then is the one shown; older
-        // ones were replaced before they got to the screen
-        let mut frame = None;
-        while self.drawn.front().is_some_and(|d| d.done <= time) {
-            frame = self.drawn.pop_front();
+    fn count_missed(stats: &mut FrameStats, missed: u64) {
+        if missed > 0 {
+            stats.missed += missed;
+            rf_trace::event!("frames missed", missed);
         }
-        let Some(frame) = frame else { return };
+    }
+
+    /// The display says that frame number `frame` of the window is on the
+    /// screen at `time`.
+    fn shown(&mut self, time: Instant, frame: u64) {
+        // (older frames were replaced before they got to the screen)
+        while self.drawn.front().is_some_and(|d| d.frame < frame) {
+            self.drawn.pop_front();
+        }
+        let Some(frame) = self.drawn.pop_front_if(|d| d.frame == frame) else { return };
+        if let Some(last) = self.last_shown.filter(|_| frame.follows) {
+            let missed = frames_between(last, time, self.stats.interval);
+            Self::count_missed(&mut self.stats, missed);
+        }
+        self.last_shown = Some(time);
         let error = if time >= frame.predicted { (time - frame.predicted).as_secs_f64() } else { -(frame.predicted - time).as_secs_f64() };
         self.stats.present_error = Some(error);
         self.stats.latency_shown = frame.input_at.map(|at| time.saturating_duration_since(at));
@@ -280,4 +335,11 @@ impl FrameClock {
             rf_trace::counter!("input to screen ms", latency.as_secs_f64() * 1e3);
         }
     }
+}
+
+/// How many frames of the display lie between two frames of the app that
+/// were (or will be) on the screen at `a` and at `b`: 0 for neighbours.
+fn frames_between(a: Instant, b: Instant, interval: Duration) -> u64 {
+    let apart = b.saturating_duration_since(a).as_secs_f64() / interval.as_secs_f64().max(1e-6);
+    (apart.round() as u64).saturating_sub(1)
 }

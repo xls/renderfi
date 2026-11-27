@@ -476,6 +476,10 @@ impl WindowImpl for HeadlessWindow {
         clock.request(v.now()).map(|t| v.stamp(t))
     }
 
+    fn will_present(&mut self) {
+        self.state.borrow_mut().presented(self.id);
+    }
+
     fn frame_interval(&self) -> Duration {
         self.state.borrow().virtual_clock.map_or(super::frame_clock::DEFAULT_FRAME_INTERVAL, |v| v.interval)
     }
@@ -506,7 +510,7 @@ impl WindowImpl for HeadlessWindow {
         self.state.borrow().windows.get(&self.id.0).is_some_and(|w| !w.waiting)
     }
 
-    fn presented(&mut self) {
+    fn presented(&mut self, _at: Instant) {
         if self.ready() {
             let mut st = self.state.borrow_mut();
             st.presented(self.id);

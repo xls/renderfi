@@ -101,7 +101,7 @@ use self::transfer::{Step, Transfer};
 use super::clipboard::Want;
 use super::ime::Preedit;
 use super::linux_appearance::Watcher;
-use super::frame_clock::{DisplayClock, frame_interval};
+use super::frame_clock::{DisplayClock, FrameRecord, frame_interval};
 use super::linux_sys::{CLOCK_MONOTONIC, POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, instant_of, poll_fds, read_mapped};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::DamageRect;
@@ -558,8 +558,13 @@ struct Win {
     /// The frame clock: frame callbacks drive it (`Window::request_frame`).
     clock: DisplayClock,
     /// `wp_presentation_feedback` of frames on their way to the screen,
-    /// each with the time its frame was started.
-    feedbacks: Vec<(*mut wl_proxy, Instant)>,
+    /// each with the clock's record of its frame and its number.
+    feedbacks: Vec<(*mut wl_proxy, FrameRecord, u64)>,
+    /// Counts the frames that `watch_frame` was called for.
+    frame_count: u64,
+    /// `watch_frame` was called and the frame's commit has not been
+    /// seen yet: a second call for the same frame does nothing.
+    watching: bool,
     /// A `RedrawRequested` is owed.
     redraw: bool,
     cursor: CursorIcon,
@@ -1126,7 +1131,7 @@ impl Conn {
         let Some((i, at)) = found else { return };
         let clock = self.presentation_clock;
         let w = &mut self.windows[i];
-        let (_, started) = w.feedbacks.remove(at);
+        let (_, record, frame) = w.feedbacks.remove(at);
         // presented(tv_sec_hi, tv_sec_lo, tv_nsec, refresh, seq_hi, seq_lo, flags)
         if let (ev::EV_PRESENTED, [Arg::Uint(sec_hi), Arg::Uint(sec_lo), Arg::Uint(nsec), Arg::Uint(refresh), Arg::Uint(seq_hi), Arg::Uint(seq_lo), _]) =
             (raw.opcode, raw.args.as_slice())
@@ -1135,9 +1140,13 @@ impl Conn {
             // a refresh of 0: the display has no fixed interval; a count of 0: it does not count
             let seq = (*seq_hi as u64) << 32 | *seq_lo as u64;
             w.clock.feedback(time, Some(Duration::from_nanos(*refresh as u64)), (seq != 0).then_some(seq));
-            w.clock.measured_lead(started, time);
-            self.events.push(Event::Presented { window: w.id, time });
+            w.clock.shown(record, time);
+            trace!("wayland: frame {frame} of window {} is shown {:?} after its hand-over, refresh {refresh} ns", w.id.0, time.saturating_duration_since(record.committed));
+            self.events.push(Event::Presented { window: w.id, time, frame });
         }
+        // (`discarded`: a newer frame took its place before the compositor
+        // looked. That happens to frames that were in time too, so it says
+        // nothing to the clock.)
     }
 
     /// Before a frame of window `i` is committed (by `present`, or by a
@@ -1146,6 +1155,10 @@ impl Conn {
     /// was on the screen. Both requests go with the next commit of the
     /// surface. The frame callback also paces `request_redraw`.
     fn watch_frame(&mut self, i: usize) {
+        if std::mem::replace(&mut self.windows[i].watching, true) {
+            return; // (a render thread: told at the hand-over and at the present)
+        }
+        self.windows[i].frame_count += 1;
         let surface = self.windows[i].surface;
         if self.windows[i].frame_callback.is_null() {
             let cb = self.send_new(surface, p::wl_surface::REQ_FRAME, self.core.callback, None, &mut [new_id()]);
@@ -1160,8 +1173,23 @@ impl Conn {
             let fb = self.send_new(self.presentation, p::wp_presentation::REQ_FEEDBACK, &p::wp_presentation_feedback::INTERFACE.0, None, args);
             self.listen(fb, Kind::Feedback);
             if !fb.is_null() {
-                self.windows[i].feedbacks.push((fb, Instant::now()));
+                // (the hand-over time is set again when the commit is seen)
+                let w = &mut self.windows[i];
+                w.feedbacks.push((fb, w.clock.commit(Instant::now()), w.frame_count));
             }
+        }
+    }
+
+    /// The frame of window `i` that `watch_frame` was told about was
+    /// committed at `at` (by `present`, or by a GPU swapchain): the clock
+    /// waits for the display, and the frame's record gets the true time.
+    fn frame_committed(&mut self, i: usize, at: Instant) {
+        let w = &mut self.windows[i];
+        w.clock.presented(at);
+        if std::mem::replace(&mut w.watching, false)
+            && let Some((_, record, _)) = w.feedbacks.last_mut().filter(|f| f.2 == w.frame_count)
+        {
+            record.committed = at;
         }
     }
 
@@ -1825,6 +1853,8 @@ impl Conn {
             frame_callback: ptr::null_mut(),
             clock: DisplayClock::new(self.output_interval(None), clock_source()),
             feedbacks: Vec::new(),
+            frame_count: 0,
+            watching: false,
             redraw: false,
             cursor: CursorIcon::Default,
             ime_allowed: false,
@@ -2040,7 +2070,7 @@ impl Conn {
     /// Destroys the protocol objects of a window, children first.
     fn destroy_window_objects(&self, w: &mut Win) {
         self.free_proxy(w.frame_callback);
-        for (feedback, _) in w.feedbacks.drain(..) {
+        for (feedback, ..) in w.feedbacks.drain(..) {
             self.free_proxy(feedback);
         }
         self.send_destroy(w.exported, p::zxdg_exported_v2::REQ_DESTROY);
@@ -2191,7 +2221,7 @@ impl Conn {
         }
         self.watch_frame(i);
         self.send(surface, p::wl_surface::REQ_COMMIT, &mut []);
-        self.windows[i].clock.presented(Instant::now());
+        self.frame_committed(i, Instant::now());
         self.windows[i].buffers[bi].busy = true;
         self.set_mapped(i);
         self.flush();
@@ -2600,25 +2630,29 @@ impl WindowImpl for WaylandWindow {
         conn.win_index(self.id).is_some_and(|i| conn.windows[i].configured)
     }
 
-    fn presented(&mut self) {
+    fn presented(&mut self, at: Instant) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id)
             && conn.windows[i].configured
         {
-            conn.windows[i].clock.presented(Instant::now());
+            conn.frame_committed(i, at);
             conn.set_mapped(i);
         }
+    }
+
+    fn frame_count(&self) -> u64 {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map_or(0, |i| conn.windows[i].frame_count)
     }
 
     fn request_frame(&mut self) -> Option<FrameTime> {
         let mut conn = self.conn.borrow_mut();
         let i = conn.win_index(self.id)?;
-        // (the window may have moved to a screen with another rate; the
-        // compositor's own report of a shown frame is more exact and
-        // comes later)
+        // Until the compositor reported a shown frame (with the exact
+        // interval), the interval is the refresh rate of the window's output.
         let interval = conn.output_interval(Some(&conn.windows[i]));
         let w = &mut conn.windows[i];
-        if w.feedbacks.is_empty() && w.clock.interval() != interval {
+        if !w.clock.has_phase() && w.clock.interval() != interval {
             w.clock.set_source(interval, w.clock.source());
         }
         w.clock.request(Instant::now())
@@ -2630,6 +2664,7 @@ impl WindowImpl for WaylandWindow {
             && conn.windows[i].configured
         {
             conn.watch_frame(i);
+            conn.windows[i].clock.presented(Instant::now());
         }
     }
 

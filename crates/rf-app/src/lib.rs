@@ -973,7 +973,7 @@ fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarge
         match done.skipped {
             true => *skipped = true,
             // the swapchain committed a frame: popups waiting for it open
-            false => window.frame_presented(),
+            false => window.frame_presented_at(done.at),
         }
         return;
     }

@@ -822,7 +822,11 @@ impl WindowImpl for WindowsWindow {
         self.state.request_frame()
     }
 
-    fn presented(&mut self) {
+    fn will_present(&mut self) {
+        self.state.frame_shown();
+    }
+
+    fn presented(&mut self, _at: Instant) {
         self.state.frame_shown();
     }
 

@@ -97,6 +97,8 @@ pub struct FrameDone {
     /// The CPU renderer: the pixels, and the boxes that were drawn again.
     pub surface: Option<Surface>,
     pub damage: Vec<PixelRect>,
+    /// When the frame was done (a GPU frame: when its present returned).
+    pub at: std::time::Instant,
 }
 
 /// What draws: this build's GPU renderer with the window's target, or the
@@ -126,12 +128,12 @@ impl Backend {
                 if let Err(e) = gpu.present(target, &p.list, &p.fonts, p.width, p.height, p.scale, p.clear) {
                     error = Some(e.to_string());
                 }
-                FrameDone { error, skipped: target.skipped(), surface: None, damage: Vec::new() }
+                FrameDone { error, skipped: target.skipped(), surface: None, damage: Vec::new(), at: std::time::Instant::now() }
             }
             Backend::Cpu(renderer) => {
                 let mut surface = p.surface.take().unwrap_or_else(|| Surface::new(p.width.max(1), p.height.max(1)));
                 let damage = renderer.render_changes(&p.list, &p.fonts, &mut surface, p.scale, p.clear).to_vec();
-                FrameDone { error: None, skipped: false, surface: Some(surface), damage }
+                FrameDone { error: None, skipped: false, surface: Some(surface), damage, at: std::time::Instant::now() }
             }
         }
     }

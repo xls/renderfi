@@ -1346,7 +1346,11 @@ impl WindowImpl for X11Window {
         time
     }
 
-    fn presented(&mut self) {
+    fn will_present(&mut self) {
+        self.presented(Instant::now());
+    }
+
+    fn presented(&mut self, _at: Instant) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id) {
             conn.frame_shown(i);

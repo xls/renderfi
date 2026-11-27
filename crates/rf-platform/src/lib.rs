@@ -387,10 +387,12 @@ pub enum Event {
     /// The display takes a new frame: draw now, for `time`. Comes once
     /// after [`Window::request_frame`] gave `None`. See [`FrameTime`].
     Frame { window: WindowId, time: FrameTime },
-    /// A frame of the window was on the screen at `time` (the display's
-    /// own report: Wayland with presentation-time, X11 for CPU frames).
-    /// For measuring; window systems that do not tell send nothing.
-    Presented { window: WindowId, time: std::time::Instant },
+    /// A frame of the window is on the screen at `time` (the display's
+    /// own report: Wayland with presentation-time; the time can be a
+    /// little ahead). `frame` says which frame: the value that
+    /// [`Window::frame_count`] had right after the frame was shown. For
+    /// measuring; window systems that do not tell send nothing.
+    Presented { window: WindowId, time: std::time::Instant, frame: u64 },
 }
 
 /// What drives a window's frame events.
@@ -793,6 +795,13 @@ impl Window {
     pub fn will_present(&mut self) {
         self.imp.will_present();
     }
+    /// The number of frames the window was told about so far
+    /// ([`Window::will_present`], [`Window::present`]), on window systems
+    /// that report shown frames ([`Event::Presented`] names a frame by
+    /// this number); 0 elsewhere.
+    pub fn frame_count(&self) -> u64 {
+        self.imp.frame_count()
+    }
     /// The time between two frames of the display the window is on, as
     /// far as known (else 1/60 s).
     pub fn frame_interval(&self) -> std::time::Duration {
@@ -845,7 +854,13 @@ impl Window {
     /// the display before the next frame, and popups of this window that
     /// wait for its first frame open. Cheap.
     pub fn frame_presented(&mut self) {
-        self.imp.presented();
+        self.imp.presented(std::time::Instant::now());
+    }
+    /// [`Window::frame_presented`] for a present that returned at `at`
+    /// (on a render thread: the UI thread hears of it later). The frame
+    /// clock learns from the true time how late a frame can start.
+    pub fn frame_presented_at(&mut self, at: std::time::Instant) {
+        self.imp.presented(at);
     }
     /// The window's name for other processes, in the form the
     /// xdg-desktop-portal takes as a parent window: `wayland:<handle>`

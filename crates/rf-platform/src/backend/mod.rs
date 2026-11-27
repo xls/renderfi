@@ -177,8 +177,14 @@ pub trait WindowImpl {
     /// See `Window::request_frame`. A backend keeps a
     /// `frame_clock::DisplayClock` per window and feeds it.
     fn request_frame(&mut self) -> Option<FrameTime>;
-    /// See `Window::will_present`.
-    fn will_present(&mut self) {}
+    /// See `Window::will_present`: a frame is on its way. Tell the frame
+    /// clock (`DisplayClock::presented`), so the next request waits for
+    /// the display.
+    fn will_present(&mut self);
+    /// See `Window::frame_count`.
+    fn frame_count(&self) -> u64 {
+        0
+    }
     /// See `Window::frame_interval`.
     fn frame_interval(&self) -> Duration {
         frame_clock::DEFAULT_FRAME_INTERVAL
@@ -203,8 +209,8 @@ pub trait WindowImpl {
     /// See `Window::frame_presented`: a frame was shown without `present`
     /// (a GPU swapchain): tell the window's frame clock
     /// (`DisplayClock::presented`), and open popups that wait for the
-    /// window's first frame (Wayland).
-    fn presented(&mut self);
+    /// window's first frame (Wayland). `at`: when the present returned.
+    fn presented(&mut self, at: std::time::Instant);
     /// See `Window::export_handle`. `None` by default (no handle).
     fn export_handle(&self) -> Option<String> {
         None
