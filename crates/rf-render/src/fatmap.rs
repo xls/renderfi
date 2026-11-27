@@ -285,8 +285,17 @@ struct CachedImage {
     /// Smaller copies (`crate::mip`), made when the image is first shown
     /// that small: the image halved once, twice, and so on.
     levels: Vec<Surface>,
+    /// The image as a paint (fatmap's copy of the pixels), made when the
+    /// image first fills a round clip. Null until then.
+    pattern: *mut fm::fm2d_paint,
     /// The frame that drew it last.
     used: u64,
+}
+
+impl Drop for CachedImage {
+    fn drop(&mut self) {
+        self.drop_pattern();
+    }
 }
 
 /// A surface with the given pixels (`width * height`, rows top to bottom).
@@ -301,6 +310,14 @@ fn surface_of(width: u32, height: u32, pixels: &[u32]) -> Surface {
 }
 
 impl CachedImage {
+    fn drop_pattern(&mut self) {
+        if !self.pattern.is_null() {
+            // fatmap keeps it alive for commands that are recorded and not drawn yet
+            unsafe { fm::fm2d_paint_release(self.pattern) };
+            self.pattern = std::ptr::null_mut();
+        }
+    }
+
     /// The surface to draw when the image is shown `width x height` device
     /// pixels: the image, or the smaller copy that fits.
     fn shown_at(&mut self, image: &crate::Image, width: f32, height: f32) -> *const fm::fm_surface {
@@ -631,9 +648,8 @@ impl FatmapRenderer {
                     }
                     Cmd::Rect { rect, radius, fill } => {
                         let rect = &at(rect);
-                        if !pass.begin(*radius <= 0.0 && whole_pixels(rect, scale)) {
-                            continue;
-                        }
+                        let whole = *radius <= 0.0 && whole_pixels(rect, scale);
+                        let Some(shape) = pass.begin_filling(whole, whole.then_some(rect)) else { continue };
                         match *fill {
                             Fill::Solid(c) => fm::fm2d_set_fill_color(ctx, c),
                             Fill::VerticalGradient(a, b) => {
@@ -644,13 +660,12 @@ impl FatmapRenderer {
                                 self.keep_paints.push(p);
                             }
                         }
-                        if *radius <= 0.0 {
+                        if let Some((clip, radius)) = shape {
+                            fill_round(ctx, &clip, radius);
+                        } else if *radius <= 0.0 {
                             fm::fm2d_fill_rect(ctx, rect.x, rect.y, rect.width, rect.height);
                         } else {
-                            fm::fm2d_begin_path(ctx);
-                            let r = clamp_radius(rect, *radius);
-                            fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
-                            fm::fm2d_fill(ctx, fm::FM_FILL_NONZERO);
+                            fill_round(ctx, rect, *radius);
                         }
                     }
                     Cmd::Border { rect, radius, width, color } => {
@@ -727,18 +742,32 @@ impl FatmapRenderer {
                         let rect = &at(rect);
                         // pixel for pixel on whole pixels: a copy, exact under a clip
                         let copied = whole_pixels(rect, scale) && scale * (rect.width / image.width as f32) == 1.0 && scale * (rect.height / image.height as f32) == 1.0;
-                        if !pass.begin(copied) {
-                            continue;
-                        }
+                        let Some(shape) = pass.begin_filling(copied, copied.then_some(rect)) else { continue };
                         let frame = self.frame;
-                        let entry = self.images.entry(image.id()).or_insert_with(|| CachedImage { version: 0, surface: Surface::new(1, 1), levels: Vec::new(), used: frame });
+                        let entry = self.images.entry(image.id()).or_insert_with(|| CachedImage { version: 0, surface: Surface::new(1, 1), levels: Vec::new(), pattern: std::ptr::null_mut(), used: frame });
                         if entry.version != image.version() {
                             // new pixels
                             rf_trace::zone!("cpu.image");
                             (entry.surface, entry.version) = (surface_of(image.width, image.height, &image.pixels), image.version());
                             entry.levels.clear();
+                            entry.drop_pattern();
                         }
                         entry.used = frame;
+                        if let Some((clip, radius)) = shape {
+                            // The image as a paint, placed as `fm2d_draw_image_scaled`
+                            // places it (the same numbers), fills the clip's shape.
+                            if entry.pattern.is_null() {
+                                rf_trace::zone!("cpu.image");
+                                entry.pattern = fm::fm2d_paint_pattern(entry.surface.raw, fm::FM2D_NO_REPEAT);
+                            }
+                            let place = fm::fm_affine { a: rect.width / image.width as f32, b: 0.0, c: 0.0, d: rect.height / image.height as f32, e: rect.x, f: rect.y };
+                            fm::fm2d_paint_set_transform(entry.pattern, &place);
+                            fm::fm2d_set_fill_paint(ctx, entry.pattern);
+                            fm::fm2d_set_global_alpha(ctx, *opacity);
+                            fill_round(ctx, &clip, radius);
+                            fm::fm2d_set_global_alpha(ctx, 1.0);
+                            continue;
+                        }
                         // the size on screen: the transform's axes say how much it scales
                         let (sx, sy) = pass.transforms.last().map_or((scale, scale), |t| (t[0].hypot(t[1]), t[2].hypot(t[3])));
                         let surface = entry.shown_at(image, rect.width * sx, rect.height * sy);
@@ -902,10 +931,25 @@ impl Pass<'_> {
     /// A clip is left out while every command so far is well inside it:
     /// such a command gets the same pixels with and without the clip.
     unsafe fn begin(&mut self, exact: bool) -> bool {
+        unsafe { self.begin_filling(exact, None).is_some() }
+    }
+
+    /// [`Pass::begin`] for a command that fills the box `fills` of whole
+    /// device pixels (a rectangle, an image copied pixel for pixel).
+    /// `None`: skip the command. `Some(None)`: draw it.
+    ///
+    /// `Some(Some((rect, radius)))`: the command's box covers a round clip
+    /// that is not on the canvas yet. Fill the clip's shape (this box, in
+    /// logical pixels, with this corner radius) with the command's paint
+    /// instead: the same pixels, and no mask. fatmap makes the mask of a
+    /// round clip from the coverage of the same shape, so both ways blend
+    /// the same paint with the same coverage. The clip stays off the
+    /// canvas for the commands after this one.
+    unsafe fn begin_filling(&mut self, exact: bool, fills: Option<&Rect>) -> Option<Option<(Rect, f32)>> {
         let bounds = self.items[self.item].bounds;
         self.item += 1;
         if bounds.is_empty() || self.region.is_some_and(|region| !bounds.intersects(&region)) {
-            return false;
+            return None;
         }
         // the clips and transforms this command needs: all up to the last
         // transform, and up to the last clip that could cut it
@@ -915,10 +959,20 @@ impl Pass<'_> {
                 needed = i + 1;
             }
         }
+        // the last clip it needs is a round one that it covers: fill the clip's shape
+        let scale = self.scale;
+        let covered = match (fills, needed.checked_sub(1).map(|i| &self.states[i])) {
+            (Some(f), Some(State::Clip(rect, radius, Some(clip)))) if needed > self.applied && self.skip_clips && exact && clip.radius > 0.0 && self.transforms.is_empty() => {
+                let covers = f.x * scale <= clip.x0.floor() && f.y * scale <= clip.y0.floor() && (f.x + f.width) * scale >= clip.x1.ceil() && (f.y + f.height) * scale >= clip.y1.ceil();
+                covers.then_some((*rect, *radius))
+            }
+            _ => None,
+        };
         unsafe {
-            self.apply_states(needed);
-            let Some(region) = self.region else { return true };
-            let clip = exact && self.transforms.is_empty();
+            self.apply_states(if covered.is_some() { needed - 1 } else { needed });
+            let Some(region) = self.region else { return Some(covered) };
+            // a shape is drawn whole
+            let clip = exact && covered.is_none() && self.transforms.is_empty();
             if clip && !self.region_on {
                 let ctx = self.ctx;
                 fm::fm2d_save(ctx);
@@ -933,7 +987,7 @@ impl Pass<'_> {
                 self.region_off();
             }
         }
-        true
+        Some(covered)
     }
 
     unsafe fn region_off(&mut self) {
@@ -1156,6 +1210,16 @@ fn shadow_image(w: u32, h: u32, reach: f32, radius: f32, sigma: f32, color: u32)
         }
     }
     s
+}
+
+/// Fill the round rectangle `rect` with the paint the canvas has.
+unsafe fn fill_round(ctx: *mut fm::fm2d_ctx, rect: &Rect, radius: f32) {
+    unsafe {
+        fm::fm2d_begin_path(ctx);
+        let r = clamp_radius(rect, radius);
+        fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
+        fm::fm2d_fill(ctx, fm::FM_FILL_NONZERO);
+    }
 }
 
 pub(crate) fn clamp_radius(r: &Rect, radius: f32) -> f32 {

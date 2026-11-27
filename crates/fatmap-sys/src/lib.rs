@@ -31,6 +31,8 @@ pub const FM3D_LESS: c_int = 1;
 pub const FM3D_LEQUAL: c_int = 3;
 pub const FM3D_DEPTH_ZERO_ONE: c_int = 1;
 
+/// `fm2d_repetition`: the pattern is shown once.
+pub const FM2D_NO_REPEAT: c_int = 3;
 pub const FM_OP_SRC_OVER: c_int = 0;
 pub const FM_OP_LIGHTER: c_int = 8;
 pub const FM_OP_COPY: c_int = 9;
@@ -172,6 +174,8 @@ unsafe extern "C" {
     pub fn fm2d_paint_set_extend(p: *mut fm2d_paint, e: c_int);
     pub fn fm2d_paint_set_transform(p: *mut fm2d_paint, m: *const fm_affine);
     pub fn fm2d_paint_linear(x0: f32, y0: f32, x1: f32, y1: f32) -> *mut fm2d_paint;
+    /// A paint that shows `image` (fatmap copies the pixels). `repetition`: `FM2D_NO_REPEAT`.
+    pub fn fm2d_paint_pattern(image: *const fm_surface, repetition: c_int) -> *mut fm2d_paint;
     pub fn fm2d_paint_add_stop(p: *mut fm2d_paint, offset: f32, c: fm_color);
     pub fn fm2d_paint_release(p: *mut fm2d_paint);
 

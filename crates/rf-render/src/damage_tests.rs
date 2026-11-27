@@ -145,7 +145,19 @@ fn group(rng: &mut Rng, p: &Parts, depth: u32) -> Group {
         0..=3 => Group::Plain(cmds(rng)),
         4 | 5 => {
             let r = Rect::new(coord(rng, W / 2.0), coord(rng, H / 2.0), 30.0 + coord(rng, W / 2.0), 20.0 + coord(rng, H / 2.0));
-            Group::Clip(r, if rng.one_in(2) { 0.0 } else { 3.0 + rng.below(20) as f32 }, inner(rng))
+            let mut inside = inner(rng);
+            // often something fills the whole clip: a background or a picture
+            // on whole pixels (a round clip is then drawn without a mask)
+            let whole = Rect::new(r.x.floor() - 2.0, r.y.floor() - 1.0, r.width.ceil() + 6.0, r.height.ceil() + 4.0);
+            match rng.below(4) {
+                0 => inside.insert(0, Group::Plain(vec![Cmd::Rect { rect: whole, radius: 0.0, fill: if rng.one_in(2) { Fill::Solid(color(rng)) } else { Fill::VerticalGradient(color(rng), color(rng)) } }])),
+                1 => {
+                    let image = Arc::new(Image::new(whole.width as u32, whole.height as u32, (0..whole.width as u32 * whole.height as u32).map(|i| 0xFF00_0000 | i.wrapping_mul(2_654_435_761) >> 8).collect()));
+                    inside.insert(0, Group::Plain(vec![Cmd::Image { rect: whole, image, opacity: *rng.pick(&[1.0, 0.6]) }]));
+                }
+                _ => {}
+            }
+            Group::Clip(r, if rng.one_in(2) { 0.0 } else { 3.0 + rng.below(20) as f32 }, inside)
         }
         6 => {
             let t = match rng.below(3) {
