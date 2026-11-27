@@ -1,0 +1,5 @@
+group [8 8 32 32] opacity 1 filter [Blur(2.0)]
+  shape 5 cmds [1 0 0 1 0 0] fill #ff3366cc
+--- display list
+layer opacity 1 filter 1
+  path fill #ff3366cc

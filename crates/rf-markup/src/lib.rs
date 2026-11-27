@@ -412,6 +412,8 @@ pub enum PseudoClass {
     Root,
     /// `:loading`: an image, svg or include waiting for its file.
     Loading,
+    /// `:broken`: an image or svg whose file could not be loaded.
+    Broken,
     /// `:focus-within`: the node or a node inside it has the focus.
     FocusWithin,
     /// `:focus-visible`: the node has the focus and should show it (the
@@ -944,6 +946,8 @@ pub mod state {
     pub const FOCUS_VISIBLE: u32 = 2048;
     /// `:placeholder-shown`.
     pub const PLACEHOLDER_SHOWN: u32 = 4096;
+    /// `:broken`.
+    pub const BROKEN: u32 = 8192;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).

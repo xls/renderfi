@@ -39,6 +39,12 @@
 //!   native widget's own properties), editable.
 //! - **Changes**: the live edits as a list and as a CSS diff; take one
 //!   back, or all.
+//! - **Animations**: each node's transitions and keyframe animations with
+//!   the easing curve, the timing and the rule they come from; pause, slow
+//!   down, scrub and replay on the animation clock.
+//! - **Console**: the app's log lines (`renderfi::log`), the UI's warnings
+//!   with their places, and a line that runs protocol calls and selectors
+//!   (`$('button.primary')`).
 //!
 //! Edits apply at once: only the nodes a changed rule matches are styled
 //! again, and layout does the rest incrementally. The stylesheets keep
@@ -61,8 +67,9 @@
 //! The inspector never reaches into the `Ui`. Everything it shows and
 //! does is a method of the inspection protocol, called on the
 //! [`Agent`] it owns: the same methods a remote client calls
-//! over the socket. So a remote copy of this UI needs only another way to
-//! send the calls.
+//! over the socket ([`Link`]). [`RemoteInspector`] is the same panel for
+//! an app in another process: its calls go over the socket, and the app's
+//! picture comes beside it (the program `rf-inspect-ui`).
 //!
 //! # Three places, and what it costs
 //!
@@ -75,7 +82,12 @@
 //! mode (or with `RF_INSPECT` / `RF_INSPECTOR`); off, an event costs one
 //! branch and a frame costs one branch.
 
+mod link;
+mod remote;
 mod view;
+
+pub use link::{Ancestor, Link, Local};
+pub use remote::{RemoteInspector, RemoteLink};
 
 pub use rf_inspect::Agent;
 pub use rf_tool::{Hotkey, Mode, OverlayFrame};
@@ -223,7 +235,7 @@ impl Inspector {
 
     /// Show `node` in the inspector: select it, and open the tree down to it.
     pub fn select(&mut self, app: &Ui, node: Option<NodeId>) {
-        self.view.select(app, node);
+        self.view.select_path(node, node.and_then(|n| link::path_in(app, n)));
     }
 
     /// True while the next click in the app picks a node.
@@ -327,12 +339,14 @@ impl Inspector {
             _ => &mut *app,
         };
         self.view.build(ui, parent, window)?;
+        // the Console tab shows the log lines from now on
+        rf_inspect::logs::capture();
         self.place.window_redraw = true;
         if !self.place.open {
             self.place.open = true;
             if self.view.selected.is_none() {
                 let root = app.context().root();
-                self.view.select(app, root);
+                self.view.select_path(root, root.and_then(|n| link::path_in(app, n)));
             }
         }
         self.view.dirty = true;
@@ -348,7 +362,7 @@ impl Inspector {
         self.place.app_redraw |= self.place.mode() == Mode::Overlay;
         self.router.reset();
         self.agent.set_pick_mode(app, false);
-        self.view.end(&mut self.agent, app);
+        self.view.end(&mut Local { agent: &mut self.agent, ui: app });
         let ui = match (self.place.parent, &mut self.own) {
             (None, Some(own)) => own,
             _ => app,
@@ -440,10 +454,10 @@ impl Inspector {
     fn after_input(&mut self, app: &mut Ui, commands: Vec<view::Command>, hovered: Option<String>) {
         // (what the panel did to the app shows in the app's next frame)
         self.place.app_redraw |= self.agent.editing() && !commands.is_empty();
-        if self.view.run(&mut self.agent, &mut self.place, app, commands) {
+        if self.view.run(&mut Local { agent: &mut self.agent, ui: app }, &mut self.place, commands) {
             self.close(app);
         } else {
-            self.view.set_hover(&mut self.agent, app, hovered);
+            self.view.set_hover(&mut Local { agent: &mut self.agent, ui: app }, hovered);
         }
     }
 
@@ -534,9 +548,9 @@ impl Inspector {
             self.view.pick_seen = pick;
             let picked = self.agent.picked();
             // a pick on a part of a native widget selects the part
-            match (picked, self.agent.picked_part()) {
-                (Some(owner), Some(part)) => self.view.select_part(app, owner, part),
-                _ => self.view.select(app, picked),
+            match (picked, self.agent.picked_part().map(str::to_string)) {
+                (Some(owner), Some(part)) => self.view.select_part(&mut Local { agent: &mut self.agent, ui: app }, owner, &part),
+                _ => self.view.select(&mut Local { agent: &mut self.agent, ui: app }, picked),
             }
             self.view.picked(picked, self.agent.picked_part());
             if !self.place.open {
@@ -551,7 +565,7 @@ impl Inspector {
         // the panel's node is gone (a new dock layout): closed, and over the app next time
         if self.place.parent.is_some() && self.outer().is_none_or(|n| app.context().node(n).is_none()) {
             self.place.open = false;
-            self.view.end(&mut self.agent, app);
+            self.view.end(&mut Local { agent: &mut self.agent, ui: app });
             self.view.forget(app);
             self.place.parent = None;
             return app_redraw;
@@ -565,14 +579,14 @@ impl Inspector {
         // what the app shows changed: refresh, but not with every frame of an animation
         let versions = self.agent.versions(app);
         let due = now - self.refreshed >= REFRESH || now < self.refreshed;
-        if self.view.dirty || (versions != self.view.seen && due) {
+        if self.view.dirty || ((versions != self.view.seen || self.view.wants_tick()) && due) {
             self.refreshed = now;
-            self.view.gather(&mut self.agent, app, self.place.parent.is_some());
+            self.view.gather(&mut Local { agent: &mut self.agent, ui: app }, self.place.parent.is_some());
         }
         // a panel of the app: the row under the app's pointer marks its node
         if self.place.parent.is_some() {
             let hovered = self.view.hover_target(app);
-            self.view.set_hover(&mut self.agent, app, hovered);
+            self.view.set_hover(&mut Local { agent: &mut self.agent, ui: app }, hovered);
         }
         let ui = match (self.place.parent, &mut self.own) {
             (None, Some(own)) => {
@@ -627,7 +641,7 @@ impl Inspector {
     /// How long the app's loop may sleep before the inspector wants a
     /// turn: only while it waits to show a change of the app.
     pub fn timeout(&self, app: &Ui) -> Option<Duration> {
-        if !self.place.open || self.agent.versions(app) == self.view.seen {
+        if !self.place.open || (self.agent.versions(app) == self.view.seen && !self.view.wants_tick()) {
             return None;
         }
         Some(Duration::from_secs_f64((REFRESH - (app.now() - self.refreshed)).clamp(0.0, REFRESH)))

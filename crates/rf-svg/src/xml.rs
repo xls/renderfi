@@ -9,11 +9,56 @@ pub(crate) struct Element {
     pub children: Vec<Element>,
     /// Byte offset of the `<`.
     pub pos: usize,
+    /// The text of a text node (name `#text`). Text is kept only inside
+    /// `style`, `text`, `tspan` and `textPath`.
+    pub text: String,
+    /// Declarations from `<style>` sheets that match this element, in
+    /// cascade order, and the `!important` ones (css.rs).
+    pub css: Vec<(String, String)>,
+    pub css_important: Vec<(String, String)>,
 }
 
 impl Element {
+    pub fn new(name: String, pos: usize) -> Element {
+        Element { name, attrs: Vec::new(), children: Vec::new(), pos, text: String::new(), css: Vec::new(), css_important: Vec::new() }
+    }
+
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+
+    /// All the text inside, in document order.
+    pub fn text_content(&self) -> String {
+        let mut out = String::new();
+        fn add(e: &Element, out: &mut String) {
+            out.push_str(&e.text);
+            for c in &e.children {
+                add(c, out);
+            }
+        }
+        add(self, &mut out);
+        out
+    }
+}
+
+/// Elements whose text is kept.
+fn keeps_text(name: &str) -> bool {
+    matches!(local_str(name), "style" | "text" | "tspan" | "textPath")
+}
+
+fn local_str(n: &str) -> &str {
+    n.rsplit(':').next().unwrap_or(n)
+}
+
+/// Add a text node to the element on top of the stack, if it keeps text.
+fn add_text(stack: &mut [Element], text: String, pos: usize) {
+    if let Some(top) = stack.last_mut()
+        && keeps_text(&top.name)
+        && !text.is_empty()
+    {
+        let mut t = Element::new("#text".into(), pos);
+        t.text = text;
+        top.children.push(t);
     }
 }
 
@@ -109,6 +154,7 @@ pub(crate) fn parse(src: &str) -> Result<Element, Error> {
             if stack.is_empty() && ps.b[ps.p..end].iter().any(|c| !c.is_ascii_whitespace()) {
                 return Err(ps.err(ps.p, "text outside of the root element"));
             }
+            add_text(&mut stack, decode(&src[ps.p..end]), ps.p);
             ps.p = end;
             continue;
         }
@@ -117,6 +163,7 @@ pub(crate) fn parse(src: &str) -> Result<Element, Error> {
             ps.p = e + 3;
         } else if ps.starts("<![CDATA[") {
             let e = ps.find("]]>", ps.p + 9).ok_or_else(|| ps.err(ps.p, "unterminated CDATA section"))?;
+            add_text(&mut stack, src[ps.p + 9..e].to_string(), ps.p);
             ps.p = e + 3;
         } else if ps.starts("<?") {
             let e = ps.find("?>", ps.p + 2).ok_or_else(|| ps.err(ps.p, "unterminated processing instruction"))?;
@@ -162,7 +209,7 @@ pub(crate) fn parse(src: &str) -> Result<Element, Error> {
             if ps.p == ns {
                 return Err(ps.err(start, "expected element name after '<'"));
             }
-            let mut el = Element { name: src[ns..ps.p].to_string(), attrs: Vec::new(), children: Vec::new(), pos: start };
+            let mut el = Element::new(src[ns..ps.p].to_string(), start);
             loop {
                 ps.skip_ws();
                 let Some(&c) = ps.b.get(ps.p) else {

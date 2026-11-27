@@ -1,0 +1,25 @@
+group [0 0 28 28] opacity 1
+  mask rect [4 4 20 20]
+    shape 5 cmds [1 0 0 1 0 0] fill #ffffffff
+  shape 6 cmds [1 0 0 1 0 0] fill #ffcc6633
+group [24 0 24 24] opacity 1
+  mask
+    shape 6 cmds [1 0 0 1 0 0] fill #ffffffff
+  shape 5 cmds [1 0 0 1 0 0] fill #ff3366cc
+group [26 26 20 20] opacity 1
+  mask
+    shape 4 cmds [20 0 0 20 26 26] fill #ffffffff
+  shape 5 cmds [1 0 0 1 0 0] fill #ff33cc66
+group [0 24 24 24] opacity 1
+  mask
+    shape 10 cmds [1 0 0 1 0 0] fill #ffffffff
+  shape 5 cmds [1 0 0 1 0 0] fill #ffcc3366
+--- display list
+clip 8 8 40 40
+  path fill #ffcc6633
+layer opacity 1 mask
+  path fill #ff3366cc
+layer opacity 1 mask
+  path fill #ff33cc66
+layer opacity 1 mask
+  path fill #ffcc3366

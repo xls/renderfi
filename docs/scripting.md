@@ -78,6 +78,18 @@ These hold today; keep them true when adding features.
      a parse error and stays one). Scripts are files that the document's
      policy allows to load, named by a capability.
 
+12. **Plugins of the app (an editor's script plugins) are owners.** A host
+   makes one owner per plugin (`rfCreateOwner`) and makes it current
+   around each call into the plugin (`rfSetCurrentOwner`). What the plugin
+   registers then goes away with `rfDestroyOwner`; hot reload is
+   `rfBeginOwnerReload` / `rfEndOwnerReload`. A script exception in a
+   widget callback becomes `rfWidgetFail`, other script errors
+   `rfReportDiagnostic`; `rfSetOwnerBudget` reports slow callbacks. The
+   host stops runaway scripts itself (the VM's interrupt hook). Capability
+   lists per owner are the host's job, at its binding layer (see
+   docs/reviews/2026-11-28-c-api-audit.md, which also plans the
+   AngelScript emitter).
+
 ## Plan for the first hosts
 
 Each host is a crate `crates/rf-script-<lang>` plus a generated binding

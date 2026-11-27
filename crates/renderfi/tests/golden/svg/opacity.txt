@@ -1,0 +1,13 @@
+group [4 4 36 36] opacity 0.5
+  shape 5 cmds [1 0 0 1 0 0] fill #ffdd0000
+  shape 5 cmds [1 0 0 1 0 0] fill #ff0000dd
+shape 6 cmds [1 0 0 1 0 0] fill #ff00aa00 stroke #ff000000 3
+group [24 28 24 24] opacity 0.5
+  shape 6 cmds [1 0 0 1 0 0] fill #ff00aa00 stroke #ff000000 3
+--- display list
+layer opacity 0.5
+  path fill #ffdd0000
+  path fill #ff0000dd
+path fill #8000aa00 stroke #80000000 3
+layer opacity 0.5
+  path fill #ff00aa00 stroke #ff000000 3

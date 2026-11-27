@@ -935,6 +935,75 @@ fn keyframe_animations() {
     assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
 }
 
+/// What tools see of animations (the inspector's Animations tab), and the
+/// clock they can slow down, pause, move and replay.
+#[test]
+fn animations_are_listed_and_their_clock_can_be_changed() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "@keyframes grow { from { width: 100 } to { width: 200 } }
+         .g { width: 100; height: 20; animation: grow 2s linear 0.5s 3 alternate both }
+         .f { width: 100; height: 20; opacity: 1; transition: opacity 1s ease-in }
+         .f.off { opacity: 0 }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let g = ui.add(Some(root), "box", "").unwrap();
+    ui.set(g, "class", "g").unwrap();
+    let f = ui.add(Some(root), "box", "").unwrap();
+    ui.set(f, "class", "f").unwrap();
+    ui.set_root(root).unwrap();
+    let at = |ui: &mut Ui, t: f64| {
+        ui.set_time(t);
+        ui.update(400.0, 200.0);
+    };
+    at(&mut ui, 10.0);
+    ui.set(f, "class", "f off").unwrap();
+    at(&mut ui, 10.0); // the transition starts at 10
+    at(&mut ui, 10.5);
+    let list = ui.animations();
+    assert_eq!(list.len(), 2, "{list:?}");
+    let tr = list.iter().find(|a| a.node == f).unwrap();
+    assert_eq!((tr.kind, tr.name.as_str(), tr.from.as_str(), tr.to.as_str()), (AnimationKind::Transition, "opacity", "1", "0"));
+    assert_eq!((tr.easing.css(), tr.progress, tr.finished), ("ease-in".to_string(), 0.5, false));
+    at(&mut ui, 11.0);
+    let list = ui.animations();
+    assert_eq!(list.len(), 1, "the transition is over: {list:?}");
+    let kf = list.iter().find(|a| a.node == g).unwrap();
+    assert_eq!((kf.kind, kf.name.as_str(), kf.properties.as_slice()), (AnimationKind::Keyframes, "grow", &["width".to_string()][..]));
+    assert_eq!((kf.start, kf.delay, kf.duration, kf.iterations, kf.direction, kf.fill), (10.0, 0.5, 2.0, Some(3.0), "alternate", "both"));
+    assert!((kf.progress - 0.25).abs() < 1e-4 && kf.iteration == 0.0 && !kf.finished, "{kf:?}");
+    assert_eq!((kf.from.as_str(), kf.to.as_str(), kf.line), ("width: 100", "width: 200", 1));
+    // a quarter of the speed: one second of real time is a quarter second of animation
+    ui.set_animation_clock(0.25, false);
+    at(&mut ui, 12.0);
+    assert_eq!(ui.animation_time(), 11.25);
+    assert_eq!(ui.layout(g).unwrap().rect.width, 137.5, "0.75 s of the first iteration (after the delay)");
+    // paused: the time stands, and the loop may sleep
+    ui.set_animation_clock(0.25, true);
+    at(&mut ui, 20.0);
+    assert_eq!(ui.animation_clock(), AnimationClock { time: 11.25, rate: 0.25, paused: true });
+    assert!(!ui.is_animating());
+    // scrub: a time shows where every animation is then
+    ui.seek_animations(12.5);
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.layout(g).unwrap().rect.width, 200.0, "the end of the first iteration");
+    ui.seek_animations(13.5);
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.layout(g).unwrap().rect.width, 150.0, "half way back (alternate)");
+    // replay: from the start again (in the delay: the first keyframe, `both`)
+    ui.replay_animations(Some(g));
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.layout(g).unwrap().rect.width, 100.0);
+    assert_eq!(ui.animations().iter().find(|a| a.node == g).unwrap().start, 13.5);
+    // back to real time
+    ui.set_animation_clock(1.0, false);
+    at(&mut ui, 21.0);
+    assert_eq!(ui.animation_time(), 14.5);
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
 #[test]
 fn prefers_reduced_motion_media_query() {
     let mut ui = Ui::with_threads(1);

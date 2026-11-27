@@ -142,7 +142,11 @@ impl Ui {
                     self.assets_warn(format!("{path}: {e}"));
                 }
             }
-            Use::Image(name) => self.loader.submit(&name, crate::images::Input::Asset(src.clone(), path.to_string()), None),
+            Use::Image(name) => {
+                if !self.image_file_changed(&name) {
+                    self.loader.submit(&name, crate::images::Input::Asset(src.clone(), path.to_string()), crate::images::Job::app(None))
+                }
+            }
             Use::Markup(root) => self.reload_markup_file(root),
             Use::Components => self.reload_components_file(path),
         }

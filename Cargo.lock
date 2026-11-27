@@ -177,9 +177,11 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-app-kit",
  "rf-bundle",
  "rf-lsp",
  "rf-platform",
+ "rf-render",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -263,6 +265,16 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-inspect",
+]
+
+[[package]]
+name = "rf-inspect-ui"
+version = "0.1.0"
+dependencies = [
+ "rf-app",
+ "rf-inspect",
+ "rf-inspector",
+ "rf-platform",
 ]
 
 [[package]]
@@ -513,6 +525,15 @@ dependencies = [
  "rf-app",
  "rf-platform",
  "rf-widgets",
+]
+
+[[package]]
+name = "thumbnails"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
 ]
 
 [[package]]

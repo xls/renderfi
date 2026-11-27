@@ -121,6 +121,7 @@ pub(crate) fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Disabled => state::DISABLED,
         PseudoClass::Checked => state::CHECKED,
         PseudoClass::Loading => state::LOADING,
+        PseudoClass::Broken => state::BROKEN,
         PseudoClass::DropTarget => state::DROP_TARGET,
         PseudoClass::Valid => state::VALID,
         PseudoClass::Invalid => state::INVALID,

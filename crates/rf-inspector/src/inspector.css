@@ -46,7 +46,7 @@
 .ins-more { color: var(--muted, #9aa0aa); height: 18; flex-shrink: 0 }
 
 /* the tabs */
-.ins-tabs { flex-direction: row; flex-shrink: 0; height: 26; padding: 0 4; gap: 1; align-items: center; background-color: var(--header, #2f3238) }
+.ins-tabs { flex-direction: row; flex-wrap: wrap; flex-shrink: 0; min-height: 26; padding: 3 4; gap: 1; align-items: center; background-color: var(--header, #2f3238) }
 .ins-tab { height: 20; padding: 0 4; border-radius: 4; justify-content: center; align-items: center; color: var(--muted, #9aa0aa); cursor: pointer; white-space: nowrap }
 .ins-tab:hover { color: var(--fg, #d8dbe0) }
 .ins-tab.on { background-color: var(--button, #383b42); color: var(--fg, #d8dbe0) }
@@ -162,3 +162,42 @@
 .ins-row.drop-in { background-color: rgba(255, 64, 129, 0.35) }
 .ins-row.drop-before { box-shadow: 0 -2 0 #ff4081 }
 .ins-row.drop-after { box-shadow: 0 2 0 #ff4081 }
+
+/* the Animations tab */
+.ins-scrub { position: relative; flex-shrink: 0; height: 18; margin: 2 10 0 10; border-radius: 3; background-color: var(--field, #1b1d21); cursor: pointer }
+.ins-scrub-span { position: absolute; height: 2; border-radius: 1; background-color: #8fc7ff; pointer-events: none }
+.ins-scrub-head { position: absolute; top: 0; bottom: 0; width: 2; margin-left: -1; background-color: #ff4081; pointer-events: none }
+.ins-scrub-ends { flex-direction: row; flex-shrink: 0; padding: 0 10 4 10; color: var(--muted, #9aa0aa); font-size: 10 }
+.ins-anim-node { flex-direction: row; align-items: center; flex-shrink: 0; gap: 6; padding: 6 10 2 10; font-family: mono; font-size: 11 }
+.ins-anim-node.sel { background-color: var(--button, #383b42) }
+.ins-link { flex-direction: row; flex-shrink: 1; min-width: 0; cursor: pointer; color: #e0a3c1; white-space: nowrap; overflow: hidden }
+.ins-link:hover > text { text-decoration: underline }
+.ins-anim { flex-direction: column; flex-shrink: 0; gap: 2; padding: 2 10 6 22; font-family: mono; font-size: 11 }
+.ins-anim.finished { opacity: 0.6 }
+.ins-anim-top { flex-direction: row; align-items: center; gap: 8; white-space: nowrap; overflow: hidden }
+.ins-anim-kind { color: var(--muted, #9aa0aa); font-size: 10; flex-shrink: 0 }
+.ins-anim-values { color: var(--fg, #d8dbe0); flex-shrink: 1; min-width: 0; overflow: hidden }
+.ins-anim-mid { flex-direction: row; align-items: center; gap: 8 }
+.ins-curve { width: 40; height: 32; flex-shrink: 0 }
+.ins-anim-timing { flex-direction: column; flex-grow: 1; flex-basis: 0; min-width: 0; gap: 3 }
+.ins-anim-text { color: var(--muted, #9aa0aa); white-space: nowrap; overflow: hidden }
+.ins-progress { height: 4; border-radius: 2; background-color: var(--field, #1b1d21) }
+.ins-progress-fill { height: 4; border-radius: 2; background-color: var(--accent, #4a8cff) }
+.ins-anim-src { color: #f3b86b; font-size: 11 }
+
+/* the Console tab */
+/* the lines scroll; the filters above and the line to type into below stay */
+.ins-console { flex-direction: column; flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-height: 60; overflow: scroll; padding: 2 0; font-family: mono; font-size: 11 }
+.ins-log { flex-direction: column; flex-shrink: 0; padding: 2 10; border-bottom-width: 1; border-color: var(--line, #3a3d44) }
+.ins-log-head { flex-direction: row; align-items: flex-start; gap: 6 }
+.ins-log-mark { color: var(--muted, #9aa0aa); width: 34; flex-shrink: 0; font-family: mono; font-size: 10 }
+.ins-log-source { color: #8fc7ff; flex-shrink: 0 }
+.ins-log-text { flex-grow: 1; flex-basis: 0; min-width: 0; white-space: pre-wrap }
+.ins-log.warn { background-color: rgba(243, 184, 107, 0.12) }
+.ins-log.warn > .ins-log-head > .ins-log-text { color: #f3b86b }
+.ins-log.error { background-color: rgba(229, 83, 75, 0.14) }
+.ins-log.error > .ins-log-head > .ins-log-text { color: #f0908a }
+.ins-log.debug > .ins-log-head > .ins-log-text { color: var(--muted, #9aa0aa) }
+.ins-log.input > .ins-log-head > .ins-log-text { color: #8fc7ff }
+.ins-log-node { padding: 0 0 0 40; height: 18; align-items: center }
+.ins-eval { gap: 6; align-items: center; padding: 6 10; flex-shrink: 0; border-top-width: 1; border-color: var(--line, #3a3d44) }

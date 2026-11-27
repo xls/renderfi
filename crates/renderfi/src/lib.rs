@@ -45,6 +45,7 @@ mod placing;
 mod space3d;
 mod inspect;
 mod lang;
+mod image_cache;
 mod images;
 pub mod locale;
 mod markup;
@@ -60,8 +61,9 @@ mod vectors;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
-pub use animate::Easing;
+pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
+pub use image_cache::ImageStats;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
@@ -85,6 +87,8 @@ pub use material::Material;
 pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState, Picked};
 /// The clock: `Instant` that also works in a browser.
 pub use rf_util::time;
+/// The log hook: tools listen, the app and the library write lines (`log_info!` ...).
+pub use rf_util::{log, log_debug, log_error, log_info, log_warn};
 #[cfg(not(target_arch = "wasm32"))]
 pub use rf_render::FatmapRenderer;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
@@ -182,6 +186,9 @@ pub struct Ui {
     started: rf_util::time::Instant,
     /// The time of the frame being made, on the UI clock (`set_present_time`).
     present_time: f64,
+    /// The animation clock once a tool slowed it down, paused or moved it
+    /// (animate.rs); `None`: animations run on the UI clock.
+    anim_clock: Option<animate::TimeScale>,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
@@ -241,6 +248,7 @@ impl Ui {
             fixed_time: None,
             started: rf_util::time::Instant::now(),
             present_time: 0.0,
+            anim_clock: None,
             rendered: None,
             native: Default::default(),
             schemas: Default::default(),
@@ -646,13 +654,42 @@ impl Ui {
             Some(old) => old.next(width, height, pixels),
             None => rf_render::Image::new(width, height, pixels),
         };
-        let size_changed = self.images.get(name).is_none_or(|o| (o.width, o.height) != (width, height));
+        let size_changed = self.images.get(name).is_none_or(|o| o.natural_size() != (width, height));
         self.images.insert(name.to_string(), std::sync::Arc::new(img));
         if size_changed {
             self.frame.invalidate(); // the natural size may change the layout
         } else {
             self.frame.repaint_outside();
         }
+    }
+
+    /// Put pixels that stand for a picture of size `natural` under a name
+    /// (the image cache: a copy at the size it is shown at, or a preview).
+    /// A new picture, or one of a new natural size, lays out only the nodes
+    /// that show it; new pixels of the same picture only repaint.
+    pub(crate) fn store_sized(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>, natural: (u32, u32)) {
+        let old = self.images.get(name);
+        let fresh = old.is_none_or(|o| o.natural_size() != natural);
+        let img = match old {
+            Some(old) => old.next(width, height, pixels),
+            None => rf_render::Image::new(width, height, pixels),
+        };
+        self.images.insert(name.to_string(), std::sync::Arc::new(img.with_natural_size(natural.0, natural.1)));
+        if fresh {
+            for n in self.nodes_showing(name) {
+                self.frame.invalidate_layout_of(n);
+            }
+        }
+        self.frame.repaint_outside();
+    }
+
+    /// The `image` nodes whose `src` is `name`.
+    fn nodes_showing(&self, name: &str) -> Vec<NodeId> {
+        if let Some(nodes) = self.image_load_nodes(name) {
+            return nodes;
+        }
+        let src = |n: NodeId| self.ctx.get_set(n, atoms::SRC).and_then(Value::as_str) == Some(name);
+        self.frame.image_nodes.iter().copied().filter(|&n| src(n)).collect()
     }
 
     /// Set or replace the drawing shown by `<canvas src="name"/>`. Only a
@@ -678,6 +715,13 @@ impl Ui {
     /// The size of the image `name` (set, or loaded and applied), if there
     /// is one. An app can wait for an async load with it.
     pub fn image_size(&self, name: &str) -> Option<(u32, u32)> {
+        self.images.get(name).map(|i| i.natural_size())
+    }
+
+    /// The size of the pixels kept for image `name`. Smaller than
+    /// [`Ui::image_size`] when the image cache keeps a copy at the size the
+    /// picture is shown at, or only a preview of a dropped picture.
+    pub fn image_pixel_size(&self, name: &str) -> Option<(u32, u32)> {
         self.images.get(name).map(|i| (i.width, i.height))
     }
 
@@ -718,7 +762,7 @@ impl Ui {
             language: self.languages.active_table(),
             vectors: &self.vectors,
             images: &self.images,
-            now: self.now(),
+            now: self.animation_time(),
             keyframes: &self.keyframes,
             ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),
             native: self.native.get_mut().active().then_some(&self.native),
@@ -736,6 +780,8 @@ impl Ui {
         if !self.frame.missing.is_empty() && self.assets_after_update() {
             return self.update(width, height);
         }
+        // pictures from asset files: sizes, decode order, memory (image_cache.rs)
+        self.image_cache_pass(&stats);
         // virtual lists follow the scroll position: build what came into view
         if self.sync_virtual() {
             return self.update(width, height);
@@ -802,7 +848,8 @@ impl Ui {
     /// True while a transition runs, a scroll container moves by itself
     /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
+        // (a clock a tool paused moves nothing: the loop may sleep)
+        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
     }
 
     /// Layout of a node from the last update (absolute border box, not

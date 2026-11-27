@@ -102,6 +102,20 @@ impl Easing {
         })
     }
 
+    /// The easing as CSS text: `ease`, `linear`, `cubic-bezier(...)`, `steps(...)`.
+    pub fn css(self) -> String {
+        match self {
+            Easing::Linear => "linear".into(),
+            Easing::CubicBezier(0.25, 0.1, 0.25, 1.0) => "ease".into(),
+            Easing::CubicBezier(0.42, 0.0, 1.0, 1.0) => "ease-in".into(),
+            Easing::CubicBezier(0.0, 0.0, 0.58, 1.0) => "ease-out".into(),
+            Easing::CubicBezier(0.42, 0.0, 0.58, 1.0) => "ease-in-out".into(),
+            Easing::CubicBezier(a, b, c, d) => format!("cubic-bezier({a}, {b}, {c}, {d})"),
+            Easing::Steps(n) => format!("steps({n}, jump-end)"),
+            Easing::StepsStart(n) => format!("steps({n}, jump-start)"),
+        }
+    }
+
     /// Progress 0..1 -> eased value.
     pub fn apply(self, t: f32) -> f32 {
         match self {
@@ -243,6 +257,35 @@ impl Val {
     /// The value is not known (see `Val::O`): nothing to animate from or to.
     fn is_unknown(&self) -> bool {
         *self == Val::O(None)
+    }
+
+    /// The value as text for tools (the inspector's animation list).
+    fn text(&self) -> String {
+        let n = |v: f32| {
+            let r = (v * 100.0).round() / 100.0;
+            if r == r.trunc() { format!("{}", r as i64) } else { format!("{r}") }
+        };
+        let d = |v: &Dimension| match v {
+            Dimension::Auto => "auto".to_string(),
+            Dimension::Px(p) => format!("{}px", n(*p)),
+            Dimension::Percent(p) => format!("{}%", n(*p)),
+            Dimension::Calc(p, x) => format!("calc({}% + {}px)", n(*p), n(*x)),
+            other => format!("{other:?}").to_lowercase(),
+        };
+        match self {
+            Val::F(v) | Val::Weight(v) => n(*v),
+            Val::C(c) => format!("#{:06x}{}", c & 0xFF_FFFF, if c >> 24 == 0xFF { String::new() } else { format!("{:02x}", c >> 24) }),
+            Val::D(v) => d(v),
+            Val::E(e) => e.iter().map(|v| format!("{}px", n(*v))).collect::<Vec<_>>().join(" "),
+            Val::Corner([a, b]) => format!("{}px {}px", n(*a), n(*b)),
+            Val::O(Some([x, y, ..])) => format!("{}px {}px", n(*x), n(*y)),
+            Val::O(None) => "none".into(),
+            other => {
+                // (lists and shapes: their debug form, short)
+                let t = format!("{other:?}");
+                if t.chars().count() > 60 { format!("{}...", t.chars().take(57).collect::<String>()) } else { t }
+            }
+        }
     }
 }
 
@@ -1245,6 +1288,259 @@ impl Animator {
 
     pub fn len(&self) -> usize {
         self.targets.len() + self.var_targets.len()
+    }
+
+    /// Every transition and keyframe animation there is now, for tools
+    /// ([`crate::Ui::animations`]). `now` is the animation clock's time.
+    pub fn list(&self, now: f64, keyframes: &HashMap<String, rf_markup::Keyframes>) -> Vec<AnimationInfo> {
+        let mut out = Vec::new();
+        let transition = |node: NodeId, name: &str, (from, to): (String, String), (start, delay, duration): (f64, f64, f64), easing: Easing| {
+            let elapsed = now - start;
+            let t = ((elapsed - delay) / duration).clamp(0.0, 1.0);
+            AnimationInfo {
+                node,
+                kind: AnimationKind::Transition,
+                name: name.to_string(),
+                properties: vec![name.to_string()],
+                from,
+                to,
+                start,
+                delay,
+                duration,
+                easing,
+                iterations: Some(1.0),
+                direction: "normal",
+                fill: "none",
+                paused: false,
+                elapsed,
+                iteration: 0.0,
+                progress: t as f32,
+                finished: t >= 1.0,
+                line: 0,
+            }
+        };
+        for (&node, tracks) in &self.tracks {
+            for t in tracks {
+                out.push(transition(node, FIELDS[t.field].name, (t.from.text(), t.to.text()), (t.start, t.delay, t.duration), t.easing));
+            }
+        }
+        for (&node, tracks) in &self.var_tracks {
+            for t in tracks {
+                out.push(transition(node, &t.name, (t.from.mix(&t.to, 0.0), t.from.mix(&t.to, 1.0)), (t.start, t.delay, t.duration), t.easing));
+            }
+        }
+        for (&node, p) in &self.playing {
+            for (a, c) in p.list.iter().zip(&p.clocks) {
+                let elapsed = c.paused.unwrap_or(now) - c.start;
+                let kf = keyframes.get(&a.name);
+                let mut properties: Vec<String> = kf.map(|k| k.frames.iter().flat_map(|(_, ds)| ds).map(|d| d.name.clone()).collect()).unwrap_or_default();
+                properties.sort_unstable();
+                properties.dedup();
+                let played = (elapsed - a.delay).max(0.0) / a.duration;
+                let (progress, finished) = match a.phase(elapsed) {
+                    Phase::Waiting => (0.0, false),
+                    Phase::Over => (1.0, true),
+                    Phase::At { p, finished } => (p, finished),
+                };
+                let iteration = match a.count {
+                    Some(c) if played >= c => (c.ceil() - 1.0).max(0.0),
+                    _ => played.floor(),
+                };
+                let direction = match a.direction {
+                    Direction::Normal => "normal",
+                    Direction::Reverse => "reverse",
+                    Direction::Alternate => "alternate",
+                    Direction::AlternateReverse => "alternate-reverse",
+                };
+                let fill = match (a.backwards, a.forwards) {
+                    (true, true) => "both",
+                    (true, false) => "backwards",
+                    (false, true) => "forwards",
+                    (false, false) => "none",
+                };
+                let edge = |first: bool| {
+                    let frame = kf.and_then(|k| if first { k.frames.first() } else { k.frames.last() });
+                    frame.map(|(_, ds)| ds.iter().map(|d| format!("{}: {}", d.name, d.value)).collect::<Vec<_>>().join("; ")).unwrap_or_default()
+                };
+                out.push(AnimationInfo {
+                    node,
+                    kind: AnimationKind::Keyframes,
+                    name: a.name.clone(),
+                    properties,
+                    from: edge(true),
+                    to: edge(false),
+                    start: c.start,
+                    delay: a.delay,
+                    duration: a.duration,
+                    easing: a.easing,
+                    iterations: a.count,
+                    direction,
+                    fill,
+                    paused: a.paused,
+                    elapsed,
+                    iteration,
+                    progress,
+                    finished,
+                    line: kf.map_or(0, |k| k.pos.line),
+                });
+            }
+        }
+        // (the same order every time: by node, then by start and name)
+        out.sort_by(|a, b| a.node.0.cmp(&b.node.0).then(a.start.total_cmp(&b.start)).then_with(|| a.name.cmp(&b.name)));
+        out
+    }
+
+    /// Start the transitions and keyframe animations of `node` (or of all
+    /// nodes) again from their beginning, at `now`.
+    pub fn replay(&mut self, node: Option<NodeId>, now: f64) {
+        let pick = |n: &NodeId| node.is_none_or(|x| x == *n);
+        for (_, tracks) in self.tracks.iter_mut().filter(|(n, _)| pick(n)) {
+            for t in tracks {
+                t.start = now;
+            }
+        }
+        for (_, tracks) in self.var_tracks.iter_mut().filter(|(n, _)| pick(n)) {
+            for t in tracks {
+                t.start = now;
+            }
+        }
+        for (_, p) in self.playing.iter_mut().filter(|(n, _)| pick(n)) {
+            for c in &mut p.clocks {
+                *c = Clock { start: now, paused: c.paused.map(|_| now) };
+            }
+        }
+    }
+}
+
+/// What a running animation is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimationKind {
+    /// A CSS transition (also of a typed custom property).
+    Transition,
+    /// A keyframe animation (`animation: name ...`).
+    Keyframes,
+}
+
+/// A transition or keyframe animation of a node, as tools see it
+/// ([`crate::Ui::animations`]). Times are seconds on the animation clock
+/// ([`crate::Ui::animation_clock`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimationInfo {
+    pub node: NodeId,
+    pub kind: AnimationKind,
+    /// A transition: the property. Keyframes: the name of the `@keyframes`.
+    pub name: String,
+    /// The properties it moves.
+    pub properties: Vec<String>,
+    /// A transition: the values it moves from and to. Keyframes: the
+    /// declarations of the first and of the last keyframe.
+    pub from: String,
+    pub to: String,
+    /// When it started (the delay starts here).
+    pub start: f64,
+    pub delay: f64,
+    /// The time of one iteration.
+    pub duration: f64,
+    pub easing: Easing,
+    /// How many iterations; `None`: infinite.
+    pub iterations: Option<f64>,
+    /// `normal`, `reverse`, `alternate` or `alternate-reverse`.
+    pub direction: &'static str,
+    /// `none`, `forwards`, `backwards` or `both`.
+    pub fill: &'static str,
+    /// `animation-play-state: paused`.
+    pub paused: bool,
+    /// The time it has played, from its start (the delay is in it).
+    pub elapsed: f64,
+    /// The iteration it is in (0 is the first).
+    pub iteration: f64,
+    /// Where it is in its iteration, 0 to 1 (before the easing).
+    pub progress: f32,
+    /// It is over (it may keep its end value).
+    pub finished: bool,
+    /// The line of the `@keyframes` rule (0: not known, or a transition).
+    pub line: u32,
+}
+
+/// The animation clock while a tool changed it: slowed down, paused or
+/// moved. Without a tool there is none, and animations use the UI clock.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TimeScale {
+    /// The UI clock's time when the rate or the pause last changed...
+    real: f64,
+    /// ...and the animation time it was then.
+    at: f64,
+    rate: f64,
+    paused: bool,
+}
+
+impl TimeScale {
+    pub(crate) fn time(&self, real: f64) -> f64 {
+        if self.paused { self.at } else { self.at + (real - self.real) * self.rate }
+    }
+
+    pub(crate) fn paused(&self) -> bool {
+        self.paused
+    }
+}
+
+/// The animation clock as tools see it ([`crate::Ui::animation_clock`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnimationClock {
+    /// The time transitions and animations see, in seconds.
+    pub time: f64,
+    /// How fast it goes: 1 is real time, 0.25 four times slower.
+    pub rate: f64,
+    pub paused: bool,
+}
+
+/// The animation clock, for tools (the inspector's Animations tab). Apps
+/// need none of this: without a tool, animations run on the UI clock.
+impl crate::Ui {
+    /// The time transitions and keyframe animations see: the UI clock
+    /// ([`crate::Ui::now`]), unless a tool slowed it down, paused or moved it.
+    pub fn animation_time(&self) -> f64 {
+        let now = self.now();
+        self.anim_clock.map_or(now, |c| c.time(now))
+    }
+
+    pub fn animation_clock(&self) -> AnimationClock {
+        let c = self.anim_clock;
+        AnimationClock { time: self.animation_time(), rate: c.map_or(1.0, |c| c.rate), paused: c.is_some_and(|c| c.paused) }
+    }
+
+    /// Change the animation clock: the rate (1 is real time, 0.1 ten times
+    /// slower, from 0.01 to 16) and whether it stands still. What shows
+    /// changes in the next frame.
+    pub fn set_animation_clock(&mut self, rate: f64, paused: bool) {
+        let (now, time) = (self.now(), self.animation_time());
+        let rate = if rate.is_finite() { rate.clamp(0.01, 16.0) } else { 1.0 };
+        self.anim_clock = Some(TimeScale { real: now, at: time, rate, paused });
+        self.frame.animations_moved();
+    }
+
+    /// Move the animation clock to `time` (seconds, as
+    /// [`AnimationInfo::start`]): every animation shows where it is then.
+    /// For scrubbing; a running clock goes on from there.
+    pub fn seek_animations(&mut self, time: f64) {
+        let c = self.animation_clock();
+        let now = self.now();
+        self.anim_clock = Some(TimeScale { real: now, at: time, rate: c.rate, paused: c.paused });
+        self.frame.animations_moved();
+    }
+
+    /// Start the transitions and animations of `node` (all with `None`)
+    /// again from their beginning.
+    pub fn replay_animations(&mut self, node: Option<NodeId>) {
+        let time = self.animation_time();
+        self.frame.animator.replay(node, time);
+        self.frame.animations_moved();
+    }
+
+    /// The transitions and keyframe animations there are now, finished
+    /// ones that keep their end value too.
+    pub fn animations(&self) -> Vec<AnimationInfo> {
+        self.frame.animator.list(self.animation_time(), &self.keyframes)
     }
 }
 

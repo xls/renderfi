@@ -1,0 +1,8 @@
+shape 6 cmds [1 0 0 1 0 0] fill #ff33aa33
+shape 2 cmds [1 0 0 1 0 0] fill #ff000000 stroke #ff000000 8
+shape 5 cmds [1 0 0 1 0 0] fill #ffffcc00 stroke #ffcc3300 6 stroke-first
+--- display list
+path fill #ff33aa33
+path fill #ff000000 stroke #ff000000 8
+path stroke #ffcc3300 6
+path fill #ffffcc00
