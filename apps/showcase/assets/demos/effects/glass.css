@@ -1,0 +1,14 @@
+/* Glass: backdrop-filter blurs what is behind a panel, over shapes that
+   move. */
+.e-glass .scene { width: 520; height: 260; border-radius: 12; overflow: hidden; background-color: #1b1f3a }
+.e-glass .blob { position: absolute; width: 140; height: 140; border-radius: 70 }
+.e-glass .a { left: 40; top: 30; background-color: #ff5f6d; animation: e-glass-a 6s ease-in-out infinite alternate }
+.e-glass .b { left: 300; top: 90; background-color: #4a8cff; animation: e-glass-b 7s ease-in-out infinite alternate }
+.e-glass .c { left: 180; top: 140; background-color: #47e891; animation: e-glass-b 5s ease-in-out infinite alternate }
+.e-glass .pane { position: absolute; left: 110; top: 60; width: 300; height: 140; border-radius: 16;
+                 padding: 16; flex-direction: column; gap: 6;
+                 background-color: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.3);
+                 backdrop-filter: blur(18px) saturate(1.4) }
+.e-glass .pane text { color: #ffffff }
+@keyframes e-glass-a { from { transform: translate(0px, 0px) } to { transform: translate(160px, 40px) } }
+@keyframes e-glass-b { from { transform: translate(0px, 0px) } to { transform: translate(-200px, -50px) } }

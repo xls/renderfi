@@ -1,0 +1,20 @@
+/* Height to and from `auto`: the body is measured once, when the slide
+   starts, with the end values of every transition that runs then (the
+   padding grows at the same time, and the slide still ends right). */
+.t-accordion .sections {
+  flex-direction: column; width: 440; border-radius: 8; overflow: hidden;
+  border-width: 1; border-color: var(--line);
+}
+.t-accordion .head {
+  height: 38; justify-content: flex-start; gap: 10; padding: 0 14;
+  border-radius: 0; border-width: 0; background-color: var(--panel);
+}
+.t-accordion .arrow { transition: transform 250ms ease }
+.t-accordion .head.on .arrow { transform: rotate(90deg) }
+.t-accordion .body {
+  height: 0; overflow: hidden; padding: 0 16; background-color: var(--bg);
+  transition: height 320ms ease-in-out, padding 320ms ease-in-out;
+}
+.t-accordion .head.on + .body { height: auto; padding: 12 16 }
+/* with reduced motion the body still fades in */
+.reduce-motion .t-accordion .body { transition: opacity 200ms linear !important }

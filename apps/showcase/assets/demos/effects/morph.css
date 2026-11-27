@@ -1,0 +1,9 @@
+/* A square that morphs into a pill and into a blob: the width and every
+   corner of border-radius animate. */
+.e-morph .shape { width: 90; height: 90; background-color: var(--accent); border-radius: 8px;
+                  animation: e-morph 4s ease-in-out infinite alternate }
+@keyframes e-morph {
+  from { width: 90; border-radius: 8px }
+  40% { width: 240; border-radius: 45px }
+  to { width: 120; border-radius: 60% 40% 30% 70% / 60% 30% 70% 40% }
+}

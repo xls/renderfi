@@ -1,0 +1,12 @@
+<box class="demo e-filters">
+  <box class="grid">
+    <box class="cell"><box class="pic blur"/><text class="label">blur(3px)</text></box>
+    <box class="cell"><box class="pic bright"/><text class="label">brightness(1.5)</text></box>
+    <box class="cell"><box class="pic contrast"/><text class="label">contrast(1.8)</text></box>
+    <box class="cell"><box class="pic gray"/><text class="label">grayscale(1)</text></box>
+    <box class="cell"><box class="pic sepia"/><text class="label">sepia(0.9)</text></box>
+    <box class="cell"><box class="pic invert"/><text class="label">invert(1)</text></box>
+    <box class="cell"><box class="pic shadow"/><text class="label">drop-shadow()</text></box>
+    <box class="cell"><box class="pic hue"/><text class="label">hue-rotate, animated</text></box>
+  </box>
+</box>

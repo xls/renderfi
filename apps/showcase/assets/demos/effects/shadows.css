@@ -1,0 +1,12 @@
+/* Shadows: inset, several in one value (they grow on hover), a glow
+   that pulses. */
+.e-shadows .row { gap: 24; padding: 16 }
+.e-shadows .tile { width: 140; height: 100; border-radius: 12; background-color: var(--panel);
+                   align-items: center; justify-content: center }
+.e-shadows .inset { box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.6) }
+.e-shadows .layers { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 8px rgba(0, 0, 0, 0.25), 0 16px 32px rgba(0, 0, 0, 0.2) }
+.e-shadows .glow { animation: e-shadows-glow 1.6s ease-in-out infinite alternate }
+.e-shadows .layers { transition: box-shadow 300ms ease }
+.e-shadows .layers:hover { box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3), 0 12px 24px rgba(0, 0, 0, 0.3), 0 32px 64px rgba(0, 0, 0, 0.25) }
+@keyframes e-shadows-glow { from { box-shadow: 0 0 4px 0 rgba(74, 140, 255, 0.4), inset 0 0 2px rgba(74, 140, 255, 0.4) }
+                            to { box-shadow: 0 0 24px 6px rgba(74, 140, 255, 0.8), inset 0 0 8px rgba(74, 140, 255, 0.6) } }

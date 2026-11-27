@@ -1,0 +1,13 @@
+<box class="demo m-pseudo">
+  <text class="quote">Simplicity is prerequisite for reliability.</text>
+  <box class="row">
+    <box class="badge" label="3 new"><text>Inbox</text></box>
+    <text class="required">Name</text>
+    <box class="live" style="flex-direction: row; align-items: center"><text>Live</text></box>
+  </box>
+  <box class="col" style="width: 240">
+    <box class="item try"><text class="grow">Hover me</text></box>
+    <box class="item"><text class="grow">A dot grows</text></box>
+    <box class="item"><text class="grow">and a word shows</text></box>
+  </box>
+</box>

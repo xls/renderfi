@@ -1,0 +1,10 @@
+<box class="demo t-color">
+  <text class="hint">Press the button. Each swatch changes one colour property; hover a swatch for its border.</text>
+  <button class="switch try" on-click="toggle"><text>Change the colours</text></button>
+  <box class="row">
+    <box class="swatch bg"><text>background-color</text></box>
+    <box class="swatch fg"><text>color</text></box>
+    <box class="swatch line"><text>border-color</text></box>
+    <box class="swatch all"><text>all three</text></box>
+  </box>
+</box>

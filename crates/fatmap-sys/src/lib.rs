@@ -239,6 +239,14 @@ unsafe extern "C" {
     pub fn fm2d_create(target: *mut fm_surface) -> *mut fm2d_ctx;
     pub fn fm2d_destroy(ctx: *mut fm2d_ctx);
     pub fn fm2d_set_target(ctx: *mut fm2d_ctx, target: *mut fm_surface);
+    /// Draws write only the pixels of this rectangle. The pixels inside
+    /// are the same, bit for bit, as without a scissor.
+    pub fn fm2d_set_scissor(ctx: *mut fm2d_ctx, x: c_int, y: c_int, w: c_int, h: c_int);
+    pub fn fm2d_clear_scissor(ctx: *mut fm2d_ctx);
+    /// The most bytes of unused clip masks the canvas keeps for the next frames.
+    pub fn fm2d_set_cache_limit(ctx: *mut fm2d_ctx, bytes: usize);
+    /// Give the memory the canvas keeps for the next frames back to the heap.
+    pub fn fm2d_trim(ctx: *mut fm2d_ctx);
     pub fn fm2d_set_antialias(ctx: *mut fm2d_ctx, aa: c_int);
     pub fn fm2d_set_deferred(ctx: *mut fm2d_ctx, on: c_int);
     pub fn fm2d_set_executor(ctx: *mut fm2d_ctx, ex: *mut fm_executor);
