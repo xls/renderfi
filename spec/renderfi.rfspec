@@ -117,7 +117,6 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO 32 ""
   RF_STRUCTURE_TYPE_DIAGNOSTIC 33 ""
   RF_STRUCTURE_TYPE_PROPERTY_EVENT 34 ""
-  RF_STRUCTURE_TYPE_DOCK_INFO 35 ""
   RF_STRUCTURE_TYPE_SCENE_3D 37 ""
   RF_STRUCTURE_TYPE_DRAW_3D 38 ""
   RF_STRUCTURE_TYPE_TARGET_PASS 39 ""
@@ -683,6 +682,8 @@ struct RfPropertyField stype=RF_STRUCTURE_TYPE_PROPERTY_FIELD "One field of a pr
   RfValue visibleValue "See visibleWhen."
   const char* doc "Shown as a tooltip on the row, or NULL."
   size_t docLength ""
+  const char* editor "A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES."
+  size_t editorLength ""
 end
 
 struct RfContextCreateInfo stype=RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO "Parameters for rfCreateContext."
@@ -1221,6 +1222,12 @@ fn rfSetLanguageText -> RfResult thread=owner "Use a language table given as 'ke
   in size_t codeLength ""
   in const char* table len=tableLength ""
   in size_t tableLength ""
+end
+
+fn rfUseLanguage -> RfResult thread=owner "Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code."
+  in RfContext context ""
+  in const char* code len=codeLength ""
+  in size_t codeLength ""
 end
 
 fn rfSetAssetBundle -> RfResult thread=owner "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken."
@@ -2116,6 +2123,138 @@ end
 fn rfTreeApplyMove -> RfResult thread=owner feature=widgets "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items)."
   in RfContext context ""
   in RfNode tree ""
+end
+
+# ---- docking (rf-widgets dock) ----
+
+enum RfDockZone int32_t "Where rfDockMovePanel puts a panel in the target area."
+  RF_DOCK_ZONE_CENTER 0 "A new tab in the area."
+  RF_DOCK_ZONE_LEFT 1 "A new area left of the target; the target keeps the other half."
+  RF_DOCK_ZONE_RIGHT 2 ""
+  RF_DOCK_ZONE_TOP 3 ""
+  RF_DOCK_ZONE_BOTTOM 4 ""
+end
+
+fn rfDockAttach -> RfResult thread=owner feature=widgets "Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets."
+  in RfContext context ""
+  in RfNode dock ""
+end
+
+fn rfDockSaveLayout -> RfResult thread=owner feature=widgets "The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout."
+  in RfContext context ""
+  in RfNode dock ""
+  out const char** pText ""
+  out size_t* pLength ""
+end
+
+fn rfDockRestoreLayout -> RfResult thread=owner feature=widgets "Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why)."
+  in RfContext context ""
+  in RfNode dock ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+end
+
+fn rfDockMovePanel -> RfResult thread=owner feature=widgets "Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel)."
+  in RfContext context ""
+  in RfNode panel ""
+  in RfNode area "A dock-area of an attached dock."
+  in RfDockZone zone ""
+end
+
+fn rfDockRemovePanel -> RfResult thread=owner feature=widgets "Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels."
+  in RfContext context ""
+  in RfNode panel ""
+end
+
+fn rfDockActivatePanel -> RfResult thread=owner feature=widgets "Bring a panel's tab to the front."
+  in RfContext context ""
+  in RfNode panel ""
+end
+
+fn rfDockToggleMaximize -> RfResult thread=owner feature=widgets "Let the area of a node fill the whole dock, or give it back its place."
+  in RfContext context ""
+  in RfNode node "An area, a panel or anything inside one."
+end
+
+# ---- property grid values and events ----
+
+enum RfPropertyEventType int32_t "What an RfPropertyEvent says."
+  RF_PROPERTY_EVENT_CHANGE 0 "The user changed a value: field, component, value, oldValue, commit."
+  RF_PROPERTY_EVENT_BROWSE 1 "The browse button of a PATH field was clicked: show a file dialog, then set the value."
+  RF_PROPERTY_EVENT_COPY 2 "'Copy value' from the row's menu: put text on the clipboard."
+  RF_PROPERTY_EVENT_PASTE 3 "'Paste value': answer with rfPropertyGridPaste and the clipboard text."
+end
+
+struct RfPropertyEvent stype=RF_STRUCTURE_TYPE_PROPERTY_EVENT "What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfPropertyEventType type ""
+  const char* field "The id of the field."
+  size_t fieldLength ""
+  int32_t component "CHANGE: -1 when value is the whole value; else number i of a vector was edited and value is that number."
+  RfBool32 commit "CHANGE: 0 while the user drags or types (show it live), 1 once at the end (one undo step)."
+  RfValue value "CHANGE: the new value (vectors as EDGES)."
+  RfValue oldValue "CHANGE: the whole value before the drag or typing began; NULL type when it was mixed or not set."
+  const char* text "COPY: the value as text."
+  size_t textLength ""
+end
+
+fn rfPropertyGridSetValues -> RfResult thread=owner feature=widgets "Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES."
+  in RfContext context ""
+  in RfNode grid "A property-grid node."
+  in const char* field len=fieldLength ""
+  in size_t fieldLength ""
+  in const RfValue* pValues len=valueCount optional ""
+  in uint32_t valueCount ""
+end
+
+fn rfPropertyGridNextEvent -> RfResult thread=owner feature=widgets "Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste')."
+  in RfContext context ""
+  in RfNode grid ""
+  out RfPropertyEvent* pEvent ""
+end
+
+fn rfPropertyGridPaste -> RfResult thread=owner feature=widgets "Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field."
+  in RfContext context ""
+  in RfNode grid ""
+  in const char* field len=fieldLength ""
+  in size_t fieldLength ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+end
+
+# ---- menus, toasts ----
+
+fn rfOpenContextMenu -> RfResult thread=owner feature=widgets "Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual."
+  in RfContext context ""
+  in RfNode menu ""
+  in float x ""
+  in float y ""
+end
+
+enum RfToastKind int32_t "How a toast looks."
+  RF_TOAST_INFO 0 ""
+  RF_TOAST_SUCCESS 1 ""
+  RF_TOAST_WARNING 2 ""
+  RF_TOAST_ERROR 3 ""
+end
+
+fn rfShowToast -> RfResult thread=owner feature=widgets "Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName."
+  in RfContext context ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+  in RfToastKind kind ""
+  in uint32_t timeoutMs ""
+  in const char* actionLabel len=actionLabelLength optional ""
+  in size_t actionLabelLength ""
+  in const char* actionName len=actionNameLength optional ""
+  in size_t actionNameLength ""
+  out RfNode* pToast optional "The toast's node, for rfDismissToast."
+end
+
+fn rfDismissToast -> RfResult thread=owner feature=widgets "Close a toast now."
+  in RfContext context ""
+  in RfNode toast ""
 end
 
 fn rfCreateWindow -> RfResult thread=owner "Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing."

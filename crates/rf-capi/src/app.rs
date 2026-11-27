@@ -347,6 +347,9 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
         }
         let enable = |ui: &mut Ui| -> Result<rf_widgets::Widgets, renderfi::Error> {
             rf_widgets::register(ui)?;
+            // docking (rfDockAttach) and the node editor: their types too
+            rf_widgets::dock::register(ui)?;
+            rf_widgets::nodegraph::register(ui)?;
             ui.set_stylesheet("widgets", rf_widgets::STYLE).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
             // the code editor too, unless rfCodeEditorRegister made it already
             #[cfg(feature = "code-editor")]

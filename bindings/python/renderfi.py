@@ -83,7 +83,6 @@ RF_STRUCTURE_TYPE_DOCUMENT_INFO = 31
 RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO = 32
 RF_STRUCTURE_TYPE_DIAGNOSTIC = 33
 RF_STRUCTURE_TYPE_PROPERTY_EVENT = 34
-RF_STRUCTURE_TYPE_DOCK_INFO = 35
 RF_STRUCTURE_TYPE_SCENE_3D = 37
 RF_STRUCTURE_TYPE_DRAW_3D = 38
 RF_STRUCTURE_TYPE_TARGET_PASS = 39
@@ -694,6 +693,8 @@ class RfPropertyField(ctypes.Structure):
         ("visibleValue", RfValue),
         ("doc", ctypes.POINTER(ctypes.c_char)),
         ("docLength", ctypes.c_size_t),
+        ("editor", ctypes.POINTER(ctypes.c_char)),
+        ("editorLength", ctypes.c_size_t),
     ]
 
     def __init__(self, *args, **kwargs):
@@ -1159,6 +1160,47 @@ class RfTreeEvent(ctypes.Structure):
         ("on", RfBool32),
     ]
 
+RfDockZone = ctypes.c_int32
+RF_DOCK_ZONE_CENTER = 0
+RF_DOCK_ZONE_LEFT = 1
+RF_DOCK_ZONE_RIGHT = 2
+RF_DOCK_ZONE_TOP = 3
+RF_DOCK_ZONE_BOTTOM = 4
+
+RfPropertyEventType = ctypes.c_int32
+RF_PROPERTY_EVENT_CHANGE = 0
+RF_PROPERTY_EVENT_BROWSE = 1
+RF_PROPERTY_EVENT_COPY = 2
+RF_PROPERTY_EVENT_PASTE = 3
+
+
+class RfPropertyEvent(ctypes.Structure):
+    """What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", RfPropertyEventType),
+        ("field", ctypes.POINTER(ctypes.c_char)),
+        ("fieldLength", ctypes.c_size_t),
+        ("component", ctypes.c_int32),
+        ("commit", RfBool32),
+        ("value", RfValue),
+        ("oldValue", RfValue),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT
+
+RfToastKind = ctypes.c_int32
+RF_TOAST_INFO = 0
+RF_TOAST_SUCCESS = 1
+RF_TOAST_WARNING = 2
+RF_TOAST_ERROR = 3
+
 RfCodeSeverity = ctypes.c_int32
 RF_CODE_SEVERITY_ERROR = 0
 RF_CODE_SEVERITY_WARNING = 1
@@ -1491,6 +1533,7 @@ _SIGNATURES = {
     "rfLoadMarkup": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
     "rfSetStylesheet": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetLanguageText": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfUseLanguage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetAssetBundle": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
     "rfSetAssetBundleSigned": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8)]),
     "rfLoadDocument": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfDocumentInfo)]),
@@ -1578,6 +1621,19 @@ _SIGNATURES = {
     "rfTreeGetSelection": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
     "rfTreeGetMovedItems": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
     "rfTreeApplyMove": (RfResult, [RfContext, RfNode]),
+    "rfDockAttach": (RfResult, [RfContext, RfNode]),
+    "rfDockSaveLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfDockRestoreLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfDockMovePanel": (RfResult, [RfContext, RfNode, RfNode, RfDockZone]),
+    "rfDockRemovePanel": (RfResult, [RfContext, RfNode]),
+    "rfDockActivatePanel": (RfResult, [RfContext, RfNode]),
+    "rfDockToggleMaximize": (RfResult, [RfContext, RfNode]),
+    "rfPropertyGridSetValues": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue), ctypes.c_uint32]),
+    "rfPropertyGridNextEvent": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfPropertyEvent)]),
+    "rfPropertyGridPaste": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfOpenContextMenu": (RfResult, [RfContext, RfNode, ctypes.c_float, ctypes.c_float]),
+    "rfShowToast": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfToastKind, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
+    "rfDismissToast": (RfResult, [RfContext, RfNode]),
     "rfCreateWindow": (RfResult, [RfApp, ctypes.POINTER(RfWindowCreateInfo), ctypes.POINTER(RfWindow)]),
     "rfDestroyWindow": (None, [RfWindow]),
     "rfGetWindowState": (RfResult, [RfWindow, ctypes.POINTER(RfWindowState)]),

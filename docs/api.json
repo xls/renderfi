@@ -70,7 +70,6 @@
       {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO", "value": 32, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_DIAGNOSTIC", "value": 33, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_PROPERTY_EVENT", "value": 34, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_DOCK_INFO", "value": 35, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_SCENE_3D", "value": 37, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_DRAW_3D", "value": 38, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TARGET_PASS", "value": 39, "doc": ""},
@@ -580,7 +579,9 @@
       {"name": "visibleWhenLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "visibleValue", "type": "RfValue", "array": null, "len": null, "doc": "See visibleWhen."},
       {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "Shown as a tooltip on the row, or NULL."},
-      {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "editor", "type": "const char*", "array": null, "len": null, "doc": "A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES."},
+      {"name": "editorLength", "type": "size_t", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfContextCreateInfo", "sType": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "doc": "Parameters for rfCreateContext.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
@@ -1033,6 +1034,11 @@
       {"name": "codeLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "table", "type": "const char*", "dir": "in", "len": "tableLength", "optional": false, "doc": ""},
       {"name": "tableLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfUseLanguage", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "code", "type": "const char*", "dir": "in", "len": "codeLength", "optional": false, "doc": ""},
+      {"name": "codeLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetAssetBundle", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -1776,6 +1782,115 @@
     {"kind": "function", "name": "rfTreeApplyMove", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfDockZone", "type": "int32_t", "doc": "Where rfDockMovePanel puts a panel in the target area.", "values": [
+      {"name": "RF_DOCK_ZONE_CENTER", "value": 0, "doc": "A new tab in the area."},
+      {"name": "RF_DOCK_ZONE_LEFT", "value": 1, "doc": "A new area left of the target; the target keeps the other half."},
+      {"name": "RF_DOCK_ZONE_RIGHT", "value": 2, "doc": ""},
+      {"name": "RF_DOCK_ZONE_TOP", "value": 3, "doc": ""},
+      {"name": "RF_DOCK_ZONE_BOTTOM", "value": 4, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDockAttach", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "dock", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDockSaveLayout", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "dock", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDockRestoreLayout", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "dock", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDockMovePanel", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "panel", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "area", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": "A dock-area of an attached dock."},
+      {"name": "zone", "type": "RfDockZone", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDockRemovePanel", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "panel", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDockActivatePanel", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Bring a panel's tab to the front.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "panel", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDockToggleMaximize", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Let the area of a node fill the whole dock, or give it back its place.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": "An area, a panel or anything inside one."}
+    ]},
+    {"kind": "enum", "name": "RfPropertyEventType", "type": "int32_t", "doc": "What an RfPropertyEvent says.", "values": [
+      {"name": "RF_PROPERTY_EVENT_CHANGE", "value": 0, "doc": "The user changed a value: field, component, value, oldValue, commit."},
+      {"name": "RF_PROPERTY_EVENT_BROWSE", "value": 1, "doc": "The browse button of a PATH field was clicked: show a file dialog, then set the value."},
+      {"name": "RF_PROPERTY_EVENT_COPY", "value": 2, "doc": "'Copy value' from the row's menu: put text on the clipboard."},
+      {"name": "RF_PROPERTY_EVENT_PASTE", "value": 3, "doc": "'Paste value': answer with rfPropertyGridPaste and the clipboard text."}
+    ]},
+    {"kind": "struct", "name": "RfPropertyEvent", "sType": "RF_STRUCTURE_TYPE_PROPERTY_EVENT", "doc": "What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "type", "type": "RfPropertyEventType", "array": null, "len": null, "doc": ""},
+      {"name": "field", "type": "const char*", "array": null, "len": null, "doc": "The id of the field."},
+      {"name": "fieldLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "component", "type": "int32_t", "array": null, "len": null, "doc": "CHANGE: -1 when value is the whole value; else number i of a vector was edited and value is that number."},
+      {"name": "commit", "type": "RfBool32", "array": null, "len": null, "doc": "CHANGE: 0 while the user drags or types (show it live), 1 once at the end (one undo step)."},
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "doc": "CHANGE: the new value (vectors as EDGES)."},
+      {"name": "oldValue", "type": "RfValue", "array": null, "len": null, "doc": "CHANGE: the whole value before the drag or typing began; NULL type when it was mixed or not set."},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "doc": "COPY: the value as text."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfPropertyGridSetValues", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "grid", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": "A property-grid node."},
+      {"name": "field", "type": "const char*", "dir": "in", "len": "fieldLength", "optional": false, "doc": ""},
+      {"name": "fieldLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValues", "type": "const RfValue*", "dir": "in", "len": "valueCount", "optional": true, "doc": ""},
+      {"name": "valueCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfPropertyGridNextEvent", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste').", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "grid", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pEvent", "type": "RfPropertyEvent*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfPropertyGridPaste", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "grid", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "field", "type": "const char*", "dir": "in", "len": "fieldLength", "optional": false, "doc": ""},
+      {"name": "fieldLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfOpenContextMenu", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "menu", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfToastKind", "type": "int32_t", "doc": "How a toast looks.", "values": [
+      {"name": "RF_TOAST_INFO", "value": 0, "doc": ""},
+      {"name": "RF_TOAST_SUCCESS", "value": 1, "doc": ""},
+      {"name": "RF_TOAST_WARNING", "value": 2, "doc": ""},
+      {"name": "RF_TOAST_ERROR", "value": 3, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfShowToast", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "kind", "type": "RfToastKind", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "timeoutMs", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "actionLabel", "type": "const char*", "dir": "in", "len": "actionLabelLength", "optional": true, "doc": ""},
+      {"name": "actionLabelLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "actionName", "type": "const char*", "dir": "in", "len": "actionNameLength", "optional": true, "doc": ""},
+      {"name": "actionNameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pToast", "type": "RfNode*", "dir": "out", "len": null, "optional": true, "doc": "The toast's node, for rfDismissToast."}
+    ]},
+    {"kind": "function", "name": "rfDismissToast", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Close a toast now.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "toast", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfCreateWindow", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},

@@ -155,7 +155,6 @@ pub const RF_STRUCTURE_TYPE_DOCUMENT_INFO: RfStructureType = 31;
 pub const RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO: RfStructureType = 32;
 pub const RF_STRUCTURE_TYPE_DIAGNOSTIC: RfStructureType = 33;
 pub const RF_STRUCTURE_TYPE_PROPERTY_EVENT: RfStructureType = 34;
-pub const RF_STRUCTURE_TYPE_DOCK_INFO: RfStructureType = 35;
 pub const RF_STRUCTURE_TYPE_SCENE_3D: RfStructureType = 37;
 pub const RF_STRUCTURE_TYPE_DRAW_3D: RfStructureType = 38;
 pub const RF_STRUCTURE_TYPE_TARGET_PASS: RfStructureType = 39;
@@ -967,6 +966,9 @@ pub struct RfPropertyField {
     /// Shown as a tooltip on the row, or NULL.
     pub doc: *const c_char,
     pub docLength: usize,
+    /// A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES.
+    pub editor: *const c_char,
+    pub editorLength: usize,
 }
 
 /// Parameters for rfCreateContext.
@@ -1546,6 +1548,57 @@ pub struct RfTreeEvent {
     pub on: RfBool32,
 }
 
+/// Where rfDockMovePanel puts a panel in the target area.
+pub type RfDockZone = i32;
+/// A new tab in the area.
+pub const RF_DOCK_ZONE_CENTER: RfDockZone = 0;
+/// A new area left of the target; the target keeps the other half.
+pub const RF_DOCK_ZONE_LEFT: RfDockZone = 1;
+pub const RF_DOCK_ZONE_RIGHT: RfDockZone = 2;
+pub const RF_DOCK_ZONE_TOP: RfDockZone = 3;
+pub const RF_DOCK_ZONE_BOTTOM: RfDockZone = 4;
+
+/// What an RfPropertyEvent says.
+pub type RfPropertyEventType = i32;
+/// The user changed a value: field, component, value, oldValue, commit.
+pub const RF_PROPERTY_EVENT_CHANGE: RfPropertyEventType = 0;
+/// The browse button of a PATH field was clicked: show a file dialog, then set the value.
+pub const RF_PROPERTY_EVENT_BROWSE: RfPropertyEventType = 1;
+/// 'Copy value' from the row's menu: put text on the clipboard.
+pub const RF_PROPERTY_EVENT_COPY: RfPropertyEventType = 2;
+/// 'Paste value': answer with rfPropertyGridPaste and the clipboard text.
+pub const RF_PROPERTY_EVENT_PASTE: RfPropertyEventType = 3;
+
+/// What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfPropertyEvent {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub r#type: RfPropertyEventType,
+    /// The id of the field.
+    pub field: *const c_char,
+    pub fieldLength: usize,
+    /// CHANGE: -1 when value is the whole value; else number i of a vector was edited and value is that number.
+    pub component: i32,
+    /// CHANGE: 0 while the user drags or types (show it live), 1 once at the end (one undo step).
+    pub commit: RfBool32,
+    /// CHANGE: the new value (vectors as EDGES).
+    pub value: RfValue,
+    /// CHANGE: the whole value before the drag or typing began; NULL type when it was mixed or not set.
+    pub oldValue: RfValue,
+    /// COPY: the value as text.
+    pub text: *const c_char,
+    pub textLength: usize,
+}
+
+/// How a toast looks.
+pub type RfToastKind = i32;
+pub const RF_TOAST_INFO: RfToastKind = 0;
+pub const RF_TOAST_SUCCESS: RfToastKind = 1;
+pub const RF_TOAST_WARNING: RfToastKind = 2;
+pub const RF_TOAST_ERROR: RfToastKind = 3;
+
 /// How bad a diagnostic is.
 pub type RfCodeSeverity = i32;
 /// A red squiggle.
@@ -1932,6 +1985,7 @@ pub type PFN_rfGetLastError = unsafe extern "C" fn(RfContext, *mut *const c_char
 pub type PFN_rfLoadMarkup = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfNode) -> RfResult;
 pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfUseLanguage = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetAssetBundle = unsafe extern "C" fn(RfContext, *const u8, usize) -> RfResult;
 pub type PFN_rfSetAssetBundleSigned = unsafe extern "C" fn(RfContext, *const u8, usize, *const u8) -> RfResult;
 pub type PFN_rfLoadDocument = unsafe extern "C" fn(RfContext, RfNode, *const RfDocumentInfo) -> RfResult;
@@ -2019,6 +2073,19 @@ pub type PFN_rfTreeGetEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfTre
 pub type PFN_rfTreeGetSelection = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
 pub type PFN_rfTreeGetMovedItems = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
 pub type PFN_rfTreeApplyMove = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfDockAttach = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfDockSaveLayout = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfDockRestoreLayout = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
+pub type PFN_rfDockMovePanel = unsafe extern "C" fn(RfContext, RfNode, RfNode, RfDockZone) -> RfResult;
+pub type PFN_rfDockRemovePanel = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfDockActivatePanel = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfDockToggleMaximize = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfPropertyGridSetValues = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, *const RfValue, u32) -> RfResult;
+pub type PFN_rfPropertyGridNextEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfPropertyEvent) -> RfResult;
+pub type PFN_rfPropertyGridPaste = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfOpenContextMenu = unsafe extern "C" fn(RfContext, RfNode, f32, f32) -> RfResult;
+pub type PFN_rfShowToast = unsafe extern "C" fn(RfContext, *const c_char, usize, RfToastKind, u32, *const c_char, usize, *const c_char, usize, *mut RfNode) -> RfResult;
+pub type PFN_rfDismissToast = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfCreateWindow = unsafe extern "C" fn(RfApp, *const RfWindowCreateInfo, *mut RfWindow) -> RfResult;
 pub type PFN_rfDestroyWindow = unsafe extern "C" fn(RfWindow);
 pub type PFN_rfGetWindowState = unsafe extern "C" fn(RfWindow, *mut RfWindowState) -> RfResult;
@@ -2191,6 +2258,97 @@ pub unsafe extern "C" fn rfTreeGetMovedItems(_: RfContext, _: RfNode, _: *mut u3
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTreeApplyMove(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockAttach(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockSaveLayout(_: RfContext, _: RfNode, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockRestoreLayout(_: RfContext, _: RfNode, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockMovePanel(_: RfContext, _: RfNode, _: RfNode, _: RfDockZone) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockRemovePanel(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockActivatePanel(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockToggleMaximize(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPropertyGridSetValues(_: RfContext, _: RfNode, _: *const c_char, _: usize, _: *const RfValue, _: u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPropertyGridNextEvent(_: RfContext, _: RfNode, _: *mut RfPropertyEvent) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPropertyGridPaste(_: RfContext, _: RfNode, _: *const c_char, _: usize, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfOpenContextMenu(_: RfContext, _: RfNode, _: f32, _: f32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfShowToast(_: RfContext, _: *const c_char, _: usize, _: RfToastKind, _: u32, _: *const c_char, _: usize, _: *const c_char, _: usize, _: *mut RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDismissToast(_: RfContext, _: RfNode) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -2392,6 +2550,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfLoadMarkup = rfLoadMarkup;
         const _: $crate::generated::PFN_rfSetStylesheet = rfSetStylesheet;
         const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
+        const _: $crate::generated::PFN_rfUseLanguage = rfUseLanguage;
         const _: $crate::generated::PFN_rfSetAssetBundle = rfSetAssetBundle;
         const _: $crate::generated::PFN_rfSetAssetBundleSigned = rfSetAssetBundleSigned;
         const _: $crate::generated::PFN_rfLoadDocument = rfLoadDocument;
@@ -2479,6 +2638,19 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfTreeGetSelection = rfTreeGetSelection;
         const _: $crate::generated::PFN_rfTreeGetMovedItems = rfTreeGetMovedItems;
         const _: $crate::generated::PFN_rfTreeApplyMove = rfTreeApplyMove;
+        const _: $crate::generated::PFN_rfDockAttach = rfDockAttach;
+        const _: $crate::generated::PFN_rfDockSaveLayout = rfDockSaveLayout;
+        const _: $crate::generated::PFN_rfDockRestoreLayout = rfDockRestoreLayout;
+        const _: $crate::generated::PFN_rfDockMovePanel = rfDockMovePanel;
+        const _: $crate::generated::PFN_rfDockRemovePanel = rfDockRemovePanel;
+        const _: $crate::generated::PFN_rfDockActivatePanel = rfDockActivatePanel;
+        const _: $crate::generated::PFN_rfDockToggleMaximize = rfDockToggleMaximize;
+        const _: $crate::generated::PFN_rfPropertyGridSetValues = rfPropertyGridSetValues;
+        const _: $crate::generated::PFN_rfPropertyGridNextEvent = rfPropertyGridNextEvent;
+        const _: $crate::generated::PFN_rfPropertyGridPaste = rfPropertyGridPaste;
+        const _: $crate::generated::PFN_rfOpenContextMenu = rfOpenContextMenu;
+        const _: $crate::generated::PFN_rfShowToast = rfShowToast;
+        const _: $crate::generated::PFN_rfDismissToast = rfDismissToast;
         const _: $crate::generated::PFN_rfCreateWindow = rfCreateWindow;
         const _: $crate::generated::PFN_rfDestroyWindow = rfDestroyWindow;
         const _: $crate::generated::PFN_rfGetWindowState = rfGetWindowState;
@@ -2592,6 +2764,14 @@ macro_rules! rf_proc_table {
             ("rfDestroyTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyTarget, unsafe extern "C" fn()>(rfDestroyTarget) })),
             ("rfDestroyWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyWindow, unsafe extern "C" fn()>(rfDestroyWindow) })),
             ("rfDetachNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDetachNode, unsafe extern "C" fn()>(rfDetachNode) })),
+            ("rfDismissToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDismissToast, unsafe extern "C" fn()>(rfDismissToast) })),
+            ("rfDockActivatePanel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockActivatePanel, unsafe extern "C" fn()>(rfDockActivatePanel) })),
+            ("rfDockAttach", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockAttach, unsafe extern "C" fn()>(rfDockAttach) })),
+            ("rfDockMovePanel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockMovePanel, unsafe extern "C" fn()>(rfDockMovePanel) })),
+            ("rfDockRemovePanel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockRemovePanel, unsafe extern "C" fn()>(rfDockRemovePanel) })),
+            ("rfDockRestoreLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockRestoreLayout, unsafe extern "C" fn()>(rfDockRestoreLayout) })),
+            ("rfDockSaveLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockSaveLayout, unsafe extern "C" fn()>(rfDockSaveLayout) })),
+            ("rfDockToggleMaximize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockToggleMaximize, unsafe extern "C" fn()>(rfDockToggleMaximize) })),
             ("rfDumpAccessibility", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpAccessibility, unsafe extern "C" fn()>(rfDumpAccessibility) })),
             ("rfDumpParts", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpParts, unsafe extern "C" fn()>(rfDumpParts) })),
             ("rfDumpTree", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpTree, unsafe extern "C" fn()>(rfDumpTree) })),
@@ -2658,6 +2838,7 @@ macro_rules! rf_proc_table {
             ("rfNextAction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAction, unsafe extern "C" fn()>(rfNextAction) })),
             ("rfNextAppEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAppEvent, unsafe extern "C" fn()>(rfNextAppEvent) })),
             ("rfNextDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextDiagnostic, unsafe extern "C" fn()>(rfNextDiagnostic) })),
+            ("rfOpenContextMenu", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenContextMenu, unsafe extern "C" fn()>(rfOpenContextMenu) })),
             ("rfOpenUrl", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenUrl, unsafe extern "C" fn()>(rfOpenUrl) })),
             ("rfPaintBorder", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintBorder, unsafe extern "C" fn()>(rfPaintBorder) })),
             ("rfPaintGradient", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintGradient, unsafe extern "C" fn()>(rfPaintGradient) })),
@@ -2671,6 +2852,9 @@ macro_rules! rf_proc_table {
             ("rfPaintText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintText, unsafe extern "C" fn()>(rfPaintText) })),
             ("rfPaintTextLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintTextLayout, unsafe extern "C" fn()>(rfPaintTextLayout) })),
             ("rfPollEvents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPollEvents, unsafe extern "C" fn()>(rfPollEvents) })),
+            ("rfPropertyGridNextEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridNextEvent, unsafe extern "C" fn()>(rfPropertyGridNextEvent) })),
+            ("rfPropertyGridPaste", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridPaste, unsafe extern "C" fn()>(rfPropertyGridPaste) })),
+            ("rfPropertyGridSetValues", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridSetValues, unsafe extern "C" fn()>(rfPropertyGridSetValues) })),
             ("rfQuerySelector", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuerySelector, unsafe extern "C" fn()>(rfQuerySelector) })),
             ("rfQuerySelectorAll", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuerySelectorAll, unsafe extern "C" fn()>(rfQuerySelectorAll) })),
             ("rfQuit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuit, unsafe extern "C" fn()>(rfQuit) })),
@@ -2719,6 +2903,7 @@ macro_rules! rf_proc_table {
             ("rfSetWindowTitle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowTitle, unsafe extern "C" fn()>(rfSetWindowTitle) })),
             ("rfSetWindowVisible", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowVisible, unsafe extern "C" fn()>(rfSetWindowVisible) })),
             ("rfShowFileDialog", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowFileDialog, unsafe extern "C" fn()>(rfShowFileDialog) })),
+            ("rfShowToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowToast, unsafe extern "C" fn()>(rfShowToast) })),
             ("rfTextLayoutGetCaret", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetCaret, unsafe extern "C" fn()>(rfTextLayoutGetCaret) })),
             ("rfTextLayoutGetLine", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetLine, unsafe extern "C" fn()>(rfTextLayoutGetLine) })),
             ("rfTextLayoutGetMetrics", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetMetrics, unsafe extern "C" fn()>(rfTextLayoutGetMetrics) })),
@@ -2741,6 +2926,7 @@ macro_rules! rf_proc_table {
             ("rfTreeSetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeSetItem, unsafe extern "C" fn()>(rfTreeSetItem) })),
             ("rfUnloadDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnloadDocument, unsafe extern "C" fn()>(rfUnloadDocument) })),
             ("rfUpdate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUpdate, unsafe extern "C" fn()>(rfUpdate) })),
+            ("rfUseLanguage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUseLanguage, unsafe extern "C" fn()>(rfUseLanguage) })),
             ("rfWakeApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWakeApp, unsafe extern "C" fn()>(rfWakeApp) })),
             ("rfWidgetEmit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetEmit, unsafe extern "C" fn()>(rfWidgetEmit) })),
             ("rfWidgetFail", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetFail, unsafe extern "C" fn()>(rfWidgetFail) })),
@@ -2850,6 +3036,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfLoadMarkup", "owner"),
     ("rfSetStylesheet", "owner"),
     ("rfSetLanguageText", "owner"),
+    ("rfUseLanguage", "owner"),
     ("rfSetAssetBundle", "owner"),
     ("rfSetAssetBundleSigned", "owner"),
     ("rfLoadDocument", "owner"),
@@ -2937,6 +3124,19 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfTreeGetSelection", "owner"),
     ("rfTreeGetMovedItems", "owner"),
     ("rfTreeApplyMove", "owner"),
+    ("rfDockAttach", "owner"),
+    ("rfDockSaveLayout", "owner"),
+    ("rfDockRestoreLayout", "owner"),
+    ("rfDockMovePanel", "owner"),
+    ("rfDockRemovePanel", "owner"),
+    ("rfDockActivatePanel", "owner"),
+    ("rfDockToggleMaximize", "owner"),
+    ("rfPropertyGridSetValues", "owner"),
+    ("rfPropertyGridNextEvent", "owner"),
+    ("rfPropertyGridPaste", "owner"),
+    ("rfOpenContextMenu", "owner"),
+    ("rfShowToast", "owner"),
+    ("rfDismissToast", "owner"),
     ("rfCreateWindow", "owner"),
     ("rfDestroyWindow", "owner"),
     ("rfGetWindowState", "owner"),
@@ -3192,7 +3392,7 @@ const _: () = {
     assert!(offset_of!(RfRow, keyLength) == 8);
     assert!(offset_of!(RfRow, pFields) == 16);
     assert!(offset_of!(RfRow, fieldCount) == 24);
-    assert!(size_of::<RfPropertyField>() == 328 && align_of::<RfPropertyField>() == 8);
+    assert!(size_of::<RfPropertyField>() == 344 && align_of::<RfPropertyField>() == 8);
     assert!(offset_of!(RfPropertyField, sType) == 0);
     assert!(offset_of!(RfPropertyField, pNext) == 8);
     assert!(offset_of!(RfPropertyField, id) == 16);
@@ -3221,6 +3421,8 @@ const _: () = {
     assert!(offset_of!(RfPropertyField, visibleValue) == 248);
     assert!(offset_of!(RfPropertyField, doc) == 312);
     assert!(offset_of!(RfPropertyField, docLength) == 320);
+    assert!(offset_of!(RfPropertyField, editor) == 328);
+    assert!(offset_of!(RfPropertyField, editorLength) == 336);
     assert!(size_of::<RfContextCreateInfo>() == 32 && align_of::<RfContextCreateInfo>() == 8);
     assert!(offset_of!(RfContextCreateInfo, sType) == 0);
     assert!(offset_of!(RfContextCreateInfo, pNext) == 8);
@@ -3413,6 +3615,18 @@ const _: () = {
     assert!(offset_of!(RfTreeEvent, position) == 12);
     assert!(offset_of!(RfTreeEvent, index) == 16);
     assert!(offset_of!(RfTreeEvent, on) == 20);
+    assert!(size_of::<RfPropertyEvent>() == 192 && align_of::<RfPropertyEvent>() == 8);
+    assert!(offset_of!(RfPropertyEvent, sType) == 0);
+    assert!(offset_of!(RfPropertyEvent, pNext) == 8);
+    assert!(offset_of!(RfPropertyEvent, r#type) == 16);
+    assert!(offset_of!(RfPropertyEvent, field) == 24);
+    assert!(offset_of!(RfPropertyEvent, fieldLength) == 32);
+    assert!(offset_of!(RfPropertyEvent, component) == 40);
+    assert!(offset_of!(RfPropertyEvent, commit) == 44);
+    assert!(offset_of!(RfPropertyEvent, value) == 48);
+    assert!(offset_of!(RfPropertyEvent, oldValue) == 112);
+    assert!(offset_of!(RfPropertyEvent, text) == 176);
+    assert!(offset_of!(RfPropertyEvent, textLength) == 184);
     assert!(size_of::<RfCodePosition>() == 8 && align_of::<RfCodePosition>() == 4);
     assert!(offset_of!(RfCodePosition, line) == 0);
     assert!(offset_of!(RfCodePosition, column) == 4);

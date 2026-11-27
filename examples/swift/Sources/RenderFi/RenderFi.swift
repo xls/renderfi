@@ -86,7 +86,6 @@ public enum StructureType: Int32 {
     case nativeWidgetInspectInfo = 32
     case diagnostic = 33
     case propertyEvent = 34
-    case dockInfo = 35
     case scene3d = 37
     case draw3d = 38
     case targetPass = 39
@@ -718,6 +717,49 @@ public enum TreeDropPosition: Int32 {
     public init?(_ c: RfTreeDropPosition) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// Where rfDockMovePanel puts a panel in the target area.
+public enum DockZone: Int32 {
+    /// A new tab in the area.
+    case center = 0
+    /// A new area left of the target; the target keeps the other half.
+    case left = 1
+    case right = 2
+    case top = 3
+    case bottom = 4
+    /// The C value, for the C functions.
+    public var c: RfDockZone { RfDockZone(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfDockZone) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What an RfPropertyEvent says.
+public enum PropertyEventType: Int32 {
+    /// The user changed a value: field, component, value, oldValue, commit.
+    case change = 0
+    /// The browse button of a PATH field was clicked: show a file dialog, then set the value.
+    case browse = 1
+    /// 'Copy value' from the row's menu: put text on the clipboard.
+    case copy = 2
+    /// 'Paste value': answer with rfPropertyGridPaste and the clipboard text.
+    case paste = 3
+    /// The C value, for the C functions.
+    public var c: RfPropertyEventType { RfPropertyEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfPropertyEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How a toast looks.
+public enum ToastKind: Int32 {
+    case info = 0
+    case success = 1
+    case warning = 2
+    case error = 3
+    /// The C value, for the C functions.
+    public var c: RfToastKind { RfToastKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfToastKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// How bad a diagnostic is.
 public enum CodeSeverity: Int32 {
     /// A red squiggle.
@@ -1138,6 +1180,13 @@ public final class Context {
         let code_ = Array(code.utf8CString)
         let table_ = Array(table.utf8CString)
         let res__ = try check(rfSetLanguageText(handle, code_, code_.count - 1, table_, table_.count - 1), "rfSetLanguageText")
+        return res__
+    }
+
+    /// Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code.
+    @discardableResult public func useLanguage(_ code: String) throws -> Int32 {
+        let code_ = Array(code.utf8CString)
+        let res__ = try check(rfUseLanguage(handle, code_, code_.count - 1), "rfUseLanguage")
         return res__
     }
 
@@ -1712,6 +1761,89 @@ public final class Context {
     /// Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
     @discardableResult public func treeApplyMove(_ tree: Node) throws -> Int32 {
         let res__ = try check(rfTreeApplyMove(handle, tree.handle), "rfTreeApplyMove")
+        return res__
+    }
+
+    /// Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
+    @discardableResult public func dockAttach(_ dock: Node) throws -> Int32 {
+        let res__ = try check(rfDockAttach(handle, dock.handle), "rfDockAttach")
+        return res__
+    }
+
+    /// The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout.
+    public func dockSaveLayout(_ dock: Node) throws -> String {
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try check(rfDockSaveLayout(handle, dock.handle, &pText_, &pText_n), "rfDockSaveLayout")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why).
+    @discardableResult public func dockRestoreLayout(_ dock: Node, _ text: String) throws -> Int32 {
+        let text_ = Array(text.utf8CString)
+        let res__ = try check(rfDockRestoreLayout(handle, dock.handle, text_, text_.count - 1), "rfDockRestoreLayout")
+        return res__
+    }
+
+    /// Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel).
+    @discardableResult public func dockMovePanel(_ panel: Node, _ area: Node, _ zone: DockZone) throws -> Int32 {
+        let res__ = try check(rfDockMovePanel(handle, panel.handle, area.handle, zone.c), "rfDockMovePanel")
+        return res__
+    }
+
+    /// Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels.
+    @discardableResult public func dockRemovePanel(_ panel: Node) throws -> Int32 {
+        let res__ = try check(rfDockRemovePanel(handle, panel.handle), "rfDockRemovePanel")
+        return res__
+    }
+
+    /// Bring a panel's tab to the front.
+    @discardableResult public func dockActivatePanel(_ panel: Node) throws -> Int32 {
+        let res__ = try check(rfDockActivatePanel(handle, panel.handle), "rfDockActivatePanel")
+        return res__
+    }
+
+    /// Let the area of a node fill the whole dock, or give it back its place.
+    @discardableResult public func dockToggleMaximize(_ node: Node) throws -> Int32 {
+        let res__ = try check(rfDockToggleMaximize(handle, node.handle), "rfDockToggleMaximize")
+        return res__
+    }
+
+    /// Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES.
+    @discardableResult public func propertyGridSetValues(_ grid: Node, _ field: String, _ pValues: [RfValue]) throws -> Int32 {
+        let field_ = Array(field.utf8CString)
+        let res__ = try check(rfPropertyGridSetValues(handle, grid.handle, field_, field_.count - 1, pValues, UInt32(truncatingIfNeeded: pValues.count)), "rfPropertyGridSetValues")
+        return res__
+    }
+
+    /// Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste').
+    public func propertyGridNextEvent(_ grid: Node) throws -> RfPropertyEvent {
+        var pEvent_ = RfPropertyEvent()
+        pEvent_.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT
+        let res__ = try check(rfPropertyGridNextEvent(handle, grid.handle, &pEvent_), "rfPropertyGridNextEvent")
+        _ = res__
+        return pEvent_
+    }
+
+    /// Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field.
+    @discardableResult public func propertyGridPaste(_ grid: Node, _ field: String, _ text: String) throws -> Int32 {
+        let field_ = Array(field.utf8CString)
+        let text_ = Array(text.utf8CString)
+        let res__ = try check(rfPropertyGridPaste(handle, grid.handle, field_, field_.count - 1, text_, text_.count - 1), "rfPropertyGridPaste")
+        return res__
+    }
+
+    /// Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.
+    @discardableResult public func openContextMenu(_ menu: Node, _ x: Float, _ y: Float) throws -> Int32 {
+        let res__ = try check(rfOpenContextMenu(handle, menu.handle, x, y), "rfOpenContextMenu")
+        return res__
+    }
+
+    // rfShowToast: not wrapped by the rules, call the C function.
+    /// Close a toast now.
+    @discardableResult public func dismissToast(_ toast: Node) throws -> Int32 {
+        let res__ = try check(rfDismissToast(handle, toast.handle), "rfDismissToast")
         return res__
     }
 

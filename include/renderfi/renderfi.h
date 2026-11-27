@@ -137,7 +137,6 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO = 32,
     RF_STRUCTURE_TYPE_DIAGNOSTIC = 33,
     RF_STRUCTURE_TYPE_PROPERTY_EVENT = 34,
-    RF_STRUCTURE_TYPE_DOCK_INFO = 35,
     RF_STRUCTURE_TYPE_SCENE_3D = 37,
     RF_STRUCTURE_TYPE_DRAW_3D = 38,
     RF_STRUCTURE_TYPE_TARGET_PASS = 39,
@@ -722,6 +721,8 @@ typedef struct RfPropertyField {
     RfValue visibleValue; /* See visibleWhen. */
     const char* doc; /* Shown as a tooltip on the row, or NULL. */
     size_t docLength;
+    const char* editor; /* A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES. */
+    size_t editorLength;
 } RfPropertyField;
 
 /* Parameters for rfCreateContext. */
@@ -1115,6 +1116,49 @@ typedef struct RfTreeEvent {
     RfBool32 on; /* EXPAND: opened; TOGGLE: on; SORT: descending. */
 } RfTreeEvent;
 
+/* Where rfDockMovePanel puts a panel in the target area. */
+typedef enum RfDockZone {
+    RF_DOCK_ZONE_CENTER = 0, /* A new tab in the area. */
+    RF_DOCK_ZONE_LEFT = 1, /* A new area left of the target; the target keeps the other half. */
+    RF_DOCK_ZONE_RIGHT = 2,
+    RF_DOCK_ZONE_TOP = 3,
+    RF_DOCK_ZONE_BOTTOM = 4,
+    RF_DOCK_ZONE_MAX_ENUM = 0x7FFFFFFF
+} RfDockZone;
+
+/* What an RfPropertyEvent says. */
+typedef enum RfPropertyEventType {
+    RF_PROPERTY_EVENT_CHANGE = 0, /* The user changed a value: field, component, value, oldValue, commit. */
+    RF_PROPERTY_EVENT_BROWSE = 1, /* The browse button of a PATH field was clicked: show a file dialog, then set the value. */
+    RF_PROPERTY_EVENT_COPY = 2, /* 'Copy value' from the row's menu: put text on the clipboard. */
+    RF_PROPERTY_EVENT_PASTE = 3, /* 'Paste value': answer with rfPropertyGridPaste and the clipboard text. */
+    RF_PROPERTY_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
+} RfPropertyEventType;
+
+/* What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent. */
+typedef struct RfPropertyEvent {
+    RfStructureType sType;
+    const void* pNext;
+    RfPropertyEventType type;
+    const char* field; /* The id of the field. */
+    size_t fieldLength;
+    int32_t component; /* CHANGE: -1 when value is the whole value; else number i of a vector was edited and value is that number. */
+    RfBool32 commit; /* CHANGE: 0 while the user drags or types (show it live), 1 once at the end (one undo step). */
+    RfValue value; /* CHANGE: the new value (vectors as EDGES). */
+    RfValue oldValue; /* CHANGE: the whole value before the drag or typing began; NULL type when it was mixed or not set. */
+    const char* text; /* COPY: the value as text. */
+    size_t textLength;
+} RfPropertyEvent;
+
+/* How a toast looks. */
+typedef enum RfToastKind {
+    RF_TOAST_INFO = 0,
+    RF_TOAST_SUCCESS = 1,
+    RF_TOAST_WARNING = 2,
+    RF_TOAST_ERROR = 3,
+    RF_TOAST_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfToastKind;
+
 /* How bad a diagnostic is. */
 typedef enum RfCodeSeverity {
     RF_CODE_SEVERITY_ERROR = 0, /* A red squiggle. */
@@ -1420,6 +1464,7 @@ typedef RfResult (RF_CALL *PFN_rfGetLastError)(RfContext context, const char** p
 typedef RfResult (RF_CALL *PFN_rfLoadMarkup)(RfContext context, const char* source, size_t sourceLength, RfNode* pRoot);
 typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* name, size_t nameLength, const char* css, size_t cssLength);
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
+typedef RfResult (RF_CALL *PFN_rfUseLanguage)(RfContext context, const char* code, size_t codeLength);
 typedef RfResult (RF_CALL *PFN_rfSetAssetBundle)(RfContext context, const uint8_t* pBytes, size_t byteCount);
 typedef RfResult (RF_CALL *PFN_rfSetAssetBundleSigned)(RfContext context, const uint8_t* pBytes, size_t byteCount, const uint8_t* pPublicKey);
 typedef RfResult (RF_CALL *PFN_rfLoadDocument)(RfContext context, RfNode container, const RfDocumentInfo* pInfo);
@@ -1507,6 +1552,19 @@ typedef RfResult (RF_CALL *PFN_rfTreeGetEvent)(RfContext context, RfNode tree, R
 typedef RfResult (RF_CALL *PFN_rfTreeGetSelection)(RfContext context, RfNode tree, uint32_t* pCount, uint32_t* pItems);
 typedef RfResult (RF_CALL *PFN_rfTreeGetMovedItems)(RfContext context, RfNode tree, uint32_t* pCount, uint32_t* pItems);
 typedef RfResult (RF_CALL *PFN_rfTreeApplyMove)(RfContext context, RfNode tree);
+typedef RfResult (RF_CALL *PFN_rfDockAttach)(RfContext context, RfNode dock);
+typedef RfResult (RF_CALL *PFN_rfDockSaveLayout)(RfContext context, RfNode dock, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfDockRestoreLayout)(RfContext context, RfNode dock, const char* text, size_t textLength);
+typedef RfResult (RF_CALL *PFN_rfDockMovePanel)(RfContext context, RfNode panel, RfNode area, RfDockZone zone);
+typedef RfResult (RF_CALL *PFN_rfDockRemovePanel)(RfContext context, RfNode panel);
+typedef RfResult (RF_CALL *PFN_rfDockActivatePanel)(RfContext context, RfNode panel);
+typedef RfResult (RF_CALL *PFN_rfDockToggleMaximize)(RfContext context, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfPropertyGridSetValues)(RfContext context, RfNode grid, const char* field, size_t fieldLength, const RfValue* pValues, uint32_t valueCount);
+typedef RfResult (RF_CALL *PFN_rfPropertyGridNextEvent)(RfContext context, RfNode grid, RfPropertyEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfPropertyGridPaste)(RfContext context, RfNode grid, const char* field, size_t fieldLength, const char* text, size_t textLength);
+typedef RfResult (RF_CALL *PFN_rfOpenContextMenu)(RfContext context, RfNode menu, float x, float y);
+typedef RfResult (RF_CALL *PFN_rfShowToast)(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
+typedef RfResult (RF_CALL *PFN_rfDismissToast)(RfContext context, RfNode toast);
 typedef RfResult (RF_CALL *PFN_rfCreateWindow)(RfApp app, const RfWindowCreateInfo* pCreateInfo, RfWindow* pWindow);
 typedef void (RF_CALL *PFN_rfDestroyWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfGetWindowState)(RfWindow window, RfWindowState* pState);
@@ -1932,6 +1990,11 @@ RF_API RfResult RF_CALL rfSetStylesheet(RfContext context, const char* name, siz
  * table (in, len=tableLength)
  */
 RF_API RfResult RF_CALL rfSetLanguageText(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
+
+/* Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code. [thread: owner]
+ * code (in, len=codeLength)
+ */
+RF_API RfResult RF_CALL rfUseLanguage(RfContext context, const char* code, size_t codeLength);
 
 /* Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken. [thread: owner]
  * pBytes (in, len=byteCount): The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c').
@@ -2371,6 +2434,68 @@ RF_API RfResult RF_CALL rfTreeGetMovedItems(RfContext context, RfNode tree, uint
 
 /* Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items). [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfTreeApplyMove(RfContext context, RfNode tree);
+
+/* Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfDockAttach(RfContext context, RfNode dock);
+
+/* The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout. [thread: owner] [feature: widgets]
+ * pText (out)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfDockSaveLayout(RfContext context, RfNode dock, const char** pText, size_t* pLength);
+
+/* Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why). [thread: owner] [feature: widgets]
+ * text (in, len=textLength)
+ */
+RF_API RfResult RF_CALL rfDockRestoreLayout(RfContext context, RfNode dock, const char* text, size_t textLength);
+
+/* Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel). [thread: owner] [feature: widgets]
+ * area (in): A dock-area of an attached dock.
+ */
+RF_API RfResult RF_CALL rfDockMovePanel(RfContext context, RfNode panel, RfNode area, RfDockZone zone);
+
+/* Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfDockRemovePanel(RfContext context, RfNode panel);
+
+/* Bring a panel's tab to the front. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfDockActivatePanel(RfContext context, RfNode panel);
+
+/* Let the area of a node fill the whole dock, or give it back its place. [thread: owner] [feature: widgets]
+ * node (in): An area, a panel or anything inside one.
+ */
+RF_API RfResult RF_CALL rfDockToggleMaximize(RfContext context, RfNode node);
+
+/* Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES. [thread: owner] [feature: widgets]
+ * grid (in): A property-grid node.
+ * field (in, len=fieldLength)
+ * pValues (in, len=valueCount, optional)
+ */
+RF_API RfResult RF_CALL rfPropertyGridSetValues(RfContext context, RfNode grid, const char* field, size_t fieldLength, const RfValue* pValues, uint32_t valueCount);
+
+/* Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste'). [thread: owner] [feature: widgets]
+ * pEvent (out)
+ */
+RF_API RfResult RF_CALL rfPropertyGridNextEvent(RfContext context, RfNode grid, RfPropertyEvent* pEvent);
+
+/* Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field. [thread: owner] [feature: widgets]
+ * field (in, len=fieldLength)
+ * text (in, len=textLength)
+ */
+RF_API RfResult RF_CALL rfPropertyGridPaste(RfContext context, RfNode grid, const char* field, size_t fieldLength, const char* text, size_t textLength);
+
+/* Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfOpenContextMenu(RfContext context, RfNode menu, float x, float y);
+
+/* Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName. [thread: owner] [feature: widgets]
+ * text (in, len=textLength)
+ * actionLabel (in, len=actionLabelLength, optional)
+ * actionName (in, len=actionNameLength, optional)
+ * pToast (out, optional): The toast's node, for rfDismissToast.
+ */
+RF_API RfResult RF_CALL rfShowToast(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
+
+/* Close a toast now. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfDismissToast(RfContext context, RfNode toast);
 
 /* Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. [thread: owner]
  * pWindow (out)

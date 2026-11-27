@@ -58,6 +58,7 @@ template <> inline RfWindowCreateInfo init<RfWindowCreateInfo>() { RfWindowCreat
 template <> inline RfWindowState init<RfWindowState>() { RfWindowState v{}; v.sType = RF_STRUCTURE_TYPE_WINDOW_STATE; return v; }
 template <> inline RfAppEvent init<RfAppEvent>() { RfAppEvent v{}; v.sType = RF_STRUCTURE_TYPE_APP_EVENT; return v; }
 template <> inline RfFileDialogInfo init<RfFileDialogInfo>() { RfFileDialogInfo v{}; v.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO; return v; }
+template <> inline RfPropertyEvent init<RfPropertyEvent>() { RfPropertyEvent v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; return v; }
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
 template <> inline RfCodeMarker init<RfCodeMarker>() { RfCodeMarker v{}; v.sType = RF_STRUCTURE_TYPE_CODE_MARKER; return v; }
 template <> inline RfCodeEvent init<RfCodeEvent>() { RfCodeEvent v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EVENT; return v; }
@@ -136,6 +137,8 @@ public:
     RfResult setStylesheet(std::string_view name, std::string_view css) { return check(ctx_, rfSetStylesheet(ctx_, name.data(), name.size(), css.data(), css.size()), "rfSetStylesheet"); }
     /// Use a language table given as 'key = value' lines for text-key properties.
     RfResult setLanguageText(std::string_view code, std::string_view table) { return check(ctx_, rfSetLanguageText(ctx_, code.data(), code.size(), table.data(), table.size()), "rfSetLanguageText"); }
+    /// Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code.
+    RfResult useLanguage(std::string_view code) { return check(ctx_, rfUseLanguage(ctx_, code.data(), code.size()), "rfUseLanguage"); }
     /// Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.
     RfResult setAssetBundle(const uint8_t* pBytes, size_t byteCount) { return check(ctx_, rfSetAssetBundle(ctx_, pBytes, byteCount), "rfSetAssetBundle"); }
     /// Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken.
@@ -286,6 +289,32 @@ public:
     std::vector<uint32_t> treeGetMovedItems(RfNode tree) { uint32_t pCount = 0; check(ctx_, rfTreeGetMovedItems(ctx_, tree, &pCount, nullptr), "rfTreeGetMovedItems"); std::vector<uint32_t> out(pCount); check(ctx_, rfTreeGetMovedItems(ctx_, tree, &pCount, out.data()), "rfTreeGetMovedItems"); out.resize(pCount); return out; }
     /// Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
     RfResult treeApplyMove(RfNode tree) { return check(ctx_, rfTreeApplyMove(ctx_, tree), "rfTreeApplyMove"); }
+    /// Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
+    RfResult dockAttach(RfNode dock) { return check(ctx_, rfDockAttach(ctx_, dock), "rfDockAttach"); }
+    /// The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout.
+    std::string_view dockSaveLayout(RfNode dock) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDockSaveLayout(ctx_, dock, &pText, &pTextLength), "rfDockSaveLayout"); return std::string_view(pText, pTextLength); }
+    /// Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why).
+    RfResult dockRestoreLayout(RfNode dock, std::string_view text) { return check(ctx_, rfDockRestoreLayout(ctx_, dock, text.data(), text.size()), "rfDockRestoreLayout"); }
+    /// Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel).
+    RfResult dockMovePanel(RfNode panel, RfNode area, RfDockZone zone) { return check(ctx_, rfDockMovePanel(ctx_, panel, area, zone), "rfDockMovePanel"); }
+    /// Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels.
+    RfResult dockRemovePanel(RfNode panel) { return check(ctx_, rfDockRemovePanel(ctx_, panel), "rfDockRemovePanel"); }
+    /// Bring a panel's tab to the front.
+    RfResult dockActivatePanel(RfNode panel) { return check(ctx_, rfDockActivatePanel(ctx_, panel), "rfDockActivatePanel"); }
+    /// Let the area of a node fill the whole dock, or give it back its place.
+    RfResult dockToggleMaximize(RfNode node) { return check(ctx_, rfDockToggleMaximize(ctx_, node), "rfDockToggleMaximize"); }
+    /// Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES.
+    RfResult propertyGridSetValues(RfNode grid, std::string_view field, const RfValue* pValues, uint32_t valueCount) { return check(ctx_, rfPropertyGridSetValues(ctx_, grid, field.data(), field.size(), pValues, valueCount), "rfPropertyGridSetValues"); }
+    /// Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste').
+    RfPropertyEvent propertyGridNextEvent(RfNode grid) { RfPropertyEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; check(ctx_, rfPropertyGridNextEvent(ctx_, grid, &pEvent), "rfPropertyGridNextEvent"); return pEvent; }
+    /// Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field.
+    RfResult propertyGridPaste(RfNode grid, std::string_view field, std::string_view text) { return check(ctx_, rfPropertyGridPaste(ctx_, grid, field.data(), field.size(), text.data(), text.size()), "rfPropertyGridPaste"); }
+    /// Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.
+    RfResult openMenu(RfNode menu, float x, float y) { return check(ctx_, rfOpenContextMenu(ctx_, menu, x, y), "rfOpenContextMenu"); }
+    /// Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName.
+    RfResult showToast(std::string_view text, RfToastKind kind, uint32_t timeoutMs, std::string_view actionLabel, std::string_view actionName, RfNode* pToast) { return check(ctx_, rfShowToast(ctx_, text.data(), text.size(), kind, timeoutMs, actionLabel.data(), actionLabel.size(), actionName.data(), actionName.size(), pToast), "rfShowToast"); }
+    /// Close a toast now.
+    RfResult dismissToast(RfNode toast) { return check(ctx_, rfDismissToast(ctx_, toast), "rfDismissToast"); }
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
     RfResult codeEditorRegister() { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
     /// Give a code editor a new text (undo, folds and diagnostics start over).

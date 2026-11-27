@@ -19,6 +19,10 @@ mod code;
 mod grid;
 #[cfg(feature = "widgets")]
 mod tree;
+#[cfg(feature = "widgets")]
+mod dock;
+#[cfg(feature = "widgets")]
+mod kit;
 pub mod generated;
 mod lifecycle;
 #[cfg(feature = "lsp")]
@@ -140,6 +144,9 @@ struct CContext {
     plugins: UnsafeCell<owner::Plugins>,
     /// Meshes and CPU-drawn 3D targets (scene.rs). Owner thread only.
     scenes: UnsafeCell<scene::Scenes>,
+    /// Docks and property grid events (dock.rs, kit.rs). Owner thread only.
+    #[cfg(feature = "widgets")]
+    kit: UnsafeCell<kit::Kit>,
 }
 
 // Only the owner thread touches `ui`; everything else is thread safe.
@@ -429,7 +436,13 @@ fn submit_ops(c: &CContext, ops: impl IntoIterator<Item = Op>) -> Result<RfResul
 /// (rfEnableWidgets), else straight to the UI. Returns the app's actions.
 fn ui_input(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
     match unsafe { &mut *c.widgets.get() } {
-        Some(w) => w.input(ui, input),
+        Some(w) => {
+            #[allow(unused_mut)]
+            let mut actions = w.input(ui, input);
+            #[cfg(feature = "widgets")]
+            dock::handle(c, ui, &mut actions); // the docks take their own actions
+            actions
+        }
         None => ui.input(input),
     }
 }
@@ -449,6 +462,8 @@ fn after_update(c: &CContext, ui: &mut Ui) -> bool {
         Some(w) => {
             let changed = w.frame(ui);
             queue.extend(w.take_actions()); // a search field's late change
+            #[cfg(feature = "widgets")]
+            let changed = dock::frame(c, ui) | changed;
             changed
         }
         None => false,
@@ -516,6 +531,8 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             window: std::cell::Cell::new(std::ptr::null_mut()),
             plugins: Default::default(),
             scenes: Default::default(),
+            #[cfg(feature = "widgets")]
+            kit: Default::default(),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
         RF_SUCCESS
@@ -1394,6 +1411,16 @@ pub unsafe extern "C" fn rfSetLanguageText(context: RfContext, code: *const c_ch
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfUseLanguage(context: RfContext, code: *const c_char, codeLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (code, codeLength), (code, codeLength), |ui, code, _| match ui.use_language(code) {
+            Ok(()) => RF_SUCCESS,
+            Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfUseLanguage: {why}")),
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfAddSvg(context: RfContext, name: *const c_char, nameLength: usize, source: *const c_char, sourceLength: usize) -> RfResult {
     unsafe {
         two_strings(context, (name, nameLength), (source, sourceLength), |ui, n, src| match ui.add_svg(n, src) {
@@ -2195,6 +2222,10 @@ pub use native::*;
 pub use reads::*;
 pub use app::*;
 pub use schema::*;
+#[cfg(feature = "widgets")]
+pub use dock::*;
+#[cfg(feature = "widgets")]
+pub use kit::*;
 pub use owner::*;
 pub use scene::*;
 crate::rf_check_signatures!();

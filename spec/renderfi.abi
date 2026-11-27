@@ -69,7 +69,6 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO 32
   RF_STRUCTURE_TYPE_DIAGNOSTIC 33
   RF_STRUCTURE_TYPE_PROPERTY_EVENT 34
-  RF_STRUCTURE_TYPE_DOCK_INFO 35
   RF_STRUCTURE_TYPE_SCENE_3D 37
   RF_STRUCTURE_TYPE_DRAW_3D 38
   RF_STRUCTURE_TYPE_TARGET_PASS 39
@@ -459,7 +458,7 @@ flags RfPropertyFieldFlags
   RF_PROPERTY_FIELD_SLIDER_BIT 4
   RF_PROPERTY_FIELD_INLINE_BIT 8
   RF_PROPERTY_FIELD_COLLAPSED_BIT 16
-struct RfPropertyField size=328 align=8
+struct RfPropertyField size=344 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   id offset=16 size=8
@@ -488,6 +487,8 @@ struct RfPropertyField size=328 align=8
   visibleValue offset=248 size=64
   doc offset=312 size=8
   docLength offset=320 size=8
+  editor offset=328 size=8
+  editorLength offset=336 size=8
 struct RfContextCreateInfo size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -602,6 +603,7 @@ fn rfGetLastError(RfContext, const char**, size_t*) -> RfResult
 fn rfLoadMarkup(RfContext, const char*, size_t, RfNode*) -> RfResult
 fn rfSetStylesheet(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfSetLanguageText(RfContext, const char*, size_t, const char*, size_t) -> RfResult
+fn rfUseLanguage(RfContext, const char*, size_t) -> RfResult
 fn rfSetAssetBundle(RfContext, const uint8_t*, size_t) -> RfResult
 fn rfSetAssetBundleSigned(RfContext, const uint8_t*, size_t, const uint8_t*) -> RfResult
 flags RfDocumentFlags
@@ -943,6 +945,47 @@ fn rfTreeGetEvent(RfContext, RfNode, RfTreeEvent*) -> RfResult
 fn rfTreeGetSelection(RfContext, RfNode, uint32_t*, uint32_t*) -> RfResult
 fn rfTreeGetMovedItems(RfContext, RfNode, uint32_t*, uint32_t*) -> RfResult
 fn rfTreeApplyMove(RfContext, RfNode) -> RfResult
+enum RfDockZone
+  RF_DOCK_ZONE_CENTER 0
+  RF_DOCK_ZONE_LEFT 1
+  RF_DOCK_ZONE_RIGHT 2
+  RF_DOCK_ZONE_TOP 3
+  RF_DOCK_ZONE_BOTTOM 4
+fn rfDockAttach(RfContext, RfNode) -> RfResult
+fn rfDockSaveLayout(RfContext, RfNode, const char**, size_t*) -> RfResult
+fn rfDockRestoreLayout(RfContext, RfNode, const char*, size_t) -> RfResult
+fn rfDockMovePanel(RfContext, RfNode, RfNode, RfDockZone) -> RfResult
+fn rfDockRemovePanel(RfContext, RfNode) -> RfResult
+fn rfDockActivatePanel(RfContext, RfNode) -> RfResult
+fn rfDockToggleMaximize(RfContext, RfNode) -> RfResult
+enum RfPropertyEventType
+  RF_PROPERTY_EVENT_CHANGE 0
+  RF_PROPERTY_EVENT_BROWSE 1
+  RF_PROPERTY_EVENT_COPY 2
+  RF_PROPERTY_EVENT_PASTE 3
+struct RfPropertyEvent size=192 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  type offset=16 size=4
+  field offset=24 size=8
+  fieldLength offset=32 size=8
+  component offset=40 size=4
+  commit offset=44 size=4
+  value offset=48 size=64
+  oldValue offset=112 size=64
+  text offset=176 size=8
+  textLength offset=184 size=8
+fn rfPropertyGridSetValues(RfContext, RfNode, const char*, size_t, const RfValue*, uint32_t) -> RfResult
+fn rfPropertyGridNextEvent(RfContext, RfNode, RfPropertyEvent*) -> RfResult
+fn rfPropertyGridPaste(RfContext, RfNode, const char*, size_t, const char*, size_t) -> RfResult
+fn rfOpenContextMenu(RfContext, RfNode, float, float) -> RfResult
+enum RfToastKind
+  RF_TOAST_INFO 0
+  RF_TOAST_SUCCESS 1
+  RF_TOAST_WARNING 2
+  RF_TOAST_ERROR 3
+fn rfShowToast(RfContext, const char*, size_t, RfToastKind, uint32_t, const char*, size_t, const char*, size_t, RfNode*) -> RfResult
+fn rfDismissToast(RfContext, RfNode) -> RfResult
 fn rfCreateWindow(RfApp, const RfWindowCreateInfo*, RfWindow*) -> RfResult
 fn rfDestroyWindow(RfWindow) -> void
 fn rfGetWindowState(RfWindow, RfWindowState*) -> RfResult

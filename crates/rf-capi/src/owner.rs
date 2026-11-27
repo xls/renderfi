@@ -195,6 +195,8 @@ fn remove(c: &CContext, ui: &mut Ui, regs: Vec<Reg>) {
     for reg in regs {
         match reg {
             Reg::Node(n) => {
+                #[cfg(feature = "widgets")]
+                crate::dock::forget_panel(c, ui, n); // a panel leaves its dock first
                 let _ = ui.destroy(n); // already gone with its parent: fine
             }
             Reg::Type(t) => {
