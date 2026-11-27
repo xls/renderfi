@@ -1109,7 +1109,7 @@ public final class Context {
 
     /// How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build.
     public func getMode() throws -> RfMode {
-        var pMode_ = RfMode()
+        var pMode_ = RfMode(rawValue: 0)
         let res__ = try check(rfGetMode(handle, &pMode_), "rfGetMode")
         _ = res__
         return pMode_
