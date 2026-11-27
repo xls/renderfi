@@ -113,15 +113,20 @@ struct Sheet {
     cell: (u32, u32),
     cols: u32,
     n: u32,
+    /// `RF_AUDIT_FULL=1`: each picture at full size too, named after this.
+    full: Option<String>,
 }
 
 impl Sheet {
     fn new(cell: (u32, u32), cols: u32, rows: u32) -> Sheet {
         let (w, h) = (cell.0 / 2, cell.1 / 2);
-        Sheet { surface: Surface::new(w * cols + cols - 1, h * rows + rows - 1), cell, cols, n: 0 }
+        Sheet { surface: Surface::new(w * cols + cols - 1, h * rows + rows - 1), cell, cols, n: 0, full: None }
     }
 
     fn add(&mut self, s: &Surface) {
+        if let Some(name) = &self.full {
+            let _ = s.write_png(&out_dir().join(format!("{name}-{}.png", self.n)));
+        }
         let (w, h) = (self.cell.0 / 2, self.cell.1 / 2);
         let (cx, cy) = ((self.n % self.cols) * (w + 1), (self.n / self.cols) * (h + 1));
         self.n += 1;
@@ -178,7 +183,11 @@ fn try_control(t: &mut TestApp<App>) {
 fn audit() {
     let only = std::env::var("RF_AUDIT_DEMO").unwrap_or_default();
     let mut report = Vec::new();
+    let scheme_only = std::env::var("RF_AUDIT_SCHEME").ok();
     for scheme in [Scheme::Dark, Scheme::Light] {
+        if scheme_only.as_deref().is_some_and(|s| s != if scheme == Scheme::Dark { "dark" } else { "light" }) {
+            continue;
+        }
         let mut t = open_app(scheme);
         for (i, d) in DEMOS.iter().enumerate() {
             if d.needs.is_some() || !d.id.contains(&only) {
@@ -193,6 +202,10 @@ fn audit() {
                 (s.width(), s.height())
             };
             let mut sheet = Sheet::new(cell, 3, 3);
+            let name = format!("{}-{}", d.id.replace('/', "-"), if scheme == Scheme::Dark { "dark" } else { "light" });
+            if std::env::var_os("RF_AUDIT_FULL").is_some() {
+                sheet.full = Some(name.clone());
+            }
             sheet.add(&stage(&mut t));
             run(&mut t, &mut watch, 0.3, "start");
             try_control(&mut t);
@@ -225,7 +238,6 @@ fn audit() {
             sheet.add(&stage(&mut t));
             t.click(rf_testkit::text("Reduced motion"));
             t.frame();
-            let name = format!("{}-{}", d.id.replace('/', "-"), if scheme == Scheme::Dark { "dark" } else { "light" });
             let dir = out_dir();
             let _ = std::fs::create_dir_all(&dir);
             sheet.surface.write_png(&dir.join(format!("{name}.png"))).unwrap();

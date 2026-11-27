@@ -276,3 +276,48 @@ fn pictures() {
     t.advance(0.3);
     t.save_png(&out.join("stress.png"));
 }
+
+/// Transforms in the frame's list that are marked as moving (their text is
+/// drawn as a scaled picture, not sharp).
+fn moving_transforms(t: &mut TestApp<App>) -> usize {
+    let (w, h) = showcase::SIZE;
+    let (dl, _) = t.ui.prepare_frame(w, h);
+    dl.flatten().cmds.iter().filter(|c| matches!(c, renderfi::Cmd::PushTransform { animating: true, .. })).count()
+}
+
+/// The card component under the pointer grows to scale(1.02) and stays:
+/// when the transition ends, its transform is still, so its text is drawn
+/// sharp at the new scale again.
+#[test]
+fn a_transform_at_rest_is_drawn_sharp() {
+    let mut t = open_app();
+    open_demo(&mut t, "components/card");
+    t.advance(1.0);
+    t.hover(css(".copy promo-card.try"));
+    t.advance(0.1);
+    assert!(moving_transforms(&mut t) > 0, "the card grows");
+    t.advance(1.0);
+    t.frame();
+    assert_eq!(moving_transforms(&mut t), 0, "the card is still");
+}
+
+/// The heights of the first accordion body while it opens: they only grow,
+/// and the last is the height it rests at (it does not open too far and
+/// shrink back).
+#[test]
+fn the_accordion_opens_without_overshoot() {
+    let mut t = open_app();
+    open_demo(&mut t, "transitions/accordion");
+    let body = t.ui.select(".copy .body").unwrap()[0];
+    t.click(css(".copy .head.try"));
+    let mut heights = Vec::new();
+    for _ in 0..40 {
+        t.advance(1.0 / 60.0);
+        heights.push(t.ui.layout(body).unwrap().rect.height);
+    }
+    let rest = *heights.last().unwrap();
+    for w in heights.windows(2) {
+        assert!(w[1] >= w[0] - 0.01, "the body shrinks while it opens: {heights:?}");
+    }
+    assert!(heights.iter().all(|&h| h <= rest + 0.01), "the body opens past its height {rest}: {heights:?}");
+}
