@@ -571,12 +571,14 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                         return Err(format!(" {}({}): a returned string names its length (add len=)", f.name, p.name));
                     }
                 }
-                // a callback parameter is followed by the user data it gets back, so a
-                // binding can route the call to a closure of its language
+                // a callback parameter is followed by the user data it gets back (or
+                // shares the one of an earlier callback), so a binding can route the
+                // call to a closure of its language
                 if !callback {
+                    let user_data = |p: &Param| p.ty.base == "void" && p.ty.ptr == 1 && p.name.to_lowercase().ends_with("userdata");
                     for (i, p) in f.params.iter().enumerate() {
                         let is_callback = callbacks.contains(&p.ty.base) && p.ty.ptr == 0;
-                        if is_callback && f.params.get(i + 1).is_none_or(|n| !(n.ty.base == "void" && n.ty.ptr == 1 && n.name.to_lowercase().ends_with("userdata"))) {
+                        if is_callback && !f.params.get(i + 1).is_some_and(user_data) && !f.params[..i].iter().any(user_data) {
                             return Err(format!(" {}({}): a callback is followed by its void* userData", f.name, p.name));
                         }
                     }

@@ -137,11 +137,12 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO = 32,
     RF_STRUCTURE_TYPE_DIAGNOSTIC = 33,
     RF_STRUCTURE_TYPE_PROPERTY_EVENT = 34,
-    RF_STRUCTURE_TYPE_SCENE_3D = 37,
-    RF_STRUCTURE_TYPE_DRAW_3D = 38,
-    RF_STRUCTURE_TYPE_TARGET_PASS = 39,
-    RF_STRUCTURE_TYPE_UNDO_STATE = 40,
-    RF_STRUCTURE_TYPE_GRID_EVENT = 41,
+    RF_STRUCTURE_TYPE_SCENE_3D = 35,
+    RF_STRUCTURE_TYPE_DRAW_3D = 36,
+    RF_STRUCTURE_TYPE_TARGET_PASS = 37,
+    RF_STRUCTURE_TYPE_UNDO_STATE = 38,
+    RF_STRUCTURE_TYPE_GRID_EVENT = 39,
+    RF_STRUCTURE_TYPE_GRID_COLUMN = 40,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1261,6 +1262,115 @@ typedef struct RfCodeEvent {
 /* Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it. */
 typedef void (RF_CALL *RfWakeFn)(void* userData);
 
+/* What a data-grid column holds: how its cells are drawn and edited. */
+typedef enum RfGridColumnKind {
+    RF_GRID_COLUMN_TEXT = 0, /* Text, edited in a text field. */
+    RF_GRID_COLUMN_NUMBER = 1, /* Numbers, right aligned. */
+    RF_GRID_COLUMN_BOOL = 2, /* A check box. */
+    RF_GRID_COLUMN_CHOICE = 3, /* One of `options`, edited with a drop-down list. */
+    RF_GRID_COLUMN_COLOR = 4, /* A color swatch, edited with the color picker. */
+    RF_GRID_COLUMN_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfGridColumnKind;
+
+/* Options of a data-grid column. */
+typedef enum RfGridColumnFlagBits {
+    RF_GRID_COLUMN_READ_ONLY_BIT = 0x00000001, /* Cells cannot be edited. */
+    RF_GRID_COLUMN_NOT_SORTABLE_BIT = 0x00000002, /* A click on the header does not sort. */
+    RF_GRID_COLUMN_THOUSANDS_BIT = 0x00000004, /* Numbers group their digits in threes: 1,234,567. */
+    RF_GRID_COLUMN_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfGridColumnFlagBits;
+typedef uint32_t RfGridColumnFlags;
+
+/* One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs. */
+typedef struct RfGridColumn {
+    RfStructureType sType;
+    const void* pNext;
+    const char* key; /* The field name of the column in each RfRow. */
+    size_t keyLength;
+    const char* title; /* The header text. */
+    size_t titleLength;
+    RfGridColumnKind kind;
+    RfGridColumnFlags flags;
+    float width; /* The first width in pixels; 0: the default. */
+    int32_t precision; /* NUMBER: digits after the point. */
+    const char* options; /* CHOICE: the texts, as 'a|b|c'. Else NULL. */
+    size_t optionsLength;
+    const char* prefix; /* NUMBER: text before the number, like '$', or NULL. */
+    size_t prefixLength;
+    const char* suffix; /* NUMBER: text after the number, like ' kg', or NULL. */
+    size_t suffixLength;
+} RfGridColumn;
+
+/* What an RfGridEvent says the user did in a data grid. */
+typedef enum RfGridEventType {
+    RF_GRID_EVENT_SELECT = 0, /* The selection or the active cell changed (rfDataGridGetSelection). */
+    RF_GRID_EVENT_CHANGE = 1, /* A cell was edited (typed, toggled, pasted, cleared, or rfDataGridSetCell): row, column, value (new) and oldValue. The grid has the new value already. */
+    RF_GRID_EVENT_SORT = 2, /* A header was clicked: column (or 0xFFFFFFFF for none) and sortOrder. The grid sorted itself. */
+    RF_GRID_EVENT_COPY = 3, /* Ctrl+C: put value (text, TSV) on the clipboard. */
+    RF_GRID_EVENT_CUT = 4, /* Ctrl+X: the same, and the cells were cleared. */
+    RF_GRID_EVENT_PASTE = 5, /* Ctrl+V: get the clipboard text and call rfDataGridPaste. */
+    RF_GRID_EVENT_COLUMN_RESIZE = 6, /* The user dragged a column edge: column, value (FLOAT: the width). */
+    RF_GRID_EVENT_COLUMN_MOVE = 7, /* The user dragged column to position index. */
+    RF_GRID_EVENT_GROUP_TOGGLE = 8, /* A group row index was opened or closed (collapsed). */
+    RF_GRID_EVENT_CELL_EDIT = 9, /* The user changed prop `name` of a template cell bound to no column: row, column, value. */
+    RF_GRID_EVENT_CELL_ACTION = 10, /* A widget in a template cell sent the action `name` (it also comes from rfNextAction): row, column. */
+    RF_GRID_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
+} RfGridEventType;
+
+/* How a data grid is sorted. */
+typedef enum RfGridSortOrder {
+    RF_GRID_SORT_NONE = 0, /* The order the rows were given in. */
+    RF_GRID_SORT_ASCENDING = 1,
+    RF_GRID_SORT_DESCENDING = 2,
+    RF_GRID_SORT_ORDER_MAX_ENUM = 0x7FFFFFFF
+} RfGridSortOrder;
+
+/* One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed. */
+typedef struct RfGridEvent {
+    RfStructureType sType;
+    const void* pNext;
+    RfGridEventType type;
+    uint32_t row; /* The grid row, or 0xFFFFFFFF. */
+    uint32_t dataRow; /* The index of that row in the rows given to rfDataGridSetData, or 0xFFFFFFFF. */
+    uint32_t column; /* The source column, or 0xFFFFFFFF. */
+    uint32_t index; /* COLUMN_MOVE: the new position; GROUP_TOGGLE: the group. */
+    RfBool32 collapsed; /* GROUP_TOGGLE: the group is closed now. */
+    RfGridSortOrder sortOrder; /* SORT. */
+    RfValue value; /* CHANGE: the new value; COPY, CUT: the text; COLUMN_RESIZE: the width; CELL_EDIT: the prop's value. String data is valid until the next rfDataGridNextEvent. */
+    RfValue oldValue; /* CHANGE: the value before. */
+    const char* name; /* CELL_EDIT: the prop; CELL_ACTION: the action name. Valid until the next rfDataGridNextEvent. */
+    size_t nameLength;
+} RfGridEvent;
+
+/* A block of cells of a data grid, both ends included: grid rows and column positions on screen. */
+typedef struct RfGridRange {
+    uint32_t row0;
+    uint32_t row1;
+    uint32_t column0;
+    uint32_t column1;
+} RfGridRange;
+
+/* Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked. */
+typedef RfResult (RF_CALL *RfUndoFn)(void* userData, RfBool32 redo);
+
+/* The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData. */
+typedef void (RF_CALL *RfUndoFreeFn)(void* userData);
+
+/* What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'. */
+typedef struct RfUndoState {
+    RfStructureType sType;
+    const void* pNext;
+    RfBool32 canUndo;
+    RfBool32 canRedo;
+    RfBool32 clean; /* The document is as it was at the last rfUndoSetClean. */
+    const char* undoLabel; /* The label of the step rfUndo would take back, or NULL. Valid until the next rfUndo call of any kind. */
+    size_t undoLabelLength;
+    const char* redoLabel; /* The label of the step rfRedo would do again, or NULL. */
+    size_t redoLabelLength;
+    uint32_t undoCount;
+    uint32_t redoCount;
+} RfUndoState;
+
 /* A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. */
 typedef uint64_t RfOwner;
 
@@ -1602,6 +1712,22 @@ typedef RfResult (RF_CALL *PFN_rfLanguageServerSetWakeCallback)(RfContext contex
 typedef RfResult (RF_CALL *PFN_rfCodeEditorStartLanguageServer)(RfContext context, RfNode node, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfCodeEditorStopLanguageServer)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfCodeEditorGetLanguageServerStatus)(RfContext context, RfNode node, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfDataGridSetData)(RfContext context, RfNode grid, const RfGridColumn* pColumns, uint32_t columnCount, const RfRow* pRows, uint32_t rowCount);
+typedef RfResult (RF_CALL *PFN_rfDataGridSetCell)(RfContext context, RfNode grid, uint32_t row, uint32_t column, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfDataGridGetCell)(RfContext context, RfNode grid, uint32_t row, uint32_t column, RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfDataGridGetDataRow)(RfContext context, RfNode grid, uint32_t row, uint32_t* pDataRow);
+typedef RfResult (RF_CALL *PFN_rfDataGridNextEvent)(RfContext context, RfNode grid, RfGridEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfDataGridGetSelection)(RfContext context, RfNode grid, uint32_t* pActiveRow, uint32_t* pActiveColumn, uint32_t* pCount, RfGridRange* pRanges);
+typedef RfResult (RF_CALL *PFN_rfDataGridPaste)(RfContext context, RfNode grid, const char* text, size_t textLength);
+typedef RfResult (RF_CALL *PFN_rfUndoPush)(RfContext context, const char* label, size_t labelLength, uint64_t mergeKey, RfUndoFn callback, void* userData, RfUndoFreeFn freeData, RfBool32 applyNow);
+typedef RfResult (RF_CALL *PFN_rfUndo)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfRedo)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfUndoSeal)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfUndoBeginGroup)(RfContext context, const char* label, size_t labelLength);
+typedef RfResult (RF_CALL *PFN_rfUndoEndGroup)(RfContext context, RfBool32 cancel);
+typedef RfResult (RF_CALL *PFN_rfUndoSetClean)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfUndoClear)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfUndoGetState)(RfContext context, RfUndoState* pState);
 typedef RfResult (RF_CALL *PFN_rfCreateOwner)(RfContext context, const char* name, size_t nameLength, RfOwner* pOwner);
 typedef RfResult (RF_CALL *PFN_rfDestroyOwner)(RfContext context, RfOwner owner);
 typedef RfResult (RF_CALL *PFN_rfSetCurrentOwner)(RfContext context, RfOwner owner, RfOwner* pPrevious);
@@ -2656,6 +2782,85 @@ RF_API RfResult RF_CALL rfCodeEditorStopLanguageServer(RfContext context, RfNode
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfCodeEditorGetLanguageServerStatus(RfContext context, RfNode node, const char** pText, size_t* pLength);
+
+/* Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets. [thread: owner] [feature: widgets]
+ * grid (in): A data-grid node.
+ * pColumns (in, len=columnCount)
+ * pRows (in, len=rowCount, optional)
+ */
+RF_API RfResult RF_CALL rfDataGridSetData(RfContext context, RfNode grid, const RfGridColumn* pColumns, uint32_t columnCount, const RfRow* pRows, uint32_t rowCount);
+
+/* Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit. [thread: owner] [feature: widgets]
+ * row (in): A grid row.
+ * column (in): A source column.
+ */
+RF_API RfResult RF_CALL rfDataGridSetCell(RfContext context, RfNode grid, uint32_t row, uint32_t column, const RfValue* pValue);
+
+/* Read a cell. String data is valid until the next rfDataGridGetCell. [thread: owner, read] [feature: widgets]
+ * row (in): A grid row.
+ * pValue (out)
+ */
+RF_API RfResult RF_CALL rfDataGridGetCell(RfContext context, RfNode grid, uint32_t row, uint32_t column, RfValue* pValue);
+
+/* The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows). [thread: owner, read] [feature: widgets]
+ * pDataRow (out)
+ */
+RF_API RfResult RF_CALL rfDataGridGetDataRow(RfContext context, RfNode grid, uint32_t row, uint32_t* pDataRow);
+
+/* Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle). [thread: owner] [feature: widgets]
+ * pEvent (out)
+ */
+RF_API RfResult RF_CALL rfDataGridNextEvent(RfContext context, RfNode grid, RfGridEvent* pEvent);
+
+/* The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array. [thread: owner, read] [feature: widgets]
+ * pActiveRow (out, optional): The grid row of the active cell, or 0xFFFFFFFF.
+ * pActiveColumn (out, optional): Its source column, or 0xFFFFFFFF.
+ * pCount (inout)
+ * pRanges (out, len=pCount, optional)
+ */
+RF_API RfResult RF_CALL rfDataGridGetSelection(RfContext context, RfNode grid, uint32_t* pActiveRow, uint32_t* pActiveColumn, uint32_t* pCount, RfGridRange* pRanges);
+
+/* Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE. [thread: owner] [feature: widgets]
+ * text (in, len=textLength)
+ */
+RF_API RfResult RF_CALL rfDataGridPaste(RfContext context, RfNode grid, const char* text, size_t textLength);
+
+/* Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. [thread: owner]
+ * label (in, len=labelLength): What an Edit menu shows after 'Undo': 'Move Cube' (or a language key).
+ * mergeKey (in): 0: never merge.
+ * userData (in, optional): Passed to callback and to freeData.
+ * freeData (in, optional): Called once when the step is dropped. NULL: nothing to free.
+ * applyNow (in): 1: call callback(userData, 1) now. 0: the change happened already (a widget changed its value).
+ */
+RF_API RfResult RF_CALL rfUndoPush(RfContext context, const char* label, size_t labelLength, uint64_t mergeKey, RfUndoFn callback, void* userData, RfUndoFreeFn freeData, RfBool32 applyNow);
+
+/* Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo. [thread: owner] */
+RF_API RfResult RF_CALL rfUndo(RfContext context);
+
+/* Do the step taken back last again. RF_EMPTY when there is nothing to redo. [thread: owner] */
+RF_API RfResult RF_CALL rfRedo(RfContext context);
+
+/* The newest step takes no more merges (a drag ended, a field lost the focus). [thread: owner] */
+RF_API RfResult RF_CALL rfUndoSeal(RfContext context);
+
+/* Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step. [thread: owner]
+ * label (in, len=labelLength)
+ */
+RF_API RfResult RF_CALL rfUndoBeginGroup(RfContext context, const char* label, size_t labelLength);
+
+/* End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open. [thread: owner] */
+RF_API RfResult RF_CALL rfUndoEndGroup(RfContext context, RfBool32 cancel);
+
+/* The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it. [thread: owner] */
+RF_API RfResult RF_CALL rfUndoSetClean(RfContext context);
+
+/* Drop every step (a new document). The state is clean. [thread: owner] */
+RF_API RfResult RF_CALL rfUndoClear(RfContext context);
+
+/* What can be undone and redone, with the labels, and whether the document is clean. [thread: owner, read]
+ * pState (out)
+ */
+RF_API RfResult RF_CALL rfUndoGetState(RfContext context, RfUndoState* pState);
 
 /* Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner. [thread: owner]
  * name (in, len=nameLength): Shown in diagnostics, e.g. 'terrain-tools'.

@@ -86,11 +86,12 @@ public enum StructureType: Int32 {
     case nativeWidgetInspectInfo = 32
     case diagnostic = 33
     case propertyEvent = 34
-    case scene3d = 37
-    case draw3d = 38
-    case targetPass = 39
-    case undoState = 40
-    case gridEvent = 41
+    case scene3d = 35
+    case draw3d = 36
+    case targetPass = 37
+    case undoState = 38
+    case gridEvent = 39
+    case gridColumn = 40
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -836,6 +837,75 @@ public enum CodeEventType: Int32 {
     public init?(_ c: RfCodeEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// What a data-grid column holds: how its cells are drawn and edited.
+public enum GridColumnKind: Int32 {
+    /// Text, edited in a text field.
+    case text = 0
+    /// Numbers, right aligned.
+    case number = 1
+    /// A check box.
+    case bool = 2
+    /// One of `options`, edited with a drop-down list.
+    case choice = 3
+    /// A color swatch, edited with the color picker.
+    case color = 4
+    /// The C value, for the C functions.
+    public var c: RfGridColumnKind { RfGridColumnKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfGridColumnKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Options of a data-grid column.
+public struct GridColumnFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let readOnly = GridColumnFlags(rawValue: 1)
+    public static let notSortable = GridColumnFlags(rawValue: 2)
+    public static let thousands = GridColumnFlags(rawValue: 4)
+}
+
+/// What an RfGridEvent says the user did in a data grid.
+public enum GridEventType: Int32 {
+    /// The selection or the active cell changed (rfDataGridGetSelection).
+    case select = 0
+    /// A cell was edited (typed, toggled, pasted, cleared, or rfDataGridSetCell): row, column, value (new) and oldValue. The grid has the new value already.
+    case change = 1
+    /// A header was clicked: column (or 0xFFFFFFFF for none) and sortOrder. The grid sorted itself.
+    case sort = 2
+    /// Ctrl+C: put value (text, TSV) on the clipboard.
+    case copy = 3
+    /// Ctrl+X: the same, and the cells were cleared.
+    case cut = 4
+    /// Ctrl+V: get the clipboard text and call rfDataGridPaste.
+    case paste = 5
+    /// The user dragged a column edge: column, value (FLOAT: the width).
+    case columnResize = 6
+    /// The user dragged column to position index.
+    case columnMove = 7
+    /// A group row index was opened or closed (collapsed).
+    case groupToggle = 8
+    /// The user changed prop `name` of a template cell bound to no column: row, column, value.
+    case cellEdit = 9
+    /// A widget in a template cell sent the action `name` (it also comes from rfNextAction): row, column.
+    case cellAction = 10
+    /// The C value, for the C functions.
+    public var c: RfGridEventType { RfGridEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfGridEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How a data grid is sorted.
+public enum GridSortOrder: Int32 {
+    /// The order the rows were given in.
+    case none = 0
+    case ascending = 1
+    case descending = 2
+    /// The C value, for the C functions.
+    public var c: RfGridSortOrder { RfGridSortOrder(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfGridSortOrder) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// How bad a diagnostic is.
 public enum Severity: Int32 {
     /// For the log.
@@ -971,6 +1041,9 @@ public typealias FrameHandler = (OpaquePointer?) -> RfBool32
 
 /// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it.
 public typealias WakeHandler = () -> Void
+
+/// Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked.
+public typealias UndoHandler = (RfBool32) -> RfResult
 
 /// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it.
 public typealias TargetRenderHandler = (UnsafePointer<RfTargetPass>?) -> Void
@@ -1959,6 +2032,105 @@ public final class Context {
         let res__ = try check(rfCodeEditorGetLanguageServerStatus(handle, node.handle, &pText_, &pText_n), "rfCodeEditorGetLanguageServerStatus")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets.
+    @discardableResult public func dataGridSetData(_ grid: Node, _ pColumns: [RfGridColumn], _ pRows: [RfRow]) throws -> Int32 {
+        let res__ = try check(rfDataGridSetData(handle, grid.handle, pColumns, UInt32(truncatingIfNeeded: pColumns.count), pRows, UInt32(truncatingIfNeeded: pRows.count)), "rfDataGridSetData")
+        return res__
+    }
+
+    /// Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit.
+    @discardableResult public func dataGridSetCell(_ grid: Node, _ row: UInt32, _ column: UInt32, _ pValue: RfValue) throws -> Int32 {
+        var pValue_ = pValue
+        let res__ = try check(rfDataGridSetCell(handle, grid.handle, row, column, &pValue_), "rfDataGridSetCell")
+        return res__
+    }
+
+    /// Read a cell. String data is valid until the next rfDataGridGetCell.
+    public func dataGridGetCell(_ grid: Node, _ row: UInt32, _ column: UInt32) throws -> RfValue {
+        var pValue_ = RfValue()
+        let res__ = try check(rfDataGridGetCell(handle, grid.handle, row, column, &pValue_), "rfDataGridGetCell")
+        _ = res__
+        return pValue_
+    }
+
+    /// The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows).
+    public func dataGridGetDataRow(_ grid: Node, _ row: UInt32) throws -> UInt32 {
+        var pDataRow_ = UInt32()
+        let res__ = try check(rfDataGridGetDataRow(handle, grid.handle, row, &pDataRow_), "rfDataGridGetDataRow")
+        _ = res__
+        return pDataRow_
+    }
+
+    /// Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle).
+    public func dataGridNextEvent(_ grid: Node) throws -> RfGridEvent {
+        var pEvent_ = RfGridEvent()
+        pEvent_.sType = RF_STRUCTURE_TYPE_GRID_EVENT
+        let res__ = try check(rfDataGridNextEvent(handle, grid.handle, &pEvent_), "rfDataGridNextEvent")
+        _ = res__
+        return pEvent_
+    }
+
+    // rfDataGridGetSelection: not wrapped by the rules, call the C function.
+    /// Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
+    @discardableResult public func dataGridPaste(_ grid: Node, _ text: String) throws -> Int32 {
+        let text_ = Array(text.utf8CString)
+        let res__ = try check(rfDataGridPaste(handle, grid.handle, text_, text_.count - 1), "rfDataGridPaste")
+        return res__
+    }
+
+    // rfUndoPush: not wrapped by the rules, call the C function.
+    /// Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
+    @discardableResult public func undo() throws -> Int32 {
+        let res__ = try check(rfUndo(handle), "rfUndo")
+        return res__
+    }
+
+    /// Do the step taken back last again. RF_EMPTY when there is nothing to redo.
+    @discardableResult public func redo() throws -> Int32 {
+        let res__ = try check(rfRedo(handle), "rfRedo")
+        return res__
+    }
+
+    /// The newest step takes no more merges (a drag ended, a field lost the focus).
+    @discardableResult public func undoSeal() throws -> Int32 {
+        let res__ = try check(rfUndoSeal(handle), "rfUndoSeal")
+        return res__
+    }
+
+    /// Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step.
+    @discardableResult public func undoBeginGroup(_ label: String) throws -> Int32 {
+        let label_ = Array(label.utf8CString)
+        let res__ = try check(rfUndoBeginGroup(handle, label_, label_.count - 1), "rfUndoBeginGroup")
+        return res__
+    }
+
+    /// End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open.
+    @discardableResult public func undoEndGroup(_ cancel: RfBool32) throws -> Int32 {
+        let res__ = try check(rfUndoEndGroup(handle, cancel), "rfUndoEndGroup")
+        return res__
+    }
+
+    /// The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it.
+    @discardableResult public func undoSetClean() throws -> Int32 {
+        let res__ = try check(rfUndoSetClean(handle), "rfUndoSetClean")
+        return res__
+    }
+
+    /// Drop every step (a new document). The state is clean.
+    @discardableResult public func undoClear() throws -> Int32 {
+        let res__ = try check(rfUndoClear(handle), "rfUndoClear")
+        return res__
+    }
+
+    /// What can be undone and redone, with the labels, and whether the document is clean.
+    public func undoGetState() throws -> RfUndoState {
+        var pState_ = RfUndoState()
+        pState_.sType = RF_STRUCTURE_TYPE_UNDO_STATE
+        let res__ = try check(rfUndoGetState(handle, &pState_), "rfUndoGetState")
+        _ = res__
+        return pState_
     }
 
     /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner.
