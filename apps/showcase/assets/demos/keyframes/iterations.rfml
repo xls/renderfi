@@ -1,0 +1,7 @@
+<box class="demo k-iter">
+  <text class="hint">Press Replay to run the counted ones again.</text>
+  <box class="lane"><text class="name">infinite</text><box class="track"><box class="block a"/></box></box>
+  <box class="lane"><text class="name">infinite alternate</text><box class="track"><box class="block b"/></box></box>
+  <box class="lane"><text class="name">2 forwards</text><box class="track"><box class="block c"/></box></box>
+  <box class="lane"><text class="name">3</text><box class="track"><box class="block d"/></box></box>
+</box>

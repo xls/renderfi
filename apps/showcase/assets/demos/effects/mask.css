@@ -1,0 +1,9 @@
+/* mask-image: a gradient fades the end of a list, and a moving mask
+   sweeps a shine across a title. */
+.e-mask .list { flex-direction: column; width: 300; height: 180; overflow: hidden; border-radius: 8; background-color: var(--panel);
+                mask-image: linear-gradient(to bottom, black 60%, transparent) }
+.e-mask .line { height: 30; padding: 0 12; align-items: center; flex-shrink: 0 }
+.e-mask .shine { font-size: 32; font-weight: bold;
+                 mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.4) 30%, black 50%, rgba(0, 0, 0, 0.4) 70%);
+                 mask-size: 200% 100%; animation: e-mask-sweep 2s linear infinite }
+@keyframes e-mask-sweep { from { mask-position: 100% 0 } to { mask-position: -100% 0 } }

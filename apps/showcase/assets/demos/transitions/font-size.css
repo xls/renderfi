@@ -1,0 +1,7 @@
+/* font-size transitions; the text is laid out again in every frame. */
+.t-font .words { flex-direction: column; gap: 6; height: 180 }
+.t-font .word { font-size: 14; transition: font-size 500ms ease-out }
+.t-font .word.b { transition: font-size 500ms ease-out 80ms }
+.t-font .word.c { transition: font-size 500ms ease-out 160ms }
+.t-font:has(.switch.on) .word { font-size: 36 }
+.t-font .word:hover { font-size: 28 }

@@ -1,0 +1,8 @@
+<box class="demo k-spinner">
+  <text class="hint">Three loaders, all CSS. The turning wheel is a transform animation: the compositor moves it, nothing is laid out.</text>
+  <box class="row">
+    <box class="cell"><box class="wheel"><box class="dot"/><box class="dot b"/><box class="dot c"/><box class="dot d"/></box><text class="label">rotate</text></box>
+    <box class="cell"><box class="dots"><box/><box/><box/></box><text class="label">opacity, delays</text></box>
+    <box class="cell"><box class="bars"><box/><box/><box/><box/></box><text class="label">height, alternate</text></box>
+  </box>
+</box>

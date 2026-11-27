@@ -1,0 +1,14 @@
+/* A staggered entrance: every row has the same animation with a longer
+   delay. The rows start hidden; `forwards` keeps the end state. */
+.k-stagger .list { flex-direction: column; gap: 6; width: 360 }
+.k-stagger .item { height: 34; padding: 0 12; align-items: center; border-radius: 6;
+                   background-color: var(--panel); opacity: 0; transform: translateX(-40px);
+                   animation: k-stagger-in 450ms ease-out forwards }
+.k-stagger .item:nth-child(2) { animation: k-stagger-in 450ms ease-out 80ms forwards }
+.k-stagger .item:nth-child(3) { animation: k-stagger-in 450ms ease-out 160ms forwards }
+.k-stagger .item:nth-child(4) { animation: k-stagger-in 450ms ease-out 240ms forwards }
+.k-stagger .item:nth-child(5) { animation: k-stagger-in 450ms ease-out 320ms forwards }
+.k-stagger .item:nth-child(6) { animation: k-stagger-in 450ms ease-out 400ms forwards }
+@keyframes k-stagger-in { to { opacity: 1; transform: translateX(0px) } }
+/* with reduced motion the rows are simply there */
+.reduce-motion .k-stagger .item { opacity: 1; transform: none }

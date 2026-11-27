@@ -1,0 +1,122 @@
+# The showcase app
+
+`apps/showcase` shows every CSS animation, transition and visual effect that renderfi supports. Each demo runs live on a stage, and its CSS and markup are in code editors below the stage. When you edit them, the stage changes as you type.
+
+```sh
+cargo run --release -p showcase
+RF_DEMO=keyframes/spinner cargo run --release -p showcase   # open one demo at the start
+```
+
+## What is in it
+
+The list at the left has the demos in groups:
+
+| group | demos |
+|---|---|
+| Transitions | colours, an accordion (`height` to and from `auto`), padding, border-radius, border-width and opacity, transforms, `transform-origin`, `font-size`, `gap` and `flex-grow`, every easing side by side (`ease`, `linear`, `cubic-bezier` presets, `steps()`), springs with `linear()` |
+| Keyframes | loading spinners, pulse, bounce, shake, typewriter (`steps`), marquee, a staggered entrance (delays), iteration counts (`infinite`, `alternate`, `forwards`), a chain of animations |
+| Hover and press | buttons that lift, sink and ripple, with focus rings; cards that lift, tilt and zoom |
+| Layout motion | a grid that reflows when a filter hides cards, `order`, a tree that slides open |
+| Scrolling | a snapping carousel, smooth `scroll_into_view`, sticky headers, parallax layers, overscroll and the rubber band |
+| Text | decorations, ellipsis, multi-column flow, colour cycling, emoji and right-to-left text |
+| Modern CSS | `:has()`, `::before` and `::after`, container queries with a drag handle, `clamp()`, `aspect-ratio` |
+| Components | a card component with props, scoped style and `::part()` |
+| Effects | glass (`backdrop-filter`), filters, blend modes, masks, `clip-path`, a 3D card flip, a cube, cover flow, a morph, gradients, shadows, borders and outline, text shadows, font weights |
+
+Some demos use CSS that is still being merged (the effects work, `linear()` easing). The app tries each such demo when it starts, in a UI of its own. When this build gives an error or a warning for the demo's CSS or markup, the demo shows a card that names the missing work, with the problems, in place of a broken picture. The list marks it "soon". When the work lands, the same demo lights up with no change to the app. You can still read and edit its CSS: when an edit makes it work, the stage shows it.
+
+## The controls
+
+| control | what it does |
+|---|---|
+| Replay | builds the demo again, so one-shot animations (an entrance, a chain) run again |
+| Reset | puts back the demo's own CSS and markup |
+| Speed | runs the UI clock from 0.1x to 2x: every animation, transition and scroll glide in the window slows down or speeds up |
+| Stress | shows the demo 50, 200 or 500 times, each copy scaled down, to see that the frame rate holds |
+| Reduced motion | what a user who asks the system for less motion sees: scrolls jump, and the demos' animations and transitions stop, unless a demo says what to do instead |
+| Profiler | the profiler (also Ctrl+Shift+P): the time of each frame, per part |
+| skin, Dark | the skin of the widgets and its dark or light side, as in the skins gallery |
+
+The line at the top right shows the frame rate, the time of the last frame, the number of copies and the number of nodes on the stage. `RF_SHOW_FPS=1` adds the frame rate overlay of rf-app. In a debug build (or with `RF_MODE=debug`), Ctrl+Shift+C picks an element for the inspector and Ctrl+Shift+E starts the layout editor.
+
+Try the stress switch on a demo that animates only `transform` and `opacity` (the spinners, the parallax, the marquee). Such animations are nearly free: the compositing layers move the picture that was already drawn, and nothing is styled or laid out again. A demo that animates `width`, `height` or `font-size` lays out again in every frame, so its cost grows with the number of copies.
+
+## Editing
+
+The CSS tab is the demo's stylesheet. An edit applies 0.3 seconds after the last key (on the clock at the current speed): the app calls `ui.set_stylesheet("demo", css)`.
+
+- A sheet that does not parse changes nothing: the problems show as marks in the editor and in the status line, and the last good sheet stays on the stage.
+- A property or value this build does not know is a warning (`ui.take_warnings()`): the status line shows it. Each warning is reported once per run.
+
+The Markup tab is the demo's markup. An edit builds the stage again: errors show in the editor and the status line, and the old stage stays until the markup is right.
+
+## How a demo works
+
+A demo is two files in `apps/showcase/assets/demos/<group>/`: `name.css` and `name.rfml`. The markup has one root, by custom a `box` with the classes `demo` and a short name of the demo, and the CSS starts every selector with that name, so the demo styles nothing outside its stage:
+
+```html
+<box class="demo k-pulse">
+  <box class="ring"/>
+</box>
+```
+
+```css
+.k-pulse .ring { width: 40; height: 40; border-radius: 20; animation: k-pulse-ring 1.6s ease-out infinite }
+@keyframes k-pulse-ring { from { transform: scale(1); opacity: 1 } to { transform: scale(2.4); opacity: 0 } }
+```
+
+Give the keyframes a name with the same start too: `@keyframes` names are the same for the whole UI.
+
+The app's sheet gives `.demo` a column layout with padding and gaps, and the classes `row`, `col`, `label` and `hint`. The skin's variables (`--fg`, `--muted`, `--panel`, `--line`, `--accent`, `--accent-fg`) follow the skin and its dark or light side.
+
+A demo has no code. Its markup sends three actions that the app answers:
+
+| action | what the app does |
+|---|---|
+| `on-click="toggle"` | toggles the class `on` on the node |
+| `on-click="pick"` | puts the class `on` on the node and takes it from its siblings |
+| `on-click="scroll:.row-30"` | glides the first node that matches the selector, in the same copy of the demo, into view |
+
+The CSS does the rest. Rules such as `.switch.on + .body`, `.demo:has(.switch.on) .card` or `.head.on + .body { height: auto }` follow the class, and transitions make the change move:
+
+```html
+<box class="demo t-color">
+  <button class="switch try" on-click="toggle"><text>Change the colours</text></button>
+  <box class="swatch"><text>background-color</text></box>
+</box>
+```
+
+```css
+.t-color .swatch { background-color: var(--panel); transition: background-color 700ms ease }
+.t-color:has(.switch.on) .swatch { background-color: #e5534b }
+```
+
+Mark the main control (or the element to hover) with the class `try`: the tests click it before they look at the picture. Do not rely on `id`s in a demo, because the stress switch makes many copies of it. A `splitter` that names an `id` still works on the first copy.
+
+With reduced motion the stage has the class `reduce-motion`, and the app's sheet stops every animation and transition below it with `!important`. A demo can do something gentler instead, with a rule that weighs more:
+
+```css
+.reduce-motion .t-accordion .body { transition: opacity 200ms linear !important }
+```
+
+## Adding a demo
+
+1. Write `apps/showcase/assets/demos/<group>/<name>.css` and `<name>.rfml`. The group is one of the folders in `GROUPS` in `apps/showcase/src/demos.rs`, or a new one you add there.
+2. Add a line to `DEMOS` in the same file: `live("<group>/<name>", "Title", "one line about it")`. For a demo that uses CSS that is still being merged, write `waits(..., "the work it needs")` instead: it shows the card until this build has that CSS.
+3. Run `cargo test --release -p showcase`. The test `every_demo_runs_without_warnings_and_moves` opens every demo, clicks its `.try` element, steps the clock and fails when the demo gives a CSS warning or its picture does not change over time. A demo that is not `waits` must work on this build.
+
+The files are in the binary (`build.rs` embeds `assets/` with rf-bundle). While you work on a demo, `RF_ASSETS_DIR=apps/showcase/assets` reads them from the folder instead, and Reset loads your new version.
+
+## The tests
+
+`apps/showcase/tests/showcase.rs` drives the app headless with `rf-testkit`:
+
+- every demo opens, has no CSS warnings, does not panic and changes its picture over time; demos that wait show their card;
+- golden frames (`tests/golden`: a text of the stage's nodes and a pixel hash, no PNG files) of the easings, the spinner, the filtered grid and the container queries at fixed times;
+- typing into the CSS editor applies the CSS after the pause, shows a warning and a parse error, and Reset puts the demo's CSS back;
+- a broken markup edit shows its problem;
+- the stress switch makes 200 copies and back;
+- reduced motion stops the pictures and the switch turns them on again;
+- the filter of the list.
+
+Run them with `cargo test --release -p showcase`. After a change that is meant to change the golden frames, run them with `RF_BLESS=1` once to store the new ones.

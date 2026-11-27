@@ -1,0 +1,6 @@
+/* A component with props, animated by its own scoped style. The page
+   reaches inside through ::part() and CSS variables: here it gives every
+   card's price its colour, and the second card a tint of its own. */
+promo-card::part(price) { color: #3fb950 }
+promo-card.sale { --tint: #e5534b }
+promo-card.sale::part(price) { color: #e5534b }

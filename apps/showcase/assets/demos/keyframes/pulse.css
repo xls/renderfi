@@ -1,0 +1,12 @@
+/* Pulse: scale and opacity in one keyframes rule; a ring that grows and
+   fades behind a dot. */
+.k-pulse .cell { width: 160; height: 140; align-items: center; justify-content: center;
+                 border-radius: 8; background-color: var(--panel) }
+.k-pulse .ring { position: absolute; width: 40; height: 40; border-radius: 20; border-width: 3;
+                 border-color: var(--accent); animation: k-pulse-ring 1.6s ease-out infinite }
+.k-pulse .dot { width: 40; height: 40; border-radius: 20; background-color: var(--accent) }
+.k-pulse .heart { width: 60; height: 60; border-radius: 12; background-color: #e5534b;
+                  animation: k-pulse-beat 1s ease-in-out infinite }
+@keyframes k-pulse-ring { from { transform: scale(1); opacity: 1 } to { transform: scale(2.4); opacity: 0 } }
+@keyframes k-pulse-beat { from { transform: scale(1) } 15% { transform: scale(1.18) } 30% { transform: scale(1) }
+                          45% { transform: scale(1.12) } 60% { transform: scale(1) } to { transform: scale(1) } }

@@ -1,0 +1,11 @@
+<box class="demo t-accordion">
+  <text class="hint">Open and close the sections: height goes from 0 to auto and back.</text>
+  <box class="sections">
+    <button class="head try" on-click="toggle"><text class="arrow">&gt;</text><text>What is renderfi?</text></button>
+    <box class="body"><text>A UI library for Rust that draws with the GPU. You write markup and CSS; the core does layout, style, text and animation.</text></box>
+    <button class="head" on-click="toggle"><text class="arrow">&gt;</text><text>Do transitions cost code?</text></button>
+    <box class="body"><text>No. The core runs every transition and animation. No script runs per frame, and an idle UI does no work at all.</text></box>
+    <button class="head" on-click="toggle"><text class="arrow">&gt;</text><text>Why does the padding not jump?</text></button>
+    <box class="body"><text>The end height is measured with the end values of all transitions that start together, so the padding and the height arrive at the same time.</text></box>
+  </box>
+</box>

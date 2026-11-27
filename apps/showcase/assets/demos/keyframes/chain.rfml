@@ -1,0 +1,4 @@
+<box class="demo k-chain">
+  <text class="hint">Right, then down, then a turn: three animations in a row. Press Replay to run them again.</text>
+  <box class="stage"><box class="box"/><box class="box box2"/></box>
+</box>

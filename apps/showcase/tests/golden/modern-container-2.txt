@@ -1,0 +1,16 @@
+box.copies 220 81 1060x434 o1.00
+  box.copy 220 81 1060x434 o1.00
+    box.copy-in 220 81 1060x434 o1.00
+      box.demo m-cq 220 81 1060x434 o1.00
+        text.hint 238 99 1024x15 o1.00
+        button.narrow try on 238 128 1024x24 o1.00
+          text. 707 132 86x17 o1.00
+        box.frame 238 166 1024x230 o1.00
+          box.area 238 166 200x230 o1.00
+            box.card 248 176 180x210 o1.00
+              box.art 258 186 160x60 o1.00
+              box.text 258 254 160x122 o1.00
+                text.h 258 254 160x17 o1.00
+                text. 258 275 160x33 o1.00
+                text.more 258 254 0x0 o1.00
+          splitter.handle 442 166 8x5 o1.00

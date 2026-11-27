@@ -26,6 +26,7 @@ cargo run --release -p rf-timeline --example timeline   # the timeline editor: P
 cargo run --release -p rf-charts --example charts       # every chart kind, dark and light, and 1M points zoomed
 cargo run --release -p rf-markdown --example markdown   # the guide's README as Markdown, and a 5,000-line edit timing
 cargo run --release -p rf-platform --example window     # raw window + input test
+cargo run --release -p showcase                         # every CSS animation, transition and effect, with its CSS to edit live
 cargo run --release -p vterm                            # a terminal emulator running your shell
 cargo run --release -p vterm --example headless         # PNGs of canned terminal output -> out/vterm.png
 cargo run --release -p vterm --example bench            # frame cost of 200x60 full-screen updates
@@ -122,6 +123,7 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-charts` | `<chart>`: line, area, bar, stacked bar, scatter, pie, donut and sparkline charts; zoom, tooltips, a million points per series |
 | `crates/rf-markdown` | `<markdown>`: a CommonMark subset parser and a viewer that rebuilds only the changed blocks |
 | `apps/modeler` | the modeler demo app |
+| `apps/showcase` | the showcase: every CSS animation, transition and effect, live, with its CSS and markup in editors ([guide](docs/guide/showcase.md)) |
 | `crates/rf-term` | terminal emulation: VT parser, screen model, key encoding, Linux pty |
 | `crates/rf-app` | glue for apps in a native window: Vulkan with CPU fallback, input mapping |
 | `apps/vterm` | a terminal emulator on renderfi (one text node per row, spans per color run) |

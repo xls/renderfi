@@ -1,0 +1,10 @@
+/* Sticky headers: each letter stays at the top while its section
+   scrolls under it, and is pushed away by the next one. The move is made
+   when the picture is drawn: scrolling lays out nothing. */
+.s-sticky .list { flex-direction: column; width: 320; height: 280; overflow: scroll; scroll-behavior: smooth;
+                  border-radius: 8; background-color: var(--panel) }
+.s-sticky .section { flex-direction: column; flex-shrink: 0 }
+.s-sticky .letter { position: sticky; top: 0; height: 26; padding: 0 12; align-items: center;
+                    background-color: var(--header); border-width: 0 }
+.s-sticky .letter text { font-weight: bold; color: var(--accent) }
+.s-sticky .person { height: 34; padding: 0 16; align-items: center; flex-shrink: 0 }

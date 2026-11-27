@@ -1,0 +1,12 @@
+/* How often and which way: the same keyframes with infinite, alternate,
+   a count of 2 with forwards, and a count of 3 that goes back to the
+   start. */
+.k-iter .lane { flex-direction: row; align-items: center; gap: 12 }
+.k-iter .name { width: 170; font-family: mono; font-size: 12; color: var(--muted) }
+.k-iter .track { width: 360; height: 22; border-radius: 4; background-color: var(--panel) }
+.k-iter .block { position: absolute; left: 0; top: 0; width: 22; height: 22; border-radius: 4; background-color: var(--accent) }
+.k-iter .a { animation: k-iter-go 1.5s ease-in-out infinite }
+.k-iter .b { animation: k-iter-go 1.5s ease-in-out infinite alternate }
+.k-iter .c { animation: k-iter-go 1.5s ease-in-out 2 forwards }
+.k-iter .d { animation: k-iter-go 1.5s ease-in-out 3 }
+@keyframes k-iter-go { from { left: 0% } to { left: calc(100% - 22px) } }

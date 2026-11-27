@@ -1,0 +1,7 @@
+<box class="demo k-shake">
+  <text class="hint">The wrong password shakes. Press Replay to run it from the start.</text>
+  <box class="col">
+    <box class="field"><text>hunter2</text></box>
+    <text class="error">That is not the password.</text>
+  </box>
+</box>

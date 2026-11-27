@@ -1,0 +1,8 @@
+<box class="demo i-cards">
+  <text class="hint">Move the pointer over the cards.</text>
+  <box class="grid">
+    <box class="card a try" on-click="toggle"><box class="art"><box/></box><text>Ocean</text></box>
+    <box class="card b" on-click="toggle"><box class="art"><box/></box><text>Forest</text></box>
+    <box class="card c" on-click="toggle"><box class="art"><box/></box><text>Desert</text></box>
+  </box>
+</box>

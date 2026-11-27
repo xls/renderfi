@@ -48,6 +48,7 @@ members = [
     "apps/multiwindow",
     "apps/code",
     "apps/skins",
+    "apps/showcase",
     "bench/renderfi",
 ]
 # The competitor benchmarks are separate Cargo projects with crates.io
