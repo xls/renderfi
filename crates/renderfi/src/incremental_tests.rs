@@ -449,32 +449,37 @@ enum Step {
     Update,
 }
 
-/// Make `steps` again in two new UIs. Gives the first difference found.
+/// The message of a panic.
+fn panic_message(e: Box<dyn std::any::Any + Send>) -> String {
+    e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
+}
+
+/// Make `steps` again in two new UIs. Gives the first difference found
+/// (or the first panic).
 fn replay(steps: &[Step]) -> Option<String> {
-    let (mut inc, mut full) = (new_ui(), new_ui());
-    let root = inc.context().root().unwrap();
-    let (mut a, mut b) = (std::collections::HashMap::from([(root, root)]), std::collections::HashMap::from([(root, root)]));
-    let mut size = (480.0, 600.0);
-    for (i, step) in steps.iter().enumerate() {
-        match step {
-            Step::Op(op) => {
-                let start = size;
-                apply(op, &mut inc, &mut size, Some(&mut a));
-                size = start;
-                apply(op, &mut full, &mut size, Some(&mut b));
-            }
-            Step::Update => {
-                inc.update(size.0, size.1);
-                full.frame.invalidate();
-                full.update(size.0, size.1);
-                let same = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| assert_same(&mut inc, &mut full, &format!("step {i}"))));
-                if let Err(e) = same {
-                    return Some(e.downcast_ref::<String>().cloned().unwrap_or_default());
+    let run = || {
+        let (mut inc, mut full) = (new_ui(), new_ui());
+        let root = inc.context().root().unwrap();
+        let (mut a, mut b) = (std::collections::HashMap::from([(root, root)]), std::collections::HashMap::from([(root, root)]));
+        let mut size = (480.0, 600.0);
+        for (i, step) in steps.iter().enumerate() {
+            match step {
+                Step::Op(op) => {
+                    let start = size;
+                    apply(op, &mut inc, &mut size, Some(&mut a));
+                    size = start;
+                    apply(op, &mut full, &mut size, Some(&mut b));
+                }
+                Step::Update => {
+                    inc.update(size.0, size.1);
+                    full.frame.invalidate();
+                    full.update(size.0, size.1);
+                    assert_same(&mut inc, &mut full, &format!("step {i}"));
                 }
             }
         }
-    }
-    None
+    };
+    std::panic::catch_unwind(run).err().map(panic_message)
 }
 
 /// The shortest list of steps found that still fails, by leaving out
@@ -553,17 +558,20 @@ fn random_changes_match_a_full_update() {
         let mut size = (480.0, 600.0);
         let mut steps = Vec::new();
         for round in 0..80 {
-            for _ in 0..1 + r.below(if round < 10 { 6 } else { 3 }) {
-                steps.extend(change(&mut r, &mut [&mut inc, &mut full], &mut size).map(Step::Op));
-            }
-            steps.push(Step::Update);
-            relayouts += inc.update(size.0, size.1).relayout as u32;
-            full.frame.invalidate();
-            full.update(size.0, size.1);
             let what = format!("case {case}, round {round}");
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| assert_same(&mut inc, &mut full, &what))).is_err() {
+            let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for _ in 0..1 + r.below(if round < 10 { 6 } else { 3 }) {
+                    steps.extend(change(&mut r, &mut [&mut inc, &mut full], &mut size).map(Step::Op));
+                }
+                steps.push(Step::Update);
+                relayouts += inc.update(size.0, size.1).relayout as u32;
+                full.frame.invalidate();
+                full.update(size.0, size.1);
+                assert_same(&mut inc, &mut full, &what);
+            }));
+            if step.is_err() {
                 // the shortest run that fails, to debug it
-                let steps = shrink(steps);
+                let steps = shrink(std::mem::take(&mut steps));
                 panic!("{what} fails; the shortest run found:\n{steps:#?}\n{}", replay(&steps).unwrap_or_default());
             }
             generated += inc.context().tree().iter().filter(|n| inc.is_generated(n.id)).count();
@@ -905,6 +913,51 @@ fn a_hidden_text_is_in_one_piece() {
         Step::Op(Op::Add { parent: node(3), at: 0, kind: "text", class: "", word: WORDS[5], made: node(4) }),
         Step::Update,
         Step::Op(Op::Toggle(node(2), "hide")),
+        Step::Update,
+    ]);
+}
+
+/// A hidden node that leaves a widget that places its children loses the
+/// clip the widget gave it, also when it becomes a span in a text (a span
+/// has no box, and is not placed the way a box is).
+#[test]
+fn a_hidden_node_leaves_the_clip_of_a_placing_widget() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "text", class: "", word: "fi ffl 0123", made: node(2) }),
+        Step::Op(Op::Add { parent: node(1), at: 1, kind: "pile", class: "", word: "", made: node(3) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "b", class: "hide", word: "render", made: node(4) }),
+        Step::Op(Op::Move { n: node(4), to: node(3), at: 0 }),
+        Step::Update,
+        Step::Op(Op::Move { n: node(4), to: node(2), at: 0 }),
+        Step::Update,
+    ]);
+}
+
+/// A focused password field whose text is set from the app: the caret
+/// kept from the old text may sit inside a character of the new one.
+#[test]
+fn a_password_field_gets_a_new_text_while_focused() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "input", class: "", word: "x y z", made: node(2) }),
+        Step::Op(Op::Focus(Some(node(2)))),
+        Step::Op(Op::Style(node(2), "password: true".into())),
+        Step::Op(Op::Text(node(2), WORDS[9])),
+        Step::Update,
+    ]);
+}
+
+/// A text broken across the columns of a box, then moved into another
+/// text (which has columns too): it is in one piece there. Its old pieces
+/// could also point past its lines (a panic in `fragmented`).
+#[test]
+fn a_text_moved_into_a_text_leaves_its_column_pieces() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "text", class: "col", word: WORDS[5], made: node(2) }),
+        Step::Op(Op::Add { parent: node(1), at: 1, kind: "text", class: "var", word: "two words", made: node(3) }),
+        Step::Op(Op::Toggle(node(1), "cols")),
+        Step::Update,
+        Step::Op(Op::Move { n: node(2), to: node(3), at: 0 }),
+        Step::Op(Op::Toggle(node(3), "cols3")),
         Step::Update,
     ]);
 }

@@ -1358,9 +1358,11 @@ pub(crate) fn mask_text(text: &str) -> String {
     out
 }
 
-/// A byte offset in `text` as a byte offset in its dots.
+/// A byte offset in `text` as a byte offset in its dots. (An offset kept
+/// from an older text, inside a character now, counts from the start of
+/// that character.)
 pub(crate) fn mask_offset(text: &str, i: usize) -> usize {
-    text[..i.min(text.len())].chars().count() * MASK.len_utf8()
+    text[..text.floor_char_boundary(i)].chars().count() * MASK.len_utf8()
 }
 
 /// A byte offset in the dots of `text` as a byte offset in `text`.
@@ -3842,6 +3844,13 @@ impl FrameState {
         // (a node that was a span in a text has nothing of a box yet)
         let full = rebuild.remove(&id) || !nl.placed || nl.is_span;
         let moved = !nl.placed || (rect.x, rect.y) != (nl.rect.x, nl.rect.y);
+        // the clip a widget gave the node goes when the node has left that
+        // widget (also when its box stays where it was: a hidden node at 0, 0)
+        let old_clip = nl.clip().is_some() && !ctx.node(id).and_then(|n| n.parent).is_some_and(|p| self.placing.contains(&p));
+        if old_clip {
+            self.kept.touch(id);
+            nl.edit_rare(true, |r| r.clip = None);
+        }
         if !full && !moved {
             self.layouts[i] = Some(nl);
             return;
@@ -3849,10 +3858,6 @@ impl FrameState {
         self.kept.touch(id);
         let content = content_box(rect, &nl.style.layout);
         (nl.rect, nl.content, nl.placed, nl.is_span) = (rect, content, true, false);
-        // the clip a widget gave the node goes when the node has left that widget
-        if nl.clip().is_some() && !ctx.node(id).and_then(|n| n.parent).is_some_and(|p| self.placing.contains(&p)) {
-            nl.edit_rare(true, |r| r.clip = None);
-        }
         let is_text = is_kind(ctx, id, types.text);
         if full {
             let mut placeholder = false;
@@ -3904,7 +3909,7 @@ impl FrameState {
                                 tl = Arc::new(cut);
                             }
                             // a text broken across columns: its later lines move
-                            if let Some(pieces) = self.pieces_of(ctx, id) {
+                            if let Some(pieces) = self.pieces_of(ctx, &types, id) {
                                 tl = Arc::new(tl.fragmented(&pieces));
                             }
                             if !decorated.is_empty() {
@@ -3952,6 +3957,7 @@ impl FrameState {
                         r.image = None;
                         r.spans.clear();
                         r.inlines.clear();
+                        r.clip = None;
                     });
                 }
             }
@@ -3991,13 +3997,15 @@ impl FrameState {
 
     /// The pieces of a text node that its parent's columns broke, as moves
     /// of its lines (None: it is whole).
-    fn pieces_of(&self, ctx: &Context, id: NodeId) -> Option<Vec<rf_text::TextPiece>> {
+    fn pieces_of(&self, ctx: &Context, types: &TextTypes, id: NodeId) -> Option<Vec<rf_text::TextPiece>> {
         let frags = self.local.borrow();
         let frags = frags.frags.get(&id)?;
-        // (pieces from a parent it has left, or that has no columns now, are old)
+        // (pieces from a parent it has left, or that has no columns now, are
+        // old; so are they in a text, which lays out what is inside it
+        // itself, also when it has columns)
         let parent = ctx.node(id)?.parent?;
         let ps = &self.layout_style(parent)?.layout;
-        if ps.display != L::Display::Block || !ps.columns.any() {
+        if ps.display != L::Display::Block || !ps.columns.any() || is_kind(ctx, parent, types.text) {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
