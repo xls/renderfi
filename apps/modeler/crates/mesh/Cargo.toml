@@ -1,0 +1,12 @@
+[package]
+name = "modeler-mesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Data model of the modeler example app: editable polygon meshes, tools, picking, scene, OBJ and glTF. No dependencies."
+
+[lib]
+name = "mesh"
+
+[dependencies]

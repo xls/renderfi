@@ -300,12 +300,14 @@ A scriptable editor is one use case, not the product. The core supports it with:
   value changed.
 - A changed property restyles only what it can reach. Most properties
   (`left`, `width`, `text`, a widget's `value`) give a new style to their
-  node only. The whole subtree is restyled when the children can see the
-  change: a property they inherit (`color`, `font-size`), `class`, `id`,
-  `checked`, `disabled`, `pointer-events`, a property that a stylesheet
-  reads with `[attr]`, a new or removed child, a state change (`:hover`),
-  or a running animation. So moving or sizing a box with a thousand nodes
-  inside costs one style, not a thousand (`FrameStats::styled` counts them).
+  node only. A value the children inherit (`color`, `font-size`,
+  `pointer-events`) restyles the nodes below until one stops it. A change
+  that selectors see (`class`, `id`, `checked`, `disabled`, a property
+  that a stylesheet reads with `[attr]`, a new or removed child, a state
+  such as `:hover`) restyles the nodes a rule can see it from (2.5.2). So
+  moving or sizing a box with a thousand nodes inside costs one style,
+  not a thousand (`FrameStats::styled` counts them, `FrameStats::matched`
+  the ones whose selectors were matched again).
 - Press, release and click actions carry the modifier keys, like key and
   drag actions. `Ui::modifiers` gives them for wheel events. Function keys
   are `Key::F(n)`.
@@ -822,14 +824,14 @@ change, not the size of the tree. The three passes:
 1. **Styles.** rf-core lists the nodes that changed (`Tree::changed`,
    with their dirty bits) and the ones that left the tree
    (`Tree::detached`); nothing walks the whole tree. A changed node gets
-   a new style, and its subtree too when the change can reach it (see
-   2.4.2). Two things keep one style cheap:
+   a new style, and so do the nodes the change can reach (see 2.4.2 and
+   2.5.2). Two things keep one style cheap:
    - The style starts as the defaults of the node's type (made once per
      type) and only the values the stylesheets and the node declare are
      applied on top (`rf_core::style::compute_layered`).
    - The cascade's result is kept per node. A change that no selector can
-     see (a `text`, a `color`, a `left`: the dirty bit `SELECTORS` is not
-     set) reuses it: no selector matching, no value conversion. A new
+     see (a `text`, a `color`, a `left`) reuses it: no selector matching,
+     no value conversion. A new
      window size restyles everything only if it changes what an `@media`
      rule says (`StyleIndex::media_state`).
 2. **Layout** (`rf_layout::compute_layout_cached`). rf-layout keeps, per
@@ -903,6 +905,143 @@ this work; `style_bench`, the rf-timeline `timeline` example, the vterm
 Typing in the big textarea is the text field's own work (finding the
 changed paragraphs), not layout. The terminal's typing frame now spends
 most of its 0.28 ms of UI time in the display list (0.25 ms).
+
+### 2.5.2 Restyling big trees, and memory per node
+
+The style pass must scale to 50,000 nodes and 2,000 rules. Four parts do
+that work.
+
+**Invalidation sets** (`rf-markup/src/invalidation.rs`, as in Blink and
+WebKit). When the rules are indexed, the index notes where each class,
+id, attribute and state appears in the selectors. A change then restyles
+only what a rule can see it from:
+
+| Where the feature is | What a change restyles |
+|---|---|
+| In the subject (the last compound) | The node itself |
+| Left of a space or `>` | The nodes below that can match: only those with the subject's id, class, tag or attribute (`Targets`), only as deep as the `>` reach |
+| Left of `+` or `~` | The siblings after the node |
+| Inside `:nth-child(... of S)` | Every sibling |
+| Inside `:has()` | The nodes above (and before, with `+` or `~` inside) whose `:has()` compound fits. A bounded walk up the tree finds them |
+| `:first-child`, `:last-child` (a child list changed) | The children that became or stopped being first or last. Each node keeps that bit from its last style |
+| `:nth-child()`, the `-of-type` forms (a child list changed) | All children |
+| `:empty` (a child list changed) | The parent |
+
+Features inside `:is()`, `:where()` and `:not()` count for the compound
+around them. Some rules are not followed closely: rules with `::before`,
+`::after` or `::part()`, and nested selectors that the analysis does not
+follow. A change seen by such a rule restyles the node, its subtree and
+the siblings after it. So correctness never depends on the analysis being
+precise. A state change also checks the rest of the compound: for a node
+that is not a `.btn`, `.btn:hover` restyles nothing. A state that no rule
+can react to costs no update at all.
+
+The tree tells the frame what changed. `Context::set` logs the old value
+of every property that selectors read (`Tree::selector_changes`, dirty
+bit `ATTRS`). A child list change marks the parent `CHILDREN` and the
+moved child `SELECTORS`. The ancestors of the moved child changed, so it
+and its subtree are matched again. The frame turns the class lists into
+the classes that were added or taken away.
+
+**The walk.** The marked nodes are styled parents first. A node whose
+inherited values (text style, variables, cursor, pointer flags, `inert`)
+stay the same stops the walk. Its children keep their styles, unless
+they are marked themselves. Before, a class change restyled the whole
+subtree.
+
+**The ancestor filter** (`AncestorFilter`) is a counting bloom filter
+(4 KB) of the tags, ids and classes above the node that is styled. Each
+selector keeps up to four names that an ancestor must have. If one of
+them is not above the node, the filter rejects the selector at once,
+with no walk up the tree. Consecutive walks of siblings keep the ancestors
+they share.
+
+**Sharing.** Nodes of one type that match the same rules under the same
+parent variables share one sheet (the converted values, `Arc<Sheet>`).
+Nodes with the same type and sheet share one `ComputedStyle`
+(`NodeLayout::style` is an `Arc`). A restyle of a node with a style of
+its own changes it in place.
+
+Measured with `cargo run --release -p renderfi --example selector_bench`.
+The tree has 51,026 nodes and 2,003 rules of every kind. Each cell gives
+the style time and the number of nodes whose selectors were matched
+again. "Before" is the engine without this work.
+
+| Step | Before | After |
+|---|---|---|
+| First update (style part) | 626 ms | 50 ms |
+| A class on a row (51 nodes) | 601 us, 51 matched | 34 us, 30 matched |
+| A class on a panel (2,041 nodes) | 24.6 ms, 2,041 | 1.3 ms, 800 |
+| A class on the root (all nodes), used by `.hot .label` and the like | 645 ms, 51,026 | 54 ms, 20,000 |
+| A class that no rule uses, on the root | 580 ms, 51,026 | 1 us, 0 |
+| An attribute on a row | 13.7 ms, 1,325 | 25 us, 11 |
+| Hover over another cell | 837 us, 73 | 73 us, 6 |
+| Focus another cell | 107 us, 10 | 7 us, 0 |
+| Insert a row (51 nodes) in a panel | 31.2 ms, 3,086 | 0.26 ms, 51 |
+| Remove a row | 30.8 ms, 3,035 | 12 us, 0 |
+
+The first update is faster mostly because of the ancestor filter (most
+descendant selectors fail at once) and the shared sheets.
+
+**Memory per node**, counted by the allocator (`tests/memory.rs`, which
+also holds the budgets):
+
+| Node | Before | After |
+|---|---|---|
+| Plain box with a class | 1,516 bytes | 376 bytes |
+| Text node | 1,540 bytes | 640 bytes |
+| Checkbox (rf-widgets) | 1,364 bytes | 344 bytes |
+
+Where the bytes went:
+
+- The `ComputedStyle` (496 bytes) is shared by `Arc` (see above).
+- The fields that few nodes use (image, icon, scroll bar look, rich text
+  spans, boxes in text, a widget's clip) are one boxed `Option` in
+  `NodeLayout`. A `NodeLayout` went from 728 to 112 bytes.
+- The grid container properties are boxed in `rf_layout::Style`
+  (`Style::grid`).
+- The layout cache keeps the measured sizes of a node in a shared list,
+  not in four slots per node. A slot went from 380 to 76 bytes. The
+  constraints of the last layout are kept only in its key.
+- A leaf with no content of its own (a plain box, see
+  `LayoutTree::has_content`) is not measured through the cache at all.
+  Its size is a few sums.
+- Nodes with the same `class` share one string. The first property of a
+  node takes the room of one property. The log of selector changes gives
+  its memory back after each frame.
+
+Not done on purpose: sharing the style groups one by one (text, paint,
+grid). One `Arc` for the whole style costs one pointer read on the hot
+paths. Nodes that match the same rules nearly always have the same whole
+style.
+
+**Node ids in blocks.** A thread that builds transactions takes node ids
+from a block of 64 that it reserved (`Transaction::create`). So worker
+loops do not lock the allocator for each node. The ids are the usual
+generational handles: a handle of a destroyed node is stale, as before.
+When the thread ends, the ids that it did not use are free again.
+
+Checked by tests:
+
+- `src/incremental_tests.rs`: random changes of classes, ids, attributes,
+  `checked`, `disabled`, hover and focus, and new, moved and destroyed
+  subtrees, under 160 random rules with every selector kind. The
+  incremental styles, boxes and pictures must equal a full restyle, bit
+  for bit.
+- `src/invalidation_tests.rs` and `rf-markup/tests/invalidation.rs`: each
+  kind of change, and the filter against matching without it.
+- `tests/memory.rs`: the budgets.
+
+The other benches did not get slower. These are medians of three runs,
+the merged master without this work in brackets:
+
+| Bench | With this work (master) |
+|---|---|
+| Modeler: hover, click, full restyle | 8.1 us (7.9), 71 us (73), 1.32 ms (1.31) |
+| Timeline: zoom, pan | 218 us (267), 143 us (166) |
+| Terminal with 3,201 nodes, all rows change | 3.10 ms (3.18) |
+| Tree view with template rows: scroll step | 205 us (251) |
+| Task grid: fling frame | 68 us (81) |
 
 ### 2.6 CSS: what we follow
 
@@ -1018,11 +1157,10 @@ renderfi.
 - **Selectors.** `+`, `~`, `:not()`, `:is()`, `:where()`, `:has()`,
   the `:nth-*` family, `:only-child`, `:empty`, attribute operators,
   `:focus-within`, `:focus-visible`, `:placeholder-shown`.
-  - Some selectors make a change in one node matter outside its subtree.
-    The index records which kinds exist (`StyleIndex::reach`); the frame
-    widens a restyle only then: the later siblings for `+` and `~`, all
-    siblings for `:nth-child(of S)`, and for `:has()` every ancestor that
-    fits the compound the `:has()` is written on, with its subtree.
+  - Some selectors make a change in one node matter outside its subtree:
+    the later siblings for `+` and `~`, all siblings for `:nth-child(of
+    S)`, the nodes above for `:has()`. The invalidation sets (2.5.2) know
+    them, so the restyle reaches those nodes only where a rule needs it.
   - `:has()` is the costly one: write it on a narrow compound
     (`.card:has(...)`, not `*:has(...)`).
 - **`::before` and `::after`** are real child nodes (`pseudo-before`,
@@ -1810,11 +1948,12 @@ so the UI does not care where the pixels come from.
      app takes them with `Ui::take_target_jobs` and calls
      `run_target_job` for each.
   2. *A 3D scene* with the built-in pipeline: `set_target_scene(name,
-     Scene3d)`. `Scene3d` (`rf_render::scene3d`) is a camera and a list of
-     draw calls (mesh, model matrix, color, lit or unlit). The CPU
-     (`Soft3d::render`) and the GPU (`rf-vulkan/src/mesh3d.rs`: 4x MSAA,
-     depth, one light) draw the same scene to the same picture, so an app
-     writes its view code once (`apps/modeler/src/views.rs`).
+     Scene3d)`. `Scene3d` (`rf_render::scene3d`) is a camera, the lights
+     and a list of draw calls (mesh, model matrix, color, style, texture). The
+     CPU (`Soft3d::render`) and the GPU (`rf-vulkan/src/mesh3d.rs`: 4x
+     MSAA, depth) draw the same scene to the same picture, so an app
+     writes its view code once (`apps/modeler/src/views.rs`). See "3D draw
+     styles" below.
   3. *App code* (bring your own engine): `set_target_renderer(name,
      callback)`. The callback gets the backend's native handles. On Vulkan
      that is `rf_vulkan::TargetPass`: instance, physical device, device,
@@ -1841,6 +1980,96 @@ so the UI does not care where the pixels come from.
 - **3D lighting** uses the normal matrix (`soft3d::normal_matrix`), so a
   model stretched along one axis is lit right, on the CPU and in the
   three shader languages.
+- **3D draw styles.** A draw call has a `DrawStyle` (`rf_render::scene3d`).
+  It is the smallest set of switches a modeler's viewport modes need
+  (wireframe, solid, material preview, x-ray, grid, selection outline,
+  vertex dots), and it is general: nothing in it knows about a modeler.
+  - `shade`: `Flat` (the color as it is), `Lit` (ambient plus one light),
+    `Studio` (the scene's ambient color, the key light, a fixed fill
+    light and a highlight of strength `specular`) or `Matcap` (a fixed
+    clay look from the normal in the view; no light). Lighting is per
+    vertex and in view space. `Scene3d::light` is a direction in the
+    world, or in the view when `light_in_view` is set (a head light).
+  - `primitive`: `Triangles`, `Lines { width }` (two indices per
+    segment) or `Points { size }` (one dot per index). Width and size
+    are device pixels and do not change with the distance.
+  - `cull` (`None`, `Back`, `Front`), `depth_test`, `depth_write`.
+    Blending is always premultiplied source-over, so a color with alpha
+    and `depth_write: false` is an x-ray look.
+  - `depth_bias`: `z -= depth_bias * w` in clip space. Lines that lie in
+    faces get a small positive bias; faces that only hide lines
+    (hidden-line wireframe) a small negative one.
+  - `inflate`: moves each vertex of a triangle mesh this many pixels
+    along its normal as it shows on the screen. With `cull: Front` and
+    one color this is an outline of constant width around a mesh.
+  - A mesh can have a color per vertex (`Mesh::colors`); it is multiplied
+    with the color of the draw. (`Mesh::uvs` is there for textures later.)
+- **One vertex stage for all styles** (`rf_render::mesh3d`). The vertex
+  shader has a mode word: it shades, or it moves the corners of a line or
+  a dot, or it inflates. The fragment shader only premultiplies. The same
+  functions exist in GLSL, HLSL, MSL and in Rust (`vertex_stage`): the
+  CPU renderer runs the Rust ones and gives fatmap vertices that are
+  already in clip space, so all four paths do the same maths. A test
+  compares the names of the functions and the values of the constants in
+  the four files. Per draw call 128 bytes change (`MeshPush`: the
+  matrix, three rows whose meaning depends on the mode, color, ambient
+  color, mode, depth bias): Vulkan push constants, Direct3D root
+  constants, Metal vertex bytes.
+- **Lines and points are quads** that the vertex stage turns to the
+  screen. The shared code expands a mesh once, when it is uploaded: four
+  vertices per line segment (each knows the other end and its side) or
+  per dot (each knows its corner), six indices each. So 100 000 dots or
+  100 000 lines are one draw call of the same triangle pipeline, with no
+  work per dot on the CPU in a frame (about 0.6 ms for both on a laptop
+  GPU at 800 x 600, see the test `scene3d`). The mesh cache keys on the
+  mesh pointer and the kind of primitive. A line is cut at the near plane
+  in the vertex stage before its direction on the screen is found, so a
+  grid line that passes behind a perspective camera draws right. Edges
+  are smoothed by the 4x MSAA of the pass.
+- **States.** A vertex has 36 bytes: position, normal, texture
+  coordinates, color. The three states that are not shader work (culling,
+  depth test, depth write: `MeshState`) are dynamic state on Vulkan (core
+  in 1.3), up to 12 pipeline states made on first use on Direct3D 12, and
+  a cull mode plus four depth-stencil states on Metal. A draw without the
+  depth test compares with "always", so it can still write depth.
+- **Exact colors and picking.** `Scene3d::samples` is 4 or 1. With 1
+  nothing is smoothed, so a flat draw with alpha 255 puts its exact 8-bit
+  color into the target (the target is BGRA8 UNORM, not sRGB; source-over
+  with alpha 1 writes the color as it is). An app draws object ids as
+  colors into a target that no frame needs to show and reads the pixel
+  under the pointer. On Vulkan such a scene is drawn straight into the
+  target with a one-sample pipeline and depth image. Direct3D 12 and Metal
+  still draw every scene with 4 samples. The CPU and the GPU agree on all
+  pixels but a few on edges (the rasterizers place vertices on grids of
+  different fineness); the colors themselves are the ids.
+- **Reading a target back.** `RenderTargets::request_target_pixels(name,
+  rect)` gives a ticket and returns at once. The next frame of any kind
+  fills the target if it is dirty (also when it does not show it), then
+  copies the rectangle into a host-visible buffer. `take_target_pixels`
+  hands out the pixels (straight 0xAARRGGBB) once the fence of that frame
+  has signaled; it asks the fence and does not wait. Nothing stalls: an
+  answer comes one frame later (about 0.05 to 0.5 ms after the request in
+  the test, for 5 x 5 and for 64 x 64 pixels). A target that was destroyed
+  or never filled answers with no pixels. The rules (tickets, which frame
+  holds which read, a frame that was never submitted) are shared code
+  (`TargetReads`); only Vulkan implements the two calls so far. The trait's
+  defaults say "not supported", and an app then picks on the CPU with
+  `Soft3d` and the same scene.
+- **Base color textures.** `Draw3d::texture` is an `Arc<Texture3d>`
+  (straight 0xAARRGGBB texels). The pixel color is the shaded vertex color
+  times the texel. Texels are stored premultiplied, read with bilinear
+  smoothing and repeat outside 0..1; there are no mipmaps (the CPU and the
+  GPU would pick levels differently). Triangles only. A renderer uploads a
+  texture once per `Arc` pointer and frees it some frames after the app
+  dropped it (`ArcCache`, the same code as for meshes). The CPU uses an
+  fm3d texture. Vulkan has a second fragment shader (`mesh3d.frag` with
+  `TEXTURED`), pipeline and layout with one set for the texture, all made
+  when a scene first has a texture: a draw without a texture uses the
+  pipeline it always used and binds nothing. **Direct3D 12 and Metal do
+  not draw textures yet**: they draw the mesh in its plain color. Their
+  shaders have the textured variant (the HLSL one is tested through
+  Vulkan), but the code that uploads and binds a texture is not written,
+  because nobody could run it.
 - **The end of a target.** `Ui::destroy_target` queues a job like a
   drawing does; `run_target_job` frees the backend's texture. The app
   calls nothing else.
@@ -2026,6 +2255,77 @@ fatmap (a mask as large as the clip, not as the target; or a scissor
 that limits writing without cutting shapes, which also makes the second
 surface unnecessary). See `docs/platforms/windows.md`, "CPU renderer:
 open work".
+
+### 4.0.1 The modeler app
+
+`apps/modeler` is a small 3D modeler written as app code on the public
+API. It is the proof that the framework needs no "3D viewport widget":
+the parts are enough. The guide walks through it
+(`docs/guide/custom-widgets-modeler.md`).
+
+- **In the framework** (general, nothing knows a modeler): render targets
+  and `Scene3d` with its draw styles on every backend and on the CPU;
+  `Camera` (project, unproject, ray, world units per pixel) and
+  `Anchor3d`; native widgets with the `Painter`, pointer capture and
+  actions; pointer lock in rf-platform; reading target pixels back; the
+  undo stack (rf-app-kit), the timeline, the tree view, the property grid
+  and the asset loader.
+- **In the app**: the mesh crate (`apps/modeler/crates/mesh`: polygon
+  mesh, edit tools, BVH, picking, scene, OBJ and glTF; it does not use
+  renderfi), the document (`doc.rs`), the `<viewport-3d>` native widget
+  (`viewport.rs`), the camera (`nav.rs`), the shading modes as draws
+  (`shading.rs`), the gizmo (`gizmo.rs`, written to be reused: it needs a
+  camera, a frame and a painter), the panels, files and keyframes.
+- **One widget per view.** The widget says what to draw (`take_scene`)
+  and the app fills a render target or CPU pixels (`views.rs`), only for
+  a view whose document revision, camera, size or mode changed. Overlays
+  (gizmo, rubber band, axis widget, pie menu) are painted in screen space
+  over the picture: a change is a repaint of one widget and never a
+  layout.
+- **Undo by snapshot.** `State` (scene, mode, selection) is cheap to
+  clone, because meshes and textures sit behind `Arc`. An edit is
+  `begin_edit`, changes, then `commit` (one `Step` with the state before
+  and after, into the document's outbox) or `cancel`. The app records
+  each step as a `DocStep` command of the one `UndoStack` that also holds
+  timeline edits and widget values. A drag is one step. A step costs the
+  meshes the two states do not share. We chose snapshots over one command
+  type per tool: a new tool needs no undo code, and a wrong undo is not
+  possible.
+- **Draw caches.** The document keeps the draw data of each object
+  (triangles, edge lines, the outline mesh, the BVH, the id mesh of the
+  faces) and makes it again only when that object's mesh changed (the key
+  is the mesh pointer, a counter and the normals mode). The edit mode
+  overlays are made again when the selection changed. A camera move or an
+  object move makes nothing new. The BVH is built at the first pick after
+  a change.
+- **Picking.** Clicks, box and lasso use the CPU (a ray against the BVH;
+  vertices and edges by distance on screen): the answer is needed at
+  once. The hover highlight reads one pixel of an id picture on the GPU
+  when the backend can read targets back (Vulkan), one frame late, and
+  falls back to the ray cast elsewhere.
+- **The document is `Arc<Mutex<Doc>>`**, because a native widget must be
+  `Send`. The lock is never contended. The rule: never hold it across a
+  call that runs widget code (`input`, `update`, rendering,
+  `with_native`).
+- **Keys** go to the view under the pointer, not to the focused node: the
+  app routes them with `with_native` before it gives them to the UI.
+
+Measured numbers (the test `numbers` in `apps/modeler/src/tests.rs`):
+
+**Measured** (release build, Radeon 8060S with RADV, Vulkan, a 1600 x 1000 window, the test `numbers` in apps/modeler/src/tests.rs: `cargo test --release -p modeler numbers -- --ignored --nocapture`; a frame is everything from the scene of the view to the GPU being done with the whole window):
+
+| What | Time |
+|---|---|
+| Orbit around a mesh of 100 480 triangles, solid | 0.73 ms per frame (about 1350 frames per second) |
+| The same in material, wireframe (100k edges as lines), x-ray | 0.67 ms, 0.63 ms, 0.68 ms |
+| Orbit in edit mode: 50 242 vertex dots and every edge as a line (one draw call each) | 0.66 ms per frame |
+| Drag the gizmo of that object: all four views draw again | 1.69 ms per frame; 0 nodes are laid out again |
+| Pick an object (a ray against the BVH) | 0.35 us |
+| Pick a face, an edge, a vertex of the 100k mesh on the CPU | 0.3 us, 198 us, 225 us |
+| Build the BVH of the 100k mesh (once per mesh change, at the first pick) | 26 ms |
+| Hover pick on the GPU: an id picture, one pixel read back | the answer is there 0.5 ms after the request, with the next frame; nothing waits |
+
+A drag of vertices in edit mode makes the mesh's draw data again in every frame (triangles, edge lines, dots). This is not measured here and is the cost to cut next (`TriBuffers::update_positions` in the mesh crate is there for it).
 
 ### 4.1 fatmap API v2 (planned)
 
@@ -2507,6 +2807,12 @@ example of each step.
    A layout's AltGr key is not `ctrl` + `alt`. One wheel notch is
    `backend::WHEEL_NOTCH_PX`. Windows virtual keys are in `vkey.rs`.
    The OS's shortcut modifier is `Modifiers::command()`.
+   The pointer lock (`WindowImpl::set_pointer_lock`): hide and hold the
+   cursor, send the mouse's raw motion as `PointerDelta` (say the unit in
+   the docs of the event), stop `PointerMoved` meanwhile, put the cursor
+   back at unlock, and end the lock with `PointerLockChanged` when the
+   window loses the focus. Packet decoding without OS calls goes in
+   `backend/pointer_lock.rs`, with tests.
 5. **Input methods.** Feed every IME update to `backend/ime.rs`
    (`Preedit::update`), which makes the `ImePreedit` and `Text` events in
    the same order on every OS. Place the candidate window from

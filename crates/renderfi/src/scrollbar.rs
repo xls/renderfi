@@ -591,7 +591,7 @@ impl crate::Ui {
     fn container_bar_geom(&self, node: NodeId, axis: Axis) -> Option<(BarGeom, ScrollbarStyle)> {
         let l = self.frame.layout(node)?;
         let i = (axis == Axis::Horizontal) as usize;
-        Some((self.frame.bars(l, self.scroll_offset(node))[i]?, l.bar))
+        Some((self.frame.bars(l, self.scroll_offset(node))[i]?, l.bar()))
     }
 
     /// A window point in the coordinates of the border box of `node`
