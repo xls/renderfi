@@ -1,0 +1,17 @@
+// Colors from SCENARIOS.md, shared by every scenario.
+export global Theme {
+    out property <color> bg: #1d1f23;
+    out property <color> text: #d8dbe0;
+    out property <color> panel: #26282d;
+    out property <color> line: #3a3d44;
+    out property <color> accent: #4a8cff;
+    out property <color> error: #e5534b;
+}
+
+// The window every scenario uses: 1280 x 800, fixed size, 13 px text.
+export component BenchWindow inherits Window {
+    width: 1280px;
+    height: 800px;
+    background: Theme.bg;
+    default-font-size: 13px;
+}

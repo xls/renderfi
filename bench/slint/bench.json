@@ -1,0 +1,44 @@
+{
+  "toolkit": "slint",
+  "version": [
+    "sh",
+    "-c",
+    "grep -A1 '^name = \"slint\"$' Cargo.lock | sed -n 's/^version = \"\\(.*\\)\"/slint \\1/p'"
+  ],
+  "check": [
+    "target/release/hello",
+    "target/release/list",
+    "target/release/form",
+    "target/release/dashboard",
+    "target/release/editor",
+    "target/release/cards",
+    "target/release/app"
+  ],
+  "build": [
+    [
+      "cargo",
+      "build",
+      "--release"
+    ]
+  ],
+  "run": [
+    "target/release/{scenario}"
+  ],
+  "env": {},
+  "env_vsync_off": {},
+  "size": [
+    "target/release/{scenario}"
+  ],
+  "scenarios": [
+    "hello",
+    "list",
+    "form",
+    "dashboard",
+    "editor",
+    "cards",
+    "app"
+  ],
+  "frames": {
+    "editor": 20
+  }
+}

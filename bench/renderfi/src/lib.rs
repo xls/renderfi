@@ -157,6 +157,8 @@ pub fn run<S: Scenario>(mut s: S) {
         return run_headless(s, &Config::from_env());
     }
     let cfg = Config::from_env();
+    let t_main = Instant::now();
+    let dbg = |what: &str| if std::env::var("BENCH_DEBUG").is_ok() { eprintln!("{:8.2} ms {what}", t_main.elapsed().as_secs_f64() * 1000.0) };
     let mut platform = pf::Platform::new().expect("no window system");
     let desc = pf::WindowDesc {
         title: format!("bench {}", S::NAME),
@@ -166,7 +168,9 @@ pub fn run<S: Scenario>(mut s: S) {
         app_id: "renderfi.bench".into(),
         ..Default::default()
     };
+    dbg("platform");
     let mut window = platform.create_window(&desc).expect("window");
+    dbg("window");
     // After the window, so it is dropped (and its GPU surface freed) first.
     let mut renderer = Renderer::new(&window);
     if !cfg.vsync
@@ -175,9 +179,12 @@ pub fn run<S: Scenario>(mut s: S) {
         target.set_vsync(false);
     }
     eprintln!("renderer: {}", renderer.name());
+    dbg("renderer");
     // A real app has the screen reader bridge; it costs nothing until one runs.
     let mut access = rf_app::accessibility(&platform, "bench");
+    dbg("access");
     let (mut ui, mut widgets) = make_ui(&s);
+    dbg("ui");
     let auto_close = rf_app::auto_close().map(|d| Instant::now() + d);
     let frames = cfg.frames.unwrap_or(S::FRAMES);
     let mut set_up = false;
@@ -243,17 +250,21 @@ pub fn run<S: Scenario>(mut s: S) {
             set_up = true;
             changed |= update(&mut ui, &mut widgets, lw, lh);
         }
-        if !(changed || force) {
-            rf_app::update_access(&mut access, &window, &ui, false);
-            continue;
-        }
-        force = false;
-        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
-            eprintln!("render failed: {e}");
+        // A step that changed nothing (its value was already shown) makes
+        // no frame, but it still counts as a step of the script.
+        let drew = changed || force;
+        if drew {
+            if first.is_none() { dbg("before first draw"); }
+            force = false;
+            if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
+                eprintln!("render failed: {e}");
+            }
         }
         let done = Instant::now();
-        rf_app::update_access(&mut access, &window, &ui, true);
-        if first.is_none() {
+        rf_app::update_access(&mut access, &window, &ui, drew);
+        if !drew {
+            k += usize::from(scripting);
+        } else if first.is_none() {
             first = Some(done);
             report(&format!("first_frame {:.3}", epoch_ms()));
             if cfg.mode == Mode::Start {
@@ -265,14 +276,17 @@ pub fn run<S: Scenario>(mut s: S) {
             }
             work.push((done - t0).as_secs_f64() * 1000.0);
             k += 1;
-            if k == frames {
-                report_list("frames", &intervals);
-                report_list("work", &work);
-                report("done");
-                return;
-            }
         }
-        last_present = done;
+        if drew || scripting {
+            // (a step without a frame does not make the next interval long)
+            last_present = done;
+        }
+        if scripting && k == frames {
+            report_list("frames", &intervals);
+            report_list("work", &work);
+            report("done");
+            return;
+        }
     }
 }
 

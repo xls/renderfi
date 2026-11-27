@@ -29,6 +29,7 @@ harness (`bench/run.py`) reads it, so it needs no code per toolkit.
 | `env_vsync_off` | extra environment variables for the scripted runs when vsync is off (start, idle and memory runs never get them; for toolkits that only take it from the environment, like Mesa's `vblank_mode=0`) |
 | `size` | files and folders a user must ship for one app. `{scenario}` is replaced. The harness adds up their sizes |
 | `scenarios` | the scenarios this toolkit has |
+| `frames` | optional: fewer script frames for a scenario the toolkit is very slow in, like `{"editor": 20}`. The result tables show the frame count |
 
 The harness always sets `BENCH_SCENARIO`, `BENCH_MODE`, `BENCH_FRAMES`,
 `BENCH_VSYNC` and `BENCH_IDLE_S` in the environment too, so an app can

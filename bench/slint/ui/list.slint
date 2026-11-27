@@ -1,0 +1,44 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, BenchWindow } from "common.slint";
+
+export struct Row {
+    num: string,
+    name: string,
+    value: string,
+    status: string,
+}
+
+export component App inherits BenchWindow {
+    title: "bench list";
+    in property <[Row]> rows;
+    // The scroll offset in px, set from Rust.
+    in-out property <length> scroll-y: 0px;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 8px;
+            Text {
+                text: "10,000 rows";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 700;
+                height: 32px;
+                vertical-alignment: center;
+            }
+        }
+        ListView {
+            content-y: -root.scroll-y;
+            for row[i] in root.rows: Rectangle {
+                height: 24px;
+                background: mod(i, 2) == 1 ? Theme.panel : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    Text { width: 60px; text: row.num; color: Theme.text; vertical-alignment: center; }
+                    Text { width: 200px; text: row.name; color: Theme.text; vertical-alignment: center; }
+                    Text { width: 100px; text: row.value; color: Theme.text; vertical-alignment: center; }
+                    Text { text: row.status; color: Theme.text; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}

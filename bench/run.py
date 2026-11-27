@@ -40,7 +40,9 @@ BENCH = os.path.dirname(os.path.abspath(__file__))
 SCENARIOS = ["hello", "list", "form", "dashboard", "editor", "cards", "app"]
 TOOLKITS = ["renderfi", "electron", "flutter", "qt", "slint", "egui"]
 CLK_TCK = os.sysconf("SC_CLK_TCK")
-PAGE = os.sysconf("SC_PAGE_SIZE")
+# --env KEY=VALUE: added to every run (for example to show the cost of a
+# system setting); the toolkit's name then gets the --tag.
+EXTRA_ENV = {}
 
 
 # ---- the toolkits ---------------------------------------------------------
@@ -226,6 +228,7 @@ class Run:
         cmd = fill(m["run"], scenario=scenario, mode=mode, frames=frames or 0, vsync=1 if vsync else 0, idle=int(idle_s))
         env = dict(os.environ)
         env.update(m.get("env", {}))
+        env.update(EXTRA_ENV)
         # Only the scripted runs need vsync off. Some toolkits can only turn it
         # off under XWayland; their start and memory runs stay on the
         # native session, like every other toolkit's.
@@ -347,7 +350,7 @@ def measure_idle(m, scenario, seconds):
     pids = tree(r.proc.pid)
     c1 = sum(cpu_ticks(p) for p in pids)
     s1 = sum(switches(p) for p in pids)
-    out["idle_cpu_ms"] = (c1 - c0) * 1000.0 / CLK_TCK
+    out["idle_cpu_ms"] = (c1 - c0) * 1000.0 / CLK_TCK * 10.0 / seconds  # per 10 s
     out["idle_wakeups_per_s"] = (s1 - s0) / seconds
     kill_tree(r.proc.pid)
     r.finish(timeout=2)
@@ -411,7 +414,9 @@ def run_toolkit(m, scenarios, args):
             cold = measure_start(m, sc, args.runs, cold_files=files)
             res["cold_p50"], res["cold_p95"] = median(cold), pct(cold, 0.95)
         if not args.no_script:
-            res.update(measure_script(m, sc, args.script_runs, args.frames, args.vsync))
+            # a toolkit can lower the frames of a scenario it is very slow in
+            frames = args.frames or m.get("frames", {}).get(sc)
+            res.update(measure_script(m, sc, args.script_runs, frames, args.vsync))
         results[sc] = res
     return results
 
@@ -443,8 +448,8 @@ def fmt(v, unit=""):
 
 COLUMNS = [
     ("cold start ms", "cold_p50", "ms"), ("warm start ms", "warm_p50", "ms"), ("RSS MB", "rss", "MB"), ("PSS MB", "pss", "MB"),
-    ("peak RSS MB", "peak_rss", "MB"), ("idle CPU ms/10 s", "idle_cpu_ms", "ms"), ("idle wakeups/s", "idle_wakeups_per_s", ""),
-    ("frame p50 ms", "frame_p50", "ms"), ("frame p95 ms", "frame_p95", "ms"), ("frame p99 ms", "frame_p99", "ms"), ("work p50 ms", "work_p50", "ms"),
+    ("peak RSS MB", "peak_rss", "MB"), ("idle CPU ms per 10 s", "idle_cpu_ms", "ms"), ("idle wakeups/s", "idle_wakeups_per_s", ""),
+    ("frames", "frames", ""), ("frame p50 ms", "frame_p50", "ms"), ("frame p95 ms", "frame_p95", "ms"), ("frame p99 ms", "frame_p99", "ms"), ("work p50 ms", "work_p50", "ms"),
     ("in-process start ms", "startup_in_process", "ms"), ("ship MB", "ship_bytes", "MB"), ("mapped MB", "mapped", "MB"),
 ]
 
@@ -490,6 +495,9 @@ def main():
     ap.add_argument("--quick", action="store_true", help="fewer runs: a smoke test, not a result")
     ap.add_argument("--build", action="store_true", help="run each toolkit's build commands first")
     ap.add_argument("--renderfi-only", action="store_true", help="the headless regression set (bench/renderfi-only), under a minute")
+    ap.add_argument("--env", nargs="*", default=[], help="KEY=VALUE pairs added to every run")
+    ap.add_argument("--tag", help="added to the toolkit names in the result (use it with --env)")
+    ap.add_argument("--merge", help="add the results to this earlier result file (and write it back)")
     ap.add_argument("--machine", help="the machine name in the result file name")
     ap.add_argument("--out", help="the result file (default: bench/results/<date>-<machine>.md; '-' prints it)")
     args = ap.parse_args()
@@ -500,6 +508,9 @@ def main():
         args.no_idle = args.no_cold = True
         args.warmup, args.script_runs = 0, 1
         args.runs = min(args.runs, 3)
+    for kv in args.env:
+        k, _, v = kv.partition("=")
+        EXTRA_ENV[k] = v
     toolkits = args.toolkit or TOOLKITS
     scenarios = args.scenario or SCENARIOS
     data = {"date": datetime.date.today().isoformat(), "machine": machine_info(), "scenarios": scenarios, "versions": {}, "results": {},
@@ -512,9 +523,19 @@ def main():
         m = load_manifest(folder)
         if args.build:
             build(m)
+        if args.tag:
+            m["toolkit"] += f" ({args.tag})"
         print(m["toolkit"], flush=True)
         data["results"][m["toolkit"]] = run_toolkit(m, scenarios, args)
         data["versions"][m["toolkit"]] = version(m)
+    if args.merge:
+        # add these toolkits to an earlier result file (same machine)
+        old = json.loads(re.search(r"<!-- RFBENCH-JSON\n(.*?)\n-->", open(args.merge).read(), re.S).group(1))
+        old["results"].update(data["results"])
+        old["versions"].update(data["versions"])
+        old["scenarios"] = [s for s in SCENARIOS if s in set(old["scenarios"]) | set(scenarios)]
+        data = old
+        args.out = args.out or args.merge
     text = markdown(data)
     if args.out == "-":
         print(text)
