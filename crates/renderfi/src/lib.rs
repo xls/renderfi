@@ -430,6 +430,7 @@ impl Ui {
     }
 
     pub fn destroy(&mut self, node: NodeId) -> Result<(), Error> {
+        rf_trace::zone!("ui.destroy");
         self.ctx.destroy(node)?;
         self.native_drop_dead(); // native widgets (native.rs) go with their nodes
         Ok(())

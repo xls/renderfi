@@ -1080,6 +1080,7 @@ impl Widgets {
 
     /// Bring every widget's parts in line with its properties.
     pub(crate) fn sync_all(&mut self, ui: &mut Ui) {
+        rf_trace::zone!("widgets.sync_all");
         let mut data_grids = Vec::new();
         let mut carousels = Vec::new();
         let widgets: Vec<(NodeId, WidgetKind)> = ui
