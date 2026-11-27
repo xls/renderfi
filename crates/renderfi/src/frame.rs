@@ -109,11 +109,55 @@ impl NodeLayout {
     }
 }
 
+/// A node drawn out of tree order, in the list of its stacking context.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lifted {
+    node: NodeId,
+    /// `z-index` (0 for auto).
+    z: i32,
+    /// `position: fixed`: drawn from the window's corner, with none of the
+    /// clips, scroll offsets and transforms of the nodes above it.
+    fixed: bool,
+    /// For a fixed node: the opacity of the nodes above it, multiplied.
+    opacity: f32,
+}
+
+/// The child of `from` that is `to` or has `to` below it.
+fn child_toward(ctx: &Context, from: NodeId, to: NodeId) -> NodeId {
+    let mut cur = to;
+    while let Some(p) = ctx.node(cur).and_then(|n| n.parent) {
+        if p == from {
+            break;
+        }
+        cur = p;
+    }
+    cur
+}
+
+/// How a hit test or the display list comes to a node.
+#[derive(Clone, Copy, PartialEq)]
+enum Visit {
+    /// In tree order (a lifted node is skipped: its layer shows it).
+    Tree,
+    /// As a lifted node, from its layer.
+    Lifted,
+    /// On the way down to this lifted node: the node only gives its clip,
+    /// scroll offset and transform.
+    Toward(NodeId),
+}
+
 /// What the display list does when it leaves a node (bits).
 const POP_CLIP: u8 = 1;
 const POP_TRANSFORM: u8 = 2;
 /// The clip a native widget gave a child it placed (`NodeLayout::clip`).
 const POP_OWN_CLIP: u8 = 4;
+/// The three bits above: an entry with one of them leaves a node.
+const POPS: u8 = 7;
+/// Entering a node on the way to a lifted one (`Visit::Toward`), and
+/// leaving such a node: nothing of its own is drawn.
+const PASS: u8 = 8;
+/// Entering a lifted node from its layer (`Visit::Lifted`).
+const LIFTED: u8 = 16;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -162,6 +206,17 @@ pub(crate) struct FrameState {
     boxed: FastSet<NodeId>,
     /// Native widgets that place their children themselves.
     placing: FastSet<NodeId>,
+    /// Nodes that are not drawn at their place in tree order: those with a
+    /// `z-index`, and `position: fixed` and `sticky` ones. Empty in most apps: then
+    /// painting and hit tests walk the tree as it is.
+    lifted: FastSet<NodeId>,
+    /// The `position: fixed` nodes (also in `lifted`).
+    fixed: FastSet<NodeId>,
+    /// The `position: sticky` nodes.
+    sticky: FastSet<NodeId>,
+    /// Per stacking context: its lifted nodes, in paint order (by z-index,
+    /// then tree order). Made in `update` when `lifted` is not empty.
+    layers: FastMap<NodeId, Vec<Lifted>>,
     /// Caches for layouts on the side (see `Adapter::side`), emptied in
     /// every update but kept for their memory.
     scratch: RefCell<Vec<L::LayoutCache<NodeId>>>,
@@ -1216,7 +1271,7 @@ impl<'a> Adapter<'a> {
     /// from the top of its border box.
     fn first_baseline(&self, node: NodeId) -> Option<f32> {
         let s = &self.computed(node)?.layout;
-        if s.display == L::Display::None || s.position == L::Position::Absolute {
+        if s.display == L::Display::None || s.position.out_of_flow() {
             return None;
         }
         if is_kind(self.ctx, node, self.types.text) {
@@ -1643,6 +1698,10 @@ impl FrameState {
         self.inline.clear();
         self.boxed.clear();
         self.placing.clear();
+        self.lifted.clear();
+        self.fixed.clear();
+        self.sticky.clear();
+        self.layers.clear();
         self.modal_set.clear();
         self.modals.clear();
         self.sheets.clear();
@@ -1678,6 +1737,11 @@ impl FrameState {
                 self.boxed.remove(&n);
                 self.placing.remove(&n);
                 self.modal_set.remove(&n);
+                if !self.lifted.is_empty() {
+                    self.lifted.remove(&n);
+                    self.fixed.remove(&n);
+                    self.sticky.remove(&n);
+                }
             }
             if let Some(node) = ctx.node(n) {
                 stack.extend(node.children.iter().copied());
@@ -1860,6 +1924,19 @@ impl FrameState {
             || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
             || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
         let text = cs.text;
+        // drawn out of tree order, or moved by scrolling (nearly no node is)
+        // (the root is where it is: it is the window)
+        let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
+        // (a sticky node is drawn above what scrolls under it: it is lifted too)
+        let sticky = cs.sticky && id != pass.root;
+        let lifted = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
+        for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky)] {
+            if on {
+                set.insert(id);
+            } else if !set.is_empty() {
+                set.remove(&id);
+            }
+        }
         // a span in a text node has no box of its own to point at
         let span = is_kind(ctx, id, pass.types.span) && ctx.node(id).and_then(|n| n.parent).is_some_and(|p| is_kind(ctx, p, pass.types.text));
         // (a node of a sandboxed document cannot make the app around it inert)
@@ -2137,6 +2214,9 @@ impl FrameState {
         let t_style = t0.elapsed().as_micros();
         if relaid.is_empty() && same_size {
             // only paint changed: every box stays where it is
+            if !self.lifted.is_empty() || !self.layers.is_empty() {
+                self.build_layers(ctx, root);
+            }
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, relayout: false, styled, ..Default::default() };
             return self.stats;
@@ -2251,6 +2331,9 @@ impl FrameState {
                 None => None,
                 // a text node places what is inside it
                 Some(p) if is_text(p) => None,
+                // a fixed node: its box is measured from the window's corner
+                // (when its parent has a place: else it has none either)
+                Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|_| (0.0, 0.0)),
                 // (a span has no box: nothing in it has a place)
                 Some(p) => self.layout(p).filter(|l| !l.is_span).map(|l| (l.rect.x, l.rect.y)),
             };
@@ -2275,10 +2358,105 @@ impl FrameState {
                 children.iter().for_each(|&c| self.unplace(ctx, c));
             }
         }
+        if !self.lifted.is_empty() || !self.layers.is_empty() {
+            self.build_layers(ctx, root);
+        }
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
         self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, ..Default::default() };
         self.stats
+    }
+
+    /// The lifted nodes of every stacking context, in paint order. A node
+    /// is a stacking context when it is lifted itself (it has a z-index or
+    /// is fixed), has an opacity below 1 or a transform; the root is one.
+    /// A node with a z-index belongs to the nearest context above it; a
+    /// fixed node to the root.
+    fn build_layers(&mut self, ctx: &Context, root: NodeId) {
+        let mut layers = std::mem::take(&mut self.layers);
+        layers.clear();
+        // (tree order, so that equal z-indexes keep it)
+        for n in tree_order(ctx, self.lifted.iter().copied()) {
+            let Some(l) = self.layout(n) else { continue };
+            let fixed = l.style.layout.position == L::Position::Fixed;
+            let z = l.style.z_index.unwrap_or(0);
+            let (mut context, mut opacity, mut shown) = (root, 1.0, n != root);
+            let mut cur = ctx.node(n).and_then(|x| x.parent);
+            while let Some(p) = cur {
+                let Some(pl) = self.layout_style(p) else {
+                    shown = false;
+                    break;
+                };
+                if fixed {
+                    // nothing above a fixed node holds it, but it fades and hides with them
+                    opacity *= pl.paint.opacity;
+                    shown &= pl.layout.display != L::Display::None;
+                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() {
+                    context = p;
+                    break;
+                }
+                cur = ctx.node(p).and_then(|x| x.parent);
+            }
+            if shown {
+                layers.entry(context).or_default().push(Lifted { node: n, z, fixed, opacity });
+            }
+        }
+        for list in layers.values_mut() {
+            list.sort_by_key(|e| e.z); // (stable)
+        }
+        self.layers = layers;
+    }
+
+    /// The offset `off` of a sticky node's box (see `display_list`) after
+    /// the move that keeps it in view: the node stays at its `top` (or
+    /// `bottom`, `left`, `right`) distance from the edge of the nearest
+    /// scroll container's view while that scrolls, but never leaves its
+    /// parent's content box.
+    fn sticky_off(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> (f32, f32) {
+        let Some(parent) = ctx.node(id).and_then(|n| n.parent) else { return off };
+        let Some(pl) = self.layout(parent) else { return off };
+        // the nearest node above that clips: the scroll container
+        let mut cur = Some(parent);
+        let (sc, sl) = loop {
+            let Some(c) = cur else { return off };
+            match self.layout(c) {
+                Some(cl) if cl.style.paint.clip => break (c, cl),
+                Some(_) => cur = ctx.node(c).and_then(|n| n.parent),
+                None => return off,
+            }
+        };
+        let s = scroll.get(&sc).copied().unwrap_or((0.0, 0.0));
+        let b = &sl.style.layout.border;
+        // the view, in layout coordinates (the padding box, scrolled)
+        let view = Rect::new(sl.rect.x + b.left + s.0, sl.rect.y + b.top + s.1, sl.rect.width - b.left - b.right, sl.rect.height - b.top - b.bottom);
+        // the box the node stays in: its parent's content box (for the
+        // scroll container itself: all it scrolls over)
+        let hold = if parent == sc {
+            Rect::new(sl.rect.x, sl.rect.y, sl.rect.width.max(sl.content_size.0), sl.rect.height.max(sl.content_size.1))
+        } else {
+            pl.content
+        };
+        let inset = |d: L::Dimension, whole: f32| d.linear().map(|(percent, px)| percent / 100.0 * whole + px);
+        // the move along one direction: (start of the node, its size, start
+        // and size of the view, start and size of the holding box)
+        let along = |start: Option<f32>, end: Option<f32>, at: f32, size: f32, v: (f32, f32), h: (f32, f32)| -> f32 {
+            if let Some(start) = start {
+                let want = v.0 + start;
+                if at < want {
+                    return (want - at).min(h.0 + h.1 - (at + size)).max(0.0);
+                }
+            } else if let Some(end) = end {
+                let want = v.0 + v.1 - end - size;
+                if at > want {
+                    return (want - at).max(h.0 - at).min(0.0);
+                }
+            }
+            0.0
+        };
+        let i = &l.style.layout.inset;
+        let dx = along(inset(i.left, view.width), inset(i.right, view.width), l.rect.x, l.rect.width, (view.x, view.width), (hold.x, hold.width));
+        let dy = along(inset(i.top, view.height), inset(i.bottom, view.height), l.rect.y, l.rect.height, (view.y, view.height), (hold.y, hold.height));
+        (off.0 - dx, off.1 - dy)
     }
 
     /// Give `id` its place in the window: its local box from (px, py).
@@ -2403,7 +2581,11 @@ impl FrameState {
             // The children follow a move. After a rebuild they are looked at
             // too: one may be new here with the box it had elsewhere.
             for &c in n.children.iter().rev() {
-                stack.push((c, rect.x, rect.y));
+                if !self.fixed.is_empty() && self.fixed.contains(&c) {
+                    stack.push((c, 0.0, 0.0));
+                } else {
+                    stack.push((c, rect.x, rect.y));
+                }
             }
         }
         self.layouts[i] = Some(nl);
@@ -2455,7 +2637,7 @@ impl FrameState {
         let items: Vec<Rect> = n
             .children
             .iter()
-            .filter(|&&c| self.layout(c).is_some_and(|l| l.style.layout.display != L::Display::None && l.style.layout.position != L::Position::Absolute && !l.is_span))
+            .filter(|&&c| self.layout(c).is_some_and(|l| l.style.layout.display != L::Display::None && !l.style.layout.position.out_of_flow() && !l.is_span))
             .filter_map(|&c| self.box_model(ctx, scroll, c).map(|b| b.border))
             .collect();
         // the free room: cut the content box into the rows and columns the
@@ -2649,17 +2831,25 @@ impl FrameState {
             let origin = self.paint_root.and_then(|n| self.layout(n)).map_or((0.0f32, 0.0f32), |l| (l.rect.x, l.rect.y));
             // (node, opacity, offset applied to this node (scrolling and moves),
             //  what to pop when leaving (0 = entering), snap boxes to pixels?)
-            let mut stack = vec![(root, 1.0f32, origin, 0u8, true)];
-            while let Some((id, parent_opacity, mut off, leave, mut snapping)) = stack.pop() {
+            // The last field: the lifted node an entry with PASS leads to.
+            // nodes drawn out of tree order (z-index, fixed): none in most apps
+            let layered = !self.lifted.is_empty();
+            // (a subtree is painted from its top node also when that is a lifted one)
+            let first = if layered && self.lifted.contains(&root) { LIFTED } else { 0 };
+            let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL)];
+            while let Some((id, parent_opacity, mut off, leave, mut snapping, target)) = stack.pop() {
                 let Some(l) = self.layout(id) else { continue };
-                if leave != 0 {
+                if leave & POPS != 0 {
                     if leave & POP_CLIP != 0 {
                         // leaving a clipping node: draw its scrollbar on top, then pop the clip
-                        self.scrollbar(&mut dl, id, off, scroll);
-                        if !self.contained.is_empty()
-                            && let Some(Some(badge)) = self.contained.get(&id)
-                        {
-                            badge.draw(&mut dl, Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                        // (not for a node passed on the way to a lifted one: it has drawn them)
+                        if leave & PASS == 0 {
+                            self.scrollbar(&mut dl, id, off, scroll);
+                            if !self.contained.is_empty()
+                                && let Some(Some(badge)) = self.contained.get(&id)
+                            {
+                                badge.draw(&mut dl, Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                            }
                         }
                         dl.pop_clip();
                     }
@@ -2674,12 +2864,20 @@ impl FrameState {
                 if l.style.layout.display == L::Display::None || l.is_span {
                     continue;
                 }
+                // a lifted node waits for its layer
+                let pass = leave & PASS != 0;
+                if layered && leave == 0 && self.lifted.contains(&id) {
+                    continue;
+                }
                 let ps = &l.style.paint;
                 let op = parent_opacity * ps.opacity;
                 if op <= 0.0 {
                     continue;
                 }
-                let mut leave = 0;
+                let mut leave = if pass { PASS } else { 0 };
+                if !self.sticky.is_empty() && self.sticky.contains(&id) {
+                    off = self.sticky_off(ctx, scroll, id, l, off);
+                }
                 match l.placement(off) {
                     None => {}
                     Some(Placement::Offset(moved)) => off = moved,
@@ -2697,59 +2895,63 @@ impl FrameState {
                     dl.push_clip(Rect::new(r.x + c.x, r.y + c.y, c.width, c.height), 0.0);
                     leave |= POP_OWN_CLIP;
                 }
-                if let Some(sh) = ps.shadow {
-                    let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
-                    dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
-                }
-                let fill = if ps.gradient_to >> 24 != 0 {
-                    Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))
-                } else {
-                    Fill::Solid(with_opacity(ps.background, op))
-                };
-                let border = with_opacity(ps.border_color, op);
-                // Under an opaque border, end the background in the middle of
-                // the border: else its soft (antialiased) edge shows through
-                // the border's soft edge as a light rim around round shapes.
-                let inset = if ps.border_width > 0.0 && border >> 24 == 0xFF { ps.border_width * 0.5 } else { 0.0 };
-                let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
-                dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
-                dl.border(r, ps.border_radius, ps.border_width, border);
-                // text, and the selection, composition and caret of the edited field
-                crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op);
-                // a canvas: the app's drawing, in its content box
-                if !drawings.is_empty()
-                    && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)
-                    && let Some(d) = drawings.get(name.as_ref() as &str)
-                    && is_kind(ctx, id, ctx.registry().find(atoms::CANVAS))
-                {
-                    let c = l.content;
-                    d.draw(&mut dl, Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), op);
-                }
-                // a native widget (native.rs): its own drawing, cached per node
-                if let Some(n) = &native {
-                    n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), images });
-                }
-                if let Some(img) = &l.image {
-                    let c = l.content;
-                    let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
-                    match img {
-                        Graphic::Vector(v) => v.draw(&mut dl, content, l.style.text.color, op),
-                        Graphic::Pixels(p) => {
-                            // the newest pixels (an image can change without a new layout)
-                            let p = ctx.get_set(id, atoms::SRC).and_then(Value::as_str).and_then(|s| images.get(s)).unwrap_or(p);
-                            let fit = match ctx.get(id, atoms::FIT) {
-                                Ok(Value::Atom(a)) => ctx.atom_name(a).map(|s| s.to_string()).unwrap_or_default(),
-                                _ => String::new(),
-                            };
-                            let r = fit_rect(content, p.width as f32, p.height as f32, &fit);
-                            let cut = r.width > content.width + 0.01 || r.height > content.height + 0.01;
-                            if cut {
-                                dl.push_clip(content, 0.0);
-                            }
-                            // app pixels and render targets take the node's opacity too
-                            dl.image_with_opacity(snapped(r), p.clone(), op);
-                            if cut {
-                                dl.pop_clip();
+                // the node's own picture: not when it is hidden (visibility)
+                // or only passed on the way to a lifted node
+                if !pass && !l.style.text.hidden {
+                    if let Some(sh) = ps.shadow {
+                        let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
+                        dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
+                    }
+                    let fill = if ps.gradient_to >> 24 != 0 {
+                        Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))
+                    } else {
+                        Fill::Solid(with_opacity(ps.background, op))
+                    };
+                    let border = with_opacity(ps.border_color, op);
+                    // Under an opaque border, end the background in the middle of
+                    // the border: else its soft (antialiased) edge shows through
+                    // the border's soft edge as a light rim around round shapes.
+                    let inset = if ps.border_width > 0.0 && border >> 24 == 0xFF { ps.border_width * 0.5 } else { 0.0 };
+                    let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
+                    dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
+                    dl.border(r, ps.border_radius, ps.border_width, border);
+                    // text, and the selection, composition and caret of the edited field
+                    crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op);
+                    // a canvas: the app's drawing, in its content box
+                    if !drawings.is_empty()
+                        && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)
+                        && let Some(d) = drawings.get(name.as_ref() as &str)
+                        && is_kind(ctx, id, ctx.registry().find(atoms::CANVAS))
+                    {
+                        let c = l.content;
+                        d.draw(&mut dl, Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), op);
+                    }
+                    // a native widget (native.rs): its own drawing, cached per node
+                    if let Some(n) = &native {
+                        n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), images });
+                    }
+                    if let Some(img) = &l.image {
+                        let c = l.content;
+                        let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
+                        match img {
+                            Graphic::Vector(v) => v.draw(&mut dl, content, l.style.text.color, op),
+                            Graphic::Pixels(p) => {
+                                // the newest pixels (an image can change without a new layout)
+                                let p = ctx.get_set(id, atoms::SRC).and_then(Value::as_str).and_then(|s| images.get(s)).unwrap_or(p);
+                                let fit = match ctx.get(id, atoms::FIT) {
+                                    Ok(Value::Atom(a)) => ctx.atom_name(a).map(|s| s.to_string()).unwrap_or_default(),
+                                    _ => String::new(),
+                                };
+                                let r = fit_rect(content, p.width as f32, p.height as f32, &fit);
+                                let cut = r.width > content.width + 0.01 || r.height > content.height + 0.01;
+                                if cut {
+                                    dl.push_clip(content, 0.0);
+                                }
+                                // app pixels and render targets take the node's opacity too
+                                dl.image_with_opacity(snapped(r), p.clone(), op);
+                                if cut {
+                                    dl.pop_clip();
+                                }
                             }
                         }
                     }
@@ -2762,12 +2964,31 @@ impl FrameState {
                         child_off = (off.0 + s.0, off.1 + s.1);
                     }
                 }
-                if leave != 0 {
-                    stack.push((id, op, off, leave, snapping));
+                if leave & POPS != 0 {
+                    stack.push((id, op, off, leave, snapping, NodeId::NULL));
+                }
+                // a lifted node below `id`: straight to it when it is a
+                // child, else through the nodes between
+                let toward = |to: NodeId| {
+                    let next = child_toward(ctx, id, to);
+                    if next == to { (to, op, child_off, LIFTED, snapping, NodeId::NULL) } else { (next, op, child_off, PASS, snapping, to) }
+                };
+                if pass {
+                    stack.push(toward(target));
+                    continue;
                 }
                 let Some(n) = ctx.node(id) else { continue };
+                let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
+                // (the stack gives back the last entry first)
+                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL) } else { toward(e.node) };
+                if let Some(layer) = layer {
+                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
+                }
                 for &c in n.children.iter().rev() {
-                    stack.push((c, op, child_off, 0, snapping));
+                    stack.push((c, op, child_off, 0, snapping, NodeId::NULL));
+                }
+                if let Some(layer) = layer {
+                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).map(lifted));
                 }
             }
         }
@@ -2810,14 +3031,14 @@ impl FrameState {
     /// The topmost node under (x, y) that takes pointer input.
     pub fn hit_test(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
-        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), false)
+        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), false, Visit::Tree)
     }
 
     /// The topmost node under (x, y), also one that takes no pointer input
     /// (`pointer-events: none`, disabled, inert): what an inspector picks.
     pub(crate) fn pick(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
-        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true)
+        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true, Visit::Tree)
     }
 
     /// Layout coordinates of `node` to the window (`Ui::node_to_screen`):
@@ -2832,6 +3053,13 @@ impl FrameState {
         let (mut off, mut turns) = ((0.0, 0.0), rf_render::IDENTITY);
         for &id in chain.iter().rev() {
             let Some(l) = self.layout(id) else { continue };
+            // a fixed node is drawn from the window's corner, whatever is above it
+            if !self.fixed.is_empty() && self.fixed.contains(&id) {
+                (off, turns) = ((0.0, 0.0), rf_render::IDENTITY);
+            }
+            if !self.sticky.is_empty() && self.sticky.contains(&id) {
+                off = self.sticky_off(ctx, scroll, id, l, off);
+            }
             match l.placement(off) {
                 None => {}
                 Some(Placement::Offset(moved)) => off = moved,
@@ -2890,16 +3118,25 @@ impl FrameState {
         self.rect_to_screen(ctx, scroll, node, Rect::new(origin.0 + r.x, origin.1 + r.y, r.width, r.height))
     }
 
-    /// `all`: nodes that ignore the pointer count too.
+    /// `all`: nodes that ignore the pointer count too. The walk is the
+    /// display list's, backwards: what is drawn last is hit first.
     #[allow(clippy::too_many_arguments)]
-    fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32), all: bool) -> Option<NodeId> {
+    fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32), all: bool, visit: Visit) -> Option<NodeId> {
         let l = self.layout(id)?;
         if l.style.layout.display == L::Display::None || l.is_span {
+            return None;
+        }
+        // nodes drawn out of tree order (z-index, fixed): none in most apps
+        let layered = !self.lifted.is_empty();
+        if layered && visit == Visit::Tree && self.lifted.contains(&id) {
             return None;
         }
         // a transformed node is hit by the shape it is drawn with: look at
         // the point from inside the transform
         let (mut x, mut y, mut off) = (x, y, off);
+        if !self.sticky.is_empty() && self.sticky.contains(&id) {
+            off = self.sticky_off(ctx, scroll, id, l, off);
+        }
         match l.placement(off) {
             None => {}
             Some(Placement::Offset(moved)) => off = moved,
@@ -2921,13 +3158,31 @@ impl FrameState {
             && let Some(s) = scroll.get(&id) {
                 child_off = (off.0 + s.0, off.1 + s.1);
             }
+        // a lifted node below `id`: straight to it when it is a child,
+        // else through the nodes between
+        let toward = |to: NodeId| {
+            let next = child_toward(ctx, id, to);
+            self.hit(ctx, scroll, next, x, y, child_off, all, if next == to { Visit::Lifted } else { Visit::Toward(to) })
+        };
+        if let Visit::Toward(to) = visit {
+            return toward(to);
+        }
+        let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
+        let lifted = |e: &Lifted| if e.fixed { self.hit(ctx, scroll, e.node, x, y, (0.0, 0.0), all, Visit::Lifted) } else { toward(e.node) };
+        if let Some(h) = layer.and_then(|layer| layer.iter().rev().filter(|e| e.z >= 0).find_map(lifted)) {
+            return Some(h);
+        }
         // children paint after their parent, so the last child is on top
         for &c in ctx.node(id)?.children.iter().rev() {
-            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all) {
+            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree) {
                 return Some(h);
             }
         }
-        (inside && (all || !l.ignores_pointer)).then_some(id)
+        if let Some(h) = layer.and_then(|layer| layer.iter().rev().filter(|e| e.z < 0).find_map(lifted)) {
+            return Some(h);
+        }
+        // (a hidden node, `visibility`, has a box but nothing to hit)
+        (inside && !l.style.text.hidden && (all || !l.ignores_pointer)).then_some(id)
     }
 
     pub fn dump(&self, ctx: &Context, language: Option<&HashMap<String, String>>) -> String {

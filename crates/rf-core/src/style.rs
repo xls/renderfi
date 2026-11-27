@@ -106,6 +106,9 @@ pub struct TextStyle {
     pub bidi: UnicodeBidi,
     /// white-space: nowrap or pre (one line per hard line break)
     pub nowrap: bool,
+    /// visibility: hidden or collapse (kept here because it is inherited
+    /// like the text properties): the node has its box but draws nothing.
+    pub hidden: bool,
     pub smooth: FontSmooth,
     pub rendering: TextRendering,
 }
@@ -440,6 +443,10 @@ pub struct ComputedStyle {
     pub text: TextStyle,
     pub vertical_align: VerticalAlign,
     pub scroll: ScrollStyle,
+    /// `z-index`; `None` is auto.
+    pub z_index: Option<i32>,
+    /// `position: sticky` (in `layout` it is a relative node).
+    pub sticky: bool,
 }
 
 /// The scrolling properties of a node: scroll snapping, `overscroll-behavior`
@@ -598,8 +605,10 @@ pub fn transform_origin(value: Option<Value>, warnings: &mut Vec<String>) -> Tra
 
 fn overflow(x: Atom) -> L::Overflow {
     match x {
-        a::HIDDEN => L::Overflow::Hidden,
-        a::SCROLL => L::Overflow::Scroll,
+        // (clip: like hidden, which nothing scrolls here; auto: like
+        // scroll, whose bar shows only when there is more than fits)
+        a::HIDDEN | a::CLIP => L::Overflow::Hidden,
+        a::SCROLL | a::AUTO => L::Overflow::Scroll,
         _ => L::Overflow::Visible,
     }
 }
@@ -629,6 +638,7 @@ impl TextStyle {
         rtl: false,
         bidi: UnicodeBidi::Normal,
         nowrap: false,
+        hidden: false,
         smooth: FontSmooth::Auto,
         rendering: TextRendering::Auto,
     };
@@ -713,7 +723,7 @@ impl StyleBase {
         for p in &ty.props {
             let declared = Some(p.declared_by) != node_type;
             match p.name {
-                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING => {
+                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -771,7 +781,7 @@ impl Logical {
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, shadow: None, transform: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default() }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -805,7 +815,18 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 _ => L::Display::Flex,
             }
         }
-        a::POSITION => s.position = if atom(v()) == a::ABSOLUTE { L::Position::Absolute } else { L::Position::Relative },
+        a::POSITION => {
+            let x = atom(v());
+            s.position = match x {
+                a::ABSOLUTE => L::Position::Absolute,
+                a::FIXED => L::Position::Fixed,
+                _ => L::Position::Relative,
+            };
+            // (a sticky node is in the flow; it is moved when it is drawn)
+            cs.sticky = x == a::STICKY;
+        }
+        a::Z_INDEX => cs.z_index = text().trim().parse().ok(),
+        a::VISIBILITY => cs.text.hidden = atom(v()) != a::VISIBLE,
         a::TOP => s.inset.top = len(value, env),
         a::RIGHT => s.inset.right = len(value, env),
         a::BOTTOM => s.inset.bottom = len(value, env),

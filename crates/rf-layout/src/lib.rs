@@ -96,6 +96,18 @@ pub enum Position {
     Relative,
     /// Out of flow, placed by `inset` against the parent's padding box.
     Absolute,
+    /// Out of flow, placed by `inset` against the space the root was given
+    /// (the window). Its rect is relative to that space's corner, not to
+    /// its parent, and it adds nothing to its parent's content size. With
+    /// such a node in the tree, a new root space lays out everything again.
+    Fixed,
+}
+
+impl Position {
+    /// Absolute or fixed: the node takes no part in its parent's flow.
+    pub fn out_of_flow(self) -> bool {
+        self != Position::Relative
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

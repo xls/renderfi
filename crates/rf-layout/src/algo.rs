@@ -650,6 +650,7 @@ pub(crate) fn compute_root<T: LayoutTree>(
     cache: &mut LayoutCache<T::NodeId>,
 ) {
     cache.trim();
+    cache.set_viewport(Size { width: definite(available.width).unwrap_or(0.0), height: definite(available.height).unwrap_or(0.0) });
     let roots = std::mem::take(&mut cache.roots);
     run(tree, cache, |ctx| {
         ctx.root(root, san_size(available));
@@ -779,7 +780,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let cs = tree.style(c);
             if cs.display == Display::None {
                 hidden.push(c);
-            } else if cs.position == Position::Absolute {
+            } else if cs.position.out_of_flow() {
                 abs.push(c);
             } else {
                 f(c, cs);
@@ -1299,6 +1300,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// Lay out an absolutely positioned child against the parent's padding box.
     fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, ext: &mut Extent) {
         let cs = self.tree.style(c);
+        // a fixed child: against the root's space, as a box with no edges
+        let fixed = cs.position == Position::Fixed;
+        let no_edges = Bx { pad: Edges::all(0.0), bor: Edges::all(0.0), pb: Size { width: 0.0, height: 0.0 } };
+        let (psize, pbx) = if fixed { (self.cache.fixed_viewport(), &no_edges) } else { (psize, pbx) };
         let pbor = &pbx.bor;
         let cb = Size { width: (psize.width - hsum(pbor)).max(0.0), height: (psize.height - vsum(pbor)).max(0.0) };
         let base = Size { width: Some(cb.width), height: Some(cb.height) };
@@ -1359,6 +1364,11 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let avail = Size { width: Definite(w), height: Definite(h) };
         let out = self.compute(c, Inputs { mode: Mode::Layout, ..Inputs::measure(known, base, avail) });
         self.cache.set_absolute(self.tree.index(c));
-        self.place(c, x, y, out, (mr, mb), ext);
+        if fixed {
+            // (not part of the parent's content: it does not scroll with it)
+            self.set(c, x, y, out.size, out.content);
+        } else {
+            self.place(c, x, y, out, (mr, mb), ext);
+        }
     }
 }

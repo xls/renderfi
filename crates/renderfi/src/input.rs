@@ -658,7 +658,7 @@ impl Ui {
     }
 
     fn is_focusable(&self, n: NodeId) -> bool {
-        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.ignores_pointer && !l.is_span) && self.in_scope(n);
+        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.style.text.hidden && !l.ignores_pointer && !l.is_span) && self.in_scope(n);
         // `focusable` set on the node or by its type wins (false opts out)
         visible
             && match self.ctx.get_set(n, atoms::FOCUSABLE).cloned().or_else(|| self.ctx.type_default(n, atoms::FOCUSABLE)) {

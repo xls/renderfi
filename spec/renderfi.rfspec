@@ -2120,7 +2120,7 @@ end
 type node "Base of every UI node: CSS box model + flexbox."
   category Layout
   prop display enum(flex|block|grid|none|inline|inline-block|inline-flex) flex flags=layout "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."
-  prop position enum(relative|absolute) relative flags=layout ""
+  prop position enum(relative|absolute|fixed|sticky|static) relative flags=layout "absolute: out of the flow, placed with left, top, right and bottom against its parent's padding box. fixed: the same against the window, above the page, not scrolled and not clipped by the nodes around it. sticky: in the flow, but it stays in view (at its top, bottom, left or right distance) while its scroll container scrolls, inside its parent. static is relative."
   prop left length auto flags=layout,animatable "Inset for absolute positioning."
   prop top length auto flags=layout,animatable ""
   prop right length auto flags=layout,animatable ""
@@ -2169,9 +2169,9 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop justify-items enum(stretch|flex-start|flex-end|center) stretch flags=layout "Inline-axis alignment of grid items."
   prop justify-self enum(auto|stretch|flex-start|flex-end|center) auto flags=layout "Inline-axis alignment of one grid item."
   category Layout
-  prop overflow enum(visible|hidden|scroll) visible flags=layout,paint "hidden and scroll clip the children."
-  prop overflow-x enum(visible|hidden|scroll) visible flags=layout,paint "overflow for the horizontal direction. The box has one overflow mode: the stronger of overflow-x and overflow-y (scroll, then hidden, then visible)."
-  prop overflow-y enum(visible|hidden|scroll) visible flags=layout,paint "overflow for the vertical direction."
+  prop overflow enum(visible|hidden|scroll|auto|clip) visible flags=layout,paint "hidden, scroll, auto and clip cut the children at the box. scroll and auto scroll (the bar shows only when there is more than fits); hidden and clip do not."
+  prop overflow-x enum(visible|hidden|scroll|auto|clip) visible flags=layout,paint "overflow for the horizontal direction. The box has one overflow mode: the stronger of overflow-x and overflow-y (scroll, then hidden, then visible)."
+  prop overflow-y enum(visible|hidden|scroll|auto|clip) visible flags=layout,paint "overflow for the vertical direction."
   category Appearance
   prop background-color color #00000000 flags=paint,animatable ""
   prop background-gradient-to color #00000000 flags=paint,animatable "When set, background is a vertical gradient from background-color."
@@ -2180,6 +2180,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop border-radius float 0 flags=paint,animatable ""
   prop box-shadow string "" flags=paint "Shadow: 'x y blur spread color', e.g. '0 4px 12px rgba(0,0,0,0.4)'. Blur and spread are optional. 'none' removes it."
   prop opacity float 1 flags=paint,animatable ""
+  prop visibility enum(visible|hidden|collapse) visible flags=paint,inherited "hidden (and collapse): the node keeps its place but is not drawn and takes no pointer input. Inherited; a child can be visible again."
+  prop z-index string "auto" flags=paint "A whole number, or auto. Nodes with a z-index are drawn in its order inside their stacking context: negative ones below the other content, 0 and positive ones above it; equal numbers in tree order. A node with a z-index, an opacity below 1, a transform or position: fixed is a stacking context."
   prop transform string "" flags=paint,animatable "CSS transform: up to four of translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle) (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. Changes painting and hit testing, never layout. 'none' removes it. matrix, skew and 3D functions are not supported."
   prop transform-origin string "" flags=paint "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, e.g. 'top left' or '0 50%'. Default: the center."
   category Text
@@ -2306,7 +2308,7 @@ type input : text "A single-line text field. The typed text is its text property
 end
 
 type textarea : input "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS."
-  prop overflow enum(visible|hidden|scroll) scroll flags=layout,paint "Scrolls by default."
+  prop overflow enum(visible|hidden|scroll|auto|clip) scroll flags=layout,paint "Scrolls by default."
   prop tab-inserts bool false flags= "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)."
 end
 

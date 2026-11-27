@@ -251,7 +251,10 @@ impl Ui {
             if !visible || outside {
                 return;
             }
-            match self.access_role(c) {
+            // (a node hidden with `visibility` is nothing on its own; what
+            // is inside it may be visible again)
+            let hidden = self.layout(c).is_some_and(|l| l.style.text.hidden);
+            match self.access_role(c).filter(|_| !hidden) {
                 Some(role) if in_leaf && role == "text" => {}
                 Some(role) => {
                     let leaf = is_leaf(&role);

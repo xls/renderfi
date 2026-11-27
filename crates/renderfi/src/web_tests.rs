@@ -409,3 +409,192 @@ fn focus_and_placeholder_states() {
     ui.update(400.0, 300.0);
     assert_eq!(width(&ui, btn), 77.0);
 }
+
+/// The fill colors of the display list's rectangles, in paint order.
+fn fills(ui: &mut Ui) -> Vec<u32> {
+    ui.display_list()
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            rf_render::Cmd::Rect { fill: rf_render::Fill::Solid(color), .. } => Some(*color),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn z_index_orders_paint_and_hits() {
+    // three boxes on the same spot: red, green, blue in tree order
+    let (mut ui, _, k) = page(
+        "box { position: absolute; left: 0; top: 0; width: 50px; height: 50px }
+         .r { background-color: #ff0000 } .g { background-color: #00ff00 } .b { background-color: #0000ff }",
+        "width: 200px; height: 200px",
+        &[("box", "class: r"), ("box", "class: g"), ("box", "class: b")],
+    );
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF], "tree order without z-index");
+    assert_eq!(ui.hit_test(10.0, 10.0), Some(k[2]));
+    ui.set_style(k[0], "z-index: 2").unwrap();
+    ui.set_style(k[2], "z-index: -1").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFF00_00FF, 0xFF00_FF00, 0xFFFF_0000], "negative first, positive last");
+    assert_eq!(ui.hit_test(10.0, 10.0), Some(k[0]), "the hit test takes the one drawn last");
+    // equal numbers keep the tree order; 0 is above nodes without a z-index
+    ui.set_style(k[0], "z-index: 0").unwrap();
+    ui.set_style(k[2], "z-index: auto").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFF00_FF00, 0xFF00_00FF, 0xFFFF_0000]);
+    ui.set_style(k[0], "z-index: auto").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF], "back to tree order");
+}
+
+#[test]
+fn z_index_lifts_out_of_the_parent_but_not_out_of_a_stacking_context() {
+    // a menu inside the header must show above the main area that comes later
+    let (mut ui, _, k) = page(
+        ".header { height: 20px } .main { height: 100px; background-color: #00ff00 }
+         .menu { position: absolute; left: 0; top: 10px; width: 50px; height: 50px; z-index: 10; background-color: #ff0000 }",
+        "display: block; width: 200px",
+        &[("box", "class: header"), ("box", "class: main")],
+    );
+    let menu = ui.add(Some(k[0]), "box", "class: menu").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFF00_FF00, 0xFFFF_0000]);
+    assert_eq!(ui.hit_test(10.0, 40.0), Some(menu));
+    // the header clips: the menu is cut at the header, also for hit tests
+    ui.set_style(k[0], "overflow: hidden").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.hit_test(10.0, 40.0), Some(k[1]));
+    assert_eq!(ui.hit_test(10.0, 15.0), Some(menu));
+    ui.set_style(k[0], "overflow: visible").unwrap();
+    // a header that is a stacking context (opacity) keeps the menu inside its own layer
+    ui.set_style(k[0], "opacity: 0.5").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.hit_test(10.0, 40.0), Some(k[1]), "the main area is drawn after the header and all in it");
+    // a z-index on the header lifts the whole header
+    ui.set_style(k[0], "z-index: 1").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.hit_test(10.0, 40.0), Some(menu));
+}
+
+#[test]
+fn fixed_stays_in_the_window() {
+    let (mut ui, _, k) = page(
+        ".scroller { overflow: scroll; width: 100px; height: 100px; margin: 20px }
+         .tall { height: 500px }
+         .bar { position: fixed; left: 0; right: 0; bottom: 0; height: 10%; background-color: #ff0000 }
+         .corner { position: fixed; top: 5px; right: 5px; width: 10px; height: 10px }",
+        "display: block",
+        &[("box", "class: scroller")],
+    );
+    let tall = ui.add(Some(k[0]), "box", "class: tall").unwrap();
+    let bar = ui.add(Some(tall), "box", "class: bar").unwrap();
+    let corner = ui.add(Some(tall), "box", "class: corner").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, bar), (0.0, 270.0, 400.0, 30.0), "against the window, not the parent");
+    assert_eq!(rect(&ui, corner), (385.0, 5.0, 10.0, 10.0));
+    assert_eq!(ui.layout(k[0]).unwrap().content_size.1, 500.0, "it adds nothing to what its parent scrolls over");
+    // not scrolled, not clipped by the scroller
+    ui.set_scroll_offset(k[0], 0.0, 200.0);
+    ui.update(400.0, 300.0);
+    let r = ui.screen_rect(bar).unwrap();
+    assert_eq!((r.x, r.y, r.width, r.height), (0.0, 270.0, 400.0, 30.0));
+    assert_eq!(ui.hit_test(390.0, 280.0), Some(bar));
+    assert!(fills(&mut ui).contains(&0xFFFF_0000));
+    // a new window size moves it
+    ui.update(200.0, 100.0);
+    assert_eq!(rect(&ui, bar), (0.0, 90.0, 200.0, 10.0));
+    assert_eq!(rect(&ui, corner), (185.0, 5.0, 10.0, 10.0));
+    // a parent that fades takes it along; a parent that is not shown too
+    ui.set_style(tall, "display: none").unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.hit_test(150.0, 95.0), ui.context().root());
+}
+
+#[test]
+fn sticky_stays_in_view() {
+    let (mut ui, _, k) = page(
+        ".scroller { display: block; overflow: scroll; width: 100px; height: 100px }
+         .head { position: sticky; top: 0; height: 20px; background-color: #ff0000 }
+         .item { height: 60px } .foot { position: sticky; bottom: 5px; height: 10px }",
+        "display: block",
+        &[("box", "class: scroller")],
+    );
+    let first = ui.add(Some(k[0]), "box", "class: item").unwrap();
+    let section = ui.add(Some(k[0]), "box", "display: block").unwrap();
+    let head = ui.add(Some(section), "box", "class: head").unwrap();
+    for _ in 0..3 {
+        ui.add(Some(section), "box", "class: item").unwrap();
+    }
+    let foot = ui.add(Some(k[0]), "box", "class: foot").unwrap();
+    for _ in 0..3 {
+        ui.add(Some(k[0]), "box", "class: item").unwrap();
+    }
+    ui.update(300.0, 300.0);
+    let y = |ui: &Ui, n| ui.screen_rect(n).unwrap().y;
+    assert_eq!(rect(&ui, head).1, 60.0, "in the flow");
+    assert_eq!(y(&ui, head), 60.0);
+    assert_eq!(y(&ui, foot), 85.0, "a bottom distance holds it up into the view (it is at 260 in the flow)");
+    ui.set_scroll_offset(k[0], 0.0, 30.0);
+    assert_eq!(y(&ui, head), 30.0, "it scrolls until it is at its top distance");
+    ui.set_scroll_offset(k[0], 0.0, 100.0);
+    assert_eq!(y(&ui, head), 0.0, "then it stays");
+    assert_eq!(ui.hit_test(10.0, 5.0), Some(head));
+    assert_eq!(y(&ui, first), -100.0);
+    assert!(!ui.update(300.0, 300.0).relayout, "scrolling lays out nothing");
+    // it leaves with its parent (the section ends at 260)
+    ui.set_scroll_offset(k[0], 0.0, 250.0);
+    assert_eq!(y(&ui, head), -10.0);
+    assert_eq!(y(&ui, foot), 10.0, "below the view's bottom distance it scrolls as usual");
+}
+
+#[test]
+fn visibility_keeps_the_box() {
+    let (mut ui, _, k) = page(
+        ".a { visibility: hidden; height: 30px; background-color: #ff0000 } .b { visibility: visible; width: 20px; height: 10px; background-color: #00ff00 } .c { height: 30px; background-color: #0000ff }",
+        "display: block",
+        &[("box", "class: a; on-click: x"), ("box", "class: c")],
+    );
+    let inner = ui.add(Some(k[0]), "box", "").unwrap();
+    let shown = ui.add(Some(k[0]), "box", "class: b").unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(rect(&ui, k[1]).1, 30.0, "the hidden node keeps its place");
+    assert!(ui.layout(inner).unwrap().style.text.hidden, "inherited");
+    assert_eq!(fills(&mut ui), [0xFF00_FF00, 0xFF00_00FF], "not drawn; a visible child is");
+    assert_eq!(ui.hit_test(5.0, 25.0), ui.context().root(), "not hit");
+    assert_eq!(ui.hit_test(5.0, 5.0), Some(shown));
+    ui.set_style(k[0], "visibility: collapse").unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(fills(&mut ui), [0xFF00_FF00, 0xFF00_00FF]);
+    ui.set_style(k[0], "visibility: visible").unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(fills(&mut ui), [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF]);
+}
+
+#[test]
+fn overflow_auto_and_clip() {
+    let (mut ui, _, k) = page(
+        ".a { overflow: auto; height: 50px } .b { overflow: clip; height: 50px } .c { overflow-y: auto; overflow-x: hidden; height: 50px } .tall { height: 200px }",
+        "display: block",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c")],
+    );
+    for &n in &k {
+        ui.add(Some(n), "box", "class: tall").unwrap();
+    }
+    ui.update(100.0, 300.0);
+    let overflow = |n| ui.layout(n).unwrap().style.layout.overflow;
+    assert_eq!((overflow(k[0]), overflow(k[1]), overflow(k[2])), (L::Overflow::Scroll, L::Overflow::Hidden, L::Overflow::Scroll));
+    assert!(ui.layout(k[1]).unwrap().style.paint.clip);
+    // auto scrolls; clip does not
+    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 40.0 });
+    ui.update(100.0, 300.0);
+    assert!(ui.scroll_offset(k[0]).1 > 0.0);
+    ui.input(Input::PointerMove { x: 10.0, y: 60.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 40.0 });
+    ui.update(100.0, 300.0);
+    assert_eq!(ui.scroll_offset(k[1]), (0.0, 0.0));
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}

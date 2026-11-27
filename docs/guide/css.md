@@ -132,7 +132,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | property | values | default |
 |---|---|---|
 | `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex` | `flex` |
-| `position` | `relative`, `absolute` | `relative` |
+| `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
 | `left`, `top`, `right`, `bottom` | length | `auto` |
 | `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length | `auto` |
 | `margin`, `padding` | edges: 1 to 4 numbers (top right bottom left) | `0` |
@@ -152,7 +152,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `grid-column`, `grid-row` | placement text | `auto` |
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
 | `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
-| `overflow` | `visible`, `hidden`, `scroll` | `visible` |
+| `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
 | `vertical-align` | `baseline`, `middle`, `top`, `bottom` (for a box inside a `text`) | `baseline` |
 
 ### Paint
@@ -166,6 +166,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `border-radius` | one number | `0` |
 | `box-shadow` | `x y [blur [spread]] [color]`, or `none` | none |
 | `opacity` | number 0 to 1 | `1` |
+| `visibility` | `visible`, `hidden`, `collapse` (inherited) | `visible` |
+| `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `transform` | up to four of `translate`, `translateX`, `translateY`, `rotate`, `scale`, `scaleX`, `scaleY`, or `none` (see [Transform](#transform)) | none |
 | `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
 
@@ -349,6 +351,46 @@ Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
 .wide { grid-column: 1 / 4 }
 .tall { grid-row: span 2 }
 .repeat { display: grid; grid-template-columns: repeat(3, 1fr) }
+```
+
+### Position and stacking
+
+`position: absolute` takes a node out of the flow and places it with `left`, `top`, `right` and `bottom` against its parent's padding box (any parent, positioned or not).
+`relative` and `static` are the same here: the node is in the flow, and the four distances do nothing.
+
+`position: fixed` places the node against the window: it does not scroll, and no node above it clips it or moves it with a transform.
+It still fades with the opacity of the nodes above it and goes away with their `display: none`. It is drawn above the page (in the root's stacking context).
+With a fixed node in the tree, a new window size lays out the whole tree again.
+
+`position: sticky` keeps the node in the flow. While its scroll container (the nearest node above with an `overflow` other than `visible`) scrolls, the node stays at its `top` distance from the top of the view (or `bottom`, `left`, `right`), but never leaves its parent's content box. `top` wins over `bottom`, `left` over `right`.
+The move is made when the picture is drawn: scrolling lays out nothing. A sticky node is drawn above the content that scrolls under it.
+
+`z-index` puts a node in another paint order than the tree's. Inside a stacking context the order is:
+
+1. nodes with a negative `z-index`, lowest first;
+2. everything without a `z-index`, in tree order (a later node is on top);
+3. nodes with `z-index: 0` and sticky nodes, then positive numbers, lowest first. Equal numbers keep the tree order.
+
+A node is a stacking context when it has a `z-index`, is `fixed` or `sticky`, has an `opacity` below 1 or a `transform`; the root is one. A node with a `z-index` belongs to the nearest stacking context above it, so a menu deep in a header shows above the content after the header. The nodes between still clip it and scroll it.
+Hit tests use the same order, backwards.
+
+Where this is not the web's rule:
+
+- `z-index` works on every node, not only on positioned nodes and flex or grid items.
+- A positioned node without a `z-index` stays in tree order: it is not lifted above later nodes that are not positioned. Give it `z-index: 0` (or more) for that.
+- A `transform` or `filter` above a fixed node does not hold it: fixed is always against the window.
+- Without any `z-index`, `fixed` or `sticky` node, painting and hit tests are a plain walk of the tree, as before; the sorting is paid only for the nodes that ask for it.
+
+`visibility: hidden` (and `collapse`) keeps the node's box but draws nothing of it and gives it no pointer input, no place in the Tab order and no accessible node. It is inherited; a child with `visibility: visible` shows again.
+
+`overflow: auto` is `scroll`: the scroll bar lies over the content and shows only when there is more than fits, so the two look the same. `overflow: clip` is `hidden`: both cut the content, and the wheel does not scroll them.
+
+```css
+.toast { position: fixed; right: 16px; bottom: 16px; z-index: 100 }
+.list-header { position: sticky; top: 0 }
+.menu { position: absolute; top: 100%; left: 0; z-index: 10 }
+.placeholder { visibility: hidden }
+.panel { overflow: auto; max-height: 50vh }
 ```
 
 ### Box shadow
@@ -589,7 +631,7 @@ A shorthand is split into its longhands when the sheet is parsed, as on the web,
 The alignment properties also take the web's `start`, `end` and `normal`. `font-weight` takes numbers: 600 and more is `bold`.
 A shorthand with `var()` is split when the variable is known.
 
-A box has one overflow mode: the stronger of `overflow-x` and `overflow-y` (`scroll`, then `hidden`, then `visible`).
+A box has one overflow mode: the stronger of `overflow-x` and `overflow-y` (`scroll` or `auto`, then `hidden` or `clip`, then `visible`).
 
 `margin`, `padding`, `gap` and `overflow` are also properties of their own (for code and markup attributes: `ui.set(node, "padding", "4 8")`). On a node, a longhand set next to them wins for its side; `set_style` and the `style` attribute keep the web's rule, the last one wins.
 A stylesheet that uses none of their longhands pays nothing for the split.
@@ -612,10 +654,6 @@ A stylesheet that uses none of their longhands pays nothing for the split.
 | `font-weight: 600` | error | `normal` or `bold` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
 | `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | not supported |
-| `position: fixed`, `sticky` | error | `absolute` in the root |
-| `z-index` | unknown property | paint order is tree order: a later node paints on top |
-| `visibility` | unknown property | `display: none` or `opacity: 0` |
-| `overflow: auto` | error | `scroll` |
 | `align-items: baseline`, `order`, `wrap-reverse` | error / unknown | not supported |
 | `transform: matrix(...)`, `skew(...)`, 3D functions | warning, no transform | `translate`, `rotate`, `scale` |
 | `filter`, `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |

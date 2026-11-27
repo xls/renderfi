@@ -34,6 +34,14 @@ const CSS: &str = "
     .short { flex: 1 2 30px; margin: 0 auto; padding: 1px 0.5em; gap: 2px 6px; inset: 1px 2px; overflow: hidden visible }
     .short > box { padding-left: 7px; margin-block: 3px; flex-flow: column wrap; place-items: center end; row-gap: 5px }
     .col .short { margin-top: 9px; overflow-y: scroll; font: italic 600 15px/1.4 mono }
+    .pin { position: fixed; right: 8px; bottom: 6px; width: 70px; height: 30px; background-color: #703030 }
+    .stick { position: sticky; top: 4px; left: 2px; background-color: #307030 }
+    .over { z-index: 3; background-color: #303070 }
+    .under { z-index: -1; position: absolute; left: 20px; top: 10px; width: 50px; height: 50px; background-color: #505050 }
+    .ghost { visibility: hidden }
+    .ghost > text { visibility: visible }
+    .auto { overflow: auto; max-height: 60px }
+    .clipped { overflow: clip; opacity: 0.8 }
     .row + .col { border-width: 3 }
     .grow ~ box { min-height: 7px }
     .row:hover + box { background-color: #503030 }
@@ -59,7 +67,7 @@ const CSS: &str = "
     box:enabled:focus { opacity: 0.8 }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short"];
+const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
@@ -79,9 +87,12 @@ const PROPS: &[(&str, &[&str])] = &[
     ("flex-shrink", &["1", "0"]),
     ("left", &["auto", "5", "40"]),
     ("top", &["auto", "9"]),
-    ("position", &["relative", "absolute"]),
+    ("position", &["relative", "absolute", "fixed", "sticky"]),
+    ("z-index", &["auto", "0", "2", "-1"]),
+    ("visibility", &["visible", "hidden", "collapse"]),
+    ("bottom", &["auto", "3"]),
     ("display", &["flex", "block", "none", "grid"]),
-    ("overflow", &["visible", "hidden", "scroll"]),
+    ("overflow", &["visible", "hidden", "scroll", "auto", "clip"]),
     ("color", &["#ff0000", "#00ff00", "#8080ff"]),
     ("background-color", &["#202020", "#404060"]),
     ("font-size", &["11", "16", "1.5em", "90%", "1.1rem"]),
@@ -184,7 +195,12 @@ fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
     let to = *r.pick(&nodes);
     let can_move = n != nodes[0] && !uis[0].context().tree().is_ancestor(n, to);
     let mut all = |f: &dyn Fn(&mut Ui)| uis.iter_mut().for_each(|ui| f(ui));
-    match r.below(17) {
+    match r.below(18) {
+        // a scroll offset (sticky nodes follow it)
+        17 => {
+            let (x, y) = (r.below(40) as f32, r.below(80) as f32);
+            all(&|ui| ui.set_scroll_offset(n, x, y));
+        }
         // the focus
         16 => {
             let to = if r.below(4) == 0 { None } else { Some(n) };
@@ -275,6 +291,10 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
     assert_eq!(a.frame.modals, b.frame.modals, "{what}: focus scopes");
     assert!(a.display_list() == b.display_list(), "{what}: display lists differ");
+    // what is on top where (z-index, fixed and sticky nodes change it)
+    for (x, y) in [(5.0, 5.0), (40.0, 30.0), (120.0, 60.0), (250.0, 90.0), (60.0, 150.0), (290.0, 190.0)] {
+        assert_eq!(a.hit_test(x, y), b.hit_test(x, y), "{what}: hit test at {x} {y}");
+    }
 }
 
 #[test]

@@ -116,7 +116,7 @@ fn placement(r: &mut Rng) -> GridPlacement {
 fn style(r: &mut Rng) -> Style {
     let mut s = Style {
         display: *r.pick(&[Display::Flex, Display::Flex, Display::Flex, Display::Block, Display::Block, Display::Grid, Display::None]),
-        position: if r.one_in(8) { Position::Absolute } else { Position::Relative },
+        position: *r.pick(&[Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Absolute, Position::Absolute, Position::Fixed]),
         flex_direction: *r.pick(&[FlexDirection::Row, FlexDirection::Column, FlexDirection::Row, FlexDirection::Column, FlexDirection::RowReverse, FlexDirection::ColumnReverse]),
         flex_wrap: if r.one_in(4) { FlexWrap::Wrap } else { FlexWrap::NoWrap },
         justify_content: *r.pick(&[JustifyContent::FlexStart, JustifyContent::FlexStart, JustifyContent::Center, JustifyContent::FlexEnd, JustifyContent::SpaceBetween, JustifyContent::SpaceAround, JustifyContent::SpaceEvenly]),
@@ -147,7 +147,7 @@ fn style(r: &mut Rng) -> Style {
     if r.one_in(10) {
         s.aspect_ratio = Some(*r.pick(&[1.0, 1.5, 0.5]));
     }
-    if s.position == Position::Absolute {
+    if s.position.out_of_flow() {
         s.inset = Edges { top: dim(r), right: dim(r), bottom: dim(r), left: dim(r) };
     }
     if s.display == Display::Grid {
