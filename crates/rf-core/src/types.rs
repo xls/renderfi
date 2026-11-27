@@ -407,6 +407,9 @@ pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) 
         (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("thin") => Ok(Value::Float(1.0)),
         (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("medium") => Ok(Value::Float(3.0)),
         (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("thick") => Ok(Value::Float(5.0)),
+        // `background-gradient-to: none` turns the gradient off
+        // (`transparent` is a gradient to transparent)
+        (crate::builtin::atoms::BACKGROUND_GRADIENT_TO, Value::String(s)) if s.trim().eq_ignore_ascii_case("none") => Ok(Value::Atom(crate::builtin::atoms::NONE)),
         _ => coerce(v, kind, interner),
     }
 }

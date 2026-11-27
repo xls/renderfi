@@ -1,5 +1,5 @@
 <box class="demo l-filter">
-  <text class="hint">Pick a colour: the other cards fold away and the rest slide over.</text>
+  <text class="hint">Pick a colour: the other cards fade out, then the rest glide to their new places.</text>
   <box class="chips">
     <button class="chip on" on-click="pick"><text>All</text></button>
     <button class="chip r try" on-click="pick"><text>Red</text></button>

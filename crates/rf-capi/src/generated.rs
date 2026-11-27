@@ -235,6 +235,8 @@ pub const RF_KEY_PAGE_UP: RfKey = 13;
 pub const RF_KEY_PAGE_DOWN: RfKey = 14;
 /// A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1.
 pub const RF_KEY_FUNCTION: RfKey = 15;
+/// Insert. Ctrl+Insert copies and Shift+Insert pastes in text fields (Windows, Linux).
+pub const RF_KEY_INSERT: RfKey = 16;
 
 /// Modifier keys held during an input event.
 pub type RfModifierFlags = u32;
@@ -1734,6 +1736,7 @@ pub type PFN_rfGetMode = unsafe extern "C" fn(RfContext, *mut RfMode) -> RfResul
 pub type PFN_rfSetMode = unsafe extern "C" fn(RfContext, RfMode) -> RfResult;
 pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrder) -> RfResult;
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
+pub type PFN_rfSetClipboardKeys = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfFocus = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
 pub type PFN_rfRenderToPng = unsafe extern "C" fn(RfContext, *const RfRenderToPngInfo) -> RfResult;
@@ -2170,6 +2173,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetMode = rfSetMode;
         const _: $crate::generated::PFN_rfSetSubpixelOrder = rfSetSubpixelOrder;
         const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
+        const _: $crate::generated::PFN_rfSetClipboardKeys = rfSetClipboardKeys;
         const _: $crate::generated::PFN_rfFocus = rfFocus;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
         const _: $crate::generated::PFN_rfRenderToPng = rfRenderToPng;
@@ -2396,6 +2400,7 @@ macro_rules! rf_proc_table {
             ("rfSetAssetBundle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetBundle, unsafe extern "C" fn()>(rfSetAssetBundle) })),
             ("rfSetAssetBundleSigned", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetBundleSigned, unsafe extern "C" fn()>(rfSetAssetBundleSigned) })),
             ("rfSetAssetDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetDirectory, unsafe extern "C" fn()>(rfSetAssetDirectory) })),
+            ("rfSetClipboardKeys", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardKeys, unsafe extern "C" fn()>(rfSetClipboardKeys) })),
             ("rfSetClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardText, unsafe extern "C" fn()>(rfSetClipboardText) })),
             ("rfSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetData, unsafe extern "C" fn()>(rfSetData) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
@@ -2580,6 +2585,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetMode", "owner"),
     ("rfSetSubpixelOrder", "owner"),
     ("rfSetTextContrast", "owner"),
+    ("rfSetClipboardKeys", "owner"),
     ("rfFocus", "owner"),
     ("rfNextAction", "owner"),
     ("rfRenderToPng", "owner"),

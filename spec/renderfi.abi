@@ -114,6 +114,7 @@ enum RfKey
   RF_KEY_PAGE_UP 13
   RF_KEY_PAGE_DOWN 14
   RF_KEY_FUNCTION 15
+  RF_KEY_INSERT 16
 flags RfModifierFlags
   RF_MODIFIER_SHIFT_BIT 1
   RF_MODIFIER_CTRL_BIT 2
@@ -659,6 +660,7 @@ fn rfGetMode(RfContext, RfMode*) -> RfResult
 fn rfSetMode(RfContext, RfMode) -> RfResult
 fn rfSetSubpixelOrder(RfContext, RfSubpixelOrder) -> RfResult
 fn rfSetTextContrast(RfContext, float) -> RfResult
+fn rfSetClipboardKeys(RfContext, RfBool32) -> RfResult
 fn rfFocus(RfContext, RfNode) -> RfResult
 fn rfNextAction(RfContext, RfAction*) -> RfResult
 fn rfRenderToPng(RfContext, const RfRenderToPngInfo*) -> RfResult

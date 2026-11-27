@@ -16,7 +16,7 @@ The list at the left has the demos in groups:
 | Transitions | colours, an accordion (`height` to and from `auto`), padding, border-radius, border-width and opacity, transforms, `transform-origin`, `font-size`, `gap` and `flex-grow`, every easing side by side (`ease`, `linear`, `cubic-bezier` presets, `steps()`), springs with `linear()` |
 | Keyframes | loading spinners, pulse, bounce, shake, typewriter (`steps`), marquee, a staggered entrance (delays), iteration counts (`infinite`, `alternate`, `forwards`), a chain of animations |
 | Hover and press | buttons that lift, sink and ripple, with focus rings; cards that lift, tilt and zoom |
-| Layout motion | a grid that reflows when a filter hides cards, `order`, a tree that slides open |
+| Layout motion | a grid that reflows when a filter hides cards, `order`, the tree-view widget (a template per kind, guides, lazy folders, drag and drop, slides) |
 | Scrolling | a snapping carousel, smooth `scroll_into_view`, sticky headers, parallax layers, overscroll and the rubber band |
 | Text | decorations, ellipsis, multi-column flow, colour cycling, emoji and right-to-left text |
 | Modern CSS | `:has()`, `::before` and `::after`, container queries with a drag handle, `clamp()`, `aspect-ratio` |
@@ -33,7 +33,7 @@ Some demos use CSS that is still being merged (the effects work, `linear()` easi
 | Reset | puts back the demo's own CSS and markup |
 | Speed | runs the UI clock from 0.1x to 2x: every animation, transition and scroll glide in the window slows down or speeds up |
 | Stress | shows the demo 50, 200 or 500 times, each copy scaled down, to see that the frame rate holds |
-| Reduced motion | what a user who asks the system for less motion sees: scrolls jump, and the demos' animations and transitions stop, unless a demo says what to do instead |
+| Reduced motion | what a user who asks the system for less motion sees: it calls `ui.set_reduced_motion`, so scrolls jump and the demos' `@media (prefers-reduced-motion: reduce)` rules hold. Large motion fades or stops; the spinners keep turning, slower |
 | Profiler | the profiler (also Ctrl+Shift+P): the time of each frame, per part |
 | skin, Dark | the skin of the widgets and its dark or light side, as in the skins gallery |
 
@@ -93,11 +93,16 @@ The CSS does the rest. Rules such as `.switch.on + .body`, `.demo:has(.switch.on
 
 Mark the main control (or the element to hover) with the class `try`: the tests click it before they look at the picture. Do not rely on `id`s in a demo, because the stress switch makes many copies of it. A `splitter` that names an `id` still works on the first copy.
 
-With reduced motion the stage has the class `reduce-motion`, and the app's sheet stops every animation and transition below it with `!important`. A demo can do something gentler instead, with a rule that weighs more:
+The reduced motion switch calls `ui.set_reduced_motion`, as the system setting does. renderfi does not stop CSS animations and transitions by itself, like a browser. Each demo says in its own CSS what it does with less motion, in an `@media (prefers-reduced-motion: reduce)` block (see [@media](css.md#media)). Stop large motion (slides, bounces, a marquee, parallax, a shake) or turn it into a fade. Let a spinner go on, perhaps slower. The accordion, for example, opens at once and fades its body in:
 
 ```css
-.reduce-motion .t-accordion .body { transition: opacity 200ms linear !important }
+@media (prefers-reduced-motion: reduce) {
+  .t-accordion .body { opacity: 0; transition: opacity 200ms linear }
+  .t-accordion .head.on + .body { opacity: 1 }
+}
 ```
+
+A rule in the block must weigh as much as the rule it changes (or more), because it comes later in the sheet.
 
 ## Adding a demo
 
@@ -116,7 +121,7 @@ The files are in the binary (`build.rs` embeds `assets/` with rf-bundle). While 
 - typing into the CSS editor applies the CSS after the pause, shows a warning and a parse error, and Reset puts the demo's CSS back;
 - a broken markup edit shows its problem;
 - the stress switch makes 200 copies and back;
-- reduced motion stops the pictures and the switch turns them on again;
+- with reduced motion the easings demo stands still but the spinners still turn, and the switch makes the easings move again;
 - the filter of the list.
 
 Run them with `cargo test --release -p showcase`. After a change that is meant to change the golden frames, run them with `RF_BLESS=1` once to store the new ones.

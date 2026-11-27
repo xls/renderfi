@@ -10,5 +10,8 @@
 .k-stagger .item:nth-child(5) { animation: k-stagger-in 450ms ease-out 320ms forwards }
 .k-stagger .item:nth-child(6) { animation: k-stagger-in 450ms ease-out 400ms forwards }
 @keyframes k-stagger-in { to { opacity: 1; transform: translateX(0px) } }
-/* with reduced motion the rows are simply there */
-.reduce-motion .k-stagger .item { opacity: 1; transform: none }
+@keyframes k-stagger-fade { to { opacity: 1 } }
+/* with reduced motion the rows fade in where they are: no slide */
+@media (prefers-reduced-motion: reduce) {
+  .k-stagger .list .item { transform: none; animation-name: k-stagger-fade }
+}

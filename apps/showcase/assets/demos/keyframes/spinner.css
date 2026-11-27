@@ -22,5 +22,8 @@
 @keyframes k-spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
 @keyframes k-fade { from { opacity: 0.2 } 50% { opacity: 1 } to { opacity: 0.2 } }
 @keyframes k-rise { from { height: 8 } to { height: 36 } }
-/* with reduced motion: a slow fade instead of the turn */
-.reduce-motion .k-spinner .wheel { animation: k-fade 2.4s ease-in-out infinite !important }
+/* with reduced motion the spinners still show that work goes on: the
+   wheel turns at half the speed, the dots and bars stay */
+@media (prefers-reduced-motion: reduce) {
+  .k-spinner .wheel { animation-duration: 1.8s }
+}

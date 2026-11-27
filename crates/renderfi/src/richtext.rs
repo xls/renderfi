@@ -156,8 +156,9 @@ impl Ui {
 
     /// Paste clipboard data into the edited field: the HTML with its styles
     /// into a rich textarea, else the text (or the HTML without its tags
-    /// when there is no text). Returns the `on-change` action.
-    pub fn paste(&mut self, text: Option<&str>, html: Option<&str>) -> Vec<Action> {
+    /// when there is no text). Returns the `on-change` action. (The public
+    /// door is `Ui::paste`, in clipboard.rs.)
+    pub(crate) fn paste_field(&mut self, text: Option<&str>, html: Option<&str>) -> Vec<Action> {
         let Some(e) = self.edit_state() else { return Vec::new() };
         if self.field(e.node).rich
             && self.is_textarea(e.node)

@@ -587,6 +587,7 @@ _Static_assert(RF_KEY_END == 12, "RF_KEY_END");
 _Static_assert(RF_KEY_PAGE_UP == 13, "RF_KEY_PAGE_UP");
 _Static_assert(RF_KEY_PAGE_DOWN == 14, "RF_KEY_PAGE_DOWN");
 _Static_assert(RF_KEY_FUNCTION == 15, "RF_KEY_FUNCTION");
+_Static_assert(RF_KEY_INSERT == 16, "RF_KEY_INSERT");
 _Static_assert(RF_MODIFIER_SHIFT_BIT == 1, "RF_MODIFIER_SHIFT_BIT");
 _Static_assert(RF_MODIFIER_CTRL_BIT == 2, "RF_MODIFIER_CTRL_BIT");
 _Static_assert(RF_MODIFIER_ALT_BIT == 4, "RF_MODIFIER_ALT_BIT");

@@ -210,6 +210,8 @@ public:
     RfResult setSubpixelOrder(RfSubpixelOrder order) { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }
     /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
     RfResult setTextContrast(float contrast) { return check(ctx_, rfSetTextContrast(ctx_, contrast), "rfSetTextContrast"); }
+    /// On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText.
+    RfResult setClipboardKeys(RfBool32 enabled) { return check(ctx_, rfSetClipboardKeys(ctx_, enabled), "rfSetClipboardKeys"); }
     /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
     RfResult focus(RfNode node) { return check(ctx_, rfFocus(ctx_, node), "rfFocus"); }
     /// Take the next queued action, or RF_EMPTY.
@@ -480,7 +482,7 @@ public:
     RfResult focus() { return check(nullptr, rfFocusWindow(h_), "rfFocusWindow"); }
     /// Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.
     RfResult setFullscreen(RfBool32 fullscreen) { return check(nullptr, rfSetWindowFullscreen(h_, fullscreen), "rfSetWindowFullscreen"); }
-    /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves.
+    /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys).
     RfResult setClipboardText(std::string_view text) { return check(nullptr, rfSetClipboardText(h_, text.data(), text.size()), "rfSetClipboardText"); }
     /// Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it).
     RfResult requestClipboardText() { return check(nullptr, rfRequestClipboardText(h_), "rfRequestClipboardText"); }
