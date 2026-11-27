@@ -4416,7 +4416,8 @@ impl FrameState {
                     off = self.sticky_off(ctx, scroll, id, l, off);
                 }
                 // a layout glide: drawn this far from its place (animate.rs)
-                if let Some(g) = self.glides.offset(id) {
+                // (the top of a subtree list stays at 0,0)
+                if let Some(g) = self.glides.offset(id).filter(|_| self.paint_root != Some(id)) {
                     off = (off.0 - g.0, off.1 - g.1);
                 }
                 match l.placement(off) {

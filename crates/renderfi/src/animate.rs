@@ -1,4 +1,4 @@
-//! CSS transitions.
+//! CSS transitions, keyframe animations and layout glides ([`Glides`]).
 //!
 //! Styles are computed as usual. Then, for each node with a `transition`
 //! value, the new computed style is compared with the last one, field by
