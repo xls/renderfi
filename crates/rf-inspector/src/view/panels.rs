@@ -152,7 +152,7 @@ impl View {
             }
             button(b, refs, "replay", Ref::AnimReplay(None), "Replay all", "ins-btn");
             b.node("box").key("grow").class("ins-grow");
-            b.text(&format!("{}", secs(j.get("time").as_f64().unwrap_or(0.0)))).key("time").class("ins-place");
+            b.text(&secs(j.get("time").as_f64().unwrap_or(0.0))).key("time").class("ins-place");
         });
         let list = j.get("animations").items();
         if list.is_empty() {

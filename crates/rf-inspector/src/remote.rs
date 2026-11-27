@@ -348,7 +348,8 @@ impl RemoteInspector {
         let due = self.refreshed.is_none_or(|t| now.duration_since(t) >= REFRESH);
         if self.view.dirty || ((versions != self.view.seen || self.view.wants_tick()) && due) {
             self.refreshed = Some(now);
-            self.view.gather(&mut self.link, true);
+            // (not "docked": the panel's own nodes are in another UI, their ids say nothing about the app's)
+            self.view.gather(&mut self.link, false);
         }
         let picking = self.link.pick_mode();
         let state = if picking { "picking: point at an element in the picture and click" } else { "the pointer over the picture goes to the app" };

@@ -108,7 +108,7 @@ impl Agent {
             }
             "Animation.setPlaybackRate" => (|| {
                 let rate = p.num("playbackRate")? as f64;
-                if !(rate > 0.0) {
+                if rate <= 0.0 {
                     return Err(Error::params("playbackRate is a number above 0 (1 is real time)"));
                 }
                 ui.set_animation_clock(rate, ui.animation_clock().paused);

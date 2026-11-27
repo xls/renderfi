@@ -75,7 +75,7 @@ pub fn changed_box(old: &[u32], new: &[u32], width: usize) -> Option<(usize, usi
         return Some((0, 0, width, new.len() / width.max(1)));
     }
     let height = new.len() / width;
-    let row = |y: usize| &new[y * width..][..width] != &old[y * width..][..width];
+    let row = |y: usize| new[y * width..][..width] != old[y * width..][..width];
     let top = (0..height).find(|&y| row(y))?;
     let bottom = (top..height).rev().find(|&y| row(y)).unwrap_or(top);
     let (mut left, mut right) = (width, 0);
