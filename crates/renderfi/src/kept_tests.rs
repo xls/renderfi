@@ -102,7 +102,7 @@ fn step(r: &mut Rng, ui: &mut Ui, st: &mut State) {
     let none = Modifiers::default();
     match r.below(40) {
         // the tree, styles, text, hover, the window size
-        0..=13 => change(r, &mut [ui], &mut st.size),
+        0..=13 => drop(change(r, &mut [ui], &mut st.size)),
         14..=16 => drop(ui.toggle_class(n, r.pick(MORE_CLASSES))),
         // scrolling: an offset set from code, and the wheel over a point
         17 | 18 => ui.set_scroll_offset(n, r.below(40) as f32, r.below(120) as f32 * 0.5),

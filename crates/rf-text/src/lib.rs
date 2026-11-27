@@ -616,7 +616,8 @@ impl TextLayout {
         let mut out = self.clone();
         for (i, p) in pieces.iter().enumerate() {
             let end = pieces.get(i + 1).map_or(out.lines.len(), |n| n.line).min(out.lines.len());
-            let lines = p.line..end;
+            // (a piece past the last line moves nothing)
+            let lines = p.line.min(end)..end;
             for ln in &mut out.lines[lines.clone()] {
                 (ln.top, ln.baseline, ln.x) = (ln.top + p.dy, ln.baseline + p.dy, ln.x + p.dx);
                 for g in out.glyphs.get_mut(ln.glyph_start..ln.glyph_end).unwrap_or(&mut []) {

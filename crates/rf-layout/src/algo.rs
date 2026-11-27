@@ -833,6 +833,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 continue;
             }
             self.out.push((n, Layout::default()));
+            // (a text broken across columns before is in one piece now)
+            self.frags.push((n, Vec::new()));
             for i in 0..self.tree.child_count(n) {
                 stack.push(self.tree.child(n, i));
             }
