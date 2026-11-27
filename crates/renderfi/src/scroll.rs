@@ -694,7 +694,7 @@ impl Ui {
     fn place(&mut self, node: NodeId, pos: (f32, f32)) {
         if self.input.scroll.insert(node, pos) != Some(pos) {
             // only a new display list: no style, no layout
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 

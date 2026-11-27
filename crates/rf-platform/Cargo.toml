@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 rf-util = { path = "../rf-util" }
+rf-trace = { path = "../rf-trace" }
 
 # The settings portal (dark mode, accent color) is on the session bus.
 [target.'cfg(target_os = "linux")'.dependencies]

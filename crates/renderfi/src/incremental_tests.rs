@@ -7,7 +7,7 @@ use crate::native::{Children, Event, Handled, NativeWidget, Painter, Size, Widge
 use crate::*;
 use rf_util::Rng;
 
-const CSS: &str = "
+pub(crate) const CSS: &str = "
     box { padding: 2 }
     text { font-size: 13 }
     .row { flex-direction: row; gap: 3 }
@@ -31,7 +31,7 @@ const CSS: &str = "
     @media (min-width: 500px) { .wide { width: 40% } .col { gap: 6 } }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em"];
+pub(crate) const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
@@ -113,7 +113,7 @@ impl NativeWidget for Pile {
     fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
 }
 
-fn new_ui() -> Ui {
+pub(crate) fn new_ui() -> Ui {
     let mut ui = Ui::with_threads(1);
     ui.set_time(0.0);
     let len = PropDesc { flags: rf_core::flags::LAYOUT | rf_core::flags::PAINT, ..native::prop("len", Kind::Float, 3.0) };
@@ -127,7 +127,7 @@ fn new_ui() -> Ui {
 }
 
 /// Nodes under the root, parents first.
-fn live(ui: &Ui) -> Vec<NodeId> {
+pub(crate) fn live(ui: &Ui) -> Vec<NodeId> {
     let mut out = vec![ui.context().root().unwrap()];
     let mut i = 0;
     while i < out.len() {
@@ -137,13 +137,13 @@ fn live(ui: &Ui) -> Vec<NodeId> {
     out
 }
 
-fn type_name(ui: &Ui, node: NodeId) -> String {
+pub(crate) fn type_name(ui: &Ui, node: NodeId) -> String {
     let n = ui.context().node(node).unwrap();
     ui.context().atom_name(ui.context().registry().get(n.ty).unwrap().name).unwrap().to_string()
 }
 
 /// One random change, made the same way in every UI given.
-fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
+pub(crate) fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
     let nodes = live(uis[0]);
     let n = *r.pick(&nodes);
     let ty = type_name(uis[0], n);
@@ -234,7 +234,8 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     }
     assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
     assert_eq!(a.frame.modals, b.frame.modals, "{what}: focus scopes");
-    assert!(a.display_list() == b.display_list(), "{what}: display lists differ");
+    // (a list is built from kept pieces: compare the commands they stand for)
+    assert!(a.display_list().flatten() == b.display_list().flatten(), "{what}: display lists differ");
 }
 
 #[test]

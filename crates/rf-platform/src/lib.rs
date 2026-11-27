@@ -527,6 +527,7 @@ fn scale_ceil(v: u32, scale: f32) -> u32 {
 impl Platform {
     /// Connect to the best available backend (see module docs).
     pub fn new() -> Result<Platform, Error> {
+        let _start = rf_trace::startup::span("platform (connect to the window system)");
         Ok(Platform { backend: backend::select()?, next_id: 1 })
     }
     /// A backend that creates invisible windows and only produces events you inject (tests).
@@ -537,6 +538,7 @@ impl Platform {
         self.backend.kind()
     }
     pub fn create_window(&mut self, desc: &WindowDesc) -> Result<Window, Error> {
+        let _start = rf_trace::startup::span("window");
         let id = WindowId(self.next_id);
         let imp = self.backend.create_window(id, desc)?;
         self.next_id += 1;

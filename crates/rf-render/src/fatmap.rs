@@ -637,7 +637,7 @@ impl FatmapRenderer {
                 match cmd {
                     Cmd::List { list, offset: o } => {
                         pass.commands -= 1; // the list's commands count, not the reference to it
-                        if pass.transforms.is_empty() {
+                        if pass.transforms.is_empty() || *o == (0.0, 0.0) {
                             self.draw(pass, &list.cmds, (dx + o.0, dy + o.1));
                         } else {
                             // inside a transform the offset is one more transform
