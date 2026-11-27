@@ -1674,6 +1674,88 @@ so the UI does not care where the pixels come from.
   C windows draw with the GPU now (`rfCreateWindow`), so it can come: a
   function pointer plus user data, with one pass struct per backend.
 
+### 4.2 The CPU renderer: frames that cost what changed
+
+`rf-render/src/fatmap.rs`, `fatmap_text.rs`, `damage.rs`. Bench:
+`cargo run --release -p renderfi --example cpu_bench`.
+
+- **Damage** (`rf_render::DamageTracker`). Each frame, one walk over the
+  display list makes a small record per drawing command: a 128 bit hash of
+  all that decides its pixels (the command, the clips and transforms
+  around it, the offset of a nested list) and the box of device pixels it
+  can touch. The records of two frames are matched in order; the boxes of
+  the records without a partner, merged into at most 8 boxes that do not
+  overlap, are the damage. A pixel outside them is touched by the same
+  commands in the same order in both frames, so it is the same.
+  When more than 60% of the target is damaged, the frame is drawn in full.
+- **Drawing the damage** (`FatmapRenderer::render_changes`). fatmap cuts a
+  shape at the clip before it computes coverage, so a round rectangle
+  under a smaller clip can differ in the last bit (the random test shows
+  it at once). So a changed box is not drawn with a clip on the window's
+  surface. It is drawn into a second surface of the same size, where
+  shapes get the same clips as in a full frame, and the box is copied
+  back. Commands that fatmap draws pixel by pixel (rectangles on whole
+  pixels, text and shadow images, pictures copied pixel for pixel) are
+  exact under a clip and are clipped to the box; they are most of a UI.
+  Other shapes are drawn whole; what they draw outside the box is never
+  shown. The memory of the second surface is taken only where something
+  is drawn. A box under 256x256 pixels is drawn on the calling thread:
+  waking the pool costs more.
+- **Exact by test.** `rf-render/src/damage_tests.rs`: random scenes of
+  every kind of command that change from frame to frame, drawn in part
+  and in full, at five scales, on one thread and on all: every pixel is
+  equal (24,000 frames in the long run). `rf-widgets/tests/damage.rs`
+  does the same with the skin gallery and random input.
+- **Clips that change nothing are left out.** For fatmap a clip that is
+  not a whole-pixel rectangle is a mask of the size of the target,
+  allocated and cleared for each clip (8 MB at 3840x2160). A clip goes to
+  the canvas only when a command needs it: a command whose box is well
+  inside the clip gets the same pixels without it. A rectangle or a
+  picture that covers a round clip fills the clip's shape instead (the
+  same coverage, no mask). The modeler has 34 round clips; 7 still need a
+  mask. This was most of a full frame.
+- **What is kept between frames.** The fatmap canvas (the command list,
+  the rasterizer and buffers of each worker thread), the images of text
+  lines by what they show and where (128 MB at most; a frame with the
+  same text blends nothing), shadow images (64 MB at most, the least
+  recently used go first), paths and app images. A frame like the last
+  one allocates nothing on the fatmap side.
+- **The window gets only the boxes** (`Window::present_damaged`):
+  Wayland `wl_surface.damage_buffer` (each shm buffer is brought up to
+  date with the boxes it is behind), X11 one `XPutImage` per box, Windows
+  one `SetDIBitsToDevice` per box. macOS still shows the whole frame.
+  `Renderer::damage` gives the boxes; GPU backends do not use them yet.
+- **Zones** (rf-trace): `cpu.render` and inside it `cpu.damage` (the
+  walk and the diff), `cpu.record` (commands to fatmap), `cpu.flush`
+  (fatmap draws, on all threads), `cpu.copy`, `cpu.text`, `cpu.shadow`,
+  `cpu.image`; `cpu.present` is the copy to the window. fatmap records
+  first and draws later, so there is no zone per kind of command; the
+  bench draws each kind alone instead.
+- `RF_SHOW_DAMAGE=1` tints what is drawn again. `RF_PLATFORM_LOG=1`
+  prints fatmap's SIMD level and the CPU cores.
+
+Render time on Linux (32 threads, AVX-512), modeler, median of the frames
+that changed. "Before" is every frame in full with every clip as a mask.
+
+| | 1920x1080 scale 1 | 2560x1440 scale 1.5 | 3840x2160 scale 2 |
+|---|---|---|---|
+| full frame, before | 4.8 ms | 19.8 ms | 34.4 ms |
+| full frame | 2.2 ms | 10.1 ms | 13.0 ms |
+| hover | 0.07 ms | 0.11 ms | 0.16 ms |
+| click | 0.03 ms | 0.03 ms | 0.03 ms |
+| animation (a transition) | 0.07 ms | 0.09 ms | 0.12 ms |
+| slider drag (a fifth of the window changes) | 6.0 ms | 11.6 ms | 17.5 ms |
+
+The skin gallery: a full frame 1.9, 3.3 and 10.9 ms; hover, click, slider
+drag and animation 0.02 to 0.28 ms at all three sizes.
+
+Open: the slider drag in the modeler redraws a large box that holds round
+clips which still need masks; the masks are the cost. The fix belongs in
+fatmap (a mask as large as the clip, not as the target; or a scissor
+that limits writing without cutting shapes, which also makes the second
+surface unnecessary). See `docs/platforms/windows.md`, "CPU renderer:
+open work".
+
 ### 4.1 fatmap API v2 (planned)
 
 fatmap's engine (span rasterizer, fused pipeline, strip and tile parallelism,
@@ -2563,7 +2645,7 @@ The engine measures itself, and the viewer is made with renderfi.
 | GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
 | Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
 | Direct3D 12 (CPU side) | `d3d12.record`, `d3d12.submit`, `d3d12.present`, `d3d12.wait_gpu`, `d3d12.shader` | the same |
-| CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
+| CPU renderer | `cpu.render` (`cpu.damage`, `cpu.record`, `cpu.flush`, `cpu.copy`, `cpu.text`, `cpu.shadow`, `cpu.image`), `cpu.present`, `soft3d.render`, `targets.fill` | `glyphs` |
 | rf-app | `app.draw`, and the frame mark after each present; `profiler.window`, `profiler.layout` (the profiler's own window, on its lane, no frame mark) | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
 
@@ -2702,9 +2784,9 @@ its own window (`Options::mode`).
   workload and writes pictures of the viewer, a Chrome JSON and a capture
   to `out/profiler/`.
 
-### 8.2 Modes, inspecting and automation (rf-inspect, rf-inspector, rf-tool)
+### 8.2 Modes, inspecting, automation and the layout editor (rf-inspect, rf-inspector, rf-tool, rf-editor)
 
-Guide: docs/guide/inspecting.md. The rule for all of it: **an app that
+Guides: docs/guide/inspecting.md, docs/guide/editing-layouts.md. The rule for all of it: **an app that
 does not use it pays nothing**.
 
 **Who may use the socket** (docs/security.md). It is off in a release
@@ -2738,7 +2820,7 @@ debug and editor mode (or `set_source_positions`); in release mode the
 parsers store nothing and the structs are one pointer bigger. A node
 remembers its markup node as (document, index), 16 bytes, in a map that
 is empty in release mode. The inspector shows `theme.css:42` from this,
-and the layout editor will write changes back into exactly these spans.
+and the layout editor writes changes back into the files with them.
 
 **Tool questions to the engine** (`renderfi/src/inspect.rs`):
 `matched_styles` (own values, rules in cascade order, inherited; each
@@ -2755,7 +2837,7 @@ written out as a diff, and it survives a hot reload: a rule is named by
 its sheet, selector text, `@media` text and occurrence, not by an index.
 After an edit only the nodes the rule's selectors match are restyled
 (`invalidate_style_of`), and layout does the rest incrementally. Nothing
-is written to files; that is the layout editor's job, with the spans.
+is written to files here; the layout editor's save does that.
 
 **The protocol** (`rf-inspect`) is the one access path of all tools. It
 is JSON, one message per line, over a Unix socket (TCP on 127.0.0.1 on
@@ -2795,8 +2877,74 @@ app's fonts and theme, the input routing over the app (`Router`), the
 lane scope for the tool's own work, and the `Tool` trait.
 `rf_app::ToolHost` hosts any `Tool`: events, frames, own windows on the
 app's GPU device, overlays drawn after the app's list on the tool's lane.
-The profiler's own placement fields predate `Placement` and still mirror
-it; moving them over is open work.
+The profiler and the inspector both keep their place in a `Placement`:
+there is one such state machine.
+
+**The layout editor** (`rf-editor`; the user's rule: "like Godot, there is
+always an isEditor query") edits an app in editor mode while it runs and
+writes the changes into its `.rfml` and `.css` files.
+
+- **Two things change together, and the tree is never built again.** An
+  operation (set an attribute, move, insert, delete, wrap, unwrap, save
+  as component) makes text edits in the file's text (`source.rs`), parses
+  the new text, and checks that the parse has exactly the nodes the
+  operation expects. Only then it changes the live nodes: `Ui::set`,
+  `insert_child`, a detach. The app keeps its node ids and its state,
+  which an app like the modeler needs (it holds node ids everywhere). The
+  other way, to write the file and load it again, was not taken: it
+  replaces the tree, and most apps cannot take a new tree.
+- **Only the bytes of the change.** Each edit is a byte range and its new
+  text. An attribute's value changes inside its quotes; a declaration
+  changes inside the `style` attribute; an element that moves takes its
+  lines with it and gets the indentation of its new siblings. Comments,
+  blank lines and attribute order stay.
+- **Which node is which element.** `Ui::node_source` gives the byte span
+  in the text that was loaded. After the first edit those offsets are
+  old, so the editor keeps, per parse the engine made (`NodeSource::doc`),
+  a table from that parse's node indices to the indices in the text of
+  now, and brings the tables up to date with each edit from the node
+  list the operation built. Nodes the editor made (an insert, a copy, a
+  node that moved to another file) are in a table of their own. An
+  included file is a file of its own with its own tables, so an edit of
+  an included node lands in the included file.
+- **Undo** is `rf_app_kit::undo::UndoStack`. A step holds the text of
+  each touched file before and after (shared between neighbour steps),
+  its tables, and the live changes with their reverse: a property's old
+  and new value, a node's old and new place. A deleted node is detached,
+  not destroyed, so undo puts the same node back; it is destroyed when no
+  step holds it any more. Quick changes of one value (typing, a handle
+  drag) merge into one step.
+- **CSS.** A node's own style is its `style` attribute: markup, written
+  at once. A rule edit stays the engine's live edit until the save: then
+  `css.rs` finds the rule again in the file's text (its place among the
+  file's rules, `StyleRule::file_rule`, and its selector text) and
+  changes the declarations in place. The save writes the files, lets the
+  hot reload bring the stylesheets back, and ends those live edits. New
+  rules ("extract to class") go to the end of a stylesheet file.
+- **What cannot be written** (a bundle, a URL, markup given as text in
+  code: `AssetSource::file_path` is `None`) is still edited live and
+  shown as a diff; the save skips it with the reason, and an export
+  writes the text to any path. `Ui::load_markup_as` gives text that the
+  app read itself its file name without watching the file. In debug and
+  editor mode the engine keeps the text of markup that has no file
+  (equal texts once), so that there is something to export.
+- **The pointer** (`Canvas`): a click selects, handles resize (`width`
+  and `height`, or `flex-basis` / `flex-grow` along a flex parent's
+  direction), padding, margin and gap handles, a drag moves with a drop
+  mark, Ctrl copies. The canvas draws nothing itself: it gives the
+  engine a list of shapes (`Ui::set_marks`: fills, outlines, labels),
+  drawn after the frame, and the same geometry is what gets hit
+  (`handles`, `handle_at`). The engine knows nothing about editing.
+- **One access path.** Every operation is a protocol method (`Editor.*`,
+  `DOM.moveTo`, `DOM.copyTo`, `DOM.removeNode`, `DOM.insertMarkup`,
+  `DOM.wrapNodes`, `DOM.unwrapNode`, `CSS.extractClass`); the inspector's
+  editor panels (palette from reflection, typed attribute fields,
+  classes, the file diff with Save) and `rf-inspect edit ...` only call
+  those. In editor mode the old methods that set an attribute or a
+  node's own style write to the markup too.
+- **Cost.** Off: the editor is not made, and the host has one more
+  branch per event. On: an attribute edit of the modeler's page 0.3 ms
+  (parse of the file's text and the layout), the marks 0.06 ms per turn.
 
 Numbers (release, 2026-11-27, the modeler with 906 nodes, a busy
 machine): an idle protocol server 2 ns per loop turn; a disabled
@@ -2875,8 +3023,9 @@ node: attributes, box and source position; ask for a depth instead).
    opened from any app). **Done** (section 8.2): modes, source positions,
    the protocol with `rf-inspect`, and the inspector with elements,
    styles with live edits, computed values, box model, accessibility and
-   properties. Open: the layout editor on top (drag and drop, write-back
-   into files), animation and data-binding panels, a console. Real time: the panels follow the running app
+   properties; the layout editor on top (selection and handles, drag and
+   drop, a palette, write-back into files with a diff and undo, save as
+   component). Open: animation and data-binding panels, a console. Real time: the panels follow the running app
    live — tree changes, property and style changes, animations and
    :hover/:active states show as they happen, and edits apply at once.
    They subscribe to the engine's change tracking (node dirty bits,
@@ -2942,8 +3091,9 @@ others do no style or layout work.
 - `git submodule update --init` (fatmap).
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
   `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`
-  when they are on `PATH`, else `cl` with `lib` (see
-  `docs/platforms/windows.md`).
+  when there is one (on `PATH`, or the one of Visual Studio), else `cl`
+  with `lib`, and says so in one line (see `docs/platforms/windows.md`).
+  `RF_BUILD_VERBOSE=1` prints the compiler and its flags.
 - `RF_CHECK_ONLY=1` makes `fatmap-sys` skip the C build and give nothing to
   link: for `cargo check` and `cargo clippy` of a target that this machine
   has no C compiler for. `scripts/check_windows.sh` uses it to type-check

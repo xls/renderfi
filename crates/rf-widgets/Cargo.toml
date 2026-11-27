@@ -17,3 +17,5 @@ rf-timeline = { path = "../rf-timeline" }
 rf-testkit = { path = "../rf-testkit" }
 # The carousel tests read the display list.
 rf-render = { path = "../rf-render" }
+# Random input for the damage test.
+rf-util = { path = "../rf-util" }

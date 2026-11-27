@@ -1,8 +1,10 @@
 //! fatmap backend: the display list on the CPU, multithreaded and deterministic.
 
+use crate::damage::{DamageTracker, Hash128, Item, PixelRect, TextBounds, View};
 use crate::effect::{self, BlendMode, FilterOp, Layer, Matrix3d};
 use crate::effect_cpu::{self, Edge, Pixels};
-use crate::{Cmd, DisplayList, Fill, FillRule, LineCap, LineJoin, Paint, PathVerb, Rect, Spread, StrokeStyle, Transform};
+use crate::glyph::TextRender;
+use crate::{Cmd, DisplayList, Fill, FillRule, GlyphInstance, LineCap, LineJoin, Paint, PathVerb, Rect, Spread, StrokeStyle, Transform};
 use fatmap_sys as fm;
 use rf_text::{FontCollection, OutlineSink};
 use std::collections::HashMap;
@@ -12,6 +14,18 @@ use std::path::Path;
 /// An owned ARGB32 (premultiplied) pixel buffer.
 pub struct Surface {
     raw: *mut fm::fm_surface,
+    /// A number no other surface of this process has.
+    id: u64,
+    /// The pixels, when fatmap does not own them (`Surface::untouched`).
+    _own: Option<Vec<u64>>,
+}
+
+static SURFACES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many surfaces this process made so far: a bench counts the new
+/// ones of a frame with it.
+pub fn surfaces_created() -> u64 {
+    SURFACES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 // The surface is plain memory owned by this value.
@@ -23,7 +37,65 @@ impl Surface {
         unsafe { fm::fm_init() };
         let raw = unsafe { fm::fm_surface_create(width as i32, height as i32, fm::FM_FORMAT_ARGB32) };
         assert!(!raw.is_null(), "out of memory");
-        Surface { raw }
+        Surface { raw, id: Self::next_id(), _own: None }
+    }
+    fn next_id() -> u64 {
+        SURFACES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+    /// A transparent surface whose memory the system gives only when a
+    /// pixel is written: a large surface that is used in small parts
+    /// costs only those parts. (`Surface::new` writes every pixel once.)
+    pub(crate) fn untouched(width: u32, height: u32) -> Surface {
+        assert!(width > 0 && height > 0 && width <= 32767 && height <= 32767, "surface size out of range");
+        unsafe { fm::fm_init() };
+        // rows start on 64 bytes, like the rows of `Surface::new`
+        let stride = (width as usize * 4 + 63) & !63;
+        // zeroed memory from the system is not touched; 8 more words to line up
+        let mut own = vec![0u64; stride * height as usize / 8 + 8];
+        let skip = own.as_ptr().align_offset(64).min(7 * 8);
+        let data = unsafe { own.as_mut_ptr().cast::<u8>().add(skip) };
+        let raw = unsafe { fm::fm_surface_wrap(data.cast(), width as i32, height as i32, stride as i32, fm::FM_FORMAT_ARGB32) };
+        assert!(!raw.is_null(), "out of memory");
+        Surface { raw, id: Self::next_id(), _own: Some(own) }
+    }
+    /// A number no other surface of this process has, also not a later
+    /// one at the same address.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+    /// The bytes of the pixels.
+    pub(crate) fn bytes(&self) -> usize {
+        self.width() as usize * self.height() as usize * 4
+    }
+    /// Copy the box `r` of `from` (a surface of the same size) to the same place here.
+    pub fn copy_rect(&mut self, from: &Surface, r: PixelRect) {
+        assert!((self.width(), self.height()) == (from.width(), from.height()));
+        let r = r.intersect(&PixelRect::new(0, 0, self.width() as i32, self.height() as i32));
+        if r.is_empty() {
+            return;
+        }
+        let (src, src_stride) = from.pixels();
+        let (dst, dst_stride) = self.pixels_mut();
+        let (x0, x1) = (r.x0 as usize, r.x1 as usize);
+        for y in r.y0 as usize..r.y1 as usize {
+            dst[y * dst_stride as usize..][x0..x1].copy_from_slice(&src[y * src_stride as usize..][x0..x1]);
+        }
+    }
+    /// Blend `color` (straight 0xAARRGGBB) over the box `r`: marks what
+    /// was drawn again (`RF_SHOW_DAMAGE`).
+    pub(crate) fn tint(&mut self, r: PixelRect, color: u32) {
+        let r = r.intersect(&PixelRect::new(0, 0, self.width() as i32, self.height() as i32));
+        if r.is_empty() {
+            return;
+        }
+        let a = color >> 24;
+        let (pixels, stride) = self.pixels_mut();
+        for y in r.y0 as usize..r.y1 as usize {
+            for p in &mut pixels[y * stride as usize..][r.x0 as usize..r.x1 as usize] {
+                let ch = |shift: u32| ((((color >> shift) & 0xFF) * a + ((*p >> shift) & 0xFF) * (255 - a) + 127) / 255) << shift;
+                *p = (*p & 0xFF00_0000) | ch(16) | ch(8) | ch(0);
+            }
+        }
     }
     pub fn width(&self) -> u32 {
         unsafe { (*self.raw).width as u32 }
@@ -142,18 +214,68 @@ impl OutlineSink for PathSink<'_> {
 }
 
 /// Renders display lists with fatmap's 2D canvas engine.
+///
+/// # Frames and memory
+///
+/// The renderer keeps what a frame needs for the next one: the fatmap
+/// canvas (its command list, the rasterizers and buffers of every worker
+/// thread), the images of text lines, shadows, paths and app images. A
+/// frame that shows what the last one showed allocates nothing.
+///
+/// # Drawing only what changed
+///
+/// [`FatmapRenderer::render_changes`] compares the display list with the
+/// one of the frame before ([`crate::damage`]) and draws only the boxes
+/// that differ. The result is the same, bit for bit, as a full render.
+///
+/// fatmap cuts shapes at the clip before it computes their coverage, so a
+/// shape drawn under a smaller clip can get pixels that differ in the last
+/// bit. So a changed box is not drawn with a clip on the target. It is
+/// drawn into a second surface of the same size (`work`), where shapes are
+/// drawn with the same clips as in a full frame, and then the box is
+/// copied to the target. Commands that fatmap draws pixel by pixel
+/// (whole-pixel rectangles, text and shadow images) are exact under a
+/// clip, and they are clipped to the box: they are most of a UI, and the
+/// large ones. The other shapes (round rectangles, borders, paths, scaled
+/// images) are drawn whole; what they draw outside the box in `work` is
+/// never shown.
 pub struct FatmapRenderer {
     executor: *mut fm::fm_executor,
-    /// Glyph masks (see `crate::glyph`).
+    /// The canvas, kept for all frames. It has no target between frames.
+    ctx: *mut fm::fm2d_ctx,
+    /// Glyph masks and line images (see `crate::fatmap_text`).
     text: crate::fatmap_text::TextCache,
     /// Vector paths by `Path::id`, with the frame they were last used in.
     paths: HashMap<u64, (Path2D, u64)>,
     /// Shadow images, with the frame they were last used in.
     shadows: HashMap<ShadowKey, (Surface, u64)>,
+    shadow_bytes: usize,
     /// App images by id.
     images: HashMap<u64, CachedImage>,
     frame: u64,
     stats: RenderStats,
+    /// What the last frame of `render_changes` showed.
+    tracker: DamageTracker,
+    /// The surface (`Surface::id`) that frame is in.
+    shown: Option<u64>,
+    /// The records of the frames of `render` and `render_over` (their
+    /// boxes say which clips a command needs).
+    plain: DamageTracker,
+    /// Leave out clips that change nothing (see [`Pass::begin`]). Tests
+    /// turn it off to compare.
+    pub(crate) skip_clips: bool,
+    /// Where changed boxes are drawn before they are copied to the target.
+    work: Option<Surface>,
+    /// The boxes the last `render_changes` drew.
+    damage: Vec<PixelRect>,
+    /// `RF_SHOW_DAMAGE=1`: tint what is drawn again. The tinted boxes of
+    /// the last frame are in `tinted`: the next frame draws them again.
+    show_damage: bool,
+    tinted: Vec<PixelRect>,
+    // paths, images and paints of commands that are recorded but not drawn yet
+    keep_paths: Vec<Path2D>,
+    keep_images: Vec<Surface>,
+    keep_paints: KeptPaints,
 }
 
 unsafe impl Send for FatmapRenderer {}
@@ -165,8 +287,17 @@ struct CachedImage {
     /// Smaller copies (`crate::mip`), made when the image is first shown
     /// that small: the image halved once, twice, and so on.
     levels: Vec<Surface>,
+    /// The image as a paint (fatmap's copy of the pixels), made when the
+    /// image first fills a round clip. Null until then.
+    pattern: *mut fm::fm2d_paint,
     /// The frame that drew it last.
     used: u64,
+}
+
+impl Drop for CachedImage {
+    fn drop(&mut self) {
+        self.drop_pattern();
+    }
 }
 
 /// A surface with the given pixels (`width * height`, rows top to bottom).
@@ -181,6 +312,14 @@ fn surface_of(width: u32, height: u32, pixels: &[u32]) -> Surface {
 }
 
 impl CachedImage {
+    fn drop_pattern(&mut self) {
+        if !self.pattern.is_null() {
+            // fatmap keeps it alive for commands that are recorded and not drawn yet
+            unsafe { fm::fm2d_paint_release(self.pattern) };
+            self.pattern = std::ptr::null_mut();
+        }
+    }
+
     /// The surface to draw when the image is shown `width x height` device
     /// pixels: the image, or the smaller copy that fits.
     fn shown_at(&mut self, image: &crate::Image, width: f32, height: f32) -> *const fm::fm_surface {
@@ -202,7 +341,40 @@ pub struct RenderStats {
     pub glyphs: usize,
     /// Glyph masks kept for the next frames.
     pub cached_glyphs: usize,
+    /// Round clips that needed a mask of the size of the target (the
+    /// costly kind of clip on the CPU), in the last pass.
+    pub round_clips: usize,
     pub micros: u128,
+}
+
+/// Shadow images may use this many bytes; the ones not used for the
+/// longest time go first.
+const SHADOW_BUDGET: usize = 64 << 20;
+
+/// A changed box with at least this many pixels is drawn on all threads.
+/// Below it, waking the threads costs more than they save.
+const THREADED_PIXELS: u64 = 256 * 256;
+
+/// What fatmap runs with: its version, the SIMD kernels it picked for this
+/// CPU and the CPU cores it sees. `RF_PLATFORM_LOG=1` (or `RF_RENDER_LOG=1`)
+/// prints it when the first CPU renderer is made.
+pub fn cpu_info() -> String {
+    unsafe {
+        fm::fm_init();
+        let text = |p: *const std::ffi::c_char| std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned();
+        format!(
+            "fatmap {}, SIMD {} (best for this CPU: {}), {} CPU cores, threads {}",
+            text(fm::fm_version_string()),
+            text(fm::fm_simd_name(fm::fm_simd_current())),
+            text(fm::fm_simd_name(fm::fm_simd_best())),
+            fm::fm_cpu_count(),
+            if fm::fm_threads_supported() != 0 { "on" } else { "off (built without)" }
+        )
+    }
+}
+
+fn env_on(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 impl FatmapRenderer {
@@ -210,14 +382,31 @@ impl FatmapRenderer {
     pub fn new(threads: u32) -> FatmapRenderer {
         unsafe { fm::fm_init() };
         let executor = if threads == 1 { std::ptr::null_mut() } else { unsafe { fm::fm_executor_create(threads as i32) } };
+        static LOGGED: std::sync::Once = std::sync::Once::new();
+        if env_on("RF_PLATFORM_LOG") || env_on("RF_RENDER_LOG") {
+            LOGGED.call_once(|| eprintln!("rf-render: CPU renderer: {}, {} asked for (0 = all cores)", cpu_info(), threads));
+        }
         FatmapRenderer {
             executor,
+            ctx: std::ptr::null_mut(),
             text: Default::default(),
             paths: HashMap::new(),
             shadows: HashMap::new(),
+            shadow_bytes: 0,
             images: HashMap::new(),
             frame: 0,
             stats: RenderStats::default(),
+            tracker: DamageTracker::new(),
+            shown: None,
+            plain: DamageTracker::new(),
+            skip_clips: true,
+            work: None,
+            damage: Vec::new(),
+            show_damage: env_on("RF_SHOW_DAMAGE"),
+            tinted: Vec::new(),
+            keep_paths: Vec::new(),
+            keep_images: Vec::new(),
+            keep_paints: KeptPaints::new(),
         }
     }
 
@@ -227,65 +416,192 @@ impl FatmapRenderer {
 
     /// Render `list` into `target`. `scale` = device pixels per logical pixel.
     pub fn render(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: u32) {
-        self.render_pass(list, fonts, target, scale, Some(clear));
+        let t0 = std::time::Instant::now();
+        rf_trace::zone!("cpu.render");
+        self.begin_frame();
+        // whatever `render_changes` drew into this surface is gone
+        if self.shown == Some(target.id()) {
+            self.shown = None;
+        }
+        self.plain_pass(list, fonts, target, scale, Some(clear));
+        self.end_frame(t0);
     }
 
     /// Render `list` on top of what `target` shows (an overlay): nothing is
     /// cleared. Text is drawn gray, the target may not be opaque.
     pub fn render_over(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32) {
-        self.render_pass(list, fonts, target, scale, None);
-    }
-
-    fn render_pass(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: Option<u32>) {
         let t0 = std::time::Instant::now();
         rf_trace::zone!("cpu.render");
+        self.begin_frame();
+        if self.shown == Some(target.id()) {
+            self.shown = None;
+        }
+        self.plain_pass(list, fonts, target, scale, None);
+        self.end_frame(t0);
+    }
+
+    /// A full frame that is not compared with the one before.
+    fn plain_pass(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: Option<u32>) {
+        // a target that is drawn over is not opaque for text: no LCD
+        let view = View { size: (target.width(), target.height()), scale, clear: clear.unwrap_or(0) };
+        let mut tracker = std::mem::take(&mut self.plain);
+        tracker.update(list, view, &mut TextSizes { text: &mut self.text, fonts, view });
+        self.pass(list, fonts, target, scale, clear, None, tracker.items());
+        self.plain = tracker;
+    }
+
+    /// Render `list` into `target`, which still shows the frame this
+    /// renderer drew into it last: only the pixels that differ are drawn.
+    /// `target` then holds the same pixels as after [`FatmapRenderer::render`].
+    ///
+    /// Returns the boxes that were drawn: what a window has to show again.
+    /// They do not overlap. Empty: the frame is the same as the last one.
+    /// The first frame, a target of another size, another scale or clear
+    /// color, and a frame that changes most pixels are drawn in full (one
+    /// box, the whole target).
+    ///
+    /// Call [`FatmapRenderer::forget_target`] when something else drew into
+    /// `target` since the last frame.
+    pub fn render_changes(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: u32) -> &[PixelRect] {
+        let t0 = std::time::Instant::now();
+        rf_trace::zone!("cpu.render");
+        self.begin_frame();
+        let view = View { size: (target.width(), target.height()), scale, clear };
+        if self.shown != Some(target.id()) {
+            self.tracker.reset();
+            self.shown = Some(target.id());
+        }
+        let mut tracker = std::mem::take(&mut self.tracker);
+        tracker.update(list, view, &mut TextSizes { text: &mut self.text, fonts, view });
+        let full = tracker.is_full();
+        self.damage.clear();
+        self.damage.extend_from_slice(tracker.rects());
+        // the tint of the last frame goes away: draw those boxes again
+        let tinted = std::mem::take(&mut self.tinted);
+        if !full && !tinted.is_empty() {
+            self.damage.extend(tinted);
+            crate::damage::separate(&mut self.damage);
+        }
+        if full {
+            self.pass(list, fonts, target, scale, Some(clear), None, tracker.items());
+        } else if !self.damage.is_empty() {
+            let mut work = match self.work.take() {
+                Some(w) if (w.width(), w.height()) == view.size => w,
+                _ => Surface::untouched(view.size.0, view.size.1),
+            };
+            for i in 0..self.damage.len() {
+                let region = self.damage[i];
+                self.pass(list, fonts, &mut work, scale, Some(clear), Some(region), tracker.items());
+                rf_trace::zone!("cpu.copy");
+                target.copy_rect(&work, region);
+            }
+            self.work = Some(work);
+        }
+        if self.show_damage && !full {
+            // only what changed in this frame, not the boxes that lost their tint
+            self.tinted.extend_from_slice(tracker.rects());
+            self.tinted.iter().for_each(|r| target.tint(*r, 0x60FF_00FF));
+        }
+        self.tracker = tracker;
+        self.end_frame(t0);
+        &self.damage
+    }
+
+    /// The boxes the last [`FatmapRenderer::render_changes`] drew.
+    pub fn damage(&self) -> &[PixelRect] {
+        &self.damage
+    }
+
+    /// The target of [`FatmapRenderer::render_changes`] does not show the
+    /// last frame any more (something else drew into it): the next frame is
+    /// drawn in full.
+    pub fn forget_target(&mut self) {
+        self.shown = None;
+    }
+
+    fn begin_frame(&mut self) {
         self.frame += 1;
         self.text.begin_frame();
-        // LCD text needs an opaque target
-        let mut pass = Pass::new(target.raw(), fonts, scale, clear.is_some_and(|c| c >> 24 == 0xFF));
-        unsafe { self.run_pass(&mut pass, &list.cmds, (0.0, 0.0), clear) };
-        let (commands, glyphs) = (pass.commands, pass.glyphs);
-        drop(pass);
+    }
+
+    fn end_frame(&mut self, t0: std::time::Instant) {
         // forget paths not drawn for a while (their owners were dropped or hidden)
+        let keep_after = self.frame.saturating_sub(120);
         if self.paths.len() > 256 {
-            let keep_after = self.frame.saturating_sub(120);
             self.paths.retain(|_, (_, used)| *used >= keep_after);
         }
         // forget images not drawn for a while
-        let keep_after = self.frame.saturating_sub(120);
         self.images.retain(|_, image| image.used >= keep_after);
         if self.shadows.len() > 64 {
-            let keep_after = self.frame.saturating_sub(120);
             self.shadows.retain(|_, (_, used)| *used >= keep_after);
+            self.shadow_bytes = self.shadows.values().map(|(s, _)| s.bytes()).sum();
         }
-        rf_trace::counter!("glyphs", glyphs);
-        self.stats = RenderStats { commands, glyphs, cached_glyphs: self.text.len(), micros: t0.elapsed().as_micros() };
+        // over the budget: the shadows not used for the longest time go
+        while self.shadow_bytes > SHADOW_BUDGET {
+            let Some((&key, _)) = self.shadows.iter().filter(|(_, (_, used))| *used < self.frame).min_by_key(|(_, (_, used))| *used) else { break };
+            if let Some((s, _)) = self.shadows.remove(&key) {
+                self.shadow_bytes -= s.bytes();
+            }
+        }
+        rf_trace::counter!("glyphs", self.stats.glyphs);
+        self.stats.cached_glyphs = self.text.len();
+        self.stats.micros = t0.elapsed().as_micros();
     }
 
-    /// Make a canvas on the pass's target, draw `cmds` (moved by `offset`)
-    /// and finish all drawing.
-    ///
-    /// # Safety
-    /// `pass.target` must be a live surface.
-    unsafe fn run_pass(&mut self, pass: &mut Pass, cmds: &[Cmd], offset: (f32, f32), clear: Option<u32>) {
+    /// Draw `list` into `target`: all of it, or with `region` only what can
+    /// touch that box. `items`: the tracker's records of `list` (the box of
+    /// every drawing command). `clear`: the color to start from; `None`
+    /// draws over the target.
+    #[allow(clippy::too_many_arguments)]
+    fn pass(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: Option<u32>, region: Option<PixelRect>, items: &[Item]) {
+        // LCD text needs an opaque target
+        let mut pass = Pass::new(target.raw(), fonts, scale, clear.is_some_and(|c| c >> 24 == 0xFF), region, items, self.skip_clips);
         unsafe {
-            let ctx = fm::fm2d_create(pass.target);
+            if self.ctx.is_null() {
+                self.ctx = fm::fm2d_create(std::ptr::null_mut());
+                assert!(!self.ctx.is_null(), "out of memory");
+            }
+            let ctx = self.ctx;
             pass.ctx = ctx;
-            if !self.executor.is_null() {
-                fm::fm2d_set_executor(ctx, self.executor);
-                fm::fm2d_set_deferred(ctx, 1);
+            fm::fm2d_set_target(ctx, target.raw());
+            fm::fm2d_reset(ctx);
+            // a small box is done sooner on this thread alone
+            let threaded = !self.executor.is_null() && region.is_none_or(|r| r.area() >= THREADED_PIXELS);
+            fm::fm2d_set_executor(ctx, if threaded { self.executor } else { std::ptr::null_mut() });
+            fm::fm2d_set_deferred(ctx, 1);
+            {
+                rf_trace::zone!("cpu.record");
+                match (clear, pass.region) {
+                    (Some(clear), None) => fm::fm2d_clear(ctx, clear),
+                    (Some(clear), Some(r)) => {
+                        // what `fm2d_clear` does, for the box only
+                        fm::fm2d_set_composite_op(ctx, fm::FM_OP_COPY);
+                        fm::fm2d_set_fill_color(ctx, clear);
+                        fm::fm2d_fill_rect(ctx, r.x0 as f32, r.y0 as f32, r.width() as f32, r.height() as f32);
+                        fm::fm2d_set_composite_op(ctx, fm::FM_OP_SRC_OVER);
+                    }
+                    (None, _) => {}
+                }
+                fm::fm2d_set_transform(ctx, scale, 0.0, 0.0, scale, 0.0, 0.0);
+                self.draw(&mut pass, &list.cmds, (0.0, 0.0));
             }
-            if let Some(clear) = clear {
-                fm::fm2d_clear(ctx, clear);
+            {
+                rf_trace::zone!("cpu.flush");
+                fm::fm2d_flush(ctx);
             }
-            fm::fm2d_set_transform(ctx, pass.scale, 0.0, 0.0, pass.scale, 0.0, 0.0);
-            self.draw(pass, cmds, offset);
-            fm::fm2d_flush(ctx);
-            fm::fm2d_destroy(ctx);
-            for p in pass.keep_paints.drain(..) {
+            // the canvas must not point at a surface that may go away
+            fm::fm2d_reset(ctx);
+            fm::fm2d_set_target(ctx, std::ptr::null_mut());
+            for p in self.keep_paints.drain(..) {
                 fm::fm2d_paint_release(p);
             }
+            self.keep_paths.clear();
+            self.keep_images.clear();
         }
+        debug_assert_eq!(pass.items.len(), pass.item, "the tracker and the renderer walk the list alike");
+        self.stats.commands = pass.commands;
+        self.stats.glyphs = pass.glyphs;
+        self.stats.round_clips = pass.round_clips;
     }
 
     /// Draw `cmds` into a new transparent surface `width x height` (a layer,
@@ -296,8 +612,24 @@ impl FatmapRenderer {
     /// As for `draw`.
     unsafe fn draw_into(&mut self, parent: &mut Pass, cmds: &[Cmd], width: u32, height: u32, scale: f32, offset: (f32, f32)) -> Surface {
         let mut target = Surface::new(width, height);
-        let mut pass = Pass::new(target.raw(), parent.fonts, scale, false);
-        unsafe { self.run_pass(&mut pass, cmds, offset, Some(0)) };
+        // no records of the tracker in there: every command is drawn, whole
+        let mut pass = Pass::new(target.raw(), parent.fonts, scale, false, None, &[], false);
+        pass.untracked = 1;
+        unsafe {
+            // a canvas of its own: the pass's canvas holds commands that are not drawn yet
+            let ctx = fm::fm2d_create(target.raw());
+            assert!(!ctx.is_null(), "out of memory");
+            pass.ctx = ctx;
+            if !self.executor.is_null() {
+                fm::fm2d_set_executor(ctx, self.executor);
+                fm::fm2d_set_deferred(ctx, 1);
+            }
+            fm::fm2d_clear(ctx, 0);
+            fm::fm2d_set_transform(ctx, scale, 0.0, 0.0, scale, 0.0, 0.0);
+            self.draw(&mut pass, cmds, offset);
+            fm::fm2d_flush(ctx);
+            fm::fm2d_destroy(ctx);
+        }
         parent.commands += pass.commands;
         parent.glyphs += pass.glyphs;
         target
@@ -355,7 +687,7 @@ impl FatmapRenderer {
             fm::fm2d_set_global_alpha(ctx, 1.0);
             fm::fm2d_set_composite_op(ctx, fm::FM_OP_SRC_OVER);
             fm::fm2d_restore(ctx);
-            pass.keep_images.push(picture);
+            self.keep_images.push(picture);
         }
     }
 
@@ -395,7 +727,7 @@ impl FatmapRenderer {
             fm::fm2d_draw_image(ctx, picture.raw, x0 as f32, y0 as f32);
             fm::fm2d_set_composite_op(ctx, fm::FM_OP_SRC_OVER);
             fm::fm2d_restore(ctx);
-            pass.keep_images.push(picture);
+            self.keep_images.push(picture);
         }
     }
 
@@ -407,12 +739,9 @@ impl FatmapRenderer {
     /// As for `draw`.
     unsafe fn draw_transformed(&mut self, pass: &mut Pass, cmds: &[Cmd], t: &Transform, matrix: Matrix3d, animating: bool) {
         unsafe {
-            fm::fm2d_save(pass.ctx);
-            fm::fm2d_set_transform(pass.ctx, t[0], t[1], t[2], t[3], t[4], t[5]);
-            pass.push_space(*t, Some(matrix), animating);
+            pass.push_absolute(*t, matrix, animating);
             self.draw(pass, cmds, (0.0, 0.0));
-            pass.pop_space();
-            fm::fm2d_restore(pass.ctx);
+            pass.pop(false);
         }
     }
 
@@ -533,7 +862,7 @@ impl FatmapRenderer {
             fm::fm2d_draw_image(ctx, picture.raw, region[0] as f32, region[1] as f32);
             fm::fm2d_set_composite_op(ctx, fm::FM_OP_SRC_OVER);
             fm::fm2d_restore(ctx);
-            pass.keep_images.push(picture);
+            self.keep_images.push(picture);
         }
     }
 
@@ -593,7 +922,7 @@ impl FatmapRenderer {
             fm::fm2d_reset_transform(ctx);
             fm::fm2d_draw_image(ctx, picture.raw, x0 as f32, y0 as f32);
             fm::fm2d_restore(ctx);
-            pass.keep_images.push(picture);
+            self.keep_images.push(picture);
         }
     }
 
@@ -623,21 +952,15 @@ impl FatmapRenderer {
                             self.draw(pass, &list.cmds, (dx + o.0, dy + o.1));
                         } else {
                             // inside a transform the offset is one more transform
-                            let t = [1.0, 0.0, 0.0, 1.0, o.0, o.1];
-                            fm::fm2d_save(ctx);
-                            fm::fm2d_transform(ctx, t[0], t[1], t[2], t[3], t[4], t[5]);
-                            let outer = *pass.transforms.last().expect("not empty");
-                            if pass.unmoved_grid == pass.transforms.len() {
-                                pass.unmoved_grid += 1;
-                            }
-                            pass.push_space(crate::mul(&outer, &t), None, false);
+                            pass.push_transform([1.0, 0.0, 0.0, 1.0, o.0, o.1], false);
                             self.draw(pass, &list.cmds, (0.0, 0.0));
-                            pass.pop_space();
-                            fm::fm2d_restore(ctx);
+                            pass.pop(false);
                         }
                     }
                     Cmd::Rect { rect, radius, fill } => {
                         let rect = &at(rect);
+                        let whole = *radius <= 0.0 && whole_pixels(rect, scale);
+                        let Some(shape) = pass.begin_filling(whole, whole.then_some(rect)) else { continue };
                         match *fill {
                             Fill::Solid(c) => fm::fm2d_set_fill_color(ctx, c),
                             Fill::VerticalGradient(a, b) => {
@@ -645,19 +968,21 @@ impl FatmapRenderer {
                                 fm::fm2d_paint_add_stop(p, 0.0, a);
                                 fm::fm2d_paint_add_stop(p, 1.0, b);
                                 fm::fm2d_set_fill_paint(ctx, p);
-                                pass.keep_paints.push(p);
+                                self.keep_paints.push(p);
                             }
                         }
-                        if *radius <= 0.0 {
+                        if let Some((clip, radius)) = shape {
+                            fill_round(ctx, &clip, radius);
+                        } else if *radius <= 0.0 {
                             fm::fm2d_fill_rect(ctx, rect.x, rect.y, rect.width, rect.height);
                         } else {
-                            fm::fm2d_begin_path(ctx);
-                            let r = clamp_radius(rect, *radius);
-                            fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
-                            fm::fm2d_fill(ctx, fm::FM_FILL_NONZERO);
+                            fill_round(ctx, rect, *radius);
                         }
                     }
                     Cmd::Border { rect, radius, width, color } => {
+                        if !pass.begin(false) {
+                            continue;
+                        }
                         let rect = &at(rect);
                         let w = width.min(rect.width / 2.0).min(rect.height / 2.0);
                         let p = Path2D::new();
@@ -670,28 +995,37 @@ impl FatmapRenderer {
                         }
                         fm::fm2d_set_fill_color(ctx, *color);
                         fm::fm2d_fill_path(ctx, p.0, fm::FM_FILL_EVENODD);
-                        pass.keep_paths.push(p);
+                        self.keep_paths.push(p);
                     }
                     Cmd::Glyphs { color, glyphs, render } => {
-                        match pass.transforms.last() {
-                            None => self.text.draw(ctx, fonts, *color, glyphs, render, scale, pass.lcd, pass.size, (dx, dy), &mut pass.keep_images),
-                            Some(t) => match crate::glyph::moved(glyphs, t, scale) {
-                                // Only moved: still on the pixel grid. LCD text stays
-                                // LCD when no transform around it turns, scales or
-                                // animates (the GPU builder has the same rule).
-                                Some(moved) => {
-                                    let lcd = pass.lcd && pass.unmoved_grid == pass.transforms.len();
-                                    self.text.draw(ctx, fonts, *color, &moved, render, scale, lcd, pass.size, (0.0, 0.0), &mut pass.keep_images)
-                                }
-                                None => {
-                                    pass.keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, glyphs, t));
-                                    self.text.draw_color_transformed(ctx, fonts, *color, glyphs, t, scale, &mut pass.keep_images);
-                                }
-                            },
-                        }
                         pass.glyphs += glyphs.len();
+                        let content = pass.content();
+                        // text from masks is images on whole pixels; outlines are shapes
+                        let moved = pass.transforms.last().map(|t| crate::glyph::moved(glyphs, t, scale));
+                        if !pass.begin(!matches!(moved, Some(None))) {
+                            continue;
+                        }
+                        let run = |glyphs, offset, lcd| crate::fatmap_text::RunArgs { fonts, color: *color, glyphs, render, scale, lcd, size: pass.size, offset };
+                        match &moved {
+                            None => self.text.draw(ctx, content, &run(glyphs, (dx, dy), pass.lcd)),
+                            // Only moved: still on the pixel grid. LCD text stays
+                            // LCD when no transform around it turns, scales or
+                            // animates (the GPU builder has the same rule).
+                            Some(Some(moved)) => {
+                                let lcd = pass.lcd && pass.unmoved_grid == pass.transforms.len();
+                                self.text.draw(ctx, None, &run(moved, (0.0, 0.0), lcd))
+                            }
+                            Some(None) => {
+                                let t = pass.transforms.last().expect("checked");
+                                self.keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, glyphs, t));
+                                self.text.draw_color_transformed(ctx, fonts, *color, glyphs, t, scale, &mut self.keep_images);
+                            }
+                        }
                     }
                     Cmd::Path { path, transform, fill, stroke } => {
+                        if !pass.begin(false) {
+                            continue;
+                        }
                         let id = path.id();
                         let entry = self.paths.entry(id).or_insert_with(|| (build_path(&path.verbs), 0));
                         entry.1 = self.frame;
@@ -702,69 +1036,79 @@ impl FatmapRenderer {
                             }
                             Some(outer) => crate::mul(outer, transform),
                         };
-                        draw_path(ctx, &entry.0, &t, fill.as_ref(), stroke.as_ref(), &mut pass.keep_paints);
+                        draw_path(ctx, &entry.0, &t, fill.as_ref(), stroke.as_ref(), &mut self.keep_paints);
                     }
                     Cmd::PushClip { rect, radius } => {
-                        let rect = &at(rect);
-                        fm::fm2d_save(ctx);
-                        fm::fm2d_begin_path(ctx);
-                        if *radius > 0.0 {
-                            let r = clamp_radius(rect, *radius);
-                            fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
-                        } else {
-                            fm::fm2d_rect(ctx, rect.x, rect.y, rect.width, rect.height);
-                        }
-                        fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
-                        pass.push_clip(rect);
+                        let rect = at(rect);
+                        // without a transform the clip is this box of device pixels
+                        let device = pass.transforms.is_empty().then(|| ClipBox { x0: rect.x * scale, y0: rect.y * scale, x1: (rect.x + rect.width) * scale, y1: (rect.y + rect.height) * scale, radius: clamp_radius(&rect, *radius) * scale });
+                        pass.push_clip_box(&rect);
+                        pass.states.push(State::Clip(rect, *radius, device));
                     }
-                    Cmd::PopClip => {
-                        fm::fm2d_restore(ctx);
-                        if pass.clips.len() > 1 {
-                            pass.clips.pop();
-                        }
-                    }
+                    // A layer, a backdrop and a 3D transform are one record of
+                    // the tracker each. What is inside is drawn whole.
                     Cmd::PushLayer(layer) => {
                         let end = crate::matching_pop(cmds, i);
                         skip_to = end + 1;
-                        self.draw_layer(pass, layer, &cmds[i + 1..end], (dx, dy));
+                        if pass.begin(false) {
+                            pass.untracked += 1;
+                            self.draw_layer(pass, layer, &cmds[i + 1..end], (dx, dy));
+                            pass.untracked -= 1;
+                        }
                     }
                     Cmd::PopLayer => {}
-                    Cmd::Backdrop { rect, radius, filter } => self.draw_backdrop(pass, &at(rect), *radius, filter),
+                    Cmd::Backdrop { rect, radius, filter } => {
+                        if pass.begin(false) {
+                            self.draw_backdrop(pass, &at(rect), *radius, filter);
+                        }
+                    }
                     Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => {
                         let end = crate::matching_pop(cmds, i);
                         skip_to = end + 1;
-                        let outer = pass.matrix();
-                        let outer = if *flatten { effect::flatten3d(&outer) } else { outer };
-                        let matrix = effect::mul3d(&outer, &effect::mul3d(&effect::translate3d(dx, dy, 0.0), matrix));
-                        self.draw_3d(pass, &cmds[i + 1..end], &matrix, *backface_hidden, *animating);
-                    }
-                    Cmd::PushTransform { transform: t, animating } => {
-                        let t = [t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy];
-                        fm::fm2d_save(ctx);
-                        fm::fm2d_transform(ctx, t[0], t[1], t[2], t[3], t[4], t[5]);
-                        let outer = pass.transforms.last().copied().unwrap_or([scale, 0.0, 0.0, scale, 0.0, 0.0]);
-                        if pass.unmoved_grid == pass.transforms.len() && crate::only_moves(&t) && !animating {
-                            pass.unmoved_grid += 1;
-                        }
-                        pass.push_space(crate::mul(&outer, &t), None, *animating);
-                    }
-                    Cmd::PopTransform => {
-                        if pass.pop_space() {
-                            fm::fm2d_restore(ctx);
+                        if pass.begin(false) {
+                            let outer = pass.matrix();
+                            let outer = if *flatten { effect::flatten3d(&outer) } else { outer };
+                            let matrix = effect::mul3d(&outer, &effect::mul3d(&effect::translate3d(dx, dy, 0.0), matrix));
+                            pass.untracked += 1;
+                            self.draw_3d(pass, &cmds[i + 1..end], &matrix, *backface_hidden, *animating);
+                            pass.untracked -= 1;
                         }
                     }
+                    Cmd::PopClip => pass.pop(true),
+                    Cmd::PushTransform { transform: t, animating } => pass.push_transform([t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy], *animating),
+                    Cmd::PopTransform => pass.pop(false),
                     // a render target without CPU pixels: only a GPU can show it
-                    Cmd::Image { image, .. } if image.pixels.is_empty() => {}
+                    Cmd::Image { image, .. } if image.pixels.is_empty() => pass.skip_item(),
                     Cmd::Image { rect, image, opacity } => {
                         let rect = &at(rect);
+                        // pixel for pixel on whole pixels: a copy, exact under a clip
+                        let copied = whole_pixels(rect, scale) && scale * (rect.width / image.width as f32) == 1.0 && scale * (rect.height / image.height as f32) == 1.0;
+                        let Some(shape) = pass.begin_filling(copied, copied.then_some(rect)) else { continue };
                         let frame = self.frame;
-                        let entry = self.images.entry(image.id()).or_insert_with(|| CachedImage { version: 0, surface: Surface::new(1, 1), levels: Vec::new(), used: frame });
+                        let entry = self.images.entry(image.id()).or_insert_with(|| CachedImage { version: 0, surface: Surface::new(1, 1), levels: Vec::new(), pattern: std::ptr::null_mut(), used: frame });
                         if entry.version != image.version() {
                             // new pixels
+                            rf_trace::zone!("cpu.image");
                             (entry.surface, entry.version) = (surface_of(image.width, image.height, &image.pixels), image.version());
                             entry.levels.clear();
+                            entry.drop_pattern();
                         }
                         entry.used = frame;
+                        if let Some((clip, radius)) = shape {
+                            // The image as a paint, placed as `fm2d_draw_image_scaled`
+                            // places it (the same numbers), fills the clip's shape.
+                            if entry.pattern.is_null() {
+                                rf_trace::zone!("cpu.image");
+                                entry.pattern = fm::fm2d_paint_pattern(entry.surface.raw, fm::FM2D_NO_REPEAT);
+                            }
+                            let place = fm::fm_affine { a: rect.width / image.width as f32, b: 0.0, c: 0.0, d: rect.height / image.height as f32, e: rect.x, f: rect.y };
+                            fm::fm2d_paint_set_transform(entry.pattern, &place);
+                            fm::fm2d_set_fill_paint(ctx, entry.pattern);
+                            fm::fm2d_set_global_alpha(ctx, *opacity);
+                            fill_round(ctx, &clip, radius);
+                            fm::fm2d_set_global_alpha(ctx, 1.0);
+                            continue;
+                        }
                         // the size on screen: the transform's axes say how much it scales
                         let (sx, sy) = pass.transforms.last().map_or((scale, scale), |t| (t[0].hypot(t[1]), t[2].hypot(t[3])));
                         let surface = entry.shown_at(image, rect.width * sx, rect.height * sy);
@@ -773,6 +1117,10 @@ impl FatmapRenderer {
                         fm::fm2d_set_global_alpha(ctx, 1.0);
                     }
                     Cmd::Shadow { rect, radius, blur, color } => {
+                        // an image on whole pixels, unless a transform moves it
+                        if !pass.begin(true) {
+                            continue;
+                        }
                         let rect = &at(rect);
                         // The shadow is an image in device pixels. Its box is snapped to
                         // whole pixels (a blur hides it), unless a transform moves it anyway.
@@ -788,7 +1136,13 @@ impl FatmapRenderer {
                         }
                         let key = (w, h, r.to_bits(), sigma.to_bits(), *color);
                         let frame = self.frame;
-                        let entry = self.shadows.entry(key).or_insert_with(|| (shadow_image(w, h, reach, r, sigma, *color), frame));
+                        let bytes = &mut self.shadow_bytes;
+                        let entry = self.shadows.entry(key).or_insert_with(|| {
+                            rf_trace::zone!("cpu.shadow");
+                            let s = shadow_image(w, h, reach, r, sigma, *color);
+                            *bytes += s.bytes();
+                            (s, frame)
+                        });
                         entry.1 = frame;
                         fm::fm2d_save(ctx);
                         match pass.transforms.last() {
@@ -810,6 +1164,69 @@ impl FatmapRenderer {
     }
 }
 
+/// The tracker asks the text cache how large a run is.
+struct TextSizes<'a> {
+    text: &'a mut crate::fatmap_text::TextCache,
+    fonts: &'a FontCollection,
+    view: View,
+}
+
+impl TextBounds for TextSizes<'_> {
+    fn mask_bounds(&mut self, content: Hash128, color: u32, glyphs: &[GlyphInstance], render: &TextRender, offset: (f32, f32), lcd: bool) -> PixelRect {
+        self.text.bounds(Some(content), &crate::fatmap_text::RunArgs { fonts: self.fonts, color, glyphs, render, scale: self.view.scale, lcd, size: self.view.size, offset })
+    }
+}
+
+/// True when fatmap draws `r` (logical pixels, no transform but the scale)
+/// as whole device pixels, without its rasterizer. The same test, with the
+/// same arithmetic, as `fm_int_device_rect` in fatmap's fm2d_ctx.c.
+fn whole_pixels(r: &Rect, scale: f32) -> bool {
+    let (x0, x1) = (scale * r.x + 0.0, scale * (r.x + r.width) + 0.0);
+    let (y0, y1) = (scale * r.y + 0.0, scale * (r.y + r.height) + 0.0);
+    [x0, x1, y0, y1].iter().all(|v| *v == v.floor() && v.abs() <= 1e8)
+}
+
+/// A clip or a transform that the display list opened.
+enum State {
+    /// The clip's box in the coordinates around it, its corner radius, and
+    /// the clip in device pixels when no transform is open.
+    Clip(Rect, f32, Option<ClipBox>),
+    Transform(Transform),
+    /// A transform that replaces the ones around it: logical pixels
+    /// inside it to device pixels (from a `PushTransform3d`).
+    Absolute(Transform),
+}
+
+/// A clip in device pixels: a box with round corners.
+struct ClipBox {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    radius: f32,
+}
+
+impl ClipBox {
+    /// True when every pixel of `b` is fully inside the clip, with a pixel
+    /// to spare at round corners: the clip changes nothing for a command
+    /// that touches only `b`.
+    fn holds(&self, b: &PixelRect) -> bool {
+        let (bx0, by0, bx1, by1) = (b.x0 as f32, b.y0 as f32, b.x1 as f32, b.y1 as f32);
+        if !(bx0 >= self.x0.ceil() && by0 >= self.y0.ceil() && bx1 <= self.x1.floor() && by1 <= self.y1.floor()) {
+            return false;
+        }
+        let r = self.radius;
+        if r <= 0.0 {
+            return true;
+        }
+        // each corner of the clip: the corner of `b` next to it must be
+        // outside the corner's square, or well inside its circle
+        let near = |cx: f32, cy: f32, qx: f32, qy: f32, in_square: bool| !in_square || (cx - qx).hypot(cy - qy) <= r - 1.0;
+        let (lx, rx, ty, by) = (self.x0 + r, self.x1 - r, self.y0 + r, self.y1 - r);
+        near(lx, ty, bx0, by0, bx0 < lx && by0 < ty) && near(rx, ty, bx1, by0, bx1 > rx && by0 < ty) && near(lx, by, bx0, by1, bx0 < lx && by1 > by) && near(rx, by, bx1, by1, bx1 > rx && by1 > by)
+    }
+}
+
 /// What drawing one display list needs besides the renderer's caches.
 struct Pass<'a> {
     /// The surface the pass draws into.
@@ -820,10 +1237,6 @@ struct Pass<'a> {
     /// LCD text can be drawn (the target is opaque).
     lcd: bool,
     size: (u32, u32),
-    // paths, images and paints referenced by deferred commands stay alive until the flush
-    keep_paths: Vec<Path2D>,
-    keep_images: Vec<Surface>,
-    keep_paints: KeptPaints,
     /// The open `PushTransform`s: logical pixels inside each one to device
     /// pixels. Empty for nearly every command.
     transforms: Vec<Transform>,
@@ -839,12 +1252,34 @@ struct Pass<'a> {
     /// clips so far leave (bounding boxes where they are turned). The first
     /// one is the target. Layers and backdrops are cut to the last one.
     clips: Vec<[f32; 4]>,
+    /// Above 0: the commands drawn now have no record in `items` (they are
+    /// inside a layer or a 3D transform, which is one record, or the pass
+    /// draws a layer's picture). They are all drawn, whole.
+    untracked: u32,
+    /// The open clips and transforms. The canvas gets one only when a
+    /// command needs it (`applied` of them, from the first, are on the
+    /// canvas): a clip around nothing, or around commands that are all
+    /// well inside it, costs nothing. For fatmap a round clip is a mask of
+    /// the size of the target, so this is most of the time of a frame
+    /// with many round clips.
+    states: Vec<State>,
+    applied: usize,
+    skip_clips: bool,
+    /// Round clips given to the canvas: each one is a mask.
+    round_clips: usize,
+    /// Draw only what can touch this box.
+    region: Option<PixelRect>,
+    /// The canvas is clipped to `region` now (on top of `applied`).
+    region_on: bool,
+    /// The tracker's record of every drawing command, and the next one.
+    items: &'a [Item],
+    item: usize,
     glyphs: usize,
     commands: usize,
 }
 
 impl<'a> Pass<'a> {
-    fn new(target: *mut fm::fm_surface, fonts: &'a FontCollection, scale: f32, lcd: bool) -> Pass<'a> {
+    fn new(target: *mut fm::fm_surface, fonts: &'a FontCollection, scale: f32, lcd: bool, region: Option<PixelRect>, items: &'a [Item], skip_clips: bool) -> Pass<'a> {
         let size = unsafe { ((*target).width as u32, (*target).height as u32) };
         Pass {
             target,
@@ -853,33 +1288,35 @@ impl<'a> Pass<'a> {
             scale,
             lcd,
             size,
-            keep_paths: Vec::new(),
-            keep_images: Vec::new(),
-            keep_paints: KeptPaints::new(),
             transforms: Vec::new(),
             unmoved_grid: 0,
             matrices: Vec::new(),
             animating: Vec::new(),
             clips: vec![[0.0, 0.0, size.0 as f32, size.1 as f32]],
+            untracked: 0,
+            states: Vec::new(),
+            applied: 0,
+            region,
+            region_on: false,
+            items,
+            item: 0,
+            skip_clips,
+            round_clips: 0,
             glyphs: 0,
             commands: 0,
         }
     }
 
-    /// Open a transform: `t` maps the logical pixels inside it to device pixels.
-    fn push_space(&mut self, t: Transform, matrix: Option<Matrix3d>, animating: bool) {
-        self.transforms.push(t);
-        self.matrices.push(matrix);
-        self.animating.push(animating);
+    /// The tracker's hash of the next drawing command, if it has a record.
+    fn content(&self) -> Option<Hash128> {
+        (self.untracked == 0).then(|| self.items[self.item].content)
     }
 
-    /// Close the innermost transform. False when none is open.
-    fn pop_space(&mut self) -> bool {
-        self.matrices.pop();
-        self.animating.pop();
-        let open = self.transforms.pop().is_some();
-        self.unmoved_grid = self.unmoved_grid.min(self.transforms.len());
-        open
+    /// The next drawing command draws nothing: go past its record.
+    fn skip_item(&mut self) {
+        if self.untracked == 0 {
+            self.item += 1;
+        }
     }
 
     /// Logical pixels to device pixels as a 4 x 4 matrix, not made flat.
@@ -892,12 +1329,172 @@ impl<'a> Pass<'a> {
     }
 
     /// A clip was pushed: `rect` in logical pixels (already moved).
-    fn push_clip(&mut self, rect: &Rect) {
+    fn push_clip_box(&mut self, rect: &Rect) {
         let t = self.transforms.last().copied().unwrap_or([self.scale, 0.0, 0.0, self.scale, 0.0, 0.0]);
         let r = crate::map_rect(&t, rect);
         let top = *self.clips.last().expect("the target is always there");
         let (x0, y0) = (top[0].max(r.x), top[1].max(r.y));
         self.clips.push([x0, y0, top[2].min(r.x + r.width).max(x0), top[3].min(r.y + r.height).max(y0)]);
+    }
+
+    /// Open a transform that replaces the ones around it: `t` maps the
+    /// logical pixels inside it to device pixels. `matrix`: the 4 x 4
+    /// matrix it came from.
+    fn push_absolute(&mut self, t: Transform, matrix: Matrix3d, animating: bool) {
+        self.transforms.push(t);
+        self.matrices.push(Some(matrix));
+        self.animating.push(animating);
+        self.states.push(State::Absolute(t));
+    }
+
+    /// Get the canvas ready for the next drawing command. False: the
+    /// command draws nothing (its box is empty, or outside the box that is
+    /// drawn): skip it.
+    ///
+    /// `exact`: fatmap draws the command pixel by pixel when no transform
+    /// is open (a whole-pixel rectangle or an image on whole pixels), so
+    /// it may be clipped to the box. Other commands are drawn whole.
+    ///
+    /// A clip is left out while every command so far is well inside it:
+    /// such a command gets the same pixels with and without the clip.
+    unsafe fn begin(&mut self, exact: bool) -> bool {
+        unsafe { self.begin_filling(exact, None).is_some() }
+    }
+
+    /// [`Pass::begin`] for a command that fills the box `fills` of whole
+    /// device pixels (a rectangle, an image copied pixel for pixel).
+    /// `None`: skip the command. `Some(None)`: draw it.
+    ///
+    /// `Some(Some((rect, radius)))`: the command's box covers a round clip
+    /// that is not on the canvas yet. Fill the clip's shape (this box, in
+    /// logical pixels, with this corner radius) with the command's paint
+    /// instead: the same pixels, and no mask. fatmap makes the mask of a
+    /// round clip from the coverage of the same shape, so both ways blend
+    /// the same paint with the same coverage. The clip stays off the
+    /// canvas for the commands after this one.
+    unsafe fn begin_filling(&mut self, exact: bool, fills: Option<&Rect>) -> Option<Option<(Rect, f32)>> {
+        if self.untracked > 0 {
+            unsafe {
+                self.apply_states(self.states.len());
+                self.region_off();
+            }
+            return Some(None);
+        }
+        let bounds = self.items[self.item].bounds;
+        self.item += 1;
+        if bounds.is_empty() || self.region.is_some_and(|region| !bounds.intersects(&region)) {
+            return None;
+        }
+        // the clips and transforms this command needs: all up to the last
+        // transform, and up to the last clip that could cut it
+        let mut needed = self.applied;
+        for (i, state) in self.states.iter().enumerate().skip(self.applied) {
+            if !matches!(state, State::Clip(_, _, Some(clip)) if self.skip_clips && clip.holds(&bounds)) {
+                needed = i + 1;
+            }
+        }
+        // the last clip it needs is a round one that it covers: fill the clip's shape
+        let scale = self.scale;
+        let covered = match (fills, needed.checked_sub(1).map(|i| &self.states[i])) {
+            (Some(f), Some(State::Clip(rect, radius, Some(clip)))) if needed > self.applied && self.skip_clips && exact && clip.radius > 0.0 && self.transforms.is_empty() => {
+                let covers = f.x * scale <= clip.x0.floor() && f.y * scale <= clip.y0.floor() && (f.x + f.width) * scale >= clip.x1.ceil() && (f.y + f.height) * scale >= clip.y1.ceil();
+                covers.then_some((*rect, *radius))
+            }
+            _ => None,
+        };
+        unsafe {
+            self.apply_states(if covered.is_some() { needed - 1 } else { needed });
+            let Some(region) = self.region else { return Some(covered) };
+            // a shape is drawn whole
+            let clip = exact && covered.is_none() && self.transforms.is_empty();
+            if clip && !self.region_on {
+                let ctx = self.ctx;
+                fm::fm2d_save(ctx);
+                fm::fm2d_reset_transform(ctx);
+                fm::fm2d_begin_path(ctx);
+                fm::fm2d_rect(ctx, region.x0 as f32, region.y0 as f32, region.width() as f32, region.height() as f32);
+                fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
+                // no transform is open: this is the transform of the saved state
+                fm::fm2d_set_transform(ctx, self.scale, 0.0, 0.0, self.scale, 0.0, 0.0);
+                self.region_on = true;
+            } else if !clip {
+                self.region_off();
+            }
+        }
+        Some(covered)
+    }
+
+    unsafe fn region_off(&mut self) {
+        if std::mem::take(&mut self.region_on) {
+            unsafe { fm::fm2d_restore(self.ctx) };
+        }
+    }
+
+    /// Give the canvas the first `count` clips and transforms.
+    unsafe fn apply_states(&mut self, count: usize) {
+        if self.applied >= count {
+            return;
+        }
+        let ctx = self.ctx;
+        unsafe {
+            self.region_off();
+            for state in &self.states[self.applied..count] {
+                fm::fm2d_save(ctx);
+                match state {
+                    State::Clip(rect, radius, _) => {
+                        fm::fm2d_begin_path(ctx);
+                        if *radius > 0.0 {
+                            self.round_clips += 1;
+                            let r = clamp_radius(rect, *radius);
+                            fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
+                        } else {
+                            fm::fm2d_rect(ctx, rect.x, rect.y, rect.width, rect.height);
+                        }
+                        fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
+                    }
+                    State::Transform(t) => fm::fm2d_transform(ctx, t[0], t[1], t[2], t[3], t[4], t[5]),
+                    State::Absolute(t) => fm::fm2d_set_transform(ctx, t[0], t[1], t[2], t[3], t[4], t[5]),
+                }
+            }
+        }
+        self.applied = count;
+    }
+
+    fn push_transform(&mut self, t: Transform, animating: bool) {
+        let scale = self.scale;
+        let outer = self.transforms.last().copied().unwrap_or([scale, 0.0, 0.0, scale, 0.0, 0.0]);
+        if self.unmoved_grid == self.transforms.len() && crate::only_moves(&t) && !animating {
+            self.unmoved_grid += 1;
+        }
+        self.transforms.push(crate::mul(&outer, &t));
+        self.matrices.push(None);
+        self.animating.push(animating);
+        self.states.push(State::Transform(t));
+    }
+
+    /// Close the innermost clip (`clip`) or transform. A pop without its
+    /// push does nothing.
+    unsafe fn pop(&mut self, clip: bool) {
+        match self.states.last() {
+            Some(State::Clip(..)) if clip => {
+                self.clips.pop();
+            }
+            Some(State::Transform(_) | State::Absolute(_)) if !clip => {
+                self.transforms.pop();
+                self.matrices.pop();
+                self.animating.pop();
+                self.unmoved_grid = self.unmoved_grid.min(self.transforms.len());
+            }
+            _ => return,
+        }
+        if self.applied == self.states.len() {
+            unsafe {
+                self.region_off();
+                fm::fm2d_restore(self.ctx);
+            }
+            self.applied -= 1;
+        }
+        self.states.pop();
     }
 }
 
@@ -942,8 +1539,13 @@ fn blend_op(mode: BlendMode) -> std::ffi::c_int {
 
 impl Drop for FatmapRenderer {
     fn drop(&mut self) {
-        if !self.executor.is_null() {
-            unsafe { fm::fm_executor_destroy(self.executor) }
+        unsafe {
+            if !self.ctx.is_null() {
+                fm::fm2d_destroy(self.ctx);
+            }
+            if !self.executor.is_null() {
+                fm::fm_executor_destroy(self.executor)
+            }
         }
     }
 }
@@ -1088,6 +1690,16 @@ fn shadow_image(w: u32, h: u32, reach: f32, radius: f32, sigma: f32, color: u32)
         }
     }
     s
+}
+
+/// Fill the round rectangle `rect` with the paint the canvas has.
+unsafe fn fill_round(ctx: *mut fm::fm2d_ctx, rect: &Rect, radius: f32) {
+    unsafe {
+        fm::fm2d_begin_path(ctx);
+        let r = clamp_radius(rect, radius);
+        fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
+        fm::fm2d_fill(ctx, fm::FM_FILL_NONZERO);
+    }
 }
 
 pub(crate) fn clamp_radius(r: &Rect, radius: f32) -> f32 {

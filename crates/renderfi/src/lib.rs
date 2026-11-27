@@ -33,6 +33,7 @@ mod layers;
 mod placing;
 mod space3d;
 mod inspect;
+mod lang;
 mod images;
 pub mod locale;
 mod markup;
@@ -49,8 +50,9 @@ pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, 
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
-pub use frame::{BoxModel, FrameStats, Highlight, NodeLayout};
-pub use inspect::{TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
+pub use lang::{LanguageInfo, parse_language, placeholders};
+pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
+pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
@@ -63,7 +65,7 @@ pub use rf_markup::Diagnostic;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
+pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
@@ -110,7 +112,8 @@ pub struct Ui {
     style_index: Option<rf_markup::StyleIndex>,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
-    language: Option<(String, HashMap<String, String>)>,
+    /// Language tables and the active one (lang.rs).
+    languages: lang::Languages,
     input: input::InputState,
     vectors: vectors::VectorStore,
     /// App images by name (set_image).
@@ -161,7 +164,7 @@ impl Ui {
             sheets: Vec::new(),
             style_index: None,
             keyframes: HashMap::new(),
-            language: None,
+            languages: lang::Languages::default(),
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
             images: HashMap::new(),
@@ -524,54 +527,6 @@ impl Ui {
         }
     }
 
-    // ---- languages --------------------------------------------------------
-
-    /// Use `table` (key -> text) for text nodes with a `text-key`.
-    pub fn set_language(&mut self, code: &str, table: HashMap<String, String>) {
-        self.language = Some((code.to_string(), table));
-        self.frame.invalidate();
-    }
-
-    /// Like [`Ui::set_language`], from `key = value` lines (`#` starts a comment).
-    pub fn set_language_text(&mut self, code: &str, text: &str) {
-        let table = text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .filter_map(|l| l.split_once('='))
-            .map(|(k, v)| (k.trim().to_string(), v.trim().replace("\\n", "\n")))
-            .collect();
-        self.set_language(code, table);
-    }
-
-    /// Back to the plain `text` of every node.
-    pub fn clear_language(&mut self) {
-        self.language = None;
-        self.frame.invalidate();
-    }
-
-    pub fn language(&self) -> Option<&str> {
-        self.language.as_ref().map(|(c, _)| c.as_str())
-    }
-
-    /// The text of `key` in the active language. None when no language is
-    /// set or the table has no such key.
-    pub fn translate(&self, key: &str) -> Option<&str> {
-        self.language.as_ref()?.1.get(key).map(String::as_str)
-    }
-
-    /// How the active language writes numbers and dates (its `locale.*`
-    /// keys; English without a language). See [`locale`].
-    pub fn locale(&self) -> locale::Locale<'_> {
-        self.language.as_ref().map(|(_, t)| locale::Locale::from_table(t)).unwrap_or_default()
-    }
-
-    /// The text a node shows: its `text-key` translated (else its `text`),
-    /// with the `text-args` placeholders filled in.
-    pub fn shown_text(&self, node: NodeId) -> String {
-        frame::resolve_text(&self.ctx, node, self.language.as_ref().map(|(_, t)| t)).into_owned()
-    }
-
     // ---- frames -----------------------------------------------------------
 
     /// Frame boundary: apply queued changes, cascade, style and lay out.
@@ -594,7 +549,7 @@ impl Ui {
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
             states: &self.input.states,
-            language: self.language.as_ref().map(|(_, t)| t),
+            language: self.languages.active_table(),
             vectors: &self.vectors,
             images: &self.images,
             now: self.now(),
@@ -805,17 +760,26 @@ impl Ui {
     /// Update, then render into `target` with the CPU backend (fatmap).
     /// The surface size sets the viewport: `surface size / scale`.
     pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
-        self.render_with(target, scale, Some(0xFF00_0000))
+        self.render_with(target, scale, Draw::Full(0xFF00_0000))
+    }
+
+    /// Update, then render into `target`, which still shows the frame this
+    /// UI rendered into it last: only what changed is drawn (see
+    /// `FatmapRenderer::render_changes`). The pixels are the same as after
+    /// [`Ui::render_into`]. `damage` gets the boxes that were drawn, in
+    /// device pixels: what a window has to show again. Empty: nothing
+    /// changed. A window's renderer does this for every frame.
+    pub fn render_changes_into(&mut self, target: &mut Surface, scale: f32, damage: &mut Vec<PixelRect>) -> FrameStats {
+        self.render_with(target, scale, Draw::Changes(0xFF00_0000, damage))
     }
 
     /// Like [`Ui::render_into`], drawn on top of what `target` shows: an
     /// overlay UI (a tool over an app) is drawn after the app's.
     pub fn render_over(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
-        self.render_with(target, scale, None)
+        self.render_with(target, scale, Draw::Over)
     }
 
-    /// `clear`: the color to start from, `None` to draw over the target.
-    fn render_with(&mut self, target: &mut Surface, scale: f32, clear: Option<u32>) -> FrameStats {
+    fn render_with(&mut self, target: &mut Surface, scale: f32, draw: Draw) -> FrameStats {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
@@ -825,9 +789,13 @@ impl Ui {
             self.run_target_jobs(&mut renderer);
         }
         let (dl, fonts) = self.prepare_frame(w, h);
-        match clear {
-            Some(clear) => renderer.render(dl, fonts, target, scale, clear),
-            None => renderer.render_over(dl, fonts, target, scale),
+        match draw {
+            Draw::Full(clear) => renderer.render(dl, fonts, target, scale, clear),
+            Draw::Over => renderer.render_over(dl, fonts, target, scale),
+            Draw::Changes(clear, damage) => {
+                damage.clear();
+                damage.extend_from_slice(renderer.render_changes(dl, fonts, target, scale, clear));
+            }
         }
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
@@ -885,7 +853,7 @@ impl Ui {
     /// classes, rect and the properties set on it. For tests, diffs, and AI
     /// agents checking their UI without looking at pixels.
     pub fn dump_tree(&self) -> String {
-        self.frame.dump(&self.ctx, self.language.as_ref().map(|(_, t)| t))
+        self.frame.dump(&self.ctx, self.languages.active_table())
     }
 }
 
@@ -913,3 +881,13 @@ mod tests;
 mod rtl_tests;
 #[cfg(test)]
 mod component_tests;
+
+/// How [`Ui`] renders a frame on the CPU.
+enum Draw<'a> {
+    /// Everything, on the clear color.
+    Full(u32),
+    /// Everything, over what the target shows.
+    Over,
+    /// Only what changed since the last frame; the boxes go to the list.
+    Changes(u32, &'a mut Vec<PixelRect>),
+}

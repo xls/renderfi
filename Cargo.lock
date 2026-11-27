@@ -180,6 +180,16 @@ name = "rf-dbus"
 version = "0.1.0"
 
 [[package]]
+name = "rf-editor"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app-kit",
+ "rf-bundle",
+ "rf-markup",
+]
+
+[[package]]
 name = "rf-gen"
 version = "0.1.0"
 
@@ -200,6 +210,7 @@ name = "rf-inspect"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-editor",
  "rf-markup",
  "rf-testkit",
  "rf-util",
@@ -210,6 +221,7 @@ dependencies = [
 name = "rf-inspect-cli"
 version = "0.1.0"
 dependencies = [
+ "renderfi",
  "rf-inspect",
 ]
 
@@ -415,6 +427,7 @@ dependencies = [
  "rf-testkit",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
 ]
 
 [[package]]

@@ -51,6 +51,7 @@ view.profiler = Show or Hide the Profiler
 view.profiler_panel = Profiler Panel
 view.profiler_overlay = Profiler over the Window
 view.profiler_window = Profiler in its Own Window
+view.edit_layout = Edit Layout
 help.manual = Manual
 help.about = About renderfi
 # toolbar, tools and tooltips

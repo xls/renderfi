@@ -377,10 +377,52 @@ impl RendererKind {
 pub enum Renderer {
     /// [`GpuRenderer`]: Vulkan or Metal.
     Gpu { gpu: Box<GpuRenderer>, target: GpuTarget },
-    Cpu { surface: Option<Surface> },
+    Cpu(CpuTarget),
+}
+
+/// What the CPU renderer keeps for a window from frame to frame.
+///
+/// `surface` holds the app's last frame. The next frame draws only what
+/// changed into it (`Ui::render_changes_into`), and the window gets only
+/// those boxes (`Window::present_damaged`). A hover or a click then costs
+/// a small part of a full frame.
+#[derive(Default)]
+pub struct CpuTarget {
+    /// The app's frame, kept between frames.
+    surface: Option<Surface>,
+    /// The frame with the tools' overlays on top, while one is shown: the
+    /// app's frame stays clean, so it still draws only its changes.
+    composed: Option<Surface>,
+    /// The boxes the last frame drew again (device pixels).
+    damage: Vec<renderfi::PixelRect>,
+    /// The same boxes as the window takes them.
+    window_damage: Vec<pf::DamageRect>,
+}
+
+impl CpuTarget {
+    /// The boxes of the window that the last frame drew again, in device
+    /// pixels. One box for the whole window after a full frame.
+    pub fn damage(&self) -> &[renderfi::PixelRect] {
+        &self.damage
+    }
 }
 
 impl Renderer {
+    /// The CPU renderer (fatmap). It works for every window.
+    pub fn cpu() -> Renderer {
+        Renderer::Cpu(CpuTarget::default())
+    }
+
+    /// The boxes of the window that the last frame drew again, in device
+    /// pixels: the damage of the CPU renderer. `None` for a GPU renderer,
+    /// which draws every frame in full for now.
+    pub fn damage(&self) -> Option<&[renderfi::PixelRect]> {
+        match self {
+            Renderer::Cpu(cpu) => Some(cpu.damage()),
+            Renderer::Gpu { .. } => None,
+        }
+    }
+
     /// The best renderer for the window (see [`RendererKind::order`];
     /// `RF_RENDERER` picks one). When a GPU renderer cannot start, a note
     /// goes to stderr and the next one is tried.
@@ -389,18 +431,18 @@ impl Renderer {
         RendererKind::order(&window.raw_handle(), forced)
             .iter()
             .find_map(|kind| Renderer::try_new(*kind, window))
-            .unwrap_or(Renderer::Cpu { surface: None })
+            .unwrap_or(Renderer::cpu())
     }
 
     /// One kind of renderer for the window. `None`: it cannot run here.
     fn try_new(kind: RendererKind, window: &pf::Window) -> Option<Renderer> {
         match kind {
-            RendererKind::Cpu => Some(Renderer::Cpu { surface: None }),
+            RendererKind::Cpu => Some(Renderer::cpu()),
             // Vulkan, Metal or Direct3D 12: the one this build has.
             kind if kind == GPU_KIND => match GpuRenderer::new(&GpuOptions::default()) {
                 // `on_window` gives the CPU renderer when it has no surface:
                 // that is "cannot run here" for this kind.
-                Ok(gpu) => Some(Renderer::on_window(Box::new(gpu), window)).filter(|r| !matches!(r, Renderer::Cpu { .. })),
+                Ok(gpu) => Some(Renderer::on_window(Box::new(gpu), window)).filter(|r| !matches!(r, Renderer::Cpu(..))),
                 Err(e) => {
                     eprintln!("{GPU_API} not available ({e}); trying the next renderer");
                     None
@@ -420,10 +462,10 @@ impl Renderer {
                 Ok(g) => Renderer::on_window(Box::new(g), window),
                 Err(e) => {
                     eprintln!("no second {GPU_API} renderer ({e}); using the CPU renderer");
-                    Renderer::Cpu { surface: None }
+                    Renderer::cpu()
                 }
             },
-            Renderer::Cpu { .. } => Renderer::Cpu { surface: None },
+            Renderer::Cpu(..) => Renderer::cpu(),
         }
     }
 
@@ -457,13 +499,13 @@ impl Renderer {
             pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.create_view_target(ns_view) },
             #[cfg(target_os = "ios")]
             pf::RawHandle::UiKit { ui_view } => unsafe { gpu.create_view_target(ui_view) },
-            _ => return Renderer::Cpu { surface: None },
+            _ => return Renderer::cpu(),
         };
         match target {
             Ok(target) => Renderer::Gpu { gpu, target },
             Err(e) => {
                 eprintln!("no {GPU_API} surface ({e}); using the CPU renderer");
-                Renderer::Cpu { surface: None }
+                Renderer::cpu()
             }
         }
     }
@@ -473,14 +515,14 @@ impl Renderer {
     pub fn gpu(&mut self) -> Option<&mut GpuRenderer> {
         match self {
             Renderer::Gpu { gpu, .. } => Some(gpu),
-            Renderer::Cpu { .. } => None,
+            Renderer::Cpu(..) => None,
         }
     }
 
     pub fn name(&self) -> String {
         match self {
             Renderer::Gpu { gpu, .. } => format!("{GPU_API} on {}", gpu.device_name()),
-            Renderer::Cpu { .. } => "CPU (fatmap)".into(),
+            Renderer::Cpu(..) => "CPU (fatmap)".into(),
         }
     }
 
@@ -556,18 +598,37 @@ impl Renderer {
                 window.frame_presented();
                 Ok(())
             }
-            Renderer::Cpu { surface } => {
-                if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
-                    *surface = Some(Surface::new(pw.max(1), ph.max(1)));
+            Renderer::Cpu(cpu) => {
+                if cpu.surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
+                    // a new size: nothing is kept
+                    cpu.surface = Some(Surface::new(pw.max(1), ph.max(1)));
+                    cpu.composed = None;
                 }
-                let s = surface.as_mut().unwrap();
-                ui.render_into(s, scale);
+                let s = cpu.surface.as_mut().unwrap();
+                ui.render_changes_into(s, scale, &mut cpu.damage);
+                if overlays.is_empty() {
+                    if cpu.composed.take().is_some() {
+                        // the overlay went away: the window still shows it
+                        cpu.damage.clear();
+                        cpu.damage.push(renderfi::PixelRect::new(0, 0, pw as i32, ph as i32));
+                    }
+                    cpu.window_damage.clear();
+                    cpu.window_damage.extend(cpu.damage.iter().map(|r| pf::DamageRect { x: r.x0 as u32, y: r.y0 as u32, width: r.width() as u32, height: r.height() as u32 }));
+                    let (pixels, stride) = s.pixels();
+                    rf_trace::zone!("cpu.present");
+                    return window.present_damaged(pixels, pw, ph, stride, &cpu.window_damage).map_err(|e| e.to_string());
+                }
+                // Tools draw over a copy: the app's frame stays as it is, and
+                // the app's render time is the same with and without a tool.
+                let composed = cpu.composed.get_or_insert_with(|| Surface::new(pw.max(1), ph.max(1)));
+                composed.copy_rect(s, renderfi::PixelRect::new(0, 0, pw as i32, ph as i32));
                 for rf_tool::OverlayFrame { ui: viewer, mut lane } in overlays {
                     let _lane = lane.enter();
                     rf_trace::zone!("tool.draw");
-                    viewer.render_over(s, scale);
+                    viewer.render_over(composed, scale);
                 }
-                let (pixels, stride) = s.pixels();
+                let (pixels, stride) = composed.pixels();
+                rf_trace::zone!("cpu.present");
                 window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
             }
         }

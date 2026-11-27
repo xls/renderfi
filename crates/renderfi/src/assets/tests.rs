@@ -189,10 +189,18 @@ fn svg_and_image_src_load_from_the_assets_after_registered_names() {
 #[test]
 fn files_load_from_the_assets() {
     let font = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSansMono-Regular.ttf")).unwrap();
-    let mut ui = ui_with(&[("lang/de.lang", b"hi = Hallo"), ("f.ttf", &font)]);
+    let mut ui = ui_with(&[("lang/de.lang", b"hi = Hallo"), ("lang/ar.lang", "hi = \u{645}\u{631}\u{62d}\u{628}\u{627}".as_bytes()), ("f.ttf", &font)]);
     ui.load_language_file("de", "lang/de.lang").unwrap();
     assert_eq!(ui.language(), Some("de"));
     assert!(ui.load_language_file("fr", "lang/fr.lang").is_err());
+    // a language beside the active one: it keeps its file
+    ui.add_language_file("ar", "lang/ar.lang").unwrap();
+    assert_eq!(ui.language(), Some("de"));
+    assert_eq!((ui.language_file(), ui.language_file_of("ar")), (Some("lang/de.lang"), Some("lang/ar.lang")));
+    assert_eq!(ui.language_table("ar").unwrap()["hi"], "\u{645}\u{631}\u{62d}\u{628}\u{627}");
+    ui.use_language("ar").unwrap();
+    assert_eq!(ui.translate("hi"), Some("\u{645}\u{631}\u{62d}\u{628}\u{627}"));
+    assert!(ui.use_language("fr").is_err());
     let before = ui.fonts().len();
     ui.add_font_file("f.ttf").unwrap();
     assert_eq!(ui.fonts().len(), before + 1);
@@ -385,6 +393,7 @@ fn changed_files_reload_live() {
     let dir = temp_dir("reload");
     std::fs::write(dir.join("app.css"), "#x { background-color: #111111 }").unwrap();
     std::fs::write(dir.join("en.lang"), "k = one").unwrap();
+    std::fs::write(dir.join("de.lang"), "k = eins").unwrap();
     std::fs::write(dir.join("s.svg"), SVG).unwrap();
     std::fs::write(dir.join("main.rfml"), r#"<box id="main" style="align-items: flex-start"><box id="x"/><svg id="s" src="s.svg"/><text id="t" text-key="k"/></box>"#).unwrap();
     let mut ui = Ui::with_threads(1);
@@ -395,6 +404,7 @@ fn changed_files_reload_live() {
     });
     ui.set_assets(DirAssets::new(&dir));
     ui.set_stylesheet_file("app", "app.css").unwrap();
+    ui.add_language_file("de", "de.lang").unwrap();
     ui.load_language_file("en", "en.lang").unwrap();
     let root = ui.load_markup_file("main.rfml").unwrap();
     ui.set_root(root).unwrap();
@@ -409,10 +419,13 @@ fn changed_files_reload_live() {
     // check_assets applies changes right away
     rewrite(&dir.join("s.svg"), &SVG.replace("height=\"20\"", "height=\"40\""));
     rewrite(&dir.join("en.lang"), "k = two");
+    rewrite(&dir.join("de.lang"), "k = zwei");
     ui.check_assets();
     ui.update(200.0, 200.0);
     assert_eq!(size(&ui, "s"), (10.0, 40.0));
     assert!(ui.dump_tree().contains("two"));
+    // a language that is not active reloads too, and stays not active
+    assert_eq!((ui.language(), ui.language_table("de").unwrap()["k"].as_str()), (Some("en"), "zwei"));
     // markup is built again and put in place
     rewrite(&dir.join("main.rfml"), r#"<box id="main"><box id="x"/><box id="new"/></box>"#);
     ui.check_assets();

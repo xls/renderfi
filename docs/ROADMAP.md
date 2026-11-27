@@ -85,8 +85,9 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Source positions in markup and CSS (file, line, byte spans; debug and editor mode only) | done |
 | Inspection and automation protocol (`rf-inspect`: JSON over a local socket, CDP-like names, events) and the `rf-inspect` command-line tool | done (profile start/stop over the protocol: later) |
 | Real-time inspector (pick, elements, styles with live edits and a CSS diff, computed, box model, flex/grid overlay, accessibility, reflection; over the window, docked, own window) | done |
-| Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`) | done (the profiler's own placement state still to move onto `rf_tool::Placement`) |
-| Layout editor on the inspector: drag and drop, resize, palette, write-back into .rfml and .css through the spans | planned (next) |
+| Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`; one placement state machine, `rf_tool::Placement`) | done |
+| Layout editor at run time (`rf-editor`, Ctrl+Shift+E, `ToolHost::set_editing`): selection and handles (size, padding, margin, gap), drag and drop in the app and in the element tree, a palette from reflection, typed attribute fields, classes and "extract to class", write-back into `.rfml` and `.css` (only the changed bytes), a diff, save and export, undo and redo, save as component, every operation a protocol method and an `rf-inspect edit` command | done (DESIGN.md §8.2, guide: editing-layouts.md). Later: handles on the left and top edges, grid track handles that write `grid-template-*`, editing a component's template through its instances, a `<style>` block for new rules when the app has no CSS file, rulers and snapping |
+| Translations at run time: an edit of a text with a language key changes the key in the language on show, for every node with the key (`Ui::set_translation`, only those nodes laid out again); the inspector's Props note and "edit only this node", placeholders marked and checked, a Lang tab with every language side by side, missing keys, a key search and a language switch; the layout editor writes `.lang` files (only the value's bytes, new keys beside their kind) with diff, save, undo and export; many languages per UI with their files and hot reload (`add_language_file`, `use_language`); the `Language` protocol domain and `rf-inspect lang` | done (guides: themes-and-languages.md, editing-layouts.md, inspecting.md). Later: rename and remove keys, plural forms, a key made from a plain text ("make this text translatable") |
 | Inspector: animation and transition panel, data bindings, console; remote inspector window over the socket | later |
 | Test kit for other languages on the protocol; a CDP shim for Playwright | later |
 | UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | planned |
@@ -117,6 +118,12 @@ and the generated bindings must make adding one a pure extension.
 
 - Cold start to first frame: under 50 ms for a modeler-sized app.
 - Idle: zero CPU and GPU work.
+- CPU renderer: a hover or a click under 4 ms of render time at 3840x2160,
+  scale 2. Done: 0.2 ms (damage regions, `cpu_bench`). Open: a drag that
+  changes a large box with round clips (17 ms), a DXGI swapchain for CPU
+  frames on Windows, partial updates on macOS, damage for the GPU
+  backends; two changes in fatmap (clip masks of the clip's size, a
+  scissor).
 - Hover, click, scroll: under 0.2 ms of UI work in typical apps.
 - Typing in big documents and terminals: cost proportional to the change.
 - Memory: a hello-world window under 30 MB resident.

@@ -41,6 +41,9 @@
       <menu-item id="profiler-overlay" on-click="profiler.overlay" text-key="view.profiler_overlay">Profiler over the Window</menu-item>
       <menu-item id="profiler-panel" on-click="profiler.panel" text-key="view.profiler_panel">Profiler Panel</menu-item>
       <menu-item id="profiler-window" on-click="profiler.window" text-key="view.profiler_window">Profiler in its Own Window</menu-item>
+      <menu-separator/>
+      <!-- The layout editor (rf-editor): select, move and resize elements in the running app. -->
+      <menu-item id="edit-layout" on-click="view.edit_layout" shortcut="Shift+Ctrl+E" text-key="view.edit_layout">Edit Layout</menu-item>
     </menu>
     <menu title="Help" title-key="menu.help">
       <menu-item on-click="help.manual" text-key="help.manual">Manual</menu-item>

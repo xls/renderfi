@@ -6,6 +6,9 @@
 //! glyphs into atlas draws.
 
 pub mod color_glyph;
+pub mod damage;
+#[cfg(test)]
+mod damage_tests;
 pub mod effect;
 pub mod effect_cpu;
 #[cfg(test)]
@@ -20,8 +23,9 @@ pub mod shadow;
 pub mod soft3d;
 pub mod svg;
 
+pub use damage::{DamageTracker, PixelRect};
 pub use effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer, Matrix3d};
-pub use fatmap::{FatmapRenderer, Surface};
+pub use fatmap::{FatmapRenderer, Surface, cpu_info, surfaces_created};
 pub use glyph::{Smoothing, SubpixelOrder, TextRender};
 
 /// A tool's picture drawn over a frame (the profiler's overlay), from a UI
