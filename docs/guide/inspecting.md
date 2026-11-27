@@ -66,7 +66,8 @@ The panel has the element tree at the top and tabs below it:
 - **Computed**: the value of every style property.
 - **Layout**: the box model with its numbers, the flex and grid values, and "Keep the overlay on" (the mark stays on the selected node).
 - **Access**: role, name, value, states and actions, as a screen reader gets them.
-- **Props**: the properties of the node's type (not the styles), also those of a native widget. Type a value and press Enter to set it. A text property that a language key wins over (`text` with `text-key`, `label` with `label-key`, `title`, `tooltip`, `placeholder`) has a line under it: what shows, and from which key. A change of such a property is made, but it does not show while the language has the key; the panel says so.
+- **Props**: the properties of the node's type (not the styles), also those of a native widget. Type a value and press Enter to set it. A text property that comes from a language key (`text` with `text-key`, `label` with `label-key`, `title`, `tooltip`, `placeholder`) shows the text of the language on show, and the line under it says `editing translation 'menu.file' (en)`. A change sets the key's text in that language, and every node with the key shows it. **Edit only this node** takes the key away from this node and gives it the text as its own. Placeholders such as `{count}` are marked, and a text that drops one that the markup passes gets a warning.
+- **Lang**: the key of the selected node in every loaded language side by side, each one editable (a language without the key is marked); a list of all keys with a search, a switch for the keys of the selected subtree, and a mark on keys that some language does not have; and a button to switch the app's language.
 - **Changes**: every live edit with a Revert button, the edits as a CSS diff, and Revert all.
 
 Edits are **live edits**: the stylesheets keep what was loaded, and the edits lie over them (`ui.style_edits()`), also after a hot reload of the file. Nothing is written to your files (the [layout editor](editing-layouts.md) writes them: its Save puts the rule edits into the stylesheet files). The diff shows what to change in them:
@@ -100,6 +101,11 @@ rf-inspect type 'Buy milk' role=textbox name=Note
 rf-inspect press Enter
 rf-inspect wait text='Buy milk' visible 3000 # wait up to 3 seconds
 rf-inspect screenshot shot.png               # the UI as a PNG
+rf-inspect lang list                         # the languages: code, file, keys, which one is on show
+rf-inspect lang get menu.file                # a key in every language, and the nodes that use it
+rf-inspect lang set menu.file Files --lang de    # a key's text (default: the language on show)
+rf-inspect lang keys menu                    # every key with "menu", missing ones marked
+rf-inspect lang use de                       # show another language (lang off: none)
 rf-inspect edit on                           # the layout editor: see editing-layouts.md
 rf-inspect edit move '#two' into '#bar' before '#one'
 rf-inspect edit diff                         # what 'edit save' would write
@@ -199,7 +205,7 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `DOM.querySelector` | selector, nodeId? | The first node a CSS selector matches (nodeId 0: none). |
 | `DOM.querySelectorAll` | selector, nodeId? | All nodes it matches, in tree order. |
 | `DOM.getAttributes` | nodeId | The properties set on the node that are not styles: `[name, value, ...]`. |
-| `DOM.setAttributeValue` | nodeId, name, value | Set a property. |
+| `DOM.setAttributeValue` | nodeId, name, value, thisNode? | Set a property. A text with a language key (while a language is on show) changes the key's text in that language, for every node with the key. `thisNode` true: only this node, its key attribute goes. |
 | `DOM.removeAttribute` | nodeId, name | Reset a property to its default. |
 | `DOM.getBoxModel` | nodeId | content, padding, border and margin as quads of 8 numbers, width, height, and the edge widths. |
 | `DOM.getNodeForLocation` | x, y | The topmost node at a point (also one that takes no pointer input). |
@@ -230,8 +236,8 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Accessibility.getPartialAXTree` | nodeId | The accessibility node of one node, and what is inside it. |
 | `Renderfi.getTypes` | | All node types. |
 | `Renderfi.describeType` | name | One type with its properties: kind, enum values, default, flags, category, doc. |
-| `Renderfi.getProperties` | nodeId | Every property of a node with its value (reflection); `native` for a native widget. |
-| `Renderfi.setProperty` | nodeId, name, value | Set a property (null resets it). |
+| `Renderfi.getProperties` | nodeId | Every property of a node with its value (reflection); `native` for a native widget. A text with a language key has `keyed`: `keyProperty`, `key`, `language`, `template` (null when the language does not have the key), `file`, `writable`, `placeholders`, and `args` (the names `text-args` passes). |
+| `Renderfi.setProperty` | nodeId, name, value, thisNode? | Set a property (null resets it). A text with a language key: like `DOM.setAttributeValue`. |
 | `Renderfi.snapshot` | nodeId?, all? | The UI as text: role, name, state and ref per element. |
 | `Renderfi.dumpTree` | | The laid-out node tree as text. |
 | `Renderfi.getBlockedActions` | | Actions of sandboxed documents that their policies dropped. |
@@ -242,6 +248,16 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.press` | key | A key with modifiers: `Ctrl+S`. |
 | `Renderfi.scroll` | &lt;locator&gt; or x, y; deltaX?, deltaY? | Turn the wheel over an element. |
 | `Renderfi.waitFor` | &lt;locator&gt;, state?, timeout? | Wait until an element is `visible` (default), `hidden`, `attached` or `detached`. Timeout in milliseconds (default 5000). |
+
+The languages ([themes-and-languages.md](themes-and-languages.md#change-a-text-while-the-app-runs)). In editor mode a change is a step of the layout editor, and `Editor.save` writes it to the language file. Outside editor mode only the running app changes.
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Language.getLanguages` | | The loaded languages: `code`, `file` (null: given in code), `writable`, `keys`, `active`; and the `active` code. |
+| `Language.getTable` | code?, search?, nodeId? | Every key of every language side by side: `key`, `values` (code to text), `missing` (the languages without the key), `used` (how many nodes use it), `placeholders`. `search` looks in keys and texts; `nodeId` keeps the keys that node and the nodes inside it use. |
+| `Language.setTranslation` | key, text, code? | Give a key a text in a language (default: the one on show). Every node with the key shows it at once. Returns `code`, `key`, `file`, `writable`, `writeBack`, and `warning` when the text drops a placeholder that the markup passes. |
+| `Language.getKeyUsage` | key | The nodes that use a key: `nodeId`, `property` (`text-key`, `label-key`...), `description`. |
+| `Language.setLanguage` | code | Show another loaded language (null: none). |
 
 The layout editor ([editing-layouts.md](editing-layouts.md)). These methods need editor mode: call `Editor.enable` first, or start the app with `RF_MODE=editor`. Each change is made in the running UI and in the text of the element's markup file, as one undo step. While the editor is on, `DOM.setAttributeValue`, `DOM.removeAttribute`, `Renderfi.setProperty`, and `CSS.setProperty`, `CSS.toggleProperty` and `CSS.setStyleText` of a node's own style (`node:<nodeId>`) write to the markup too, and changes of rules are undo steps.
 
@@ -259,7 +275,7 @@ The layout editor ([editing-layouts.md](editing-layouts.md)). These methods need
 | `Editor.cancel` | | End `Editor.beginInsert` without inserting. |
 | `Editor.duplicate` | | A copy of each selected element right after it. |
 | `Editor.diff` | | What a save would write: `files` (`file`, `path`, `writable`, `new`, `diff`), `notes` (changes with no file to go to), `text`. |
-| `Editor.save` | file? | Write every changed file that can be written. `file`: the CSS file for new rules. Returns `saved` and `skipped` (file, reason). |
+| `Editor.save` | file? | Write every changed file that can be written (markup, CSS and language files). `file`: the CSS file for new rules. Returns `saved` and `skipped` (file, reason). |
 | `Editor.export` | file, path | Write one file as the editor has it to a path on disk. |
 | `Editor.revert` | | Take back every change since the last save. |
 | `Editor.undo`, `Editor.redo` | | One step back, or forward. `done` false: there was none. |
@@ -292,6 +308,7 @@ The same things are methods of `Ui`, and the protocol's agent can be called in t
 - `ui.matched_styles(node)`, `ui.computed_style(node)`, `ui.box_model(node)`, `ui.node_at(x, y)`;
 - `ui.edit_style(&target, "color", EditChange::Set { .. })`, `ui.style_edits()`, `ui.revert_style_edit(id)`, `ui.style_edits_diff()`;
 - `ui.set_highlight(Some(Highlight::new(node)))`;
+- `ui.languages()`, `ui.set_translation(code, key, text)`, `ui.key_usage(key)`, `ui.language_key_of(node, "text")`;
 - `rf_inspect::Agent::new("app").call(&mut ui, "DOM.getDocument", &params)`: any protocol method. The inspector itself works only through this.
 - `ui.load_markup_as(text, "page.rfml")`: markup the app read itself, with its file for source positions; `ui.markup_text(node)`, `ui.asset_file_path(path)`, `ui.set_marks(marks)`: what the layout editor (`rf-editor`) builds on.
 

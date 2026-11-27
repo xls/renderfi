@@ -61,7 +61,8 @@ The inspector's panel has an **Edit** button, and more parts while the editor is
 - **Extract to class.** Type a name: the element's `style` attribute becomes the rule `.name { ... }`, the element gets the class and loses the attribute. The rule goes to a stylesheet file when you save.
 - **Styles.** As in the inspector. In editor mode the element's own style is written to its `style` attribute at once, and a rule's value is written to its stylesheet file when you save.
 - **Palette.** Every element type that can be inserted, with its documentation: the app's markup components first, then the engine's elements, then the widgets. Click an entry, then click in the app where it goes. Or drag the entry into the app.
-- **Changes.** The diff of every file that would be written, and the buttons Save all, Revert (back to the last save), Undo and Redo with the name of the step.
+- **Lang.** The texts of the language keys in every loaded language (see [Translations](#translations)).
+- **Changes.** The diff of every file that would be written (markup, CSS and language files), and the buttons Save all, Revert (back to the last save), Undo and Redo with the name of the step.
 
 ## What is written, and how
 
@@ -105,6 +106,32 @@ Move `#two` before `#one`, drop a new element at the end of the bar, drag `#one`
 - **Save.** Save all writes every changed file. The app's tree is the edited tree already, so markup is not loaded again in the app that saved it. Stylesheets are loaded again by the hot reload ([assets.md](assets.md)), and so is everything in other running instances that watch the files.
 - **Undo and redo** cover every operation of the editor: one step per operation, and one step for a whole drag of a handle. A deleted element stays alive outside the tree while an undo can bring it back.
 - **New rules** (extract to class, a rule added in Styles) go to the CSS file that has the name of the markup file (`page.css` for `page.rfml`), else to the first CSS file that can be written. `rf-inspect edit save other.css` names another one.
+
+## Translations
+
+A text that comes from a language key (`text` with `text-key`, `label` with `label-key`, `title`, `tooltip`, `placeholder`) is not changed in the markup. If you change it, the key's text changes in the language on show, in its `.lang` file. Every node that uses the key shows the new text at once. Props says `editing translation 'menu.file' (en)`, and the Lang tab edits the other languages too.
+
+The language file is one more file of the change set. It is in the Changes tab with its diff. Save all writes it, and Revert, Undo and Redo go through it like any other step. Typing in a field is one undo step.
+
+Only the bytes of the value change. Comments, the order of the lines, the alignment of the `=` and all other lines stay as they are. A key that the file does not have gets a new line after the last key with the same prefix (`menu.view` after the `menu.*` lines). The new line is laid out like the line before it:
+
+```text
+--- lang/en.lang
++++ lang/en.lang
+@@ -3,6 +3,7 @@
+ menu.file = File
+-menu.edit = Edit
++menu.edit = Edit…
++menu.view = View
+
+ # tools
+ tool.select   = Select
+```
+
+- **Edit only this node** (a button under the field in Props, or `thisNode` in the protocol) is the other choice. It removes the key attribute from that one element and writes the text into its markup, so only that node changes.
+- **Placeholders.** For a text with `{count}`, you edit the template, not the text that shows. Props marks the placeholders, and warns when your text drops one that the markup passes in `text-args`.
+- **A language from code** (`set_language_text`, a table from `include_str!`) has no file. Its changes are listed as `lang:<code>`. Save skips it and says why. Export writes the whole table as a `.lang` file. To edit the files themselves, load them with `ui.load_language_file` or `ui.add_language_file` ([themes-and-languages.md](themes-and-languages.md#language-files-and-more-than-one-language)).
+- Outside editor mode, the same edits change only the running app. Nothing is written.
 
 ## Files that cannot be written
 
@@ -150,6 +177,8 @@ rf-inspect edit delete '.note'
 rf-inspect edit class '#bar' roomy                  # the style attribute becomes the rule .roomy
 rf-inspect edit component '#bar' tool-bar class
 rf-inspect edit markup '#bar'                       # the element as its file has it now
+rf-inspect lang set menu.file 'Files'               # a key's text in the language on show (--lang de: another one)
+rf-inspect edit attr '#title' text 'Files'          # the same, when #title shows the key menu.file
 rf-inspect edit palette                             # what can be inserted
 rf-inspect edit diff                                # what a save would write
 rf-inspect edit undo                                # and: redo, revert
@@ -157,7 +186,7 @@ rf-inspect edit save
 rf-inspect edit off                                 # back to using the app
 ```
 
-The methods behind them are in the [protocol's reference](inspecting.md#methods): `Editor.*`, `DOM.moveTo`, `DOM.copyTo`, `DOM.removeNode`, `DOM.insertMarkup`, `DOM.wrapNodes`, `DOM.unwrapNode` and `CSS.extractClass`. In editor mode `DOM.setAttributeValue`, `DOM.removeAttribute` and `CSS.setProperty` of a node's own style also write to the markup.
+The methods behind them are in the [protocol's reference](inspecting.md#methods): `Editor.*`, `DOM.moveTo`, `DOM.copyTo`, `DOM.removeNode`, `DOM.insertMarkup`, `DOM.wrapNodes`, `DOM.unwrapNode` and `CSS.extractClass`. In editor mode `DOM.setAttributeValue`, `DOM.removeAttribute` and `CSS.setProperty` of a node's own style also write to the markup, and `Language.setTranslation` (and a set of a text with a language key) writes to the language file.
 
 ## From Rust
 
@@ -169,6 +198,8 @@ let new = editor.insert(&mut ui, parent, None, "<text>Two</text>")?;
 editor.set_attribute(&mut ui, new, "class", Some("big"))?;
 editor.set_style(&mut ui, parent, "gap", Some("8"))?;
 editor.move_to(&mut ui, &[new], other, None, false)?;            // true: a copy
+editor.set_translation(&mut ui, None, "menu.file", "Files")?;   // the language on show, and its file
+editor.set_own_text(&mut ui, title, "text", "Files")?;          // only this node: its text-key goes
 let (diffs, notes) = editor.diff(&ui);                          // per file: path, unified diff
 let report = editor.save(&mut ui);                              // saved, skipped with the reason
 editor.undo(&mut ui);
@@ -195,6 +226,7 @@ In editor mode each operation parses the text of one file again and changes only
 - A rule of a stylesheet that the app gave as text in code has no file: the diff lists it under "not written".
 - When another program changes a file that has unsaved changes in the editor, the changes of that file are dropped and the editor says so.
 - In its own window the inspector cannot drag a palette entry into the app: click the entry, then click in the app.
+- A language file is written as `key = text` lines: a text keeps no space at its start or end, and a line break is written as `\n`. Keys cannot be renamed or taken out from the panel; edit the file for that.
 - Text between two elements that would run together when the element between them goes (`a <b/> c`) cannot be edited: the editor says so and changes nothing.
 
 ## Problems
