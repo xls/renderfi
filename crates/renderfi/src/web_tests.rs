@@ -245,3 +245,167 @@ fn sides_and_gaps_animate() {
     let s = &ui.layout(a).unwrap().style.layout;
     assert_eq!((s.margin.left, s.gap.height), (L::Dimension::Px(50.0), 5.0));
 }
+
+// ---- selectors ------------------------------------------------------------------
+
+/// A page whose children are all `box`es with these classes.
+fn boxes(css: &str, classes: &[&str]) -> (Ui, NodeId, Vec<NodeId>) {
+    let styles: Vec<String> = classes.iter().map(|c| format!("class: {c}")).collect();
+    let kids: Vec<(&str, &str)> = styles.iter().map(|s| ("box", s.as_str())).collect();
+    let (mut ui, root, k) = page(css, "flex-direction: column; align-items: flex-start; width: 400px; height: 300px; min-height: 0", &kids);
+    ui.update(400.0, 300.0);
+    (ui, root, k)
+}
+
+#[test]
+fn sibling_selectors_follow_changes() {
+    let (mut ui, root, k) = boxes(".a + .b { width: 50px } .a ~ .c { width: 70px } .b:hover + .c { height: 33px } box { height: 10px }", &["x", "b", "c", "c"]);
+    assert_eq!((width(&ui, k[1]), width(&ui, k[2])), (0.0, 0.0));
+    ui.add_class(k[0], "a").unwrap();
+    // the changed node and the three after it
+    assert_eq!(ui.update(400.0, 300.0).styled, 4);
+    assert_eq!((width(&ui, k[1]), width(&ui, k[2]), width(&ui, k[3])), (50.0, 70.0, 70.0));
+    // a state left of `+`
+    ui.input(Input::PointerMove { x: 5.0, y: 15.0 });
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(k[2]).unwrap().rect.height, 33.0);
+    ui.input(Input::PointerLeave);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(k[2]).unwrap().rect.height, 10.0);
+    ui.remove_class(k[0], "a").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[1]), width(&ui, k[2])), (0.0, 0.0));
+    // a new node in between
+    ui.add_class(k[0], "a").unwrap();
+    let mid = ui.context_mut().create("box").unwrap();
+    ui.insert_child(root, 1, mid).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[1]), width(&ui, k[2])), (0.0, 70.0), "+ needs the very next node, ~ does not");
+}
+
+#[test]
+fn structural_selectors_follow_the_tree() {
+    let (mut ui, root, k) = boxes(
+        "box { height: 10px } box:nth-child(2) { width: 20px } box:nth-last-child(1) { width: 30px } box:nth-child(odd):not(:last-child) { width: 5px }
+         box:empty { min-height: 14px } box:only-child { width: 44px } box:nth-child(1 of .m) { width: 61px }",
+        &["x", "x", "x", "x"],
+    );
+    let widths = |ui: &Ui, k: &[NodeId]| k.iter().map(|&n| width(ui, n)).collect::<Vec<_>>();
+    assert_eq!(widths(&ui, &k), [5.0, 20.0, 5.0, 30.0]);
+    let first = ui.context_mut().create("box").unwrap();
+    ui.insert_child(root, 0, first).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(widths(&ui, &k), [20.0, 5.0, 0.0, 30.0]);
+    ui.destroy(k[3]).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(widths(&ui, &k[..3]), [20.0, 5.0, 30.0]);
+    // :nth-child(of S): a class change of one node moves the count for all
+    ui.add_class(k[2], "m").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, k[2]), 61.0);
+    ui.add_class(k[0], "m").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[0]), width(&ui, k[2])), (61.0, 30.0));
+    // :empty and :only-child
+    assert_eq!(ui.layout(k[1]).unwrap().rect.height, 14.0);
+    let inner = ui.add(Some(k[1]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((ui.layout(k[1]).unwrap().rect.height, ui.layout(inner).unwrap().rect.height), (10.0, 14.0), "the child is the empty one now");
+    let wanted = |ui: &Ui| ui.layout(inner).unwrap().style.layout.size.width;
+    assert_eq!(wanted(&ui), L::Dimension::Px(44.0));
+    ui.add(Some(k[1]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(wanted(&ui), L::Dimension::Px(44.0));
+}
+
+#[test]
+fn has_follows_changes_below_and_beside() {
+    let (mut ui, _, k) = boxes(
+        "box { height: 10px } .card:has(.on) { width: 80px } .card:has(> text:hover) { height: 40px } .head:has(+ .body) { width: 25px } .card:has(.on) + .after { width: 66px }",
+        &["card", "after", "head", "x"],
+    );
+    let wrap = ui.add(Some(k[0]), "box", "").unwrap();
+    let leaf = ui.add(Some(wrap), "box", "").unwrap();
+    let label = ui.add_text(k[0], "hover me", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[0]) == 80.0, width(&ui, k[1])), (false, 0.0));
+    // a class two levels below the subject
+    ui.add_class(leaf, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[0]), width(&ui, k[1])), (80.0, 66.0), "the subject and the sibling after it");
+    ui.remove_class(leaf, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(width(&ui, k[0]), 80.0);
+    // a node with the class comes and goes
+    let on = ui.add(Some(wrap), "box", "class: on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, k[0]), 80.0);
+    ui.destroy(on).unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(width(&ui, k[0]), 80.0);
+    // a state below
+    let r = ui.layout(label).unwrap().rect;
+    let at = ui.layout(k[0]).unwrap().rect;
+    ui.input(Input::PointerMove { x: at.x + r.x + 2.0, y: at.y + r.y + 2.0 });
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(k[0]).unwrap().rect.height, 40.0);
+    ui.input(Input::PointerLeave);
+    ui.update(400.0, 300.0);
+    assert_ne!(ui.layout(k[0]).unwrap().rect.height, 40.0);
+    // :has(+ x): the subject is the sibling before the changed node
+    assert_eq!(width(&ui, k[2]), 0.0);
+    ui.add_class(k[3], "body").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, k[2]), 25.0);
+}
+
+#[test]
+fn plain_sheets_restyle_only_what_changed() {
+    let (mut ui, _, k) = boxes(".a { width: 50px } box:first-child { height: 5px } .a > .b:hover { height: 6px }", &["x", "x", "x", "x"]);
+    ui.add_class(k[0], "a").unwrap();
+    assert_eq!(ui.update(400.0, 300.0).styled, 1);
+    // with :has() in the sheet: the same, when no node above fits the compound with :has()
+    let (mut ui, _, k) = boxes(".a { width: 50px } .card:has(.a) { height: 5px }", &["x", "x", "x", "x"]);
+    ui.add_class(k[0], "a").unwrap();
+    assert_eq!(ui.update(400.0, 300.0).styled, 1);
+}
+
+#[test]
+fn focus_and_placeholder_states() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "main",
+        ".form:focus-within { width: 300px } input { width: 100px } input:focus-visible { width: 120px } input:placeholder-shown { height: 40px }
+         .btn { width: 50px; height: 20px } .btn:focus { height: 22px } .btn:focus-visible { width: 77px } input:enabled { min-height: 9px } input:disabled { min-height: 3px }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let form = ui.add(Some(root), "box", "class: form; flex-direction: column; align-items: flex-start").unwrap();
+    let input = ui.add(Some(form), "input", "placeholder: Name").unwrap();
+    let btn = ui.add(Some(root), "box", "class: btn; focusable: true").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(width(&ui, form), 300.0);
+    assert_eq!(ui.layout(input).unwrap().rect.height, 40.0, "empty: the placeholder shows");
+    assert_eq!(ui.layout(input).unwrap().style.layout.min_size.height, L::Dimension::Px(9.0));
+    ui.focus(Some(input));
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, form), width(&ui, input)), (300.0, 120.0));
+    ui.set(input, "text", "Ada").unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(ui.layout(input).unwrap().rect.height, 40.0);
+    ui.set(input, "disabled", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(input).unwrap().style.layout.min_size.height, L::Dimension::Px(3.0));
+    // a pointer press gives :focus but not :focus-visible; Tab gives both
+    let r = ui.layout(btn).unwrap().rect;
+    ui.input(Input::PointerDown { x: r.x + 5.0, y: r.y + 5.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    ui.input(Input::PointerUp { x: r.x + 5.0, y: r.y + 5.0, button: PointerButton::Primary });
+    ui.update(400.0, 300.0);
+    assert_ne!(width(&ui, form), 300.0, "the focus left the form");
+    assert_eq!((ui.layout(btn).unwrap().rect.height, width(&ui, btn)), (22.0, 50.0));
+    ui.focus(None);
+    ui.focus(Some(btn));
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, btn), 77.0);
+}

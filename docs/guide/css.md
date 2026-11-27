@@ -31,6 +31,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | class | `.card` | one name from the `class` list. Several: `.a.b` |
 | attribute exists | `[disabled]` | the property is set on the node (a flag or a non-empty value) |
 | attribute equals | `[role=button]`, `[axis="row"]` | matches values set on the node, not type defaults |
+| attribute operators | `[href^=http]`, `[src$=".png"]`, `[class*=btn]`, `[rel~=next]`, `[lang\|=en]` | starts with, ends with, has, has the word, is it or starts with it and `-`. The flag `i` matches letters in any case: `[type=text i]` |
 | `:hover` | `.btn:hover` | the pointer is over the node or a child |
 | `:active` | `.btn:active` | the primary button is down on the node or a child |
 | `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
@@ -39,16 +40,29 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
 | `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
 | `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
-| `:first-child`, `:last-child` | `.row:last-child` | |
+| `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
+| `:focus-visible` | `.btn:focus-visible` | the node has the focus and should show a ring: the focus came from the keyboard or from code, or the node is a text field |
+| `:enabled` | `input:enabled` | not `:disabled` |
+| `:placeholder-shown` | `input:placeholder-shown` | a field with a `placeholder` and no text |
+| `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
+| `:nth-child()`, `:nth-last-child()` | `.row:nth-child(odd)`, `:nth-child(3n+1)`, `:nth-child(-n+3)`, `:nth-child(2 of .on)` | a number, `odd`, `even` or `an+b`, counted from 1; `of S` counts only the siblings `S` matches |
+| `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()` | `text:first-of-type` | like the `child` forms, counting only siblings of the node's type |
+| `:empty` | `.list:empty` | no child nodes (text is a property of a node, so a `text` node is empty) |
+| `:not()` | `.btn:not(.primary, :disabled)` | none of the selectors match |
+| `:is()`, `:where()` | `:is(.card, .panel) > text` | one of the selectors matches; `:where()` adds no specificity |
+| `:has()` | `.card:has(.error)`, `.row:has(> input:focus)`, `.title:has(+ .body)` | a node below matches (with `>`: a child; with `+` or `~`: a sibling after it). See [the cost of :has()](#what-selectors-cost) |
 | `:root` | `:root { --accent: red }` | the node without a parent |
 | `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |
 | `:host`, `:host(.x)` | `:host(.wide) .title` | in a component's `<style scoped>`: the component node ([components](components.md#scoped-style)) |
 | `::part(name)` | `card::part(subtitle)` | a node inside a component with `part="name"`, styled from outside ([components](components.md#scoped-style)) |
 | descendant | `.panel text` | |
 | child | `.toolbar > .btn` | |
+| next sibling | `.label + input` | the node right after, under the same parent |
+| later sibling | `.title ~ .row` | every node after, under the same parent |
 | list | `.a, .b` | |
 
 Compound selectors combine them: `button.primary:hover`, `#save[disabled]`.
+Specificity is the web's: ids, then classes, attributes and pseudo-classes, then types. `:is()`, `:not()` and `:has()` count as their most specific argument.
 
 ```css
 :root { --accent: #4a8cff }
@@ -66,25 +80,45 @@ input:user-invalid { border-color: #e5534b }
 .toolbar > .btn { height: 24 }
 .panel text, .panel input { color: #d8dbe0 }
 .btn.primary:hover { background-color: #6aa0ff }
+.label + input { margin: 0 0 0 8 }
+.row:nth-child(even) { background-color: #2a2c31 }
+.btn:not(.primary, :disabled):hover { opacity: 0.9 }
+:is(.card, .panel) > text:first-of-type { font-weight: bold }
+.field:has(input:user-invalid) { border-color: #e5534b }
+.field:focus-within { border-color: #4a8cff }
+[src$=".svg" i] { opacity: 0.8 }
 ```
 
-**Not supported** (the rule is skipped and reported): `+` and `~` combinators, `:not()`, `:is()`, `:nth-child()`, `:first-of-type`, pseudo-elements other than `::part()` (`::before`, `::after`: use a real child node), attribute operators (`^=`, `$=`, `*=`, `~=`, `|=`), the `i` flag, escapes, CSS nesting.
+### What selectors cost
+
+After a change, only the nodes it can reach get a new style: the changed node, and its subtree when the change is one that selectors or inheritance can see (a class, an id, an attribute a selector names, a state such as `:hover`).
+A node added, moved or removed restyles the subtree of its parent, so `:first-child`, `:nth-child()`, `:empty` and the sibling combinators stay right.
+
+Some selectors look past a node's own subtree. They cost nothing until a sheet uses one; then they widen the restyle:
+
+| the sheets use | a change of a node's classes, id, attributes or state also restyles |
+|---|---|
+| `+` or `~` | the siblings after the node, with their subtrees (for a state: only when a rule has that state left of a `+` or `~`, as in `.tab:hover + .tab`) |
+| `:nth-child(... of S)` | all siblings of the node, with their subtrees |
+| `:has()` | every node above the changed one that fits the compound the `:has()` is written on (its `:has()` and states left out), with its subtree. With `+` or `~` inside the `:has()`: also such nodes among the siblings before the changed node and before each node above it |
+
+So for `:has()`, write the compound it stands on as narrow as you can: `.card:has(.error)` restyles a card (and what is in it) when something inside that card changes; `:has(.error)` alone, or `box:has(...)`, restyles from the outermost box down on every such change.
+Each change with `:has()` in the sheets also walks from the changed node up to the root to look for such nodes (a few comparisons per level).
+Matching `:has()` itself searches the subtree of the node, so a `:has()` on a node with thousands of nodes below costs that search each time the node is restyled.
+
+**Not supported** (the rule is skipped and reported): pseudo-elements other than `::part()` (`::before`, `::after`: use a real child node), `:lang()`, `:dir()`, `:visited`, `:target`, escapes, CSS nesting.
 
 ```css bad
-.a:not(.b) { color: #ff0000 }
-.a + .b { color: #ff0000 }
+.a:lang(en) { color: #ff0000 }
 .a::before { color: #ff0000 }
-.a[href^=http] { color: #ff0000 }
 @import url(theme.css);
 @font-face { font-family: x }
 ```
 
 ```text
-1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host; the rule was skipped
-2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
-3:3: pseudo-elements like '::before' are not supported (only ::part(name)); use a real child element; the rule was skipped
-4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped
-6:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import; it is not supported yet
+1:3: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
+2:3: pseudo-elements like '::before' are not supported (only ::part(name)); use a real child element; the rule was skipped
+4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import; it is not supported yet
 ```
 
 ## Properties

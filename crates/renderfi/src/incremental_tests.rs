@@ -34,6 +34,29 @@ const CSS: &str = "
     .short { flex: 1 2 30px; margin: 0 auto; padding: 1px 0.5em; gap: 2px 6px; inset: 1px 2px; overflow: hidden visible }
     .short > box { padding-left: 7px; margin-block: 3px; flex-flow: column wrap; place-items: center end; row-gap: 5px }
     .col .short { margin-top: 9px; overflow-y: scroll; font: italic 600 15px/1.4 mono }
+    .row + .col { border-width: 3 }
+    .grow ~ box { min-height: 7px }
+    .row:hover + box { background-color: #503030 }
+    box:nth-child(3n+1) > text { color: #a0ffa0 }
+    .col > :nth-last-child(2) { min-width: 21px }
+    box:nth-child(2 of .row) { border-radius: 3 }
+    box:not(.row, .col) > text:first-child { font-size: 12 }
+    :is(.grid, .block) > box { min-height: 9px }
+    :where(.big) span:last-of-type { color: #ff8800 }
+    .col:has(> .fixed) { background-color: #203020 }
+    box:has(text:hover) { border-color: #ff00ff }
+    .row:has(+ .hide) { opacity: 0.9 }
+    .grid:has(.var ~ .wide) > box { min-width: 17px }
+    box:empty { min-width: 14px }
+    text:only-child { letter-spacing: 1 }
+    text:first-of-type { text-align: center }
+    [class^=gr] { border-radius: 2 }
+    [class*=ID i] { max-height: 300px }
+    [class~=fixed] > box { min-height: 4px }
+    box:focus-within { border-color: #00ffff }
+    input:focus-visible { border-width: 2 }
+    input:placeholder-shown { min-width: 31px }
+    box:enabled:focus { opacity: 0.8 }
 ";
 
 const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short"];
@@ -161,7 +184,12 @@ fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
     let to = *r.pick(&nodes);
     let can_move = n != nodes[0] && !uis[0].context().tree().is_ancestor(n, to);
     let mut all = |f: &dyn Fn(&mut Ui)| uis.iter_mut().for_each(|ui| f(ui));
-    match r.below(16) {
+    match r.below(17) {
+        // the focus
+        16 => {
+            let to = if r.below(4) == 0 { None } else { Some(n) };
+            all(&|ui| ui.focus(to));
+        }
         // a new node: what can go where follows the types
         0..=3 => {
             let kinds: &[&str] = match ty.as_str() {

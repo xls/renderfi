@@ -465,14 +465,21 @@ impl Ui {
         self.tools.style_version += 1;
         self.keyframes = sheets.iter().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         // properties the selectors read: a change of one restyles the subtree
-        let attrs = sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors).flat_map(|s| &s.parts).flat_map(|c| &c.attrs);
-        let mut props: Vec<Atom> = attrs.map(|a| match a {
-            rf_markup::AttrMatch::Exists(name) | rf_markup::AttrMatch::Equals(name, _) => self.ctx.intern(name),
-        }).collect();
+        // (also the ones inside :not(), :is(), :has() ...)
+        let mut props: Vec<Atom> = Vec::new();
+        for selector in sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors) {
+            selector.visit(&mut |c| props.extend(c.attrs.iter().map(|a| self.ctx.intern(a.name()))));
+        }
+        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_mode(&sheets, self.ctx.mode()));
+        // (a new sheet may be the first that uses :focus-within)
+        self.sync_focus_within();
+        // :placeholder-shown reads the text of a field
+        if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder) {
+            props.push(atoms::TEXT);
+        }
         props.sort_unstable();
         props.dedup();
         self.ctx.set_selector_props(props);
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_mode(&sheets, self.ctx.mode()));
     }
 
     // ---- vector images ----------------------------------------------------

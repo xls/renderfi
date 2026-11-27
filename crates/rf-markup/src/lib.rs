@@ -336,6 +336,10 @@ pub enum Combinator {
     Descendant,
     /// `a > b`
     Child,
+    /// `a + b`: `b` comes right after `a` under the same parent.
+    NextSibling,
+    /// `a ~ b`: `b` comes somewhere after `a` under the same parent.
+    SubsequentSibling,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -357,6 +361,74 @@ pub enum PseudoClass {
     Root,
     /// `:loading`: an image, svg or include waiting for its file.
     Loading,
+    /// `:focus-within`: the node or a node inside it has the focus.
+    FocusWithin,
+    /// `:focus-visible`: the node has the focus and should show it (the
+    /// focus came from the keyboard, or the node takes text).
+    FocusVisible,
+    /// `:placeholder-shown`: a text field that is empty.
+    PlaceholderShown,
+    /// `:enabled`: not `:disabled`.
+    Enabled,
+    /// `:only-child`
+    OnlyChild,
+    /// `:first-of-type`, `:last-of-type`, `:only-of-type`
+    FirstOfType,
+    LastOfType,
+    OnlyOfType,
+    /// `:empty`: no children.
+    Empty,
+    /// `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`
+    Nth(Box<Nth>),
+    /// `:not(a, b)`: none of the selectors match.
+    Not(Vec<Selector>),
+    /// `:is(a, b)`: one of the selectors matches.
+    Is(Vec<Selector>),
+    /// `:where(a, b)`: like `:is`, with no specificity.
+    Where(Vec<Selector>),
+    /// `:has(> a, + b, c)`: one of the relative selectors finds a node
+    /// (below the element, or after it for `+` and `~`).
+    Has(Vec<Relative>),
+}
+
+/// The argument of `:nth-child(2n+1 of .x)` and its relatives: the
+/// element is number `a*n + b` (n = 0, 1, ...) counting from 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Nth {
+    pub a: i32,
+    pub b: i32,
+    /// Count from the last sibling (`:nth-last-*`).
+    pub last: bool,
+    /// Count only the siblings of the element's type (`:nth-of-type`).
+    pub of_type: bool,
+    /// `of S`: count only the siblings one of these selectors matches
+    /// (the element itself must match too).
+    pub of: Option<Vec<Selector>>,
+}
+
+/// One argument of `:has()`: how the first compound of `selector` stands
+/// to the element (`:has(> a)` is `Child`; no combinator is `Descendant`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Relative {
+    pub first: Combinator,
+    pub selector: Selector,
+}
+
+/// How an attribute selector compares the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttrOp {
+    /// `[a=v]`
+    Equals,
+    /// `[a^=v]`: starts with
+    Prefix,
+    /// `[a$=v]`: ends with
+    Suffix,
+    /// `[a*=v]`: has it somewhere
+    Substring,
+    /// `[a~=v]`: one of the words (space separated)
+    Word,
+    /// `[a|=v]`: `v`, or starts with `v-`
+    Dash,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -365,6 +437,19 @@ pub enum AttrMatch {
     Exists(String),
     /// `[name=value]`
     Equals(String, String),
+    /// The other forms: `[name^=value]`, `[name$=value]`, `[name*=value]`,
+    /// `[name~=value]`, `[name|=value]`, and any of them with the `i` flag
+    /// (the last field: ASCII letters match in any case).
+    Op(String, AttrOp, String, bool),
+}
+
+impl AttrMatch {
+    /// The attribute's name.
+    pub fn name(&self) -> &str {
+        match self {
+            AttrMatch::Exists(n) | AttrMatch::Equals(n, _) | AttrMatch::Op(n, ..) => n,
+        }
+    }
 }
 
 /// One compound selector, e.g. `box.panel#main:hover[open]`.
@@ -383,6 +468,30 @@ pub struct Compound {
     /// `::part(name)`: a node inside a component that has `part="name"`.
     /// The rest of the compound must match the component node.
     pub part: Option<String>,
+}
+
+impl Compound {
+    /// Call `f` for this compound and every compound inside its `:not()`,
+    /// `:is()`, `:where()`, `:has()` and `:nth-child(... of S)` arguments.
+    pub fn visit<'a>(&'a self, f: &mut dyn FnMut(&'a Compound)) {
+        f(self);
+        for p in &self.pseudo {
+            match p {
+                PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| s.visit(f)),
+                PseudoClass::Has(list) => list.iter().for_each(|r| r.selector.visit(f)),
+                PseudoClass::Nth(n) => n.of.iter().flatten().for_each(|s| s.visit(f)),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Selector {
+    /// Call `f` for every compound of the selector, also the ones inside
+    /// the arguments of pseudo-classes.
+    pub fn visit<'a>(&'a self, f: &mut dyn FnMut(&'a Compound)) {
+        self.parts.iter().for_each(|c| c.visit(f));
+    }
 }
 
 /// A complex selector. `parts[0]` is the leftmost compound; `combinators[i]`
@@ -551,6 +660,12 @@ pub mod state {
     /// Set for both `invalid` and `user-invalid` validity.
     pub const INVALID: u32 = 256;
     pub const USER_INVALID: u32 = 512;
+    /// `:focus-within`.
+    pub const FOCUS_WITHIN: u32 = 1024;
+    /// `:focus-visible`.
+    pub const FOCUS_VISIBLE: u32 = 2048;
+    /// `:placeholder-shown`.
+    pub const PLACEHOLDER_SHOWN: u32 = 4096;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
@@ -567,8 +682,31 @@ pub trait Element: Copy {
     fn parent(&self) -> Option<Self>;
     /// (index among element siblings, number of element siblings).
     fn sibling_position(&self) -> (usize, usize);
+    /// The sibling just before this element. Needed by `+`, `~`,
+    /// `:nth-of-type()` and `:nth-child(... of S)`; with the default
+    /// (none) those never match.
+    fn prev_sibling(&self) -> Option<Self> {
+        None
+    }
+    /// The sibling just after this element. Needed by `:has(+ a)`,
+    /// `:has(~ a)`, the `:nth-last-*` and `*-of-type` forms that count
+    /// from the end, and (with `first_child`) by `:has()`.
+    fn next_sibling(&self) -> Option<Self> {
+        None
+    }
+    /// The first child. Needed by `:has()` and `:empty`; with the default
+    /// (none) every element counts as empty.
+    fn first_child(&self) -> Option<Self> {
+        None
+    }
     /// `state::*` bits.
     fn state(&self) -> u32;
+    /// `:placeholder-shown`: a text field that is empty. Asked only for
+    /// that pseudo-class, so `state` need not work it out for every
+    /// element. Default: the `PLACEHOLDER_SHOWN` bit of `state`.
+    fn placeholder_shown(&self) -> bool {
+        self.state() & state::PLACEHOLDER_SHOWN != 0
+    }
     /// The component node whose inside (its template) this element belongs
     /// to; None for the elements of a document (also for the children a
     /// document puts in a component's slots). Default: None.
@@ -623,6 +761,27 @@ pub struct StyleIndex {
     inner: cascade::Index,
 }
 
+/// Which kinds of selectors the rules of a [`StyleIndex`] use that make a
+/// change at one node matter outside its subtree. All false for sheets
+/// with plain selectors: then nothing extra is restyled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reach {
+    /// `+` or `~` somewhere: a change of a node's classes, id or
+    /// attributes can change the siblings after it.
+    pub siblings: bool,
+    /// `:nth-child(... of S)` somewhere: such a change can change every
+    /// sibling.
+    pub nth_of: bool,
+    /// `:has()` somewhere: a change can change an ancestor
+    /// ([`StyleIndex::is_has_subject`]).
+    pub has: bool,
+    /// A `:has()` argument with `+` or `~`: the subject can also be a
+    /// sibling before the changed node, or before one of its ancestors.
+    pub has_siblings: bool,
+    /// `:placeholder-shown` somewhere.
+    pub placeholder: bool,
+}
+
 /// One rule that matches an element ([`StyleIndex::matched_rules`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MatchedRule {
@@ -657,6 +816,35 @@ impl StyleIndex {
     /// (pressing a node gives :active to every ancestor, but few rules care).
     pub fn reacts_to_state<E: Element>(&self, element: E, bits: u32) -> bool {
         self.inner.reacts_to_state(element, bits)
+    }
+
+    /// Every state bit (`state::*`) some selector uses. A change of other
+    /// states changes no style.
+    pub fn state_bits(&self) -> u32 {
+        self.inner.state_bits
+    }
+
+    /// Which selectors reach past an element's own subtree (see
+    /// [`Reach`]). An engine that restyles only what changed widens the
+    /// restyle by these.
+    pub fn reach(&self) -> Reach {
+        self.inner.reach
+    }
+
+    /// True if some rule has `:has()` on a compound that fits `element`
+    /// (its states and the `:has()` itself not looked at): a change below
+    /// the element (or after it, see [`Reach::has_siblings`]) can change
+    /// its style.
+    pub fn is_has_subject<E: Element>(&self, element: E) -> bool {
+        self.inner.is_has_subject(element)
+    }
+
+    /// True if some rule has a compound with a state (`:hover` ...) left
+    /// of a `+` or `~` that fits `element` (the state not looked at): a
+    /// state change of the element can change the style of the siblings
+    /// after it.
+    pub fn is_sibling_state_source<E: Element>(&self, element: E) -> bool {
+        self.inner.is_sibling_state_source(element)
     }
     /// The CSS cascade for one element: matching rules (media evaluated against
     /// `viewport`), ordered by importance, specificity and source order, then the

@@ -132,7 +132,7 @@ fn parse_declarations_inline() {
 
 #[test]
 fn recovery_per_declaration_and_rule() {
-    let (s, e) = partial(".a { color: ; width: 10px; height 5px; top: 1px }\n.b + .c { x: 1 }\n.d { y: 2 }");
+    let (s, e) = partial(".a { color: ; width: 10px; height 5px; top: 1px }\n.b::first-line { x: 1 }\n.d { y: 2 }");
     assert_eq!(s.rules.len(), 2);
     assert_eq!(decls(&s.rules[0].declarations), vec![("width", "10px", false), ("top", "1px", false)]);
     assert_eq!(decls(&s.rules[1].declarations), vec![("y", "2", false)]);
@@ -142,7 +142,7 @@ fn recovery_per_declaration_and_rule() {
         vec![
             "1:6: missing value for 'color'; write 'color: <value>'",
             "1:35: expected ':' after property name 'height', found '5'",
-            "2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped",
+            "2:3: pseudo-elements like '::first-line' are not supported (only ::part(name)); use a real child element; the rule was skipped",
         ]
     );
 }
@@ -295,16 +295,12 @@ fn selector_display_round_trips() {
 
 #[test]
 fn unsupported_selectors() {
-    assert!(sel_err("a ~ b").starts_with("the '~' (subsequent-sibling) combinator is not supported"));
-    assert!(sel_err("a+b").starts_with("the '+' (next-sibling) combinator is not supported"));
     assert!(sel_err("a::before").starts_with("pseudo-elements like '::before' are not supported"));
     assert!(sel_err("a:after").starts_with("pseudo-elements like ':after' are not supported"));
-    assert!(sel_err("a:not(.b)").starts_with("the pseudo-class ':not()' is not supported; supported: :hover"));
-    assert!(sel_err(":nth-child(2)").starts_with("the pseudo-class ':nth-child()' is not supported"));
+    assert!(sel_err("a:lang(en)").starts_with("the pseudo-class ':lang()' is not supported; supported: :hover"));
     assert!(sel_err(":visited").starts_with("unsupported pseudo-class ':visited'"));
-    assert_eq!(sel_err("[a^=b]"), "the '^=' attribute operator is not supported; use [attr] or [attr=value]");
-    assert!(sel_err("[a=b i]").starts_with("expected ']'"));
-    assert_eq!(sel_err("a >"), "expected a selector after '>'");
+    assert!(sel_err("[a=b x]").starts_with("expected ']'"));
+    assert_eq!(sel_err("a >"), "expected a selector after the combinator");
     assert_eq!(sel_err("> a"), "a selector cannot start with '>'");
     assert_eq!(sel_err("a,"), "expected a selector, found nothing");
     assert_eq!(sel_err(""), "expected a selector, found nothing");
@@ -316,8 +312,8 @@ fn unsupported_selectors() {
 
 #[test]
 fn selector_error_positions() {
-    let e = parse_selectors("a,\n  b ~ c").unwrap_err();
-    assert_eq!(e.pos, pos(2, 5));
+    let e = parse_selectors("a,\n  b ~ :c()").unwrap_err();
+    assert_eq!(e.pos, pos(2, 7));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 
 use crate::selector::matches;
-use crate::{Cascaded, Compound, Declaration, Element, MatchedRule, MediaQuery, Mode, PseudoClass, Selector, Stylesheet, Vars, state};
+use crate::{Cascaded, Combinator, Compound, Declaration, Element, MatchedRule, MediaQuery, Mode, PseudoClass, Reach, Selector, Stylesheet, Vars, state};
 
 use rf_util::FastMap as FxMap;
 
@@ -42,6 +42,15 @@ pub(crate) struct Index {
     /// with those pseudo-classes taken out, and the state bits it uses.
     /// A state change matters only to nodes one of these matches.
     state_parts: Vec<(Compound, u32)>,
+    /// Every state bit some selector uses.
+    pub(crate) state_bits: u32,
+    /// Which selectors reach past an element's own subtree.
+    pub(crate) reach: Reach,
+    /// Every compound with a `:has()`, cut down like `state_parts`.
+    has_subjects: Vec<Compound>,
+    /// Every compound with a state that stands left of a `+` or `~`, cut
+    /// down like `state_parts`.
+    sibling_sources: Vec<Compound>,
 }
 
 /// The state bit of a dynamic pseudo-class (0 for structural ones).
@@ -57,7 +66,88 @@ fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Valid => state::VALID,
         PseudoClass::Invalid => state::INVALID,
         PseudoClass::UserInvalid => state::USER_INVALID,
-        PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Root => 0,
+        PseudoClass::FocusWithin => state::FOCUS_WITHIN,
+        PseudoClass::FocusVisible => state::FOCUS_VISIBLE,
+        PseudoClass::PlaceholderShown => state::PLACEHOLDER_SHOWN,
+        PseudoClass::Enabled => state::DISABLED,
+        // the states the selectors inside read on this same element
+        PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => same_element_bits(list.iter()),
+        PseudoClass::Nth(n) => same_element_bits(n.of.iter().flatten()),
+        PseudoClass::Has(_)
+        | PseudoClass::FirstChild
+        | PseudoClass::LastChild
+        | PseudoClass::Root
+        | PseudoClass::OnlyChild
+        | PseudoClass::FirstOfType
+        | PseudoClass::LastOfType
+        | PseudoClass::OnlyOfType
+        | PseudoClass::Empty => 0,
+    }
+}
+
+/// The state bits the last compounds of `list` use: in `:not(.a:hover)`
+/// that compound is about the element the `:not()` is on.
+fn same_element_bits<'a>(list: impl Iterator<Item = &'a Selector>) -> u32 {
+    list.filter_map(|s| s.parts.last()).flat_map(|c| &c.pseudo).map(state_bit).fold(0, |a, b| a | b)
+}
+
+/// A compound without what depends on states or on other elements: only
+/// the tag, id, classes, attributes and the plain structural
+/// pseudo-classes stay. It matches at least what the compound matches in
+/// any state.
+fn cut_down(c: &Compound) -> Compound {
+    let mut c = c.clone();
+    c.pseudo.retain(|p| matches!(p, PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Root));
+    c
+}
+
+impl Index {
+    /// Note what the compounds of `sel` (and of the selectors inside its
+    /// pseudo-classes) mean for restyling. `same`: the last compound is
+    /// about an element whose compound was noted already (an argument of
+    /// `:is()`, `:not()`, `:where()`, `of S`).
+    fn note_selector(&mut self, sel: &Selector, same: bool) {
+        let n = sel.parts.len();
+        for (i, part) in sel.parts.iter().enumerate() {
+            let sibling = matches!(sel.combinators.get(i), Some(Combinator::NextSibling | Combinator::SubsequentSibling));
+            self.reach.siblings |= sibling;
+            let bits = part.pseudo.iter().map(state_bit).fold(0, |a, b| a | b);
+            self.state_bits |= bits;
+            if bits != 0 && !(same && i + 1 == n) {
+                self.state_parts.push((cut_down(part), bits));
+            }
+            if bits != 0 && sibling {
+                self.sibling_sources.push(cut_down(part));
+            }
+            for p in &part.pseudo {
+                match p {
+                    PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| self.note_selector(s, true)),
+                    PseudoClass::Nth(nth) => {
+                        self.reach.nth_of |= nth.of.is_some();
+                        nth.of.iter().flatten().for_each(|s| self.note_selector(s, true));
+                    }
+                    PseudoClass::Has(list) => {
+                        self.reach.has = true;
+                        self.has_subjects.push(cut_down(part));
+                        for r in list {
+                            let sibling = |c: &Combinator| matches!(c, Combinator::NextSibling | Combinator::SubsequentSibling);
+                            self.reach.has_siblings |= sibling(&r.first) || r.selector.combinators.iter().any(sibling);
+                            self.note_selector(&r.selector, false);
+                        }
+                    }
+                    PseudoClass::PlaceholderShown => self.reach.placeholder = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub(crate) fn is_has_subject<E: Element>(&self, el: E) -> bool {
+        self.has_subjects.iter().any(|c| crate::selector::compound_matches(c, el))
+    }
+
+    pub(crate) fn is_sibling_state_source<E: Element>(&self, el: E) -> bool {
+        self.sibling_sources.iter().any(|c| crate::selector::compound_matches(c, el))
     }
 }
 
@@ -132,14 +222,7 @@ impl Index {
                 };
                 bucket.push(e);
                 ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer(sel) << 56) | pack(sel.specificity, r) });
-                for part in &sel.parts {
-                    let bits = part.pseudo.iter().map(state_bit).fold(0, |a, b| a | b);
-                    if bits != 0 {
-                        let mut c = part.clone();
-                        c.pseudo.retain(|p| state_bit(p) == 0);
-                        ix.state_parts.push((c, bits));
-                    }
-                }
+                ix.note_selector(sel, false);
             }
         }
         ix

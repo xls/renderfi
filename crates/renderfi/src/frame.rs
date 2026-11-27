@@ -855,6 +855,66 @@ pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, stat
         .collect()
 }
 
+/// The nodes to restyle besides the changed ones, for selectors that look
+/// past a node's own subtree (`index.reach()` says which exist):
+/// - `+` and `~`: the siblings after a node whose classes, id or
+///   attributes changed, or whose state changed when a rule has that
+///   state left of a `+` or `~`;
+/// - `:nth-child(... of S)`: all siblings of such a node;
+/// - `:has()`: every node above the changed one that a compound with
+///   `:has()` fits; with `+` or `~` inside a `:has()` also the siblings
+///   before the changed node and before each node above it.
+///
+/// `seeds`: the changed nodes, with "classes, id or attributes changed"
+/// (false: a state changed). Each node given back is restyled with its subtree.
+fn wider_restyle(el: El, index: &rf_markup::StyleIndex, seeds: impl Iterator<Item = (NodeId, bool)>) -> Vec<NodeId> {
+    let reach = index.reach();
+    let ctx = el.ctx;
+    // the siblings of `n`, and where `n` is among them
+    let siblings = |n: NodeId| -> Option<(&[NodeId], usize)> {
+        let p = ctx.node(ctx.node(n)?.parent?)?;
+        Some((&p.children[..], p.children.iter().position(|&c| c == n)?))
+    };
+    let mut out = Vec::new();
+    let after = |n: NodeId, out: &mut Vec<NodeId>| {
+        if let Some((list, i)) = siblings(n) {
+            out.extend_from_slice(&list[i + 1..]);
+        }
+    };
+    for (n, props) in seeds {
+        if ctx.node(n).is_none() {
+            continue;
+        }
+        if reach.nth_of && props {
+            out.extend_from_slice(siblings(n).map_or(&[][..], |(list, _)| list));
+        } else if reach.siblings && (props || index.is_sibling_state_source(El { id: n, ..el })) {
+            after(n, &mut out);
+        }
+        if !reach.has {
+            continue;
+        }
+        let subject = |s: NodeId, out: &mut Vec<NodeId>| {
+            if index.is_has_subject(El { id: s, ..el }) {
+                out.push(s);
+                // (its new style can show in the siblings after it)
+                if reach.siblings {
+                    after(s, out);
+                }
+            }
+        };
+        let mut level = n;
+        loop {
+            if reach.has_siblings && let Some((list, i)) = siblings(level) {
+                list[..i].iter().for_each(|&s| subject(s, &mut out));
+            }
+            let Some(p) = ctx.node(level).and_then(|x| x.parent) else { break };
+            subject(p, &mut out);
+            level = p;
+        }
+    }
+    out
+}
+
 /// Adapts a node to `rf_markup::Element` for selector matching.
 #[derive(Clone, Copy)]
 pub(crate) struct El<'a> {
@@ -904,6 +964,19 @@ impl Element for El<'_> {
             None => (0, 1),
         }
     }
+    fn prev_sibling(&self) -> Option<Self> {
+        let p = self.ctx.node(self.node().parent?)?;
+        let i = p.children.iter().position(|&c| c == self.id)?;
+        Some(El { id: *p.children.get(i.checked_sub(1)?)?, ..*self })
+    }
+    fn next_sibling(&self) -> Option<Self> {
+        let p = self.ctx.node(self.node().parent?)?;
+        let i = p.children.iter().position(|&c| c == self.id)?;
+        Some(El { id: *p.children.get(i + 1)?, ..*self })
+    }
+    fn first_child(&self) -> Option<Self> {
+        self.node().children.first().map(|&c| El { id: c, ..*self })
+    }
     fn host(&self) -> Option<Self> {
         let h = self.node().host;
         (!h.is_null() && self.ctx.node(h).is_some()).then_some(El { id: h, ..*self })
@@ -916,6 +989,11 @@ impl Element for El<'_> {
     fn scope(&self) -> u32 {
         let h = self.node().host;
         if h.is_null() { 0 } else { self.ctx.node(h).map_or(0, |n| n.ty.0) }
+    }
+    /// A field with a placeholder and no text.
+    fn placeholder_shown(&self) -> bool {
+        let n = self.node();
+        (n.get_set(atoms::PLACEHOLDER).is_some() || n.get_set(atoms::PLACEHOLDER_KEY).is_some()) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty)
     }
     fn state(&self) -> u32 {
         let mut s = self.states.get(&self.id).copied().unwrap_or(0);
@@ -1832,6 +1910,14 @@ impl FrameState {
                     list.push((depth, id, deep));
                 }
             };
+            // selectors that look past a node's subtree widen the restyle
+            // (sheets without `+`, `~`, `:has()`, `:nth-child(of)`: nothing)
+            if let Some(index) = inputs.index.filter(|i| i.reach().siblings || i.reach().nth_of || i.reach().has) {
+                let el = El { ctx, id: root, type_names: &pass.type_names, atom_names: &pass.atom_names, states: inputs.states };
+                let by_props = ctx.tree().changed().iter().filter(|&&id| ctx.node(id).is_some_and(|n| n.dirty & rf_core::tree::dirty::SELECTORS != 0)).map(|&id| (id, true));
+                let wider = wider_restyle(el, index, by_props.chain(pass.states.iter().map(|&id| (id, false))));
+                pass.states.extend(wider);
+            }
             for &id in ctx.tree().changed() {
                 if let Some(n) = ctx.node(id).filter(|n| n.dirty != 0) {
                     add(id, n.dirty & rf_core::tree::dirty::SUBTREE != 0);
