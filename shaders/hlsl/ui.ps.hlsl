@@ -634,7 +634,7 @@ float4 box_fill(float2 q, Clip e, uint base, uint flags) {
         float2 along = e.rest.zw - e.rest.xy; // from the first point to the second
         t = dot(q - e.rest.xy, along) / max(dot(along, along), 1e-12);
     } else {
-        t = length((q - e.rest.xy) / max(e.rest.zw, float2(1e-6)));
+        t = length((q - e.rest.xy) / max(e.rest.zw, float2(1e-6, 1e-6)));
     }
     int count = int(e.round_rest.x);
     float o0 = box_stop_at(base, 0);
@@ -712,7 +712,7 @@ float4 box_border(float2 q, float4 r, float4 w, Clip e, uint index, uint flags) 
             second = i;
         }
     }
-    float4 result = float4(0.0);
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
     // the nearest side, and a little of the next one on the pixels of the join
     float unit = max(0.5 * (length(inverse.xz) + length(inverse.yw)), 1e-6);
     float share = 1.0;
@@ -763,7 +763,7 @@ float4 styled_box(float2 p, uint flags) {
 // edge and `bottom` above its bottom edge. `above` and `below` are the
 // radii (across, down) of that side's upper and lower corner.
 float radii_reach(float top, float bottom, float half_width, float2 above, float2 below) {
-    float2 rad = float2(0.0);
+    float2 rad = float2(0.0, 0.0);
     float into = 0.0;
     if (above.x > 0.0 && above.y > 0.0 && top < above.y) {
         rad = above;
