@@ -603,3 +603,28 @@ fn effect_properties_reach_the_computed_style_and_mark_only_composite() {
     let cs = style::compute_layered(&ctx, n, &style::TextStyle::ROOT, &[], &mut warnings);
     assert!(cs.paint.effects.is_none() && warnings[0].starts_with("backdrop-filter: 'frost'"), "{warnings:?}");
 }
+
+#[test]
+fn transforms_blend_a_matching_start_and_the_rest_as_matrices() {
+    use crate::style::{TransformFn, TransformList};
+    let parse = |s: &str| TransformList::parse(s).unwrap();
+    // the translate pairs match: a straight move; rotate and scale do not: one matrix
+    let m = parse("translate(10px, 0) rotate(0deg)").mix(&parse("translate(50px, 0) scale(3)"), 0.5).unwrap();
+    assert_eq!(m.0[0], TransformFn::Translate { x: 30.0, y: 0.0, x_percent: 0.0, y_percent: 0.0 });
+    let TransformFn::Matrix(rest) = m.0[1] else { panic!("{:?}", m.0[1]) };
+    assert!((rest[0] - 2.0).abs() < 1e-4 && (rest[3] - 2.0).abs() < 1e-4 && rest[1].abs() < 1e-4 && rest[4].abs() < 1e-4, "{rest:?}");
+    assert_eq!(m.0[2], TransformFn::None);
+    // a percentage in the start that matches is fine; in the rest it is not known
+    let m = parse("translate(50%, 0) rotate(10deg)").mix(&parse("translate(100%, 0) scale(2)"), 0.5).unwrap();
+    assert_eq!(m.0[0], TransformFn::Translate { x: 0.0, y: 0.0, x_percent: 75.0, y_percent: 0.0 });
+    assert_eq!(parse("rotate(10deg) translate(50%, 0)").mix(&parse("scale(2) translate(10px, 0)"), 0.5), None);
+    // three functions, the last pair differs: two blend as they are
+    let m = parse("translate(0, 0) rotate(0deg) scale(1)").mix(&parse("translate(0, 20px) rotate(90deg) skewX(0deg)"), 0.5).unwrap();
+    assert_eq!((m.0[0], m.0[1]), (TransformFn::Translate { x: 0.0, y: 10.0, x_percent: 0.0, y_percent: 0.0 }, TransformFn::Rotate(45.0)));
+    assert!(matches!(m.0[2], TransformFn::Matrix(_)));
+    // a rest that has no parts (scale 0) switches half way; the start still blends
+    let flat = parse("translate(0, 0) scale(0)");
+    let to = parse("translate(40px, 0) rotate(90deg)");
+    assert_eq!(flat.mix(&to, 0.25).unwrap().0[..2], [TransformFn::Translate { x: 10.0, y: 0.0, x_percent: 0.0, y_percent: 0.0 }, flat.0[1]]);
+    assert_eq!(flat.mix(&to, 0.75).unwrap().0[1], to.0[1]);
+}

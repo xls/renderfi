@@ -344,3 +344,147 @@ fn font_weights_and_text_shadows() {
     assert_eq!(colors, [0xFF00_FF00, 0xFFFF_0000, 0xFF00_FF00]);
     no_warnings(&mut ui);
 }
+
+// ---- morphing: transitions and keyframes of the decorations --------------------
+
+/// `#b` with the class `on` toggled, half way through a 100 ms linear
+/// transition of `what`. `off` and `on` are the declarations of the two states.
+fn half_way(what: &str, off: &str, on: &str) -> (Ui, NodeId) {
+    let css = format!("#b {{ {off}; transition: {what} 100ms linear }} #b.on {{ {on} }}");
+    let mut ui = ui_with(&css, r#"<box style="width: 400; height: 300; color: #ffffff"><box id="b" style="width: 200; height: 100"><text id="t" text="label"/></box></box>"#);
+    let b = node(&ui, "b");
+    ui.toggle_class(b, "on").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.05);
+    ui.update(400.0, 300.0);
+    (ui, b)
+}
+
+#[test]
+fn shadows_blend_with_padding_and_inset_only_with_inset() {
+    let (ui, b) = half_way("box-shadow", "box-shadow: 0 2px 4px #000000", "box-shadow: 0 6px 12px #000000, 0 0 0 4px #ff0000");
+    let d = ui.layout(b).unwrap().style.paint.deco.clone().unwrap();
+    assert_eq!((d.shadows.len(), d.shadows[0].dy, d.shadows[0].blur), (2, 4.0, 8.0));
+    // the second one comes in from a shadow that shows nothing
+    assert_eq!((d.shadows[1].spread, d.shadows[1].color), (2.0, 0x80FF_0000));
+    assert!(ui.is_animating());
+
+    // from none to an inset shadow: it grows inside
+    let (ui, b) = half_way("box-shadow", "box-shadow: none", "box-shadow: inset 0 4px 8px #000000");
+    let s = ui.layout(b).unwrap().style.paint.deco.clone().unwrap().shadows[0];
+    assert_eq!((s.inset, s.dy, s.color), (true, 2.0, 0x8000_0000));
+
+    // outer to inset has nothing in between: named, it flips half way ...
+    let (mut ui, b) = half_way("box-shadow", "box-shadow: 0 4px 8px #000000", "box-shadow: inset 0 4px 8px #000000");
+    assert!(ui.layout(b).unwrap().style.paint.deco.clone().unwrap().shadows[0].inset);
+    ui.set_time(0.02);
+    // ... and under `all` it switches at once
+    let (ui, b) = half_way("all", "box-shadow: 0 4px 8px #000000", "box-shadow: inset 0 4px 8px #000000");
+    assert!(ui.layout(b).unwrap().style.paint.deco.clone().unwrap().shadows[0].inset && !ui.is_animating());
+}
+
+#[test]
+fn gradients_blend_stop_by_stop_or_cross_fade() {
+    let (ui, b) = half_way("background-image", "background-image: linear-gradient(0deg, #000000, #000000)", "background-image: linear-gradient(90deg, #ffffff, #ff0000)");
+    let d = ui.layout(b).unwrap().style.paint.deco.clone().unwrap();
+    let Image::Linear { angle, stops, .. } = &d.layers[0].image else { panic!() };
+    assert_eq!((d.layers.len(), *angle, stops[0].color, stops[1].color), (1, 45.0, 0xFF80_8080, 0xFF80_0000));
+
+    // another number of stops: the new one comes in over the old one
+    let (mut ui, b) = half_way("background-image", "background-image: linear-gradient(#000000, #000000)", "background-image: linear-gradient(#ffffff, #ff0000, #0000ff)");
+    let d = ui.layout(b).unwrap().style.paint.deco.clone().unwrap();
+    assert_eq!((d.layers.len(), d.layers[0].opacity, d.layers[1].opacity), (2, 0.5, 1.0));
+    // drawn with that opacity: the top layer's colors have half the alpha
+    let list = ui.display_list().clone();
+    let fills: Vec<u32> = styled(&list).iter().filter_map(|s| if let BoxFill::Linear { stops, .. } = &s.fill { Some(stops[0].1) } else { None }).collect();
+    assert_eq!(fills, [0xFF00_0000, 0x80FF_FFFF]);
+    // at the end only the new background is left
+    ui.set_time(0.2);
+    ui.update(400.0, 300.0);
+    let d = ui.layout(b).unwrap().style.paint.deco.clone().unwrap();
+    assert_eq!((d.layers.len(), d.layers[0].opacity), (1, 1.0));
+
+    // from no image: a fade in
+    let (ui, b) = half_way("background-image", "background-color: #101010", "background-image: radial-gradient(#ffffff, #000000)");
+    let d = ui.layout(b).unwrap().style.paint.deco.clone().unwrap();
+    assert_eq!((d.layers.len(), d.layers[0].opacity), (1, 0.5));
+}
+
+#[test]
+fn corners_sides_outline_weight_and_text_shadow_animate() {
+    // one corner from the radius of all corners
+    let (ui, b) = half_way("border-top-left-radius", "border-radius: 4", "border-radius: 4; border-top-left-radius: 20px 40px");
+    assert_eq!(ui.layout(b).unwrap().style.paint.radii(), [[12.0, 22.0], [4.0, 4.0], [4.0, 4.0], [4.0, 4.0]]);
+    // `all`: the shorthand with four values moves every corner
+    let (ui, b) = half_way("all", "border-radius: 0", "border-radius: 10px 20px 30px 40px");
+    assert_eq!(ui.layout(b).unwrap().style.paint.radii(), [[5.0, 5.0], [10.0, 10.0], [15.0, 15.0], [20.0, 20.0]]);
+
+    // a side's width (the layout follows) and color
+    let (ui, b) = half_way("all", "border-width: 2; border-color: #000000", "border-width: 2; border-color: #000000; border-top-width: 10px; border-top-color: #ffffff");
+    let style = ui.layout(b).unwrap().style.clone();
+    assert_eq!((style.paint.border_sides()[0].0, style.paint.border_sides()[0].1, style.paint.border_sides()[1].0), (6.0, 0xFF80_8080, 2.0));
+    assert_eq!((style.layout.border.top, style.layout.border.left), (6.0, 2.0));
+    assert_eq!(ui.layout(node(&ui, "t")).unwrap().rect.y, 6.0);
+
+    // the outline grows out of the box; without a color it has the text color
+    let (ui, b) = half_way("all", "outline: 0px solid #ff0000; outline-offset: 0", "outline: 4px solid #0000ff; outline-offset: 6");
+    let o = ui.layout(b).unwrap().style.paint.deco.clone().unwrap().outline;
+    assert_eq!((o.width, o.offset, o.color), (2.0, 3.0, 0xFF80_0080));
+
+    // font-weight goes through the numbers; text-shadow fades in where it is
+    let (ui, _) = half_way("all", "font-weight: 300; text-shadow: none", "font-weight: 700; text-shadow: 0 2px 4px #000000");
+    let text = ui.layout(node(&ui, "t")).unwrap().style.text;
+    assert_eq!((text.weight, text.shadows.0[0]), (500, TextShadow { dx: 0.0, dy: 2.0, blur: 4.0, color: 0x8000_0000 }));
+}
+
+#[test]
+fn masks_blend_as_gradients_and_blend_modes_flip() {
+    let (ui, b) = half_way("mask-image", "mask-image: linear-gradient(0deg, #000000, #00000000)", "mask-image: linear-gradient(180deg, #000000, #000000)");
+    let mask = ui.layout(b).unwrap().style.paint.effects.clone().unwrap().mask.unwrap();
+    let Image::Linear { angle, stops, .. } = mask else { panic!() };
+    assert_eq!((angle, stops[1].color), (90.0, 0x8000_0000));
+
+    // a blend mode has nothing in between: named, it flips half way
+    let css = "#b { transition: mix-blend-mode 100ms linear } #b.on { mix-blend-mode: multiply }";
+    let mut ui = ui_with(css, r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100"/></box>"#);
+    let b = node(&ui, "b");
+    let blend = |ui: &Ui| ui.layout(b).unwrap().style.paint.effects.as_ref().map_or(rf_core::effects::Blend::Normal, |e| e.blend);
+    ui.toggle_class(b, "on").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.03);
+    ui.update(400.0, 300.0);
+    assert_eq!(blend(&ui), rf_core::effects::Blend::Normal);
+    ui.set_time(0.06);
+    ui.update(400.0, 300.0);
+    assert_eq!(blend(&ui), rf_core::effects::Blend::Multiply);
+    // `all` does not hold it back
+    let (ui, b) = half_way("all", "opacity: 1", "mix-blend-mode: screen");
+    assert_eq!(ui.layout(b).unwrap().style.paint.effects.as_ref().unwrap().blend, rf_core::effects::Blend::Screen);
+}
+
+#[test]
+fn keyframes_morph_a_square_into_a_pill() {
+    let css = "@keyframes morph {
+                 from { width: 40px; border-radius: 4px; box-shadow: 0 0 0 #00000000; background: linear-gradient(#ff0000, #ff0000); border: 0px solid #000000; font-weight: 400 }
+                 to { width: 200px; border-radius: 20px 20px 20px 20px; box-shadow: 0 8px 24px #000000; background: linear-gradient(#0000ff, #0000ff); border: 4px solid #ffffff; font-weight: bold }
+               }";
+    let mut ui = ui_with(css, r#"<box style="width: 400; height: 300; align-items: flex-start"><box id="b" style="width: 40; height: 40"/></box>"#);
+    let b = node(&ui, "b");
+    ui.set(b, "animation", "morph 1s linear forwards").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    let l = ui.layout(b).unwrap();
+    let ps = &l.style.paint;
+    let d = ps.deco.as_ref().expect("the keyframes bring decorations");
+    assert_eq!((l.rect.width, ps.border_width, ps.border_color, l.style.text.weight), (120.0, 2.0, 0xFF80_8080, 550));
+    // the four corners of the shorthand, each from the radius of all corners
+    assert_eq!(ps.radii(), [[12.0, 12.0]; 4]);
+    assert_eq!((d.shadows[0].dy, d.shadows[0].blur, d.shadows[0].color), (4.0, 12.0, 0x8000_0000));
+    let Image::Linear { stops, .. } = &d.layers[0].image else { panic!() };
+    assert_eq!(stops[0].color, 0xFF80_0080);
+    // at the end the values of `to` stay
+    ui.set_time(1.5);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(b).unwrap().style.paint.radii(), [[20.0, 20.0]; 4]);
+}

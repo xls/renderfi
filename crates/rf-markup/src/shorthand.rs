@@ -300,6 +300,40 @@ pub fn expand(name: &str, value: &str, uses: Uses) -> Option<Result<Parts, Strin
     })
 }
 
+/// The declarations of one `@keyframes` block with every shorthand taken
+/// apart. A property is blended between the frames that set it, so all
+/// frames must name it the same way: when one frame sets single corners
+/// or sides, a value for all corners or sides in another frame is spread
+/// over the four single properties too.
+pub fn expand_keyframes(frames: &mut [(f32, Vec<Declaration>)]) {
+    let mut uses = Uses::NONE;
+    frames.iter().for_each(|(_, decls)| uses.note(decls));
+    for (_, decls) in frames.iter_mut() {
+        let mut out = Vec::with_capacity(decls.len());
+        for d in decls.iter() {
+            let part = |name: &str, value: &str| Declaration { name: name.to_string(), value: value.to_string(), important: d.important, pos: d.pos };
+            let spread = |out: &mut Vec<Declaration>, names: &[&str; 4], value: &str| out.extend(names.iter().map(|n| part(n, value)));
+            match (d.name.as_str(), expand(&d.name, &d.value, Uses::NONE)) {
+                ("border-radius", None) if uses.corners => spread(&mut out, &CORNERS, &d.value),
+                ("border-width", None) if uses.sides => spread(&mut out, &SIDE_WIDTHS, &d.value),
+                ("border-color", None) if uses.sides => spread(&mut out, &SIDE_COLORS, &d.value),
+                ("border", Some(Ok(parts))) if uses.sides => {
+                    for (name, value) in parts {
+                        match name {
+                            "border-width" => spread(&mut out, &SIDE_WIDTHS, &value),
+                            "border-color" => spread(&mut out, &SIDE_COLORS, &value),
+                            _ => out.push(part(name, &value)),
+                        }
+                    }
+                }
+                (_, Some(Ok(parts))) => out.extend(parts.into_iter().map(|(name, value)| part(name, &value))),
+                _ => out.push(d.clone()),
+            }
+        }
+        *decls = out;
+    }
+}
+
 /// The single properties a shorthand can set, for a shorthand whose value
 /// is not known yet (it has a `var()`). Empty for other names.
 pub(crate) fn covers(name: &str) -> &'static [&'static str] {
@@ -442,6 +476,15 @@ mod tests {
         let names: Vec<&str> = out.iter().map(|d| d.name.as_str()).collect();
         // the later border-color still comes after the one of `border`; var() stays
         assert_eq!(names, ["color", "border-width", "border-style", "border-color", "border-color", "border-top"]);
+        // keyframes: one frame with single corners spreads the others
+        let mut frames = vec![(0.0, vec![d("border-radius", "4px"), d("border", "1px solid red")]), (1.0, vec![d("border-radius", "8px 0")])];
+        expand_keyframes(&mut frames);
+        let names: Vec<&str> = frames[0].1.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius", "border-width", "border-style", "border-color"]);
+        assert!(frames[0].1[..4].iter().all(|d| d.value == "4px"));
+        let mut frames = vec![(0.0, vec![d("border-radius", "4px")]), (1.0, vec![d("border-radius", "8px")])];
+        expand_keyframes(&mut frames);
+        assert_eq!(frames[0].1[0].name, "border-radius");
         let mut uses = Uses::NONE;
         uses.note(&[d("border-radius", "4px"), d("border-width", "1px")]);
         assert_eq!(uses, Uses::NONE);

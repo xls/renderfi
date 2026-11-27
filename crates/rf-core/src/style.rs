@@ -439,41 +439,54 @@ impl TransformList {
 
     /// The list between `self` (at `t` = 0) and `to` (at 1), as CSS blends
     /// transforms.
-    /// - Function by function when each pair is of one kind (`translate`
+    /// - Function by function while each pair is of one kind (`translate`
     ///   with `translate3d` counts, and so on). A missing function counts
     ///   as one that does nothing, so `none` animates to any list.
-    /// - Otherwise both lists become matrices, and the matrices are
-    ///   blended by their parts (`transform3d::interpolate`). A matrix that
-    ///   squashes everything flat has no parts: the value switches half way.
-    /// - `None` when the lists differ in kind and one moves by a
-    ///   percentage: the matrix is not known without the node's size.
-    ///   Callers switch at the end.
+    /// - From the first pair that does not match on, the rest of both
+    ///   lists becomes one matrix each, and the two matrices are blended
+    ///   by their parts (`transform3d::interpolate`). So
+    ///   `translate(10px) rotate(20deg)` to `translate(50px) scale(2)`
+    ///   moves in a straight line, and only the turn and the scale go
+    ///   through matrices. A matrix that squashes everything flat has no
+    ///   parts: the rest switches half way.
+    /// - `None` when the rest that does not match moves by a percentage:
+    ///   its matrix is not known without the node's size. Callers switch
+    ///   at the end.
     pub fn mix(&self, to: &TransformList, t: f32) -> Option<TransformList> {
         let mut out = TransformList::default();
-        let mut matched = true;
-        for (slot, pair) in out.0.iter_mut().zip(self.0.iter().zip(&to.0)) {
+        // how many pairs from the start match
+        let mut same = TransformList::MAX;
+        for (i, (slot, pair)) in out.0.iter_mut().zip(self.0.iter().zip(&to.0)).enumerate() {
             match pair.0.or_still_like(pair.1).mix(pair.1.or_still_like(pair.0), t) {
                 Ok(f) => *slot = f,
                 Err(()) => {
-                    matched = false;
+                    same = i;
                     break;
                 }
             }
         }
-        if matched {
+        if same == TransformList::MAX {
             return Some(out);
         }
-        if self.has_percent() || to.has_percent() {
+        let (from_rest, to_rest) = (self.from(same), to.from(same));
+        if from_rest.has_percent() || to_rest.has_percent() {
             return None;
         }
-        let (a, b) = (self.local3d(0.0, 0.0), to.local3d(0.0, 0.0));
-        let mut out = TransformList::default();
-        out.0[0] = match m3::interpolate(&a, &b, t) {
-            Some(m) if m3::is_2d(&m) => TransformFn::Matrix(m3::affine_part(&m)),
-            Some(m) => TransformFn::Matrix3d(m),
-            None => return Some(if t < 0.5 { *self } else { *to }),
-        };
+        match m3::interpolate(&from_rest.local3d(0.0, 0.0), &to_rest.local3d(0.0, 0.0), t) {
+            Some(m) => {
+                out.0[same] = if m3::is_2d(&m) { TransformFn::Matrix(m3::affine_part(&m)) } else { TransformFn::Matrix3d(m) };
+                out.0[same + 1..].fill(TransformFn::None);
+            }
+            None => out.0[same..].copy_from_slice(&if t < 0.5 { *self } else { *to }.0[same..]),
+        }
         Some(out)
+    }
+
+    /// The functions from index `start` on, as a list of their own.
+    fn from(&self, start: usize) -> TransformList {
+        let mut rest = TransformList::default();
+        rest.0[..TransformList::MAX - start].copy_from_slice(&self.0[start..]);
+        rest
     }
 
     /// The functions multiplied, without the origin, for a border box

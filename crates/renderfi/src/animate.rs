@@ -8,7 +8,8 @@
 //! `color`) transition with no extra code.
 
 use rf_core::NodeId;
-use rf_core::effects::{ClipPath, FilterList};
+use rf_core::deco::{BgLayer, Shadow, TextShadows};
+use rf_core::effects::{Blend, ClipPath, FilterList, MaskImage};
 use rf_core::style::{ComputedStyle, TransformList, TransformOrigin};
 use rf_layout::{Dimension, Edges};
 use std::collections::HashMap;
@@ -199,6 +200,18 @@ enum Val {
     Filter(FilterList),
     /// A `clip-path` (`None`: no shape).
     Clip(Option<ClipPath>),
+    /// A `box-shadow` list.
+    Shadows(Vec<Shadow>),
+    /// The `background-image` layers with their sizes, places and repeats.
+    Layers(Vec<BgLayer>),
+    /// The radius of one corner: across, down.
+    Corner([f32; 2]),
+    /// A `font-weight`, 1 to 1000.
+    Weight(f32),
+    TextShadows(TextShadows),
+    /// A `mask-image` (`None`: no mask).
+    Mask(Option<MaskImage>),
+    Blend(Blend),
 }
 
 impl Val {
@@ -212,9 +225,37 @@ fn origin_val(o: &TransformOrigin) -> Val {
     Val::O(Some([o.x, o.y, o.x_percent, o.y_percent, o.z]))
 }
 
+/// Two values that have nothing in between (a blend mode, a picture and
+/// a gradient): the first up to the middle, then the second. This is how
+/// CSS animates such values in keyframes.
+fn flip(a: &Val, b: &Val, t: f32) -> Val {
+    if t < 0.5 { a.clone() } else { b.clone() }
+}
+
+/// False for a pair that has nothing in between (see `flip`). A
+/// transition of `all` does not animate such a pair: it switches at once,
+/// as in CSS. A transition that names the property flips it half way.
+fn blends(a: &Val, b: &Val) -> bool {
+    match (a, b) {
+        (Val::Shadows(x), Val::Shadows(y)) => rf_core::deco::mix_shadows(x, y, 0.5).is_some(),
+        (Val::Mask(Some(x)), Val::Mask(Some(y))) => rf_core::deco::mix_image(x, y, 0.5).is_some(),
+        (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => false,
+        _ => true,
+    }
+}
+
 fn lerp(a: &Val, b: &Val, t: f32) -> Val {
     let l = |x: f32, y: f32| x + (y - x) * t;
     match (a, b) {
+        // shadow by shadow, the shorter list filled up; inset only with inset
+        (Val::Shadows(x), Val::Shadows(y)) => rf_core::deco::mix_shadows(x, y, t).map_or_else(|| flip(a, b, t), Val::Shadows),
+        // gradients with the same stops blend; other backgrounds cross-fade
+        (Val::Layers(x), Val::Layers(y)) => Val::Layers(rf_core::deco::mix_layers(x, y, t)),
+        (Val::Corner(x), Val::Corner(y)) => Val::Corner([l(x[0], y[0]), l(x[1], y[1])]),
+        (Val::Weight(x), Val::Weight(y)) => Val::Weight(l(*x, *y)),
+        (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(x.mix(y, t)),
+        (Val::Mask(Some(x)), Val::Mask(Some(y))) => rf_core::deco::mix_image(x, y, t).map_or_else(|| flip(a, b, t), |m| Val::Mask(Some(m))),
+        (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => flip(a, b, t),
         (Val::F(x), Val::F(y)) => Val::F(l(*x, *y)),
         (Val::C(x), Val::C(y)) => Val::C(lerp_color(*x, *y, t)),
         // px, % and calc() mix (CSS interpolates them as calc)
@@ -280,6 +321,65 @@ macro_rules! field {
         Field { name: $name, get: |s| Val::D(s.$($path)+), set: |s, v| if let Val::D(x) = v { s.$($path)+ = x } }
     };
 
+}
+
+/// The radius of corner `$i` (0: top left, then clockwise).
+macro_rules! corner {
+    ($name:literal, $i:literal) => {
+        Field {
+            name: $name,
+            get: |s| Val::Corner(s.paint.radii()[$i]),
+            set: |s, v| {
+                if let Val::Corner(x) = v {
+                    // (the same as `border-radius`: no radius of its own)
+                    let own = (x != [s.paint.border_radius; 2]).then_some(x);
+                    if own.is_some() || s.paint.deco.is_some() {
+                        s.paint.deco_mut().corners[$i] = own;
+                        s.paint.trim_deco();
+                    }
+                }
+            },
+        }
+    };
+}
+
+/// The color of border side `$i` (0: top, then clockwise).
+macro_rules! side_color {
+    ($name:literal, $i:literal) => {
+        Field {
+            name: $name,
+            get: |s| Val::C(s.paint.border_sides()[$i].1),
+            set: |s, v| {
+                if let Val::C(x) = v {
+                    let own = (x != s.paint.border_color).then_some(x);
+                    if own.is_some() || s.paint.deco.is_some() {
+                        s.paint.deco_mut().sides[$i].color = own;
+                        s.paint.trim_deco();
+                    }
+                }
+            },
+        }
+    };
+}
+
+/// The width of border side `$i` (0: top, then clockwise).
+macro_rules! side_width {
+    ($name:literal, $i:literal) => {
+        Field {
+            name: $name,
+            get: |s| Val::F(s.paint.border_sides()[$i].0),
+            set: |s, v| {
+                if let Val::F(x) = v {
+                    let own = (x != s.paint.border_width).then_some(x.max(0.0));
+                    if own.is_some() || s.paint.deco.is_some() {
+                        s.paint.deco_mut().sides[$i].width = own;
+                        s.paint.trim_deco();
+                        s.sync_border();
+                    }
+                }
+            },
+        }
+    };
 }
 
 /// Every animatable property and where it lives in the computed style.
@@ -350,6 +450,84 @@ static FIELDS: &[Field] = &[
             }
         },
     },
+    Field {
+        name: "mask-image",
+        get: |s| Val::Mask(s.paint.effects.as_ref().and_then(|e| e.mask.clone())),
+        set: |s, v| {
+            if let Val::Mask(x) = v {
+                s.paint.effects_mut().mask = x;
+                s.paint.trim_effects();
+            }
+        },
+    },
+    Field {
+        name: "mix-blend-mode",
+        get: |s| Val::Blend(s.paint.effects.as_ref().map_or(Blend::Normal, |e| e.blend)),
+        set: |s, v| {
+            if let Val::Blend(x) = v {
+                s.paint.effects_mut().blend = x;
+                s.paint.trim_effects();
+            }
+        },
+    },
+    Field {
+        name: "box-shadow",
+        get: |s| Val::Shadows(s.paint.deco.as_ref().map_or_else(Vec::new, |d| d.shadows.clone())),
+        set: |s, v| {
+            if let Val::Shadows(x) = v {
+                s.paint.deco_mut().shadows = x;
+                s.paint.trim_deco();
+            }
+        },
+    },
+    Field {
+        name: "background-image",
+        get: |s| Val::Layers(s.paint.deco.as_ref().map_or_else(Vec::new, |d| d.layers.clone())),
+        set: |s, v| {
+            if let Val::Layers(x) = v {
+                s.paint.deco_mut().layers = x;
+                s.paint.trim_deco();
+            }
+        },
+    },
+    corner!("border-top-left-radius", 0),
+    corner!("border-top-right-radius", 1),
+    corner!("border-bottom-right-radius", 2),
+    corner!("border-bottom-left-radius", 3),
+    side_color!("border-top-color", 0),
+    side_color!("border-right-color", 1),
+    side_color!("border-bottom-color", 2),
+    side_color!("border-left-color", 3),
+    Field {
+        name: "outline-color",
+        // (alpha 0 is the text color: what is drawn is what blends)
+        get: |s| Val::C(s.paint.deco.as_ref().map_or(0, |d| if d.outline.color >> 24 == 0 { s.text.color } else { d.outline.color })),
+        set: |s, v| {
+            if let (Val::C(x), Some(d)) = (v, &mut s.paint.deco) {
+                d.outline.color = x;
+            }
+        },
+    },
+    Field {
+        name: "outline-width",
+        get: |s| Val::F(s.paint.deco.as_ref().map_or(0.0, |d| if d.outline.is_none() { 0.0 } else { d.outline.width })),
+        set: |s, v| {
+            if let (Val::F(x), Some(d)) = (v, &mut s.paint.deco) {
+                d.outline.width = x.max(0.0);
+            }
+        },
+    },
+    Field {
+        name: "outline-offset",
+        get: |s| Val::F(s.paint.deco.as_ref().map_or(0.0, |d| d.outline.offset)),
+        set: |s, v| {
+            if let (Val::F(x), Some(d)) = (v, &mut s.paint.deco) {
+                d.outline.offset = x;
+            }
+        },
+    },
+    Field { name: "text-shadow", get: |s| Val::TextShadows(s.text.shadows), set: |s, v| if let Val::TextShadows(x) = v { s.text.shadows = x } },
+    Field { name: "font-weight", get: |s| Val::Weight(s.text.weight as f32), set: |s, v| if let Val::Weight(x) = v { s.text.weight = x.round().clamp(1.0, 1000.0) as u16 } },
     field!("font-size", F, text.font_size),
     field!("flex-grow", F, layout.flex_grow),
     field!("flex-shrink", F, layout.flex_shrink),
@@ -371,17 +549,52 @@ static FIELDS: &[Field] = &[
         set: |s, v| {
             if let Val::F(x) = v {
                 s.paint.border_width = x;
-                s.layout.border = Edges::all(x);
+                s.sync_border();
             }
         },
     },
+    side_width!("border-top-width", 0),
+    side_width!("border-right-width", 1),
+    side_width!("border-bottom-width", 2),
+    side_width!("border-left-width", 3),
     Field { name: "padding", get: |s| Val::E(edges_px(&s.layout.padding)), set: |s, v| if let Val::E(e) = v { set_edges_px(&mut s.layout.padding, e) } },
     Field { name: "margin", get: |s| Val::E(edges_px(&s.layout.margin)), set: |s, v| if let Val::E(e) = v { set_edges_px(&mut s.layout.margin, e) } },
 ];
 
 /// Is this field part of layout (so animating it needs a relayout)?
 fn is_layout(field: usize) -> bool {
-    !matches!(FIELDS[field].name, "background-color" | "background-gradient-to" | "border-color" | "color" | "opacity" | "border-radius" | "transform" | "transform-origin" | "filter" | "backdrop-filter" | "clip-path")
+    !matches!(
+        FIELDS[field].name,
+        "background-color"
+            | "background-gradient-to"
+            | "border-color"
+            | "color"
+            | "opacity"
+            | "border-radius"
+            | "transform"
+            | "transform-origin"
+            | "perspective"
+            | "perspective-origin"
+            | "filter"
+            | "backdrop-filter"
+            | "clip-path"
+            | "mask-image"
+            | "mix-blend-mode"
+            | "box-shadow"
+            | "background-image"
+            | "border-top-left-radius"
+            | "border-top-right-radius"
+            | "border-bottom-right-radius"
+            | "border-bottom-left-radius"
+            | "border-top-color"
+            | "border-right-color"
+            | "border-bottom-color"
+            | "border-left-color"
+            | "outline-color"
+            | "outline-width"
+            | "outline-offset"
+            | "text-shadow"
+    )
 }
 
 /// The field moves the node's transform: its functions or its origin.
@@ -494,6 +707,18 @@ fn parse_val(like: &Val, text: &str) -> Option<Val> {
         Val::O(_) => origin_val(&TransformOrigin::parse(t).ok()?),
         Val::Filter(_) => Val::Filter(FilterList::parse(t).ok()?),
         Val::Clip(_) => Val::Clip(ClipPath::parse(t).ok()?),
+        Val::Shadows(_) => Val::Shadows(Shadow::parse_list(t).ok()?),
+        Val::Layers(_) => Val::Layers(rf_core::deco::parse_layers(t, "", "", "").ok()?),
+        Val::Corner(_) => Val::Corner(rf_core::deco::parse_corner(t)?),
+        Val::Weight(_) => Val::Weight(match t {
+            "normal" => 400.0,
+            "bold" => 700.0,
+            _ => t.parse().ok().filter(|w| (1.0..=1000.0).contains(w))?,
+        }),
+        // (a shadow without a color: black, the text color is not known here)
+        Val::TextShadows(_) => Val::TextShadows(TextShadows::parse(t, 0xFF00_0000).ok()?),
+        Val::Mask(_) => Val::Mask(MaskImage::parse(t).ok()?),
+        Val::Blend(_) => Val::Blend(Blend::parse(t)?),
     })
 }
 
@@ -552,6 +777,10 @@ impl Animator {
                     continue;
                 }
                 let Some(spec) = spec_for(f) else { continue };
+                // nothing in between: `all` does not animate it
+                if spec.field.is_none() && !blends(&old, &new) {
+                    continue;
+                }
                 let tracks = self.tracks.entry(node).or_default();
                 // start from what is on screen now (mid-transition reversal)
                 let mut from = match tracks.iter().position(|t| t.field == f) {
@@ -684,7 +913,7 @@ impl Animator {
     /// does so only through a property that children inherit (an opacity,
     /// transform or filter transition restyles one node per frame).
     pub fn active(&self) -> impl Iterator<Item = (NodeId, bool)> + '_ {
-        let inherited = |tracks: &Vec<Track>| tracks.iter().any(|t| matches!(FIELDS[t.field].name, "color" | "font-size"));
+        let inherited = |tracks: &Vec<Track>| tracks.iter().any(|t| matches!(FIELDS[t.field].name, "color" | "font-size" | "font-weight" | "text-shadow"));
         self.tracks.iter().map(move |(id, tracks)| (*id, inherited(tracks))).chain(self.playing.keys().map(|id| (*id, true)))
     }
 
