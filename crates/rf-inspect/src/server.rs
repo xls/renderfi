@@ -94,6 +94,8 @@ struct Conn {
     attached_flag: Arc<AtomicBool>,
     dom: bool,
     css: bool,
+    /// Log.entryAdded events.
+    log: bool,
     /// The versions this client was last told about.
     seen: Versions,
 }
@@ -172,6 +174,8 @@ impl Server {
         let app = if options.app.is_empty() { std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "app".into()) } else { options.app.clone() };
         let endpoint = Endpoint { pid, app, mode: options.mode.clone(), address, token: token(), file: dir.join(format!("{pid}.json")) };
         endpoint.write()?;
+        // the protocol is on: the app's log lines are kept for tools
+        crate::logs::capture();
         let shared = Arc::new(Shared { queue: Mutex::default(), pending: AtomicBool::new(false), waker: Mutex::new(None), stop: AtomicBool::new(false), next_conn: AtomicU64::new(1), open: AtomicU64::new(0) });
         let for_thread = shared.clone();
         std::thread::Builder::new().name("rf-inspect".into()).spawn(move || accept_loop(listener, for_thread))?;
@@ -261,7 +265,7 @@ impl Server {
             worked = true;
             match item {
                 Incoming::Open(conn, out, attached_flag) => {
-                    self.conns.insert(conn, Conn { out, attached: false, attached_flag, dom: false, css: false, seen: agent.versions(ui) });
+                    self.conns.insert(conn, Conn { out, attached: false, attached_flag, dom: false, css: false, log: false, seen: agent.versions(ui) });
                 }
                 Incoming::Closed(conn) => {
                     self.conns.remove(&conn);
@@ -309,6 +313,8 @@ impl Server {
             "DOM.disable" => c.dom = false,
             "CSS.enable" => c.css = true,
             "CSS.disable" => c.css = false,
+            "Log.enable" => c.log = true,
+            "Log.disable" => c.log = false,
             _ => {}
         }
         match agent.dispatch(ui, method, params) {
@@ -332,6 +338,13 @@ impl Server {
             }
             if c.css && c.seen.style != now.style {
                 out.push((conn, event("CSS.styleSheetChanged", Json::obj::<&str>([]))));
+            }
+            if c.log && c.seen.log != now.log {
+                // (at most 200 lines per turn: a client that is far behind asks Log.getEntries)
+                let new = crate::logs::entries(c.seen.log, rf_util::log::Level::Debug, "");
+                for e in new.iter().skip(new.len().saturating_sub(200)) {
+                    out.push((conn, event("Log.entryAdded", crate::logs::entry_json(e))));
+                }
             }
             if c.seen.pick != now.pick {
                 let mut picked = Json::obj([("nodeId", Json::Int(agent.picked().map_or(0, |n| n.0 as i64)))]);

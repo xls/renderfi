@@ -111,6 +111,19 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Memory.snapshot", "details?", "Take a snapshot: the usage with details (nodes by type, images by name, widgets by type). Returns snapshotId, time, total and the number of details; details true adds the whole snapshot. The latest 16 are kept."),
     ("Memory.getSnapshots", "", "The snapshots kept: snapshotId, time, total, details."),
     ("Memory.diff", "from?, to?, limit?", "What changed from snapshot from (default: the latest) to snapshot to (default: now): changes (category, key, bytesBefore, bytesAfter, bytes, countBefore, countAfter, count), the largest growth first, at most limit (default 100); total is the change of all categories."),
+    ("Inspector.getVersions", "", "What changed, as numbers that grow (tree, props, style, pick, edit, parts, log), with root, picked (nodeId, 0 for none), pickedPart, pickMode and editing: a remote tool asks this to know when to ask again."),
+    ("Renderfi.getAncestors", "nodeId", "The node and the nodes above it up to the root: nodes (nodeId, and partId when a part of a native widget holds the node), attached (false: the node is out of the tree)."),
+    ("Page.captureFrame", "scale?, since?", "The UI as pixels for a remote tool: the box that changed since the frame 'since' (the frame number of an earlier answer), or unchanged true (then nothing is drawn). Returns frame, width, height, x, y, w, h, full, encoding (runs) and data (base64). scale: 0.05 to 4 (default 1)."),
+    ("Animation.getAnimations", "nodeId?, subtree?, finished?", "The transitions and keyframe animations there are: id, nodeId, description, kind (transition or animation), name, properties, from, to, startTime, delay, duration, easing, curve, iterations (null: infinite), iteration, progress, currentTime, direction, fill, playState (running, paused, finished), source (styleId, selector, sourceURL, line of the rule that gives it), keyframesLine; and the clock: time, playbackRate, paused. nodeId: only that node's (subtree true: and the nodes inside it); finished false: leave finished ones out."),
+    ("Animation.getPlaybackState", "", "The animation clock: time, playbackRate, paused."),
+    ("Animation.pause", "paused?", "Stop the animation clock (paused true, the default) or let it run again (false). Every transition and animation stands where it is."),
+    ("Animation.setPlaybackRate", "playbackRate", "How fast the animation clock runs: 1 is real time, 0.25 four times slower (0.01 to 16)."),
+    ("Animation.seek", "time", "Move the animation clock to a time (seconds, as startTime): every animation shows where it is then. For scrubbing."),
+    ("Animation.replay", "nodeId?", "Start the transitions and animations of a node (default: all) again from their beginning."),
+    ("Log.enable", "", "Keep the app's log lines and send Log.entryAdded events to this connection."),
+    ("Log.disable", "", "Stop the Log.entryAdded events."),
+    ("Log.getEntries", "since?, level?, text?, limit?", "The kept log lines after the line number 'since': seq, level (error, warn, info, debug), source, text, time, and file, line, column when the text names a place. level: that one and more serious; text: in the text or source; limit: the newest ones. next: the number of the newest line."),
+    ("Log.clear", "", "Forget the kept log lines."),
     ("CSS.extractClass", "nodeId, className", "Make the rule .className from the element's style attribute: the element gets the class and loses the attribute. Returns the rule's styleId; Editor.save writes the rule into a stylesheet file."),
 ];
 
@@ -120,6 +133,7 @@ pub const EVENTS: &[(&str, &str)] = &[
     ("DOM.attributesChanged", "A property of some node changed (after DOM.enable)."),
     ("CSS.styleSheetChanged", "A stylesheet or a live edit changed (after CSS.enable)."),
     ("Overlay.inspectNodeRequested", "The user picked a node in inspect mode: nodeId, and partId when the pick was on a part of a widget."),
+    ("Log.entryAdded", "A log line (after Log.enable): seq, level, source, text, time, and file, line, column when the text names a place."),
 ];
 
 /// A failed call.
@@ -202,6 +216,8 @@ pub struct Versions {
     pub edit: u64,
     /// A part host gave new parts (`Ui::parts_version`).
     pub parts: u64,
+    /// A log line came (the number of the newest one, `logs::version`).
+    pub log: u64,
 }
 
 /// The protocol's state for one [`Ui`].
@@ -232,6 +248,8 @@ pub struct Agent {
     pub(crate) held: rf_util::FastMap<NodeId, std::sync::Arc<rf_util::FastSet<NodeId>>>,
     /// Snapshots and the monitor of the `Memory` domain (memory.rs).
     pub(crate) memory: crate::memory::MemoryState,
+    /// The picture last sent to a remote tool (`Page.captureFrame`, frames.rs).
+    pub(crate) sent: crate::frames::Sent,
 }
 
 /// Reads the parameters of one call.
@@ -523,12 +541,12 @@ fn snapshot(a: &AccessNode, depth: usize, all: bool, out: &mut String) {
 
 impl Agent {
     pub fn new(app: &str) -> Agent {
-        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0), edit: Default::default(), picked_part: None, hover_part: None, asked: Vec::new(), reuse_parts: false, held: Default::default(), memory: Default::default() }
+        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0), edit: Default::default(), picked_part: None, hover_part: None, asked: Vec::new(), reuse_parts: false, held: Default::default(), sent: Default::default(), memory: Default::default() }
     }
 
     /// What tools watch for changes (four numbers to compare).
     pub fn versions(&self, ui: &Ui) -> Versions {
-        Versions { tree: ui.context().structure_version(), props: ui.context().paint_version(), style: ui.style_version(), pick: self.pick_seq, edit: self.edit_version(), parts: ui.parts_version() }
+        Versions { tree: ui.context().structure_version(), props: ui.context().paint_version(), style: ui.style_version(), pick: self.pick_seq, edit: self.edit_version(), parts: ui.parts_version(), log: crate::logs::version() }
     }
 
     /// Input that methods queued (`Input.*`, `Renderfi.click`...): feed it
@@ -666,6 +684,10 @@ impl Agent {
         }
         // memory usage, snapshots and diffs (memory.rs)
         if let Some(done) = self.memory_call(ui, method, params) {
+            return done;
+        }
+        // the animations and their clock (anim.rs), the log (logs.rs)
+        if let Some(done) = self.anim_call(ui, method, params).or_else(|| self.log_call(ui, method, params)) {
             return done;
         }
         // the layout editor's methods, and the methods that write to the markup while it edits
@@ -941,6 +963,44 @@ impl Agent {
             }
 
             "Page.captureScreenshot" => done(self.screenshot(ui, &p)),
+            "Page.captureFrame" => done(self.capture_frame(ui, &p)),
+            "Inspector.getVersions" => {
+                let v = self.versions(ui);
+                let mut j = Json::obj([
+                    ("tree", v.tree.into()),
+                    ("props", v.props.into()),
+                    ("style", v.style.into()),
+                    ("pick", v.pick.into()),
+                    ("edit", v.edit.into()),
+                    ("parts", v.parts.into()),
+                    ("log", v.log.into()),
+                    ("root", node_id(ui.context().root().unwrap_or(NodeId(0)))),
+                    ("picked", node_id(self.picked.unwrap_or(NodeId(0)))),
+                    ("pickMode", self.pick.into()),
+                    ("editing", self.editing().into()),
+                ]);
+                if let Some(part) = &self.picked_part {
+                    j.set("pickedPart", part.as_str());
+                }
+                done(Ok(j))
+            }
+            "Renderfi.getAncestors" => {
+                let node = p.node(ui)?;
+                let ctx = ui.context();
+                let mut nodes = Vec::new();
+                let mut cur = Some(node);
+                let mut top = node;
+                while let Some(n) = cur {
+                    let mut j = Json::obj([("nodeId", node_id(n))]);
+                    if let Some((owner, path)) = ui.part_holding(n) {
+                        j.set("partId", format!("{}/{path}", owner.0));
+                    }
+                    nodes.push(j);
+                    top = n;
+                    cur = ctx.node(n).and_then(|x| x.parent);
+                }
+                done(Ok(Json::obj([("nodes", Json::Arr(nodes)), ("attached", (ctx.root() == Some(top)).into())])))
+            }
             "Page.getLayoutMetrics" => {
                 let (w, h) = ui.viewport();
                 done(Ok(Json::obj([("cssVisualViewport", Json::obj([("clientWidth", w.into()), ("clientHeight", h.into())]))])))

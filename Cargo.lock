@@ -267,6 +267,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-inspect-ui"
+version = "0.1.0"
+dependencies = [
+ "rf-app",
+ "rf-inspect",
+ "rf-inspector",
+ "rf-platform",
+]
+
+[[package]]
 name = "rf-inspector"
 version = "0.1.0"
 dependencies = [

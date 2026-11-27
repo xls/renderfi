@@ -2,6 +2,7 @@
 
 pub mod json;
 pub mod mem;
+pub mod log;
 mod material;
 pub mod time;
 mod mode;

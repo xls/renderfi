@@ -63,6 +63,13 @@ usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
   memory snapshot               take a snapshot (the app keeps the latest 16)
   memory diff [from] [to]       what grew from a snapshot (default: the latest) to another
                                 (default: now), nodes by type and images by name too
+  anim [list [target]]          the transitions and animations (of the target and inside it)
+  anim pause | resume           stop the animation clock, or let it run
+  anim rate <r> | seek <time>   run it at r (0.25: four times slower); move it to a time
+  anim replay [target]          start the animations again (of the target, or all)
+  log [--level L] [text]        the app's log lines (L: error, warn, info, debug)
+  log follow | log clear        print lines as they come; forget them
+  eval <line>                   a console line: $('selector'), or Domain.method {json}
   methods                       every protocol method with its parameters
   call <Method> [json]          any method, with JSON parameters
 
@@ -243,6 +250,105 @@ impl Cli {
 
     fn node_params(&mut self, words: &[String]) -> Result<Json, String> {
         Ok(Json::obj([("nodeId", self.node(words)?)]))
+    }
+
+    /// `anim ...`: the transitions and animations, and their clock.
+    fn anim(&mut self, args: &[String]) -> Out {
+        let what = args.first().map(String::as_str).unwrap_or("list");
+        let rest = &args[args.len().min(1)..];
+        let number = |what: &str| rest.first().and_then(|v| v.parse::<f64>().ok()).ok_or_else(|| format!("anim: {what} is a number"));
+        let (method, params): (&str, Json) = match what {
+            "list" => ("Animation.getAnimations", if rest.is_empty() { Json::Null } else { Json::obj([("nodeId", self.node(rest)?), ("subtree", true.into())]) }),
+            "pause" => ("Animation.pause", Json::Null),
+            "resume" => ("Animation.pause", Json::obj([("paused", false.into())])),
+            "rate" => ("Animation.setPlaybackRate", Json::obj([("playbackRate", number("the rate")?.into())])),
+            "seek" => ("Animation.seek", Json::obj([("time", number("the time")?.into())])),
+            "replay" => ("Animation.replay", if rest.is_empty() { Json::Null } else { self.node_params(rest)? }),
+            other => return Err(format!("anim: no '{other}': list, pause, resume, rate, seek, replay")),
+        };
+        let result = self.call(method, params)?;
+        if self.json {
+            return Ok(result.pretty());
+        }
+        let clock = format!("clock: {:.3}s, rate {}{}", result.get("time").as_f64().unwrap_or(0.0), text_of(result.get("playbackRate")), if result.get("paused").as_bool() == Some(true) { ", paused" } else { "" });
+        let mut out = String::new();
+        for a in result.get("animations").items() {
+            let f = |k: &str| a.get(k).as_f64().unwrap_or(0.0);
+            let src = a.get("source");
+            let place = match (src.get("sourceURL").as_str(), src.get("line").as_u64()) {
+                (Some(file), Some(line)) => format!("  {file}:{line}"),
+                _ => String::new(),
+            };
+            let count = a.get("iterations").as_f64().map_or("infinite".to_string(), |c| c.to_string());
+            out.push_str(&format!(
+                "{} {} {}  {} -> {}  {}s {} delay {}s x{count}  {:.0}% {}{place}  [node {}]\n",
+                text_of(a.get("description")),
+                text_of(a.get("kind")),
+                text_of(a.get("name")),
+                text_of(a.get("from")),
+                text_of(a.get("to")),
+                f("duration"),
+                text_of(a.get("easing")),
+                f("delay"),
+                f("progress") * 100.0,
+                text_of(a.get("playState")),
+                text_of(a.get("nodeId")),
+            ));
+        }
+        out.push_str(&clock);
+        Ok(out)
+    }
+
+    /// `log ...`: the app's log lines; `log follow` prints them as they come.
+    fn log(&mut self, args: &[String]) -> Out {
+        let line = |e: &Json| {
+            let place = match (e.get("file").as_str(), e.get("line").as_u64()) {
+                (Some(f), Some(l)) => format!("  ({f}:{l})"),
+                _ => String::new(),
+            };
+            format!("{:5} {}: {}{place}", text_of(e.get("level")), text_of(e.get("source")), text_of(e.get("text")))
+        };
+        if args.first().map(String::as_str) == Some("follow") {
+            self.call("Log.enable", Json::Null)?;
+            loop {
+                if let Some(e) = self.client.next_event(std::time::Duration::from_secs(1))?
+                    && e.get("method").as_str() == Some("Log.entryAdded")
+                {
+                    println!("{}", line(e.get("params")));
+                }
+            }
+        }
+        let mut params = Json::obj::<&str>([]);
+        let mut words = args.iter();
+        let mut text = Vec::new();
+        while let Some(w) = words.next() {
+            match w.as_str() {
+                "--level" => {
+                    params.set("level", words.next().ok_or("log: --level needs error, warn, info or debug")?.as_str());
+                }
+                "clear" => return self.call("Log.clear", Json::Null).map(|_| "ok".into()),
+                other => text.push(other.to_string()),
+            }
+        }
+        if !text.is_empty() {
+            params.set("text", text.join(" "));
+        }
+        let result = self.call("Log.getEntries", params)?;
+        if self.json {
+            return Ok(result.pretty());
+        }
+        let lines: Vec<String> = result.get("entries").items().iter().map(line).collect();
+        Ok(if lines.is_empty() { "no log lines".into() } else { lines.join("\n") })
+    }
+
+    /// `eval <line>`: a line as the inspector's console reads it.
+    fn eval(&mut self, args: &[String]) -> Out {
+        match rf_inspect::eval::parse(&args.join(" "), None)? {
+            rf_inspect::Eval::Call { method, params, .. } => self.call(&method, params).map(|r| r.pretty()),
+            rf_inspect::Eval::Help => Ok(rf_inspect::eval::HELP.into()),
+            rf_inspect::Eval::Clear => self.call("Log.clear", Json::Null).map(|_| "ok".into()),
+            rf_inspect::Eval::Nothing => Ok(String::new()),
+        }
     }
 
     /// `edit <what> ...`: the layout editor.
@@ -522,8 +628,12 @@ impl Cli {
         if command == "lang" {
             return self.lang(args);
         }
-        if command == "memory" {
-            return self.memory(args);
+        match command {
+            "anim" => return self.anim(args),
+            "log" => return self.log(args),
+            "eval" => return self.eval(args),
+            "memory" => return self.memory(args),
+            _ => {}
         }
         let none = Json::Null;
         let arg = |i: usize, what: &str| args.get(i).map(String::as_str).ok_or_else(|| format!("{command}: {what} is missing (see rf-inspect --help)"));
