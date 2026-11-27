@@ -18,6 +18,7 @@ use rf_platform as pf;
 use std::time::Duration;
 use web_hello::Hello;
 
+// region: app
 struct App {
     hello: Hello,
     window: Option<AppWindow>,
@@ -76,3 +77,4 @@ fn main() {
         std::process::exit(1);
     }
 }
+// endregion
