@@ -970,6 +970,67 @@ vk_struct!(VkSwapchainCreateInfoKHR = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KH
     clipped: VkBool32,
     oldSwapchain: VkSwapchainKHR,
 });
+
+// ---- present scaling (VK_EXT_surface_maintenance1, VK_EXT_swapchain_maintenance1) ----
+// The KHR versions of both extensions have the same numbers and structs.
+
+pub const VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME: &CStr = c"VK_KHR_get_surface_capabilities2";
+pub const VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME: &CStr = c"VK_EXT_surface_maintenance1";
+pub const VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME: &CStr = c"VK_KHR_surface_maintenance1";
+pub const VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME: &CStr = c"VK_EXT_swapchain_maintenance1";
+pub const VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME: &CStr = c"VK_KHR_swapchain_maintenance1";
+pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2: VkStructureType = 1000059000;
+pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR: VkStructureType = 1000119000;
+pub const VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR: VkStructureType = 1000119001;
+pub const VK_STRUCTURE_TYPE_SURFACE_PRESENT_MODE_EXT: VkStructureType = 1000274000;
+pub const VK_STRUCTURE_TYPE_SURFACE_PRESENT_SCALING_CAPABILITIES_EXT: VkStructureType = 1000274001;
+pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT: VkStructureType = 1000275000;
+pub const VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_SCALING_CREATE_INFO_EXT: VkStructureType = 1000275004;
+pub const VK_PRESENT_SCALING_ONE_TO_ONE_BIT_EXT: VkFlags = 0x1;
+pub const VK_PRESENT_GRAVITY_MIN_BIT_EXT: VkFlags = 0x1;
+
+vk_struct!(VkPhysicalDeviceFeatures2 = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 {
+    sType: VkStructureType,
+    pNext: *mut c_void,
+    features: VkPhysicalDeviceFeatures,
+});
+vk_struct!(VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT {
+    sType: VkStructureType,
+    pNext: *mut c_void,
+    swapchainMaintenance1: VkBool32,
+});
+vk_struct!(VkPhysicalDeviceSurfaceInfo2KHR = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR {
+    sType: VkStructureType,
+    pNext: *const c_void,
+    surface: VkSurfaceKHR,
+});
+vk_struct!(VkSurfacePresentModeEXT = VK_STRUCTURE_TYPE_SURFACE_PRESENT_MODE_EXT {
+    sType: VkStructureType,
+    pNext: *mut c_void,
+    presentMode: i32,
+});
+vk_struct!(VkSurfaceCapabilities2KHR = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR {
+    sType: VkStructureType,
+    pNext: *mut c_void,
+    surfaceCapabilities: VkSurfaceCapabilitiesKHR,
+});
+vk_struct!(VkSurfacePresentScalingCapabilitiesEXT = VK_STRUCTURE_TYPE_SURFACE_PRESENT_SCALING_CAPABILITIES_EXT {
+    sType: VkStructureType,
+    pNext: *mut c_void,
+    supportedPresentScaling: VkFlags,
+    supportedPresentGravityX: VkFlags,
+    supportedPresentGravityY: VkFlags,
+    minScaledImageExtent: VkExtent2D,
+    maxScaledImageExtent: VkExtent2D,
+});
+vk_struct!(VkSwapchainPresentScalingCreateInfoEXT = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_SCALING_CREATE_INFO_EXT {
+    sType: VkStructureType,
+    pNext: *const c_void,
+    scalingBehavior: VkFlags,
+    presentGravityX: VkFlags,
+    presentGravityY: VkFlags,
+});
+
 vk_struct!(VkPresentInfoKHR = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR {
     sType: VkStructureType,
     pNext: *const c_void,
@@ -1082,6 +1143,15 @@ vk_functions!(
         vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice: VkPhysicalDevice, surface: VkSurfaceKHR, pSurfaceCapabilities: *mut VkSurfaceCapabilitiesKHR) -> VkResult;
         vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice: VkPhysicalDevice, surface: VkSurfaceKHR, pSurfaceFormatCount: *mut u32, pSurfaceFormats: *mut VkSurfaceFormatKHR) -> VkResult;
         vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice: VkPhysicalDevice, surface: VkSurfaceKHR, pPresentModeCount: *mut u32, pPresentModes: *mut i32) -> VkResult;
+    }
+);
+
+vk_functions!(
+    /// VK_KHR_get_surface_capabilities2, and `vkGetPhysicalDeviceFeatures2`
+    /// (core 1.1) to see whether the GPU has a feature before it is asked for.
+    SurfaceCapabilities2Functions {
+        vkGetPhysicalDeviceSurfaceCapabilities2KHR(physicalDevice: VkPhysicalDevice, pSurfaceInfo: *const VkPhysicalDeviceSurfaceInfo2KHR, pSurfaceCapabilities: *mut VkSurfaceCapabilities2KHR) -> VkResult;
+        vkGetPhysicalDeviceFeatures2(physicalDevice: VkPhysicalDevice, pFeatures: *mut VkPhysicalDeviceFeatures2);
     }
 );
 

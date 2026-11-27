@@ -31,9 +31,13 @@ const MARKUP: &str = r##"<box style="width: 100%; height: 100%; flex-direction: 
 </box>"##;
 
 fn ui() -> Ui {
+    ui_from(MARKUP)
+}
+
+fn ui_from(markup: &str) -> Ui {
     let mut ui = Ui::with_threads(1);
     ui.set_stylesheet("test", SHEET).unwrap();
-    let root = ui.load_markup(MARKUP).unwrap();
+    let root = ui.load_markup(markup).unwrap();
     ui.set_root(root).unwrap();
     ui
 }
@@ -45,12 +49,16 @@ struct App {
 
 impl App {
     fn open(options: AppOptions, virtual_clock: bool) -> App {
+        App::open_ui(options, virtual_clock, ui())
+    }
+
+    fn open_ui(options: AppOptions, virtual_clock: bool, ui: Ui) -> App {
         let mut platform = pf::Platform::headless();
         if virtual_clock {
             platform.set_virtual_clock(FRAME);
         }
         let desc = pf::WindowDesc { width: 400, height: 200, ..Default::default() };
-        let win = AppWindow::open_with(&mut platform, &desc, ui(), None, &options).unwrap();
+        let win = AppWindow::open_with(&mut platform, &desc, ui, None, &options).unwrap();
         let mut app = App { platform, win };
         app.turn();
         app
@@ -166,6 +174,44 @@ fn an_idle_window_gets_no_frame_events() {
     app.platform.inject(pf::Event::PointerMoved { window: app.win.id(), x: 20.0, y: 50.0 });
     assert_eq!(app.turn(), (0, true), "the hover shows without waiting for the display");
     assert!(app.win.clock.stats().latency.is_some(), "the frame had an input to count from");
+}
+
+/// A window that the user makes larger, step by step, while a frame is on
+/// its way to the screen (as during a drag of the window's edge): each new
+/// size is drawn in the same turn of the loop, without waiting for the
+/// display's next frame, and for every frame shown the picture's size, the
+/// window's size and the size the UI was laid out for agree. A frame of
+/// the old size shown in a window of the new size is what the window
+/// system stretches (the "larger ghost").
+fn resize_check(render_thread: bool) {
+    // the root has an id here, to read its layout
+    let mut app = App::open_ui(options(render_thread), true, ui_from(&MARKUP.replacen("<box ", "<box id=\"root\" ", 1)));
+    // an animation runs, so a frame is always on its way
+    app.set_wide(true);
+    assert!(app.frame().1, "the animation's first frame");
+    for (k, (w, h)) in [(420u32, 210u32), (460, 230), (461, 231), (520, 260), (380, 190), (700, 400)].into_iter().enumerate() {
+        app.win.window.set_size(w, h);
+        let (_, drew) = app.turn();
+        assert!(drew, "size {k} ({w}x{h}): drawn in the same turn, not at the next display frame");
+        let (pixels, pw, ph) = app.pixels();
+        assert_eq!((pw, ph), app.win.window.physical_size(), "size {k}: the frame has the window's size");
+        assert_eq!(pixels.len(), (pw * ph) as usize);
+        let root = app.win.ui.find("root").expect("the root");
+        let laid_out = app.win.ui.layout(root).expect("laid out").rect;
+        assert_eq!((laid_out.width, laid_out.height), (w as f32, h as f32), "size {k}: the UI was laid out for the window's size");
+        // and the animation goes on at the display's pace afterwards
+        assert_eq!(app.frame(), (1, true), "size {k}");
+    }
+}
+
+#[test]
+fn a_resized_window_draws_the_new_size_at_once() {
+    resize_check(false);
+}
+
+#[test]
+fn a_resized_window_draws_the_new_size_at_once_with_a_render_thread() {
+    resize_check(true);
 }
 
 /// The bug "animations at half the display rate" (seen on macOS): the

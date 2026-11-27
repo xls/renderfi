@@ -53,10 +53,36 @@ pub struct SwapchainTarget {
     mode: PresentMode,
     /// The last present left its frame out: no image came in time.
     skipped: bool,
+    /// The window system fixes the image size to the window's
+    /// (`currentExtent`: X11, Windows), and may scale an image of another
+    /// size: present scaling is asked for (see `present_scaling`).
+    fixed_size: bool,
+    /// The last swapchain was made with present scaling one to one.
+    one_to_one: bool,
 }
 
 // SAFETY: as for the renderer: plain handles, used through `&mut`.
 unsafe impl Send for SwapchainTarget {}
+
+/// What [`VulkanRenderer::present_frame`] does right before the frame
+/// goes to the window system.
+///
+/// Why: on Wayland the window must say how the compositor shows a buffer
+/// (`wp_viewport`) and which configure the frame answers
+/// (`xdg_surface.ack_configure`) before the commit, and the commit happens
+/// inside `vkQueuePresentKHR`. With `wait`, the GPU has finished the frame
+/// when `before` runs: the compositor (which holds a commit until its
+/// buffer is drawn) then applies the ack and the new buffer together, and
+/// never shows the old frame in a window of the new size.
+#[derive(Default)]
+pub struct PresentHook<'a> {
+    /// Wait until the GPU has drawn the frame before `before` and the present.
+    pub wait: bool,
+    /// Called with the size of the swapchain image (device pixels) right
+    /// before the present. Not called when no image came in time
+    /// ([`SwapchainTarget::skipped`]): then nothing is presented.
+    pub before: Option<&'a mut dyn FnMut(u32, u32)>,
+}
 
 fn missing(what: &str) -> Error {
     Error::Unsupported(format!("{what} is not available in this Vulkan instance or device"))
@@ -71,7 +97,7 @@ impl VulkanRenderer {
         let info = VkWaylandSurfaceCreateInfoKHR { display, surface, ..Default::default() };
         let mut handle = VK_NULL_HANDLE;
         check("vkCreateWaylandSurfaceKHR", unsafe { (fns.vkCreateWaylandSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
-        self.create_window_target(handle)
+        self.create_window_target(handle, false)
     }
 
     /// A target for an X11 window. `display` is the Xlib `Display*` and
@@ -82,7 +108,7 @@ impl VulkanRenderer {
         let info = VkXlibSurfaceCreateInfoKHR { dpy: display, window, ..Default::default() };
         let mut handle = VK_NULL_HANDLE;
         check("vkCreateXlibSurfaceKHR", unsafe { (fns.vkCreateXlibSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
-        self.create_window_target(handle)
+        self.create_window_target(handle, true)
     }
 
     /// A target for a Windows window. `hinstance` is the module handle
@@ -94,11 +120,12 @@ impl VulkanRenderer {
         let info = VkWin32SurfaceCreateInfoKHR { hinstance, hwnd, ..Default::default() };
         let mut handle = VK_NULL_HANDLE;
         check("vkCreateWin32SurfaceKHR", unsafe { (fns.vkCreateWin32SurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
-        self.create_window_target(handle)
+        self.create_window_target(handle, true)
     }
 
     /// Shared by all window systems: check the surface and pick its format.
-    fn create_window_target(&mut self, surface: VkSurfaceKHR) -> Result<SwapchainTarget, Error> {
+    /// `fixed_size`: the window system fixes the image size (X11, Windows).
+    fn create_window_target(&mut self, surface: VkSurfaceKHR, fixed_size: bool) -> Result<SwapchainTarget, Error> {
         let gpu = self.gpu.clone();
         // From here the target owns the surface and frees it on drop.
         let mut target = SwapchainTarget {
@@ -118,6 +145,8 @@ impl VulkanRenderer {
             alpha: false,
             mode: PresentMode::default(),
             skipped: false,
+            fixed_size,
+            one_to_one: false,
         };
         let fns = gpu.surface_fns.as_ref().ok_or_else(|| missing("VK_KHR_surface"))?;
         gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
@@ -179,6 +208,27 @@ impl VulkanRenderer {
         scale: f32,
         clear: u32,
     ) -> Result<(), Error> {
+        self.present_frame(target, list, overlay, fonts, (width, height), scale, clear, &mut PresentHook::default())
+    }
+
+    /// [`VulkanRenderer::present_with_overlay`] with a [`PresentHook`]:
+    /// code that runs right before the frame is given to the window system
+    /// (`vkQueuePresentKHR`, which commits it on Wayland), after the GPU
+    /// work was submitted (or done, with `PresentHook::wait`). `size` is
+    /// the window size in device pixels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn present_frame(
+        &mut self,
+        target: &mut SwapchainTarget,
+        list: &DisplayList,
+        overlay: Option<Overlay>,
+        fonts: &FontCollection,
+        size: (u32, u32),
+        scale: f32,
+        clear: u32,
+        hook: &mut PresentHook,
+    ) -> Result<(), Error> {
+        let (width, height) = size;
         if width == 0 || height == 0 {
             return Ok(()); // a minimized window: nothing to draw
         }
@@ -221,6 +271,14 @@ impl VulkanRenderer {
         };
         self.record(slot, &attachment, list, overlay, fonts, scale, clear)?;
         self.submit(slot, &[target.acquired[slot]], &[target.drawn[image]])?;
+        if hook.wait {
+            // the frame is drawn before the window system hears of it
+            rf_trace::zone!("vk.wait_before_present");
+            gpu.wait_idle();
+        }
+        if let Some(before) = hook.before.as_mut() {
+            before(target.width, target.height);
+        }
         let info = VkPresentInfoKHR {
             waitSemaphoreCount: 1,
             pWaitSemaphores: &target.drawn[image],
@@ -243,6 +301,13 @@ impl SwapchainTarget {
     /// The size of the swapchain images in device pixels (0 before the first frame).
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// True when the swapchain shows an image of another size than the
+    /// window one to one at the top-left corner, never scaled (see
+    /// `present_scaling`). Known after the first frame.
+    pub fn is_one_to_one(&self) -> bool {
+        self.one_to_one
     }
 
     /// How frames go to the display (see [`PresentMode`]; the default is
@@ -296,6 +361,40 @@ impl SwapchainTarget {
             enumerate("vkGetPhysicalDeviceSurfacePresentModesKHR", |n, p| unsafe { (fns.vkGetPhysicalDeviceSurfacePresentModesKHR)(self.gpu.physical_device, self.surface, n, p) })
                 .unwrap_or_default();
         wanted.iter().copied().find(|m| modes.contains(m)).unwrap_or(VK_PRESENT_MODE_FIFO_KHR)
+    }
+
+    /// How an image of another size than the window is shown, when the
+    /// window system lets us say it.
+    ///
+    /// While the user makes a window larger, the window has the new size
+    /// before the frame at that size comes. On Windows (and on X11 with
+    /// some drivers) the last image is then scaled to the new window size:
+    /// for a moment the whole UI looks too large ("a ghost"), then the next
+    /// frame is right. With VK_EXT_swapchain_maintenance1 the swapchain can
+    /// ask for "one to one" at the top-left corner instead: the old image
+    /// keeps its size, and only the new strip at the edge waits for the new
+    /// frame. `None` (the driver's default) when the GPU, the driver or the
+    /// surface cannot do it, and on Wayland, where the window system never
+    /// scales an image by itself (rf-platform sets the viewport, and a
+    /// driver must not make a second viewport for the surface).
+    fn present_scaling(&self, present_mode: i32) -> Option<VkSwapchainPresentScalingCreateInfoEXT> {
+        let fns = self.gpu.surface_caps2_fns.as_ref().filter(|_| self.gpu.present_scaling && self.fixed_size)?;
+        let mut mode = VkSurfacePresentModeEXT { presentMode: present_mode, ..Default::default() };
+        let info = VkPhysicalDeviceSurfaceInfo2KHR { surface: self.surface, pNext: &mut mode as *mut _ as *const c_void, ..Default::default() };
+        let mut scaling = VkSurfacePresentScalingCapabilitiesEXT::default();
+        let mut caps = VkSurfaceCapabilities2KHR { pNext: &mut scaling as *mut _ as *mut c_void, ..Default::default() };
+        let result = unsafe { (fns.vkGetPhysicalDeviceSurfaceCapabilities2KHR)(self.gpu.physical_device, &info, &mut caps) };
+        let chosen = one_to_one_scaling(result == VK_SUCCESS, &scaling);
+        if std::env::var_os("RF_RENDER_LOG").is_some_and(|v| !v.is_empty() && v != "0") {
+            eprintln!(
+                "rf-vulkan: present scaling {} (offered: scaling {:#x}, gravity {:#x} {:#x})",
+                if chosen.is_some() { "one to one, top-left" } else { "left to the driver" },
+                scaling.supportedPresentScaling,
+                scaling.supportedPresentGravityX,
+                scaling.supportedPresentGravityY
+            );
+        }
+        chosen
     }
 
     fn semaphore(&self) -> Result<VkSemaphore, Error> {
@@ -364,7 +463,11 @@ impl SwapchainTarget {
             eprintln!("rf-vulkan: transparent window: composite alpha {how} (offered: {:#x})", caps.supportedCompositeAlpha);
         }
         let old = self.swapchain;
+        let present_mode = self.vk_present_mode();
+        let scaling = self.present_scaling(present_mode);
+        self.one_to_one = scaling.is_some();
         let info = VkSwapchainCreateInfoKHR {
+            pNext: scaling.as_ref().map_or(null(), |s| s as *const _ as *const c_void),
             surface: self.surface,
             minImageCount: image_count,
             imageFormat: self.format.format,
@@ -375,7 +478,7 @@ impl SwapchainTarget {
             imageSharingMode: VK_SHARING_MODE_EXCLUSIVE,
             preTransform: caps.currentTransform,
             compositeAlpha: alpha,
-            presentMode: self.vk_present_mode(),
+            presentMode: present_mode,
             clipped: 1,
             oldSwapchain: old,
             ..Default::default()
@@ -413,5 +516,41 @@ impl Drop for SwapchainTarget {
                 (fns.vkDestroySurfaceKHR)(gpu.instance, self.surface, null());
             }
         }
+    }
+}
+
+/// The present scaling to ask for, from what the surface offers: one to
+/// one at the top-left corner, or `None` when that is not offered (then
+/// the swapchain is made as before, without the struct).
+fn one_to_one_scaling(queried: bool, offered: &VkSurfacePresentScalingCapabilitiesEXT) -> Option<VkSwapchainPresentScalingCreateInfoEXT> {
+    let can = queried
+        && offered.supportedPresentScaling & VK_PRESENT_SCALING_ONE_TO_ONE_BIT_EXT != 0
+        && offered.supportedPresentGravityX & VK_PRESENT_GRAVITY_MIN_BIT_EXT != 0
+        && offered.supportedPresentGravityY & VK_PRESENT_GRAVITY_MIN_BIT_EXT != 0;
+    can.then(|| VkSwapchainPresentScalingCreateInfoEXT {
+        scalingBehavior: VK_PRESENT_SCALING_ONE_TO_ONE_BIT_EXT,
+        presentGravityX: VK_PRESENT_GRAVITY_MIN_BIT_EXT,
+        presentGravityY: VK_PRESENT_GRAVITY_MIN_BIT_EXT,
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn present_scaling_is_one_to_one_at_the_top_left_when_offered() {
+        let all = VkSurfacePresentScalingCapabilitiesEXT { supportedPresentScaling: 0x7, supportedPresentGravityX: 0x7, supportedPresentGravityY: 0x7, ..Default::default() };
+        let chosen = one_to_one_scaling(true, &all).expect("offered");
+        let want = (VK_PRESENT_SCALING_ONE_TO_ONE_BIT_EXT, VK_PRESENT_GRAVITY_MIN_BIT_EXT, VK_PRESENT_GRAVITY_MIN_BIT_EXT);
+        assert_eq!((chosen.scalingBehavior, chosen.presentGravityX, chosen.presentGravityY), want);
+        assert_eq!(chosen.sType, VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_SCALING_CREATE_INFO_EXT);
+        // only stretching, or no top-left gravity, or the query failed: as before
+        let stretch = VkSurfacePresentScalingCapabilitiesEXT { supportedPresentScaling: 0x4, ..all };
+        assert!(one_to_one_scaling(true, &stretch).is_none());
+        let centered = VkSurfacePresentScalingCapabilitiesEXT { supportedPresentGravityX: 0x4, ..all };
+        assert!(one_to_one_scaling(true, &centered).is_none());
+        assert!(one_to_one_scaling(false, &all).is_none());
     }
 }
