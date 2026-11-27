@@ -527,6 +527,14 @@ impl Animator {
         std::mem::take(&mut self.pending)
     }
 
+    /// The nodes that are moving and the styles they move to (with `auto`
+    /// for a size moving to `auto`). An `auto` end is measured with these:
+    /// a body that slides open while its padding grows must be measured
+    /// with the padding it ends with, or the slide stops short and jumps.
+    pub fn ends(&self) -> impl Iterator<Item = (NodeId, &ComputedStyle)> + '_ {
+        self.tracks.keys().filter_map(|n| Some((*n, self.targets.get(n)?)))
+    }
+
     /// The measured border-box size of a pending node: its size tracks get
     /// their end in px, and `cs` gets the values to show now.
     pub fn resolve(&mut self, node: NodeId, size: (f32, f32), cs: &mut ComputedStyle, now: f64) {

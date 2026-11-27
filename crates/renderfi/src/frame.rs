@@ -1905,6 +1905,15 @@ impl FrameState {
         // styles, on the side (the kept layout is not touched)
         let pending = self.animator.take_pending();
         if !pending.is_empty() {
+            // every moving node is measured at its end, not where it is now
+            let mut now_styles: Vec<(usize, ComputedStyle)> = Vec::new();
+            for (id, end) in self.animator.ends() {
+                if let Some(i) = id.index()
+                    && let Some(Some(nl)) = self.layouts.get_mut(i)
+                {
+                    now_styles.push((i, std::mem::replace(&mut nl.style, end.clone())));
+                }
+            }
             let side = RefCell::new(Local::default());
             let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch);
             adapter.side(|cache| L::compute_layout_cached(&mut &adapter, root, viewport, cache));
@@ -1913,6 +1922,11 @@ impl FrameState {
             }
             adapter.place_all(&by_depth(ctx, self.placing.iter().copied()), &self.boxed);
             let side = side.into_inner();
+            for (i, style) in now_styles {
+                if let Some(Some(nl)) = self.layouts.get_mut(i) {
+                    nl.style = style;
+                }
+            }
             // the styles change now: nothing measured with them holds
             self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
             for id in pending {
