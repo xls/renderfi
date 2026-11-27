@@ -634,6 +634,13 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 - Drag items above, below or into another item. A line or a highlight shows where they go, a closed item opens when the pointer rests on it, and the view scrolls near its edges.
 - The toggle icons switch a flag of the row.
 
+**Opening and closing slide.** When an item opens or closes (a click, Left or Right, Shift for the whole subtree, or a drag that rests on it), a gap opens or shuts below it. The rows after the item move with the edge of the gap, and the item's rows fade in or out as the edge passes them. The model changes at once: `tree_visible` and the events see the new rows in the first frame; only the picture slides.
+
+- Only the rows on screen move, by a CSS `transform` and an `opacity`. No row is laid out again, but the rows that come into view. Opening an item with 10,000 children costs no more per frame than opening one with ten: the gap is at most as tall as the view.
+- Opened or closed again while it slides, it turns where it is.
+- `--tree-expand-time` (default `150ms`) and `--tree-expand-easing` (default `ease-out`) on the tree-view, or on `:root`, set the slide. `0` turns it off. With reduced motion (`ui.set_reduced_motion(true)`) it does not slide. It does not slide while rows are dragged.
+- Measured with `cargo run --release -p rf-widgets --example tree_bench` (100,000 items, 90,000 inside the first one): a frame of the slide takes about 65 µs with the built-in rows and 170 µs with a row template of four widgets.
+
 **Events.** The view changes selection, open state, toggles and labels in its own model, and sends the action named by the attribute. `widgets.tree_event(tree)` tells the details while you handle the action:
 
 | `TreeEvent` | meaning |
@@ -894,7 +901,7 @@ Sections that open and shut, like the modeler's property panels.
 | `accordion-section` `open` | the body shows |
 
 - A click on a header, or Enter or Space on the focused header, opens or shuts it. Up/Down move between headers, Home/End go to the ends.
-- The body slides: the widget sets its `height` to 0 when shut and back to `auto` when open, so a `transition` on `height` animates both ways (the default look has one; see [CSS](css.md)). A shut section has the class `closed`.
+- The body slides: the widget sets its `height` to 0 when shut and back to `auto` when open, so a `transition` on `height` animates both ways (the default look has one; see [CSS](css.md)). The slide ends at the body's full height, also when its `padding` slides too, its text wraps or a section inside it is open. A shut section has the class `closed`.
 - The content of a section moves into its `accordion-body`, also content added later.
 - Roles: the header is a `button` with `expanded`; the body is a `region` named by the title.
 
