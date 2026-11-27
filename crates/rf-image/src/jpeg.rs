@@ -21,9 +21,16 @@
 //!
 //! The inverse DCT works in f32 (`jpeg/idct.rs`), so it cannot overflow on
 //! hostile data; it uses SIMD when the CPU has it (`jpeg/simd.rs`).
+//!
+//! Decoding at a smaller size (`DecodeOptions::target`): each 8 x 8 block
+//! becomes 4 x 4, 2 x 2 or 1 x 1 samples, made from its lowest
+//! frequencies (`idct::Reduced`). The entropy decoding is the same, but
+//! the inverse DCT, the upsampling, the colour conversion and the memory
+//! shrink with the square of the scale.
 //! Hierarchical and lossless arithmetic files are not supported.
 
 mod arith;
+mod encode;
 mod idct;
 mod simd;
 
@@ -34,6 +41,8 @@ use crate::provider::{CancelToken, DecodeOptions, DecoderProvider, Source};
 use crate::util::{self, be16, corrupt, opaque, unsupported};
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};
+
+pub use encode::{JpegEncoder, encode};
 
 const FORMAT: &str = "jpeg";
 
@@ -83,7 +92,7 @@ impl DecoderProvider for JpegDecoder {
         if precision(d) <= 8 {
             return Ok(None);
         }
-        let img = decode_pixels::<[u16; 4]>(d, &options.cancel)?;
+        let img = decode_pixels::<[u16; 4]>(d, &options.cancel, None)?;
         let mut deep = DeepImage::new(img.width as u32, img.height as u32, DeepFormat::Rgba16, img.pixels.into_flattened())?;
         if let Some(t) = transform(img.icc.as_deref(), options) {
             t.apply_deep(&mut deep);
@@ -98,7 +107,7 @@ pub fn decode(data: &[u8]) -> Result<ImageBuf> {
 }
 
 pub(crate) fn decode_with(d: &[u8], options: &DecodeOptions) -> Result<ImageBuf> {
-    let img = decode_pixels::<u32>(d, &options.cancel)?;
+    let img = decode_pixels::<u32>(d, &options.cancel, options.target)?;
     let mut out = ImageBuf::new(img.width as u32, img.height as u32, img.pixels)?;
     if let Some(t) = transform(img.icc.as_deref(), options) {
         t.apply(&mut out);
@@ -626,6 +635,7 @@ struct ScanInfo {
 }
 
 /// Geometry of one frame component.
+#[derive(Clone)]
 struct Component {
     id: u8,
     h: usize,
@@ -642,6 +652,7 @@ struct Component {
     sh: usize,
 }
 
+#[derive(Clone)]
 struct Frame {
     width: usize,
     height: usize,
@@ -659,6 +670,23 @@ impl Frame {
     /// Coefficients in one MCU row of component `ci`.
     fn row_len(&self, ci: usize) -> usize {
         self.comps[ci].pbw * self.comps[ci].v * 64
+    }
+
+    /// The image size with `bs` samples per block side (8: full size).
+    fn scaled_size(&self, bs: usize) -> (usize, usize) {
+        ((self.width * bs).div_ceil(8), (self.height * bs).div_ceil(8))
+    }
+
+    /// The frame as the sample stage sees it with `bs` samples per block
+    /// side: the image and component sizes scaled, the block counts kept.
+    fn scaled(&self, bs: usize) -> Frame {
+        let mut f = self.clone();
+        (f.width, f.height) = self.scaled_size(bs);
+        for c in &mut f.comps {
+            c.sw = (f.width * c.h).div_ceil(f.hmax);
+            c.sh = (f.height * c.v).div_ceil(f.vmax);
+        }
+        f
     }
 }
 
@@ -685,7 +713,17 @@ struct Pixels<P> {
     icc: Option<Vec<u8>>,
 }
 
-fn decode_pixels<P: Pixel>(d: &[u8], cancel: &CancelToken) -> Result<Pixels<P>> {
+/// The samples per block side (8, 4, 2 or 1) for an image shown at
+/// `target` (upright): the smallest that still covers it.
+fn block_size(f: &Frame, orientation: Orientation, target: Option<(u32, u32)>) -> usize {
+    let Some(target) = target else { return 8 };
+    let target = if orientation.swaps_axes() { (target.1, target.0) } else { target };
+    let (cw, ch) = crate::resize::cover_size(f.width as u32, f.height as u32, target);
+    [1, 2, 4].into_iter().find(|&bs| (f.width * bs).div_ceil(8) >= cw as usize && (f.height * bs).div_ceil(8) >= ch as usize).unwrap_or(8)
+}
+
+/// `target`: decode at a smaller size that still covers it (`block_size`).
+fn decode_pixels<P: Pixel>(d: &[u8], cancel: &CancelToken, target: Option<(u32, u32)>) -> Result<Pixels<P>> {
     if !d.starts_with(&[0xFF, 0xD8]) {
         return Err(corrupt(FORMAT, "not a JPEG file"));
     }
@@ -738,12 +776,14 @@ fn decode_pixels<P: Pixel>(d: &[u8], cancel: &CancelToken) -> Result<Pixels<P>> 
                 }
                 if scans == 0 && !f.progressive && scan.comps.len() == f.comps.len() {
                     // the whole image in one scan: decode it in the pipeline
+                    let bs = block_size(f, orientation, target);
                     let pixels = if f.arith {
-                        decode_stream::<arith::ArithDecoder<'_>, P>(&st, f, &scan, &mut coefs, d, next, cancel)?
+                        decode_stream::<arith::ArithDecoder<'_>, P>(&st, f, &scan, &mut coefs, d, next, bs, cancel)?
                     } else {
-                        decode_stream::<HuffDecoder<'_>, P>(&st, f, &scan, &mut coefs, d, next, cancel)?
+                        decode_stream::<HuffDecoder<'_>, P>(&st, f, &scan, &mut coefs, d, next, bs, cancel)?
                     };
-                    return Ok(Pixels { width: f.width, height: f.height, pixels, orientation, icc: icc(&icc_parts, f) });
+                    let (width, height) = f.scaled_size(bs);
+                    return Ok(Pixels { width, height, pixels, orientation, icc: icc(&icc_parts, f) });
                 }
                 pos = if f.arith {
                     decode_scan::<arith::ArithDecoder<'_>>(&st, f, &scan, &mut coefs, d, next, cancel)?
@@ -761,8 +801,10 @@ fn decode_pixels<P: Pixel>(d: &[u8], cancel: &CancelToken) -> Result<Pixels<P>> 
     }
     let ready = coef_rows(&f, &mut coefs).into_iter().map(|r| r.map(|c| &*c)).collect();
     let none: &DecodeFn<'_, '_> = &|_, _| Ok(());
-    let pixels = render::<P>(&st, &f, ready, Vec::new(), none, cancel)?;
-    Ok(Pixels { width: f.width, height: f.height, pixels, orientation, icc: icc(&icc_parts, &f) })
+    let bs = block_size(&f, orientation, target);
+    let pixels = render::<P>(&st, &f, ready, Vec::new(), none, bs, cancel)?;
+    let (width, height) = f.scaled_size(bs);
+    Ok(Pixels { width, height, pixels, orientation, icc: icc(&icc_parts, &f) })
 }
 
 /// The ICC profile of an RGB or gray image (profiles of CMYK images are
@@ -1085,6 +1127,7 @@ fn decode_stream<'a, 'c, E: Entropy<'a>, P: Pixel>(
     coefs: &'c mut [Vec<i16>],
     d: &'a [u8],
     pos: usize,
+    bs: usize,
     cancel: &CancelToken,
 ) -> Result<Vec<P>> {
     let l = layout(f, scan);
@@ -1105,7 +1148,7 @@ fn decode_stream<'a, 'c, E: Entropy<'a>, P: Pixel>(
         }
         Ok(())
     };
-    render::<P>(st, f, Vec::new(), groups, &decode, cancel)
+    render::<P>(st, f, Vec::new(), groups, &decode, bs, cancel)
 }
 
 // ---- samples and pixels ------------------------------------------------
@@ -1197,19 +1240,37 @@ enum ColorKind {
 
 /// What the pipeline needs to know besides the data.
 struct Ctx<'f> {
+    /// The frame, scaled to `bs` (`Frame::scaled`).
     f: &'f Frame,
+    /// Per component: the table for the 8 x 8 inverse DCT
+    /// (`idct::scaled_quant`), or with `bs < 8` the plain one.
     quant: Vec<[f32; 64]>,
     color: ColorKind,
+    /// Samples per block side: 8, or 4, 2, 1 for a smaller image.
+    bs: usize,
+    /// The inverse DCT for `bs < 8`.
+    reduced: idct::Reduced,
+}
+
+impl Ctx<'_> {
+    /// Samples in one MCU row of the plane of component `ci`.
+    fn plane_row_len(&self, ci: usize) -> usize {
+        let c = &self.f.comps[ci];
+        c.pbw * c.v * self.bs * self.bs
+    }
 }
 
 /// Run the inverse DCT and colour conversion. `ready` holds coefficient
 /// rows that are already decoded; `groups` are entropy decoded by `decode`
 /// on the worker threads.
-fn render<'c, P: Pixel>(st: &State, f: &Frame, ready: Vec<Row<'c, i16>>, groups: Vec<Group<'c>>, decode: &DecodeFn<'c, '_>, cancel: &CancelToken) -> Result<Vec<P>> {
+/// `bs`: samples per block side (8 for the full size).
+#[allow(clippy::too_many_arguments)]
+fn render<'c, P: Pixel>(st: &State, f: &Frame, ready: Vec<Row<'c, i16>>, groups: Vec<Group<'c>>, decode: &DecodeFn<'c, '_>, bs: usize, cancel: &CancelToken) -> Result<Vec<P>> {
+    let table = |q: &[u16; 64]| if bs == 8 { idct::scaled_quant(q) } else { q.map(|v| v as f32) };
     let quant = f
         .comps
         .iter()
-        .map(|c| st.qt[c.tq].as_ref().map(idct::scaled_quant).ok_or_else(|| corrupt(FORMAT, "missing quantization table")))
+        .map(|c| st.qt[c.tq].as_ref().map(table).ok_or_else(|| corrupt(FORMAT, "missing quantization table")))
         .collect::<Result<_>>()?;
     let nc = f.comps.len();
     let color = match nc {
@@ -1219,7 +1280,8 @@ fn render<'c, P: Pixel>(st: &State, f: &Frame, ready: Vec<Row<'c, i16>>, groups:
         _ if st.adobe == Some(2) => ColorKind::Ycck,
         _ => ColorKind::Cmyk,
     };
-    let ctx = Ctx { f, quant, color };
+    let scaled = f.scaled(bs);
+    let ctx = Ctx { f: &scaled, quant, color, bs, reduced: idct::Reduced::new(bs) };
     if f.precision > 8 { pipeline::<u16, P>(&ctx, ready, groups, decode, cancel) } else { pipeline::<u8, P>(&ctx, ready, groups, decode, cancel) }
 }
 
@@ -1276,12 +1338,13 @@ fn lock<'g, T>(m: &'g Mutex<T>) -> MutexGuard<'g, T> {
 fn pipeline<'c, S: Sample, P: Pixel>(ctx: &Ctx<'_>, ready: Vec<Row<'c, i16>>, mut groups: Vec<Group<'c>>, decode: &DecodeFn<'c, '_>, cancel: &CancelToken) -> Result<Vec<P>> {
     let f = ctx.f;
     let n = f.mcuy;
-    let mut planes: Vec<Vec<S>> = f.comps.iter().map(|c| zeroed(c.pbw * 8 * c.pbh * 8, f.width, f.height)).collect::<Result<_>>()?;
+    let bs = ctx.bs;
+    let mut planes: Vec<Vec<S>> = f.comps.iter().map(|c| zeroed(c.pbw * bs * c.pbh * bs, f.width, f.height)).collect::<Result<_>>()?;
     let mut out: Vec<P> = zeroed(f.width * f.height, f.width, f.height)?;
     {
         let mut free: Vec<Option<RowMut<'_, S>>> = (0..n).map(|_| Some(Default::default())).collect();
         for (ci, p) in planes.iter_mut().enumerate() {
-            for (slot, chunk) in free.iter_mut().zip(p.chunks_mut(f.row_len(ci))) {
+            for (slot, chunk) in free.iter_mut().zip(p.chunks_mut(ctx.plane_row_len(ci))) {
                 if let Some(s) = slot {
                     s[ci] = chunk;
                 }
@@ -1295,7 +1358,7 @@ fn pipeline<'c, S: Sample, P: Pixel>(ctx: &Ctx<'_>, ready: Vec<Row<'c, i16>>, mu
             idct: VecDeque::new(),
             free,
             planes: vec![None; n],
-            bands: out.chunks_mut(f.width * 8 * f.vmax).map(Some).collect(),
+            bands: out.chunks_mut(f.width * bs * f.vmax).map(Some).collect(),
             color: VecDeque::new(),
             error: None,
         };
@@ -1378,12 +1441,17 @@ fn worker<'c, S: Sample, P: Pixel>(sync: &(Mutex<Board<'c, '_, S, P>>, Condvar),
 
 /// Inverse DCT of one MCU row of every component.
 fn idct_row<S: Sample>(ctx: &Ctx<'_>, idct: IdctFn<S>, coefs: &Row<'_, i16>, planes: &mut RowMut<'_, S>) {
+    let bs = ctx.bs;
     for (ci, c) in ctx.f.comps.iter().enumerate() {
-        let stride = c.pbw * 8;
+        let stride = c.pbw * bs;
         let q = &ctx.quant[ci];
-        for (brow, prow) in coefs[ci].chunks_exact(c.pbw * 64).zip(planes[ci].chunks_mut(stride * 8)) {
+        for (brow, prow) in coefs[ci].chunks_exact(c.pbw * 64).zip(planes[ci].chunks_mut(stride * bs)) {
             for (bx, blk) in brow.as_chunks::<64>().0.iter().enumerate() {
-                idct(blk, q, &mut prow[bx * 8..], stride);
+                if bs == 8 {
+                    idct(blk, q, &mut prow[bx * 8..], stride);
+                } else {
+                    ctx.reduced.block(blk, q, &mut prow[bx * bs..], stride);
+                }
             }
         }
     }
@@ -1398,7 +1466,7 @@ fn color_band<S: Sample, P: Pixel>(ctx: &Ctx<'_>, k: usize, near: &[Option<Row<'
     // row y of component ci
     let plane_row = |ci: usize, y: usize| -> &[S] {
         let c = &f.comps[ci];
-        let (rows, stride) = (8 * c.v, c.pbw * 8);
+        let (rows, stride) = (ctx.bs * c.v, c.pbw * ctx.bs);
         let slot = (y / rows + 1).checked_sub(k).filter(|&s| s < 3);
         let local = y % rows;
         slot.and_then(|s| near[s]).and_then(|r| r[ci].get(local * stride..(local + 1) * stride)).unwrap_or(&[])
@@ -1406,10 +1474,10 @@ fn color_band<S: Sample, P: Pixel>(ctx: &Ctx<'_>, k: usize, near: &[Option<Row<'
     let mut tmp: Vec<Vec<S>> = (0..nc).map(|_| vec![S::default(); w]).collect();
     let mut colsum = Vec::new();
     for (i, out) in band.chunks_exact_mut(w).enumerate() {
-        let y = k * 8 * f.vmax + i;
+        let y = k * ctx.bs * f.vmax + i;
         for (ci, c) in f.comps.iter().enumerate() {
             if c.h != f.hmax || c.v != f.vmax {
-                upsample_row(f, c, y, |cy| plane_row(ci, cy), &mut colsum, &mut tmp[ci]);
+                upsample_row(f, c, ctx.bs, y, |cy| plane_row(ci, cy), &mut colsum, &mut tmp[ci]);
             }
         }
         let mut src: [&[S]; 4] = [&[]; 4];
@@ -1421,8 +1489,9 @@ fn color_band<S: Sample, P: Pixel>(ctx: &Ctx<'_>, k: usize, near: &[Option<Row<'
 }
 
 /// Upsample one component row to the full width (`out.len()` samples).
-/// `row(cy)` gives the component's row `cy`.
-fn upsample_row<'b, S: Sample>(f: &Frame, c: &Component, y: usize, row: impl Fn(usize) -> &'b [S], colsum: &mut Vec<u32>, out: &mut [S]) {
+/// `row(cy)` gives the component's row `cy`; `bs` is samples per block side.
+#[allow(clippy::too_many_arguments)]
+fn upsample_row<'b, S: Sample>(f: &Frame, c: &Component, bs: usize, y: usize, row: impl Fn(usize) -> &'b [S], colsum: &mut Vec<u32>, out: &mut [S]) {
     let rx = f.hmax / c.h;
     let ry = f.vmax / c.v;
     let exact = f.hmax.is_multiple_of(c.h) && f.vmax.is_multiple_of(c.v);
@@ -1473,7 +1542,7 @@ fn upsample_row<'b, S: Sample>(f: &Frame, c: &Component, y: usize, row: impl Fn(
         return;
     }
     // Repeat samples.
-    let src = row((y * c.v / f.vmax).min(c.pbh * 8 - 1));
+    let src = row((y * c.v / f.vmax).min(c.pbh * bs - 1));
     if src.is_empty() {
         return;
     }

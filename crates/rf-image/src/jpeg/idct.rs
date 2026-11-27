@@ -105,9 +105,88 @@ pub(super) fn block<S: Sample>(blk: &[i16; 64], q: &[f32; 64], out: &mut [S], st
     }
 }
 
+/// The inverse DCT that makes `n x n` samples (n = 4, 2 or 1) from the
+/// lowest `n x n` frequencies of a block: an image at 1/2, 1/4 or 1/8 of
+/// its size. It is the `n`-point inverse DCT with the scale of the
+/// 8-point one, as libjpeg's reduced transforms: a flat block gives the
+/// same value, and each sample is close to the mean of the 8/n x 8/n
+/// pixels it stands for.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Reduced {
+    n: usize,
+    /// `cos[x][u]`: C(u) / 2 * cos((2x + 1) u pi / 2n), C(0) = 1/sqrt(2).
+    cos: [[f32; 4]; 4],
+}
+
+impl Reduced {
+    pub(super) fn new(n: usize) -> Reduced {
+        let n = n.clamp(1, 4);
+        let mut cos = [[0f32; 4]; 4];
+        for (x, row) in cos.iter_mut().enumerate().take(n) {
+            for (u, c) in row.iter_mut().enumerate().take(n) {
+                let cu = if u == 0 { std::f64::consts::FRAC_1_SQRT_2 } else { 1.0 };
+                *c = (cu / 2.0 * ((2 * x + 1) as f64 * u as f64 * std::f64::consts::PI / (2 * n) as f64).cos()) as f32;
+            }
+        }
+        Reduced { n, cos }
+    }
+
+    /// One block (natural order, quantized; `q` is the plain table) into
+    /// `n` rows of `n` samples of `out`, `stride` apart.
+    pub(super) fn block<S: Sample>(&self, blk: &[i16; 64], q: &[f32; 64], out: &mut [S], stride: usize) {
+        let n = self.n;
+        if out.len() < (n - 1) * stride + n {
+            return;
+        }
+        if n == 1 {
+            out[0] = S::from_f32(blk[0] as f32 * q[0] / 8.0);
+            return;
+        }
+        let c = &self.cos;
+        // across: tmp[v][x] = sum over u of cos[x][u] F(u, v)
+        let mut tmp = [[0f32; 4]; 4];
+        for (v, t) in tmp.iter_mut().enumerate().take(n) {
+            let f: [f32; 4] = std::array::from_fn(|u| if u < n { blk[v * 8 + u] as f32 * q[v * 8 + u] } else { 0.0 });
+            for (x, o) in t.iter_mut().enumerate().take(n) {
+                *o = (0..n).map(|u| c[x][u] * f[u]).sum();
+            }
+        }
+        // down: out[y][x] = sum over v of cos[y][v] tmp[v][x]
+        for y in 0..n {
+            for x in 0..n {
+                out[y * stride + x] = S::from_f32((0..n).map(|v| c[y][v] * tmp[v][x]).sum());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduced_blocks_are_the_means_of_the_full_block() {
+        // a smooth block: the reduced samples are close to the means of
+        // the full transform's pixels they stand for
+        let mut blk = [0i16; 64];
+        (blk[0], blk[1], blk[8], blk[9], blk[2]) = (80, -30, 20, 6, 4);
+        let q = [4u16; 64];
+        let mut full = [0u8; 64];
+        super::block::<u8>(&blk, &scaled_quant(&q), &mut full, 8);
+        let qf = q.map(|v| v as f32);
+        for n in [1usize, 2, 4] {
+            let mut out = [0u8; 16];
+            Reduced::new(n).block::<u8>(&blk, &qf, &mut out, n);
+            let k = 8 / n;
+            for y in 0..n {
+                for x in 0..n {
+                    let mean = (0..k * k).map(|i| full[(y * k + i / k) * 8 + x * k + i % k] as f32).sum::<f32>() / (k * k) as f32;
+                    let got = out[y * n + x] as f32;
+                    assert!((got - mean).abs() <= 3.0, "n {n} ({x}, {y}): {got} vs {mean}");
+                }
+            }
+        }
+    }
 
     /// The inverse DCT straight from its definition, in f64.
     fn reference(f: &[f64; 64]) -> [f64; 64] {
