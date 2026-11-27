@@ -115,6 +115,9 @@ pub struct Options {
     pub hotkey: Option<Hotkey>,
     /// Starts and ends the layout editor. Default: Ctrl+Shift+E.
     pub edit_hotkey: Option<Hotkey>,
+    /// Start the layout editor at the first [`Inspector::frame`]. Default:
+    /// when the app starts in editor mode (`RF_MODE=editor`).
+    pub edit_at_start: bool,
     /// Open at the first [`Inspector::frame`]. Default: when
     /// `RF_INSPECTOR` is `open`, `window` or `panel`.
     pub open_at_start: bool,
@@ -133,6 +136,7 @@ impl Options {
             pick_hotkey: Some(Hotkey::ctrl_shift('c')),
             hotkey: Some(Hotkey::ctrl_shift('i')),
             edit_hotkey: Some(Hotkey::ctrl_shift('e')),
+            edit_at_start: ui.is_editor() && env != "0",
             open_at_start: matches!(&*env, "open" | "window" | "panel"),
             mode: Mode::from_env_value(&env),
         }
@@ -502,8 +506,11 @@ impl Inspector {
     /// to date with the app. Returns true when the app's window must be
     /// drawn again. One branch while the inspector is off or closed.
     pub fn frame(&mut self, app: &mut Ui) -> bool {
-        if !self.options.enabled || (!self.place.open && !self.options.open_at_start && !self.agent.pick_mode() && !self.agent.editing() && self.view.pick_seen == self.agent.versions(app).pick) {
+        if !self.options.enabled || (!self.place.open && !self.options.open_at_start && !self.options.edit_at_start && !self.agent.pick_mode() && !self.agent.editing() && self.view.pick_seen == self.agent.versions(app).pick) {
             return std::mem::take(&mut self.place.app_redraw);
+        }
+        if std::mem::take(&mut self.options.edit_at_start) {
+            self.set_editing(app, true);
         }
         if self.agent.editing() {
             // the handles follow the layout; the docked panel is not edited

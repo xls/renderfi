@@ -8,8 +8,8 @@ It is part of the developer tools ([inspecting.md](inspecting.md)): the same hos
 |---|---|
 | edit an app that uses `rf_app::ToolHost` | press **Ctrl+Shift+E** in the app (a debug build, or `RF_MODE=debug`) |
 | a menu item for it | call `tools.set_editing(&mut ui, on)` (the modeler: View > Edit Layout) |
-| start in editor mode | `RF_MODE=editor ./app` |
-| edit from a script or an AI agent | `rf-inspect edit on`, then `rf-inspect edit ...` |
+| start in editor mode, with the editor on | `RF_MODE=editor ./app` |
+| edit from a script or an AI agent | `rf-inspect edit on`, then `rf-inspect edit ...` (a release build serves the protocol only when the app allows it: the modeler with `--inspect`, see [inspecting.md](inspecting.md)) |
 | write the files | **Save all** in the Changes tab, or `rf-inspect edit save` |
 
 ## Editor mode
@@ -199,6 +199,7 @@ In editor mode each operation parses the text of one file again and changes only
 
 ## Problems
 
+- **`rf-inspect` finds no app.** A release build opens the protocol's socket only when the app says so in code (`tools.allow_inspection(true)`; the modeler and vterm: `--inspect`). The editor in the app's own window (Ctrl+Shift+E) does not need the socket.
 - **"the app is not in editor mode".** Call `Editor.enable` (`rf-inspect edit on`), press Ctrl+Shift+E, or start with `RF_MODE=editor`.
 - **Ctrl+Shift+E does nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_MODE=editor`. Or it does not use `rf_app::ToolHost`.
 - **"was not made from markup".** The node was made in code, or the markup was loaded in release mode (no source positions). Select the element around it, or start the app in debug or editor mode.
