@@ -342,13 +342,17 @@ impl Outbox {
     }
 }
 
+/// Which CSS variables a widget last read: see [`WidgetCx::vars_changed`].
+#[derive(Clone, Default)]
+pub struct VarsStamp(Option<Arc<Vars>>);
+
 /// The widget's view of its node and the UI during a callback.
 pub struct WidgetCx<'a> {
     node: NodeId,
     ctx: &'a Context,
     text: TextEnv<'a>,
     style: Option<&'a ComputedStyle>,
-    vars: Option<&'a Vars>,
+    vars: Option<&'a Arc<Vars>>,
     size: Size,
     scale: f32,
     now: f64,
@@ -455,6 +459,28 @@ impl WidgetCx<'_> {
         self.vars?.get(name).map(|s| s.as_str())
     }
 
+    /// True when the CSS variables at the node may differ from the ones
+    /// `stamp` remembers; `stamp` then remembers the new ones. A widget
+    /// that reads many variables keeps the parsed values and reads them
+    /// again only when this is true, not at every paint:
+    ///
+    /// ```ignore
+    /// if self.skin.is_none() || cx.vars_changed(&mut self.stamp) {
+    ///     self.skin = Some(Skin::read(cx));
+    /// }
+    /// ```
+    pub fn vars_changed(&self, stamp: &mut VarsStamp) -> bool {
+        let same = match (&stamp.0, self.vars) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            stamp.0 = self.vars.cloned();
+        }
+        !same
+    }
+
     /// A CSS variable as a color, or `fallback`.
     pub fn color_var(&self, name: &str, fallback: u32) -> u32 {
         self.var(name).and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(fallback)
@@ -559,6 +585,7 @@ pub struct Painter<'a> {
     dl: &'a mut DisplayList,
     text: TextEnv<'a>,
     images: &'a HashMap<String, Arc<Image>>,
+    vectors: &'a crate::vectors::VectorStore,
     /// Local to window coordinates, with the transforms pushed so far.
     cur: Transform,
     stack: Vec<Transform>,
@@ -778,6 +805,22 @@ impl Painter<'_> {
             }
             None => false,
         }
+    }
+
+    /// An SVG fitted and centered in `rect`: a name registered with
+    /// `Ui::add_svg`, or inline source (`<svg ...>`). `color` is its
+    /// `currentColor`. False: no such image, or the source is broken.
+    /// A skin can hand a widget its icons this way (a CSS variable holds
+    /// the name or the source).
+    pub fn svg(&mut self, src: &str, rect: Rect, color: u32) -> bool {
+        let Ok(v) = self.vectors.get(src) else { return false };
+        let opacity = self.opacity;
+        if self.simple {
+            v.draw(self.dl, self.map(rect), color, opacity);
+        } else {
+            self.turned(|dl| v.draw(dl, rect, color, opacity));
+        }
+        true
     }
 
     /// A canvas drawing with its origin at (x, y).
@@ -1186,7 +1229,7 @@ impl<'a> LayoutHook<'a> {
     fn call<R>(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, size: Size, sizer: Option<&dyn ChildSizer>, f: impl FnOnce(&mut Slot, &mut WidgetCx) -> R) -> Option<(R, Outbox)> {
         let mut slot = self.store.borrow_mut().take(node)?;
         let mut out = Outbox::default();
-        let vars = self.vars.get(node.index()?).and_then(|v| v.as_deref());
+        let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
         let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), sizer, out: &mut out };
         let r = f(&mut slot, &mut cx);
         self.store.borrow_mut().put(slot);
@@ -1270,6 +1313,7 @@ pub(crate) struct PaintHook<'a> {
     store: &'a RefCell<NativeStore>,
     fonts: &'a FontCollection,
     font_set: Option<FontSet>,
+    vectors: &'a crate::vectors::VectorStore,
     now: f64,
     focused: Option<NodeId>,
 }
@@ -1291,9 +1335,9 @@ pub(crate) struct PaintArgs<'a> {
 
 impl<'a> PaintHook<'a> {
     /// None when the UI has no native widget instances.
-    pub(crate) fn new(store: &'a RefCell<NativeStore>, fonts: &'a FontCollection, font_set: Option<FontSet>, now: f64, focused: Option<NodeId>) -> Option<PaintHook<'a>> {
+    pub(crate) fn new(store: &'a RefCell<NativeStore>, fonts: &'a FontCollection, font_set: Option<FontSet>, vectors: &'a crate::vectors::VectorStore, now: f64, focused: Option<NodeId>) -> Option<PaintHook<'a>> {
         let has = store.borrow().has_instances();
-        has.then_some(PaintHook { store, fonts, font_set, now, focused })
+        has.then_some(PaintHook { store, fonts, font_set, vectors, now, focused })
     }
 
     /// A display list is being built: a frame will be shown.
@@ -1332,7 +1376,7 @@ impl<'a> PaintHook<'a> {
                 ctx: a.ctx,
                 text,
                 style: Some(&l.style),
-                vars: a.vars.map(|v| &**v),
+                vars: a.vars,
                 size: Size::new(l.content.width, l.content.height),
                 scale: a.scale,
                 now: self.now,
@@ -1351,7 +1395,7 @@ impl<'a> PaintHook<'a> {
             // nothing shows outside the node's box
             fragment.push_clip(r, radius);
             let cur = [1.0, 0.0, 0.0, 1.0, origin.0, origin.1];
-            let mut painter = Painter { dl: fragment, text, images: a.images, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
+            let mut painter = Painter { dl: fragment, text, images: a.images, vectors: self.vectors, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
             rf_trace::zone!("native.paint");
             slot.widget.paint(&mut cx, &mut painter);
             rf_trace::counter!("native commands", painter.len());
@@ -1469,7 +1513,7 @@ impl Ui {
                 ctx: &self.ctx,
                 text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
                 style: l.map(|l| &l.style),
-                vars: self.frame.vars_of(node).map(|v| &**v),
+                vars: self.frame.vars_of(node),
                 size: l.map_or(Size::default(), |l| Size::new(l.content.width, l.content.height)),
                 scale: self.frame.pixel_scale,
                 now: self.now(),
@@ -1881,7 +1925,7 @@ impl Ui {
             ctx: &self.ctx,
             text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
             style: Some(&l.style),
-            vars: self.frame.vars_of(node).map(|v| &**v),
+            vars: self.frame.vars_of(node),
             size: Size::new(l.content.width, l.content.height),
             scale: self.frame.pixel_scale,
             now: self.now(),

@@ -336,6 +336,8 @@ pub enum PseudoClass {
     Hover,
     Active,
     Focus,
+    /// `:focus-visible`: the focus came from the keyboard or from code, or the node takes text.
+    FocusVisible,
     Disabled,
     Checked,
     /// `:drop-target`: a drag from another app or window is over the node, and it takes the drop.
@@ -544,6 +546,8 @@ pub mod state {
     /// Set for both `invalid` and `user-invalid` validity.
     pub const INVALID: u32 = 256;
     pub const USER_INVALID: u32 = 512;
+    /// `:focus-visible`.
+    pub const FOCUS_VISIBLE: u32 = 1024;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).

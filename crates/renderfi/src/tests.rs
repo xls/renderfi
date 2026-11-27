@@ -3335,3 +3335,73 @@ fn rich_text_copy_and_paste_as_html() {
     ui.set_field_html(a, "<u>new</u> text");
     assert_eq!((text_of(&ui, a).as_str(), ui.field_html(a).as_str()), ("new text", "<u>new</u> text"));
 }
+
+// ---- skins: the `icon` property and :focus-visible --------------------------------
+
+#[test]
+fn css_icon_replaces_the_src_of_an_svg() {
+    let mut ui = Ui::with_threads(1);
+    ui.add_svg("square", SQUARE_ICON).unwrap();
+    ui.add_svg("wide", r#"<svg viewBox="0 0 40 10"><rect width="40" height="10" fill="currentColor"/></svg>"#).unwrap();
+    let root = ui.add(None, "box", "flex-direction: row; align-items: flex-start").unwrap();
+    let a = ui.add(Some(root), "svg", "").unwrap();
+    ui.set(a, "src", "square").unwrap();
+    ui.set(a, "class", "mark").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.layout(a).unwrap().rect.width, 24.0);
+    // a registered name; the node is laid out again with the new graphic
+    ui.set_stylesheet("skin", ".mark { icon: wide }").unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!((ui.layout(a).unwrap().rect.width, ui.layout(a).unwrap().rect.height), (40.0, 10.0));
+    // inline SVG in quotes, and a state that changes the icon
+    ui.set_stylesheet("skin", r#".mark { icon: '<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="currentColor"/></svg>' } .mark:checked { icon: url("wide") }"#).unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.layout(a).unwrap().rect.width, 8.0);
+    ui.set(a, "checked", true).unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.layout(a).unwrap().rect.width, 40.0);
+    // `none` and no sheet: the src again
+    ui.set_stylesheet("skin", ".mark { icon: none }").unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.layout(a).unwrap().rect.width, 24.0);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn focus_visible_matches_keyboard_focus_and_text_fields() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: column">
+                 <box id="a" class="b" focusable="true" style="height: 20"/>
+                 <box id="b" class="b" focusable="true" style="height: 20"/>
+                 <input id="c" class="b" style="height: 20"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_stylesheet("s", ".b { border-width: 0 } .b:focus-visible { border-width: 2 }").unwrap();
+    ui.update(100.0, 100.0);
+    let ring = |ui: &mut Ui, id: &str| {
+        ui.update(100.0, 100.0);
+        let n = ui.find(id).unwrap();
+        ui.layout(n).unwrap().style.paint.border_width
+    };
+    // a press focuses without a ring
+    click(&mut ui, 10.0, 10.0);
+    assert_eq!(ui.focused(), ui.find("a"));
+    assert_eq!(ring(&mut ui, "a"), 0.0);
+    // Tab shows it
+    key(&mut ui, Key::Tab, Modifiers::default());
+    assert_eq!(ring(&mut ui, "b"), 2.0);
+    assert_eq!(ring(&mut ui, "a"), 0.0);
+    // a text field shows it after a press too
+    click(&mut ui, 10.0, 50.0);
+    assert_eq!(ring(&mut ui, "c"), 2.0);
+    assert_eq!(ring(&mut ui, "b"), 0.0);
+    // focus from code shows it
+    let a = ui.find("a");
+    ui.focus(a);
+    assert_eq!(ring(&mut ui, "a"), 2.0);
+}
