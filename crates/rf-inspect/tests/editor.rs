@@ -183,7 +183,7 @@ fn the_pointer_edits_through_the_agent() {
     // a click on the bar's free room selects it; its handles are marks of the app's frame
     let (x, y) = (b.x + b.width - 30.0, b.y + b.height / 2.0);
     assert!(a.edit_event(&mut ui, &press(x, y)) && a.edit_event(&mut ui, &release(x, y)));
-    assert_eq!(call(a, &mut ui, "Editor.getState", &[]).get("selection").items(), [bar.clone()]);
+    assert_eq!(call(a, &mut ui, "Editor.getState", &[]).get("selection").items(), std::slice::from_ref(&bar));
     let handles = call(a, &mut ui, "Editor.getHandles", &[]);
     let height = handles.get("handles").items().iter().find(|h| h.get("kind").as_str() == Some("height")).expect("the height handle").clone();
     assert!(!ui.marks().is_empty());

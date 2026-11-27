@@ -2,7 +2,7 @@
 //! agent, as JSON) and the nodes that show it.
 
 use crate::{ACTION_PREFIX, STYLE};
-use renderfi::{Action, Builder, Error, Input, Modifiers, NodeId, PointerButton, Ui, atoms};
+use renderfi::{Action, Builder, Error, Input, Modifiers, NodeId, PointerButton, STYLE_CATEGORIES, Ui, atoms};
 use rf_inspect::{Agent, Json, Versions};
 use rf_tool::Placement;
 use std::collections::HashSet;
@@ -53,8 +53,6 @@ pub(crate) enum Tab {
 
 const TABS: [(Tab, &str); 7] = [(Tab::Styles, "Styles"), (Tab::Computed, "Computed"), (Tab::Layout, "Layout"), (Tab::Access, "Access"), (Tab::Props, "Props"), (Tab::Palette, "Palette"), (Tab::Changes, "Changes")];
 
-/// The style categories: the Props tab leaves these properties to Styles.
-const STYLE_CATEGORIES: [&str; 7] = ["Layout", "Flex", "Grid", "Appearance", "Text", "Animation", "Scrolling"];
 
 /// What a node of the panel does when it is clicked or edited. The node's
 /// id is `ins-r<index>` into the list of these.
@@ -327,7 +325,7 @@ impl View {
             let over_panel = self.nodes.is_some_and(|n| ui.hit_test(a.x, a.y).is_some_and(|hit| tree.is_ancestor(n.panel, hit)));
             // a drag: the tree row under the pointer
             let mut over_row = None;
-            let mut cur = Some(a.target).filter(|_| a.event.starts_with("drag"));
+            let mut cur = a.event.starts_with("drag").then_some(a.target);
             while let Some(n) = cur {
                 if let (Some(Ref::Select(node)), Some(r)) = (self.ref_of(ui, n), ui.screen_rect(n)) {
                     over_row = Some((*node, ((a.y - r.y) / r.height.max(1.0)).clamp(0.0, 1.0)));

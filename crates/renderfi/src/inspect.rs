@@ -198,8 +198,8 @@ fn css_text(ui: &Ui, v: &Value) -> String {
 }
 
 /// The categories of the properties that CSS sets (the others are
-/// attributes: ids, events, behaviour).
-const STYLE_CATEGORIES: [&str; 7] = ["Layout", "Flex", "Grid", "Appearance", "Text", "Animation", "Scrolling"];
+/// attributes: ids, events, behaviour). Tools list the two apart.
+pub const STYLE_CATEGORIES: [&str; 7] = ["Layout", "Flex", "Grid", "Appearance", "Text", "Animation", "Scrolling"];
 
 impl Ui {
     // ---- the mode ------------------------------------------------------------------

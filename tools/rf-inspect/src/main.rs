@@ -190,11 +190,11 @@ impl Cli {
     fn edit(&mut self, args: &[String]) -> Out {
         let what = args.first().map(String::as_str).ok_or("edit: say what to do: on, off, state, select, move, copy, insert, delete, wrap, unwrap, attr, style, class, component, markup, palette, diff, save, revert, undo, redo, export")?;
         let rest = &args[1..];
-        // `<a> into <b> [before <c>]`
-        let places = |rest: &[String]| -> Result<(Vec<String>, Vec<String>, Vec<String>), String> {
+        // `<a> into <b> [before <c>]`: the three parts
+        let places = |rest: &[String]| -> Result<[Vec<String>; 3], String> {
             let into = rest.iter().position(|w| w == "into").ok_or_else(|| format!("edit {what}: say where: ... into <target> [before <target>]"))?;
             let before = rest.iter().position(|w| w == "before").filter(|b| *b > into).unwrap_or(rest.len());
-            Ok((rest[..into].to_vec(), rest[into + 1..before].to_vec(), rest.get(before + 1..).unwrap_or_default().to_vec()))
+            Ok([rest[..into].to_vec(), rest[into + 1..before].to_vec(), rest.get(before + 1..).unwrap_or_default().to_vec()])
         };
         let (method, params): (&str, Json) = match what {
             "on" => ("Editor.enable", Json::Null),
@@ -225,7 +225,7 @@ impl Cli {
                 ("DOM.wrapNodes", p)
             }
             "move" | "copy" | "insert" => {
-                let (first, into, before) = places(rest)?;
+                let [first, into, before] = places(rest)?;
                 let mut p = Json::obj([("targetNodeId", self.node(&into)?)]);
                 if !before.is_empty() {
                     p.set("insertBeforeNodeId", self.node(&before)?);

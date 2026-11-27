@@ -1,7 +1,7 @@
 //! The palette: what can be put into a UI, read from the type registry
 //! (reflection), with the app's markup components.
 
-use renderfi::{Kind, Ui, Value};
+use renderfi::{Kind, STYLE_CATEGORIES, Ui, Value};
 
 /// One property of a palette entry's type.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,13 +27,10 @@ pub struct PaletteEntry {
     pub doc: String,
     /// The markup that is inserted.
     pub markup: String,
-    /// The type's own properties (not the styles every element has).
+    /// The type's own properties (not the style properties, which every
+    /// element has).
     pub props: Vec<PaletteProp>,
 }
-
-/// The categories of the style properties: every element has them, so
-/// the palette does not list them per type.
-const STYLE_CATEGORIES: [&str; 7] = ["Layout", "Flex", "Grid", "Appearance", "Text", "Animation", "Scrolling"];
 
 /// Types that only work inside something else, or are no elements of
 /// their own.
