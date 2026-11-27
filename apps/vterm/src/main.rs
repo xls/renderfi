@@ -140,10 +140,20 @@ fn main() {
     let send = |bytes: &[u8]| {
         writer.send(bytes);
     };
-    // the profiler: Ctrl+Shift+P shows it over the terminal or in its own window
-    let mut profiler = rf_app::ProfilerHost::new(&mut ui).expect("profiler");
+    // the developer tools: Ctrl+Shift+P shows the profiler; in debug mode
+    // (RF_MODE=debug) Ctrl+Shift+C picks an element for the inspector and
+    // `rf-inspect` can look into the terminal
+    let mut tools = rf_app::ToolHost::new(&mut ui).expect("tools");
+    // a release build can be inspected only when started with --inspect
+    tools.allow_inspection(std::env::args().any(|a| a == "--inspect"));
+    tools.set_app_name("vterm");
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
+    // the render thread and the present mode, as the environment asks
+    renderer = renderer.with_options(&platform, ui.render_threads(), &rf_app::AppOptions::default());
+    // frames follow the display; the program's output between two frames
+    // is fed at once and shown in one frame
+    let mut clock = rf_app::FrameClock::new();
     let mut force = true;
     let mut blink_at = Instant::now() + BLINK;
     let mut blink_on = true;
@@ -159,11 +169,18 @@ fn main() {
         let timeout = if pending {
             Some(Duration::ZERO)
         } else {
-            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), profiler.timeout(&ui)].into_iter().flatten().min()
+            [clock.timeout(), blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), tools.timeout(&ui)]
+                .into_iter()
+                .flatten()
+                .min()
         };
-        for event in platform.wait_events(timeout) {
-            if profiler.event(&mut ui, &event) {
-                // (the profiler's own window never makes the terminal draw)
+        // (input sent by tools such as rf-inspect comes with the events)
+        for event in tools.events(&window, platform.wait_events(timeout)) {
+            if clock.event(window.id(), &event) {
+                continue; // the display's frame events
+            }
+            if tools.event(&mut ui, &event) {
+                // (a tool's own window never makes the terminal draw)
                 force |= event.window() == window.id();
                 continue;
             }
@@ -313,6 +330,14 @@ fn main() {
         }
         vt.view.set_blink(blink_on || !blinking);
 
+        // (the profiler's own window draws by itself)
+        force |= tools.frame(&mut platform, &renderer, &mut ui);
+        // May the window draw now? While a frame is on its way to the
+        // screen, the output is only fed (above); the display's next frame
+        // event wakes the loop and one frame shows all of it.
+        if !clock.begin(&mut window, &mut renderer, &mut ui) {
+            continue;
+        }
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let (lw, lh) = (pw as f32 / scale, ph as f32 / scale);
@@ -325,18 +350,20 @@ fn main() {
         let synced = vt.sync(&mut ui);
         vt.update_access(&mut ui, access.is_active()); // the screen as text for screen readers (nothing while none runs)
         let sync_us = t_sync.elapsed().as_micros();
-        let profiler_changed = profiler.frame(&mut platform, &renderer, &mut ui);
-        let drew = ui.needs_render(lw, lh) || profiler_changed || force;
+        let drew = ui.needs_render(lw, lh) || force;
         rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
+            clock.end(&mut window, &mut renderer, &ui, false);
             continue;
         }
         let layout = ui.stats();
         force = false;
         let t = Instant::now();
-        if let Err(e) = profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
+        if let Err(e) = tools.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
+        clock.end(&mut window, &mut renderer, &ui, true);
+        force |= renderer.take_skipped();
         // the input method's candidate list goes next to the cursor
         if let Some(r) = ui.ime_area() {
             window.set_ime_cursor_area(r.x, r.y, r.width, r.height);

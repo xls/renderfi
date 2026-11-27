@@ -27,11 +27,16 @@ unsafe extern "C" {
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {
     pub static NSDefaultRunLoopMode: Id;
+    /// The default mode and the modes of AppKit's own loops (a window is
+    /// resized, a menu is open).
+    pub static NSRunLoopCommonModes: Id;
 }
 
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {
     pub static kCAGravityTopLeft: Id;
+    /// The clock of `CADisplayLink` times, in seconds.
+    pub fn CACurrentMediaTime() -> f64;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -103,6 +108,10 @@ pub const STYLE_TITLED: NSUInteger = 1;
 pub const STYLE_CLOSABLE: NSUInteger = 2;
 pub const STYLE_MINIATURIZABLE: NSUInteger = 4;
 pub const STYLE_RESIZABLE: NSUInteger = 8;
+pub const STYLE_FULL_SCREEN: NSUInteger = 1 << 14;
+pub const STYLE_FULL_SIZE_CONTENT_VIEW: NSUInteger = 1 << 15;
+/// `NSWindowTitleHidden`.
+pub const TITLE_HIDDEN: isize = 1;
 
 /// `NSBackingStoreBuffered`.
 pub const BACKING_BUFFERED: NSUInteger = 2;

@@ -53,6 +53,8 @@ rf-render       display list → backend
 rf-platform (optional)  windows, input, IME, per OS
 rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
 rf-testkit (tests)      headless UI test driver: locators, input, waits, goldens
+rf-inspect (tools)      the inspection and automation protocol: agent, socket server, client
+rf-tool, rf-inspector   what tools in an app share; the inspector panel (rf-profiler is the other tool)
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 ```
@@ -73,10 +75,16 @@ rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 
 ### 2.2 Runtime reflection is the backbone
 
-Every node type, property, event and command is described at runtime.
-Built-in types come from the spec (`spec/renderfi.rfspec` → `rf-core/src/builtin.rs`).
-Native code or scripts register more with `register_type` (`rfRegisterType`
-later). A registered type is indistinguishable from a built-in one.
+Every node type, its properties and the events it sends are described at
+runtime. Built-in types come from the spec (`spec/renderfi.rfspec` →
+`rf-core/src/builtin.rs`): `prop` lines give properties (kind, default,
+flags, category, docs) and `event` lines give events (the action event
+name, the handler property that holds the action name, and the payload
+kind). From C: `rfGetTypeInfo`, `rfGetPropertyInfo`, `rfGetEventInfo`.
+Native code or scripts register more with `register_type` (`rfRegisterType`,
+with `RfEventDesc` for the names a native widget emits). A registered type
+is indistinguishable from a built-in one. Commands (actions a node accepts,
+like the accessibility actions) are not reflected yet.
 
 The C ABI is **generic**: `rfSetProperty(node, atom, value)` rather than one
 function per property. As a result:
@@ -115,9 +123,13 @@ Creating and modifying widgets at runtime does not mean every widget is locked.
   create nodes of any type registered so far (`rfCreateNode`, `rfFindType`
   and the other reflection functions see the same snapshot). Hot reload
   replaces a type at a frame boundary and keeps its id.
-- **Inside a frame** the work is parallel: after changes are applied the tree is
-  read-only, so styles, text, layout and paint recording can run on workers
-  without locks. fatmap already renders deterministically on all cores.
+- **Inside a frame** the tree is read-only after the changes are applied, so
+  the work could be shared out without locks. Today styles, text shaping,
+  layout and paint recording run on the owner thread, one after the other.
+  What runs in parallel: the CPU renderer (fatmap rasterizes on all cores,
+  deterministically), image decoding and network loads (worker pools), the
+  text layout of very long text fields (split over threads), and the scan of
+  system fonts. GPU backends draw on the GPU.
 
 Every C function has a thread annotation in the spec (`free`, `any` or
 `owner`). A call on the wrong thread returns `RF_ERROR_WRONG_THREAD`, never
@@ -641,6 +653,14 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   hidden. Everything after layout (paint, hit testing, focus,
   accessibility, scrolling) sees ordinary node boxes. A size that depends
   on children is measured again in every layout pass.
+  `Children::place_clipped` also cuts a child at a rectangle (a cell
+  under a sticky header): the clip is kept in the child's `NodeLayout`
+  from its own corner, so it moves with the child; paint pushes it, hit
+  tests stop at it, and a child cut away whole (or not placed) is not in
+  the accessibility tree. `AccessBuilder::embed(child)` puts a child's
+  accessibility nodes inside one of the widget's own (a widget in a
+  table cell). The wheel over a child goes to the native widget above it
+  when no scroll container is between.
 - **Input method.** A widget that edits text gives its caret area
   (`set_ime_area`, local). `Ui::ime_area` maps it to the window through
   scrolling and transforms, the opposite way of pointer events.
@@ -947,8 +967,188 @@ without old quirks such as floats or table layout.
 - **Also now:** `direction`, `unicode-bidi`, `text-align: start | end |
   left | right`, the `dir` attribute and the four `-inline-start` /
   `-inline-end` margins and paddings (§2.5, §5.4).
-- **Planned:** CSS Nesting; units `em`, `rem`, `vw`, `vh`; per-side borders.
-- **Deviation:** border-box sizing everywhere (§2.5).
+- **Planned:** CSS Nesting; per-side borders (the effects work).
+- **Deviation:** border-box sizing by default (§2.5); `box-sizing:
+  content-box` asks for the web's default.
+
+#### 2.6.1 The web layer (2026-11-27)
+
+The goal: a web developer writes the CSS and HTML they know and it works.
+The user's decision on scope: "as close to HTML as we can, without old
+legacy stuff like tables". So there is no table layout and there are no
+floats; Grid and Flex do that work. The guide lists what is left
+(css.md, "What is not supported") and has a porting page.
+
+Rules for the whole layer: a feature costs nothing in a document that
+does not use it, and every layout feature is in the random differential
+tests (incremental equals a full update, bit for bit) of rf-layout and
+renderfi.
+
+- **Units and math.** `em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `ch`, `ex`
+  (`ch` and `ex` are half an em), `calc()` over all of them, `min()`,
+  `max()`, `clamp()`.
+  - A length keeps its unit as a value (`LengthUnit`). It becomes px when
+    the style is computed (`Length::resolve` with a `LenEnv`: the font
+    size, the root font size, the window). Layout sees px and percent only.
+  - The font size and the text color are applied first, so `em` and
+    `currentColor` in the other values read them.
+  - Math that needs more than "percent plus px" (`min(100%, 40rem)`) is an
+    entry in a table for the whole program; the length holds its number,
+    so `Length` and `Dimension` stay small and `Copy`
+    (`LengthUnit::Expr`, `Dimension::Expr`). Layout works it out where it
+    resolves the dimension. The tables only grow, by one entry per
+    different expression.
+  - The frame notes which kinds of units styles used. A window resize
+    restyles every node only when a viewport unit is in use; without one
+    it restyles the root, as before.
+  - Number properties (`font-size`, `gap`, `border-width` ...) take
+    lengths too; a percentage is a share for `opacity`, `font-size` and
+    `line-height`. `line-height: 20px` is 20 px.
+- **Colors.** All CSS names, `hsl()`, `hwb()`, `color-mix(in srgb)`,
+  `currentColor` (kept as a keyword until the style is computed).
+- **Shorthands** are split into longhands when a sheet is parsed
+  (`rf-markup/src/shorthand.rs`), so the cascade is right per longhand.
+  - `margin`, `padding`, `gap` and `overflow` were properties before and
+    stay properties (code sets them). The rule index splits them only when
+    some sheet declares one of their longhands; a sheet without longhands
+    pays nothing. A value the property cannot hold (`margin: 0 auto`) is
+    split when the frame converts it.
+  - A shorthand with `var()` cannot be split early: each longhand holds
+    the whole shorthand and is split after the substitution.
+- **Selectors.** `+`, `~`, `:not()`, `:is()`, `:where()`, `:has()`,
+  the `:nth-*` family, `:only-child`, `:empty`, attribute operators,
+  `:focus-within`, `:focus-visible`, `:placeholder-shown`.
+  - Some selectors make a change in one node matter outside its subtree.
+    The index records which kinds exist (`StyleIndex::reach`); the frame
+    widens a restyle only then: the later siblings for `+` and `~`, all
+    siblings for `:nth-child(of S)`, and for `:has()` every ancestor that
+    fits the compound the `:has()` is written on, with its subtree.
+  - `:has()` is the costly one: write it on a narrow compound
+    (`.card:has(...)`, not `*:has(...)`).
+- **`::before` and `::after`** are real child nodes (`pseudo-before`,
+  `pseudo-after`), made after the style pass for the nodes that were
+  styled, and only when a sheet has such a rule. They get their style
+  through the normal cascade (the rule matches the generated node under
+  its host). Selectors do not count them. Creation order is by node id, so
+  an incremental and a full update make the same nodes.
+- **Stacking.** `z-index` makes layers inside a stacking context:
+  negatives, then tree order, then 0 and sticky, then positives. Hit tests
+  walk the same order backwards. With no z-index, fixed or sticky node the
+  paint and hit walks are the plain tree walk they were. Differences from
+  CSS: `z-index` works on every node, and a positioned node without one
+  stays in tree order.
+- **`position: fixed`** is placed against the root's space and drawn from
+  the window's corner, outside its ancestors' clips and scroll offsets.
+  **`position: sticky`** stays in the flow and is shifted only when drawn,
+  so scrolling lays out nothing.
+- **`visibility`**, `overflow: auto` (the same as `scroll`: bars show only
+  when needed) and `clip` (the same as `hidden`). A box has one overflow
+  mode: the stronger of `overflow-x` and `overflow-y`.
+- **Flex and sizes.** `order` (layout order only; paint, hits and Tab stay
+  in tree order), `align-items: baseline` (`LayoutTree::baseline`),
+  `wrap-reverse`, `aspect-ratio`, `box-sizing`, and `min-content`,
+  `max-content`, `fit-content` for `width`, `height` and `flex-basis`. A
+  result that was asked with a baseline, or of a box sized by its content,
+  never counts as a fixed relayout boundary.
+- **Columns.** `column-count`, `column-width`, `column-span: all`,
+  `column-fill`, `column-rule`. A break comes only between two children:
+  every child keeps one real rect, which painting, hit tests, carets and
+  selection need. A run of paragraphs flows; one long text node does not.
+  Text that breaks inside a node needs a fragment list per text node and
+  is left for later.
+- **Text.** `text-decoration` (drawn per line and per piece, from the
+  font's own metrics), `text-overflow: ellipsis`, `text-transform`,
+  `white-space: pre-wrap | pre-line | break-spaces`, `word-break`,
+  `overflow-wrap`, `text-indent`, `vertical-align` (`sub`, `super`,
+  lengths), `font-variant-numeric: tabular-nums` (digits get the width of
+  the widest digit; the font's `tnum` glyphs are not used yet).
+  `TextStyle` is copied and compared for every node, so the rare values
+  (indent, decoration color and thickness) sit in a shared table behind a
+  `u16` (`TextStyle::rare()`).
+- **Cascade.** `@layer` is part of the rule sort key, so it costs nothing
+  when rules are matched. `@supports` is answered once, when the sheets
+  are indexed. `inherit` copies the parent's computed value for the text
+  properties and re-applies the parent's declared value for the rest;
+  `initial` is the default of the base type `node`; `revert` is the node
+  type's own default. `@property` gives a variable an initial value and
+  `inherits`; it does not animate yet.
+- **`@container`.** A style now depends on a layout result. The scheme:
+  styles use the container sizes of the last layout; after layout, a
+  container whose size changes what a query says marks the nodes inside,
+  and style and layout run again in the same update, at most 8 rounds. A
+  full update iterates the same way, so it reaches the same result. A
+  container has size containment in layout (`Style::contain`): its size
+  never depends on the styles inside it, which is what makes the loop end.
+  A resize that crosses no threshold costs nothing extra.
+- **The HTML preset** (`<link rel="preset" href="html">` or
+  `Ui::use_html_preset`, `renderfi/src/html.rs`): the HTML element names
+  as derived types with a user-agent sheet in its own `@layer`, so every
+  app rule wins. Without the preset nothing is registered.
+  - Inline content is sorted out when markup is loaded: text and inline
+    elements written straight in a block become one `text` node; a block
+    between them splits it. Nested spans are made flat.
+  - `table` elements are on Grid: each `tr` is a grid row and `colspan` is
+    a grid span. `rowspan` needs `display: contents` and is not done.
+  - List markers are real children (`li-marker`).
+  - No root font size or colors are set: the page takes the app's theme.
+
+Three things keep the style pass cheap with all of this in it:
+
+- **Shared cascade results.** Nodes of one type that match the same rules
+  under the same variables get the same values. The frame finds the
+  matching rules of a node (`StyleIndex::matching_into`), and looks the
+  list up before it sorts declarations, replaces `var()` and converts
+  values (`StyleIndex::cascade_matched`). A toolbar of buttons or the
+  rows of a list do that work once. Nodes with their own variables then
+  share one variable map, so their children share results too. A value
+  read from a node above (`inherit` on a property that is re-read) is
+  never shared. The table is emptied when the style index is made again.
+- **Name lists are kept.** Selector matching needs the names of types
+  and atoms by number. They were collected again for every update and
+  every state change (about 3 us each, more than a hover costs); now
+  they are made again only when a type or an atom is new.
+- **One pass for the properties every node is asked for** (`transition`,
+  `animation`, `cursor`, `inert`, `pointer-events`, `disabled`, `modal`):
+  one walk over the sheet's values and the node's own, and the type's
+  defaults kept per type.
+
+Measured (release; `before` is the commit before the web layer, built as
+a second binary; old and new binaries run in turns, best of 5 to 8
+rounds each; the machine was loaded by other builds, so about 3% is
+noise):
+
+| Step | Before the web layer | After |
+|---|---|---|
+| Modeler: everything again | 1.338 ms | 1.319 ms |
+| of which cascade and styles / flex / text | 1008 / 186 / 122 us | 975 / 191 / 131 us |
+| Modeler: window one pixel wider | 47.6 us | 37.3 us |
+| Modeler: hover move, with display list | 12.8 us | 7.8 us |
+| Modeler: click | 104.8 us | 71.8 us |
+| Timeline: hover over keys (whole step) | 63 us | 48 us |
+| Timeline: scrub the playhead (layout / display list / step) | 77 / 57 / 197 us | 74 / 54 / 191 us |
+| Timeline: pan | 53 / 62 / 165 us | 48 / 60 / 157 us |
+| Timeline: zoom | 148 / 62 / 262 us | 142 / 60 / 258 us |
+| Timeline: drag a key | 7 / 61 / 124 us | 3 / 60 / 120 us |
+| Terminal, full lines: flex / text / display list | 333 / 21 / 75 us | 325 / 20 / 80 us |
+| Terminal, typing: UI CPU | 365 us | 339 us |
+| Tree view: wheel step | 63.9 us | 52.2 us |
+| Tree view: click on a plain box | 21.7 us | 8.3 us |
+| Tree view: click to select | 68.2 us | 40.3 us |
+| Tree view: key down/up | 49.4 us | 41.8 us |
+
+What is still slower than before the web layer:
+
+- Flex and text inside a full restyle: about 3% and 7% (5 and 9 us of
+  1.3 ms). The cause was not found; the style part more than pays for it.
+- The terminal with 50 color runs per row (3201 nodes, every row new in
+  every frame): in the bench, where a CPU render of the whole window
+  runs between two frames, text is about 14% and the display list about
+  20% slower (238 to 272 us, 341 to 414 us). In a long run of the same
+  frames without the render in between they are 3.7% and 2% slower
+  (187 to 194 us, 228 to 233 us). So the cost shows when the caches are
+  cold: a node's layout record grew (the computed style from 536 to 584
+  bytes, the whole record from 728 to 792). Making the record smaller
+  is the open work.
 
 ### 2.7 The timeline (rf-timeline)
 
@@ -1040,7 +1240,202 @@ box, so moving it lays out one node.
 - **A native widget** (§2.4.4): one node that measures, paints and
   handles input itself, for content too large or too free for nodes.
 
+A **markup component** (§2.8.1) is the first way made reusable: a node
+type whose look is a template in markup. It can take the second or third
+way's code too: `Widgets::attach_composite`, or `base=` a native type.
+
 Guide: `docs/guide/widgets.md`, "Composite widgets".
+
+### 2.8.1 Markup components (`renderfi/src/component.rs`)
+
+`<component name="card" props="title count:int=0" actions="visit">` with
+a template, used as `<card title="Mars">...</card>`. Guide:
+`docs/guide/components.md`.
+
+- **A real type.** Defining a component goes through `Context::add_type`
+  (the path of `rfRegisterType`): props are reflected properties with
+  kinds and defaults, actions are `on-<name>` properties and reflected
+  events, other attributes of `<component>` (`role`, `focusable`,
+  `class`...) are new defaults of the base type's properties. So CSS,
+  reflection, the inspector, accessibility, rf-testkit and the C API need
+  nothing new. `TypeInfo::component` marks the type.
+- **A prototype, copied.** The template is built once with the normal
+  markup builder (so every markup rule holds), then snapshotted into
+  prepared nodes: type, converted and sorted properties, children, data
+  bindings to replay. An instance is `Context::create_prepared` per node:
+  no parsing, no coercion. 10,000 cards load in 15 ms against 44 ms for
+  the same trees written out in markup.
+- **Bindings.** `{prop}` in attributes and text is found when the
+  component is defined; the attribute leaves the template and becomes a
+  binding (node, property, pieces, a bit mask of the props it reads). An
+  instance keeps the props' last values; a change sets only the bindings
+  whose mask has a changed prop. `Ui::set` applies at once; every other
+  path (data bindings, transactions, the C API) at the next `update`,
+  which looks only at the changed nodes (`Tree::changed`).
+- **Slots without slot nodes.** Light children (the page's nodes) are
+  moved into the slot's parent at the slot's place; a slot is only an
+  item in its parent's list of children in the prototype. So layout,
+  inheritance and painting see the flat tree, as browsers do, with no
+  `display: contents`. Fallbacks are made with the instance and kept
+  aside while a slot is filled.
+- **Scoped style is two numbers.** `Node::host` is the instance whose
+  template made a node (null for the page and for slotted children). A
+  `<style scoped>` sheet has `Stylesheet::scope` = the component's type
+  id. In rf-markup, a rule of scope S matches only elements whose scope
+  (`Element::scope`, the host's type id) is S; its ancestor walk skips
+  other scopes and ends at the host, which only `:host` matches.
+  `::part(name)` matches a node with `part` whose host the compound
+  matches, from the host's scope. Rules are ordered by a layer above
+  specificity: `:host` rules, then normal rules, then `::part` rules, so
+  the outside wins as in shadow DOM. No selector is rewritten; the cost
+  for a page without components is one compare per rule match.
+- **Actions.** `on-click="@visit"` inside a template is renamed when it
+  leaves `Ui::input`/`take_actions`: it becomes the instance's `on-visit`
+  value with the instance as its node, through nested instances.
+- **Sources.** Strings (`load_components`, `rfLoadComponents`), inline
+  `<component>` in markup, files and bundles (`<link rel="component">`,
+  `load_components_file`), included files, and URLs: a link's name gets a
+  placeholder type at once; attributes it does not know are kept aside;
+  when the file arrives the type is registered again (same id) and every
+  node of it becomes an instance. Hot reload defines the file again and
+  remakes each instance in place: same host node, same props, same light
+  children.
+- **Code.** A component can derive from a native type (`base=`; a script
+  host registers that type with `rfRegisterType` and a callback table),
+  or get a `Composite` with `Widgets::attach_composite`. A future
+  script host needs no more than that: it defines components with
+  `rfLoadComponents`, reacts to their actions and sets their props.
+- **Skins.** A skin puts a component inside a widget's part: see §2.8.2.
+- **Limits.** No `<repeat>` or `<include>` inside a template yet (they
+  can be passed in a slot), no component deriving from a component, and
+  `!important` is not turned round between scopes.
+### 2.8.2 Skins (`rf-widgets/src/skin.rs`, `rf-widgets/skins/*.css`)
+
+A skin is a stylesheet that gives every widget a whole look. Guide:
+`docs/guide/skinning.md`; the table of all parts is in
+`docs/guide/widgets.md` ("Styling each widget").
+
+- **Nothing about the look is in Rust.** Widgets made of nodes keep only
+  what they need to work as type defaults, which a stylesheet can change.
+  Colors, shadows and sizes are rules or variables of the default look.
+  What the code must know is read from CSS when something happens, not
+  per frame: `--tooltip-delay`, `--tooltip-gap`, `--popup-gap`,
+  `--dialog-close-time`, `--toast-close-time` (`tree::var_number`), and
+  the properties `row-height` and `indent` of a tree-view and `label-room`
+  of a time-ruler through `Ui::cascaded` (node, then stylesheet, then type
+  default; `Ui::get` does not see stylesheets).
+- **Parts are a public interface.** Every part has a type name or a
+  class, and answers to `widget::part(name)` too: the helpers that make
+  parts (`tree::add`, `tree::adopt_parts`) set `part` and make the widget
+  the node's host. A host that is not a component does not open a scope
+  (`El::scope` in frame.rs), so the rules of the page still reach the
+  part. This is the only change `::part` needed.
+- **Icons are CSS.** The `icon` property of `svg` (a registered name,
+  `url(file)`, or inline SVG in quotes) shows another picture in place of
+  `src`. The frame keeps it per node next to the style and lays the node
+  out again when it changes, so a state can change an icon.
+- **`:focus-visible`** is a state bit: set with the focus unless a
+  pointer press moved the focus to a node that takes no text. Focus
+  rings use it.
+- **Native widgets** (data grid, node graph, code editor) take the CSS
+  font and color of their node, and variables for the rest
+  (`--grid-*`, `--graph-*`, `--code-*`: colors, metrics, icons). They
+  parse the variables into a struct once per change:
+  `WidgetCx::vars_changed` compares the node's variable map by pointer
+  (the stamp keeps the map alive, so an address is never reused), and
+  `skin::Kept` holds the struct. A paint does no style lookup.
+  `Painter::svg` draws the icons a skin hands over.
+- **Scroll bars** of scroll containers read `--scrollbar-color`,
+  `--scrollbar-size` and `--scrollbar-radius` when the node is styled.
+- **A skin is three sheets**: `widgets` (the default look, unchanged),
+  `widgets-code` (the code colors of rf-syntax for both sides),
+  `widgets-skin`. Dark and light are the classes `dark` and `light`
+  (variables on `:root, .dark` and `.light`), so a subtree can show the
+  other side. Built in: `Harbor` (macOS-inspired), `Mono` (flat,
+  monospace), `Slate` (Windows-11-inspired), and `Default`, which adds a
+  look for `button`, `input` and the dock. `Widgets::use_platform_skin`
+  picks by `cfg!(target_os)`; apps opt in. The skins use no OS assets.
+- **Part templates.** A markup component named `<part type>-skin`
+  (`slider-thumb-skin`) is made inside every new part of that type. The
+  part itself stays: the widget's code finds it by type and it carries
+  the handlers, so a template cannot break a widget. The other design,
+  the component in place of the part, was not taken: the widgets compare
+  part types in many places.
+- **Checked by** `rf-widgets/tests/skins.rs`: every widget and popup in
+  every skin and side without a warning, goldens of the gallery
+  (`examples/skins`, `apps/skins`), a switch at run time, `::part`, a
+  part template, a skin's metrics in tree, slider, data grid and tooltip.
+- **Limits.** The paint model of the skins is the one CSS has when they
+  were written (one border, one radius, a two-color gradient, one
+  shadow). A template has no props. "Open" is a class, not a
+  pseudo-class.
+
+### 2.8.3 Template cells in the data grid (`rf-widgets/src/datagrid/cells.rs`)
+
+A column of the data grid can show its cells as real nodes: a widget, a
+markup component, or the markup of a `<grid-template>` child (guide:
+data-grid.md, "Widgets and components in cells"). The grid keeps its
+own paint for the other columns.
+
+- **The model.** A `CellTemplate` names a node type and a prop list
+  (`name:col(2) done:value index:row label:'x'`), or a fill callback. It
+  lives on the `Column`, next to the column's kind: the kind is still the
+  value that sorts, copies, pastes, and shows while a cell has no node.
+  The app can set it on the grid (`set_column_template`, C:
+  `rfDataGridSetColumnTemplate`), over what the source says.
+- **One pool, shared.** `rf-widgets/src/reuse.rs` is the pool of the
+  tree-view's template rows and of the grid's template cells: row `r`
+  lives in slot `r % n` (an even `n`, enough for the view plus overscan),
+  and a `Bound` keeps what each slot shows per prop and what the user
+  changed. A slot that shows another row gets only the props that
+  differ; for a component that restyles only the nodes bound to them.
+- **Who does what.** A native widget cannot change the tree, so the work
+  that needs the `Ui` (make nodes, set props, read changes) is
+  `cells::sync`. It takes the pool out of the grid, works, and puts it
+  back. It runs after input (`Widgets::input`), in `Widgets::frame`, and
+  in the `datagrid::` functions that move the view, so props are set
+  before the frame that shows them. The grid places the slots over their
+  cells in its own `layout` with `Children::place_clipped`, at the rows
+  they were given; so a slot always shows the row it is over, even
+  before a sync. A scroll asks for a layout of the grid only: the slots
+  are moved, the layout of everything else stays. A placed child that
+  holds no changed node and gets the size it had keeps its layout and is
+  only moved (frame.rs, `Local::dirty`): that halved the fling frame.
+- **Writing back.** A prop the user changed (a checkbox's `checked`)
+  goes to the column it is bound to through `GridSource::set_cell` and
+  gives a `GridEvent::Change` with the `on-change` action; a prop bound to
+  no column gives `GridEvent::CellEdit`. Actions from inside a cell are
+  tagged with `GridEvent::CellAction` (row and column).
+- **Keys and pointer.** Enter or F2 puts the keyboard into the active
+  cell, Tab steps through its widgets and back to the grid one cell on,
+  Escape goes back. A press on a part that takes no focus selects the
+  cell. The controller code is `datagrid/interact.rs`.
+- **Rows of their own heights.** `GridSource::row_height` (when
+  `has_row_heights`) gives each row its height: the grid keeps the top of
+  every shown row (8 bytes a row, made once per refresh) and finds rows
+  with a binary search. Measured auto heights are not done: they need a
+  node per row.
+
+Measured (1200 x 800, release, Ryzen + Radeon 8060S, headless,
+`cargo run --release -p rf-widgets --example task_grid`): 1,000,000
+tasks, a checkbox column and a progress-bar component column, about 30
+rows in view.
+
+| Case | Time |
+|---|---|
+| a frame of a fling (wheel step + update + paint), 20 flings, 2,430 frames | 0.09 ms median, 0.17 ms at 95%, 0.33 ms worst |
+| the same flings, both columns with the grid's own paint | 0.03 ms median |
+| a jump to another part (every slot shows another row) | 0.41 ms |
+| click a checkbox in a cell (input + frame) | 0.15 ms |
+| nothing changed | 0.2 µs |
+| cell nodes made | 80 before, during and after the flings: the pool stays at its size |
+
+- **Limits.** Measured auto row heights are not done. The page's rules do
+  not reach inside a component, so a component styles its widgets in its
+  scoped style. Widgets in cells must not keep state of their own that
+  is not a prop: a reused node shows another row. The C API sets
+  templates but has no grid source yet.
+
 ### 2.9 UI tests (rf-testkit)
 
 `rf-testkit` drives an app in tests like a user, in the spirit of
@@ -1110,7 +1505,7 @@ paragraph. The editor uses the public API only. Guide:
   again. When lines come or go, the tiles after the edit are drawn again.
 - **Editor services.** The editor asks with events: completion, hover,
   signature help and definition. The app answers through the API. A
-  language server client needs no editor changes. Change events have byte
+  language server client (`rf-lsp`, section 2.11) needs no editor changes. Change events have byte
   offsets, line and byte column, and UTF-16 columns (for LSP).
 - **New engine hooks.** `Painter::draw_text_runs` and
   `Painter::draw_image` are new. When no field is edited, pasted text
@@ -1136,6 +1531,76 @@ the paint keeps the tokens of each line.
 Not done yet: wrapped lines, tab stops, drawing inlay hints, embedded
 languages and find across line breaks.
 
+### 2.11 Language servers (`rf-lsp`)
+
+`rf-lsp` is a client of the Language Server Protocol (LSP). It connects
+code editors to language servers such as rust-analyzer and clangd. It
+uses only the editor's public API (section 2.10). Guide: the "Language
+servers" section of `docs/guide/code-editor.md`.
+
+- **Transport.** Each server is a child process (`std::process`, the
+  same code on every OS). Messages are JSON-RPC 2.0 with a
+  `Content-Length` header (`rf_lsp::framing`). Three worker threads do
+  the slow work: one writes to stdin, one reads stdout and parses the
+  JSON, one reads stderr into a log. Parsed messages go to the UI thread
+  through a channel. A wake callback starts the event loop, as for asset
+  files. So the UI thread never waits on a pipe and never parses a big
+  answer.
+- **JSON.** `rf_util::Json` is the one JSON value of the workspace: a
+  parser and a writer with no dependencies. The inspector protocol and
+  the rf-trace tests use the same type.
+- **Documents.** The editor's change events become incremental
+  `didChange` ranges. All changes until the next update go out as one
+  message. Before a request, the client sends the changes it holds, so
+  the server always sees the editor's text. A server that wants whole
+  texts gets them.
+- **Positions.** The client offers UTF-8 and UTF-16 columns. UTF-8
+  columns are the editor's byte columns, so nothing is converted. For
+  UTF-16, the editor's helpers convert. Semantic tokens are decoded with
+  one walk per line, so a line with many tokens costs its length.
+- **Stale answers.** Each request keeps the editor document's version.
+  For hover, signature help, semantic tokens and formatting, an answer
+  for an older text is dropped. A newer request of the
+  same kind sends `$/cancelRequest` for the older one. An edit cancels
+  hover, signature help, token and code action requests of that file.
+- **Completion feels instant.** The editor filters the list while the
+  user types, so one request per word is enough. At the same word, the
+  last list shows at once. A new word that is not a member shows the
+  last list of names. The server's answer then replaces the list. Each item
+  keeps its own range: the editor's `CompletionItem` has `replace_start`
+  and `replace_after` (bytes after the caret), which stay right while
+  the user types. `CodeEvent::CompletionAccepted` lets the client add an
+  item's imports (`completionItem/resolve`).
+- **Edits.** Formatting, rename and code actions go in through
+  `code::apply_edits`: one undo step in each file. A rename changes every
+  open file it touches. The client reports the files that are not open.
+- **Crashes.** A server that ends without being asked starts again after
+  0.5 s, then 1, 2, 4 s and so on, up to 30 s. It gets its open files
+  again. After 6 crashes in a row it stays off.
+- **Configuration.** A small TOML-like file maps languages to servers.
+  The app's config folder has one, and the workspace can have one. If
+  the program of a built-in server is not on `PATH`, that server does
+  not run. The
+  workspace file cannot set a command: opening a folder must never run a
+  program that the folder names.
+- **Tests.** A fake server (`crates/rf-lsp/fake/server.rs`) answers from
+  a script and logs what it gets. The tests run it as a child process,
+  with real editors in a headless Ui. If rust-analyzer or clangd is
+  installed, an opt-in test runs it.
+
+Measured on a Ryzen in release mode: a typed character with its
+`didChange` costs 12 µs on the UI thread, in a file of 100,000 lines as
+in a small one. From Ctrl+Space to the list takes 2 ms with the fake
+server. clangd answers a hover in 2 ms.
+
+Not done yet:
+
+- drawing inlay hints;
+- snippets with placeholders (an item goes in as plain text);
+- file operations in a rename (create, rename, delete);
+- pull diagnostics (`textDocument/diagnostic`);
+- edits to files that are not open.
+
 ## 3. The C ABI and the spec
 
 `spec/renderfi.rfspec` is the single source of truth. `cargo run -p rf-gen`
@@ -1148,7 +1613,9 @@ regenerates:
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
 | `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
-| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle, `rf::NativeWidget` |
+| `examples/swift/Sources/RenderFi/RenderFi.swift` | Swift wrapper made by rules: enums, `Node`, `throws`, closures |
+| `spec/renderfi.abi`, `crates/rf-capi/tests/abi_check.c` | the ABI manifest and the C file that checks the header against it |
+| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle (owning ones for `RfApp` and `RfWindow`), `rf::NativeWidget` |
 
 `cargo run -p rf-gen -- --check` fails if any generated file is stale (CI).
 
@@ -1160,7 +1627,8 @@ regenerates:
 - strings are UTF-8 pointer plus length;
 - every parameter is marked in/out/inout and optional, with `len=` links for
   arrays and a documented lifetime for returned pointers;
-- extensible structs start with `sType` and `pNext`;
+- every struct that can grow starts with `sType` and `pNext`; enum values
+  from `RF_EXTENSION_ENUM_BASE` (1000000000) up are kept for extensions;
 - errors are only result codes (panics are caught at the boundary and return
   `RF_ERROR_INTERNAL`);
 - handles: dispatchable ones are opaque pointers; nodes are 64-bit
@@ -1170,9 +1638,46 @@ Bindings are generated (C now, Rust next, then one garbage-collected language
 such as C# in CI to test the callback and lifetime rules). Dynamic languages can
 also bind at runtime from `rfGetSchemaJson` plus reflection.
 
-Versioning follows Vulkan: `RF_MAKE_API_VERSION(major, minor, patch)`. A context
+**Apps and windows from C** (0.2.3). `rfCreateApp`, `rfCreateWindow`,
+`rfRun`, `rfPollEvents` with `rfRenderWindow`, `rfWakeApp`, `rfQuit` and
+`rfNextAppEvent` put rf-app behind the spec (`crates/rf-capi/src/app.rs`).
+Nothing is done twice:
+
+- a window is an `rf_app::AppWindow` whose `WindowUi` is the context's
+  `Ui`. `WindowUi` is the small trait that lets an `AppWindow` show a `Ui`
+  it does not own and route input through rf-widgets; its
+  `after_update` is the same code as the end of `rfUpdate` (the widgets
+  follow, the actions the update made are queued, the destroy callback
+  runs);
+- the loop sleeps in `Platform::wait_events` for the shortest of
+  `AppWindow::timeout`, `ProfilerHost::timeout` and `RF_AUTOCLOSE_MS`, so an
+  idle C app uses no CPU, like a Rust one;
+- the renderer choice (`Renderer::new`, one GPU device shared by all
+  windows), the screen reader bridge, the desktop services, the clipboard
+  (`rf_app::clipboard_key` for Ctrl+C, X, V in text fields,
+  `rf_app::clipboard_action` for screen readers) and the profiler
+  (`AppWindow::draw_profiled`) are rf-app's.
+
+What the C API adds: window and app events become `RfAppEvent`s (close
+requests, sizes, scale, focus, appearance, file drops on the window, URLs
+from the OS, clipboard text, file dialog answers), input actions go to the
+window's context (`rfNextAction`), and `rfRun` calls a frame callback once
+per turn, between the events and the drawing. App and window functions are
+`owner` (the app's thread, the main thread on macOS); while the app hands
+out events or draws, they return `RF_ERROR_BUSY` to engine callbacks, so a
+window is never changed while it is in use. rf-platform has the window
+operations this needed on every backend: size, minimum size, position,
+show and hide, focus, fullscreen, and no decorations.
+
+Versioning follows Vulkan: `RF_MAKE_VERSION(major, minor, patch)`. A context
 accepts callers written against any version with the same major version and an
-older or equal minor version.
+older or equal minor version (while the major version is 0, the same minor
+version). rf-gen also writes `spec/renderfi.abi`, the ABI manifest: every
+struct size and field offset (64-bit), enum value and function signature.
+The C compiler (`crates/rf-capi/tests/abi.rs`) and the Rust compiler
+(asserts in `generated.rs`) check the header and the FFI types against it,
+and rf-gen refuses a changed manifest without a new version and a note in
+`spec/ABI-CHANGES.md`. Loaders find functions by name with `rfGetProcAddress`.
 
 ## 4. Rendering
 
@@ -1436,10 +1941,182 @@ so the UI does not care where the pixels come from.
   shares one multisampled color and depth image between all targets and
   resolves into the target's texture.
 - **C API:** `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget` and
-  `rfRenderNodeToTarget`. The native callback is **Rust-only for now**: the
-  C API has no GPU backend yet, so there is nothing that could call it.
-  When it gets one, the callback will be a function pointer plus user
-  data, with one pass struct per backend.
+  `rfRenderNodeToTarget`. The native callback is **Rust-only for now**.
+  C windows draw with the GPU now (`rfCreateWindow`), so it can come: a
+  function pointer plus user data, with one pass struct per backend.
+
+### 4.3 The frame loop: a clock from the display, and a render thread
+
+`rf-platform/src/backend/frame_clock.rs` (the rules, no OS code),
+`rf-app/src/frame_clock.rs` (the app's side), `rf-app/src/render_thread.rs`.
+Tests: `rf-app/tests/frame_clock.rs` (virtual clock), `tests/vulkan_frames.rs`
+(validation with synchronization checks). Bench:
+`cargo run --release -p rf-app --example latency_bench`.
+
+**The clock.** Each window has a `DisplayClock`. The app asks for a frame
+(`Window::request_frame`). With no frame on its way to the screen the
+answer comes at once; else one `Event::Frame` comes when the display takes
+its next frame. Nothing asked, nothing sent: an idle app has no wake-ups
+and no timer. A `FrameTime` says when the frame will be on the screen
+(`present`), the display's interval and its frame number. The UI clock is
+set to `present` for the update (`Ui::set_present_time`), so animations
+and scroll motions show the state of the moment they are seen and move by
+the same amount every frame, at 60 or at 240 Hz. After a stall there is
+one frame for the next display frame, never a burst.
+
+| window system | what drives the clock | time of the frame |
+|---|---|---|
+| Wayland | `wl_surface.frame` callbacks; `wp_presentation` feedback per frame | the compositor's report: exact time, interval, count |
+| X11 | Present extension, `PresentNotifyMSC` (XCB special events next to Xlib, loaded through rf-syslib). Under XWayland a timer at the RandR refresh rate: XWayland answers at once or after 250 ms, not with the display | the server's UST and MSC (the timer: one interval ahead) |
+| Windows | the swapchain's frame latency waitable object, waited on with the window messages; without a swapchain a precise timer in step with DWM (`DwmGetCompositionTimingInfo`) | the DWM frame time and period |
+| macOS | `CADisplayLink` of the view (macOS 14), paused while nobody waits; a timer before | the link's target time |
+| headless | a virtual clock that tests move (`Platform::advance_clock`) | exact |
+| any | `RF_FRAME_CLOCK=timer`: a timer at the refresh rate; a display that says nothing for 250 ms (a hidden window) gives slow frames | one interval ahead |
+
+**Prediction.** Where frames are reported, the clock learns how long a
+frame takes from the display's frame to the screen (a moving average) and
+predicts the first display frame that far ahead. Measured on Wayland
+(Hyprland, 240 Hz): 99.5% of the frames are shown in the predicted display
+frame.
+
+**Late starts.** A frame started the moment the display takes its last one
+waits most of a display frame in the compositor. So the clock starts each
+frame a little later than the one before, until one comes late twice at
+about the same place; from then on it starts frames as late as the
+hand-over stays clear of that limit (by a margin of an eighth of the
+interval, at least 1 ms, and by the app's largest recent work with a
+quarter more). The frame's time stays the same; its input is newer. Only
+where shown frames are reported (Wayland today).
+
+**Latency rules.** Input, then update, then record: `FrameClock::begin` is
+called after the events of the loop turn, and it is false while a frame is
+on its way, so input that comes meanwhile is in the next frame, which is
+made when the display asks. Present modes (`PresentMode`,
+`RF_PRESENT_MODE`): low latency by default (Vulkan mailbox, else relaxed
+FIFO, else FIFO; Direct3D 12 sync interval 0 on a flip swapchain with a
+frame latency of 1), `vsync` for FIFO, `immediate` for tool windows. Two
+frames in flight at most (`FRAMES_IN_FLIGHT`). No wait without a limit on
+the UI thread: `vkAcquireNextImageKHR` gives up after 100 ms (the frame is
+left out and drawn again), and Direct3D 12 waits in the event loop, not in
+`Present`.
+
+**Numbers** (Wayland, Hyprland, 240 Hz, Radeon 8060S; input at uneven
+times while an animation runs; median and 95th percentile of the time from
+the input to the display's report of the frame that shows it):
+
+| | before (8 ms timer, FIFO) | frame clock | frame clock, render thread |
+|---|---|---|---|
+| Vulkan, light frame | 23.1 / 25.1 ms | 7.5 / 9.4 ms | 7.5 / 9.5 ms |
+| Vulkan, 1500 boxes change | 23.1 / 24.8 ms | 9.2 / 11.2 ms | 9.2 / 11.3 ms |
+| CPU renderer, light frame | 6.2 / 8.2 ms | 7.2 to 7.9 / 9.3 to 9.9 ms | 8.2 / 9.8 ms |
+| CPU renderer, 1500 boxes change | 7.4 / 8.5 ms | 10.0 / 12.0 ms | 10.0 / 11.8 ms |
+| first frame after a pause (both) | 4.2 ms | 4.0 ms | 4.0 ms |
+
+The Vulkan loop was three display frames behind (the FIFO queue was always
+full); now it is under two. The old CPU loop drew at once on every input,
+also twice in one display frame (6% more frames, some never shown); it was
+1 to 2.5 ms faster for that. Before the late starts the clock's numbers
+were 10.7 ms on both renderers.
+
+**The render thread** (`AppOptions::render_thread`, `RF_RENDER_THREAD=1`,
+off by default). The UI thread makes the display list and hands one owned
+`FramePacket` to the render thread: the list (a copy of the commands; the
+heavy data is behind `Arc`s), the fonts (one clone while they do not
+change), the size and the render-target calls. No lock on the frame's
+path: packets and answers go through channels. The UI thread may be one
+frame ahead (`Renderer::busy`); the CPU renderer's surface travels with
+the packet, so there it is one frame at a time, and the pixels are shown
+by the UI thread when they come back. Render targets and custom renderers
+run on the render thread (`Renderer::targets` queues the calls; a custom
+renderer gets the backend's pass and what it captured, nothing of the UI
+thread). Tools shown over the app are in the same list, so their GPU time
+is not timed apart there. On the headless backend the packets run on the
+calling thread: the same pixels as the direct way (a test compares them,
+and a second test runs a real thread). It stays off by default: with a
+GPU frame of about 1 ms on the UI thread it changes neither the latency
+nor the frame rate here. It is for apps whose renderer part is large.
+
+### 4.2 The CPU renderer: frames that cost what changed
+
+`rf-render/src/fatmap.rs`, `fatmap_text.rs`, `damage.rs`. Bench:
+`cargo run --release -p renderfi --example cpu_bench`.
+
+- **Damage** (`rf_render::DamageTracker`). Each frame, one walk over the
+  display list makes a small record per drawing command: a 128 bit hash of
+  all that decides its pixels (the command, the clips and transforms
+  around it, the offset of a nested list) and the box of device pixels it
+  can touch. The records of two frames are matched in order; the boxes of
+  the records without a partner, merged into at most 8 boxes that do not
+  overlap, are the damage. A pixel outside them is touched by the same
+  commands in the same order in both frames, so it is the same.
+  When more than 60% of the target is damaged, the frame is drawn in full.
+- **Drawing the damage** (`FatmapRenderer::render_changes`). fatmap cuts a
+  shape at the clip before it computes coverage, so a round rectangle
+  under a smaller clip can differ in the last bit (the random test shows
+  it at once). So a changed box is not drawn with a clip on the window's
+  surface. It is drawn into a second surface of the same size, where
+  shapes get the same clips as in a full frame, and the box is copied
+  back. Commands that fatmap draws pixel by pixel (rectangles on whole
+  pixels, text and shadow images, pictures copied pixel for pixel) are
+  exact under a clip and are clipped to the box; they are most of a UI.
+  Other shapes are drawn whole; what they draw outside the box is never
+  shown. The memory of the second surface is taken only where something
+  is drawn. A box under 256x256 pixels is drawn on the calling thread:
+  waking the pool costs more.
+- **Exact by test.** `rf-render/src/damage_tests.rs`: random scenes of
+  every kind of command that change from frame to frame, drawn in part
+  and in full, at five scales, on one thread and on all: every pixel is
+  equal (24,000 frames in the long run). `rf-widgets/tests/damage.rs`
+  does the same with the skin gallery and random input.
+- **Clips that change nothing are left out.** For fatmap a clip that is
+  not a whole-pixel rectangle is a mask of the size of the target,
+  allocated and cleared for each clip (8 MB at 3840x2160). A clip goes to
+  the canvas only when a command needs it: a command whose box is well
+  inside the clip gets the same pixels without it. A rectangle or a
+  picture that covers a round clip fills the clip's shape instead (the
+  same coverage, no mask). The modeler has 34 round clips; 7 still need a
+  mask. This was most of a full frame.
+- **What is kept between frames.** The fatmap canvas (the command list,
+  the rasterizer and buffers of each worker thread), the images of text
+  lines by what they show and where (128 MB at most; a frame with the
+  same text blends nothing), shadow images (64 MB at most, the least
+  recently used go first), paths and app images. A frame like the last
+  one allocates nothing on the fatmap side.
+- **The window gets only the boxes** (`Window::present_damaged`):
+  Wayland `wl_surface.damage_buffer` (each shm buffer is brought up to
+  date with the boxes it is behind), X11 one `XPutImage` per box, Windows
+  one `SetDIBitsToDevice` per box. macOS still shows the whole frame.
+  `Renderer::damage` gives the boxes; GPU backends do not use them yet.
+- **Zones** (rf-trace): `cpu.render` and inside it `cpu.damage` (the
+  walk and the diff), `cpu.record` (commands to fatmap), `cpu.flush`
+  (fatmap draws, on all threads), `cpu.copy`, `cpu.text`, `cpu.shadow`,
+  `cpu.image`; `cpu.present` is the copy to the window. fatmap records
+  first and draws later, so there is no zone per kind of command; the
+  bench draws each kind alone instead.
+- `RF_SHOW_DAMAGE=1` tints what is drawn again. `RF_PLATFORM_LOG=1`
+  prints fatmap's SIMD level and the CPU cores.
+
+Render time on Linux (32 threads, AVX-512), modeler, median of the frames
+that changed. "Before" is every frame in full with every clip as a mask.
+
+| | 1920x1080 scale 1 | 2560x1440 scale 1.5 | 3840x2160 scale 2 |
+|---|---|---|---|
+| full frame, before | 4.8 ms | 19.8 ms | 34.4 ms |
+| full frame | 2.2 ms | 10.1 ms | 13.0 ms |
+| hover | 0.07 ms | 0.11 ms | 0.16 ms |
+| click | 0.03 ms | 0.03 ms | 0.03 ms |
+| animation (a transition) | 0.07 ms | 0.09 ms | 0.12 ms |
+| slider drag (a fifth of the window changes) | 6.0 ms | 11.6 ms | 17.5 ms |
+
+The skin gallery: a full frame 1.9, 3.3 and 10.9 ms; hover, click, slider
+drag and animation 0.02 to 0.28 ms at all three sizes.
+
+Open: the slider drag in the modeler redraws a large box that holds round
+clips which still need masks; the masks are the cost. The fix belongs in
+fatmap (a mask as large as the clip, not as the target; or a scissor
+that limits writing without cutting shapes, which also makes the second
+surface unnecessary). See `docs/platforms/windows.md`, "CPU renderer:
+open work".
 
 ### 4.0.1 The modeler app
 
@@ -2204,6 +2881,10 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   `placeholder`). Problems are warnings with file and line.
 - **Security.** A file from a URL resolves relative paths against itself
   and may only reach its own origin; it can never name a local file.
+  Redirects of its loads must stay on that origin too (rf-http asks a
+  check about every URL and every address it connects to). Includes nest
+  32 deep at most, elements 256 deep (includes counted). Markup that is
+  not the app's own is loaded as a sandboxed document: section 6.4.
 - **Hot reload.** Files read from a source with modification times are
   watched (inotify on Linux, else polling, on one thread that wakes the
   event loop). Stylesheets, languages, SVGs and images apply in place.
@@ -2222,6 +2903,72 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
   Apple, WinHTTP on Windows; Apple and Windows untested so far; Android:
   later, through JNI). Apps with their own TLS plug in an async source.
+
+### 6.4 Documents that are not trusted (`renderfi/src/sandbox.rs`)
+
+Full text: docs/security.md (threat model, the holes the review found,
+policy reference, what is left). Guide: docs/guide/assets.md, "Loading
+remote UI safely". Example: examples/remote_ui.
+
+**The rule.** Markup the app ships is trusted and works as before.
+Markup from a server, a user or a plugin is loaded with
+`Ui::load_document(container, source, &policy)` (C: `rfLoadDocument`) and
+is then held to its `DocumentPolicy`. **Trusted markup pays nothing**:
+every hook starts with a test that is false while no document is loaded
+(an empty map, a `None`).
+
+**How each part is done.**
+
+- **Containment** is one forced flag: the container always clips
+  (`FrameState::contained`, set in `style_node`). Painting and hit tests
+  walk the tree and honor clips, and there is no z-index or top layer, so
+  nothing of the document can be outside. Popups of widgets go into the
+  container (`Ui::document_popup_scope`, used by rf-widgets). `modal` is
+  refused (attribute and CSS). The badge is drawn when the container's
+  clip is popped, so it is over the document.
+- **Style isolation reuses the component scopes** (2.8.1), not a second
+  scheme: the container is the `host` of the document's nodes, its style
+  scope is a number above every type id (`Context::set_document_scope`),
+  and the document's sheets carry that scope. `:host` and `::part()`
+  rules are dropped, so the container itself is out of reach. One
+  addition to rf-markup: `Element::outer_rules`, true inside a document
+  whose policy lets the app's styles in.
+- **Which node is in which document** is asked by walking up the parents
+  (`Ui::document_of`), only for rare things: an action that leaves, an
+  image that loads. Styling uses the host field, with no walk.
+- **Building** goes through the same `build_element` as all markup, with
+  `Sandbox::building` set: elements are checked against the built-in
+  types and the policy's list, bindings against the data paths, nodes are
+  counted, the host is set. Rows that repeats build later carry the
+  document in their template.
+- **Limits hold while the work is done.** The parser takes
+  `ParseLimits` (nodes, depth, CSS bytes) and stops at the first one
+  passed. Images decode under `DecodeOptions::max_pixels`, which every
+  decoder checks before it takes memory (a per-thread limit read by
+  `ImageBuf::pixel_count` and the allocation helper).
+- **Files.** References are resolved by `Ui::document_resolve` (the
+  policy's `OriginPolicy`), and each fetch carries a `FetchCheck` to the
+  source (`AssetSource::request_checked`): rf-http asks it about every
+  redirect and about the address of every connection, which also catches
+  a public name that points to a private address. A bundle document gets
+  a URL scheme of its own (`rfdoc<n>://`), so "its own origin" is the
+  bundle and nothing else.
+- **Actions** are filtered where they leave the Ui (`input`,
+  `take_actions`, `activate`): one pass that does nothing while no
+  document is loaded.
+- **Signed bundles** (`rf-bundle`): Ed25519 over the archive in a
+  trailer; Ed25519 and SHA-512 are written there (RFC 8032 vectors).
+
+**Bugs the review fixed for all markup**: nesting over 256 (the stack
+ran out), a selector matcher that took exponential time, redirects that
+left a remote file's origin, endless include chains, a same-origin test
+that held for unreadable origins, decompression bombs (TIFF tiles; a
+caller pixel limit), three SVG crashes, the language server
+environment from a workspace file, and the inspection socket (8.2).
+
+**Fuzzing.** `tests/fuzz_documents.rs`: random documents under random
+policies; no panic, the limits hold, the picture and the hit tests
+outside the container are those of the app without the document.
 
 ## 7. Acceptance apps
 
@@ -2337,7 +3084,7 @@ The engine measures itself, and the viewer is made with renderfi.
 | GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
 | Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
 | Direct3D 12 (CPU side) | `d3d12.record`, `d3d12.submit`, `d3d12.present`, `d3d12.wait_gpu`, `d3d12.shader` | the same |
-| CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
+| CPU renderer | `cpu.render` (`cpu.damage`, `cpu.record`, `cpu.flush`, `cpu.copy`, `cpu.text`, `cpu.shadow`, `cpu.image`), `cpu.present`, `soft3d.render`, `targets.fill` | `glyphs` |
 | rf-app | `app.draw`, and the frame mark after each present; `profiler.window`, `profiler.layout` (the profiler's own window, on its lane, no frame mark) | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
 
@@ -2476,6 +3223,206 @@ its own window (`Options::mode`).
   workload and writes pictures of the viewer, a Chrome JSON and a capture
   to `out/profiler/`.
 
+### 8.2 Modes, inspecting, automation and the layout editor (rf-inspect, rf-inspector, rf-tool, rf-editor)
+
+Guides: docs/guide/inspecting.md, docs/guide/editing-layouts.md. The rule for all of it: **an app that
+does not use it pays nothing**.
+
+**Who may use the socket** (docs/security.md). It is off in a release
+build unless the app calls `ToolHost::allow_inspection(true)`: no
+environment variable alone turns a shipped app into something a client
+can read and drive. It listens only locally (a Unix socket in the user's
+folder, or 127.0.0.1), refuses peers that are not local, and answers
+nothing before `Inspector.attach` with the token (compared in constant
+time; anything else gets one error and the connection ends). A client has
+5 seconds to attach; lines and connections have limits. The folder must
+be the user's own real folder, and the endpoint file is always made new.
+
+**Modes.** An app runs in release, debug or editor mode (`Ui::mode`,
+`rf_util::Mode`; debug includes the editor, as in game engines). It comes
+from `Ui::set_mode`, else `RF_MODE`, else the build profile. Everything
+asks the same value: code (`is_debug`, `is_editor`), CSS (`@media
+(renderfi-mode: debug)`), markup (`debug-only`, `editor-only`), native
+widgets (`WidgetCx::mode`), C (`rfGetMode`, `rfSetMode`,
+`rfWidgetGetMode`). Mode rules are dropped when the style index is made
+(`StyleIndex::for_mode`), and mode-only elements are not built at all, so
+neither costs anything afterwards.
+
+**Source positions.** The markup and CSS parsers can keep byte spans
+(`ParseOptions::spans`): per element the whole node and the start tag,
+per attribute the attribute and its value, per rule the rule, the
+selectors and the block, per declaration the declaration and its value.
+They are kept beside the parsed data, in two flat arrays per document or
+sheet (`DocSpans`, `SheetSpans`; 12 to 20 bytes per item), with the file
+each range of nodes or rules came from. A `Ui` asks for them only in
+debug and editor mode (or `set_source_positions`); in release mode the
+parsers store nothing and the structs are one pointer bigger. A node
+remembers its markup node as (document, index), 16 bytes, in a map that
+is empty in release mode. The inspector shows `theme.css:42` from this,
+and the layout editor writes changes back into the files with them.
+
+**Tool questions to the engine** (`renderfi/src/inspect.rs`):
+`matched_styles` (own values, rules in cascade order, inherited; each
+declaration active, overridden or disabled), `computed_style`,
+`box_model`, `node_at` (a hit test that also finds nodes that take no
+pointer), `set_highlight` (the box-model mark, drawn as part of the
+frame; the old debug overlay is the same code with another look).
+
+**Live style edits.** `Ui::edit_style(target, property, change)` keeps a
+list of edits, one per property of a target (a rule or a node). The
+stylesheets stay as loaded: the edits are laid over copies of the sheets
+when the style index is made. So an edit can be listed, taken back and
+written out as a diff, and it survives a hot reload: a rule is named by
+its sheet, selector text, `@media` text and occurrence, not by an index.
+After an edit only the nodes the rule's selectors match are restyled
+(`invalidate_style_of`), and layout does the rest incrementally. Nothing
+is written to files here; the layout editor's save does that.
+
+**The protocol** (`rf-inspect`) is the one access path of all tools. It
+is JSON, one message per line, over a Unix socket (TCP on 127.0.0.1 on
+Windows or on request), announced by a file with a random token in the
+inspection folder. Names and shapes follow the Chrome DevTools Protocol
+where they fit (DOM, CSS, Overlay, Input, Page, Accessibility), and the
+`Renderfi` domain adds reflection, a text snapshot for AI agents, and
+find / click / type / wait by role and name (the locators and the "a user
+could click this" rules of rf-testkit). It is not CDP and does not claim
+to be.
+
+- The **agent** answers methods on a `Ui` (`Agent::dispatch`). The socket
+  **server** only moves text on its threads; requests are answered on
+  the UI thread in `Server::serve`, once per turn of the loop, in order.
+- Input methods queue input; the host feeds it through the app's own
+  event path (`ToolHost::events` turns it into window events), and the
+  answer is held until the app handled it. `Renderfi.waitFor` is checked
+  again each turn until it holds or times out. Nothing blocks a frame.
+- Change events are per connection and per domain (`DOM.enable`,
+  `CSS.enable`), made by comparing four version numbers per turn.
+- Off unless debug or editor mode or `RF_INSPECT`: then no socket, no
+  thread, no file. On and idle, a turn costs one atomic load (2 ns).
+- `tools/rf-inspect` is the command-line client (it builds without any
+  UI code: the crate's `agent` feature is off).
+
+**The inspector** (`rf-inspector`) is the protocol's first client: it
+only calls `Agent::call` with method names and JSON, in the same process.
+A remote copy needs another transport and nothing else. Its panel is
+described with `Ui::build` from the JSON answers, refreshed when the
+app's versions change (at most ten times a second while an animation
+plays).
+
+**The tool host.** `rf-tool` holds what the profiler and the inspector
+share: the three places (`Mode`: over the window, a panel, an own
+window), the placement state (`Placement`), a tool's own UI with the
+app's fonts and theme, the input routing over the app (`Router`), the
+lane scope for the tool's own work, and the `Tool` trait.
+`rf_app::ToolHost` hosts any `Tool`: events, frames, own windows on the
+app's GPU device, overlays drawn after the app's list on the tool's lane.
+The profiler and the inspector both keep their place in a `Placement`:
+there is one such state machine.
+
+**The layout editor** (`rf-editor`; the user's rule: "like Godot, there is
+always an isEditor query") edits an app in editor mode while it runs and
+writes the changes into its `.rfml` and `.css` files.
+
+- **Two things change together, and the tree is never built again.** An
+  operation (set an attribute, move, insert, delete, wrap, unwrap, save
+  as component) makes text edits in the file's text (`source.rs`), parses
+  the new text, and checks that the parse has exactly the nodes the
+  operation expects. Only then it changes the live nodes: `Ui::set`,
+  `insert_child`, a detach. The app keeps its node ids and its state,
+  which an app like the modeler needs (it holds node ids everywhere). The
+  other way, to write the file and load it again, was not taken: it
+  replaces the tree, and most apps cannot take a new tree.
+- **Only the bytes of the change.** Each edit is a byte range and its new
+  text. An attribute's value changes inside its quotes; a declaration
+  changes inside the `style` attribute; an element that moves takes its
+  lines with it and gets the indentation of its new siblings. Comments,
+  blank lines and attribute order stay.
+- **Which node is which element.** `Ui::node_source` gives the byte span
+  in the text that was loaded. After the first edit those offsets are
+  old, so the editor keeps, per parse the engine made (`NodeSource::doc`),
+  a table from that parse's node indices to the indices in the text of
+  now, and brings the tables up to date with each edit from the node
+  list the operation built. Nodes the editor made (an insert, a copy, a
+  node that moved to another file) are in a table of their own. An
+  included file is a file of its own with its own tables, so an edit of
+  an included node lands in the included file.
+- **Undo** is `rf_app_kit::undo::UndoStack`. A step holds the text of
+  each touched file before and after (shared between neighbour steps),
+  its tables, and the live changes with their reverse: a property's old
+  and new value, a node's old and new place. A deleted node is detached,
+  not destroyed, so undo puts the same node back; it is destroyed when no
+  step holds it any more. Quick changes of one value (typing, a handle
+  drag) merge into one step.
+- **CSS.** A node's own style is its `style` attribute: markup, written
+  at once. A rule edit stays the engine's live edit until the save: then
+  `css.rs` finds the rule again in the file's text (its place among the
+  file's rules, `StyleRule::file_rule`, and its selector text) and
+  changes the declarations in place. The save writes the files, lets the
+  hot reload bring the stylesheets back, and ends those live edits. New
+  rules ("extract to class") go to the end of a stylesheet file.
+- **What cannot be written** (a bundle, a URL, markup given as text in
+  code: `AssetSource::file_path` is `None`) is still edited live and
+  shown as a diff; the save skips it with the reason, and an export
+  writes the text to any path. `Ui::load_markup_as` gives text that the
+  app read itself its file name without watching the file. In debug and
+  editor mode the engine keeps the text of markup that has no file
+  (equal texts once), so that there is something to export.
+- **The pointer** (`Canvas`): a click selects, handles resize (`width`
+  and `height`, or `flex-basis` / `flex-grow` along a flex parent's
+  direction), padding, margin and gap handles, a drag moves with a drop
+  mark, Ctrl copies. The canvas draws nothing itself: it gives the
+  engine a list of shapes (`Ui::set_marks`: fills, outlines, labels),
+  drawn after the frame, and the same geometry is what gets hit
+  (`handles`, `handle_at`). The engine knows nothing about editing.
+- **One access path.** Every operation is a protocol method (`Editor.*`,
+  `DOM.moveTo`, `DOM.copyTo`, `DOM.removeNode`, `DOM.insertMarkup`,
+  `DOM.wrapNodes`, `DOM.unwrapNode`, `CSS.extractClass`); the inspector's
+  editor panels (palette from reflection, typed attribute fields,
+  classes, the file diff with Save) and `rf-inspect edit ...` only call
+  those. In editor mode the old methods that set an attribute or a
+  node's own style write to the markup too.
+- **Cost.** Off: the editor is not made, and the host has one more
+  branch per event. On: an attribute edit of the modeler's page 0.3 ms
+  (parse of the file's text and the layout), the marks 0.06 ms per turn.
+
+Numbers (release, 2026-11-27, the modeler with 906 nodes, a busy
+machine): an idle protocol server 2 ns per loop turn; a disabled
+inspector 4 ns for an event and a frame together; an open inspector with
+nothing new 0.3 us per turn; a refresh of its panel after the app
+changed (the open tree rows and the Styles tab) 0.4 ms, at most ten
+times a second; `DOM.getDocument` of the whole tree 4.6 ms (5 us per
+node: attributes, box and source position; ask for a depth instead).
+
+### 8.3 Against other toolkits (`bench/`)
+
+`bench/` has seven scenarios (hello, a 10,000-row list, a 50-field form,
+live charts, a 100,000-line editor, 500 moving cards with shadows, an
+app shell of about 1,000 elements), each written once for renderfi,
+Electron, Flutter, Qt Quick, Slint and egui. `bench/run.py` measures
+them from outside the process: start to first frame, memory, idle CPU
+and wake-ups, frame times and size. The method and the fairness rules
+are in `bench/README.md`; `bench/renderfi-only` is the headless set for
+regressions (`bench/compare.py` fails on a 10 % step).
+
+First result, 2026-11-27, AMD Ryzen AI Max+ 395 (Radeon 8060S), Linux,
+Hyprland on Wayland, vsync off (`bench/results/2026-11-27-ryzen-ai-max-395.md`;
+Flutter was not installed):
+
+- renderfi uses the least memory (hello: 43 MB resident on Vulkan, 21 MB
+  on the CPU renderer; egui 111 MB, Slint 135 MB, Qt Quick 201 MB,
+  Electron 717 MB) and ships the smallest file (7.2 MB).
+- Typing in 100,000 lines costs 0.21 ms per key; egui, Qt Quick and
+  Electron need 41 to 99 ms, Slint 1.9 s. Idle is zero CPU.
+- 500 moving cards with shadows: 0.70 ms per frame (egui 1.5 ms,
+  Electron 3.7 ms, Qt Quick 5 ms).
+- Start: 32 to 49 ms with only the Radeon Vulkan driver installed, but
+  190 to 210 ms as the machine is: the Vulkan loader also loads the
+  installed NVIDIA driver (about 150 ms). Slint (66 to 116 ms) and Qt
+  Quick (118 to 128 ms) start faster then. A first frame from the CPU
+  renderer while Vulkan starts would remove this.
+- Live charts are a loss: 0.92 ms per frame for 4 charts of 200 points,
+  egui 0.17 ms. Each canvas drawing is rebuilt per sample.
+
 ## 9. Milestones
 
 **Done:**
@@ -2542,7 +3489,12 @@ its own window (`Options::mode`).
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
 8. **Developer tools** (like a browser's devtools, built with renderfi and
-   opened from any app). Real time: the panels follow the running app
+   opened from any app). **Done** (section 8.2): modes, source positions,
+   the protocol with `rf-inspect`, and the inspector with elements,
+   styles with live edits, computed values, box model, accessibility and
+   properties; the layout editor on top (selection and handles, drag and
+   drop, a palette, write-back into files with a diff and undo, save as
+   component). Open: animation and data-binding panels, a console. Real time: the panels follow the running app
    live — tree changes, property and style changes, animations and
    :hover/:active states show as they happen, and edits apply at once.
    They subscribe to the engine's change tracking (node dirty bits,
@@ -2605,11 +3557,12 @@ others do no style or layout work.
 
 ## 10. Build notes
 
-- `git submodule update --init` (fatmap).
+- `sh scripts/bootstrap.sh` (or `scripts\bootstrap.ps1` on Windows) clones fatmap into `third_party/fatmap` at the commit pinned in `third_party/fatmap.lock`. To update fatmap, change the lock file and run it again.
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
   `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`
-  when they are on `PATH`, else `cl` with `lib` (see
-  `docs/platforms/windows.md`).
+  when there is one (on `PATH`, or the one of Visual Studio), else `cl`
+  with `lib`, and says so in one line (see `docs/platforms/windows.md`).
+  `RF_BUILD_VERBOSE=1` prints the compiler and its flags.
 - `RF_CHECK_ONLY=1` makes `fatmap-sys` skip the C build and give nothing to
   link: for `cargo check` and `cargo clippy` of a target that this machine
   has no C compiler for. `scripts/check_windows.sh` uses it to type-check

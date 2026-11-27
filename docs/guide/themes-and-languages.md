@@ -36,6 +36,7 @@ ui.set_stylesheet("theme", light_css)  a switch: the sheet keeps its place in th
 
 - The widgets' default look (`rf_widgets::STYLE`) reads these names, with fallbacks: `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`. Define them in your theme and the widgets follow.
 - A theme switch is a restyle, not a relayout, as long as the variables only hold colors. It is fast.
+- A theme sets colors. A **skin** changes the whole look of the widgets (shapes, icons, sizes, fonts) and has a dark and a light side: see [skinning](skinning.md).
 - Variables are inherited. You can set `--accent` on one panel to recolor only that panel.
 - `var()` does not work in `style="..."`, attributes or `ui.set`. Put such values in a stylesheet and give the node a class.
 - A theme can also be a **class** on the root (`.light { --bg: ... }`) if you prefer `ui.set_class(root, "light", true)`.
@@ -216,6 +217,35 @@ pub fn load_app(ui: &mut Ui, files: impl AssetSource, name: &str, theme: &str, l
     Ok(root)
 }
 ```
+
+### Language files, and more than one language
+
+A language that comes from a file keeps its file. Use files when you want to change the texts while the app runs:
+
+| Call | What it does |
+|---|---|
+| `ui.load_language_file("de", "lang/de.lang")` | Reads the file and shows the language. |
+| `ui.add_language_file("ar", "lang/ar.lang")` | Reads the file, but the language on show stays. |
+| `ui.use_language("ar")` | Shows a language that is loaded already. |
+| `ui.languages()` | Every loaded language: code, file, number of keys, and which one is on show. |
+| `ui.language_table("de")`, `ui.language_file_of("de")` | The table and the file of one language. |
+
+- **Hot reload.** When a language file changes on disk (`RF_ASSETS_DIR`, or `DirAssets`), the table loads again. This is true for every loaded language, also the ones not on show.
+- **Languages from code** (`set_language`, `set_language_text`, a table from `include_str!`) have no file. They work the same way, but tools cannot write their changes back. The layout editor offers an export for them (see below).
+- The modeler loads every file of `lang/` this way: English is on show, German and Arabic are loaded beside it. **L** switches the language, and so does the Lang tab of the inspector.
+
+### Change a text while the app runs
+
+`ui.set_translation("de", "menu.file", Some("Ablage"))` changes one text of a table. If that language is on show, every node that uses the key shows the new text at once. Only those nodes are laid out again (about 30 µs in the modeler). A `locale.*` key relays out everything, because numbers and dates can be anywhere. `None` takes the key out. The file is not changed.
+
+To find where a key is used, call `ui.key_usage("menu.file")`. It gives every node and the key attribute it uses (`text-key`, `label-key`...). `ui.language_keys(node)` gives the keys of one node.
+
+**From the inspector.** You can edit translations in the running app:
+
+- **Props.** Select a text that has a language key. The field shows the text of the language on show, and the line under it says `editing translation 'menu.file' (en)`. Type and press Enter: the text of the key changes in that language, and every node with the key follows. A text with `{placeholders}` shows them marked. If your text drops a placeholder that the markup passes (`text-args`), you get a warning. **Edit only this node** removes the key from that one node and gives it the text as its own.
+- **Lang tab.** It shows the key of the selected node in every loaded language side by side (en, de, ar). You can edit each one. A language that does not have the key is marked. Below it is a list of all keys, with a search, a switch for only the keys of the selected subtree, and a mark on keys that some language does not have. The button at the top switches the app's language.
+
+In the [layout editor](editing-layouts.md#translations), these changes are also written to the language files. The diff shows them, and you can save, undo and redo them.
 
 Fonts: the bundled fonts are Noto Sans, Noto Sans Bold and Noto Sans Mono (the `default-fonts` feature). They have no Arabic or Hebrew letters (see below). Scripts that need more shaping (Indic) are not supported yet.
 

@@ -53,6 +53,7 @@ const APP_CSS: &str = r#"@import "theme.css";
 | `<link rel="stylesheet" href="app.css"/>` | adds that CSS file. `<link>` and `<style>` apply in document order: a later one wins. |
 | `@import "theme.css";` | at the top of a CSS file: that file's rules come first, so the importing file wins. |
 | `<include src="panels/header.rfml"/>` | the markup of that file takes the place of the `include`. Its `<style>` and `<link>` sheets come before the including file's. |
+| `<link rel="component" href="card.rfml"/>` | defines the [components](components.md) of that file. `ui.load_components_file(path)` does the same from code. |
 | `<svg src="icons/logo.svg"/>`, `<image src="images/photo.png"/>` | when `src` is not a name given to `add_svg` / `set_image`, it is a file. Registered names always come first. |
 | `ui.load_markup_file(path)` | like `load_markup`, from a file. |
 | `ui.set_stylesheet_file(name, path)` | like `set_stylesheet`, from a file (with its imports). |
@@ -245,6 +246,123 @@ impl AssetSource for MyFetcher {
 }
 ```
 
+## Loading remote UI safely
+
+Markup that your app ships is trusted: it is part of the app. Markup that comes from a server, from a user or from a plugin is not. Somebody who can change it could draw a fake login over your window, send your app's actions, or point `<include>` and `<image>` at files and servers they should not reach.
+[docs/security.md](../security.md) has the whole threat model. This section is the short how-to.
+
+Load such markup as a **document** into a container node, with a **policy**. The document then lives in a sandbox:
+
+- it draws and takes clicks only inside the container's box, whatever its styles say;
+- only built-in elements are built, plus the ones the policy lists; no data bindings but the listed paths;
+- its files come only from where the origin policy allows: its own origin, over https, never from local files, this computer or the local network;
+- only the listed actions reach the app; the others are dropped and logged;
+- nodes, depth, includes, CSS size and image sizes have limits, checked while parsing and decoding;
+- its CSS styles only its own nodes, and `ui.find` never returns one of its nodes.
+
+Trusted markup pays nothing for this: every check is behind a test that is false while no document is loaded.
+
+The app keeps its own UI as before, with a box for the remote page:
+
+```rust
+// from: examples/remote_ui/demo.rs#app
+/// The app's own UI: trusted markup, loaded the usual way. The box
+/// `#remote` is where the server's page goes.
+const APP: &str = r##"
+<box id="app" style="flex-direction: column; width: 100%; height: 100%; background-color: #15171b; color: #d8dbe0; padding: 12; gap: 8">
+  <text id="app-title" style="font-size: 18">My app</text>
+  <box id="remote" style="width: 360; height: 200"/>
+  <text id="status" style="font-size: 12">Nothing clicked yet.</text>
+</box>"##;
+
+pub fn open_app(ui: &mut Ui) -> NodeId {
+    let root = ui.load_markup(APP).expect("the app's markup");
+    ui.set_root(root).unwrap();
+    // URLs load through the built-in HTTP client (HTTPS: the system's stack)
+    ui.set_url_source(HttpAssets::new());
+    ui.find("remote").expect("the container")
+}
+```
+
+The policy starts from the strict one, `DocumentPolicy::untrusted()`, and allows what this page needs:
+
+```rust
+// from: examples/remote_ui/demo.rs#policy
+/// What the server's page may do. Start from the strict policy and allow
+/// what this page needs, nothing else.
+pub fn policy(local_test_server: bool) -> DocumentPolicy {
+    // Files come from the page's own origin, over https, and never from
+    // this computer or the local network.
+    let mut origins = OriginPolicy::same_origin();
+    if local_test_server {
+        // only for the example's server on 127.0.0.1: a real app keeps
+        // https and leaves private hosts off
+        origins = origins.allow_scheme("http").allow_private_hosts();
+    }
+    DocumentPolicy::untrusted()
+        .origins(origins)
+        // the one action the app is ready to get from this page
+        .allow_action("news.open", PayloadKind::None)
+        // a frame and a label over the page: the user sees what is remote
+        .badge("Remote content")
+        .limits(DocumentLimits { nodes: 2000, includes: 8, image_pixels: 4 << 20, ..DocumentLimits::default() })
+}
+```
+
+Loading returns at once; the page appears when it arrives. Its actions come with the app's own:
+
+```rust
+// from: examples/remote_ui/demo.rs#load
+/// Show the page at `url` in the container. The call returns at once: the
+/// page appears when it arrives (`ui.assets_pending()` counts what loads).
+pub fn show_page(ui: &mut Ui, container: NodeId, url: &str, policy: &DocumentPolicy) -> Result<(), String> {
+    ui.load_document(container, DocumentSource::File(url), policy)
+}
+
+/// Actions of the page come with the app's own, from `ui.input` and
+/// `ui.take_actions`. Only the listed ones arrive; the others are in
+/// `ui.take_blocked_actions()` and in the warnings.
+pub fn on_action(ui: &mut Ui, action: &Action) -> Option<String> {
+    match (&*action.name, action.event) {
+        ("news.open", "click") => {
+            let status = ui.find("status")?;
+            ui.set(status, "text", "The page asked to open the story.").ok()?;
+            Some("open the story".into())
+        }
+        _ => None,
+    }
+}
+
+/// What the page tried and was not allowed to do, for a log.
+pub fn report(ui: &mut Ui) -> Vec<String> {
+    let mut lines: Vec<String> = ui.take_blocked_actions().into_iter().map(|b| format!("dropped action '{}' ({})", b.name, b.reason)).collect();
+    lines.extend(ui.take_warnings());
+    lines
+}
+```
+
+`DocumentSource` is `File(path or URL)`, `Markup { text, base }` (text the app fetched itself; `base` is the URL it came from) or `Bundle { bytes, entry }` (an `.rfb` archive: the document reads its files from the archive only). `ui.unload_document(container)` takes the document away. `ui.find_in_document(container, id)` and `ui.select_in(Some(container), selector, limit)` find its nodes.
+
+| Policy field | Default | Allows |
+|---|---|---|
+| `elements` | none | element types besides the built-in ones (native widgets, components) |
+| `actions` | none | action names that reach the app, each with a payload kind (`None`, `Text(max)`, `Number`, `Any`); a name may end in `*` |
+| `data` | none | data paths for `{bindings}` |
+| `origins` | off: the same-origin rule of all remote markup | `OriginPolicy`: `schemes` (default `https`), other `origins`, `cross_origin_includes`, `private_hosts` |
+| `limits` | 10000 nodes, depth 64, 16 includes 4 deep, 1 MiB of markup, 256 KiB of CSS, selectors of 8 parts, images of 16 million pixels, 256 MiB decoded | `DocumentLimits` |
+| `popups` | false | popups of widgets may leave the container |
+| `app_styles` | false | the app's stylesheets style the document too |
+| `attribute_selectors` | false | `[attr=value]` selectors |
+| `badge` | none | a frame and a label over the document |
+| `signer` | none | a bundle must be signed with this key |
+| `capabilities` | none | for script hosts |
+
+**Signed bundles.** An app can accept only bundles it signed: `scripts/sign_bundle.sh keygen mykey`, then `scripts/sign_bundle.sh ui.rfb mykey.key`, and in the app `DocumentPolicy::untrusted().signed_by(public_key)` with `DocumentSource::Bundle`, or `BundleAssets::from_signed_rfb` for the app's own assets (C: `rfSetAssetBundleSigned`).
+
+**C.** `rfLoadDocument(ctx, container, &info)` with an `RfDocumentInfo` (the source) and an `RfDocumentPolicy` (zeroed with `sType` set: the strict policy; lists are text with spaces between the items, such as `actions = "news.open note:text"`). `rfUnloadDocument`, `rfGetDocument`.
+
+**Do not rely on the sandbox for these:** a document can still draw anything inside its own box (so do not let remote content look like your own dialogs, and use the badge), and its own server sees which of its files are loaded. The run-able example is `examples/remote_ui` (`cargo run --release -p renderfi --example remote_ui`).
+
 ## Hot reload
 
 Files read from a folder (`DirAssets`, or `RF_ASSETS_DIR`) are watched. When one changes on disk, the next `update` applies it again:
@@ -255,6 +373,7 @@ Files read from a folder (`DirAssets`, or `RF_ASSETS_DIR`) are watched. When one
 | a language file | the texts change |
 | an SVG or image from `src` | the picture changes |
 | markup from `load_markup_file`, or a file it includes | it is built again and put in place of the old tree; `ui.asset_events()` has `MarkupReplaced { old, new }` |
+| a file of [components](components.md) | its components are defined again; every instance is made again in place and keeps its node id, props and children |
 
 Rebuilt markup is a new tree: node ids the app keeps are stale (find them again by id), and state kept in nodes (scroll, text being typed) is lost. Data bindings and stylesheets carry over. An app that keeps many node ids, like the modeler, loads its markup with `load_markup` instead and gets live CSS, languages and icons, while markup changes need a restart. A bad edit keeps the old tree and warns with the file and line.
 

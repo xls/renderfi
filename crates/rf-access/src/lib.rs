@@ -497,6 +497,14 @@ pub fn apply(ui: &mut Ui, request: Request) -> Vec<Action> {
             out.extend(ui.insert_text(&text));
             out
         }
+        // a scroll bar (or a native widget's part with a number) takes the value itself
+        Request::SetValue(id, v) if id.part != 0 => {
+            if ui.access_set_value(id.node, id.part, v) {
+                ui.take_actions()
+            } else {
+                Vec::new()
+            }
+        }
         Request::SetValue(id, v) => {
             let handler = |p: &str| ui.get(id.node, p).ok().and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(Arc::<str>::from));
             match handler("on-key").or_else(|| handler("on-change")) {

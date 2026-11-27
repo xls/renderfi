@@ -1,0 +1,37 @@
+{
+  "toolkit": "egui",
+  "version": [
+    "sh",
+    "-c",
+    "grep -A1 '^name = \"eframe\"' Cargo.lock | sed -n 's/version = \"\\(.*\\)\"/eframe \\1/p'"
+  ],
+  "check": [
+    "target/release/{scenario}"
+  ],
+  "build": [
+    [
+      "cargo",
+      "build",
+      "--release"
+    ]
+  ],
+  "run": [
+    "target/release/{scenario}"
+  ],
+  "env": {},
+  "env_vsync_off": {
+    "WAYLAND_DISPLAY": ""
+  },
+  "size": [
+    "target/release/{scenario}"
+  ],
+  "scenarios": [
+    "hello",
+    "list",
+    "form",
+    "dashboard",
+    "editor",
+    "cards",
+    "app"
+  ]
+}

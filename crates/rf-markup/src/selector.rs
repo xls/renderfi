@@ -3,16 +3,16 @@
 use std::fmt;
 
 use crate::cursor::{Cursor, diag};
-use crate::{AttrMatch, Combinator, Compound, Diagnostic, Element, Pos, PseudoClass, Selector, state};
+use crate::{Generated, AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Element, Nth, Pos, PseudoClass, Relative, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host";
 
 /// Parse a selector list. `base` is the position of the first char of `src`.
 pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>, Diagnostic> {
     let mut c = Cursor::new(src, base);
     let mut out = Vec::new();
     loop {
-        out.push(parse_complex(&mut c)?);
+        out.push(parse_complex(&mut c, false)?);
         skip_ws_comments(&mut c)?;
         match c.peek() {
             None => return Ok(out),
@@ -21,6 +21,51 @@ pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>,
             }
             Some(ch) => return Err(diag(c.pos(), format!("unexpected '{ch}' in selector"))),
         }
+    }
+}
+
+/// The selector list of `:name(a, b)`, after the `(`, through the `)`.
+/// Each selector may start with a combinator when `relative` (`:has(> a)`).
+fn parse_arguments(c: &mut Cursor, name: &str, relative: bool) -> Result<Vec<Relative>, Diagnostic> {
+    let open = c.pos();
+    let mut out = Vec::new();
+    loop {
+        skip_ws_comments(c)?;
+        let first = match c.peek() {
+            Some(ch @ ('>' | '+' | '~')) if relative => {
+                c.bump();
+                combinator(ch)
+            }
+            _ => Combinator::Descendant,
+        };
+        let pos = c.pos();
+        let selector = parse_complex(c, true)?;
+        let mut plain = true;
+        selector.visit(&mut |p| plain &= !p.host && p.part.is_none() && p.generated.is_none());
+        if !plain {
+            return Err(diag(pos, format!(":host, ::part(), ::before and ::after cannot be used inside :{name}()")));
+        }
+        out.push(Relative { first, selector });
+        skip_ws_comments(c)?;
+        match c.peek() {
+            Some(',') => {
+                c.bump();
+            }
+            Some(')') => {
+                c.bump();
+                return Ok(out);
+            }
+            Some(ch) => return Err(diag(c.pos(), format!("unexpected '{ch}' in :{name}()"))),
+            None => return Err(diag(open, format!("unclosed '(' of :{name}(; add ')'"))),
+        }
+    }
+}
+
+fn combinator(ch: char) -> Combinator {
+    match ch {
+        '>' => Combinator::Child,
+        '+' => Combinator::NextSibling,
+        _ => Combinator::SubsequentSibling,
     }
 }
 
@@ -38,7 +83,9 @@ fn skip_ws_comments(c: &mut Cursor) -> Result<bool, Diagnostic> {
     }
 }
 
-fn parse_complex(c: &mut Cursor) -> Result<Selector, Diagnostic> {
+/// One complex selector. `nested`: inside the `()` of a pseudo-class, so
+/// a `)` ends it.
+fn parse_complex(c: &mut Cursor, nested: bool) -> Result<Selector, Diagnostic> {
     skip_ws_comments(c)?;
     let mut parts = Vec::new();
     let mut combinators = Vec::new();
@@ -51,12 +98,18 @@ fn parse_complex(c: &mut Cursor) -> Result<Selector, Diagnostic> {
         let had_ws = skip_ws_comments(c)?;
         match c.peek() {
             None | Some(',') => break,
-            Some('>') => {
+            Some(')') if nested => break,
+            Some(_) if parts.last().is_some_and(|p: &Compound| p.part.is_some()) => {
+                return Err(diag(c.pos(), "::part(name) must be the end of a selector"));
+            }
+            Some(_) if parts.last().is_some_and(|p: &Compound| p.generated.is_some()) => {
+                return Err(diag(c.pos(), "::before and ::after must be the end of a selector"));
+            }
+            Some(ch @ ('>' | '+' | '~')) => {
                 c.bump();
                 skip_ws_comments(c)?;
-                combinators.push(Combinator::Child);
+                combinators.push(combinator(ch));
             }
-            Some(ch @ ('+' | '~')) => return Err(unsupported_combinator(c.pos(), ch)),
             Some(_) if had_ws => combinators.push(Combinator::Descendant),
             Some(ch) => return Err(diag(c.pos(), format!("unexpected '{ch}' in selector"))),
         }
@@ -65,17 +118,11 @@ fn parse_complex(c: &mut Cursor) -> Result<Selector, Diagnostic> {
     Ok(Selector { parts, combinators, specificity })
 }
 
-fn unsupported_combinator(pos: Pos, ch: char) -> Diagnostic {
-    let name = if ch == '+' { "next-sibling" } else { "subsequent-sibling" };
-    diag(pos, format!("the '{ch}' ({name}) combinator is not supported; use a space (descendant) or '>' (child)"))
-}
-
 fn missing_compound(c: &Cursor, pos: Pos, first: bool) -> Diagnostic {
     match c.peek() {
-        None | Some(',') if first => diag(pos, "expected a selector, found nothing"),
-        None | Some(',') => diag(pos, "expected a selector after '>'"),
-        Some(ch @ ('+' | '~')) => unsupported_combinator(pos, ch),
-        Some('>') => diag(pos, "a selector cannot start with '>'"),
+        None | Some(',' | ')') if first => diag(pos, "expected a selector, found nothing"),
+        None | Some(',' | ')') => diag(pos, "expected a selector after the combinator"),
+        Some(ch @ ('>' | '+' | '~')) => diag(pos, format!("a selector cannot start with '{ch}'")),
         Some('\\') => diag(pos, "CSS escapes are not supported in selectors"),
         Some(ch) => diag(
             pos,
@@ -154,9 +201,30 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
                 c.bump();
                 comp.attrs.push(parse_attr(c, pos)?);
             }
+            Some(':') if c.rest().starts_with("::") => {
+                c.advance_to(c.i + 2);
+                let save = c.clone();
+                match read_ident(c).and_then(generated) {
+                    Some(g) => comp.generated = Some(g),
+                    None => {
+                        *c = save;
+                        comp.part = Some(parse_part(c, pos)?);
+                    }
+                }
+            }
             Some(':') => {
                 c.bump();
-                comp.pseudo.push(parse_pseudo(c, pos)?);
+                let save = c.clone();
+                let name = read_ident(c);
+                // (the old form with one colon: `:before`)
+                if let Some(g) = name.and_then(generated) {
+                    comp.generated = Some(g);
+                } else if name.is_some_and(|n| n.eq_ignore_ascii_case("host")) {
+                    host(c, &mut comp)?;
+                } else {
+                    *c = save;
+                    comp.pseudo.push(parse_pseudo(c, pos)?);
+                }
             }
             Some('*') if any => {
                 return Err(diag(pos, "'*' must come first in a compound selector"));
@@ -164,8 +232,70 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
             _ => break,
         }
         any = true;
+        if comp.part.is_some() && matches!(c.peek(), Some('#' | '.' | '[' | ':' | '*')) {
+            return Err(diag(c.pos(), "::part(name) must be the end of a selector"));
+        }
+        if comp.generated.is_some() && (comp.part.is_some() || matches!(c.peek(), Some('#' | '.' | '[' | ':' | '*'))) {
+            return Err(diag(c.pos(), "::before and ::after must be the end of a selector"));
+        }
     }
     Ok(any.then_some(comp))
+}
+
+/// `before` or `after` as a generated node.
+fn generated(name: &str) -> Option<Generated> {
+    if name.eq_ignore_ascii_case("before") {
+        Some(Generated::Before)
+    } else if name.eq_ignore_ascii_case("after") {
+        Some(Generated::After)
+    } else {
+        None
+    }
+}
+
+/// `::part(name)`, after the `::`.
+fn parse_part(c: &mut Cursor, pos: Pos) -> Result<String, Diagnostic> {
+    let name = read_ident(c).unwrap_or("").to_ascii_lowercase();
+    if name != "part" || c.peek() != Some('(') {
+        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::part(name)")));
+    }
+    c.bump();
+    skip_ws_comments(c)?;
+    let part = expect_ident(c, "a part name in ::part()")?.to_string();
+    skip_ws_comments(c)?;
+    if !c.eat(")") {
+        return Err(diag(c.pos(), "expected ')' to close ::part("));
+    }
+    Ok(part)
+}
+
+/// `:host` or `:host(compound)`, after the name: the argument's
+/// conditions go into `comp`.
+fn host(c: &mut Cursor, comp: &mut Compound) -> Result<(), Diagnostic> {
+    comp.host = true;
+    if c.peek() != Some('(') {
+        return Ok(());
+    }
+    c.bump();
+    skip_ws_comments(c)?;
+    let pos = c.pos();
+    let inner = parse_compound(c)?.ok_or_else(|| diag(pos, "expected a selector in :host()"))?;
+    skip_ws_comments(c)?;
+    if !c.eat(")") {
+        return Err(diag(c.pos(), "expected ')' to close :host("));
+    }
+    if inner.host || inner.part.is_some() {
+        return Err(diag(pos, ":host() takes a plain compound selector, like :host(.active)"));
+    }
+    if (inner.tag.is_some() && comp.tag.is_some()) || (inner.id.is_some() && comp.id.is_some()) {
+        return Err(diag(pos, "a compound selector can have only one tag and one #id"));
+    }
+    comp.tag = comp.tag.take().or(inner.tag);
+    comp.id = comp.id.take().or(inner.id);
+    comp.classes.extend(inner.classes);
+    comp.pseudo.extend(inner.pseudo);
+    comp.attrs.extend(inner.attrs);
+    Ok(())
 }
 
 /// Ids in markup may start with a digit (`id="1"`), but CSS would need an
@@ -193,29 +323,101 @@ fn parse_attr(c: &mut Cursor, open: Pos) -> Result<AttrMatch, Diagnostic> {
         Some('=') => {
             c.bump();
             skip_ws_comments(c)?;
-            let value = match c.peek() {
-                Some(q @ ('"' | '\'')) => read_string(c, q)?,
-                _ => expect_ident_or_digits(c, "an attribute value (an identifier or a quoted string)")?.to_string(),
-            };
-            skip_ws_comments(c)?;
-            match c.peek() {
-                Some(']') => {
-                    c.bump();
-                    Ok(AttrMatch::Equals(name, value))
-                }
-                Some(_) => Err(diag(
-                    c.pos(),
-                    "expected ']' to close the attribute selector (flags like 'i' are not supported)",
-                )),
-                None => Err(diag(open, "unclosed '['; add ']'")),
-            }
+            attr_value(c, open, name, AttrOp::Equals)
         }
         Some(op @ ('~' | '|' | '^' | '$' | '*')) => {
-            Err(diag(pos, format!("the '{op}=' attribute operator is not supported; use [attr] or [attr=value]")))
+            c.bump();
+            if !c.eat("=") {
+                return Err(diag(pos, format!("expected '=' after '{op}' in the attribute selector")));
+            }
+            let op = match op {
+                '~' => AttrOp::Word,
+                '|' => AttrOp::Dash,
+                '^' => AttrOp::Prefix,
+                '$' => AttrOp::Suffix,
+                _ => AttrOp::Substring,
+            };
+            attr_value(c, open, name, op)
         }
         Some(ch) => Err(diag(pos, format!("unexpected '{ch}' in attribute selector; expected ']' or '='"))),
         None => Err(diag(open, "unclosed '['; add ']'")),
     }
+}
+
+/// The value of an attribute selector, an optional `i` or `s` flag, and
+/// the `]`.
+fn attr_value(c: &mut Cursor, open: Pos, name: String, op: AttrOp) -> Result<AttrMatch, Diagnostic> {
+    skip_ws_comments(c)?;
+    let value = match c.peek() {
+        Some(q @ ('"' | '\'')) => read_string(c, q)?,
+        _ => expect_ident_or_digits(c, "an attribute value (an identifier or a quoted string)")?.to_string(),
+    };
+    skip_ws_comments(c)?;
+    let any_case = match c.peek() {
+        Some('i' | 'I') => true,
+        Some('s' | 'S') => false,
+        Some(']') => {
+            c.bump();
+            return Ok(if op == AttrOp::Equals { AttrMatch::Equals(name, value) } else { AttrMatch::Op(name, op, value, false) });
+        }
+        Some(_) => return Err(diag(c.pos(), "expected ']' to close the attribute selector (or the flag 'i' or 's')")),
+        None => return Err(diag(open, "unclosed '['; add ']'")),
+    };
+    c.bump();
+    skip_ws_comments(c)?;
+    if !c.eat("]") {
+        return Err(diag(open, "unclosed '['; add ']'"));
+    }
+    Ok(if op == AttrOp::Equals && !any_case { AttrMatch::Equals(name, value) } else { AttrMatch::Op(name, op, value, any_case) })
+}
+
+/// `an+b` of `:nth-child()`: `odd`, `even`, `3`, `2n`, `2n+1`, `-n + 3`.
+fn parse_an_b(text: &str) -> Option<(i32, i32)> {
+    let s: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    match s.as_str() {
+        "odd" => return Some((2, 1)),
+        "even" => return Some((2, 0)),
+        _ => {}
+    }
+    let Some((a, b)) = s.split_once('n') else { return Some((0, s.parse().ok()?)) };
+    let a = match a {
+        "" | "+" => 1,
+        "-" => -1,
+        a => a.parse().ok()?,
+    };
+    let b = if b.is_empty() { 0 } else { b.strip_prefix('+').filter(|r| !r.starts_with(['+', '-'])).unwrap_or(b).parse().ok()? };
+    Some((a, b))
+}
+
+/// The argument of `:nth-child(` and its relatives, through the `)`.
+fn parse_nth(c: &mut Cursor, name: &str, pos: Pos) -> Result<Nth, Diagnostic> {
+    let (last, of_type) = (name.contains("last"), name.ends_with("of-type"));
+    let mut formula = String::new();
+    let mut of = None;
+    loop {
+        match c.peek() {
+            None => return Err(diag(pos, format!("unclosed '(' of :{name}(; add ')'"))),
+            Some(')') => {
+                c.bump();
+                break;
+            }
+            // ` of S`
+            Some('o' | 'O') if formula.ends_with(char::is_whitespace) && c.rest().len() > 2 && c.rest()[..2].eq_ignore_ascii_case("of") && c.rest()[2..].starts_with(char::is_whitespace) => {
+                if of_type {
+                    return Err(diag(c.pos(), format!(":{name}() takes no 'of' selector")));
+                }
+                c.advance_to(c.i + 2);
+                of = Some(parse_arguments(c, name, false)?.into_iter().map(|r| r.selector).collect());
+                break;
+            }
+            Some(ch) => {
+                formula.push(ch);
+                c.bump();
+            }
+        }
+    }
+    let (a, b) = parse_an_b(&formula).ok_or_else(|| diag(pos, format!("':{name}({})' is not understood; write a number, odd, even or a form like 2n+1", formula.trim())))?;
+    Ok(Nth { a, b, last, of_type, of })
 }
 
 fn read_string(c: &mut Cursor, q: char) -> Result<String, Diagnostic> {
@@ -243,9 +445,27 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
     }
     let name = expect_ident(c, "a pseudo-class name after ':'")?.to_ascii_lowercase();
     if c.peek() == Some('(') {
-        return Err(diag(pos, format!("the pseudo-class ':{name}()' is not supported; supported: {SUPPORTED_PSEUDO}")));
+        c.bump();
+        let plain = |list: Vec<Relative>| list.into_iter().map(|r| r.selector).collect();
+        return Ok(match name.as_str() {
+            "not" => PseudoClass::Not(plain(parse_arguments(c, &name, false)?)),
+            "is" => PseudoClass::Is(plain(parse_arguments(c, &name, false)?)),
+            "where" => PseudoClass::Where(plain(parse_arguments(c, &name, false)?)),
+            "has" => PseudoClass::Has(parse_arguments(c, &name, true)?),
+            "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => PseudoClass::Nth(Box::new(parse_nth(c, &name, pos)?)),
+            _ => return Err(diag(pos, format!("the pseudo-class ':{name}()' is not supported; supported: {SUPPORTED_PSEUDO}"))),
+        });
     }
     Ok(match name.as_str() {
+        "focus-within" => PseudoClass::FocusWithin,
+        "focus-visible" => PseudoClass::FocusVisible,
+        "placeholder-shown" => PseudoClass::PlaceholderShown,
+        "enabled" => PseudoClass::Enabled,
+        "only-child" => PseudoClass::OnlyChild,
+        "first-of-type" => PseudoClass::FirstOfType,
+        "last-of-type" => PseudoClass::LastOfType,
+        "only-of-type" => PseudoClass::OnlyOfType,
+        "empty" => PseudoClass::Empty,
         "hover" => PseudoClass::Hover,
         "active" => PseudoClass::Active,
         "focus" => PseudoClass::Focus,
@@ -259,11 +479,8 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "last-child" => PseudoClass::LastChild,
         "root" => PseudoClass::Root,
         "loading" => PseudoClass::Loading,
-        "before" | "after" | "first-line" | "first-letter" => {
-            return Err(diag(
-                pos,
-                format!("pseudo-elements like ':{name}' are not supported; use a real child element"),
-            ));
+        "first-line" | "first-letter" => {
+            return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::part(name)")));
         }
         _ => {
             return Err(diag(pos, format!("unsupported pseudo-class ':{name}'; supported: {SUPPORTED_PSEUDO}")));
@@ -273,20 +490,78 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
 
 fn specificity(parts: &[Compound]) -> (u16, u16, u16) {
     let mut s = (0u16, 0u16, 0u16);
+    let add = |s: &mut (u16, u16, u16), x: (u16, u16, u16)| *s = (s.0.saturating_add(x.0), s.1.saturating_add(x.1), s.2.saturating_add(x.2));
+    // the most specific selector of a list
+    let most = |list: &mut dyn Iterator<Item = &Selector>| list.map(|x| x.specificity).max().unwrap_or_default();
     for p in parts {
-        s.0 = s.0.saturating_add(p.id.is_some() as u16);
-        let b = p.classes.len() + p.attrs.len() + p.pseudo.len();
-        s.1 = s.1.saturating_add(b.min(u16::MAX as usize) as u16);
-        s.2 = s.2.saturating_add(p.tag.is_some() as u16);
+        let b = p.classes.len() + p.attrs.len() + p.host as usize;
+        add(&mut s, (p.id.is_some() as u16, b.min(u16::MAX as usize) as u16, p.tag.is_some() as u16 + p.part.is_some() as u16 + p.generated.is_some() as u16));
+        for pseudo in &p.pseudo {
+            // as in CSS: :is(), :not() and :has() count as their most
+            // specific argument, :where() as nothing, the others as a class
+            match pseudo {
+                PseudoClass::Where(_) => {}
+                PseudoClass::Not(list) | PseudoClass::Is(list) => add(&mut s, most(&mut list.iter())),
+                PseudoClass::Has(list) => add(&mut s, most(&mut list.iter().map(|r| &r.selector))),
+                PseudoClass::Nth(n) => {
+                    add(&mut s, (0, 1, 0));
+                    add(&mut s, most(&mut n.of.iter().flatten()));
+                }
+                _ => add(&mut s, (0, 1, 0)),
+            }
+        }
     }
     s
 }
 
 // ---- printing ------------------------------------------------------------------
 
+/// `a, b` for the arguments of a pseudo-class.
+fn list(selectors: &[Selector]) -> String {
+    selectors.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ")
+}
+
+fn combinator_text(c: Combinator) -> &'static str {
+    match c {
+        Combinator::Descendant => " ",
+        Combinator::Child => " > ",
+        Combinator::NextSibling => " + ",
+        Combinator::SubsequentSibling => " ~ ",
+    }
+}
+
 impl fmt::Display for PseudoClass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            PseudoClass::Not(l) => return write!(f, ":not({})", list(l)),
+            PseudoClass::Is(l) => return write!(f, ":is({})", list(l)),
+            PseudoClass::Where(l) => return write!(f, ":where({})", list(l)),
+            PseudoClass::Has(l) => {
+                let items: Vec<String> = l.iter().map(|r| format!("{}{}", combinator_text(r.first).trim_start(), r.selector)).collect();
+                return write!(f, ":has({})", items.join(", "));
+            }
+            PseudoClass::Nth(n) => {
+                let name = match (n.last, n.of_type) {
+                    (false, false) => "nth-child",
+                    (true, false) => "nth-last-child",
+                    (false, true) => "nth-of-type",
+                    (true, true) => "nth-last-of-type",
+                };
+                write!(f, ":{name}({}n{:+}", n.a, n.b)?;
+                if let Some(of) = &n.of {
+                    write!(f, " of {}", list(of))?;
+                }
+                return f.write_str(")");
+            }
+            PseudoClass::FocusWithin => ":focus-within",
+            PseudoClass::FocusVisible => ":focus-visible",
+            PseudoClass::PlaceholderShown => ":placeholder-shown",
+            PseudoClass::Enabled => ":enabled",
+            PseudoClass::OnlyChild => ":only-child",
+            PseudoClass::FirstOfType => ":first-of-type",
+            PseudoClass::LastOfType => ":last-of-type",
+            PseudoClass::OnlyOfType => ":only-of-type",
+            PseudoClass::Empty => ":empty",
             PseudoClass::Hover => ":hover",
             PseudoClass::Active => ":active",
             PseudoClass::Focus => ":focus",
@@ -306,7 +581,7 @@ impl fmt::Display for PseudoClass {
 
 impl fmt::Display for Compound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let empty = self.id.is_none() && self.classes.is_empty() && self.pseudo.is_empty() && self.attrs.is_empty();
+        let empty = self.id.is_none() && self.classes.is_empty() && self.pseudo.is_empty() && self.attrs.is_empty() && !self.host;
         match &self.tag {
             Some(t) => f.write_str(t)?,
             None if empty => f.write_str("*")?,
@@ -319,13 +594,36 @@ impl fmt::Display for Compound {
             write!(f, ".{c}")?;
         }
         for a in &self.attrs {
+            let quoted = |v: &str| v.replace('\\', "\\\\").replace('"', "\\\"");
             match a {
                 AttrMatch::Exists(n) => write!(f, "[{n}]")?,
-                AttrMatch::Equals(n, v) => write!(f, "[{n}=\"{}\"]", v.replace('\\', "\\\\").replace('"', "\\\""))?,
+                AttrMatch::Equals(n, v) => write!(f, "[{n}=\"{}\"]", quoted(v))?,
+                AttrMatch::Op(n, op, v, any_case) => {
+                    let op = match op {
+                        AttrOp::Equals => "=",
+                        AttrOp::Prefix => "^=",
+                        AttrOp::Suffix => "$=",
+                        AttrOp::Substring => "*=",
+                        AttrOp::Word => "~=",
+                        AttrOp::Dash => "|=",
+                    };
+                    write!(f, "[{n}{op}\"{}\"{}]", quoted(v), if *any_case { " i" } else { "" })?
+                }
             }
         }
         for p in &self.pseudo {
             write!(f, "{p}")?;
+        }
+        if self.host {
+            f.write_str(":host")?;
+        }
+        if let Some(part) = &self.part {
+            write!(f, "::part({part})")?;
+        }
+        match self.generated {
+            Some(Generated::Before) => f.write_str("::before")?,
+            Some(Generated::After) => f.write_str("::after")?,
+            None => {}
         }
         Ok(())
     }
@@ -335,10 +633,7 @@ impl fmt::Display for Selector {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, part) in self.parts.iter().enumerate() {
             if i > 0 {
-                f.write_str(match self.combinators.get(i - 1) {
-                    Some(Combinator::Child) => " > ",
-                    _ => " ",
-                })?;
+                f.write_str(combinator_text(self.combinators.get(i - 1).copied().unwrap_or(Combinator::Descendant)))?;
             }
             write!(f, "{part}")?;
         }
@@ -348,38 +643,192 @@ impl fmt::Display for Selector {
 
 // ---- matching ------------------------------------------------------------------
 
-pub(crate) fn matches<E: Element>(sel: &Selector, el: E) -> bool {
-    match sel.parts.len() {
-        0 => false,
-        n => match_from(sel, n - 1, el),
+pub(crate) fn matches<E: Element>(sel: &Selector, el: E, scope: Option<u32>) -> bool {
+    let Some(last) = sel.parts.last() else { return false };
+    let n = sel.parts.len() - 1;
+    // `x::before`: `el` is the generated node, the compound matches its parent
+    if let Some(g) = last.generated {
+        return el.tag() == g.tag() && el.parent().is_some_and(|p| match_from(sel, n, p, scope) == Match::Yes);
+    }
+    match &last.part {
+        // `x::part(name)`: `el` is the part, the compound matches its component
+        Some(name) => {
+            if !el.attr("part").is_some_and(|p| p.split_ascii_whitespace().any(|x| x == name)) {
+                return false;
+            }
+            match el.host() {
+                Some(host) if scope.is_none_or(|s| host.scope() == s) => match_from(sel, n, host, scope) == Match::Yes,
+                _ => false,
+            }
+        }
+        None => match_from(sel, n, el, scope) == Match::Yes,
     }
 }
 
+/// Does `host` fit a `::before` or `::after` selector (the generated node
+/// itself not looked at)?
+pub(crate) fn matches_host<E: Element>(sel: &Selector, host: E, scope: Option<u32>) -> bool {
+    !sel.parts.is_empty() && match_from(sel, sel.parts.len() - 1, host, scope) == Match::Yes
+}
+
+/// What matching the left part of a selector at one element found.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Match {
+    Yes,
+    /// Not here, but an element higher up may do.
+    Higher,
+    /// Not here and not with any element higher up: stop looking.
+    Never,
+}
+
 /// Match `parts[..=idx]` with `parts[idx]` on `el`, walking right to left.
-/// Descendant combinators backtrack over every ancestor.
-fn match_from<E: Element>(sel: &Selector, idx: usize, el: E) -> bool {
-    if !compound_matches(&sel.parts[idx], el) {
-        return false;
+/// With a scope, only elements of that scope take part, and the walk ends
+/// at the component node (which only `:host` matches).
+///
+/// A descendant combinator tries the ancestors one after the other. It
+/// stops at the first `Never`: when the parts further left found no place
+/// above one ancestor, they find none above a higher one either (it has
+/// fewer ancestors). Without that, `.a b b b b b x` on a deep tree tries
+/// every way to spread the parts over the ancestors, which takes seconds
+/// for a selector of 60 bytes.
+fn match_from<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>) -> Match {
+    let c = &sel.parts[idx];
+    if c.host {
+        let ok = match scope {
+            Some(s) => s != 0 && el.type_scope() == s,
+            None => el.type_scope() != 0,
+        };
+        // for its scoped rules, nothing is outside a component node
+        return if ok && idx == 0 && compound_matches_in(c, el, scope) { Match::Yes } else { Match::Higher };
+    }
+    if scope.is_some_and(|s| el.scope() != s) || !compound_matches_in(c, el, scope) {
+        return Match::Higher;
     }
     if idx == 0 {
-        return true;
+        return Match::Yes;
     }
     match sel.combinators[idx - 1] {
-        Combinator::Child => el.parent().is_some_and(|p| match_from(sel, idx - 1, p)),
-        Combinator::Descendant => {
-            let mut cur = el.parent();
-            while let Some(a) = cur {
-                if match_from(sel, idx - 1, a) {
-                    return true;
+        Combinator::Child => match parent_in(el, scope) {
+            Some(p) => match_from(sel, idx - 1, p, scope),
+            None => Match::Never,
+        },
+        // (a sibling that does not fit says nothing about the elements
+        // higher up: they have other siblings)
+        Combinator::NextSibling => match el.prev_sibling() {
+            Some(p) if match_from(sel, idx - 1, p, scope) == Match::Yes => Match::Yes,
+            _ => Match::Higher,
+        },
+        Combinator::SubsequentSibling => {
+            let mut cur = el.prev_sibling();
+            while let Some(p) = cur {
+                if match_from(sel, idx - 1, p, scope) == Match::Yes {
+                    return Match::Yes;
                 }
-                cur = a.parent();
+                cur = p.prev_sibling();
             }
-            false
+            Match::Higher
+        }
+        Combinator::Descendant => {
+            let mut cur = parent_in(el, scope);
+            while let Some(a) = cur {
+                match match_from(sel, idx - 1, a, scope) {
+                    Match::Higher => {}
+                    found => return found,
+                }
+                if scope.is_some_and(|s| s != 0 && a.type_scope() == s && a.scope() != s) {
+                    break; // the component node: its scope ends here
+                }
+                cur = parent_in(a, scope);
+            }
+            Match::Never
         }
     }
 }
 
+/// The parent as rules of `scope` see it: elements of other scopes are
+/// skipped (a child put in a slot sees the node around the component, not
+/// the component's inside), and the component node of the scope counts.
+fn parent_in<E: Element>(el: E, scope: Option<u32>) -> Option<E> {
+    let Some(s) = scope else { return el.parent() };
+    let mut cur = el.parent();
+    while let Some(p) = cur {
+        if p.scope() == s || (s != 0 && p.type_scope() == s) {
+            return Some(p);
+        }
+        cur = p.parent();
+    }
+    None
+}
+
+/// One of `list` matches `el` (as the last compound of the selector).
+fn any_matches<E: Element>(list: &[Selector], el: E, scope: Option<u32>) -> bool {
+    list.iter().any(|s| !s.parts.is_empty() && match_from(s, s.parts.len() - 1, el, scope) == Match::Yes)
+}
+
+/// Is there an element for `parts[idx..]` when `parts[idx]` stands to
+/// `from` as `how` says? Searches forward: below `from`, or after it.
+fn find_forward<E: Element>(sel: &Selector, idx: usize, from: E, how: Combinator, scope: Option<u32>) -> bool {
+    let fits = |x: E| {
+        scope.is_none_or(|s| x.scope() == s)
+            && compound_matches_in(&sel.parts[idx], x, scope)
+            && (idx + 1 == sel.parts.len() || find_forward(sel, idx + 1, x, sel.combinators[idx], scope))
+    };
+    match how {
+        Combinator::NextSibling => from.next_sibling().is_some_and(fits),
+        Combinator::SubsequentSibling => std::iter::successors(from.next_sibling(), |x| x.next_sibling()).any(fits),
+        Combinator::Child => std::iter::successors(from.first_child(), |x| x.next_sibling()).any(fits),
+        Combinator::Descendant => std::iter::successors(from.first_child(), |x| x.next_sibling()).any(|x| fits(x) || find_forward(sel, idx, x, Combinator::Descendant, scope)),
+    }
+}
+
+/// Is the element number `a*n + b` among the siblings `nth` counts?
+fn nth_matches<E: Element>(nth: &Nth, el: E, scope: Option<u32>) -> bool {
+    let pos = if !nth.of_type && nth.of.is_none() {
+        let (i, n) = el.sibling_position();
+        if nth.last { n - i.min(n) } else { i + 1 }
+    } else {
+        let counts = |x: E| match &nth.of {
+            Some(of) => any_matches(of, x, scope),
+            None => x.tag().eq_ignore_ascii_case(el.tag()),
+        };
+        if !counts(el) {
+            return false;
+        }
+        let step = |x: &E| if nth.last { x.next_sibling() } else { x.prev_sibling() };
+        1 + std::iter::successors(step(&el), step).filter(|x| counts(*x)).count()
+    };
+    let (pos, a, b) = (pos as i64, nth.a as i64, nth.b as i64);
+    if a == 0 { pos == b } else { (pos - b) % a == 0 && (pos - b) / a >= 0 }
+}
+
+/// A sibling of the same type before (`back`) or after the element.
+fn has_type_sibling<E: Element>(el: E, back: bool) -> bool {
+    let step = |x: &E| if back { x.prev_sibling() } else { x.next_sibling() };
+    std::iter::successors(step(&el), step).any(|x| x.tag().eq_ignore_ascii_case(el.tag()))
+}
+
+fn attr_op_matches(op: AttrOp, have: &str, want: &str, any_case: bool) -> bool {
+    if any_case {
+        return attr_op_matches(op, &have.to_ascii_lowercase(), &want.to_ascii_lowercase(), false);
+    }
+    match op {
+        AttrOp::Equals => have == want,
+        // (as in CSS: an empty value matches nothing)
+        AttrOp::Prefix => !want.is_empty() && have.starts_with(want),
+        AttrOp::Suffix => !want.is_empty() && have.ends_with(want),
+        AttrOp::Substring => !want.is_empty() && have.contains(want),
+        AttrOp::Word => !want.is_empty() && have.split_ascii_whitespace().any(|w| w == want),
+        AttrOp::Dash => have == want || have.strip_prefix(want).is_some_and(|r| r.starts_with('-')),
+    }
+}
+
+/// Match one compound, with no scope rules for the selectors inside its
+/// pseudo-classes.
 pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
+    compound_matches_in(c, el, None)
+}
+
+fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> bool {
     if let Some(id) = &c.id
         && el.id() != Some(id.as_str())
     {
@@ -394,15 +843,16 @@ pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
         return false;
     }
     for a in &c.attrs {
-        let (name, want) = match a {
-            AttrMatch::Exists(n) => (n, None),
-            AttrMatch::Equals(n, v) => (n, Some(v)),
-        };
+        let name = a.name();
         let have = if name == "id" { el.id().or_else(|| el.attr("id")) } else { el.attr(name) };
-        match (have, want) {
-            (None, _) => return false,
-            (Some(h), Some(w)) if h != w.as_str() => return false,
-            _ => {}
+        let ok = match (have, a) {
+            (None, _) => false,
+            (Some(_), AttrMatch::Exists(_)) => true,
+            (Some(h), AttrMatch::Equals(_, w)) => h == w.as_str(),
+            (Some(h), AttrMatch::Op(_, op, w, any_case)) => attr_op_matches(*op, h, w, *any_case),
+        };
+        if !ok {
+            return false;
         }
     }
     if !c.pseudo.is_empty() {
@@ -412,6 +862,7 @@ pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
                 PseudoClass::Hover => st & state::HOVER != 0,
                 PseudoClass::Active => st & state::ACTIVE != 0,
                 PseudoClass::Focus => st & state::FOCUS != 0,
+                PseudoClass::FocusVisible => st & state::FOCUS_VISIBLE != 0,
                 PseudoClass::Disabled => st & state::DISABLED != 0,
                 PseudoClass::Checked => st & state::CHECKED != 0,
                 PseudoClass::DropTarget => st & state::DROP_TARGET != 0,
@@ -425,6 +876,18 @@ pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
                 }
                 PseudoClass::Root => el.parent().is_none(),
                 PseudoClass::Loading => st & state::LOADING != 0,
+                PseudoClass::FocusWithin => st & state::FOCUS_WITHIN != 0,
+                PseudoClass::PlaceholderShown => el.placeholder_shown(),
+                PseudoClass::Enabled => st & state::DISABLED == 0,
+                PseudoClass::OnlyChild => el.sibling_position().1 == 1,
+                PseudoClass::FirstOfType => !has_type_sibling(el, true),
+                PseudoClass::LastOfType => !has_type_sibling(el, false),
+                PseudoClass::OnlyOfType => !has_type_sibling(el, true) && !has_type_sibling(el, false),
+                PseudoClass::Empty => el.first_child().is_none(),
+                PseudoClass::Nth(n) => nth_matches(n, el, scope),
+                PseudoClass::Not(list) => !any_matches(list, el, scope),
+                PseudoClass::Is(list) | PseudoClass::Where(list) => any_matches(list, el, scope),
+                PseudoClass::Has(list) => list.iter().any(|r| !r.selector.parts.is_empty() && find_forward(&r.selector, 0, el, r.first, scope)),
             };
             if !ok {
                 return false;

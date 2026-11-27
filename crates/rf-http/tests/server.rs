@@ -182,7 +182,57 @@ macro_rules! suite {
     };
 }
 
-suite!(plain, chunked, read_to_close, redirects, redirect_limit, not_found, too_large, timeout, cancel);
+/// `Request::check` sees the first URL, every redirect and every address.
+fn check_sees_every_step(b: Backend) {
+    use rf_http::{Check, Hop};
+    use std::sync::Mutex;
+    let seen: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let log = |hop: Hop| -> Result<(), String> {
+        seen.lock().unwrap().push(match hop {
+            Hop::Url(u) => u.to_string(),
+            Hop::Addr(a) => a.to_string(),
+        });
+        Ok(())
+    };
+    let u = url("/redirect-abs");
+    let mut req = Request::new(&u);
+    req.backend = b;
+    req.check = Some(Check(&log));
+    assert_eq!(get(&req).unwrap().body, b"hello");
+    let seen = seen.into_inner().unwrap();
+    for step in [url("/redirect-abs"), url("/redirect-rel"), url("/plain")] {
+        assert!(seen.contains(&step), "the check saw {step}: {seen:?}");
+    }
+    assert_eq!(seen.iter().filter(|s| *s == "127.0.0.1").count(), 3, "one address per connection: {seen:?}");
+}
+
+/// A check that refuses the redirect target, or the address, stops the request.
+fn check_blocks(b: Backend) {
+    use rf_http::{Check, Hop};
+    let no_plain = |hop: Hop| match hop {
+        Hop::Url(u) if u.ends_with("/plain") => Err("not there".to_string()),
+        _ => Ok(()),
+    };
+    let u = url("/redirect-rel");
+    let mut req = Request::new(&u);
+    req.backend = b;
+    req.check = Some(Check(&no_plain));
+    assert_eq!(get(&req).unwrap_err(), Error::Blocked("not there".into()));
+
+    // the address the name leads to: this is how a public name that points
+    // to a private address is caught
+    let no_private = |hop: Hop| match hop {
+        Hop::Addr(a) if rf_http::is_private_address(a) => Err(format!("{a} is a private address")),
+        _ => Ok(()),
+    };
+    let u = url("/plain");
+    let mut req = Request::new(&u);
+    req.backend = b;
+    req.check = Some(Check(&no_private));
+    assert_eq!(get(&req).unwrap_err(), Error::Blocked("127.0.0.1 is a private address".into()));
+}
+
+suite!(plain, chunked, read_to_close, redirects, redirect_limit, not_found, too_large, timeout, cancel, check_sees_every_step, check_blocks);
 
 #[test]
 fn auto_uses_builtin_for_http() {

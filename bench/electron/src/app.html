@@ -1,0 +1,78 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>bench app</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { display: flex; flex-direction: column; }
+  #menu { display: flex; height: 24px; align-items: center; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #menu span { padding: 0 10px; }
+  #toolbar { display: flex; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  #toolbar button { width: 28px; height: 28px; padding: 0; font-size: 11px; }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #tree { width: 260px; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); }
+  .node { height: 22px; line-height: 22px; white-space: nowrap; padding-right: 8px; }
+  .node.sel { background: var(--accent); }
+  #center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #tabs { display: flex; height: 28px; border-bottom: 1px solid var(--line); }
+  #tabs span { padding: 0 14px; line-height: 28px; border-right: 1px solid var(--line); }
+  #tabs span.on { background: var(--panel); }
+  #views { flex: 1; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 6px; padding: 6px; }
+  .view { background: #141518; border: 1px solid var(--line); padding: 6px; }
+  #props { width: 300px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 4px 0; }
+  .prop { display: flex; align-items: center; height: 26px; padding: 0 8px; }
+  .prop label { width: 110px; }
+  .prop input { flex: 1; height: 22px; min-width: 0; }
+  #status { display: flex; gap: 24px; height: 22px; line-height: 22px; padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<div id="menu"></div>
+<div id="toolbar"></div>
+<div id="main">
+  <div id="tree"></div>
+  <div id="center">
+    <div id="tabs"></div>
+    <div id="views"></div>
+  </div>
+  <div id="props"></div>
+</div>
+<div id="status"><span>Ready</span><span>300 nodes</span><span>100 properties</span></div>
+<script src="bench.js"></script>
+<script>
+  // Built from code at start, the way a plain-DOM app builds its shell.
+  function fillHtml(id, n, part) {
+    let html = '';
+    for (let i = 0; i < n; i++) html += part(i);
+    document.getElementById(id).innerHTML = html;
+  }
+  const MENU = ['File', 'Edit', 'View', 'Object', 'Window', 'Help'];
+  const TABS = ['Scene', 'Graph', 'Script', 'Render'];
+  fillHtml('menu', MENU.length, (i) => '<span>' + MENU[i] + '</span>');
+  fillHtml('toolbar', 24, (i) => '<button>T' + (i + 1) + '</button>');
+  fillHtml('tree', 300, (i) =>
+    '<div class="node" style="padding-left:' + (6 + (i % 4) * 16) + 'px">Node ' + i + '</div>');
+  fillHtml('tabs', TABS.length, (i) => '<span' + (i === 0 ? ' class="on"' : '') + '>' + TABS[i] + '</span>');
+  fillHtml('views', 4, (i) => '<div class="view">View ' + (i + 1) + '</div>');
+  fillHtml('props', 100, (i) =>
+    '<div class="prop"><label>Property ' + i + '</label><input type="text" spellcheck="false" value="' +
+    (i * 1.5).toFixed(1) + '"></div>');
+
+  const rows = document.getElementById('tree').children;
+  const inputs = document.querySelectorAll('#props input');
+  let selected = null;
+
+  function select(i) {
+    if (selected) selected.classList.remove('sel');
+    selected = rows[i];
+    selected.classList.add('sel');
+  }
+
+  bench.run(300, (k) => {
+    select(k % 300);
+    inputs[k % 100].value = String(k);
+  });
+</script>
+</body>
+</html>

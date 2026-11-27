@@ -105,11 +105,12 @@ pub fn bar_layout(count: usize, width: f32) -> (usize, f32) {
 
 use model::Model;
 use renderfi::{Action, Error, Input, Key, Modifiers, NodeId, Ui, atoms};
+use rf_tool::Placement;
 use rf_trace::{Capture, Lane, LaneKind};
 use rf_widgets::Widgets;
 use rf_widgets::tree::{find_class, show};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use widgets::{Shared, tool_scope};
 
@@ -170,36 +171,9 @@ const MARKUP: &str = r##"
   </box>
 </box>"##;
 
-/// Where the viewer is shown (see the crate text).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    /// Over the app, in the app's own frame.
-    #[default]
-    Overlay,
-    /// A panel of the app ([`Profiler::mount`]).
-    Panel,
-    /// Its own top-level window (`rf_app::ProfilerHost` makes it).
-    Window,
-}
-
-impl Mode {
-    /// From the value of `RF_PROFILE`: `window` is [`Mode::Window`], `panel`
-    /// is [`Mode::Panel`], anything else [`Mode::Overlay`].
-    pub fn from_env_value(value: &str) -> Mode {
-        match value {
-            "window" => Mode::Window,
-            "panel" => Mode::Panel,
-            _ => Mode::Overlay,
-        }
-    }
-}
-
-/// A key with its modifiers.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Hotkey {
-    pub key: Key,
-    pub mods: Modifiers,
-}
+// Where the viewer is shown, its shortcut and its picture: the same for
+// every tool that lives in an app (rf-tool).
+pub use rf_tool::{Hotkey, Mode, OverlayFrame};
 
 /// How a profiler behaves.
 #[derive(Clone, Debug)]
@@ -240,7 +214,7 @@ impl Default for Options {
     fn default() -> Self {
         let env = std::env::var("RF_PROFILE").unwrap_or_default();
         Options {
-            hotkey: Some(Hotkey { key: Key::Char('p'), mods: Modifiers { ctrl: true, shift: true, ..Modifiers::default() } }),
+            hotkey: Some(Hotkey::ctrl_shift('p')),
             keep_seconds: 10.0,
             background: matches!(&*env, "1" | "open" | "window" | "panel"),
             path: "capture.rftrace".into(),
@@ -272,16 +246,6 @@ pub struct FileRequest {
     pub suggested: String,
 }
 
-/// The viewer's own UI, ready to draw. Over the app ([`Profiler::overlay`]):
-/// draw the app's display list, then `ui`'s, into the same frame. In its
-/// own window ([`Profiler::window_frame`]): draw `ui` into that window.
-/// Do the drawing of `ui` inside `lane.enter()`, so it counts as the
-/// viewer's work (`rf_vulkan::Overlay` takes the lane).
-pub struct OverlayFrame<'a> {
-    pub ui: &'a mut Ui,
-    pub lane: MutexGuard<'a, Lane>,
-}
-
 /// The nodes of the viewer.
 #[derive(Clone, Copy)]
 struct Nodes {
@@ -302,14 +266,6 @@ struct Nodes {
     filter: NodeId,
 }
 
-/// Who gets the pointer while a button is held (over the app).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Owner {
-    None,
-    App,
-    Viewer,
-}
-
 /// The profiler of one `Ui`. See the crate text.
 pub struct Profiler {
     /// The viewer's own UI over the app (made when it is first opened).
@@ -323,24 +279,8 @@ struct View {
     shared: Arc<Shared>,
     options: Options,
     nodes: Option<Nodes>,
-    /// The node of the app the viewer is a panel of. `None`: over the app
-    /// or in its own window.
-    parent: Option<NodeId>,
-    /// In its own window (and not a panel).
-    window: bool,
-    /// Where the toolbar's Attach button puts the viewer back: over the
-    /// app, or the panel it was detached from.
-    attach_to: Mode,
-    /// A move asked for in the viewer (Detach, Attach), done at the next
-    /// [`Profiler::frame`].
-    request: Option<Mode>,
-    /// The viewer asks the app for a panel ([`Profiler::take_request`]).
-    wants_panel: bool,
-    /// The app's window must be drawn again once (the overlay went away).
-    app_redraw: bool,
-    /// Own window: the picture changed since it was last drawn.
-    window_redraw: bool,
-    open: bool,
+    /// Where the viewer is, and the moves asked for (rf-tool).
+    place: Placement,
     paused: bool,
     /// The model version the nodes show.
     seen: u64,
@@ -356,14 +296,10 @@ struct View {
     ruler_sync: Option<Widgets>,
     /// The ruler's width when its labels were last made.
     ruler_width: Option<f32>,
-    /// Over the app: who has the pointer, whether it is over the viewer,
-    /// and whether the keys go to the viewer.
-    owner: Owner,
-    pointer_in: bool,
-    pointer: (f32, f32),
-    keys: bool,
+    /// Over the app: who has the pointer and the keys.
+    router: rf_tool::Router,
     /// The app's theme values given to the viewer's own UI.
-    theme: Vec<Option<String>>,
+    theme: rf_tool::Theme,
     file_request: Option<FileRequest>,
 }
 
@@ -379,19 +315,11 @@ impl Profiler {
         if options.background {
             rf_trace::set_enabled(true);
         }
-        let wants_panel = options.mode == Mode::Panel;
         let view = View {
             shared,
-            window: options.mode == Mode::Window,
+            place: Placement::new(options.mode),
             options,
             nodes: None,
-            parent: None,
-            attach_to: Mode::Overlay,
-            request: None,
-            wants_panel,
-            app_redraw: false,
-            window_redraw: false,
-            open: false,
             paused: false,
             seen: u64::MAX,
             refreshed: f64::MIN,
@@ -400,11 +328,8 @@ impl Profiler {
             lost: u64::MAX,
             ruler_sync: None,
             ruler_width: None,
-            owner: Owner::None,
-            pointer_in: false,
-            pointer: (0.0, 0.0),
-            keys: false,
-            theme: Vec::new(),
+            router: rf_tool::Router::default(),
+            theme: rf_tool::Theme::default(),
             file_request: None,
         };
         Ok(Profiler { own: None, view })
@@ -412,7 +337,7 @@ impl Profiler {
 
     /// The UI the viewer's nodes are in: the app's when docked, else its own.
     fn parts<'a>(&'a mut self, app: &'a mut Ui) -> (&'a mut Ui, &'a mut View) {
-        match (self.view.parent, &mut self.own) {
+        match (self.view.place.parent, &mut self.own) {
             (None, Some(own)) => (own, &mut self.view),
             _ => (app, &mut self.view),
         }
@@ -426,10 +351,7 @@ impl Profiler {
     /// own work do not). An open viewer keeps what it shows.
     pub fn mount(&mut self, ui: &mut Ui, parent: NodeId) -> Result<(), Error> {
         self.forget_nodes(ui);
-        self.view.app_redraw |= self.view.open && !self.view.window;
-        self.view.parent = Some(parent);
-        self.view.window = false;
-        self.view.wants_panel = false;
+        self.view.place.mount(parent);
         self.open(ui)
     }
 
@@ -438,21 +360,17 @@ impl Profiler {
     /// it over the app. To move an open viewer out of its panel without
     /// closing it, use [`Profiler::set_mode`] before the panel goes.
     pub fn unmount(&mut self, ui: &mut Ui) {
-        if self.view.parent.is_none() {
+        if self.view.place.parent.is_none() {
             return;
         }
         self.close(ui);
         self.forget_nodes(ui);
-        self.view.parent = None;
+        self.view.place.parent = None;
     }
 
     /// Where the viewer is (or opens next while closed).
     pub fn mode(&self) -> Mode {
-        match (self.view.parent, self.view.window) {
-            (Some(_), _) => Mode::Panel,
-            (None, true) => Mode::Window,
-            (None, false) => Mode::Overlay,
-        }
+        self.view.place.mode()
     }
 
     /// Move the viewer over the app ([`Mode::Overlay`]) or into its own
@@ -461,25 +379,10 @@ impl Profiler {
     /// A panel is made with [`Profiler::mount`] (`Mode::Panel` here is an
     /// error). From a panel, call this before the app removes the panel.
     pub fn set_mode(&mut self, app: &mut Ui, mode: Mode) -> Result<(), Error> {
-        if mode == Mode::Panel {
-            return Err(Error::InvalidArgument("a panel is made with Profiler::mount"));
-        }
-        self.view.wants_panel = false;
-        let from = self.mode();
-        if from == mode {
-            return Ok(());
-        }
-        if from == Mode::Panel {
-            self.view.attach_to = Mode::Panel;
+        if mode != Mode::Panel && self.mode() == Mode::Panel {
             self.forget_nodes(app);
-            self.view.parent = None;
-        } else if mode == Mode::Window {
-            self.view.attach_to = Mode::Overlay;
         }
-        self.view.window = mode == Mode::Window;
-        // the overlay came or went: the app's frame changes
-        self.view.app_redraw |= self.view.open && from != Mode::Panel;
-        if self.view.open {
+        if self.view.place.set_mode(mode)? && self.view.place.open {
             self.open(app)?;
         }
         self.view.seen = u64::MAX; // the Detach button's text
@@ -492,7 +395,7 @@ impl Profiler {
     /// viewer is over the app meanwhile; the app mounts it
     /// ([`Profiler::mount`]). Taken once.
     pub fn take_request(&mut self) -> Option<Mode> {
-        std::mem::take(&mut self.view.wants_panel).then_some(Mode::Panel)
+        self.view.place.take_request()
     }
 
     /// Destroy the nodes where they are.
@@ -507,18 +410,18 @@ impl Profiler {
     }
 
     pub fn is_open(&self) -> bool {
-        self.view.open
+        self.view.place.open
     }
 
     /// True when the viewer is a panel of the app ([`Profiler::mount`]).
     pub fn is_docked(&self) -> bool {
-        self.view.parent.is_some()
+        self.view.place.parent.is_some()
     }
 
     /// True when the viewer lies over the app and takes all input
     /// ([`Options::modal`]).
     pub fn is_modal(&self) -> bool {
-        self.view.open && self.view.parent.is_none() && self.view.options.modal
+        self.view.place.open && self.view.place.parent.is_none() && self.view.options.modal
     }
 
     /// Over the app: make the viewer cover the window and take all input
@@ -540,23 +443,23 @@ impl Profiler {
     /// (`None` when docked or never opened). Its nodes are found with
     /// [`Profiler::node`].
     pub fn ui(&self) -> Option<&Ui> {
-        self.own.as_ref().filter(|_| self.view.parent.is_none())
+        self.own.as_ref().filter(|_| self.view.place.parent.is_none())
     }
 
     /// Show the viewer and start recording.
     pub fn open(&mut self, app: &mut Ui) -> Result<(), Error> {
-        if self.view.parent.is_none() && self.own.is_none() {
-            self.own = Some(View::make_own_ui(app)?);
+        if self.view.place.parent.is_none() && self.own.is_none() {
+            self.own = Some(rf_tool::own_ui(app));
         }
         let (ui, view) = self.parts(app);
         let nodes = view.build(ui)?;
         show(ui, nodes.outer, true)?;
-        if view.parent.is_none() {
-            ui.set_class(nodes.outer, "pf-own", view.window)?;
+        if view.place.parent.is_none() {
+            ui.set_class(nodes.outer, "pf-own", view.place.window)?;
         }
-        view.window_redraw = true;
-        if !view.open {
-            view.open = true;
+        view.place.window_redraw = true;
+        if !view.place.open {
+            view.place.open = true;
             if !rf_trace::enabled() {
                 // nothing was recorded while closed: start a new picture
                 view.shared.model().collector.clear();
@@ -576,7 +479,7 @@ impl Profiler {
     }
 
     pub fn toggle(&mut self, ui: &mut Ui) -> Result<(), Error> {
-        if self.view.open {
+        if self.view.place.open {
             self.close(ui);
             Ok(())
         } else {
@@ -597,14 +500,14 @@ impl Profiler {
             debug_assert!(toggled.is_ok(), "profiler: {toggled:?}");
             return true;
         }
-        if !self.view.open || self.mode() != Mode::Overlay {
+        if !self.view.place.open || self.mode() != Mode::Overlay {
             return false;
         }
         let Some(own) = &mut self.own else { return false };
         let view = &mut self.view;
         let shared = view.shared.clone();
         tool_scope!(shared, "profiler.input");
-        if !view.wants(own, app, input) {
+        if !view.router.wants(view.options.modal, own, app, input) {
             return false;
         }
         if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && own.editing().is_none() {
@@ -624,7 +527,7 @@ impl Profiler {
     /// viewer (and so closes its window). Returns false when the viewer is
     /// not in its own window.
     pub fn window_event(&mut self, input: &Input, mods: Modifiers) -> bool {
-        if !self.view.open || self.mode() != Mode::Window {
+        if !self.view.place.open || self.mode() != Mode::Window {
             return false;
         }
         let Some(own) = &mut self.own else { return false };
@@ -646,13 +549,13 @@ impl Profiler {
     /// modal, or it was clicked last, or its filter box is being edited.
     pub fn takes_keys(&self) -> bool {
         let editing = self.own.as_ref().is_some_and(|own| own.editing().is_some());
-        self.view.open && self.mode() == Mode::Overlay && (self.view.options.modal || self.view.keys || editing)
+        self.view.place.open && self.mode() == Mode::Overlay && (self.view.options.modal || self.view.router.keys || editing)
     }
 
     /// Pasted text for the viewer's text field (when [`Profiler::takes_keys`],
     /// or in its own window).
     pub fn insert_text(&mut self, text: &str) {
-        let window = self.view.open && self.mode() == Mode::Window;
+        let window = self.view.place.open && self.mode() == Mode::Window;
         if let (true, Some(own)) = (self.takes_keys() || window, &mut self.own) {
             for action in own.insert_text(text) {
                 self.view.handle(own, &action);
@@ -701,8 +604,8 @@ impl Profiler {
     /// while the viewer is closed (and nothing is recorded in the
     /// background).
     pub fn frame(&mut self, app: &mut Ui) -> bool {
-        if !self.view.open && !self.view.options.background && !self.view.options.open_at_start {
-            return std::mem::take(&mut self.view.app_redraw);
+        if !self.view.place.open && !self.view.options.background && !self.view.options.open_at_start {
+            return std::mem::take(&mut self.view.place.app_redraw);
         }
         if std::mem::take(&mut self.view.options.open_at_start) {
             let opened = self.open(app);
@@ -710,39 +613,38 @@ impl Profiler {
         }
         // Detach and Attach: over the app or into the own window now; a
         // panel is the app's to make (the viewer waits over the app)
-        if let Some(mode) = self.view.request.take() {
-            let moved = self.set_mode(app, if mode == Mode::Panel { Mode::Overlay } else { mode });
+        if let Some(mode) = self.view.place.take_move() {
+            let moved = self.set_mode(app, mode);
             debug_assert!(moved.is_ok(), "profiler: {moved:?}");
-            self.view.wants_panel = mode == Mode::Panel;
         }
-        let app_redraw = std::mem::take(&mut self.view.app_redraw);
+        let app_redraw = std::mem::take(&mut self.view.place.app_redraw);
         // the panel's node is gone (a new dock layout): back to the overlay, closed
-        if let (Some(_), Some(n)) = (self.view.parent, self.view.nodes)
+        if let (Some(_), Some(n)) = (self.view.place.parent, self.view.nodes)
             && app.context().node(n.outer).is_none()
         {
             self.view.close(app);
-            (self.view.parent, self.view.nodes, self.view.ruler_sync) = (None, None, None);
+            (self.view.place.parent, self.view.nodes, self.view.ruler_sync) = (None, None, None);
             return app_redraw;
         }
         let shared = self.view.shared.clone();
         tool_scope!(shared, "profiler.frame");
         let now = app.now();
         self.view.gather(now);
-        if !self.view.open {
+        if !self.view.place.open {
             return app_redraw;
         }
         let (viewport, mode) = (app.viewport(), self.mode());
         if mode != Mode::Panel
             && let Some(own) = &mut self.own
         {
-            self.view.follow_app(own, app);
+            self.view.theme.follow(own, app, &THEME_VARS, "rf-profiler-theme");
         }
         let (ui, view) = self.parts(app);
         let changed = view.sync(ui);
         match mode {
             Mode::Panel => changed || app_redraw,
             Mode::Window => {
-                self.view.window_redraw |= changed;
+                self.view.place.window_redraw |= changed;
                 app_redraw
             }
             Mode::Overlay => {
@@ -759,7 +661,7 @@ impl Profiler {
     /// `lane.enter()` and without a frame mark: the window's frames are not
     /// the app's (`rf_app::ProfilerHost` does all of it).
     pub fn window_frame(&mut self, width: f32, height: f32, force: bool) -> Option<OverlayFrame<'_>> {
-        if !self.view.open || self.mode() != Mode::Window {
+        if !self.view.place.open || self.mode() != Mode::Window {
             return None;
         }
         let ui = self.own.as_mut()?;
@@ -767,7 +669,7 @@ impl Profiler {
         let changed = {
             // (`needs_render` runs the style and layout: the viewer's work)
             tool_scope!(shared, "profiler.layout");
-            let mut changed = std::mem::take(&mut self.view.window_redraw) | force | ui.needs_render(width, height);
+            let mut changed = std::mem::take(&mut self.view.place.window_redraw) | force | ui.needs_render(width, height);
             // the ruler's steps follow the window's size at once (the window
             // may get no other turn of the loop soon)
             if self.view.sync(ui) {
@@ -788,7 +690,7 @@ impl Profiler {
     /// view stays live while the app is idle; a turn that finds nothing
     /// new draws nothing.
     pub fn timeout(&self, ui: &Ui) -> Option<Duration> {
-        if !self.view.open || self.view.paused {
+        if !self.view.place.open || self.view.paused {
             return None;
         }
         let left = REFRESH - (ui.now() - self.view.checked);
@@ -801,7 +703,7 @@ impl Profiler {
     /// draws it after the app's display list: `rf_app::Renderer::draw_profiled`
     /// does all of it.
     pub fn overlay(&mut self) -> Option<OverlayFrame<'_>> {
-        if !self.view.open || self.mode() != Mode::Overlay {
+        if !self.view.place.open || self.mode() != Mode::Overlay {
             return None;
         }
         let ui = self.own.as_mut()?;
@@ -906,21 +808,6 @@ impl Profiler {
 }
 
 impl View {
-    /// The viewer's own UI: the widget types, the stylesheet and the
-    /// app's fonts (glyphs of both UIs are drawn with the app's fonts).
-    fn make_own_ui(app: &Ui) -> Result<Ui, Error> {
-        let mut own = Ui::with_threads(1);
-        View::share_fonts(&mut own, app);
-        Ok(own)
-    }
-
-    fn share_fonts(own: &mut Ui, app: &Ui) {
-        own.fonts_mut().clone_from(app.fonts());
-        if let Some(set) = app.font_set() {
-            own.set_font_set(set);
-        }
-    }
-
     /// The nodes, made in `ui` if they are not there yet. Registers the
     /// node types and the stylesheet in `ui` first.
     fn build(&mut self, ui: &mut Ui) -> Result<Nodes, Error> {
@@ -937,7 +824,7 @@ impl View {
             ui.set_stylesheet("rf-profiler", STYLE).map_err(|_| Error::InvalidArgument("the profiler stylesheet does not parse"))?;
         }
         let outer = ui.load_markup(MARKUP).map_err(|_| Error::InvalidArgument("the profiler markup does not load"))?;
-        match self.parent {
+        match self.place.parent {
             Some(parent) => {
                 ui.add_class(outer, "pf-docked")?;
                 ui.append_child(parent, outer)?;
@@ -981,11 +868,11 @@ impl View {
     }
 
     fn close(&mut self, ui: &mut Ui) {
-        if !self.open {
+        if !self.place.open {
             return;
         }
-        self.open = false;
-        (self.owner, self.pointer_in, self.keys) = (Owner::None, false, false);
+        self.place.open = false;
+        self.router.reset();
         if let Some(n) = self.nodes {
             let _ = show(ui, n.outer, false);
         }
@@ -1000,56 +887,7 @@ impl View {
 
     /// True when `input` is the press of [`Options::hotkey`].
     fn is_hotkey(&self, input: &Input) -> bool {
-        matches!((input, &self.options.hotkey), (Input::Key { key, pressed: true, mods }, Some(h)) if *mods == h.mods && same_key(key, &h.key))
-    }
-
-    /// Over the app (not modal): does `input` belong to the viewer? Keeps
-    /// track of who has the pointer and the keys.
-    fn wants(&mut self, own: &mut Ui, app: &mut Ui, input: &Input) -> bool {
-        if self.options.modal {
-            return true;
-        }
-        let root = own.context().root();
-        let over = |own: &Ui, x: f32, y: f32| own.hit_test(x, y).is_some_and(|n| Some(n) != root);
-        match *input {
-            Input::PointerMove { x, y } => {
-                self.pointer = (x, y);
-                let inside = match self.owner {
-                    Owner::Viewer => true,
-                    Owner::App => false,
-                    Owner::None => over(own, x, y),
-                };
-                if inside != self.pointer_in {
-                    self.pointer_in = inside;
-                    // the side the pointer left sees it leave
-                    let left = if inside { &mut *app } else { &mut *own };
-                    drop(left.input(Input::PointerLeave));
-                }
-                inside
-            }
-            Input::PointerDown { x, y, .. } => {
-                let inside = over(own, x, y);
-                self.owner = if inside { Owner::Viewer } else { Owner::App };
-                self.keys = inside;
-                if !inside && own.editing().is_some() {
-                    own.focus(None);
-                }
-                inside
-            }
-            Input::PointerUp { .. } => std::mem::replace(&mut self.owner, Owner::None) == Owner::Viewer,
-            Input::PointerCancel => {
-                drop(own.input(Input::PointerCancel));
-                std::mem::replace(&mut self.owner, Owner::None) == Owner::Viewer
-            }
-            Input::Wheel { .. } => self.pointer_in,
-            Input::PointerLeave => {
-                self.pointer_in = false;
-                drop(own.input(Input::PointerLeave));
-                false
-            }
-            Input::Key { .. } | Input::Text(_) | Input::ImePreedit(_) => self.keys || own.editing().is_some(),
-            _ => false,
-        }
+        self.options.hotkey.as_ref().is_some_and(|h| h.is_pressed(input))
     }
 
     /// Look for new records and refresh the live view (at most ten times a second).
@@ -1061,24 +899,10 @@ impl View {
         let mut m = self.shared.model();
         let new = m.collector.collect() > 0;
         // (a clock set back by a test counts as time passed)
-        if self.open && new && (now - self.refreshed >= REFRESH || now < self.refreshed) {
+        if self.place.open && new && (now - self.refreshed >= REFRESH || now < self.refreshed) {
             rf_trace::zone!("profiler.refresh");
             self.refreshed = now;
             m.refresh(false);
-        }
-    }
-
-    /// Over the app: the viewer's own UI takes the app's theme values and fonts.
-    fn follow_app(&mut self, own: &mut Ui, app: &Ui) {
-        if own.fonts().len() != app.fonts().len() {
-            View::share_fonts(own, app);
-        }
-        let Some(root) = app.context().root() else { return };
-        let theme: Vec<Option<String>> = THEME_VARS.iter().map(|v| app.css_var(root, v).map(str::to_string)).collect();
-        if theme != self.theme {
-            let vars: String = THEME_VARS.iter().zip(&theme).filter_map(|(name, value)| Some(format!("{name}: {}; ", value.as_ref()?))).collect();
-            let _ = own.set_stylesheet("rf-profiler-theme", &format!(":root {{ {vars}}}"));
-            self.theme = theme;
         }
     }
 
@@ -1117,7 +941,7 @@ impl View {
             ("filter", _) => self.shared.model().set_filter(&text(ui, a.node)),
             ("close", "click") => self.close(ui),
             // into its own window, or back where it came from
-            ("detach", "click") => self.request = Some(if self.window { self.attach_to } else { Mode::Window }),
+            ("detach", "click") => self.place.detach(),
             _ => {}
         }
         self.shared.model().touch();
@@ -1194,7 +1018,7 @@ impl View {
             ui.set(n.state, atoms::TEXT, state)?;
             ui.set(n.lost, atoms::TEXT, lost_text)?;
             ui.set(n.pause_text, atoms::TEXT, if self.paused { "Resume" } else { "Pause" })?;
-            ui.set(n.detach_text, atoms::TEXT, if self.window { "Attach" } else { "Detach" })?;
+            ui.set(n.detach_text, atoms::TEXT, if self.place.window { "Attach" } else { "Detach" })?;
             show(ui, n.path, !self.options.ask_for_files)?;
             ui.set(n.status, atoms::TEXT, self.status.as_str())
         })();
@@ -1238,10 +1062,66 @@ fn json_name(path: &str) -> PathBuf {
     Path::new(path).with_extension("json")
 }
 
-/// Letters match in both cases: with Shift held the key may arrive as `P`.
-fn same_key(a: &Key, b: &Key) -> bool {
-    match (a, b) {
-        (Key::Char(x), Key::Char(y)) => x.eq_ignore_ascii_case(y),
-        _ => a == b,
+/// The profiler as a tool of an app (`rf_app::ToolHost` shows it).
+impl rf_tool::Tool for Profiler {
+    fn window(&self) -> (&'static str, u32, u32) {
+        ("Profiler", 1200, 720)
+    }
+    fn is_open(&self) -> bool {
+        Profiler::is_open(self)
+    }
+    fn mode(&self) -> Mode {
+        Profiler::mode(self)
+    }
+    fn open(&mut self, app: &mut Ui) -> Result<(), Error> {
+        Profiler::open(self, app)
+    }
+    fn mount(&mut self, app: &mut Ui, parent: NodeId) -> Result<(), Error> {
+        Profiler::mount(self, app, parent)
+    }
+    fn unmount(&mut self, app: &mut Ui) {
+        Profiler::unmount(self, app)
+    }
+    fn is_docked(&self) -> bool {
+        Profiler::is_docked(self)
+    }
+    fn take_request(&mut self) -> Option<Mode> {
+        Profiler::take_request(self)
+    }
+    fn handle(&mut self, app: &mut Ui, action: &Action) -> bool {
+        Profiler::handle(self, app, action)
+    }
+    fn set_mode(&mut self, app: &mut Ui, mode: Mode) -> Result<(), Error> {
+        Profiler::set_mode(self, app, mode)
+    }
+    fn close(&mut self, app: &mut Ui) {
+        Profiler::close(self, app)
+    }
+    fn editing(&self) -> bool {
+        self.ui().is_some_and(|own| own.editing().is_some())
+    }
+    fn takes_keys(&self) -> bool {
+        Profiler::takes_keys(self)
+    }
+    fn insert_text(&mut self, _app: &mut Ui, text: &str) {
+        Profiler::insert_text(self, text)
+    }
+    fn event(&mut self, app: &mut Ui, input: &Input) -> bool {
+        Profiler::event(self, app, input)
+    }
+    fn window_event(&mut self, _app: &mut Ui, input: &Input, mods: Modifiers) -> bool {
+        Profiler::window_event(self, input, mods)
+    }
+    fn frame(&mut self, app: &mut Ui) -> bool {
+        Profiler::frame(self, app)
+    }
+    fn window_frame(&mut self, width: f32, height: f32, force: bool) -> Option<OverlayFrame<'_>> {
+        Profiler::window_frame(self, width, height, force)
+    }
+    fn overlay(&mut self) -> Option<OverlayFrame<'_>> {
+        Profiler::overlay(self)
+    }
+    fn timeout(&self, app: &Ui) -> Option<Duration> {
+        Profiler::timeout(self, app)
     }
 }

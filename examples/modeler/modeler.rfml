@@ -1,6 +1,8 @@
 <!-- The modeler layout in renderfi markup. Styles: modeler.css + a theme.
      Text uses text-key, so the language tables in lang/ translate it. -->
 <box id="root">
+  <!-- The 3D views are one markup component (components/view-pane.rfml). -->
+  <link rel="component" href="components/view-pane.rfml"/>
   <!-- Menus (rf-widgets): a click opens one, hovering switches between them. -->
   <menu-bar class="menubar">
     <text class="brand" text-key="app.title">renderfi Modeler</text>
@@ -70,6 +72,9 @@
       <menu-item id="profiler-overlay" on-click="profiler.overlay" text-key="view.profiler_overlay">Profiler over the Window</menu-item>
       <menu-item id="profiler-panel" on-click="profiler.panel" text-key="view.profiler_panel">Profiler Panel</menu-item>
       <menu-item id="profiler-window" on-click="profiler.window" text-key="view.profiler_window">Profiler in its Own Window</menu-item>
+      <menu-separator/>
+      <!-- The layout editor (rf-editor): select, move and resize elements in the running app. -->
+      <menu-item id="edit-layout" on-click="view.edit_layout" shortcut="Shift+Ctrl+E" text-key="view.edit_layout">Edit Layout</menu-item>
     </menu>
     <menu title="Help" title-key="menu.help">
       <menu-item on-click="help.manual" text-key="help.manual">Manual</menu-item>
@@ -80,6 +85,11 @@
   <!-- A toolbar (rf-widgets): one Tab stop, arrow keys, the tool buttons are
        one group (one is checked), and what does not fit goes into a » menu. -->
   <toolbar class="toolbar" label="Tools" label-key="panel.tools" on-change="tool">
+    <button class="button" group="tool" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"><text text-key="tool.select">Select</text></button>
+    <button class="button" group="tool" checked on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"><text text-key="tool.move">Move</text></button>
+    <button class="button" group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"><text text-key="tool.rotate">Rotate</text></button>
+    <button class="button" group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"><text text-key="tool.scale">Scale</text></button>
+    <toolbar-separator class="separator"/>
     <select id="mode" class="mode" value="object" on-change="mode" tooltip="Object mode or edit mode (Tab)" tooltip-key="tip.mode">
       <option value="object" text-key="mode.object">Object Mode</option>
       <option value="edit" text-key="mode.edit">Edit Mode</option>
@@ -87,11 +97,6 @@
     <button class="button" group="elem" checked on-click="elem.vert" tooltip="Select vertices (1)" tooltip-key="tip.vert"><text text-key="elem.vert">Vertex</text></button>
     <button class="button" group="elem" on-click="elem.edge" tooltip="Select edges (2)" tooltip-key="tip.edge"><text text-key="elem.edge">Edge</text></button>
     <button class="button" group="elem" on-click="elem.face" tooltip="Select faces (3)" tooltip-key="tip.face"><text text-key="elem.face">Face</text></button>
-    <toolbar-separator class="separator"/>
-    <button class="button" group="tool" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"><text text-key="tool.select">Select</text></button>
-    <button class="button" group="tool" checked on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"><text text-key="tool.move">Move</text></button>
-    <button class="button" group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"><text text-key="tool.rotate">Rotate</text></button>
-    <button class="button" group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"><text text-key="tool.scale">Scale</text></button>
     <toolbar-separator class="separator"/>
     <toggle id="snap" on-change="snap" text-key="tool.snap" tooltip="Snap while moving, turning and scaling (Ctrl flips it)" tooltip-key="tip.snap">Snap</toggle>
     <select id="snap-to" class="short" value="grid" on-change="snap-to" tooltip="What a move snaps to" tooltip-key="tip.snap-to">

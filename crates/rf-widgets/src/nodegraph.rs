@@ -55,23 +55,42 @@ pub struct Graph {
     pub wires: Vec<Wire>,
 }
 
-const NODE_W: f32 = 150.0;
-const HEADER_H: f32 = 24.0;
-const ROW_H: f32 = 20.0;
-const PORT_R: f32 = 5.0;
+/// The sizes of a node in graph units. A skin sets them with the
+/// variables `--graph-node-width`, `--graph-header-height`,
+/// `--graph-row-height` and `--graph-port-radius`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub node_w: f32,
+    pub header_h: f32,
+    pub row_h: f32,
+    pub port_r: f32,
+}
 
-impl GraphNode {
-    pub fn height(&self) -> f32 {
-        HEADER_H + ROW_H * self.inputs.len().max(self.outputs.len()) as f32 + 8.0
+impl Default for Metrics {
+    fn default() -> Metrics {
+        Metrics { node_w: 150.0, header_h: 24.0, row_h: 20.0, port_r: 5.0 }
+    }
+}
+
+impl Metrics {
+    pub fn height(&self, n: &GraphNode) -> f32 {
+        self.header_h + self.row_h * n.inputs.len().max(n.outputs.len()) as f32 + 8.0
     }
 
-    fn rect(&self) -> Rect {
-        Rect::new(self.x, self.y, NODE_W, self.height())
+    fn rect(&self, n: &GraphNode) -> Rect {
+        Rect::new(n.x, n.y, self.node_w, self.height(n))
     }
 
     /// The middle of a port: inputs on the left edge, outputs on the right.
-    fn port(&self, output: bool, index: usize) -> (f32, f32) {
-        (if output { self.x + NODE_W } else { self.x }, self.y + HEADER_H + ROW_H * index as f32 + ROW_H * 0.5 + 2.0)
+    fn port(&self, n: &GraphNode, output: bool, index: usize) -> (f32, f32) {
+        (if output { n.x + self.node_w } else { n.x }, n.y + self.header_h + self.row_h * index as f32 + self.row_h * 0.5 + 2.0)
+    }
+}
+
+impl GraphNode {
+    /// The height of the node with the default [`Metrics`].
+    pub fn height(&self) -> f32 {
+        Metrics::default().height(self)
     }
 }
 
@@ -151,8 +170,8 @@ impl Graph {
     }
 
     /// The box around all nodes (x0, y0, x1, y1).
-    fn bounds(&self) -> Option<(f32, f32, f32, f32)> {
-        self.nodes.iter().map(|n| (n.x, n.y, n.x + NODE_W, n.y + n.height())).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+    fn bounds(&self, m: &Metrics) -> Option<(f32, f32, f32, f32)> {
+        self.nodes.iter().map(|n| (n.x, n.y, n.x + m.node_w, n.y + m.height(n))).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
     }
 }
 
@@ -193,6 +212,9 @@ pub struct NodeGraph {
     src: Atom,
     zoom_atom: Atom,
     pan_atoms: (Atom, Atom),
+    /// The node sizes of the skin.
+    m: Metrics,
+    skin: crate::skin::Kept<Skin>,
 }
 
 fn wire_path((x0, y0): (f32, f32), (x1, y1): (f32, f32)) -> Vec<PathVerb> {
@@ -215,6 +237,8 @@ impl NodeGraph {
             src: cx.atom("src"),
             zoom_atom: cx.atom("zoom"),
             pan_atoms: (cx.atom("pan-x"), cx.atom("pan-y")),
+            m: Metrics::default(),
+            skin: Default::default(),
         };
         g.read_view(cx);
         g.read_src(cx);
@@ -278,21 +302,22 @@ impl NodeGraph {
 
     /// What is at a point in graph units: ports first, then the topmost node.
     fn hit(&self, x: f32, y: f32) -> Hit {
-        let reach = (PORT_R + 4.0).powi(2);
+        let m = self.m;
+        let reach = (m.port_r + 4.0).powi(2);
         for (i, n) in self.graph.nodes.iter().enumerate().rev() {
             // ports stick out of the box by their radius
-            if x < n.x - PORT_R - 4.0 || x > n.x + NODE_W + PORT_R + 4.0 || y < n.y || y > n.y + n.height() {
+            if x < n.x - m.port_r - 4.0 || x > n.x + m.node_w + m.port_r + 4.0 || y < n.y || y > n.y + m.height(n) {
                 continue;
             }
             for (output, count) in [(false, n.inputs.len()), (true, n.outputs.len())] {
                 for p in 0..count {
-                    let (px, py) = n.port(output, p);
+                    let (px, py) = m.port(n, output, p);
                     if (px - x).powi(2) + (py - y).powi(2) <= reach {
                         return Hit::Port(i, p, output);
                     }
                 }
             }
-            if x >= n.x && x <= n.x + NODE_W {
+            if x >= n.x && x <= n.x + m.node_w {
                 return Hit::Node(i);
             }
         }
@@ -312,7 +337,7 @@ impl NodeGraph {
 
     /// Zoom and pan so that every node shows.
     pub fn show_all(&mut self, cx: &mut WidgetCx) {
-        let (Some(b), s) = (self.graph.bounds(), cx.size()) else { return };
+        let (Some(b), s) = (self.graph.bounds(&self.m), cx.size()) else { return };
         if s.width <= 0.0 || s.height <= 0.0 {
             return;
         }
@@ -464,15 +489,62 @@ impl NodeGraph {
     }
 }
 
-/// Colors of a paint, from the theme's CSS variables.
-struct Colors {
+/// What a skin sets, from the CSS variables at the graph. Read when the
+/// variables change, not at every paint.
+struct Skin {
     bg: u32,
     grid: u32,
     node: u32,
     header: u32,
     text: u32,
+    /// The title in a node's header.
+    title: u32,
+    /// A line around every node (transparent: none).
+    node_line: u32,
     wire: u32,
+    port: u32,
     accent: u32,
+    shadow: u32,
+    radius: f32,
+    wire_width: f32,
+    /// Font sizes of the title and of the port names.
+    title_size: f32,
+    label_size: f32,
+    title_bold: bool,
+    m: Metrics,
+}
+
+impl Skin {
+    fn read(cx: &WidgetCx) -> Skin {
+        use crate::skin::{bold, color_or, px_or};
+        let d = Metrics::default();
+        let wire = color_or(cx, &["--graph-wire"], 0xFF8A_93A3);
+        let text = color_or(cx, &["--graph-text"], 0xFFD8_DBE0);
+        Skin {
+            bg: color_or(cx, &["--graph-bg"], 0xFF1B_1D21),
+            grid: color_or(cx, &["--graph-grid"], 0xFF26_292F),
+            node: color_or(cx, &["--graph-node"], 0xFF2E_3239),
+            header: color_or(cx, &["--graph-header"], 0xFF3D_4450),
+            text,
+            title: color_or(cx, &["--graph-title"], text),
+            node_line: color_or(cx, &["--graph-node-line"], 0),
+            wire,
+            port: color_or(cx, &["--graph-port"], wire),
+            accent: color_or(cx, &["--graph-accent", "--accent"], 0xFF4A_8CFF),
+            shadow: color_or(cx, &["--graph-shadow"], 0x6000_0000),
+            radius: px_or(cx, "--graph-node-radius", 6.0).max(0.0),
+            wire_width: px_or(cx, "--graph-wire-width", 2.0).max(0.25),
+            title_size: px_or(cx, "--graph-title-size", 12.0).max(4.0),
+            label_size: px_or(cx, "--graph-label-size", 11.0).max(4.0),
+            title_bold: bold(cx, "--graph-title-weight", true),
+            m: Metrics {
+                node_w: px_or(cx, "--graph-node-width", d.node_w).max(20.0),
+                header_h: px_or(cx, "--graph-header-height", d.header_h).max(4.0),
+                row_h: px_or(cx, "--graph-row-height", d.row_h).max(4.0),
+                port_r: px_or(cx, "--graph-port-radius", d.port_r).max(1.0),
+            },
+        }
+    }
 }
 
 impl NativeWidget for NodeGraph {
@@ -484,15 +556,15 @@ impl NativeWidget for NodeGraph {
 
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         let size = cx.size();
-        let c = Colors {
-            bg: cx.color_var("--graph-bg", 0xFF1B_1D21),
-            grid: cx.color_var("--graph-grid", 0xFF26_292F),
-            node: cx.color_var("--graph-node", 0xFF2E_3239),
-            header: cx.color_var("--graph-header", 0xFF3D_4450),
-            text: cx.color_var("--graph-text", 0xFFD8_DBE0),
-            wire: cx.color_var("--graph-wire", 0xFF8A_93A3),
-            accent: cx.color_var("--accent", 0xFF4A_8CFF),
-        };
+        self.skin.refresh(cx, Skin::read);
+        // (taken out while painting: the code below borrows `self`)
+        let Some(c) = self.skin.take() else { return };
+        if c.m != self.m {
+            // other node sizes: the ports moved, so the wires bend anew
+            self.m = c.m;
+            self.wire_paths.iter_mut().for_each(|p| *p = None);
+        }
+        let m = self.m;
         let (zoom, pan) = (self.zoom, self.pan);
         p.rect(Rect::new(0.0, 0.0, size.width, size.height), c.bg);
 
@@ -521,50 +593,57 @@ impl NativeWidget for NodeGraph {
         // wires go under the nodes
         let nodes = &self.graph.nodes;
         for (w, path) in self.graph.wires.iter().zip(&mut self.wire_paths) {
-            let (a, b) = (nodes[w.from.0].port(true, w.from.1), nodes[w.to.0].port(false, w.to.1));
+            let (a, b) = (m.port(&nodes[w.from.0], true, w.from.1), m.port(&nodes[w.to.0], false, w.to.1));
             let reach = ((b.0 - a.0).abs() * 0.5).max(30.0);
             let bounds = Rect::new(a.0.min(b.0) - reach, a.1.min(b.1) - 2.0, (a.0 - b.0).abs() + 2.0 * reach, (a.1 - b.1).abs() + 4.0);
             if !visible(bounds) {
                 continue;
             }
             let path = path.get_or_insert_with(|| Arc::new(Path::new(wire_path(a, b))));
-            p.path(path, None, Some((renderfi::Paint::Solid(c.wire), 2.0)));
+            p.path(path, None, Some((renderfi::Paint::Solid(c.wire), c.wire_width)));
         }
 
         // far out, labels are too small to read: leave them out
         let labels = zoom >= 0.45;
         let mut title = cx.text_style();
-        title.color = c.text;
-        title.font_size = 12.0;
-        title.bold = true;
+        title.color = c.title;
+        title.font_size = c.title_size;
+        title.bold = c.title_bold;
         let mut label = title;
+        label.color = c.text;
         label.bold = false;
-        label.font_size = 11.0;
+        label.font_size = c.label_size;
+        let rad = c.radius;
         for (i, n) in nodes.iter().enumerate() {
-            let r = n.rect();
+            let r = m.rect(n);
             if !visible(Rect::new(r.x - 12.0, r.y - 12.0, r.width + 24.0, r.height + 24.0)) {
                 continue;
             }
             if labels {
-                p.shadow(Rect::new(r.x, r.y + 2.0, r.width, r.height), 6.0, 8.0, 0x6000_0000);
+                p.shadow(Rect::new(r.x, r.y + 2.0, r.width, r.height), rad, 8.0, c.shadow);
             }
-            p.rounded_rect(r, 6.0, c.node);
-            p.rounded_rect(Rect::new(r.x, r.y, r.width, HEADER_H), 6.0, c.header);
+            p.rounded_rect(r, rad, c.node);
+            p.rounded_rect(Rect::new(r.x, r.y, r.width, m.header_h), rad, c.header);
             // square off the header's lower corners
-            p.rect(Rect::new(r.x, r.y + HEADER_H - 6.0, r.width, 6.0), c.header);
+            let cut = rad.min(m.header_h);
+            p.rect(Rect::new(r.x, r.y + m.header_h - cut, r.width, cut), c.header);
             let selected = self.selected == Some(i);
+            if c.node_line >> 24 != 0 {
+                p.border(r, rad, 1.0, c.node_line);
+            }
             if selected || self.hover == Hit::Node(i) {
-                p.border(r, 6.0, if selected { 2.0 } else { 1.0 }, if selected { c.accent } else { c.wire });
+                p.border(r, rad, if selected { 2.0 } else { 1.0 }, if selected { c.accent } else { c.wire });
             }
             if labels {
-                p.text(&n.title, &title, r.x + 10.0, r.y + 4.0);
+                // in the middle of the header (4 px down in a header of 24 with a 12 px font)
+                p.text(&n.title, &title, r.x + 10.0, r.y + 4.0 + ((m.header_h - 24.0) - (c.title_size - 12.0) * 1.25) / 2.0);
             }
             for (output, ports) in [(false, &n.inputs), (true, &n.outputs)] {
                 for (k, name) in ports.iter().enumerate() {
-                    let (px, py) = n.port(output, k);
+                    let (px, py) = m.port(n, output, k);
                     let hot = self.hover == Hit::Port(i, k, output);
-                    let rad = if hot { PORT_R + 2.0 } else { PORT_R };
-                    p.rounded_rect(Rect::new(px - rad, py - rad, rad * 2.0, rad * 2.0), rad, if hot { c.accent } else { c.wire });
+                    let rad = if hot { m.port_r + 2.0 } else { m.port_r };
+                    p.rounded_rect(Rect::new(px - rad, py - rad, rad * 2.0, rad * 2.0), rad, if hot { c.accent } else { c.port });
                     if labels {
                         if output {
                             let t = p.text_layout(name, &label, None);
@@ -579,14 +658,15 @@ impl NativeWidget for NodeGraph {
 
         // the wire being pulled, over everything
         if let Drag::Wire { from, x, y } = self.drag {
-            let a = nodes[from.0].port(true, from.1);
-            p.stroke(wire_path(a, (x, y)), c.accent, 2.0);
+            let a = m.port(&nodes[from.0], true, from.1);
+            p.stroke(wire_path(a, (x, y)), c.accent, c.wire_width);
         }
         p.pop_transform();
         p.pop_transform();
         if cx.is_focused() {
             p.border(Rect::new(0.0, 0.0, size.width, size.height), 0.0, 1.0, c.accent);
         }
+        self.skin.put(c);
     }
 
     fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
@@ -669,7 +749,7 @@ impl NativeWidget for NodeGraph {
         let (z, pan) = (self.zoom, self.pan);
         let local = |r: Rect| Rect::new(r.x * z + pan.0, r.y * z + pan.1, r.width * z, r.height * z);
         for (i, n) in self.graph.nodes.iter().enumerate() {
-            let r = local(n.rect());
+            let r = local(self.m.rect(n));
             if r.x > size.width || r.y > size.height || r.x + r.width < 0.0 || r.y + r.height < 0.0 {
                 continue;
             }
@@ -678,9 +758,9 @@ impl NativeWidget for NodeGraph {
             b.focused(self.selected == Some(i));
             for (output, ports) in [(false, &n.inputs), (true, &n.outputs)] {
                 for (k, name) in ports.iter().enumerate() {
-                    let (px, py) = n.port(output, k);
+                    let (px, py) = self.m.port(n, output, k);
                     let id = ((i as u64 + 1) << 16) | ((output as u64) << 15) | (k as u64 + 1);
-                    b.begin(id, "button", &format!("{} {name}", if output { "output" } else { "input" }), local(Rect::new(px - PORT_R, py - PORT_R, PORT_R * 2.0, PORT_R * 2.0)));
+                    b.begin(id, "button", &format!("{} {name}", if output { "output" } else { "input" }), local(Rect::new(px - self.m.port_r, py - self.m.port_r, self.m.port_r * 2.0, self.m.port_r * 2.0)));
                     let linked: Vec<String> = self
                         .graph
                         .wires

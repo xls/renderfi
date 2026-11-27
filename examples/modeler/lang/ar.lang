@@ -51,6 +51,7 @@ view.profiler = إظهار أو إخفاء المحلل
 view.profiler_panel = لوحة المحلل
 view.profiler_overlay = المحلل فوق النافذة
 view.profiler_window = المحلل في نافذة خاصة
+view.edit_layout = تحرير التخطيط
 help.manual = الدليل
 help.about = حول renderfi
 # toolbar, tools and tooltips

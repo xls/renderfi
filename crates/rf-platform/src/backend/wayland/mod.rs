@@ -115,11 +115,13 @@ use self::transfer::{Step, Transfer};
 use super::clipboard::Want;
 use super::ime::Preedit;
 use super::linux_appearance::Watcher;
-use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
+use super::frame_clock::{DisplayClock, FrameRecord, frame_interval};
+use super::linux_sys::{CLOCK_MONOTONIC, POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, instant_of, poll_fds, read_mapped};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
+use crate::DamageRect;
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, Error, Event, GesturePhase, MimeData, Modifiers, MouseButton, RawHandle, Selection,
-    Subpixel, WheelSource, WindowDesc, WindowId,
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, GesturePhase, MimeData, Modifiers, MouseButton, RawHandle,
+    Selection, Subpixel, WheelSource, WindowDesc, WindowId,
 };
 
 /// `wl_shm` format code of ARGB8888.
@@ -158,8 +160,10 @@ enum Kind {
     Exported,
     LockedPointer,
     RelativePointer,
+    Presentation,
+    Feedback,
 }
-const KINDS: [Kind; 23] = [
+const KINDS: [Kind; 25] = [
     Kind::Registry,
     Kind::WmBase,
     Kind::Seat,
@@ -183,6 +187,8 @@ const KINDS: [Kind; 23] = [
     Kind::Exported,
     Kind::LockedPointer,
     Kind::RelativePointer,
+    Kind::Presentation,
+    Kind::Feedback,
 ];
 
 impl Kind {
@@ -484,6 +490,8 @@ struct Output {
     global: u32,
     scale: i32,
     subpixel: Subpixel,
+    /// The refresh rate of the current mode in 1/1000 Hz, 0 when unknown.
+    refresh_mhz: i32,
 }
 
 /// The stripe layout from a `wl_output` geometry event. The event tells the
@@ -511,7 +519,14 @@ struct ShmBuffer {
     busy: bool,
     /// Wrong size now. Destroy when the compositor releases it.
     stale: bool,
+    /// The boxes where this buffer differs from the newest frame. `None`:
+    /// anywhere (a new buffer). The window has two or three buffers in
+    /// turns, so a buffer is one or two frames behind when it is used again.
+    behind: Option<Vec<DamageRect>>,
 }
+
+/// A buffer that is more boxes behind than this is copied whole.
+const MAX_BEHIND: usize = 64;
 
 struct Win {
     id: WindowId,
@@ -554,14 +569,30 @@ struct Win {
     /// The last `Resized` we sent: width, height, scale in 1/120 steps.
     announced: Option<(u32, u32, u32)>,
     buffers: Vec<ShmBuffer>,
+    /// The size (device pixels) of the frame the compositor has.
+    shown: Option<(u32, u32)>,
     /// Pending `wl_surface.frame` callback, or null.
     frame_callback: *mut wl_proxy,
+    /// The frame clock: frame callbacks drive it (`Window::request_frame`).
+    clock: DisplayClock,
+    /// `wp_presentation_feedback` of frames on their way to the screen,
+    /// each with the clock's record of its frame and its number.
+    feedbacks: Vec<(*mut wl_proxy, FrameRecord, u64)>,
+    /// Counts the frames that `watch_frame` was called for.
+    frame_count: u64,
+    /// `watch_frame` was called and the frame's commit has not been
+    /// seen yet: a second call for the same frame does nothing.
+    watching: bool,
     /// A `RedrawRequested` is owed.
     redraw: bool,
     cursor: CursorIcon,
     ime_allowed: bool,
     /// Caret area for the input method (logical px): x, y, width, height.
     ime_area: Option<[i32; 4]>,
+    /// The compositor says the window fills the screen (configure states).
+    fullscreen: bool,
+    /// Minimized by `set_visible(false)`, until the next activation.
+    hidden: bool,
 }
 
 
@@ -612,6 +643,10 @@ struct Conn {
     wm_base: *mut wl_proxy,
     seat: *mut wl_proxy,
     viewporter: *mut wl_proxy,
+    /// `wp_presentation` (when frames were on the screen), or null.
+    presentation: *mut wl_proxy,
+    /// The system clock of the presentation times (a `clockid_t`).
+    presentation_clock: c_int,
     fractional_manager: *mut wl_proxy,
     decoration_manager: *mut wl_proxy,
     cursor_manager: *mut wl_proxy,
@@ -1023,6 +1058,7 @@ impl Conn {
         self.free_proxy(stale_callback);
         let w = &mut self.windows[i];
         w.frame_callback = ptr::null_mut();
+        w.clock.reset();
         w.announced = Some(now);
         w.redraw = true;
         self.events.push(Event::Resized { window: id, width: now.0, height: now.1, scale: now.2 as f32 / 120.0 });
@@ -1056,6 +1092,12 @@ impl Conn {
                         }
                         self.announce_all();
                     }
+                    // flags (1: the current mode), width, height, refresh in mHz
+                    (p::wl_output::EV_MODE, [Arg::Uint(flags), _, _, Arg::Int(refresh)]) if flags & 1 != 0 => {
+                        if let Some(o) = output {
+                            o.refresh_mhz = *refresh;
+                        }
+                    }
                     // x, y, physical width and height, subpixel, make, model, transform
                     (p::wl_output::EV_GEOMETRY, [_, _, _, _, Arg::Int(subpixel), _, _, Arg::Int(transform)]) => {
                         if let Some(o) = output {
@@ -1073,7 +1115,14 @@ impl Conn {
                 if let Some(i) = self.win_by(|w| w.frame_callback, raw.proxy) {
                     trace!("wayland: frame callback for window {}", self.windows[i].id.0);
                     self.free_proxy(raw.proxy);
-                    self.windows[i].frame_callback = ptr::null_mut();
+                    let w = &mut self.windows[i];
+                    w.frame_callback = ptr::null_mut();
+                    // the compositor starts a new frame: the app may draw
+                    if w.clock.source() == FrameSource::Display
+                        && let Some(time) = w.clock.display_frame(Instant::now())
+                    {
+                        self.events.push(Event::Frame { window: w.id, time });
+                    }
                 }
             }
             Kind::FractionalScale => {
@@ -1092,6 +1141,12 @@ impl Conn {
             Kind::PrimarySource => self.on_source(Proto::Primary, raw),
             Kind::TextInput => self.on_text_input(raw),
             Kind::Popup => self.on_popup(raw),
+            Kind::Presentation => {
+                if let (p::wp_presentation::EV_CLOCK_ID, [Arg::Uint(clock)]) = (raw.opcode, raw.args.as_slice()) {
+                    self.presentation_clock = *clock as c_int;
+                }
+            }
+            Kind::Feedback => self.on_feedback(raw),
             Kind::Exported => {
                 if let (p::zxdg_exported_v2::EV_HANDLE, [Arg::Str(handle)]) = (raw.opcode, raw.args.as_slice())
                     && let Some(i) = self.win_by(|w| w.exported, raw.proxy)
@@ -1211,6 +1266,104 @@ impl Conn {
         }
     }
 
+    /// The compositor says what became of a frame: shown (when, and the
+    /// display's interval and frame count) or dropped.
+    fn on_feedback(&mut self, raw: Raw) {
+        use p::wp_presentation_feedback as ev;
+        if raw.opcode == ev::EV_SYNC_OUTPUT {
+            return; // more follows
+        }
+        let found = self.windows.iter().enumerate().find_map(|(i, w)| Some((i, w.feedbacks.iter().position(|f| f.0 == raw.proxy)?)));
+        self.free_proxy(raw.proxy);
+        let Some((i, at)) = found else { return };
+        let clock = self.presentation_clock;
+        let w = &mut self.windows[i];
+        let (_, record, frame) = w.feedbacks.remove(at);
+        // presented(tv_sec_hi, tv_sec_lo, tv_nsec, refresh, seq_hi, seq_lo, flags)
+        if let (ev::EV_PRESENTED, [Arg::Uint(sec_hi), Arg::Uint(sec_lo), Arg::Uint(nsec), Arg::Uint(refresh), Arg::Uint(seq_hi), Arg::Uint(seq_lo), _]) =
+            (raw.opcode, raw.args.as_slice())
+            && let Some(time) = instant_of(clock, (*sec_hi as u64) << 32 | *sec_lo as u64, *nsec)
+        {
+            // a refresh of 0: the display has no fixed interval; a count of 0: it does not count
+            let seq = (*seq_hi as u64) << 32 | *seq_lo as u64;
+            w.clock.feedback(time, Some(Duration::from_nanos(*refresh as u64)), (seq != 0).then_some(seq));
+            w.clock.shown(record, time);
+            trace!("wayland: frame {frame} of window {} is shown {:?} after its hand-over, refresh {refresh} ns", w.id.0, time.saturating_duration_since(record.committed));
+            self.events.push(Event::Presented { window: w.id, time, frame });
+        }
+        // (`discarded`: a newer frame took its place before the compositor
+        // looked. That happens to frames that were in time too, so it says
+        // nothing to the clock.)
+    }
+
+    /// Before a frame of window `i` is committed (by `present`, or by a
+    /// GPU swapchain right after `Window::will_present`): ask the
+    /// compositor to tell when it wants the next frame, and when this one
+    /// was on the screen. Both requests go with the next commit of the
+    /// surface. The frame callback also paces `request_redraw`.
+    fn watch_frame(&mut self, i: usize) {
+        if std::mem::replace(&mut self.windows[i].watching, true) {
+            return; // (a render thread: told at the hand-over and at the present)
+        }
+        self.windows[i].frame_count += 1;
+        let surface = self.windows[i].surface;
+        if self.windows[i].frame_callback.is_null() {
+            let cb = self.send_new(surface, p::wl_surface::REQ_FRAME, self.core.callback, None, &mut [new_id()]);
+            self.listen(cb, Kind::FrameCallback);
+            self.windows[i].frame_callback = cb;
+        }
+        // (a frame that is never shown still gets an answer: `discarded`;
+        // a compositor that answers nothing must not make the list grow)
+        if !self.presentation.is_null() && self.windows[i].feedbacks.len() < 8 {
+            // wp_presentation.feedback(surface: object, callback: new_id)
+            let args = &mut [obj(surface), new_id()];
+            let fb = self.send_new(self.presentation, p::wp_presentation::REQ_FEEDBACK, &p::wp_presentation_feedback::INTERFACE.0, None, args);
+            self.listen(fb, Kind::Feedback);
+            if !fb.is_null() {
+                // (the hand-over time is set again when the commit is seen)
+                let w = &mut self.windows[i];
+                w.feedbacks.push((fb, w.clock.commit(Instant::now()), w.frame_count));
+            }
+        }
+    }
+
+    /// The frame of window `i` that `watch_frame` was told about was
+    /// committed at `at` (by `present`, or by a GPU swapchain): the clock
+    /// waits for the display, and the frame's record gets the true time.
+    fn frame_committed(&mut self, i: usize, at: Instant) {
+        let w = &mut self.windows[i];
+        w.clock.presented(at);
+        if std::mem::replace(&mut w.watching, false)
+            && let Some((_, record, _)) = w.feedbacks.last_mut().filter(|f| f.2 == w.frame_count)
+        {
+            record.committed = at;
+        }
+    }
+
+    /// The frame interval of the outputs window `w` is on (the fastest
+    /// one), or of any output before the window is on one; 60 Hz when no
+    /// output told its mode.
+    fn output_interval(&self, w: Option<&Win>) -> Duration {
+        let on = |o: &&Output| w.is_none_or(|w| w.outputs.contains(&o.proxy));
+        let fastest = |all: bool| self.outputs.iter().filter(|o| all || on(o)).map(|o| o.refresh_mhz).max().unwrap_or(0);
+        let mhz = match fastest(false) {
+            0 => fastest(true),
+            mhz => mhz,
+        };
+        frame_interval((mhz.max(0) as u32 + 500) / 1000)
+    }
+
+    /// Frame events that a timer owes: the clocks that no frame callback
+    /// drives (`RF_FRAME_CLOCK=timer`), and windows the compositor has
+    /// stopped sending frame callbacks to (hidden ones).
+    fn fire_frame_timers(&mut self, now: Instant) {
+        for w in &mut self.windows {
+            if let Some(time) = w.clock.poll(now) {
+                self.events.push(Event::Frame { window: w.id, time });
+            }
+        }
+    }
+
     fn on_popup(&mut self, raw: Raw) {
         use p::xdg_popup as ev;
         let Some(i) = self.win_by(|w| w.popup, raw.proxy) else { return };
@@ -1256,7 +1409,7 @@ impl Conn {
                         let proxy = bind(self.core.output, 4);
                         if !proxy.is_null() {
                             self.listen(proxy, Kind::Output);
-                            self.outputs.push(Output { proxy, global: name, scale: 1, subpixel: Subpixel::Unknown });
+                            self.outputs.push(Output { proxy, global: name, scale: 1, subpixel: Subpixel::Unknown, refresh_mhz: 0 });
                         }
                     }
                     "zxdg_exporter_v2" if self.exporter.is_null() => {
@@ -1267,6 +1420,10 @@ impl Conn {
                     }
                     "zwp_relative_pointer_manager_v1" if self.relative_manager.is_null() => {
                         self.relative_manager = bind(&p::zwp_relative_pointer_manager_v1::INTERFACE.0, 1);
+                    }
+                    "wp_presentation" if self.presentation.is_null() => {
+                        self.presentation = bind(&p::wp_presentation::INTERFACE.0, 2);
+                        self.listen(self.presentation, Kind::Presentation);
                     }
                     "wp_viewporter" if self.viewporter.is_null() => {
                         self.viewporter = bind(&p::wp_viewporter::INTERFACE.0, 1);
@@ -1578,10 +1735,17 @@ impl Conn {
         use p::xdg_toplevel as ev;
         let Some(i) = self.win_by(|w| w.toplevel, raw.proxy) else { return };
         match (raw.opcode, raw.args.as_slice()) {
-            (ev::EV_CONFIGURE, [Arg::Int(width), Arg::Int(height), Arg::Array(_states)]) => {
+            (ev::EV_CONFIGURE, [Arg::Int(width), Arg::Int(height), Arg::Array(states)]) => {
                 // 0 means "you choose": keep the size we have.
                 if *width > 0 && *height > 0 {
                     self.windows[i].pending_size = Some((*width as u32, *height as u32));
+                }
+                // the states are u32s: 2 = fullscreen, 4 = activated
+                let has = |want: u32| states.as_chunks::<4>().0.iter().any(|c| u32::from_ne_bytes(*c) == want);
+                let w = &mut self.windows[i];
+                w.fullscreen = has(2);
+                if has(4) {
+                    w.hidden = false;
                 }
             }
             (ev::EV_CLOSE, _) => self.events.push(Event::CloseRequested { window: self.windows[i].id }),
@@ -1763,7 +1927,7 @@ impl Conn {
         let (proxy, map) = self.create_shm_buffer(width, height)?;
         self.listen(proxy, Kind::Buffer);
         trace!("wayland: new {}x{} shm buffer for window {}", width, height, self.windows[i].id.0);
-        self.windows[i].buffers.push(ShmBuffer { proxy, map, width, height, busy: false, stale: false });
+        self.windows[i].buffers.push(ShmBuffer { proxy, map, width, height, busy: false, stale: false, behind: None });
         Ok(self.windows[i].buffers.len() - 1)
     }
 
@@ -1851,11 +2015,18 @@ impl Conn {
             outputs: Vec::new(),
             announced: None,
             buffers: Vec::new(),
+            shown: None,
             frame_callback: ptr::null_mut(),
+            clock: DisplayClock::new(self.output_interval(None), clock_source()),
+            feedbacks: Vec::new(),
+            frame_count: 0,
+            watching: false,
             redraw: false,
             cursor: CursorIcon::Default,
             ime_allowed: false,
             ime_area: None,
+            fullscreen: false,
+            hidden: false,
         };
         if surface.is_null() || xdg_surface.is_null() || (toplevel.is_null() && parent.is_none()) {
             self.destroy_window_objects(&mut win);
@@ -1873,6 +2044,8 @@ impl Conn {
             let (w, h) = (int(win.width as i32), int(win.height as i32));
             self.send(toplevel, p::xdg_toplevel::REQ_SET_MIN_SIZE, &mut [w, h]);
             self.send(toplevel, p::xdg_toplevel::REQ_SET_MAX_SIZE, &mut [w, h]);
+        } else if let Some((w, h)) = desc.min_size.filter(|_| !toplevel.is_null()) {
+            self.send(toplevel, p::xdg_toplevel::REQ_SET_MIN_SIZE, &mut [int(w as i32), int(h as i32)]);
         }
         if !self.decoration_manager.is_null() && !toplevel.is_null() {
             // zxdg_decoration_manager_v1.get_toplevel_decoration(id: new_id, toplevel: object)
@@ -1883,8 +2056,10 @@ impl Conn {
                 None,
                 &mut [new_id(), obj(toplevel)],
             );
-            // Mode 2 = server side.
-            self.send(win.decoration, p::zxdg_toplevel_decoration_v1::REQ_SET_MODE, &mut [uint(2)]);
+            // Mode 2 = server side; 1 = client side, and we draw none:
+            // a window without decorations.
+            let mode = if desc.decorations { 2 } else { 1 };
+            self.send(win.decoration, p::zxdg_toplevel_decoration_v1::REQ_SET_MODE, &mut [uint(mode)]);
         }
         if !self.viewporter.is_null() {
             // wp_viewporter.get_viewport(id: new_id, surface: object)
@@ -2061,6 +2236,9 @@ impl Conn {
     /// Destroys the protocol objects of a window, children first.
     fn destroy_window_objects(&self, w: &mut Win) {
         self.free_proxy(w.frame_callback);
+        for (feedback, ..) in w.feedbacks.drain(..) {
+            self.free_proxy(feedback);
+        }
         self.send_destroy(w.exported, p::zxdg_exported_v2::REQ_DESTROY);
         self.send_destroy(w.decoration, p::zxdg_toplevel_decoration_v1::REQ_DESTROY);
         self.send_destroy(w.fractional, p::wp_fractional_scale_v1::REQ_DESTROY);
@@ -2115,7 +2293,9 @@ impl Conn {
         trace!("wayland: window {} destroyed", id.0);
     }
 
-    fn present(&mut self, id: WindowId, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+    /// `damage`: the boxes that differ from the last frame of this window;
+    /// `None`: everything.
+    fn present(&mut self, id: WindowId, pixels: &[u32], width: u32, height: u32, stride: u32, damage: Option<&[DamageRect]>) -> Result<(), Error> {
         if self.dead {
             return Err(self.lost_error());
         }
@@ -2138,20 +2318,42 @@ impl Conn {
         } else {
             (width, height)
         };
+        // Damage counts only against a frame of the same size that the
+        // compositor has; and before wl_surface version 4 damage is in
+        // surface coordinates, which we do not compute.
+        let damage = damage.filter(|_| self.windows[i].shown == Some((width, height)) && self.version(surface) >= 4);
         let bi = self.acquire_buffer(i, buf_w, buf_h)?;
-        let buffer = &self.windows[i].buffers[bi];
-        let proxy = buffer.proxy;
-        debug_assert!(buffer.map.len() >= buf_w as usize * buf_h as usize * 4);
-        for row in 0..height as usize {
-            let src = &pixels[row * stride as usize..][..width as usize];
-            // SAFETY: the mapping holds buf_w * buf_h pixels and
-            // width <= buf_w, row < height <= buf_h. It is page aligned, so
-            // aligned for u32. `src` cannot overlap our private mapping.
-            unsafe {
-                let dst = (buffer.map.as_mut_ptr() as *mut u32).add(row * buf_w as usize);
-                ptr::copy_nonoverlapping(src.as_ptr(), dst, width as usize);
+        // every buffer of the window falls behind by this frame's damage
+        for b in &mut self.windows[i].buffers {
+            match (&mut b.behind, damage) {
+                (Some(behind), Some(damage)) if behind.len() + damage.len() <= MAX_BEHIND => behind.extend(damage.iter().filter_map(|d| d.inside(width, height))),
+                _ => b.behind = None,
             }
         }
+        let buffer = &mut self.windows[i].buffers[bi];
+        let proxy = buffer.proxy;
+        debug_assert!(buffer.map.len() >= buf_w as usize * buf_h as usize * 4);
+        // bring this buffer up to the frame: all of it, or the boxes it is behind
+        let whole = [DamageRect { x: 0, y: 0, width, height }];
+        let behind = buffer.behind.take();
+        for r in behind.as_deref().unwrap_or(&whole) {
+            for row in r.y as usize..(r.y + r.height) as usize {
+                let src = &pixels[row * stride as usize + r.x as usize..][..r.width as usize];
+                // SAFETY: the mapping holds buf_w * buf_h pixels, the box is
+                // inside width x height (`DamageRect::inside`), width <= buf_w
+                // and height <= buf_h. The mapping is page aligned, so aligned
+                // for u32. `src` cannot overlap our private mapping.
+                unsafe {
+                    let dst = (buffer.map.as_mut_ptr() as *mut u32).add(row * buf_w as usize + r.x as usize);
+                    ptr::copy_nonoverlapping(src.as_ptr(), dst, r.width as usize);
+                }
+            }
+        }
+        // it holds the newest frame now; keep the list's memory
+        let mut behind = behind.unwrap_or_default();
+        behind.clear();
+        buffer.behind = Some(behind);
+        self.windows[i].shown = Some((width, height));
 
         // wl_surface.attach(buffer: object, x: int, y: int)
         self.send(surface, p::wl_surface::REQ_ATTACH, &mut [obj(proxy), int(0), int(0)]);
@@ -2169,21 +2371,27 @@ impl Conn {
         } else if self.version(surface) >= 3 {
             self.send(surface, p::wl_surface::REQ_SET_BUFFER_SCALE, &mut [int(int_scale as i32)]);
         }
-        // Damage everything: (x, y, width, height).
-        let all = &mut [int(0), int(0), int(i32::MAX), int(i32::MAX)];
-        if self.version(surface) >= 4 {
-            self.send(surface, p::wl_surface::REQ_DAMAGE_BUFFER, all);
-        } else {
-            self.send(surface, p::wl_surface::REQ_DAMAGE, all);
+        match damage {
+            // only these boxes of the buffer differ from the last frame:
+            // the compositor draws (and scans out) only them again
+            Some(damage) => {
+                for d in damage.iter().filter_map(|d| d.inside(width, height)) {
+                    self.send(surface, p::wl_surface::REQ_DAMAGE_BUFFER, &mut [int(d.x as i32), int(d.y as i32), int(d.width as i32), int(d.height as i32)]);
+                }
+            }
+            None => {
+                // Damage everything: (x, y, width, height).
+                let all = &mut [int(0), int(0), int(i32::MAX), int(i32::MAX)];
+                if self.version(surface) >= 4 {
+                    self.send(surface, p::wl_surface::REQ_DAMAGE_BUFFER, all);
+                } else {
+                    self.send(surface, p::wl_surface::REQ_DAMAGE, all);
+                }
+            }
         }
-        // Ask to be told when the compositor wants the next frame. This
-        // paces `request_redraw`.
-        if self.windows[i].frame_callback.is_null() {
-            let cb = self.send_new(surface, p::wl_surface::REQ_FRAME, self.core.callback, None, &mut [new_id()]);
-            self.listen(cb, Kind::FrameCallback);
-            self.windows[i].frame_callback = cb;
-        }
+        self.watch_frame(i);
         self.send(surface, p::wl_surface::REQ_COMMIT, &mut []);
+        self.frame_committed(i, Instant::now());
         self.windows[i].buffers[bi].busy = true;
         self.set_mapped(i);
         self.flush();
@@ -2296,6 +2504,8 @@ impl WaylandBackend {
             wm_base: ptr::null_mut(),
             seat: ptr::null_mut(),
             viewporter: ptr::null_mut(),
+            presentation: ptr::null_mut(),
+            presentation_clock: CLOCK_MONOTONIC,
             fractional_manager: ptr::null_mut(),
             decoration_manager: ptr::null_mut(),
             cursor_manager: ptr::null_mut(),
@@ -2401,6 +2611,7 @@ impl BackendImpl for WaylandBackend {
             conn.collect_redraws();
             let now = Instant::now();
             conn.fire_repeat(now);
+            conn.fire_frame_timers(now);
             if !conn.events.is_empty() || woken {
                 break;
             }
@@ -2408,7 +2619,8 @@ impl BackendImpl for WaylandBackend {
             if polled && wait.is_some_and(|w| w.is_zero()) {
                 break;
             }
-            let timers = [conn.repeat.as_ref().map(|r| r.next), conn.transfer_deadline()];
+            let frames = conn.windows.iter().filter_map(|w| w.clock.deadline()).min();
+            let timers = [conn.repeat.as_ref().map(|r| r.next), conn.transfer_deadline(), frames];
             for until in timers.into_iter().flatten() {
                 let until = until.saturating_duration_since(now);
                 wait = Some(wait.map_or(until, |w| w.min(until)));
@@ -2430,6 +2642,12 @@ impl BackendImpl for WaylandBackend {
     fn appearance(&self) -> crate::Appearance {
         self.appearance.get()
     }
+}
+
+/// What drives the frame clocks: the compositor's frame callbacks, or a
+/// timer when `RF_FRAME_CLOCK=timer` asks for it.
+fn clock_source() -> FrameSource {
+    if super::timer_clock_forced() { FrameSource::Timer } else { FrameSource::Display }
 }
 
 struct WaylandWindow {
@@ -2467,6 +2685,63 @@ impl WindowImpl for WaylandWindow {
         }
     }
 
+    fn set_size(&mut self, width: u32, height: u32) {
+        // A client picks its own size, unless the compositor gave one
+        // (tiled, maximized, fullscreen): then the next configure wins.
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id)
+            && !conn.windows[i].toplevel.is_null()
+        {
+            (conn.windows[i].width, conn.windows[i].height) = (width, height);
+            conn.announce(i);
+        }
+    }
+
+    fn set_min_size(&mut self, size: Option<(u32, u32)>) {
+        let conn = self.conn.borrow();
+        if let Some(i) = conn.win_index(self.id) {
+            let (w, h) = size.unwrap_or((0, 0)); // 0: no minimum
+            conn.send(conn.windows[i].toplevel, p::xdg_toplevel::REQ_SET_MIN_SIZE, &mut [int(w as i32), int(h as i32)]);
+            conn.flush();
+        }
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id)
+            && !visible
+            && !conn.windows[i].toplevel.is_null()
+        {
+            conn.windows[i].hidden = true;
+            conn.send(conn.windows[i].toplevel, p::xdg_toplevel::REQ_SET_MINIMIZED, &mut []);
+            conn.flush();
+        }
+    }
+
+    fn is_visible(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| !conn.windows[i].hidden)
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: bool) {
+        let conn = self.conn.borrow();
+        if let Some(i) = conn.win_index(self.id) {
+            let toplevel = conn.windows[i].toplevel;
+            if fullscreen {
+                // no output: the compositor picks the screen
+                conn.send(toplevel, p::xdg_toplevel::REQ_SET_FULLSCREEN, &mut [obj(ptr::null_mut())]);
+            } else {
+                conn.send(toplevel, p::xdg_toplevel::REQ_UNSET_FULLSCREEN, &mut []);
+            }
+            conn.flush();
+        }
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| conn.windows[i].fullscreen)
+    }
+
     fn set_cursor(&mut self, cursor: CursorIcon) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id)
@@ -2501,7 +2776,11 @@ impl WindowImpl for WaylandWindow {
     }
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
-        self.conn.borrow_mut().present(self.id, pixels, width, height, stride)
+        self.conn.borrow_mut().present(self.id, pixels, width, height, stride, None)
+    }
+
+    fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: &[DamageRect]) -> Result<(), Error> {
+        self.conn.borrow_mut().present(self.id, pixels, width, height, stride, Some(damage))
     }
 
     fn set_selection(&mut self, selection: Selection, data: MimeData) {
@@ -2546,13 +2825,47 @@ impl WindowImpl for WaylandWindow {
         conn.win_index(self.id).is_some_and(|i| conn.windows[i].configured)
     }
 
-    fn presented(&mut self) {
+    fn presented(&mut self, at: Instant) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id)
             && conn.windows[i].configured
         {
+            conn.frame_committed(i, at);
             conn.set_mapped(i);
         }
+    }
+
+    fn frame_count(&self) -> u64 {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map_or(0, |i| conn.windows[i].frame_count)
+    }
+
+    fn request_frame(&mut self) -> Option<FrameTime> {
+        let mut conn = self.conn.borrow_mut();
+        let i = conn.win_index(self.id)?;
+        // Until the compositor reported a shown frame (with the exact
+        // interval), the interval is the refresh rate of the window's output.
+        let interval = conn.output_interval(Some(&conn.windows[i]));
+        let w = &mut conn.windows[i];
+        if !w.clock.has_phase() && w.clock.interval() != interval {
+            w.clock.set_source(interval, w.clock.source());
+        }
+        w.clock.request(Instant::now())
+    }
+
+    fn will_present(&mut self) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id)
+            && conn.windows[i].configured
+        {
+            conn.watch_frame(i);
+            conn.windows[i].clock.presented(Instant::now());
+        }
+    }
+
+    fn frame_interval(&self) -> Duration {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map_or(super::frame_clock::DEFAULT_FRAME_INTERVAL, |i| conn.windows[i].clock.interval())
     }
 }
 

@@ -58,7 +58,9 @@ pub fn binding(spec: &Spec) -> String {
     o.push_str("Load the library with load(path). Every function keeps its C name and\nsignature; strings are UTF-8 pointer + length (use the helpers below).\n\"\"\"\n\n");
     o.push_str("import ctypes\n\n");
     let _ = writeln!(o, "RF_HEADER_VERSION = ({ma} << 22) | ({mi} << 12) | {pa}\n");
-    o.push_str("def RF_MAKE_API_VERSION(major, minor, patch):\n    return (major << 22) | (minor << 12) | patch\n\n");
+    o.push_str("def RF_MAKE_VERSION(major, minor, patch):\n    return (major << 22) | (minor << 12) | patch\n\n");
+    o.push_str("RF_MAKE_API_VERSION = RF_MAKE_VERSION\n");
+    let _ = writeln!(o, "RF_EXTENSION_ENUM_BASE = {}  # enum values from here up belong to extensions; accept unknown values\n", crate::spec::EXTENSION_ENUM_BASE);
 
     for item in &spec.items {
         match item {
@@ -94,6 +96,13 @@ pub fn binding(spec: &Spec) -> String {
                     let _ = writeln!(o, "        (\"{}\", {t}),", f.name);
                 }
                 o.push_str("    ]\n\n");
+                // extensible structs are made with their sType set
+                if let Some(st) = &s.stype {
+                    let _ = writeln!(
+                        o,
+                        "    def __init__(self, *args, **kwargs):\n        super().__init__(*args, **kwargs)\n        if not args and \"sType\" not in kwargs:\n            self.sType = {st}\n"
+                    );
+                }
             }
             Item::Callback(f) => {
                 // a C function pointer: wrap a Python function with it and keep the object alive
@@ -115,6 +124,7 @@ pub fn binding(spec: &Spec) -> String {
     );
     o.push_str("# ---- helpers ----\n\n");
     o.push_str("def utf8(s):\n    \"\"\"(pointer, length) arguments for a Python string.\"\"\"\n    b = s.encode(\"utf-8\")\n    return ctypes.c_char_p(b), len(b)\n\n");
+    o.push_str("def chars(s):\n    \"\"\"(pointer, length) for a string field of a struct (`info.name, info.nameLength = chars(\"x\")`).\n    The pointer keeps the bytes alive, and so does the struct it is stored in.\"\"\"\n    b = ctypes.c_char_p(s.encode(\"utf-8\"))\n    return ctypes.cast(b, ctypes.POINTER(ctypes.c_char)), len(b.value)\n\n");
     o.push_str("def atom(lib, ctx, name):\n    p, n = utf8(name)\n    return lib.rfIntern(ctx, p, n)\n\n");
     o.push_str("def string_value(s):\n    \"\"\"An RfValue holding a string. Keep the returned object alive while it is used.\"\"\"\n    b = s.encode(\"utf-8\")\n    v = RfValue()\n    v.type = RF_VALUE_TYPE_STRING\n    v.string = ctypes.cast(ctypes.c_char_p(b), ctypes.POINTER(ctypes.c_char))\n    v.stringLength = len(b)\n    v._keep = b\n    return v\n\n");
     o.push_str("def last_error(lib, ctx):\n    msg = ctypes.POINTER(ctypes.c_char)()\n    n = ctypes.c_size_t()\n    lib.rfGetLastError(ctx, ctypes.byref(msg), ctypes.byref(n))\n    return ctypes.string_at(msg, n.value).decode(\"utf-8\")\n");

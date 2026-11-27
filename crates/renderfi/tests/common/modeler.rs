@@ -75,6 +75,17 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     ui.set_stylesheet("timeline", timeline::STYLE).unwrap_or_else(|e| panic!("timeline: {e:?}"));
     // from files: with RF_ASSETS_DIR they reload when edited
     ui.set_stylesheet_file("modeler", "modeler.css").unwrap_or_else(|e| panic!("{e}"));
+    // every language of lang/ is known with its file (the inspector shows
+    // them side by side, and the layout editor writes their changes back);
+    // `lang` is the one on show
+    let mut files: Vec<String> = ui.asset_list("lang").into_iter().filter(|p| p.ends_with(".lang")).collect();
+    files.sort();
+    for p in files {
+        let code = p.trim_start_matches("lang/").trim_end_matches(".lang").to_string();
+        if code != lang {
+            ui.add_language_file(&code, &p).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
     ui.load_language_file(lang, &format!("lang/{lang}.lang")).unwrap_or_else(|e| panic!("{e}"));
     ui.set_data("status.args", "name=Cube; verts=8");
     ui.set_data("status.hint", "");
@@ -88,8 +99,11 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     widgets::dock::register(ui).expect("dock types");
     widgets::register(ui).expect("widget types");
     timeline::register(ui).expect("timeline types");
-    // not load_markup_file: the app keeps node ids, so markup changes need a restart
-    let root = ui.load_markup(&read(ui, "modeler.rfml")).unwrap_or_else(|e| panic!("modeler.rfml: {e:#?}"));
+    // not load_markup_file: the app keeps node ids, so a changed file needs
+    // a restart. The nodes know their file all the same: the inspector
+    // shows modeler.rfml:42, and the layout editor (View > Edit Layout)
+    // changes the nodes in place and writes the file.
+    let root = ui.load_markup_as(&read(ui, "modeler.rfml"), "modeler.rfml").unwrap_or_else(|e| panic!("modeler.rfml: {e:#?}"));
     ui.set_root(root).unwrap();
     // add the tab strips and the handles. This `Dock` is dropped: an app that
     // takes input makes its own with `Dock::attach` (see apps/modeler).

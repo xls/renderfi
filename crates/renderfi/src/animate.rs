@@ -23,6 +23,9 @@ pub struct Transition {
     easing: Easing,
 }
 
+/// A CSS timing function: how a transition's progress (0 to 1) maps to
+/// how far it has gone. Widgets that animate from code use it with times
+/// and curves a skin gives in CSS variables.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Easing {
     Linear,
@@ -32,7 +35,9 @@ pub enum Easing {
 }
 
 impl Easing {
-    fn parse(s: &str) -> Option<Easing> {
+    /// `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`,
+    /// `cubic-bezier(x1, y1, x2, y2)` or `steps(n)`.
+    pub fn parse(s: &str) -> Option<Easing> {
         Some(match s {
             "linear" => Easing::Linear,
             "ease" => Easing::CubicBezier(0.25, 0.1, 0.25, 1.0),
@@ -58,7 +63,7 @@ impl Easing {
     }
 
     /// Progress 0..1 -> eased value.
-    fn apply(self, t: f32) -> f32 {
+    pub fn apply(self, t: f32) -> f32 {
         match self {
             Easing::Linear => t,
             Easing::Steps(n) => (t * n as f32).floor() / n as f32,
@@ -98,6 +103,10 @@ fn parse_time(s: &str) -> Option<f64> {
 /// Parse a `transition` value. Unknown properties are reported in `errors`.
 pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
     let mut out = Vec::new();
+    // `none`: no transitions (a rule that turns off the ones of another)
+    if value.trim() == "none" {
+        return out;
+    }
     for part in split_top(value) {
         let mut field = None;
         let mut all = false;
@@ -245,8 +254,14 @@ fn edges_px(e: &Edges<Dimension>) -> [f32; 4] {
     [p(e.top), p(e.right), p(e.bottom), p(e.left)]
 }
 
+/// Set the px sides; a side that is auto or a percentage stays (the
+/// fields of the single sides animate those).
 fn set_edges_px(e: &mut Edges<Dimension>, v: [f32; 4]) {
-    *e = Edges { top: Dimension::Px(v[0]), right: Dimension::Px(v[1]), bottom: Dimension::Px(v[2]), left: Dimension::Px(v[3]) };
+    for (side, v) in [&mut e.top, &mut e.right, &mut e.bottom, &mut e.left].into_iter().zip(v) {
+        if matches!(side, Dimension::Px(_)) {
+            *side = Dimension::Px(v);
+        }
+    }
 }
 
 macro_rules! field {
@@ -295,7 +310,26 @@ static FIELDS: &[Field] = &[
     field!("top", D, layout.inset.top),
     field!("right", D, layout.inset.right),
     field!("bottom", D, layout.inset.bottom),
-    field!("gap", F, layout.gap.width),
+    // (both gaps; reads the column gap)
+    Field {
+        name: "gap",
+        get: |s| Val::F(s.layout.gap.width),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.layout.gap = rf_layout::Size { width: x, height: x };
+            }
+        },
+    },
+    field!("row-gap", F, layout.gap.height),
+    field!("column-gap", F, layout.gap.width),
+    field!("margin-top", D, layout.margin.top),
+    field!("margin-right", D, layout.margin.right),
+    field!("margin-bottom", D, layout.margin.bottom),
+    field!("margin-left", D, layout.margin.left),
+    field!("padding-top", D, layout.padding.top),
+    field!("padding-right", D, layout.padding.right),
+    field!("padding-bottom", D, layout.padding.bottom),
+    field!("padding-left", D, layout.padding.left),
     Field {
         name: "border-width",
         get: |s| Val::F(s.paint.border_width),
@@ -417,7 +451,11 @@ pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation>
 fn parse_val(like: Val, text: &str) -> Option<Val> {
     let t = text.trim();
     Some(match like {
-        Val::F(_) => Val::F(t.strip_suffix("px").unwrap_or(t).parse().ok()?),
+        // (a percentage is a share of one: `opacity: 50%`)
+        Val::F(_) => match t.strip_suffix('%') {
+            Some(p) => Val::F(p.trim().parse::<f32>().ok()? / 100.0),
+            None => Val::F(t.strip_suffix("px").unwrap_or(t).parse().ok()?),
+        },
         Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
         Val::D(_) => Val::D(rf_core::style::dimension(rf_core::Length::parse(t)?)),
         Val::E(_) => Val::E(rf_core::value::parse_edges(t)?),
@@ -525,6 +563,14 @@ impl Animator {
     /// styles from `apply` (they hold `auto` there), then call `resolve`.
     pub fn take_pending(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.pending)
+    }
+
+    /// The nodes that are moving and the styles they move to (with `auto`
+    /// for a size moving to `auto`). An `auto` end is measured with these:
+    /// a body that slides open while its padding grows must be measured
+    /// with the padding it ends with, or the slide stops short and jumps.
+    pub fn ends(&self) -> impl Iterator<Item = (NodeId, &ComputedStyle)> + '_ {
+        self.tracks.keys().filter_map(|n| Some((*n, self.targets.get(n)?)))
     }
 
     /// The measured border-box size of a pending node: its size tracks get

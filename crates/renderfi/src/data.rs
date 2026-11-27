@@ -23,6 +23,9 @@ use std::sync::Arc;
 pub(crate) struct Template {
     pub doc: Arc<Document>,
     pub children: Vec<usize>,
+    /// The sandboxed document the template is part of (its container):
+    /// rows built later belong to it too.
+    pub sandbox: Option<NodeId>,
 }
 
 struct Repeat {
@@ -206,8 +209,10 @@ impl Ui {
     pub(crate) fn instantiate(&mut self, template: &Template, scope: &str, errors: &mut Vec<Diagnostic>) -> Vec<NodeId> {
         let doc = template.doc.clone();
         let previous = self.data.scope.replace(scope.to_string());
+        let outer = self.sandbox.enter_rows(template.sandbox);
         let mut created = Vec::new();
         let roots: Vec<NodeId> = template.children.iter().filter_map(|&c| self.build_element(&doc, c, errors, &mut created)).collect();
+        self.sandbox.building = outer;
         self.data.scope = previous;
         roots
     }
@@ -251,6 +256,15 @@ impl Ui {
             self.frame.warn(format!("template: {}:{}: {}", e.pos.line, e.pos.col, e.message));
         }
         nodes
+    }
+
+    /// The data bindings of the nodes in `nodes`: (node, property, path).
+    pub(crate) fn data_bindings_of<V>(&self, nodes: &HashMap<NodeId, V>) -> Vec<(NodeId, Atom, String)> {
+        let mut out = Vec::new();
+        for (path, list) in &self.data.bindings {
+            out.extend(list.iter().filter(|(n, _)| nodes.contains_key(n)).map(|&(n, a)| (n, a, path.clone())));
+        }
+        out
     }
 
     /// The bindings whose data path is below `scope`: (the rest of the

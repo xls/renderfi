@@ -44,8 +44,44 @@ pub struct FrameStats {
     pub readback_micros: u128,
 }
 
-/// Frames the CPU can record while the GPU still draws older ones.
+/// Frames the CPU can record while the GPU still draws older ones. Two:
+/// the frame the GPU draws and the one being recorded. More would only
+/// add latency (input is one more frame old when it shows).
 pub const FRAMES_IN_FLIGHT: usize = 2;
+
+/// How a window target hands frames to the display. The same three
+/// choices on every GPU backend (`set_present_mode` of its window target).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentMode {
+    /// The newest frame is shown at the display's next frame, and a
+    /// present never waits: the lowest latency without tearing. For apps
+    /// that draw when the frame clock says so (one frame per display
+    /// frame), which is what paces them. Vulkan: mailbox, else relaxed
+    /// FIFO, else FIFO. Direct3D 12: sync interval 0 on a flip swapchain.
+    /// Metal: as `Vsync`.
+    LowLatency,
+    /// Frames queue up and each is shown for one display frame (FIFO); a
+    /// present waits when the queue is full. The safe choice for a loop
+    /// that draws as fast as it can, and the one that uses least power.
+    #[default]
+    Vsync,
+    /// Never wait for the display, tearing allowed where the system does
+    /// it: tool windows that must not hold up the app, and benchmarks.
+    Immediate,
+}
+
+impl PresentMode {
+    /// From a name: the values of `RF_PRESENT_MODE` (`low-latency` or
+    /// `mailbox`; `vsync`, `fifo` or `power`; `immediate`).
+    pub fn parse(name: &str) -> Option<PresentMode> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "low-latency" | "lowlatency" | "mailbox" => PresentMode::LowLatency,
+            "vsync" | "fifo" | "power" => PresentMode::Vsync,
+            "immediate" | "off" => PresentMode::Immediate,
+            _ => return None,
+        })
+    }
+}
 /// Most atlas pages with a texture at one time.
 pub const MAX_PAGE_TEXTURES: u32 = 256;
 /// Most render targets at one time.

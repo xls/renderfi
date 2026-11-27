@@ -82,6 +82,12 @@ pub struct CompletionItem {
     pub insert: Option<String>,
     /// The text the typed word is matched against (None: the label).
     pub filter: Option<String>,
+    /// Where the replaced text starts for this item (None: the list's
+    /// `start`). A language server gives each item its own range.
+    pub replace_start: Option<usize>,
+    /// Bytes after the caret that accepting the item also replaces (the
+    /// rest of the word, for a server's "replace" range). 0: none.
+    pub replace_after: usize,
 }
 
 impl CompletionItem {

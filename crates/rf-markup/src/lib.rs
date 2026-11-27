@@ -19,11 +19,147 @@
 use std::collections::HashMap;
 use std::fmt;
 
+mod atrule;
 mod cascade;
 mod css;
 mod cursor;
 mod markup;
 mod selector;
+mod shorthand;
+
+pub use shorthand::{Expanded, expand as expand_shorthand};
+
+pub use rf_util::Mode;
+
+/// A range of bytes in a source text (a file, or the text given to a parse
+/// function): `start..end`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl Span {
+    pub fn new(start: usize, end: usize) -> Span {
+        Span { start: start as u32, end: end as u32 }
+    }
+
+    pub fn range(self) -> std::ops::Range<usize> {
+        self.start as usize..self.end as usize
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.end <= self.start
+    }
+}
+
+/// What a parse keeps besides the content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParseOptions {
+    /// Keep the byte spans of elements, attributes, rules and declarations
+    /// ([`Document::spans`], [`Stylesheet::spans`]). Tools that show
+    /// "theme.css:42" or write changes back into files need them. Off by
+    /// default: nothing is stored.
+    pub spans: bool,
+    /// Read the text as HTML where the two differ: `<br>`, `<img>`,
+    /// `<input>`, `<hr>` and `<meta>` need no `/>`, and `<!DOCTYPE>` is
+    /// skipped. A `<link rel="preset" href="html">` in the text turns this
+    /// on for what follows it.
+    pub html: bool,
+}
+
+/// Where one attribute is in the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AttrSpan {
+    /// From the name to the end of the value (the closing quote or brace).
+    pub attr: Span,
+    /// The value without its quotes or braces (empty for a flag).
+    pub value: Span,
+}
+
+/// Where one markup node is in the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NodeSpan {
+    /// The whole node: from `<` of the start tag to `>` of the end tag (or
+    /// of `/>`); for text, the text run.
+    pub node: Span,
+    /// The start tag, `<` to `>`. Empty for text.
+    pub open: Span,
+    /// Index of the node's first attribute in [`DocSpans::attrs`].
+    pub first_attr: u32,
+}
+
+/// The spans of a [`Document`], kept beside it ([`ParseOptions::spans`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocSpans {
+    /// One per node of `Document::nodes`, same order. The bytes are those
+    /// of the node's own file (`Document::file_of`).
+    pub nodes: Vec<NodeSpan>,
+    /// The attribute spans of all nodes, node after node, in the order of
+    /// the node's `attrs`.
+    pub attrs: Vec<AttrSpan>,
+}
+
+impl DocSpans {
+    /// The spans of the attributes of node `idx`.
+    pub fn attrs_of(&self, idx: usize) -> &[AttrSpan] {
+        let Some(n) = self.nodes.get(idx) else { return &[] };
+        let end = self.nodes.get(idx + 1).map_or(self.attrs.len(), |n| n.first_attr as usize);
+        self.attrs.get(n.first_attr as usize..end).unwrap_or(&[])
+    }
+}
+
+/// Where one declaration is in the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeclSpan {
+    /// From the name through the `;` (when there is one).
+    pub decl: Span,
+    /// The value, trimmed, without `!important`.
+    pub value: Span,
+}
+
+/// Where one rule is in the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RuleSpan {
+    /// From the selectors through the closing `}`.
+    pub rule: Span,
+    /// The selector list, trimmed.
+    pub selectors: Span,
+    /// Between `{` and `}`.
+    pub block: Span,
+    /// Index of the rule's first declaration in [`SheetSpans::decls`].
+    pub first_decl: u32,
+}
+
+/// The spans of a [`Stylesheet`], kept beside it ([`ParseOptions::spans`]),
+/// and the files its rules came from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SheetSpans {
+    /// One per rule of `Stylesheet::rules`, same order. The bytes are those
+    /// of the rule's own file ([`SheetSpans::file_of`]).
+    pub rules: Vec<RuleSpan>,
+    /// The declaration spans of all rules, rule after rule.
+    pub decls: Vec<DeclSpan>,
+    /// Which file rules came from, when a sheet was put together from
+    /// files: (first rule index, file path), sorted by index.
+    pub files: Vec<(u32, String)>,
+}
+
+impl SheetSpans {
+    /// The spans of the declarations of rule `idx`.
+    pub fn decls_of(&self, idx: usize) -> &[DeclSpan] {
+        let Some(r) = self.rules.get(idx) else { return &[] };
+        let end = self.rules.get(idx + 1).map_or(self.decls.len(), |r| r.first_decl as usize);
+        self.decls.get(r.first_decl as usize..end).unwrap_or(&[])
+    }
+
+    /// The file rule `idx` came from. `None`: no file (text given in code,
+    /// a `<style>` block of markup given in code).
+    pub fn file_of(&self, idx: usize) -> Option<&str> {
+        let i = self.files.partition_point(|(start, _)| *start as usize <= idx);
+        i.checked_sub(1).map(|i| self.files[i].1.as_str()).filter(|f| !f.is_empty())
+    }
+}
 
 /// 1-based line and column of a source position.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,6 +235,39 @@ pub struct Document {
     /// Which file nodes came from, when files were put together (`<include>`):
     /// (first node index, file path), sorted by index. Empty for one source.
     pub files: Vec<(usize, String)>,
+    /// Byte spans of the nodes and attributes ([`ParseOptions::spans`]).
+    pub spans: Option<Box<DocSpans>>,
+    /// `<style scoped>` blocks: (index in `stylesheets`, the `<component>`
+    /// element it is in). Only a component's own nodes take these rules.
+    pub scoped: Vec<(usize, usize)>,
+    /// `<link rel="component" href="...">` elements, in document order.
+    pub component_links: Vec<ComponentLink>,
+    /// `<link rel="preset" href="html">`: the document uses the HTML
+    /// element names. The engine turns its HTML preset on.
+    pub html: bool,
+}
+
+/// `<link rel="component" href="card.rfml"/>`: a file of components to load.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ComponentLink {
+    pub href: String,
+    /// `name="card"`: the component the file defines, so markup can use it
+    /// before a file from the network arrives. Default: the file name
+    /// without its extension (`card` for `ui/card.rfml`).
+    pub name: Option<String>,
+    pub pos: Pos,
+}
+
+impl ComponentLink {
+    /// The component name: `name`, else the file name without its extension.
+    pub fn component_name(&self) -> String {
+        if let Some(n) = &self.name {
+            return n.clone();
+        }
+        let file = self.href.rsplit('/').next().unwrap_or(&self.href);
+        let file = file.split(['?', '#']).next().unwrap_or(file);
+        file.split('.').next().unwrap_or(file).to_ascii_lowercase()
+    }
 }
 
 impl MarkupNode {
@@ -146,7 +315,43 @@ impl Document {
 /// whitespace runs become one space, whitespace-only text is dropped, and
 /// text at the start/end of a parent is trimmed.
 pub fn parse_document(src: &str) -> Result<Document, Vec<Diagnostic>> {
-    markup::parse(src)
+    markup::parse(src, ParseOptions::default(), &ParseLimits::default())
+}
+
+/// Elements nested deeper than this are an error in every document: code
+/// that walks the tree (building, layout, hit tests) uses the call stack,
+/// and a small file of `<box><box><box>...` must not be able to end the
+/// process.
+pub const MAX_DEPTH: usize = 256;
+
+/// Limits for markup that is not trusted (see [`parse_document_with`]).
+/// The parser stops with an error at the first limit that is passed, so a
+/// hostile file costs no more than the limits allow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseLimits {
+    /// Most nodes (elements and texts).
+    pub nodes: usize,
+    /// Deepest nesting of elements (never more than [`MAX_DEPTH`]).
+    pub depth: usize,
+    /// Most bytes of CSS in all `<style>` elements together.
+    pub style_bytes: usize,
+}
+
+impl Default for ParseLimits {
+    /// No limits but [`MAX_DEPTH`].
+    fn default() -> Self {
+        ParseLimits { nodes: usize::MAX, depth: MAX_DEPTH, style_bytes: usize::MAX }
+    }
+}
+
+/// [`parse_document`] with options (byte spans).
+pub fn parse_document_with(src: &str, options: ParseOptions) -> Result<Document, Vec<Diagnostic>> {
+    markup::parse(src, options, &ParseLimits::default())
+}
+
+/// Like [`parse_document_with`], with limits that hold while parsing.
+pub fn parse_document_limited(src: &str, options: ParseOptions, limits: &ParseLimits) -> Result<Document, Vec<Diagnostic>> {
+    markup::parse(src, options, limits)
 }
 
 // ---- CSS ---------------------------------------------------------------------
@@ -154,6 +359,10 @@ pub fn parse_document(src: &str) -> Result<Document, Vec<Diagnostic>> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Declaration {
     /// Lowercase property name; custom properties keep their `--` prefix.
+    /// Shorthands are already split into their longhands (`flex: 1` is
+    /// three declarations), except `margin`, `padding`, `gap` and
+    /// `overflow`, which are properties of their own (the rule index
+    /// splits them when a sheet uses their longhands).
     pub name: String,
     /// Raw value text, trimmed, `!important` removed. May contain `var(...)`.
     pub value: String,
@@ -167,6 +376,10 @@ pub enum Combinator {
     Descendant,
     /// `a > b`
     Child,
+    /// `a + b`: `b` comes right after `a` under the same parent.
+    NextSibling,
+    /// `a ~ b`: `b` comes somewhere after `a` under the same parent.
+    SubsequentSibling,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +401,74 @@ pub enum PseudoClass {
     Root,
     /// `:loading`: an image, svg or include waiting for its file.
     Loading,
+    /// `:focus-within`: the node or a node inside it has the focus.
+    FocusWithin,
+    /// `:focus-visible`: the node has the focus and should show it (the
+    /// focus came from the keyboard, or the node takes text).
+    FocusVisible,
+    /// `:placeholder-shown`: a text field that is empty.
+    PlaceholderShown,
+    /// `:enabled`: not `:disabled`.
+    Enabled,
+    /// `:only-child`
+    OnlyChild,
+    /// `:first-of-type`, `:last-of-type`, `:only-of-type`
+    FirstOfType,
+    LastOfType,
+    OnlyOfType,
+    /// `:empty`: no children.
+    Empty,
+    /// `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`
+    Nth(Box<Nth>),
+    /// `:not(a, b)`: none of the selectors match.
+    Not(Vec<Selector>),
+    /// `:is(a, b)`: one of the selectors matches.
+    Is(Vec<Selector>),
+    /// `:where(a, b)`: like `:is`, with no specificity.
+    Where(Vec<Selector>),
+    /// `:has(> a, + b, c)`: one of the relative selectors finds a node
+    /// (below the element, or after it for `+` and `~`).
+    Has(Vec<Relative>),
+}
+
+/// The argument of `:nth-child(2n+1 of .x)` and its relatives: the
+/// element is number `a*n + b` (n = 0, 1, ...) counting from 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Nth {
+    pub a: i32,
+    pub b: i32,
+    /// Count from the last sibling (`:nth-last-*`).
+    pub last: bool,
+    /// Count only the siblings of the element's type (`:nth-of-type`).
+    pub of_type: bool,
+    /// `of S`: count only the siblings one of these selectors matches
+    /// (the element itself must match too).
+    pub of: Option<Vec<Selector>>,
+}
+
+/// One argument of `:has()`: how the first compound of `selector` stands
+/// to the element (`:has(> a)` is `Child`; no combinator is `Descendant`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Relative {
+    pub first: Combinator,
+    pub selector: Selector,
+}
+
+/// How an attribute selector compares the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttrOp {
+    /// `[a=v]`
+    Equals,
+    /// `[a^=v]`: starts with
+    Prefix,
+    /// `[a$=v]`: ends with
+    Suffix,
+    /// `[a*=v]`: has it somewhere
+    Substring,
+    /// `[a~=v]`: one of the words (space separated)
+    Word,
+    /// `[a|=v]`: `v`, or starts with `v-`
+    Dash,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,6 +477,19 @@ pub enum AttrMatch {
     Exists(String),
     /// `[name=value]`
     Equals(String, String),
+    /// The other forms: `[name^=value]`, `[name$=value]`, `[name*=value]`,
+    /// `[name~=value]`, `[name|=value]`, and any of them with the `i` flag
+    /// (the last field: ASCII letters match in any case).
+    Op(String, AttrOp, String, bool),
+}
+
+impl AttrMatch {
+    /// The attribute's name.
+    pub fn name(&self) -> &str {
+        match self {
+            AttrMatch::Exists(n) | AttrMatch::Equals(n, _) | AttrMatch::Op(n, ..) => n,
+        }
+    }
 }
 
 /// One compound selector, e.g. `box.panel#main:hover[open]`.
@@ -207,6 +501,116 @@ pub struct Compound {
     pub classes: Vec<String>,
     pub pseudo: Vec<PseudoClass>,
     pub attrs: Vec<AttrMatch>,
+    /// `:host` or `:host(...)`: in a component's scoped style, the
+    /// component node itself (the other conditions are those of the
+    /// argument). Matches nothing in other sheets.
+    pub host: bool,
+    /// `::part(name)`: a node inside a component that has `part="name"`.
+    /// The rest of the compound must match the component node.
+    pub part: Option<String>,
+    /// `::before` or `::after`: the generated node of an element. The rest
+    /// of the compound must match that element (the node's parent).
+    pub generated: Option<Generated>,
+}
+
+/// The two generated nodes an element can have: `::before` and `::after`.
+/// The engine makes each as a real child node whose tag is
+/// [`Generated::tag`]; a `::before` rule matches that child when the rest
+/// of the selector matches its parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Generated {
+    Before,
+    After,
+}
+
+impl Generated {
+    /// The tag of the generated node: `pseudo-before` or `pseudo-after`.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Generated::Before => "pseudo-before",
+            Generated::After => "pseudo-after",
+        }
+    }
+}
+
+/// The text a `content` value shows: strings (with `\201C` style escapes)
+/// and `attr(name)` joined together. `attr` gives the value of an
+/// attribute of the element. `None` for `none`, `normal` and anything
+/// else (`counter()`, `url()`): no generated node.
+pub fn content_text(value: &str, attr: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let v = value.trim();
+    if v.is_empty() || v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("normal") {
+        return None;
+    }
+    let mut out = String::new();
+    let mut rest = v;
+    while !rest.is_empty() {
+        let first = rest.chars().next()?;
+        if first == '"' || first == '\'' {
+            let mut chars = rest[1..].char_indices();
+            let mut end = None;
+            while let Some((i, ch)) = chars.next() {
+                if ch == first {
+                    end = Some(i);
+                    break;
+                }
+                if ch != '\\' {
+                    out.push(ch);
+                    continue;
+                }
+                // an escape: up to six hex digits (and one space), or the next char
+                let tail = &rest[1 + i + 1..];
+                let hex = tail.chars().take(6).take_while(char::is_ascii_hexdigit).count();
+                if hex == 0 {
+                    if let Some((_, c)) = chars.next().filter(|(_, c)| *c != '\n') {
+                        out.push(c);
+                    }
+                    continue;
+                }
+                out.push(u32::from_str_radix(&tail[..hex], 16).ok().and_then(char::from_u32).unwrap_or('\u{FFFD}'));
+                let space = tail[hex..].starts_with(' ') as usize;
+                for _ in 0..hex + space {
+                    chars.next();
+                }
+            }
+            rest = rest[1 + end? + 1..].trim_start();
+        } else if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("attr(") {
+            let close = rest.find(')')?;
+            let (name, fallback) = match rest[5..close].split_once(',') {
+                Some((n, f)) => (n.trim(), Some(f.trim().trim_matches(['"', '\'']))),
+                None => (rest[5..close].trim(), None),
+            };
+            out.push_str(&attr(name).or_else(|| fallback.map(str::to_string)).unwrap_or_default());
+            rest = rest[close + 1..].trim_start();
+        } else {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+impl Compound {
+    /// Call `f` for this compound and every compound inside its `:not()`,
+    /// `:is()`, `:where()`, `:has()` and `:nth-child(... of S)` arguments.
+    pub fn visit<'a>(&'a self, f: &mut dyn FnMut(&'a Compound)) {
+        f(self);
+        for p in &self.pseudo {
+            match p {
+                PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| s.visit(f)),
+                PseudoClass::Has(list) => list.iter().for_each(|r| r.selector.visit(f)),
+                PseudoClass::Nth(n) => n.of.iter().flatten().for_each(|s| s.visit(f)),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Selector {
+    /// Call `f` for every compound of the selector, also the ones inside
+    /// the arguments of pseudo-classes.
+    pub fn visit<'a>(&'a self, f: &mut dyn FnMut(&'a Compound)) {
+        self.parts.iter().for_each(|c| c.visit(f));
+    }
 }
 
 /// A complex selector. `parts[0]` is the leftmost compound; `combinators[i]`
@@ -226,14 +630,70 @@ pub struct MediaQuery {
     pub max_width: Option<f32>,
     pub min_height: Option<f32>,
     pub max_height: Option<f32>,
+    /// `(renderfi-mode: release|debug|editor)`: the rules hold only when
+    /// the app's mode fits ([`Mode::fits`]). The viewport does not matter
+    /// for it: [`StyleIndex::for_mode`] leaves the other rules out.
+    pub mode: Option<Mode>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rule {
     pub selectors: Vec<Selector>,
     pub declarations: Vec<Declaration>,
     /// Set for rules inside an `@media` block.
     pub media: Option<MediaQuery>,
+    pub pos: Pos,
+    /// Set for rules inside `@layer`, `@supports` or `@container` blocks
+    /// (shared by the rules of one block).
+    pub at: Option<std::sync::Arc<AtRules>>,
+}
+
+/// The `@layer`, `@supports` and `@container` blocks a rule is in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AtRules {
+    /// The cascade layer: `a`, or `a.b` for a layer inside a layer. A
+    /// layer without a name has a made-up one that starts with a NUL char.
+    pub layer: Option<String>,
+    /// The `@supports` condition (nested blocks are joined with `and`).
+    pub supports: Option<Supports>,
+    /// The `@container` query.
+    pub container: Option<ContainerQuery>,
+}
+
+/// The condition of an `@supports` block.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Supports {
+    /// `(property: value)`: name in lowercase, value as written.
+    Decl(String, String),
+    /// `selector(a > b)`
+    Selector(String),
+    Not(Box<Supports>),
+    And(Vec<Supports>),
+    Or(Vec<Supports>),
+    /// Something this engine does not know: false.
+    Unknown,
+}
+
+/// `@container [name] (min-width: 400px)`: holds for an element whose
+/// nearest container (with that name, when there is one) fits the sizes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContainerQuery {
+    pub name: Option<String>,
+    /// The bounds, for the container's content box (`mode` is not used).
+    pub size: MediaQuery,
+}
+
+/// `@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }`
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PropertyRule {
+    /// With its `--`.
+    pub name: String,
+    /// In lowercase, without quotes: `<length>`, `<color>`, `<number>`,
+    /// `<percentage>`, `<length-percentage>`, `<integer>`, `<angle>`,
+    /// `<time>` or `*`.
+    pub syntax: String,
+    pub inherits: bool,
+    pub initial: Option<String>,
     pub pos: Pos,
 }
 
@@ -242,10 +702,62 @@ pub struct Stylesheet {
     pub rules: Vec<Rule>,
     /// `@keyframes` blocks, in source order.
     pub keyframes: Vec<Keyframes>,
+    /// 0 for a normal sheet. Else the rules apply only inside components
+    /// whose scope number this is (`Element::type_scope` of the component
+    /// node, renderfi uses its type id): `<style scoped>`.
+    pub scope: u32,
     /// `@import "file.css";` at the top, in order. The parser only records
     /// them; the engine loads the files (their rules come before `rules`).
     /// A markup `<link rel="stylesheet" href="...">` is a sheet with one import.
     pub imports: Vec<Import>,
+    /// Byte spans of the rules and declarations ([`ParseOptions::spans`]),
+    /// and the files the rules came from.
+    pub spans: Option<Box<SheetSpans>>,
+    /// The names of the cascade layers (`@layer`), in the order the sheet
+    /// first names them (a later layer wins over an earlier one).
+    pub layers: Vec<String>,
+    /// `@property` rules, in source order.
+    pub properties: Vec<PropertyRule>,
+}
+
+impl Stylesheet {
+    /// Add the rules and keyframes of `part` after this sheet's own. The
+    /// spans follow when either sheet has them; then `file` is noted as
+    /// the file of the added rules (`part`'s own file notes win).
+    pub fn append(&mut self, part: &Stylesheet, file: Option<&str>) {
+        if self.spans.is_some() || part.spans.is_some() {
+            let own_rules = self.rules.len();
+            let spans = self.spans.get_or_insert_default();
+            // (rules of a sheet without spans get empty ones)
+            let first_decl = spans.decls.len() as u32;
+            spans.rules.resize(own_rules, RuleSpan { first_decl, ..RuleSpan::default() });
+            let base = own_rules as u32;
+            let add_file = |spans: &mut SheetSpans, at: u32, name: &str| {
+                if spans.files.last().map_or("", |f| f.1.as_str()) != name {
+                    spans.files.push((at, name.to_string()));
+                }
+            };
+            add_file(spans, base, file.unwrap_or(""));
+            match &part.spans {
+                Some(p) => {
+                    spans.rules.extend(p.rules.iter().map(|r| RuleSpan { first_decl: r.first_decl + first_decl, ..*r }));
+                    spans.decls.extend_from_slice(&p.decls);
+                    for (at, name) in &p.files {
+                        add_file(spans, base + at, if name.is_empty() { file.unwrap_or("") } else { name });
+                    }
+                }
+                None => spans.rules.resize(own_rules + part.rules.len(), RuleSpan { first_decl, ..RuleSpan::default() }),
+            }
+        }
+        self.rules.extend(part.rules.iter().cloned());
+        self.keyframes.extend(part.keyframes.iter().cloned());
+        for layer in &part.layers {
+            if !self.layers.contains(layer) {
+                self.layers.push(layer.clone());
+            }
+        }
+        self.properties.extend(part.properties.iter().cloned());
+    }
 }
 
 /// A stylesheet file to load: from `@import` or `<link rel="stylesheet">`.
@@ -278,13 +790,34 @@ pub fn parse_stylesheet(src: &str) -> Result<Stylesheet, Vec<Diagnostic>> {
 /// with the diagnostics (useful for live reload: keep styling while the user
 /// fixes an error).
 pub fn parse_stylesheet_partial(src: &str) -> (Stylesheet, Vec<Diagnostic>) {
-    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 })
+    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 }, None)
+}
+
+/// [`parse_stylesheet_partial`] with options (byte spans).
+pub fn parse_stylesheet_with(src: &str, options: ParseOptions) -> (Stylesheet, Vec<Diagnostic>) {
+    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 }, options.spans.then_some(0))
 }
 
 /// Parse inline declarations: `"width: 10; color: red"` (the `style` attribute).
 pub fn parse_declarations(src: &str) -> Result<Vec<Declaration>, Vec<Diagnostic>> {
     let (decls, diags) = css::parse_declarations_at(src, Pos { line: 1, col: 1 });
     if diags.is_empty() { Ok(decls) } else { Err(diags) }
+}
+
+/// Parse an `@media` condition, the text between `@media` and `{`:
+/// `"(min-width: 600px) and (renderfi-mode: debug)"`.
+pub fn parse_media_query(src: &str) -> Result<MediaQuery, Diagnostic> {
+    css::parse_media(src, Pos { line: 1, col: 1 })
+}
+
+/// The condition as CSS text: `(min-width: 600px) and (renderfi-mode: debug)`.
+impl fmt::Display for MediaQuery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let px = |name: &str, v: Option<f32>| v.map(|v| format!("({name}: {v}px)"));
+        let parts = [px("min-width", self.min_width), px("max-width", self.max_width), px("min-height", self.min_height), px("max-height", self.max_height), self.mode.map(|m| format!("(renderfi-mode: {})", m.name()))];
+        let parts: Vec<String> = parts.into_iter().flatten().collect();
+        f.write_str(&parts.join(" and "))
+    }
 }
 
 /// Parse a single selector list: `"box.a > text, #b"`.
@@ -309,6 +842,12 @@ pub mod state {
     /// Set for both `invalid` and `user-invalid` validity.
     pub const INVALID: u32 = 256;
     pub const USER_INVALID: u32 = 512;
+    /// `:focus-within`.
+    pub const FOCUS_WITHIN: u32 = 1024;
+    /// `:focus-visible`.
+    pub const FOCUS_VISIBLE: u32 = 2048;
+    /// `:placeholder-shown`.
+    pub const PLACEHOLDER_SHOWN: u32 = 4096;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
@@ -325,13 +864,79 @@ pub trait Element: Copy {
     fn parent(&self) -> Option<Self>;
     /// (index among element siblings, number of element siblings).
     fn sibling_position(&self) -> (usize, usize);
+    /// The sibling just before this element. Needed by `+`, `~`,
+    /// `:nth-of-type()` and `:nth-child(... of S)`; with the default
+    /// (none) those never match.
+    fn prev_sibling(&self) -> Option<Self> {
+        None
+    }
+    /// The sibling just after this element. Needed by `:has(+ a)`,
+    /// `:has(~ a)`, the `:nth-last-*` and `*-of-type` forms that count
+    /// from the end, and (with `first_child`) by `:has()`.
+    fn next_sibling(&self) -> Option<Self> {
+        None
+    }
+    /// The first child. Needed by `:has()` and `:empty`; with the default
+    /// (none) every element counts as empty.
+    fn first_child(&self) -> Option<Self> {
+        None
+    }
     /// `state::*` bits.
     fn state(&self) -> u32;
+    /// `:placeholder-shown`: a text field that is empty. Asked only for
+    /// that pseudo-class, so `state` need not work it out for every
+    /// element. Default: the `PLACEHOLDER_SHOWN` bit of `state`.
+    fn placeholder_shown(&self) -> bool {
+        self.state() & state::PLACEHOLDER_SHOWN != 0
+    }
+    /// The component node whose inside (its template) this element belongs
+    /// to; None for the elements of a document (also for the children a
+    /// document puts in a component's slots). Default: None.
+    fn host(&self) -> Option<Self> {
+        None
+    }
+    /// The scope number a component node gives its inside: what
+    /// `Stylesheet::scope` names. 0 for elements that are not components
+    /// (renderfi uses the type id, as only component types have scoped
+    /// sheets). Default: 0.
+    fn type_scope(&self) -> u32 {
+        0
+    }
+    /// The scope the element is in: its host's scope, 0 in a document.
+    fn scope(&self) -> u32 {
+        self.host().map_or(0, |h| h.type_scope())
+    }
+    /// True when the rules of normal sheets (scope 0) apply to this element
+    /// too, although it is in a scope: they then match as if there were no
+    /// scopes. renderfi sets it inside a sandboxed document that lets the
+    /// app's styles in. Default: false.
+    fn outer_rules(&self) -> bool {
+        false
+    }
+    /// For `@container` rules: the content size of the nearest container
+    /// above this element (the nearest with `name`, when one is given).
+    /// `None`: there is none, or its size is not known yet; the rules
+    /// then do not match. Default: `None`.
+    fn container_size(&self, _name: Option<&str>) -> Option<(f32, f32)> {
+        None
+    }
 }
 
-/// Match right to left; descendant combinators try every ancestor.
+/// Match right to left; descendant combinators try every ancestor. This
+/// ignores component scopes: it finds nodes inside components too (for
+/// tests and tools). The cascade uses the scoped rules of
+/// [`matches_in_scope`].
 pub fn matches<E: Element>(selector: &Selector, element: E) -> bool {
-    selector::matches(selector, element)
+    selector::matches(selector, element, None)
+}
+
+/// Match as a rule of a sheet with scope `scope` does (see
+/// `Stylesheet::scope`): a normal sheet (0) sees the elements of the
+/// document, not the inside of components; a scoped sheet sees the inside
+/// of its component, and the component node only through `:host`.
+/// `::part(name)` reaches into a component from the scope the component is in.
+pub fn matches_in_scope<E: Element>(selector: &Selector, element: E, scope: u32) -> bool {
+    selector::matches(selector, element, Some(scope))
 }
 
 /// Custom properties (`--name`) in effect for an element (inherited from its parent).
@@ -352,16 +957,131 @@ pub struct StyleIndex {
     inner: cascade::Index,
 }
 
+/// Which kinds of selectors the rules of a [`StyleIndex`] use that make a
+/// change at one node matter outside its subtree. All false for sheets
+/// with plain selectors: then nothing extra is restyled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reach {
+    /// `+` or `~` somewhere: a change of a node's classes, id or
+    /// attributes can change the siblings after it.
+    pub siblings: bool,
+    /// `:nth-child(... of S)` somewhere: such a change can change every
+    /// sibling.
+    pub nth_of: bool,
+    /// `:has()` somewhere: a change can change an ancestor
+    /// ([`StyleIndex::is_has_subject`]).
+    pub has: bool,
+    /// A `:has()` argument with `+` or `~`: the subject can also be a
+    /// sibling before the changed node, or before one of its ancestors.
+    pub has_siblings: bool,
+    /// `:placeholder-shown` somewhere.
+    pub placeholder: bool,
+}
+
+/// One rule that matches an element ([`StyleIndex::matched_rules`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MatchedRule {
+    /// Index of the rule's sheet in the list the index was made from.
+    pub sheet: u32,
+    /// Index of the rule in `Stylesheet::rules` of that sheet.
+    pub rule: u32,
+}
+
 impl StyleIndex {
-    /// Index `sheets` (order matters: later sheets win ties).
+    /// Index `sheets` (order matters: later sheets win ties) for release
+    /// mode: see [`StyleIndex::for_mode`].
     pub fn new(sheets: &[Stylesheet]) -> StyleIndex {
-        StyleIndex { inner: cascade::Index::new(sheets) }
+        StyleIndex::for_mode(sheets, Mode::Release)
+    }
+
+    /// Index `sheets` for an app in `mode`: rules inside `@media
+    /// (renderfi-mode: ...)` blocks that do not fit the mode are left out
+    /// here, so they cost nothing afterwards.
+    pub fn for_mode(sheets: &[Stylesheet], mode: Mode) -> StyleIndex {
+        // without the engine's property tables: every declaration counts as known
+        StyleIndex::with_supports(sheets, mode, &|_, _| true)
+    }
+
+    /// [`StyleIndex::for_mode`] with the answer to `@supports (name:
+    /// value)`: `supports(name, value)` says if the engine takes that
+    /// declaration. Rules in `@supports` blocks whose condition fails are
+    /// left out here. (`selector(...)` is answered by this crate's parser.)
+    pub fn with_supports(sheets: &[Stylesheet], mode: Mode, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
+        StyleIndex { inner: cascade::Index::new(sheets, mode, supports) }
+    }
+
+    /// True when some rule is in an `@container` block.
+    pub fn has_container_queries(&self) -> bool {
+        !self.inner.containers.is_empty()
+    }
+
+    /// Which `@container` queries a container with these names (space
+    /// separated) and this content size fits, as one number: while it
+    /// stays the same, a new size changes no element's cascade.
+    pub fn container_state(&self, names: &str, size: (f32, f32)) -> u64 {
+        self.inner.container_state(names, size)
+    }
+
+    /// The rules that match `element` in a `viewport`, in cascade order
+    /// (lowest first: by specificity, then source order). For tools; the
+    /// cascade itself does not use it.
+    pub fn matched_rules<E: Element>(&self, element: E, viewport: (f32, f32)) -> Vec<MatchedRule> {
+        self.inner.matched_rules(element, viewport)
     }
     /// True if a change of the `bits` states (`state::*`) of `element` can
     /// change any style. Lets a state change restyle only what it can affect
     /// (pressing a node gives :active to every ancestor, but few rules care).
     pub fn reacts_to_state<E: Element>(&self, element: E, bits: u32) -> bool {
         self.inner.reacts_to_state(element, bits)
+    }
+
+    /// Every state bit (`state::*`) some selector uses. A change of other
+    /// states changes no style.
+    pub fn state_bits(&self) -> u32 {
+        self.inner.state_bits
+    }
+
+    /// Which selectors reach past an element's own subtree (see
+    /// [`Reach`]). An engine that restyles only what changed widens the
+    /// restyle by these.
+    pub fn reach(&self) -> Reach {
+        self.inner.reach
+    }
+
+    /// True when some rule has `::before` or `::after`. Without one the
+    /// engine makes no generated nodes and never asks for their content.
+    pub fn has_generated(&self) -> bool {
+        self.inner.has_generated()
+    }
+
+    /// The `content` value the `::before` or `::after` rules give the
+    /// generated node of `host` (`var()` replaced with `vars`, the
+    /// variables of `host`). `None`: no such rule matches, or none sets
+    /// `content`. Read the value with [`content_text`].
+    pub fn generated_content<E: Element>(&self, host: E, which: Generated, viewport: (f32, f32), vars: &Vars) -> Option<String> {
+        self.inner.generated_content(host, which, viewport, vars)
+    }
+
+    /// The attribute names the `content` values of `::before` and `::after`
+    /// rules read with `attr()`: a change of one changes the generated text.
+    pub fn generated_attrs(&self) -> Vec<String> {
+        self.inner.generated_attrs()
+    }
+
+    /// True if some rule has `:has()` on a compound that fits `element`
+    /// (its states and the `:has()` itself not looked at): a change below
+    /// the element (or after it, see [`Reach::has_siblings`]) can change
+    /// its style.
+    pub fn is_has_subject<E: Element>(&self, element: E) -> bool {
+        self.inner.is_has_subject(element)
+    }
+
+    /// True if some rule has a compound with a state (`:hover` ...) left
+    /// of a `+` or `~` that fits `element` (the state not looked at): a
+    /// state change of the element can change the style of the siblings
+    /// after it.
+    pub fn is_sibling_state_source<E: Element>(&self, element: E) -> bool {
+        self.inner.is_sibling_state_source(element)
     }
     /// The CSS cascade for one element: matching rules (media evaluated against
     /// `viewport`), ordered by importance, specificity and source order, then the
@@ -397,5 +1117,21 @@ impl StyleIndex {
         out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
     ) -> Option<Vars> {
         self.inner.cascade_into(element, viewport, inline, parent_vars, out)
+    }
+
+    /// The first step of [`StyleIndex::cascade_into`] alone: the rules
+    /// that match `element`, in cascade order, as (sort key, rule number)
+    /// into `matched` (cleared first). The numbers mean something only
+    /// for this index.
+    pub fn matching_into<E: Element>(&self, element: E, viewport: (f32, f32), matched: &mut Vec<(u64, u32)>) {
+        self.inner.matching_into(element, viewport, matched)
+    }
+
+    /// The rest of [`StyleIndex::cascade_into`] for the rules found by
+    /// [`StyleIndex::matching_into`]. Elements with the same matched
+    /// rules, inline declarations and parent variables get the same
+    /// result, so an engine can keep it and skip this step for them.
+    pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> Option<Vars> {
+        self.inner.cascade_matched(matched, inline, parent_vars, out)
     }
 }

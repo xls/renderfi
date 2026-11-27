@@ -2,8 +2,9 @@
 //!
 //! A native widget cannot change the tree, so the grid only asks (the
 //! `widget:grid` action) and [`Widgets`] does the work: it adds an `input`,
-//! a `select` or a `color-picker` as an absolutely placed child of the
-//! grid, and gives the value back when the user is done.
+//! a `select` or a `color-picker` as a child of the grid, and gives the
+//! value back when the user is done. The grid places the child over the
+//! cell in its layout, also while it scrolls.
 //!
 //! - text and numbers: an `input`. Enter keeps the text and goes one row
 //!   down, Tab one cell to the side, a click elsewhere keeps it too,
@@ -46,11 +47,6 @@ fn with_grid<R>(ui: &mut Ui, grid: NodeId, f: impl FnOnce(&mut DataGrid, &mut re
     ui.with_native::<DataGrid, _>(grid, f)
 }
 
-fn place(ui: &mut Ui, node: NodeId, r: Rect) -> Result<(), Error> {
-    // the cell without the grid lines at its right and bottom
-    ui.set_style(node, &format!("position: absolute; left: {}; top: {}; width: {}; height: {}", r.x, r.y, (r.width - 1.0).max(1.0), (r.height - 1.0).max(1.0)))
-}
-
 impl Widgets {
     /// True while a data-grid has the keyboard (not its editor).
     pub(crate) fn grid_focused(&self, ui: &Ui) -> bool {
@@ -61,6 +57,10 @@ impl Widgets {
     pub(crate) fn grid_action(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
         match (&*a.name, a.event) {
             (INTERNAL_ACTION, "emit") if a.payload.as_str() == Some("edit") => self.grid_open(ui, a.node),
+            (INTERNAL_ACTION, "emit") if matches!(a.payload.as_str(), Some("cell-enter" | "cell-focus")) => {
+                self.data_grid_enter(ui, a.node, a.payload.as_str() == Some("cell-enter"));
+                Ok(())
+            }
             // Enter: keep the text and go one row down
             (SUBMIT, "submit") if self.grid_edit.as_ref().is_some_and(|e| e.node == a.node) => self.grid_commit_text(ui, (1, 0), true),
             _ => Ok(()),
@@ -78,7 +78,6 @@ impl Widgets {
         };
         let node = ui.add(Some(grid), ty, "")?;
         ui.set(node, atoms::CLASS, if start.column.alignment() == super::Align::End { "grid-editor end" } else { "grid-editor" })?;
-        place(ui, node, start.rect)?;
         match (&start.column.kind, kind) {
             (ColumnKind::Choice(options), _) => {
                 for option in options {
@@ -222,8 +221,8 @@ impl Widgets {
     }
 
     /// Per frame: open the popup of a new select or picker (it needs a
-    /// layout), keep the editor on its cell while the grid scrolls, close
-    /// it when the user left. Returns true if something changed.
+    /// layout), follow the cell while the grid scrolls, close it when the
+    /// user left. Returns true if something changed.
     pub(crate) fn grid_frame(&mut self, ui: &mut Ui) -> bool {
         let Some(e) = &mut self.grid_edit else { return false };
         let (grid, node, kind) = (e.grid, e.node, e.kind);
@@ -232,9 +231,9 @@ impl Widgets {
             return true;
         }
         let mut changed = false;
-        if let Some(rect) = with_grid(ui, grid, |g, _| g.editor_rect()).flatten().filter(|r| *r != e.rect) {
+        // the grid's layout moves the editor; keep its rect for `grid_editor`
+        if let Some(rect) = with_grid(ui, grid, |g, _| g.editor_rect()).flatten() {
             e.rect = rect;
-            changed = place(ui, node, rect).is_ok();
         }
         if !e.opened && kind != Kind::Text && ui.layout(node).is_some() {
             e.opened = true;

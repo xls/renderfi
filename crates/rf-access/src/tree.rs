@@ -44,8 +44,11 @@ pub struct Item {
     /// Text fields: the text. Sliders and spin buttons: the value text. A
     /// terminal: the lines on the screen.
     pub value: Option<String>,
-    /// Sliders and spin buttons: the value as a number and its range.
+    /// Sliders, spin buttons and scroll bars: the value as a number and
+    /// its range.
     pub range: Option<Range>,
+    /// A scroll bar or slider that goes up and down.
+    pub vertical: bool,
     /// Window coordinates (logical px), where the node shows (scrolling
     /// applied).
     pub bounds: Rect,
@@ -226,7 +229,9 @@ impl Snapshot {
             return;
         }
         // the number of a native widget's part is only in its value text
-        let range = matches!(n.role.as_str(), "slider" | "spinbutton").then(|| range_of(ui, id, n.value.as_deref())).flatten();
+        // (a scroll bar gives its range itself)
+        let range = n.range.map(|r| Range { value: r.value, min: r.min, max: r.max, step: r.step });
+        let range = range.or_else(|| matches!(n.role.as_str(), "slider" | "spinbutton").then(|| range_of(ui, id, n.value.as_deref())).flatten());
         let at = self.items.len();
         self.index.insert(id, at);
         self.items.push(Item {
@@ -238,6 +243,7 @@ impl Snapshot {
             description: n.description,
             value: n.value,
             range,
+            vertical: n.vertical,
             bounds: n.bounds,
             focused: n.focused,
             disabled: n.disabled,

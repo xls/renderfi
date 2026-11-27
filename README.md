@@ -5,6 +5,7 @@ GPU-first; the CPU backend (fatmap) is the deterministic reference renderer.
 Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
 Developer guide (markup, CSS, widgets, app loop, cookbook): [docs/guide/README.md](docs/guide/README.md).
 Widgets in native code (node graphs, huge grids, scopes; Rust, C and C++): [docs/guide/native-widgets.md](docs/guide/native-widgets.md).
+Security (what untrusted markup and files can do, the sandbox for remote UI): [docs/security.md](docs/security.md).
 
 **Status: milestone 3 in progress.** Markup, CSS (themes through `var()`,
 transitions, flex, block flow, grid), languages, SVG icons, input, text
@@ -66,7 +67,7 @@ tables, icons); the app logic is `apps/modeler/src/main.rs`.
 ## Try it
 
 ```sh
-git submodule update --init
+sh scripts/bootstrap.sh    # once: clones fatmap (Windows: powershell scripts\bootstrap.ps1)
 cargo test --workspace
 cargo run --release -p renderfi --example modeler     # -> out/modeler.png
 scripts/build_c_example.sh                            # C API demo -> out/hello_c.png
@@ -127,7 +128,7 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/fatmap-sys` | builds vendored fatmap with the system C compiler |
 | `crates/renderfi` | Rust API: frame loop, CSS-style declarations, headless rendering |
 | `crates/rf-capi` | C ABI (`librenderfi_c`), signatures checked against the spec at compile time |
-| `third_party/fatmap` | git submodule |
+| `third_party/fatmap` | fatmap (the CPU renderer), cloned by `scripts/bootstrap.sh` at the commit in `third_party/fatmap.lock` |
 
 There are no third-party Rust crates in the dependency graph.
 
@@ -154,6 +155,27 @@ a `DecoderProvider`; apps add their own with
 about 55 ms (progressive: about 170 ms).
 
     cargo run --release -p renderfi --example photo -- path/to/file.jpg
+
+## Benchmarks
+
+`bench/` compares renderfi with Electron, Flutter, Qt Quick, Slint and
+egui in seven scenarios, measured from outside the process
+([bench/README.md](bench/README.md)). First run, 2026-11-27, on an AMD
+Ryzen AI Max+ 395 laptop (Linux, Wayland, vsync off; Flutter not
+installed), [full tables](bench/results/2026-11-27-ryzen-ai-max-395.md):
+
+| hello window | renderfi | egui | Slint | Qt Quick | Electron |
+|---|---|---|---|---|---|
+| resident memory | 43 MB | 111 MB | 135 MB | 201 MB | 717 MB |
+| file to ship | 7.2 MB | 11 MB | 20 MB | (system Qt) | 287 MB |
+| start to first frame (warm) | 190 ms (33 ms *) | 243 ms (63 ms *) | 116 ms | 118 ms | 240 ms |
+
+\* with only the Radeon Vulkan driver: the installed NVIDIA driver costs
+every Vulkan app on this machine about 150 ms at start.
+
+Typing in a 100,000-line editor: 0.21 ms per key (egui 41 ms, Qt Quick
+47 ms, Electron 99 ms, Slint 1.9 s). Live charts are slower than egui
+and Electron (0.92 ms per frame against 0.17 and 0.30 ms).
 
 ## License
 

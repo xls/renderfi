@@ -8,17 +8,27 @@
 //!   (arm64 and x86_64; fatmap supports macOS 11 and later).
 //! - MSVC (`clang-cl` or `cl`) with `llvm-lib` or `lib`: the Rust
 //!   `*-windows-msvc` targets, the default Rust toolchain on Windows.
-//!   `clang-cl` is used when it is on `PATH` or in `C:\Program Files\LLVM`
-//!   (it finds Visual Studio's headers by itself). Else `cl` from `PATH`
-//!   (a "Native Tools" prompt), else the newest Visual Studio with the C++
-//!   tools is found with `vswhere.exe` and its environment loaded, so a
-//!   plain terminal (Git Bash, PowerShell) works. A `cl` on `PATH` that
-//!   builds for another CPU (an x86 prompt for an x64 build) is skipped. `cl` needs Visual Studio
-//!   2019 16.8 or newer for C11. gcc cannot build for an MSVC target.
+//!   `clang-cl` is used when there is one, because its code is faster:
+//!   on `PATH`, else the one of Visual Studio (the component "C++ Clang
+//!   Compiler for Windows", found with `vswhere.exe`), else in
+//!   `C:\Program Files\LLVM`. It finds Visual Studio's headers by itself.
+//!   Else `cl` from `PATH` (a "Native Tools" prompt), else the newest
+//!   Visual Studio with the C++ tools is found with `vswhere.exe` and its
+//!   environment loaded, so a plain terminal (Git Bash, PowerShell) works.
+//!   A `cl` on `PATH` that builds for another CPU (an x86 prompt for an
+//!   x64 build) is skipped. `cl` needs Visual Studio 2019 16.8 or newer
+//!   for C11. gcc cannot build for an MSVC target. When `cl` is used, one
+//!   line in the build output says so and names the component to add.
+//!
+//! All SIMD kernels (SSE2, AVX2, AVX-512; NEON on ARM) are compiled with
+//! both compilers; fatmap picks one when the program starts, from what the
+//! CPU has. `RF_PLATFORM_LOG=1` makes the program print the choice.
 //!
 //! Environment variables:
 //!
 //! - `CC`, `AR`: the compiler and the archiver, when the defaults are wrong.
+//! - `RF_BUILD_VERBOSE=1`: print the compiler, its flags for each SIMD
+//!   level and the archiver (as cargo warnings, so cargo shows them).
 //! - `RF_CHECK_ONLY=1`: do not compile fatmap and give no library to link.
 //!   This is only for `cargo check` and `cargo clippy`, for example to
 //!   type-check the Windows code on Linux, where no Windows C compiler
@@ -32,7 +42,7 @@ use std::process::Command;
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let root = strip_verbatim(
-        manifest.join("../../third_party/fatmap").canonicalize().expect("third_party/fatmap missing: run `git submodule update --init`"),
+        manifest.join("../../third_party/fatmap").canonicalize().expect("third_party/fatmap is missing: run scripts/bootstrap.sh (on Windows: scripts\\bootstrap.ps1) once"),
     );
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
@@ -42,7 +52,7 @@ fn main() {
     println!("cargo:include={}", root.join("include").display());
     println!("cargo:rerun-if-changed={}", root.join("include").display());
     println!("cargo:rerun-if-changed=build.rs");
-    for var in ["CC", "AR", "RF_CHECK_ONLY"] {
+    for var in ["CC", "AR", "RF_CHECK_ONLY", "RF_BUILD_VERBOSE"] {
         println!("cargo:rerun-if-env-changed={var}");
     }
     if env::var("RF_CHECK_ONLY").is_ok_and(|v| !v.is_empty() && v != "0") {
@@ -88,6 +98,26 @@ fn main() {
         common.push(format!("--target={target}"));
     }
     let simd = |level: Simd| style.simd_flags(level, &arch);
+
+    // plain cl works, but its code is slower: say so once, with the way out
+    let is_cl = style == Style::Msvc && !is_clang && Path::new(&cc).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("cl"));
+    if is_cl && env::var_os("CC").is_none() {
+        println!(
+            "cargo:warning=fatmap (the CPU renderer) is built with cl. clang-cl makes faster code: add the Visual Studio component \"C++ Clang Compiler for Windows\" (Visual Studio Installer, Individual components). It is then used by itself."
+        );
+    }
+    if env::var("RF_BUILD_VERBOSE").is_ok_and(|v| !v.is_empty() && v != "0") {
+        println!("cargo:warning=fatmap: C compiler: {cc}");
+        println!("cargo:warning=fatmap: archiver: {ar}");
+        println!("cargo:warning=fatmap: flags of every file: {}", common.join(" "));
+        if arch == "x86_64" || arch == "x86" {
+            for (name, level) in [("SSE2", Simd::Sse2), ("AVX2", Simd::Avx2), ("AVX-512", Simd::Avx512)] {
+                println!("cargo:warning=fatmap: more flags of the {name} kernels: {}", simd(level).join(" "));
+            }
+        } else {
+            println!("cargo:warning=fatmap: no SIMD flags for {arch} (NEON is always on for aarch64)");
+        }
+    }
 
     if os == "macos" {
         // Apple clang (`cc` on a Mac) builds for the host CPU unless told
@@ -223,8 +253,10 @@ impl Style {
                 }),
                 Style::Msvc => {
                     // clang-cl finds the Visual Studio headers by itself, and
-                    // `--target` (added in main) picks its CPU
-                    let clang = first_that_runs(&["clang-cl", r"C:\Program Files\LLVM\bin\clang-cl.exe"]);
+                    // `--target` (added in main) picks its CPU. Visual Studio
+                    // has its own (a component of the installer).
+                    let in_visual_studio = visual_studio_clang_cl();
+                    let clang = first_that_runs(&["clang-cl", in_visual_studio.as_deref().unwrap_or("clang-cl"), r"C:\Program Files\LLVM\bin\clang-cl.exe"]);
                     // a `cl` on PATH builds for one CPU only: an x86 prompt
                     // gives 32 bit objects that an x64 build cannot link
                     let cl = cl_target("cl").filter(|t| t == msvc_arch()).map(|_| "cl".to_string());
@@ -354,8 +386,8 @@ fn first_that_runs(programs: &[&str]) -> Option<String> {
 
 const NO_MSVC: &str = "no MSVC C compiler found for the *-windows-msvc target.\n\
     Do one of these:\n\
-    - install Visual Studio or the Build Tools with \"Desktop development with C++\" (cl is then found by itself), or\n\
-    - install LLVM (clang-cl), or\n\
+    - install Visual Studio or the Build Tools with \"Desktop development with C++\" (cl is then found by itself;\n\
+      with the component \"C++ Clang Compiler for Windows\" clang-cl is used, which makes faster code), or\n\
     - build from a \"x64 Native Tools Command Prompt\", or\n\
     - use the GNU target with gcc (MinGW): rustup target add x86_64-pc-windows-gnu, then\n\
       cargo build --target x86_64-pc-windows-gnu\n\
@@ -365,14 +397,8 @@ const NO_MSVC: &str = "no MSVC C compiler found for the *-windows-msvc target.\n
 /// developer prompt sets it (PATH, INCLUDE, LIB): `vswhere.exe` finds the
 /// installation, and `vcvarsall.bat` prints the variables.
 fn visual_studio_env() -> Option<Vec<(String, String)>> {
-    let program_files = env::var("ProgramFiles(x86)").or_else(|_| env::var("ProgramFiles")).ok()?;
-    let vswhere = Path::new(&program_files).join(r"Microsoft Visual Studio\Installer\vswhere.exe");
-    let out = Command::new(&vswhere)
-        .args(["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"])
-        .output()
-        .ok()?;
-    let install = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
-    let vcvars = Path::new(&install).join(r"VC\Auxiliary\Build\vcvarsall.bat");
+    let install = visual_studio_folder()?;
+    let vcvars = install.join(r"VC\Auxiliary\Build\vcvarsall.bat");
     if !vcvars.is_file() {
         return None;
     }
@@ -395,6 +421,28 @@ fn visual_studio_env() -> Option<Vec<(String, String)>> {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     (!vars.is_empty()).then_some(vars)
+}
+
+/// The folder of the newest Visual Studio (or Build Tools) with the C++
+/// tools, from `vswhere.exe`.
+fn visual_studio_folder() -> Option<PathBuf> {
+    let program_files = env::var("ProgramFiles(x86)").or_else(|_| env::var("ProgramFiles")).ok()?;
+    let vswhere = Path::new(&program_files).join(r"Microsoft Visual Studio\Installer\vswhere.exe");
+    let out = Command::new(&vswhere)
+        .args(["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"])
+        .output()
+        .ok()?;
+    let install = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
+    (!install.is_empty()).then(|| PathBuf::from(install))
+}
+
+/// The clang-cl that comes with Visual Studio (the component "C++ Clang
+/// Compiler for Windows"), for the CPU this build script runs on.
+/// `llvm-lib.exe` is next to it.
+fn visual_studio_clang_cl() -> Option<String> {
+    let host = if cfg!(target_arch = "aarch64") { "ARM64" } else { "x64" };
+    let clang = visual_studio_folder()?.join(r"VC\Tools\Llvm").join(host).join(r"bin\clang-cl.exe");
+    clang.is_file().then(|| clang.display().to_string())
 }
 
 /// Run `vcvarsall.bat <arch>` and print the environment it sets.

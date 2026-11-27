@@ -169,6 +169,12 @@ pub(crate) struct InputState {
     pub hovered: Option<NodeId>,
     pub pressed: Option<NodeId>,
     pub focused: Option<NodeId>,
+    /// The focused node and the nodes above it: they have :focus-within.
+    pub focus_chain: Vec<NodeId>,
+    /// The node with :focus-visible.
+    pub focus_visible: Option<NodeId>,
+    /// The focus is being moved by a pointer press (no :focus-visible).
+    pub focus_by_pointer: bool,
     /// `rf_markup::state` bits per node (for :hover, :active, :focus).
     pub states: HashMap<NodeId, u32>,
     /// Scroll offset per scroll container. Past the edge (below 0 or above
@@ -253,16 +259,35 @@ impl Ui {
     /// Feed one input event. Returns the actions it triggered.
     /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
     pub fn input(&mut self, event: Input) -> Vec<Action> {
+        let mut out = self.input_event(event);
+        self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+        out
+    }
+
+    fn input_event(&mut self, event: Input) -> Vec<Action> {
         rf_trace::zone!("ui.input");
         if matches!(event, Input::Key { .. } | Input::Text(_) | Input::PointerDown { .. } | Input::PointerUp { .. } | Input::Wheel { .. } | Input::Drop { .. }) {
             self.input.serial += 1;
         }
         // native widgets (native.rs) get captured moves, the wheel and keys first
-        let native_after = match self.native_before(&event) {
+        let mut native_after = match self.native_before(&event) {
             Ok(after) => after,
             Err(used) => return used,
         };
         let mut actions = Vec::new();
+        // a held scroll bar (scrollbar.rs) takes the moves and the release
+        let bar_held = match event {
+            Input::PointerMove { x, y } => {
+                self.input.pointer = Some((x, y));
+                self.bar_drag(x, y)
+            }
+            Input::PointerUp { button: PointerButton::Primary, .. } | Input::PointerCancel => self.bar_release(),
+            _ => false,
+        };
+        if bar_held {
+            return std::mem::take(&mut self.input.pending);
+        }
         if let Input::Key { mods, .. } = event {
             self.input.mods = mods;
         }
@@ -271,6 +296,7 @@ impl Ui {
                 self.input.pointer = Some((x, y));
                 let hit = self.hit_test(x, y);
                 self.set_hovered(hit);
+                self.bar_hover(hit, x, y);
                 self.edit_drag(x, y);
                 self.split_drag(x, y);
                 self.drag_move(x, y, hit, &mut actions);
@@ -278,6 +304,7 @@ impl Ui {
             Input::PointerLeave => {
                 self.input.pointer = None;
                 self.set_hovered(None);
+                self.bar_leave();
             }
             Input::PointerDown { x, y, button, mods } => {
                 self.input.mods = mods;
@@ -285,19 +312,25 @@ impl Ui {
                 let hit = self.hit_test(x, y);
                 self.dismiss_outside(hit, (x, y), &mut actions);
                 self.set_hovered(hit);
-                if button == PointerButton::Primary {
+                // a scroll container's bar is on top of its content: it takes the press
+                let bar_took = button == PointerButton::Primary && self.bar_press(hit, x, y, mods.shift);
+                if bar_took {
+                    native_after = None;
+                } else if button == PointerButton::Primary {
                     self.set_state_chain(self.input.pressed, hit, state::ACTIVE);
                     self.input.pressed = hit;
                     // a press on inert content (outside a focus scope) keeps the focus
                     if hit.is_some() || self.input.scope.is_none() {
                         let target = hit.and_then(|h| self.focusable_at(h)).or(hit);
+                        self.input.focus_by_pointer = true;
                         self.set_focus(target);
+                        self.input.focus_by_pointer = false;
                     }
                     self.edit_pointer_down(hit, x, y, mods);
                     self.split_start(hit, x, y);
                     self.input.press_pos = Some((x, y));
                 }
-                if let Some(t) = hit {
+                if let Some(t) = hit.filter(|_| !bar_took) {
                     self.bubble(t, atoms::ON_PRESS, "press", (x, y), &mut actions);
                     if let Some(a) = actions.last_mut().filter(|a| a.event == "press") {
                         a.button = button_index(button);
@@ -498,6 +531,10 @@ impl Ui {
 
     /// The mouse cursor for the hovered node (`cursor` property, inherited).
     pub fn cursor(&self) -> Atom {
+        // the arrow over a scroll container's bar (scrollbar.rs)
+        if self.bar_active() {
+            return atoms::DEFAULT;
+        }
         // a native widget (native.rs) may choose the cursor by position
         if let Some(c) = self.native_cursor() {
             return c;
@@ -599,14 +636,42 @@ impl Ui {
         }
         let mut out = std::mem::take(&mut self.input.pending);
         self.bubble(node, atoms::ON_CLICK, "click", center, &mut out);
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
 
     fn set_focus(&mut self, node: Option<NodeId>) {
         let old = self.input.focused;
-        self.set_state_chain_single(old, node, state::FOCUS);
+        let mut changed = self.update_bits(old.into_iter().collect(), node.into_iter().collect(), state::FOCUS);
+        // :focus-visible: the focus came from the keyboard or from code,
+        // or the node takes text (as browsers do)
+        let input = self.ctx.registry().find(atoms::INPUT);
+        let takes_text = |n: NodeId| matches!((self.ctx.node(n), input), (Some(x), Some(t)) if self.ctx.registry().is_a(x.ty, t));
+        let visible = node.filter(|&n| !self.input.focus_by_pointer || takes_text(n));
+        if visible != self.input.focus_visible {
+            let before = std::mem::replace(&mut self.input.focus_visible, visible);
+            changed.extend(self.update_bits(before.into_iter().collect(), visible.into_iter().collect(), state::FOCUS_VISIBLE));
+        }
         self.input.focused = node;
+        changed.extend(self.sync_focus_within());
+        changed.sort_unstable();
+        changed.dedup();
+        // (one pass over the rules for the three states)
+        self.restyle(&changed, state::FOCUS | state::FOCUS_VISIBLE | state::FOCUS_WITHIN);
         self.native_focus_changed(old, node); // native widgets (native.rs)
+    }
+
+    /// Give :focus-within to the focused node and the nodes above it, when
+    /// some rule uses it (else no node has it: nothing is kept). Returns
+    /// the nodes whose state changed.
+    pub(crate) fn sync_focus_within(&mut self) -> Vec<NodeId> {
+        let used = self.style_index.as_ref().is_some_and(|i| i.state_bits() & state::FOCUS_WITHIN != 0);
+        let chain = if used { self.chain(self.input.focused) } else { Vec::new() };
+        if chain.is_empty() && self.input.focus_chain.is_empty() {
+            return Vec::new();
+        }
+        let before = std::mem::replace(&mut self.input.focus_chain, chain.clone());
+        self.update_bits(before, chain, state::FOCUS_WITHIN)
     }
 
     /// Can Tab or a click give `n` the focus?
@@ -615,7 +680,7 @@ impl Ui {
     }
 
     fn is_focusable(&self, n: NodeId) -> bool {
-        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.ignores_pointer && !l.is_span) && self.in_scope(n);
+        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.style.text.hidden && !l.ignores_pointer && !l.is_span) && self.in_scope(n);
         // `focusable` set on the node or by its type wins (false opts out)
         visible
             && match self.ctx.get_set(n, atoms::FOCUSABLE).cloned().or_else(|| self.ctx.type_default(n, atoms::FOCUSABLE)) {
@@ -721,10 +786,12 @@ impl Ui {
     /// usually only the pressed button has an :active rule.
     pub(crate) fn restyle(&mut self, changed: &[NodeId], bit: u32) {
         let Some(index) = &self.style_index else { return };
-        if changed.is_empty() {
+        // (no rule uses the state: nothing to look at)
+        if changed.is_empty() || index.state_bits() & bit == 0 {
             return;
         }
-        let dirty = crate::frame::state_sensitive(&self.ctx, index, &self.input.states, changed, bit);
+        let names = self.frame.names(&self.ctx);
+        let dirty = crate::frame::state_sensitive(&self.ctx, &names, index, &self.input.states, changed, bit, self.frame.generated);
         if !dirty.is_empty() {
             self.frame.invalidate_style_of(&dirty);
         }

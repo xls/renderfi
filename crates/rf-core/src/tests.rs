@@ -155,6 +155,7 @@ fn runtime_registered_types_are_first_class() {
                 doc: "Degrees".into(),
                 category: "Color".into(),
             }],
+            events: vec![],
         })
         .unwrap();
     let w = ctx.create("color-wheel").unwrap();
@@ -165,7 +166,7 @@ fn runtime_registered_types_are_first_class() {
     assert!(ctx.registry().is_a(id, boxt));
     // hot reload: re-register keeps the id and live nodes
     let id2 = ctx
-        .register_type(TypeDesc { name: "color-wheel".into(), base: Some("box".into()), doc: "v2".into(), props: vec![] })
+        .register_type(TypeDesc { name: "color-wheel".into(), base: Some("box".into()), doc: "v2".into(), props: vec![], events: vec![] })
         .unwrap();
     assert_eq!(id, id2);
     assert_eq!(ctx.set(w, "hue", 1).unwrap_err(), Error::UnknownProperty);
@@ -279,7 +280,7 @@ fn transform_is_part_of_the_computed_style() {
     // a value that cannot be used is skipped with a warning
     ctx.set(a, "transform", "skew(10deg)").unwrap();
     let mut warnings = Vec::new();
-    let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &[], &mut warnings);
+    let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &[], &crate::LenEnv::default(), &mut warnings);
     assert!(cs.paint.transform.is_none());
     assert!(warnings.len() == 1 && warnings[0].contains("skew"), "{warnings:?}");
 }

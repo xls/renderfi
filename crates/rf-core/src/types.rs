@@ -36,6 +36,15 @@ pub struct BuiltinType {
     pub base: Option<&'static str>,
     pub doc: &'static str,
     pub props: &'static [BuiltinProp],
+    pub events: &'static [BuiltinEvent],
+}
+
+/// An event a built-in type sends (an `event` line of the spec).
+pub struct BuiltinEvent {
+    pub name: &'static str,
+    pub handler: &'static str,
+    pub payload: Option<PropKind>,
+    pub doc: &'static str,
 }
 
 pub struct BuiltinProp {
@@ -46,6 +55,22 @@ pub struct BuiltinProp {
     /// The group the property belongs to in tools ("Layout", "Text"...). May be empty.
     pub category: &'static str,
     pub doc: &'static str,
+}
+
+impl PropKind {
+    /// The run-time kind (enum keywords interned).
+    pub fn to_kind(self, interner: &mut Interner) -> Kind {
+        match self {
+            PropKind::Bool => Kind::Bool,
+            PropKind::Int => Kind::Int,
+            PropKind::Float => Kind::Float,
+            PropKind::String => Kind::String,
+            PropKind::Color => Kind::Color,
+            PropKind::Length => Kind::Length,
+            PropKind::Edges => Kind::Edges,
+            PropKind::Enum(vals) => Kind::Enum(vals.iter().map(|v| interner.intern(v)).collect()),
+        }
+    }
 }
 
 /// Property kind at runtime.
@@ -94,6 +119,30 @@ pub struct PropertyInfo {
     pub declared_by: TypeId,
 }
 
+/// An event a type's nodes send as an action (`Action::event` names it).
+#[derive(Clone, Debug)]
+pub struct EventInfo {
+    /// "click", "drag-start", or a name a native widget emits.
+    pub name: Atom,
+    /// The handler property that holds the action name ("on-click"); the none atom for none.
+    pub handler: Atom,
+    /// What the action's payload holds; `None`: nothing (a null value).
+    pub payload: Option<Kind>,
+    pub doc: Arc<str>,
+    /// Type that declared it.
+    pub declared_by: TypeId,
+}
+
+/// An event of a type registered at run time.
+#[derive(Clone, Debug)]
+pub struct EventDesc {
+    pub name: String,
+    /// The handler property, or empty for none.
+    pub handler: String,
+    pub payload: Option<Kind>,
+    pub doc: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct TypeInfo {
     pub id: TypeId,
@@ -102,9 +151,14 @@ pub struct TypeInfo {
     pub doc: Arc<str>,
     /// All properties, base type first (index == C API property index).
     pub props: Vec<PropertyInfo>,
+    /// The events its nodes send as actions, base type first (index == C API event index).
+    pub events: Vec<EventInfo>,
     /// atom id -> property index + 1 (0 = none). Atoms are small dense
     /// integers, so this is a plain array: lookups are O(1) with no hashing.
     slots: Vec<u32>,
+    /// A markup component: its nodes have an inside made from a template,
+    /// with scoped styles (renderfi's component.rs sets it).
+    pub component: bool,
     /// The style its nodes start from, made when first needed.
     pub(crate) style_base: std::sync::OnceLock<crate::style::StyleBase>,
 }
@@ -125,6 +179,8 @@ pub struct TypeDesc {
     pub base: Option<String>,
     pub doc: String,
     pub props: Vec<PropDesc>,
+    /// New events (the base type's are kept; one with the same name replaces it).
+    pub events: Vec<EventDesc>,
 }
 
 #[derive(Clone, Debug)]
@@ -178,26 +234,23 @@ impl Registry {
                 .props
                 .iter()
                 .map(|p| {
-                    let kind = match p.kind {
-                        PropKind::Bool => Kind::Bool,
-                        PropKind::Int => Kind::Int,
-                        PropKind::Float => Kind::Float,
-                        PropKind::String => Kind::String,
-                        PropKind::Color => Kind::Color,
-                        PropKind::Length => Kind::Length,
-                        PropKind::Edges => Kind::Edges,
-                        PropKind::Enum(vals) => Kind::Enum(vals.iter().map(|v| interner.intern(v)).collect()),
-                    };
+                    let kind = p.kind.to_kind(interner);
                     let default = coerce(&Value::from(p.default), &kind, interner)
                         .unwrap_or_else(|_| panic!("spec default of {}.{} does not parse", bt.name, p.name));
                     PropDesc { name: p.name.into(), kind, default, flags: p.flags, doc: p.doc.into(), category: p.category.into() }
                 })
+                .collect();
+            let events = bt
+                .events
+                .iter()
+                .map(|e| EventDesc { name: e.name.into(), handler: e.handler.into(), payload: e.payload.map(|k| k.to_kind(interner)), doc: e.doc.into() })
                 .collect();
             let desc = TypeDesc {
                 name: bt.name.into(),
                 base: bt.base.map(str::to_string),
                 doc: bt.doc.into(),
                 props,
+                events,
             };
             r.register(desc, interner).expect("built-in types are valid");
         }
@@ -250,7 +303,22 @@ impl Registry {
         for (i, p) in props.iter().enumerate() {
             slots[p.name.0 as usize] = i as u32 + 1;
         }
-        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, slots, style_base: Default::default() });
+        let mut events: Vec<EventInfo> = match base {
+            Some(b) => self.get(b).map(|t| t.events.clone()).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        for e in desc.events {
+            let ename = interner.intern(&e.name);
+            if ename.is_none() {
+                return Err(Error::InvalidArgument("event name is empty"));
+            }
+            let info = EventInfo { name: ename, handler: interner.intern(&e.handler), payload: e.payload, doc: e.doc.into(), declared_by: id };
+            match events.iter_mut().find(|x| x.name == ename) {
+                Some(x) => *x = info,
+                None => events.push(info),
+            }
+        }
+        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, events, slots, component: false, style_base: Default::default() });
         if (id.0 as usize) <= self.types.len() {
             self.types[id.0 as usize - 1] = info;
         } else {
@@ -261,6 +329,13 @@ impl Registry {
             }
         }
         Ok(id)
+    }
+
+    /// Mark a type as a markup component (see `TypeInfo::component`).
+    pub fn set_component(&mut self, id: TypeId, on: bool) {
+        if let Some(t) = id.0.checked_sub(1).and_then(|i| self.types.get_mut(i as usize)) {
+            Arc::make_mut(t).component = on;
+        }
     }
 
     pub fn get(&self, id: TypeId) -> Option<&Arc<TypeInfo>> {
@@ -305,6 +380,51 @@ impl Registry {
     }
 }
 
+/// [`coerce`] for the property `name`: the few properties whose CSS text
+/// reads differently from other properties of their kind.
+pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, Error> {
+    match (name, v) {
+        // `line-height: 20px` is 20 px; a plain number is a multiple of the font size
+        (crate::builtin::atoms::LINE_HEIGHT, Value::String(s)) if s.trim_end().len() > 2 && s.trim_end().as_bytes()[s.trim_end().len() - 2..].eq_ignore_ascii_case(b"px") => {
+            let l = Length::parse(&s.trim().to_ascii_lowercase()).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            Ok(Value::Length(l))
+        }
+        // `vertical-align: 4px` or `20%` raises by that much; else a keyword
+        (crate::builtin::atoms::VERTICAL_ALIGN, Value::String(s)) if s.trim_start().starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) || s.trim_start().starts_with("calc(") => {
+            let l = Length::parse(s).filter(|l| l.unit != crate::value::LengthUnit::Auto).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            Ok(Value::Length(l))
+        }
+        (crate::builtin::atoms::VERTICAL_ALIGN, Value::Length(l)) if l.value.is_finite() => Ok(Value::Length(*l)),
+        // `aspect-ratio: 16 / 9` is the number 16 / 9; `auto` is 0 (none)
+        (crate::builtin::atoms::ASPECT_RATIO, Value::String(s)) => {
+            let ratio = aspect_ratio(s).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            Ok(Value::Float(ratio))
+        }
+        // `column-count: auto` is 0
+        (crate::builtin::atoms::COLUMN_COUNT, Value::String(s)) if s.trim().eq_ignore_ascii_case("auto") => Ok(Value::Int(0)),
+        // `gap: normal` is "not set" (a negative number): 0, or 1em between columns
+        (crate::builtin::atoms::GAP | crate::builtin::atoms::COLUMN_GAP | crate::builtin::atoms::ROW_GAP, Value::String(s)) if s.trim().eq_ignore_ascii_case("normal") => Ok(Value::Float(-1.0)),
+        (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("thin") => Ok(Value::Float(1.0)),
+        (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("medium") => Ok(Value::Float(3.0)),
+        (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("thick") => Ok(Value::Float(5.0)),
+        _ => coerce(v, kind, interner),
+    }
+}
+
+/// `auto`, `1.5`, `16 / 9` or `auto 16 / 9` as width / height; 0 for `auto`.
+fn aspect_ratio(s: &str) -> Option<f64> {
+    let s = s.trim().to_ascii_lowercase();
+    let s = s.strip_prefix("auto").map_or(s.as_str(), str::trim_start);
+    if s.is_empty() {
+        return Some(0.0);
+    }
+    let (w, h) = match s.split_once('/') {
+        Some((w, h)) => (w.trim().parse::<f64>().ok()?, h.trim().parse::<f64>().ok()?),
+        None => (s.parse::<f64>().ok()?, 1.0),
+    };
+    (w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0).then(|| if h > 0.0 { w / h } else { 0.0 })
+}
+
 /// Convert `v` to a property of `kind`, the way CSS and scripts expect:
 /// numbers become pixel lengths, "4 8" becomes edges, "#fff" a color,
 /// keywords are checked against the allowed values.
@@ -324,16 +444,23 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
         (Kind::Int, Value::String(s)) => Value::Int(s.trim().parse().map_err(|_| mismatch())?),
         (Kind::Float, Value::Float(f)) if f.is_finite() => Value::Float(*f),
         (Kind::Float, Value::Int(i)) => Value::Float(*i as f64),
-        (Kind::Float, Value::String(s)) => {
-            let f: f64 = s.trim().strip_suffix("px").unwrap_or(s.trim()).parse().map_err(|_| mismatch())?;
-            if !f.is_finite() {
-                return Err(mismatch());
-            }
-            Value::Float(f)
-        }
+        (Kind::Float, Value::String(s)) => match s.trim().strip_suffix("px").unwrap_or(s.trim()).parse::<f64>() {
+            Ok(f) if f.is_finite() => Value::Float(f),
+            Ok(_) => return Err(mismatch()),
+            // a number with another unit, a percentage or math: it becomes
+            // a number when the style is computed (`2em`, `50%`, `calc()`)
+            Err(_) => match Length::parse(s) {
+                Some(l) if l.is_number() => Value::Length(l),
+                _ => return Err(mismatch()),
+            },
+        },
+        (Kind::Float, Value::Length(l)) if l.value.is_finite() && l.is_number() => Value::Length(*l),
         (Kind::String, Value::String(s)) => Value::String(s.clone()),
         (Kind::Color, Value::Color(c)) => Value::Color(*c),
         (Kind::Color, Value::Int(i)) => Value::Color(*i as u32),
+        // `currentColor` stays a keyword: the text color is known when the style is computed
+        (Kind::Color, Value::String(s)) if s.trim().eq_ignore_ascii_case("currentcolor") => Value::Atom(crate::builtin::atoms::CURRENTCOLOR),
+        (Kind::Color, Value::Atom(a)) if *a == crate::builtin::atoms::CURRENTCOLOR => Value::Atom(*a),
         (Kind::Color, Value::String(s)) => Value::Color(parse_color(s).ok_or_else(mismatch)?),
         (Kind::Length, Value::Length(l)) if l.value.is_finite() => Value::Length(*l),
         (Kind::Length, Value::Float(f)) if f.is_finite() => Value::Length(Length::px(*f as f32)),

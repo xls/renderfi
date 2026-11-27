@@ -5,8 +5,8 @@
 //! `style`). There is no markup-only behaviour to keep in sync.
 
 use crate::data::Template;
-use crate::{Diagnostic, Error, NodeId, Ui, atoms};
-use rf_markup::{AttrValue, Document, NodeKind, Pos};
+use crate::{Diagnostic, Error, Mode, NodeId, Ui, atoms};
+use rf_markup::{Attr, AttrValue, Document, NodeKind, Pos};
 use std::sync::Arc;
 
 impl Ui {
@@ -38,17 +38,40 @@ impl Ui {
         self.load_markup_from(&String::from_utf8_lossy(&text), Some(&path))
     }
 
+    /// Like [`Ui::load_markup`], for text the app read from the asset
+    /// file `file` itself: source positions name the file (the inspector
+    /// shows `file:line`, the layout editor writes changes back to it) and
+    /// paths in the text are from the asset root. The file is not watched:
+    /// for an app that keeps node ids and cannot take a new tree.
+    pub fn load_markup_as(&mut self, src: &str, file: &str) -> Result<NodeId, Vec<Diagnostic>> {
+        let start = Pos { line: 1, col: 1 };
+        let file = crate::assets::resolve(None, file).map_err(|e| vec![diag(start, e)])?;
+        self.load_markup_with(src, Some(&file), false)
+    }
+
     pub(crate) fn load_markup_from(&mut self, src: &str, file: Option<&str>) -> Result<NodeId, Vec<Diagnostic>> {
+        self.load_markup_with(src, file, true)
+    }
+
+    /// Build markup. `watch`: build it again when its files change.
+    fn load_markup_with(&mut self, src: &str, file: Option<&str>, watch: bool) -> Result<NodeId, Vec<Diagnostic>> {
         let in_file = |mut d: Vec<Diagnostic>| {
             if let Some(f) = file {
                 d.iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
             }
             d
         };
-        let doc = rf_markup::parse_document(src).map_err(in_file)?;
+        let mut doc = rf_markup::parse_document_with(src, self.parse_options()).map_err(in_file)?;
+        if doc.html {
+            self.use_html_preset(); // <link rel="preset" href="html"> (html.rs)
+        }
+        // <component> elements and <link rel="component"> (component.rs)
+        self.take_components(&mut doc, file).map_err(in_file)?;
         self.assets.new_includes.clear();
+        self.sandbox.depth = 0;
         let (doc, files, notes) = self.expand_includes(doc, file);
         let doc = Arc::new(doc);
+        self.note_markup_text(&doc, src, file);
         let roots: Vec<usize> = doc.roots.iter().copied().filter(|&i| matches!(doc.nodes[i].kind, NodeKind::Element { .. })).collect();
         if roots.len() != 1 {
             let pos = roots.get(1).map_or(Pos { line: 1, col: 1 }, |&i| doc.nodes[i].pos);
@@ -57,10 +80,14 @@ impl Ui {
         let mut errors = Vec::new();
         let mut created = Vec::new();
         let root = self.build_element(&doc, roots[0], &mut errors, &mut created);
+        if root.is_none() && errors.is_empty() {
+            let mode = self.mode().name();
+            errors.push(diag(doc.nodes[roots[0]].pos, format!("the root element is debug-only or editor-only and the mode is {mode}: nothing to build; put the attribute on an element inside the root")));
+        }
         match root {
             Some(root) if errors.is_empty() => {
                 self.markup_sheets(sheet_name(root), doc.stylesheets.clone(), file, root);
-                if let Some(f) = file.filter(|f| self.assets.is_sync(f)) {
+                if let Some(f) = file.filter(|f| watch && self.assets.is_sync(f)) {
                     // hot reload (assets/watch.rs)
                     self.assets.markup.insert(root, f.to_string());
                     for p in std::iter::once(f.to_string()).chain(files) {
@@ -138,7 +165,7 @@ impl Ui {
     /// built and thrown away now, to report template errors at load time.
     fn template_of(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>) -> Arc<Template> {
         let children: Vec<usize> = doc.nodes[i].children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
-        let template = Arc::new(Template { doc: doc.clone(), children });
+        let template = Arc::new(Template { doc: doc.clone(), children, sandbox: self.sandbox.building.map(|b| b.doc) });
         let mut check = Vec::new();
         for n in self.instantiate(&template, "item.check", &mut check) {
             let _ = self.ctx.destroy(n);
@@ -149,7 +176,40 @@ impl Ui {
 
     pub(crate) fn build_element(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         let mnode = &doc.nodes[i];
+        let NodeKind::Element { tag, .. } = &mnode.kind else { return None };
+        if self.sandbox.depth >= rf_markup::MAX_DEPTH {
+            // (the parser checks each file; includes and rows add up)
+            errors.push(diag(mnode.pos, format!("elements are nested more than {} deep", rf_markup::MAX_DEPTH)));
+            return None;
+        }
+        // a sandboxed document: is the element allowed, is there room for it?
+        if self.sandbox.building.is_some()
+            && let Some(why) = self.document_node(Some(tag))
+        {
+            errors.push(diag(mnode.pos, why));
+            return None;
+        }
+        self.sandbox.depth += 1;
+        let node = self.build_element_inner(doc, i, errors, created);
+        self.sandbox.depth -= 1;
+        node
+    }
+
+    fn build_element_inner(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+        let mnode = &doc.nodes[i];
         let NodeKind::Element { tag, attrs } = &mnode.kind else { return None };
+        // `debug-only` and `editor-only`: in another mode the element and
+        // everything inside it are not made at all
+        let mode = self.ctx.mode();
+        let only = |a: &rf_markup::Attr| match (a.name.as_str(), &a.value) {
+            (_, AttrValue::String(v)) if v == "false" => None,
+            ("debug-only", _) => Some(Mode::Debug),
+            ("editor-only", _) => Some(Mode::Editor),
+            _ => None,
+        };
+        if attrs.iter().filter_map(only).any(|wanted| !mode.fits(wanted)) {
+            return None;
+        }
         let node = match self.ctx.create(tag.as_str()) {
             Ok(n) => n,
             Err(_) => {
@@ -160,41 +220,71 @@ impl Ui {
             }
         };
         created.push(node);
+        self.note_source(node, doc, i);
+        if self.html.is_some() && tag == "br" {
+            // the HTML preset: a line break is a span whose text is a new line
+            let _ = self.ctx.set(node, atoms::TEXT, "\n");
+        }
+        if let Some(r) = self.components.record.as_mut() {
+            r.push((i, node)); // a component's prototype is being built (component.rs)
+        }
+        if let Some(b) = self.sandbox.building {
+            // the container is the host: the document's own CSS styles the node
+            let _ = self.ctx.set_host(node, b.doc);
+        }
         if self.is_type(node, atoms::INCLUDE) {
             self.assets.new_includes.push(node); // loaded later (assets/refs.rs)
         }
         let first_error = errors.len();
         let is_repeat = self.is_type(node, atoms::REPEAT);
         let mut each = None;
+        let ty = self.ctx.node(node).map_or(rf_core::TypeId(0), |n| n.ty);
+        let waiting = self.components.is_waiting(ty);
 
         for a in attrs {
-            let r = match &a.value {
-                AttrValue::Binding(expr) if is_repeat && a.name == "each" => {
-                    each = Some((self.data.scoped(expr.trim()), a.pos));
+            if self.sandbox.building.is_some() {
+                let binding = match &a.value {
+                    AttrValue::Binding(expr) => Some(expr.as_str()),
+                    _ => None,
+                };
+                if let Some(why) = self.document_attr(&a.name, binding) {
+                    errors.push(diag(a.pos, why));
                     continue;
                 }
-                AttrValue::String(v) if a.name == "style" => self.set_style(node, v),
-                AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
-                AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
-                AttrValue::Binding(expr) => {
-                    let path = expr.trim();
-                    if !crate::data::valid_path(path) {
-                        errors.push(diag(a.pos, format!("{}={{{expr}}}: a binding is a data path like {{scene.selected}}", a.name)));
-                        continue;
-                    }
-                    let Some(path) = self.data.scoped(path) else {
-                        errors.push(diag(a.pos, format!("{{{path}}}: item.* only works inside <repeat each={{...}}>")));
-                        continue;
-                    };
-                    self.bind(node, &a.name, &path)
+            }
+            if let (AttrValue::Binding(expr), true) = (&a.value, is_repeat && a.name == "each") {
+                each = Some((self.data.scoped(expr.trim()), a.pos));
+                continue;
+            }
+            if let AttrValue::Binding(expr) = &a.value {
+                let path = expr.trim();
+                if !crate::data::valid_path(path) {
+                    errors.push(diag(a.pos, format!("{}={{{expr}}}: a binding is a data path like {{scene.selected}}", a.name)));
+                    continue;
                 }
-            };
-            if let Err(e) = r {
-                errors.push(diag(a.pos, self.explain_attr_error(node, &a.name, &e)));
+                if self.data.scoped(path).is_none() {
+                    errors.push(diag(a.pos, format!("{{{path}}}: item.* only works inside <repeat each={{...}}>")));
+                    continue;
+                }
+            }
+            // what HTML writes another way (html.rs)
+            match self.html_attr(node, tag, &a.name, &a.value) {
+                Some(Ok(())) => continue,
+                Some(Err(why)) => {
+                    errors.push(diag(a.pos, why));
+                    continue;
+                }
+                None => {}
+            }
+            match self.apply_attr(node, a) {
+                // a component whose file is loading: its props come with it
+                Err(Error::UnknownProperty) if waiting => self.components.stash(node, a),
+                Err(e) => errors.push(diag(a.pos, self.explain_attr_error(node, &a.name, &e))),
+                Ok(()) => {}
             }
         }
 
-        if let Some(f) = doc.file_of(i) {
+        if let Some(f) = doc.file_of(i).filter(|_| doc.files.len() > 1) {
             // problems in an included file name the file
             errors[first_error..].iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
         }
@@ -226,15 +316,19 @@ impl Ui {
             // order; other elements are boxes that flow in the text
             let boxes = !self.is_type(node, atoms::INPUT);
             for &c in &mnode.children {
-                let child = match &doc.nodes[c].kind {
-                    NodeKind::Text(t) => self.text_child(atoms::SPAN, t, doc.nodes[c].pos, errors, created),
-                    NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
+                let mut children = Vec::new();
+                match &doc.nodes[c].kind {
+                    NodeKind::Text(t) => children.extend(self.text_child(atoms::SPAN, t, doc, c, errors, created)),
+                    // (the HTML preset: spans in spans become spans side by side, html.rs)
+                    NodeKind::Element { .. } if self.html.is_some() => self.html_inline(doc, c, "", errors, created, &mut children),
+                    NodeKind::Element { .. } => children.extend(self.build_element(doc, c, errors, created)),
                 };
-                let Some(child) = child else { continue };
-                if !boxes && !self.is_type(child, atoms::SPAN) {
-                    errors.push(diag(doc.nodes[c].pos, format!("only <span>, <b> and <code> can be inside <{tag}>")));
+                for child in children {
+                    if !boxes && !self.is_type(child, atoms::SPAN) {
+                        errors.push(diag(doc.nodes[c].pos, format!("only <span>, <b> and <code> can be inside <{tag}>")));
+                    }
+                    let _ = self.ctx.append_child(node, child);
                 }
-                let _ = self.ctx.append_child(node, child);
             }
         } else if has_text {
             let mut text = String::new();
@@ -245,6 +339,9 @@ impl Ui {
                             text.push(' ');
                         }
                         text.push_str(t);
+                        if let Some(r) = self.components.record.as_mut() {
+                            r.push((c, node));
+                        }
                     }
                     NodeKind::Element { tag: ctag, .. } => {
                         errors.push(diag(doc.nodes[c].pos, format!("<{tag}> holds text only; <{ctag}> cannot be inside it")));
@@ -254,29 +351,69 @@ impl Ui {
             if !text.is_empty() {
                 let _ = self.ctx.set(node, atoms::TEXT, text);
             }
+        } else if self.html_block(node) {
+            // text and inline elements in an HTML block flow in lines (html.rs)
+            self.html_children(doc, i, node, errors, created);
         } else {
-            for &c in &mnode.children {
-                // loose text inside a container becomes its own text node
-                let child = match &doc.nodes[c].kind {
-                    // space between elements only matters inside text
-                    NodeKind::Text(t) if t.trim().is_empty() => continue,
-                    NodeKind::Text(t) => self.text_child(atoms::TEXT, t, doc.nodes[c].pos, errors, created),
-                    NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
-                };
-                if let Some(child) = child {
-                    let _ = self.ctx.append_child(node, child);
-                }
-            }
+            self.build_children(doc, i, node, errors, created);
+        }
+        if self.components.is_defined(ty) {
+            self.component_attach(node); // its template, with these children in its slots
         }
         Some(node)
     }
 
-    /// A new node of type `ty` (text or span) holding `text`.
-    fn text_child(&mut self, ty: rf_core::Atom, text: &str, pos: Pos, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+    /// Build the children of container element `i` into `node`: loose text
+    /// becomes a text node of its own.
+    pub(crate) fn build_children(&mut self, doc: &Arc<Document>, i: usize, node: NodeId, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) {
+        for &c in &doc.nodes[i].children {
+            let child = match &doc.nodes[c].kind {
+                // space between elements only matters inside text
+                NodeKind::Text(t) if t.trim().is_empty() => continue,
+                NodeKind::Text(t) => self.text_child(atoms::TEXT, t, doc, c, errors, created),
+                NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
+            };
+            if let Some(child) = child {
+                let _ = self.ctx.append_child(node, child);
+            }
+        }
+    }
+
+    /// Set one attribute of markup on `node`: `style` is CSS declarations,
+    /// a flag is `true`, `{path}` is a data binding (`item.*` resolved).
+    pub(crate) fn apply_attr(&mut self, node: NodeId, a: &Attr) -> Result<(), Error> {
+        match &a.value {
+            AttrValue::String(v) if a.name == "style" => self.set_style(node, v),
+            AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
+            AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
+            AttrValue::Binding(expr) => {
+                let path = self.data.scoped(expr.trim()).ok_or(Error::InvalidArgument("item.* only works inside <repeat>"))?;
+                self.bind(node, &a.name, &path)
+            }
+        }
+    }
+
+    /// A new node of type `ty` (text or span) holding `text`, the text of
+    /// node `i` of `doc`.
+    pub(crate) fn text_child(&mut self, ty: rf_core::Atom, text: &str, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+        let (idx, pos) = (i, doc.nodes[i].pos);
+        if self.sandbox.building.is_some()
+            && let Some(why) = self.document_node(None)
+        {
+            errors.push(diag(pos, why));
+            return None;
+        }
         match self.ctx.create(ty) {
             Ok(n) => {
                 created.push(n);
+                if let Some(b) = self.sandbox.building {
+                    let _ = self.ctx.set_host(n, b.doc);
+                }
+                self.note_source(n, doc, i);
                 let _ = self.ctx.set(n, atoms::TEXT, text);
+                if let Some(r) = self.components.record.as_mut() {
+                    r.push((idx, n));
+                }
                 Some(n)
             }
             Err(e) => {
@@ -299,7 +436,7 @@ impl Ui {
         r.ids().filter_map(|t| r.get(t).and_then(|i| self.ctx.atom_name(i.name))).map(|s| s.to_string()).collect()
     }
 
-    fn explain_attr_error(&self, node: NodeId, name: &str, e: &Error) -> String {
+    pub(crate) fn explain_attr_error(&self, node: NodeId, name: &str, e: &Error) -> String {
         match e {
             Error::UnknownProperty => {
                 let props: Vec<String> = self

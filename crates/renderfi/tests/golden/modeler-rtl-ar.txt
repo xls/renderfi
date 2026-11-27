@@ -2,7 +2,7 @@ box #root [0 0 1600x1000] dir=rtl
   menu-bar .menubar [0 0 1600x26]
     text .brand [1478 5.5 102x15] text="renderfi Modeler" text-key="app.title" shown="renderfi Modeler"
     menu [1436 2 40x22] title="File" title-key="menu.file"
-      menu-title [1444 5.5 24x15] text="File" text-key="menu.file" shown="ملف"
+      menu-title [1444 5.5 24x15] part="title" text="File" text-key="menu.file" shown="ملف"
       menu-item [1436 2 0x0] on-click="file.new" shortcut="Ctrl+N" text="New" text-key="file.new" shown="جديد"
       menu-item [1436 2 0x0] on-click="file.open" shortcut="Ctrl+O" text="Open…" text-key="file.open" shown="فتح…"
       menu-item [1436 2 0x0] on-click="file.save" shortcut="Ctrl+S" text="Save" text-key="file.save" shown="حفظ"
@@ -10,11 +10,11 @@ box #root [0 0 1600x1000] dir=rtl
       menu-separator [1436 2 0x0]
       menu-item [1436 2 0x0] on-click="file.quit" shortcut="Ctrl+Q" text="Quit" text-key="file.quit" shown="خروج"
     menu [1393 2 41x22] title="Edit" title-key="menu.edit"
-      menu-title [1401 5.5 25x15] text="Edit" text-key="menu.edit" shown="تحرير"
+      menu-title [1401 5.5 25x15] part="title" text="Edit" text-key="menu.edit" shown="تحرير"
       menu-item [1393 2 0x0] on-click="edit.undo" shortcut="Ctrl+Z" text="Undo" text-key="edit.undo" shown="تراجع"
       menu-item [1393 2 0x0] on-click="edit.redo" shortcut="Shift+Ctrl+Z, Ctrl+Y" text="Redo" text-key="edit.redo" shown="إعادة"
     menu [1346 2 45x22] title="Add" title-key="menu.add"
-      menu-title [1354 5.5 29x15] text="Add" text-key="menu.add" shown="إضافة"
+      menu-title [1354 5.5 29x15] part="title" text="Add" text-key="menu.add" shown="إضافة"
       menu-item [1346 2 0x0] on-click="add.cube" text="Cube" text-key="add.cube" shown="مكعب"
       menu-item [1346 2 0x0] on-click="add.plane" text="Plane" text-key="add.plane" shown="مستو\u{64d}"
       menu-item [1346 2 0x0] on-click="add.sphere" text="UV Sphere" text-key="add.sphere" shown="كرة"
@@ -24,14 +24,14 @@ box #root [0 0 1600x1000] dir=rtl
       menu-separator [1346 2 0x0]
       menu-item [1346 2 0x0] on-click="add.dense" text="Dense Sphere (100 000 triangles)" text-key="add.dense" shown="كرة كثيفة (100 000 مثلث)"
     menu [1307 2 37x22] title="Object" title-key="menu.object"
-      menu-title [1315 5.5 21x15] text="Object" text-key="menu.object" shown="كائن"
+      menu-title [1315 5.5 21x15] part="title" text="Object" text-key="menu.object" shown="كائن"
       menu-item [1307 2 0x0] on-click="object.duplicate" shortcut="Shift+D" text="Duplicate" text-key="object.duplicate" shown="تكرار"
       menu-item [1307 2 0x0] on-click="object.delete" shortcut="X" text="Delete" text-key="object.delete" shown="حذف"
       menu-separator [1307 2 0x0]
       menu-item #shade-smooth [1307 2 0x0] on-click="object.smooth" text="Shade Smooth" text-key="object.smooth" shown="تنعيم التظليل"
       menu-item [1307 2 0x0] on-click="anim.key" shortcut="K" text="Insert Keyframe" text-key="object.key" shown="إدراج إطار مفتاحي"
     menu [1256 2 49x22] title="Mesh" title-key="menu.mesh"
-      menu-title [1264 5.5 33x15] text="Mesh" text-key="menu.mesh" shown="الشبكة"
+      menu-title [1264 5.5 33x15] part="title" text="Mesh" text-key="menu.mesh" shown="الشبكة"
       menu-item [1256 2 0x0] on-click="mesh.extrude" shortcut="E" text="Extrude" text-key="tool.extrude" shown="بثق"
       menu-item [1256 2 0x0] on-click="mesh.inset" shortcut="I" text="Inset Faces" text-key="mesh.inset" shown="إزاحة الأوجه للداخل"
       menu-item [1256 2 0x0] on-click="mesh.bevel" shortcut="Ctrl+B" text="Bevel Edges" text-key="mesh.bevel" shown="شطف الحواف"
@@ -45,13 +45,13 @@ box #root [0 0 1600x1000] dir=rtl
       menu-item [1256 2 0x0] on-click="mesh.flip" shortcut="Alt+N" text="Flip Normals" text-key="mesh.flip" shown="عكس النواظم"
       menu-item [1256 2 0x0] on-click="mesh.recalc" shortcut="Shift+N" text="Recalculate Normals" text-key="mesh.recalc" shown="إعادة حساب النواظم"
     menu [1210 2 44x22] title="Select" title-key="menu.select"
-      menu-title [1218 5.5 28x15] text="Select" text-key="menu.select" shown="تحديد"
+      menu-title [1218 5.5 28x15] part="title" text="Select" text-key="menu.select" shown="تحديد"
       menu-item [1210 2 0x0] on-click="select.all" shortcut="A" text="All" text-key="select.all" shown="الكل"
       menu-item [1210 2 0x0] on-click="select.none" shortcut="Alt+A" text="None" text-key="select.none" shown="لا شيء"
       menu-item [1210 2 0x0] on-click="select.invert" shortcut="Ctrl+I" text="Invert" text-key="select.invert" shown="عكس"
       menu-item [1210 2 0x0] on-click="select.linked" shortcut="Ctrl+L" text="Linked" text-key="select.linked" shown="المتصل"
     menu [1165 2 43x22] title="View" title-key="menu.view"
-      menu-title [1173 5.5 27x15] text="View" text-key="menu.view" shown="عرض"
+      menu-title [1173 5.5 27x15] part="title" text="View" text-key="menu.view" shown="عرض"
       menu-item [1165 2 0x0] on-click="view.front" shortcut="Alt+1" text="Front" text-key="view.front" shown="أمام"
       menu-item [1165 2 0x0] on-click="view.right" shortcut="Alt+3" text="Right" text-key="view.right" shown="يمين"
       menu-item [1165 2 0x0] on-click="view.top" shortcut="Alt+7" text="Top" text-key="view.top" shown="أعلى"
@@ -68,71 +68,73 @@ box #root [0 0 1600x1000] dir=rtl
       menu-item #profiler-overlay [1165 2 0x0] on-click="profiler.overlay" text="Profiler over the Window" text-key="view.profiler_overlay" shown="المحلل فوق النافذة"
       menu-item #profiler-panel [1165 2 0x0] on-click="profiler.panel" text="Profiler Panel" text-key="view.profiler_panel" shown="لوحة المحلل"
       menu-item #profiler-window [1165 2 0x0] on-click="profiler.window" text="Profiler in its Own Window" text-key="view.profiler_window" shown="المحلل في نافذة خاصة"
+      menu-separator [1165 2 0x0]
+      menu-item #edit-layout [1165 2 0x0] on-click="view.edit_layout" shortcut="Shift+Ctrl+E" text="Edit Layout" text-key="view.edit_layout" shown="تحرير التخطيط"
     menu [1109 2 54x22] title="Help" title-key="menu.help"
-      menu-title [1117 5.5 38x15] text="Help" text-key="menu.help" shown="مساعدة"
+      menu-title [1117 5.5 38x15] part="title" text="Help" text-key="menu.help" shown="مساعدة"
       menu-item [1109 2 0x0] on-click="help.manual" text="Manual" text-key="help.manual" shown="الدليل"
       menu-item [1109 2 0x0] on-click="help.about" text="About renderfi" text-key="help.about" shown="حول renderfi"
   toolbar .toolbar [0 26 1600x38] label="Tools" label-key="panel.tools" on-change="tool"
-    select #mode .mode [1472 34 120x22] focusable=false on-change="mode" tooltip="Object mode or edit mode (Tab)" tooltip-key="tip.mode" value="object"
-      select-text [1495 37.5 88x15] text="Object Mode" text-key="mode.object" shown="وضع الكائن"
-      svg .select-arrow [1477 38 14x14] src="rf-down"
-      option [1472 34 0x0] text="Object Mode" text-key="mode.object" value="object" shown="وضع الكائن"
-      option [1472 34 0x0] text="Edit Mode" text-key="mode.edit" value="edit" shown="وضع التحرير"
-    button .button [1422 32.5 44x25] checked=true focusable=true group="elem" on-click="elem.vert" tooltip="Select vertices (1)" tooltip-key="tip.vert"
-      text [1433 37.5 22x15] text="Vertex" text-key="elem.vert" shown="رأس"
-    button .button [1372 32.5 44x25] focusable=false group="elem" on-click="elem.edge" tooltip="Select edges (2)" tooltip-key="tip.edge"
-      text [1383 37.5 22x15] text="Edge" text-key="elem.edge" shown="حافة"
-    button .button [1325 32.5 41x25] focusable=false group="elem" on-click="elem.face" tooltip="Select faces (3)" tooltip-key="tip.face"
-      text [1336 37.5 19x15] text="Face" text-key="elem.face" shown="وجه"
-    toolbar-separator .separator [1312 34 1x22]
-    button .button [1250 32.5 50x25] focusable=false group="tool" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"
-      text [1261 37.5 28x15] text="Select" text-key="tool.select" shown="تحديد"
-    button .button [1191 32.5 53x25] checked=true focusable=false group="tool" on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"
-      text [1202 37.5 31x15] text="Move" text-key="tool.move" shown="تحريك"
-    button .button [1139 32.5 46x25] focusable=false group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"
-      text [1150 37.5 24x15] text="Rotate" text-key="tool.rotate" shown="تدوير"
-    button .button [1080 32.5 53x25] focusable=false group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"
-      text [1091 37.5 31x15] text="Scale" text-key="tool.scale" shown="تحجيم"
+    button .button [1542 32.5 50x25] focusable=false group="tool" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"
+      text [1553 37.5 28x15] text="Select" text-key="tool.select" shown="تحديد"
+    button .button [1483 32.5 53x25] checked=true focusable=true group="tool" on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"
+      text [1494 37.5 31x15] text="Move" text-key="tool.move" shown="تحريك"
+    button .button [1431 32.5 46x25] focusable=false group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"
+      text [1442 37.5 24x15] text="Rotate" text-key="tool.rotate" shown="تدوير"
+    button .button [1372 32.5 53x25] focusable=false group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"
+      text [1383 37.5 31x15] text="Scale" text-key="tool.scale" shown="تحجيم"
+    toolbar-separator .separator [1359 34 1x22]
+    select #mode .mode [1227 34 120x22] focusable=false on-change="mode" tooltip="Object mode or edit mode (Tab)" tooltip-key="tip.mode" value="object"
+      select-text [1250 37.5 88x15] part="text" text="Object Mode" text-key="mode.object" shown="وضع الكائن"
+      svg .select-arrow [1232 38 14x14] part="arrow" src="rf-down"
+      option [1227 34 0x0] text="Object Mode" text-key="mode.object" value="object" shown="وضع الكائن"
+      option [1227 34 0x0] text="Edit Mode" text-key="mode.edit" value="edit" shown="وضع التحرير"
+    button .button [1177 32.5 44x25] checked=true focusable=false group="elem" on-click="elem.vert" tooltip="Select vertices (1)" tooltip-key="tip.vert"
+      text [1188 37.5 22x15] text="Vertex" text-key="elem.vert" shown="رأس"
+    button .button [1127 32.5 44x25] focusable=false group="elem" on-click="elem.edge" tooltip="Select edges (2)" tooltip-key="tip.edge"
+      text [1138 37.5 22x15] text="Edge" text-key="elem.edge" shown="حافة"
+    button .button [1080 32.5 41x25] focusable=false group="elem" on-click="elem.face" tooltip="Select faces (3)" tooltip-key="tip.face"
+      text [1091 37.5 19x15] text="Face" text-key="elem.face" shown="وجه"
     toolbar-separator .separator [1067 34 1x22]
     toggle #snap [993 35 62x20] focusable=false on-change="snap" text="Snap" text-key="tool.snap" tooltip="Snap while moving, turning and scaling (Ctrl flips it)" tooltip-key="tip.snap" shown="التقاط"
-      toggle-track [1029 38 26x14]
-        toggle-knob [1042 39 12x12]
-      check-label [993 37.5 30x15] text="Snap" text-key="tool.snap" shown="التقاط"
+      toggle-track [1029 38 26x14] part="track"
+        toggle-knob [1042 39 12x12] part="knob"
+      check-label [993 37.5 30x15] part="label" text="Snap" text-key="tool.snap" shown="التقاط"
     select #snap-to .short [901 34 86x22] focusable=false on-change="snap-to" tooltip="What a move snaps to" tooltip-key="tip.snap-to" value="grid"
-      select-text [924 37.5 54x15] text="Grid" text-key="snap.grid" shown="الشبكة"
-      svg .select-arrow [906 38 14x14] src="rf-down"
+      select-text [924 37.5 54x15] part="text" text="Grid" text-key="snap.grid" shown="الشبكة"
+      svg .select-arrow [906 38 14x14] part="arrow" src="rf-down"
       option [901 34 0x0] text="Grid" text-key="snap.grid" value="grid" shown="الشبكة"
       option [901 34 0x0] text="Vertex" text-key="snap.vertex" value="vertex" shown="رأس"
     select #pivot .medium [759 34 136x22] focusable=false on-change="pivot" tooltip="The point a turn or a scale goes around" tooltip-key="tip.pivot" value="median"
-      select-text [782 37.5 104x15] text="Median Point" text-key="pivot.median" shown="النقطة الوسطى"
-      svg .select-arrow [764 38 14x14] src="rf-down"
+      select-text [782 37.5 104x15] part="text" text="Median Point" text-key="pivot.median" shown="النقطة الوسطى"
+      svg .select-arrow [764 38 14x14] part="arrow" src="rf-down"
       option [759 34 0x0] text="Median Point" text-key="pivot.median" value="median" shown="النقطة الوسطى"
       option [759 34 0x0] text="Active Element" text-key="pivot.active" value="active" shown="العنصر النشط"
       option [759 34 0x0] text="Individual Origins" text-key="pivot.individual" value="individual" shown="الأصول المنفردة"
       option [759 34 0x0] text="3D Cursor" text-key="pivot.cursor" value="cursor" shown="المؤشر الثلاثي الأبعاد"
     select #orientation .short [667 34 86x22] focusable=false on-change="orientation" tooltip="The axes of the gizmo" tooltip-key="tip.orientation" value="global"
-      select-text [690 37.5 54x15] text="Global" text-key="orient.global" shown="عام"
-      svg .select-arrow [672 38 14x14] src="rf-down"
+      select-text [690 37.5 54x15] part="text" text="Global" text-key="orient.global" shown="عام"
+      svg .select-arrow [672 38 14x14] part="arrow" src="rf-down"
       option [667 34 0x0] text="Global" text-key="orient.global" value="global" shown="عام"
       option [667 34 0x0] text="Local" text-key="orient.local" value="local" shown="محلي"
       option [667 34 0x0] text="View" text-key="orient.view" value="view" shown="العرض"
     box .spacer [150 45 511x0]
     select #nav .medium [8 34 136x22] focusable=false on-change="nav" tooltip="Which mouse buttons move the camera" tooltip-key="tip.nav" value="blender"
-      select-text [31 37.5 104x15] text="Blender Mouse" text-key="nav.blender" shown="فأرة Blender"
-      svg .select-arrow [13 38 14x14] src="rf-down"
+      select-text [31 37.5 104x15] part="text" text="Blender Mouse" text-key="nav.blender" shown="فأرة Blender"
+      svg .select-arrow [13 38 14x14] part="arrow" src="rf-down"
       option [8 34 0x0] text="Blender Mouse" text-key="nav.blender" value="blender" shown="فأرة Blender"
       option [8 34 0x0] text="Maya Mouse" text-key="nav.maya" value="maya" shown="فأرة Maya"
-    toolbar-overflow [0 26 0x0]
-      svg [0 26 0x0] src="rf-more"
+    toolbar-overflow [0 26 0x0] part="overflow"
+      svg [0 26 0x0] part="icon" src="rf-more"
   dock #dock .dock-animate [0 64 1600x914]
     dock-split [0 64 1600x914] axis=column flex-direction=column
       dock-split [0 64 1600x538] axis=row flex-direction=row
         dock-area [1554 64 46x538] active=0 flex-basis=46px flex-grow=0
-          dock-tabs [1554 64 0x0] display=none
-            dock-tab .active [1554 64 0x0]
+          dock-tabs [1554 64 0x0] display=none part="tabs"
+            dock-tab .active [1554 64 0x0] part="tab"
               text [1554 64 0x0] text="Tools" text-key="panel.tools" shown="الأدوات"
             box [1554 64 0x0] flex-grow=1
-            dock-max [1554 64 0x0]
+            dock-max [1554 64 0x0] part="max"
           dock-panel #tools .tools [1554 64 46x538] hide-tab=true title="Tools" title-key="panel.tools"
             toolbar .tool-column .vertical [1561 72 32x522] flex-direction=column label="Tools" label-key="panel.tools" on-change="tool" orientation="vertical"
               button .tool [1561 72 32x32] focusable=false group="tool" label-key="tool.select" on-click="tool.select" tooltip="Select" tooltip-key="tool.select"
@@ -147,23 +149,23 @@ box #root [0 0 1600x1000] dir=rtl
                 svg .icon [1568 231 18x18] src="extrude"
               button .tool [1561 262 32x32] focusable=false label-key="mesh.loop-cut" on-click="mesh.loop-cut" tooltip="Loop Cut (Ctrl+R)" tooltip-key="tip.loop-cut"
                 svg .icon [1568 269 18x18] src="knife"
-              toolbar-overflow [1561 72 0x0]
-                svg [1561 72 0x0] src="rf-more"
+              toolbar-overflow [1561 72 0x0] part="overflow"
+                svg [1561 72 0x0] part="icon" src="rf-more"
         dock-handle [1550 64 4x538]
         dock-area [324 64 1226x538] active=0
-          dock-tabs [324 64 1226x22]
-            dock-tab .active [1464 64 80x22]
+          dock-tabs [324 64 1226x22] part="tabs"
+            dock-tab .active [1464 64 80x22] part="tab"
               text [1474 67.5 60x15] text="Viewport" text-key="panel.viewport" shown="نافذة العرض"
             box [334 64 1130x22] flex-grow=1
-            dock-max [324 70 10x10]
+            dock-max [324 70 10x10] part="max"
           dock-panel #viewport .views [324 86 1226x516] title="Viewport" title-key="panel.viewport"
             box .views-row [326 88 1222x255]
               viewport-3d #view-top .view [938 88 610x255] view="top"
                 box .view-title [947 95 134x20]
                   text .name [1059 97.5 22x15] text="Top" text-key="view.top" shown="أعلى"
                   select .view-shading [947 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [970 98 72x14] text="Solid" text-key="shading.solid" shown="مصمت"
-                    svg .select-arrow [952 98 14x14] src="rf-down"
+                    select-text [970 98 72x14] part="text" text="Solid" text-key="shading.solid" shown="مصمت"
+                    svg .select-arrow [952 98 14x14] part="arrow" src="rf-down"
                     option [947 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="سلكي"
                     option [947 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="مصمت"
                     option [947 95 0x0] text="Material" text-key="shading.material" value="material" shown="مادة"
@@ -172,8 +174,8 @@ box #root [0 0 1600x1000] dir=rtl
                 box .view-title [335 95 131x20]
                   text .name [447 97.5 19x15] text="Front" text-key="view.front" shown="أمام"
                   select .view-shading [335 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [358 98 72x14] text="Solid" text-key="shading.solid" shown="مصمت"
-                    svg .select-arrow [340 98 14x14] src="rf-down"
+                    select-text [358 98 72x14] part="text" text="Solid" text-key="shading.solid" shown="مصمت"
+                    svg .select-arrow [340 98 14x14] part="arrow" src="rf-down"
                     option [335 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="سلكي"
                     option [335 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="مصمت"
                     option [335 95 0x0] text="Material" text-key="shading.material" value="material" shown="مادة"
@@ -183,8 +185,8 @@ box #root [0 0 1600x1000] dir=rtl
                 box .view-title [947 352 136x20]
                   text .name [1059 354.5 24x15] text="Right" text-key="view.right" shown="يمين"
                   select .view-shading [947 352 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [970 355 72x14] text="Solid" text-key="shading.solid" shown="مصمت"
-                    svg .select-arrow [952 355 14x14] src="rf-down"
+                    select-text [970 355 72x14] part="text" text="Solid" text-key="shading.solid" shown="مصمت"
+                    svg .select-arrow [952 355 14x14] part="arrow" src="rf-down"
                     option [947 352 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="سلكي"
                     option [947 352 0x0] text="Solid" text-key="shading.solid" value="solid" shown="مصمت"
                     option [947 352 0x0] text="Material" text-key="shading.material" value="material" shown="مادة"
@@ -193,8 +195,8 @@ box #root [0 0 1600x1000] dir=rtl
                 box .view-title [335 352 142x20]
                   text .name [447 354.5 30x15] text="Perspective" text-key="view.persp" shown="منظور"
                   select .view-shading [335 352 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [358 355 72x14] text="Solid" text-key="shading.solid" shown="مصمت"
-                    svg .select-arrow [340 355 14x14] src="rf-down"
+                    select-text [358 355 72x14] part="text" text="Solid" text-key="shading.solid" shown="مصمت"
+                    svg .select-arrow [340 355 14x14] part="arrow" src="rf-down"
                     option [335 352 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="سلكي"
                     option [335 352 0x0] text="Solid" text-key="shading.solid" value="solid" shown="مصمت"
                     option [335 352 0x0] text="Material" text-key="shading.material" value="material" shown="مادة"
@@ -202,209 +204,209 @@ box #root [0 0 1600x1000] dir=rtl
         dock-handle [320 64 4x538]
         dock-split #side [0 64 320x538] axis=column flex-basis=320px flex-direction=column flex-grow=0
           dock-area [0 64 320x210] active=0 flex-basis=210px flex-grow=0
-            dock-tabs [0 64 320x22]
-              dock-tab .active [254 64 60x22]
+            dock-tabs [0 64 320x22] part="tabs"
+              dock-tab .active [254 64 60x22] part="tab"
                 text [264 67.5 40x15] text="Outliner" text-key="panel.outliner" shown="المخطط"
               box [10 64 244x22] flex-grow=1
-              dock-max [0 70 10x10]
+              dock-max [0 70 10x10] part="max"
             dock-panel #outliner .outliner [0 86 320x188] drop-accept="files" on-drop="outliner.files" title="Outliner" title-key="panel.outliner"
               input .search [8 92 304x22] on-change="outliner.filter" placeholder="Search…" placeholder-key="outliner.search"
               tree-view #outliner-tree .outliner-tree [8 122 304x146] indent=14 label-key="panel.outliner" on-change="outliner.select" on-context-menu="outliner.menu" on-move="outliner.move" on-rename="outliner.rename" on-toggle="outliner.toggle" row-height=20
-                tree-body [8 122 304x140] height=140px
-                  tree-drop-line [8 122 0x0] display=none
-                  tree-row .open [8 122 304x20] expanded=true height=20px level=1 selected=false top=0px
-                    tree-indent [310 132 0x0] width=0px
-                    tree-twirl [292 124 16x16] src="rf-down"
-                    tree-icon [274 124 16x16] src="ol-collection"
-                    tree-label [48 124.5 220x15] text="Scene Collection"
-                    tree-toggle [30 124 16x16] label="visible" src="rf-eye"
-                    tree-toggle .off [12 124 16x16] label="lock" src="rf-unlock"
-                  tree-row .leaf .odd [8 142 304x20] expanded=none height=20px level=2 selected=false top=20px
-                    tree-indent [296 152 14x0] width=14px
-                    tree-twirl [278 144 16x16] src="rf-right"
-                    tree-icon [260 144 16x16] src="ol-camera"
-                    tree-label [48 144.5 206x15] text="Camera"
-                    tree-toggle [30 144 16x16] label="visible" src="rf-eye"
-                    tree-toggle .off [12 144 16x16] label="lock" src="rf-unlock"
-                  tree-row .leaf [8 162 304x20] expanded=none height=20px level=2 selected=false top=40px
-                    tree-indent [296 172 14x0] width=14px
-                    tree-twirl [278 164 16x16] src="rf-right"
-                    tree-icon [260 164 16x16] src="ol-light"
-                    tree-label [48 164.5 206x15] text="Light"
-                    tree-toggle [30 164 16x16] label="visible" src="rf-eye"
-                    tree-toggle .off [12 164 16x16] label="lock" src="rf-unlock"
-                  tree-row .selected .active .open .odd [8 182 304x20] expanded=true height=20px level=2 selected=true top=60px
-                    tree-indent [296 192 14x0] width=14px
-                    tree-twirl [278 184 16x16] src="rf-down"
-                    tree-icon [260 184 16x16] src="ol-mesh"
-                    tree-label [48 184.5 206x15] text="Cube"
-                    tree-toggle [30 184 16x16] label="visible" src="rf-eye"
-                    tree-toggle .off [12 184 16x16] label="lock" src="rf-unlock"
-                  tree-row .leaf [8 202 304x20] expanded=none height=20px level=3 selected=false top=80px
-                    tree-indent [282 212 28x0] width=28px
-                    tree-twirl [264 204 16x16] src="rf-right"
-                    tree-icon [246 204 16x16] src="ol-modifier"
-                    tree-label [48 204.5 192x15] text="Bevel modifier"
-                    tree-toggle [30 204 16x16] label="visible" src="rf-eye"
-                    tree-toggle .off [12 204 16x16] label="lock" src="rf-unlock"
-                  tree-row .leaf .odd [8 222 304x20] expanded=none height=20px level=2 selected=false top=100px
-                    tree-indent [296 232 14x0] width=14px
-                    tree-twirl [278 224 16x16] src="rf-right"
-                    tree-icon [260 224 16x16] src="ol-mesh"
-                    tree-label [48 224.5 206x15] text="Suzanne"
-                    tree-toggle [30 224 16x16] label="visible" src="rf-eye"
-                    tree-toggle .off [12 224 16x16] label="lock" src="rf-unlock"
-                  tree-row [8 242 304x20] expanded=false height=20px level=2 selected=false top=120px
-                    tree-indent [296 252 14x0] width=14px
-                    tree-twirl [278 244 16x16] src="rf-right"
-                    tree-icon [260 244 16x16] src="ol-collection"
-                    tree-label [48 244.5 206x15] text="Big collection"
-                    tree-toggle [30 244 16x16] label="visible" src="rf-eye"
-                    tree-toggle .off [12 244 16x16] label="lock" src="rf-unlock"
-                tree-rename [8 122 0x0]
+                tree-body [8 122 304x140] height=140px part="body"
+                  tree-drop-line [8 122 0x0] display=none part="drop-line"
+                  tree-row .open [8 122 304x20] expanded=true height=20px level=1 part="row" selected=false top=0px
+                    tree-indent [310 132 0x0] part="indent" width=0px
+                    tree-twirl [292 124 16x16] part="twirl" src="rf-down"
+                    tree-icon [274 124 16x16] part="icon" src="ol-collection"
+                    tree-label [48 124.5 220x15] part="label" text="Scene Collection"
+                    tree-toggle [30 124 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [12 124 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .leaf .odd [8 142 304x20] expanded=none height=20px level=2 part="row" selected=false top=20px
+                    tree-indent [296 152 14x0] part="indent" width=14px
+                    tree-twirl [278 144 16x16] part="twirl" src="rf-right"
+                    tree-icon [260 144 16x16] part="icon" src="ol-camera"
+                    tree-label [48 144.5 206x15] part="label" text="Camera"
+                    tree-toggle [30 144 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [12 144 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .leaf [8 162 304x20] expanded=none height=20px level=2 part="row" selected=false top=40px
+                    tree-indent [296 172 14x0] part="indent" width=14px
+                    tree-twirl [278 164 16x16] part="twirl" src="rf-right"
+                    tree-icon [260 164 16x16] part="icon" src="ol-light"
+                    tree-label [48 164.5 206x15] part="label" text="Light"
+                    tree-toggle [30 164 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [12 164 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .selected .active .open .odd [8 182 304x20] expanded=true height=20px level=2 part="row" selected=true top=60px
+                    tree-indent [296 192 14x0] part="indent" width=14px
+                    tree-twirl [278 184 16x16] part="twirl" src="rf-down"
+                    tree-icon [260 184 16x16] part="icon" src="ol-mesh"
+                    tree-label [48 184.5 206x15] part="label" text="Cube"
+                    tree-toggle [30 184 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [12 184 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .leaf [8 202 304x20] expanded=none height=20px level=3 part="row" selected=false top=80px
+                    tree-indent [282 212 28x0] part="indent" width=28px
+                    tree-twirl [264 204 16x16] part="twirl" src="rf-right"
+                    tree-icon [246 204 16x16] part="icon" src="ol-modifier"
+                    tree-label [48 204.5 192x15] part="label" text="Bevel modifier"
+                    tree-toggle [30 204 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [12 204 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .leaf .odd [8 222 304x20] expanded=none height=20px level=2 part="row" selected=false top=100px
+                    tree-indent [296 232 14x0] part="indent" width=14px
+                    tree-twirl [278 224 16x16] part="twirl" src="rf-right"
+                    tree-icon [260 224 16x16] part="icon" src="ol-mesh"
+                    tree-label [48 224.5 206x15] part="label" text="Suzanne"
+                    tree-toggle [30 224 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [12 224 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row [8 242 304x20] expanded=false height=20px level=2 part="row" selected=false top=120px
+                    tree-indent [296 252 14x0] part="indent" width=14px
+                    tree-twirl [278 244 16x16] part="twirl" src="rf-right"
+                    tree-icon [260 244 16x16] part="icon" src="ol-collection"
+                    tree-label [48 244.5 206x15] part="label" text="Big collection"
+                    tree-toggle [30 244 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [12 244 16x16] label="lock" part="toggle" src="rf-unlock"
+                tree-rename [8 122 0x0] part="rename"
           dock-handle [0 274 320x4] cursor=ns-resize
           dock-area [0 278 320x324] active=0
-            dock-tabs [0 278 320x22]
-              dock-tab .active [246 278 68x22]
+            dock-tabs [0 278 320x22] part="tabs"
+              dock-tab .active [246 278 68x22] part="tab"
                 text [256 281.5 48x15] text="Properties" text-key="panel.properties" shown="الخصائص"
               box [10 278 236x22] flex-grow=1
-              dock-max [0 284 10x10]
+              dock-max [0 284 10x10] part="max"
             dock-panel #properties .properties [0 300 320x302] title="Properties" title-key="panel.properties"
               property-grid #props [0 300 320x302] label-key="panel.properties" on-change="props" schema=""
-                prop-search [0 300 0x0] display=none placeholder="Search…" placeholder-key="property.search"
+                prop-search [0 300 0x0] display=none part="search" placeholder="Search…" placeholder-key="property.search"
                 prop-category [6 306 308x24]
-                  svg .prop-twirl [296 311 14x14] src="rf-down"
-                  prop-title [255 310.5 37x15] text="Transform" text-key="panel.transform" shown="التحويل"
+                  svg .prop-twirl [296 311 14x14] part="twirl" src="rf-down"
+                  prop-title [255 310.5 37x15] part="title" text="Transform" text-key="panel.transform" shown="التحويل"
                 prop-body [6 334 308x82]
                   prop-row [12 338 294x22]
-                    prop-label [234 341.5 72x15] text="Location" text-key="field.location" shown="الموقع"
-                    prop-cells [12 339 218x20]
+                    prop-label [234 341.5 72x15] part="label" text="Location" text-key="field.location" shown="الموقع"
+                    prop-cells [12 339 218x20] part="cells"
                       number-field [160 339 70x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
-                        number-arrow .dec [161 340 14x18] left=0px
-                          svg [162 343 12x12] src="rf-left"
-                        number-label [160 339 0x0] display=none
-                        number-value [161 342 68x14] text="0.00 m"
-                        number-arrow .inc [215 340 14x18] right=0px
-                          svg [216 343 12x12] src="rf-right"
-                        number-editor [160 339 0x0]
+                        number-arrow .dec [161 340 14x18] left=0px part="arrow dec"
+                          svg [162 343 12x12] part="icon" src="rf-left"
+                        number-label [160 339 0x0] display=none part="label"
+                        number-value [161 342 68x14] part="value" text="0.00 m"
+                        number-arrow .inc [215 340 14x18] part="arrow inc" right=0px
+                          svg [216 343 12x12] part="icon" src="rf-right"
+                        number-editor [160 339 0x0] part="editor"
                       number-field [86 339 70x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=1.25 value-text="1.25 m"
-                        number-arrow .dec [87 340 14x18] left=0px
-                          svg [88 343 12x12] src="rf-left"
-                        number-label [86 339 0x0] display=none
-                        number-value [87 342 68x14] text="1.25 m"
-                        number-arrow .inc [141 340 14x18] right=0px
-                          svg [142 343 12x12] src="rf-right"
-                        number-editor [86 339 0x0]
+                        number-arrow .dec [87 340 14x18] left=0px part="arrow dec"
+                          svg [88 343 12x12] part="icon" src="rf-left"
+                        number-label [86 339 0x0] display=none part="label"
+                        number-value [87 342 68x14] part="value" text="1.25 m"
+                        number-arrow .inc [141 340 14x18] part="arrow inc" right=0px
+                          svg [142 343 12x12] part="icon" src="rf-right"
+                        number-editor [86 339 0x0] part="editor"
                       number-field [12 339 70x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
-                        number-arrow .dec [13 340 14x18] left=0px
-                          svg [14 343 12x12] src="rf-left"
-                        number-label [12 339 0x0] display=none
-                        number-value [13 342 68x14] text="0.00 m"
-                        number-arrow .inc [67 340 14x18] right=0px
-                          svg [68 343 12x12] src="rf-right"
-                        number-editor [12 339 0x0]
+                        number-arrow .dec [13 340 14x18] left=0px part="arrow dec"
+                          svg [14 343 12x12] part="icon" src="rf-left"
+                        number-label [12 339 0x0] display=none part="label"
+                        number-value [13 342 68x14] part="value" text="0.00 m"
+                        number-arrow .inc [67 340 14x18] part="arrow inc" right=0px
+                          svg [68 343 12x12] part="icon" src="rf-right"
+                        number-editor [12 339 0x0] part="editor"
                   prop-row [12 364 294x22]
-                    prop-label [234 367.5 72x15] text="Rotation" text-key="field.rotation" shown="الدوران"
-                    prop-cells [12 365 218x20]
+                    prop-label [234 367.5 72x15] part="label" text="Rotation" text-key="field.rotation" shown="الدوران"
+                    prop-cells [12 365 218x20] part="cells"
                       number-field [160 365 70x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=0 step=5 unit="°" value=0 value-text="0°"
-                        number-arrow .dec [161 366 14x18] left=0px
-                          svg [162 369 12x12] src="rf-left"
-                        number-label [160 365 0x0] display=none
-                        number-value [161 368 68x14] text="0°"
-                        number-arrow .inc [215 366 14x18] right=0px
-                          svg [216 369 12x12] src="rf-right"
-                        number-editor [160 365 0x0]
+                        number-arrow .dec [161 366 14x18] left=0px part="arrow dec"
+                          svg [162 369 12x12] part="icon" src="rf-left"
+                        number-label [160 365 0x0] display=none part="label"
+                        number-value [161 368 68x14] part="value" text="0°"
+                        number-arrow .inc [215 366 14x18] part="arrow inc" right=0px
+                          svg [216 369 12x12] part="icon" src="rf-right"
+                        number-editor [160 365 0x0] part="editor"
                       number-field [86 365 70x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=0 step=5 unit="°" value=45 value-text="45°"
-                        number-arrow .dec [87 366 14x18] left=0px
-                          svg [88 369 12x12] src="rf-left"
-                        number-label [86 365 0x0] display=none
-                        number-value [87 368 68x14] text="45°"
-                        number-arrow .inc [141 366 14x18] right=0px
-                          svg [142 369 12x12] src="rf-right"
-                        number-editor [86 365 0x0]
+                        number-arrow .dec [87 366 14x18] left=0px part="arrow dec"
+                          svg [88 369 12x12] part="icon" src="rf-left"
+                        number-label [86 365 0x0] display=none part="label"
+                        number-value [87 368 68x14] part="value" text="45°"
+                        number-arrow .inc [141 366 14x18] part="arrow inc" right=0px
+                          svg [142 369 12x12] part="icon" src="rf-right"
+                        number-editor [86 365 0x0] part="editor"
                       number-field [12 365 70x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=0 step=5 unit="°" value=0 value-text="0°"
-                        number-arrow .dec [13 366 14x18] left=0px
-                          svg [14 369 12x12] src="rf-left"
-                        number-label [12 365 0x0] display=none
-                        number-value [13 368 68x14] text="0°"
-                        number-arrow .inc [67 366 14x18] right=0px
-                          svg [68 369 12x12] src="rf-right"
-                        number-editor [12 365 0x0]
+                        number-arrow .dec [13 366 14x18] left=0px part="arrow dec"
+                          svg [14 369 12x12] part="icon" src="rf-left"
+                        number-label [12 365 0x0] display=none part="label"
+                        number-value [13 368 68x14] part="value" text="0°"
+                        number-arrow .inc [67 366 14x18] part="arrow inc" right=0px
+                          svg [68 369 12x12] part="icon" src="rf-right"
+                        number-editor [12 365 0x0] part="editor"
                   prop-row [12 390 294x22]
-                    prop-label [234 393.5 72x15] text="Scale" text-key="field.scale" shown="الحجم"
-                    prop-cells [12 391 218x20]
+                    prop-label [234 393.5 72x15] part="label" text="Scale" text-key="field.scale" shown="الحجم"
+                    prop-cells [12 391 218x20] part="cells"
                       number-field [160 391 70x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1.000"
-                        number-arrow .dec [161 392 14x18] left=0px
-                          svg [162 395 12x12] src="rf-left"
-                        number-label [160 391 0x0] display=none
-                        number-value [161 394 68x14] text="1.000"
-                        number-arrow .inc [215 392 14x18] right=0px
-                          svg [216 395 12x12] src="rf-right"
-                        number-editor [160 391 0x0]
+                        number-arrow .dec [161 392 14x18] left=0px part="arrow dec"
+                          svg [162 395 12x12] part="icon" src="rf-left"
+                        number-label [160 391 0x0] display=none part="label"
+                        number-value [161 394 68x14] part="value" text="1.000"
+                        number-arrow .inc [215 392 14x18] part="arrow inc" right=0px
+                          svg [216 395 12x12] part="icon" src="rf-right"
+                        number-editor [160 391 0x0] part="editor"
                       number-field [86 391 70x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1.000"
-                        number-arrow .dec [87 392 14x18] left=0px
-                          svg [88 395 12x12] src="rf-left"
-                        number-label [86 391 0x0] display=none
-                        number-value [87 394 68x14] text="1.000"
-                        number-arrow .inc [141 392 14x18] right=0px
-                          svg [142 395 12x12] src="rf-right"
-                        number-editor [86 391 0x0]
+                        number-arrow .dec [87 392 14x18] left=0px part="arrow dec"
+                          svg [88 395 12x12] part="icon" src="rf-left"
+                        number-label [86 391 0x0] display=none part="label"
+                        number-value [87 394 68x14] part="value" text="1.000"
+                        number-arrow .inc [141 392 14x18] part="arrow inc" right=0px
+                          svg [142 395 12x12] part="icon" src="rf-right"
+                        number-editor [86 391 0x0] part="editor"
                       number-field [12 391 70x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1.000"
-                        number-arrow .dec [13 392 14x18] left=0px
-                          svg [14 395 12x12] src="rf-left"
-                        number-label [12 391 0x0] display=none
-                        number-value [13 394 68x14] text="1.000"
-                        number-arrow .inc [67 392 14x18] right=0px
-                          svg [68 395 12x12] src="rf-right"
-                        number-editor [12 391 0x0]
+                        number-arrow .dec [13 392 14x18] left=0px part="arrow dec"
+                          svg [14 395 12x12] part="icon" src="rf-left"
+                        number-label [12 391 0x0] display=none part="label"
+                        number-value [13 394 68x14] part="value" text="1.000"
+                        number-arrow .inc [67 392 14x18] part="arrow inc" right=0px
+                          svg [68 395 12x12] part="icon" src="rf-right"
+                        number-editor [12 391 0x0] part="editor"
                 prop-category [6 420 308x24]
-                  svg .prop-twirl [296 425 14x14] src="rf-down"
-                  prop-title [265 424.5 27x15] text="Material" text-key="panel.material" shown="المادة"
+                  svg .prop-twirl [296 425 14x14] part="twirl" src="rf-down"
+                  prop-title [265 424.5 27x15] part="title" text="Material" text-key="panel.material" shown="المادة"
                 prop-body [6 448 308x82]
                   prop-row [12 452 294x22] tooltip="Base color"
-                    prop-label [234 455.5 72x15] text="Base Color" text-key="field.color" shown="اللون الأساسي"
-                    prop-cells [12 453 218x20]
+                    prop-label [234 455.5 72x15] part="label" text="Base Color" text-key="field.color" shown="اللون الأساسي"
+                    prop-cells [12 453 218x20] part="cells"
                       color-picker [12 453 218x20] on-change="widget:prop" value=#b87333ff value-text="#b87333"
-                        color-swatch [15 456 212x14] background-color=#b87333ff
+                        color-swatch [15 456 212x14] background-color=#b87333ff part="swatch"
                   prop-row [12 478 294x22]
-                    prop-label [234 481.5 72x15] text="Metallic" text-key="field.metallic" shown="معدني"
-                    prop-cells [12 482 218x14]
+                    prop-label [234 481.5 72x15] part="label" text="Metallic" text-key="field.metallic" shown="معدني"
+                    prop-cells [12 482 218x14] part="cells"
                       slider [12 482 218x14] max=1 min=0 on-change="widget:prop" step=0.05 value=1 value-text="1"
-                        slider-track [12 487 218x4]
-                          slider-fill [12 487 218x4] width=100%
-                        slider-rail [12 482 204x14]
-                          slider-thumb [12 482 14x14] left=0%
+                        slider-track [12 487 218x4] part="track"
+                          slider-fill [12 487 218x4] part="fill" width=100%
+                        slider-rail [12 482 204x14] part="rail"
+                          slider-thumb [12 482 14x14] left=0% part="thumb"
                   prop-row [12 504 294x22]
-                    prop-label [234 507.5 72x15] text="Roughness" text-key="field.roughness" shown="الخشونة"
-                    prop-cells [12 508 218x14]
+                    prop-label [234 507.5 72x15] part="label" text="Roughness" text-key="field.roughness" shown="الخشونة"
+                    prop-cells [12 508 218x14] part="cells"
                       slider [12 508 218x14] max=1 min=0 on-change="widget:prop" step=0.05 value=0.35 value-text="0.35"
-                        slider-track [12 513 218x4]
-                          slider-fill [153.7 513 76.3x4] width=35%
-                        slider-rail [12 508 204x14]
-                          slider-thumb [144.6 508 14x14] left=65%
+                        slider-track [12 513 218x4] part="track"
+                          slider-fill [153.7 513 76.3x4] part="fill" width=35%
+                        slider-rail [12 508 204x14] part="rail"
+                          slider-thumb [144.6 508 14x14] left=65% part="thumb"
                 prop-category [6 534 308x24]
-                  svg .prop-twirl [296 539 14x14] src="rf-down"
-                  prop-title [247 538.5 45x15] text="Modifiers" text-key="panel.modifiers" shown="المعدلات"
+                  svg .prop-twirl [296 539 14x14] part="twirl" src="rf-down"
+                  prop-title [247 538.5 45x15] part="title" text="Modifiers" text-key="panel.modifiers" shown="المعدلات"
                 prop-body [6 562 308x56]
                   prop-row .inline [12 566 294x22]
-                    prop-cells [12 567 294x20]
+                    prop-cells [12 567 294x20] part="cells"
                       checkbox [254 567 52x20] checked=true on-change="widget:prop" text="Bevel" text-key="mod.bevel" shown="شطف"
-                        check-box [292 570 14x14]
-                          svg .check-mark [293 571 12x12] src="rf-check"
-                        check-label [254 569.5 32x15] text="Bevel" text-key="mod.bevel" shown="شطف"
+                        check-box [292 570 14x14] part="box"
+                          svg .check-mark [293 571 12x12] part="mark" src="rf-check"
+                        check-label [254 569.5 32x15] part="label" text="Bevel" text-key="mod.bevel" shown="شطف"
                   prop-row .inline [12 592 294x22]
-                    prop-cells [12 593 294x20]
+                    prop-cells [12 593 294x20] part="cells"
                       checkbox [255 593 51x20] checked=false on-change="widget:prop" text="Subdivision" text-key="mod.subdivision" shown="تقسيم"
-                        check-box [292 596 14x14]
-                          svg .check-mark [293 597 12x12] src="rf-check"
-                        check-label [255 595.5 31x15] text="Subdivision" text-key="mod.subdivision" shown="تقسيم"
+                        check-box [292 596 14x14] part="box"
+                          svg .check-mark [293 597 12x12] part="mark" src="rf-check"
+                        check-label [255 595.5 31x15] part="label" text="Subdivision" text-key="mod.subdivision" shown="تقسيم"
       dock-handle [0 602 1600x4] cursor=ns-resize
       dock-area [0 606 1600x372] active=0 flex-basis=372px flex-grow=0
-        dock-tabs [0 606 1600x22]
-          dock-tab .active [1516 606 78x22]
+        dock-tabs [0 606 1600x22] part="tabs"
+          dock-tab .active [1516 606 78x22] part="tab"
             text [1526 609.5 58x15] text="Timeline" text-key="panel.timeline" shown="الخط الزمني"
           box [10 606 1506x22] flex-grow=1
-          dock-max [0 612 10x10]
+          dock-max [0 612 10x10] part="max"
         dock-panel #animator .animator [0 628 1600x350] title="Timeline" title-key="panel.timeline"
           box .anim-bar [0 628 1600x30]
             box .button [1556 630.5 36x25] label-key="anim.start" on-click="anim.start"
@@ -415,17 +417,17 @@ box #root [0 0 1600x1000] dir=rtl
               text [1463 635.5 14x15] text=">|"
             text .frame-label [1427 635.5 19x15] text="Frame" text-key="anim.frame.label" shown="إطار"
             number-field #frame .frame [1345 633 64x20] max=250 min=0 on-change="anim.frame" precision=0 speed=0.25 step=1 tooltip="Current frame" tooltip-key="tip.frame" value=62 value-text="62"
-              number-arrow .dec [1346 634 14x18] left=0px
-                svg [1347 637 12x12] src="rf-left"
-              number-label [1345 633 0x0] display=none
-              number-value [1346 636 62x14] text="62"
-              number-arrow .inc [1394 634 14x18] right=0px
-                svg [1395 637 12x12] src="rf-right"
-              number-editor [1345 633 0x0]
+              number-arrow .dec [1346 634 14x18] left=0px part="arrow dec"
+                svg [1347 637 12x12] part="icon" src="rf-left"
+              number-label [1345 633 0x0] display=none part="label"
+              number-value [1346 636 62x14] part="value" text="62"
+              number-arrow .inc [1394 634 14x18] part="arrow inc" right=0px
+                svg [1395 637 12x12] part="icon" src="rf-right"
+              number-editor [1345 633 0x0] part="editor"
             text .frame-total [1303 635.5 36x15] text="/ 250" text-args="total=250" text-key="anim.frame.total" shown="/ 250"
             box .spacer [8 643 1289x0]
           timeline #timeline .tl [0 658 1600x320]
-            box #tl-left-178 .tl-left [1000 658 600x320]
+            box #tl-left-180 .tl-left [1000 658 600x320]
               box .tl-info [1000 658 600x30]
                 box .tl-clock [1488 659.5 104x27]
                   text .tl-timecode [1496 659.5 96x17] text="0:00:02:12"
@@ -479,36 +481,36 @@ box #root [0 0 1600x1000] dir=rtl
                     text [1419 711 22x14] text="Title"
                   svg .tl-switch .tl-shy [1322 711 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [1232 709 84x18] label="Mode" on-change="timeline:mode" value="Normal"
-                    select-text [1255 711.5 58x13] text="Normal"
-                    svg .select-arrow [1239 712 12x12] src="rf-down"
-                    option [1232 709 0x0] text="Normal" value="Normal"
-                    option [1232 709 0x0] text="Darken" value="Darken"
-                    option [1232 709 0x0] text="Multiply" value="Multiply"
-                    option [1232 709 0x0] text="Add" value="Add"
-                    option [1232 709 0x0] text="Lighten" value="Lighten"
-                    option [1232 709 0x0] text="Screen" value="Screen"
-                    option [1232 709 0x0] text="Overlay" value="Overlay"
-                    option [1232 709 0x0] text="Soft Light" value="Soft Light"
-                    option [1232 709 0x0] text="Difference" value="Difference"
+                    select-text [1255 711.5 58x13] part="text" text="Normal"
+                    svg .select-arrow [1239 712 12x12] part="arrow" src="rf-down"
+                    option [1232 709 0x0] part="option" text="Normal" value="Normal"
+                    option [1232 709 0x0] part="option" text="Darken" value="Darken"
+                    option [1232 709 0x0] part="option" text="Multiply" value="Multiply"
+                    option [1232 709 0x0] part="option" text="Add" value="Add"
+                    option [1232 709 0x0] part="option" text="Lighten" value="Lighten"
+                    option [1232 709 0x0] part="option" text="Screen" value="Screen"
+                    option [1232 709 0x0] part="option" text="Overlay" value="Overlay"
+                    option [1232 709 0x0] part="option" text="Soft Light" value="Soft Light"
+                    option [1232 709 0x0] part="option" text="Difference" value="Difference"
                   checkbox .tl-t [1210 708 18x20] checked=false label="Preserve transparency" on-change="timeline:transparency"
-                    check-box [1213 712 12x12]
-                      svg .check-mark [1213 712 12x12] src="rf-check"
-                    check-label [1210 708 0x0] display=none
+                    check-box [1213 712 12x12] part="box"
+                      svg .check-mark [1213 712 12x12] part="mark" src="rf-check"
+                    check-label [1210 708 0x0] display=none part="label"
                   select .tl-matte [1118 709 88x18] label="Track matte" on-change="timeline:matte" value="1"
-                    select-text [1141 711.5 62x13] text="2. Mask"
-                    svg .select-arrow [1125 712 12x12] src="rf-down"
-                    option [1118 709 0x0] text="No Matte" value=""
-                    option [1118 709 0x0] text="2. Mask" value="1"
-                    option [1118 709 0x0] text="3. Camera Rig" value="2"
-                    option [1118 709 0x0] text="4. Background" value="3"
+                    select-text [1141 711.5 62x13] part="text" text="2. Mask"
+                    svg .select-arrow [1125 712 12x12] part="arrow" src="rf-down"
+                    option [1118 709 0x0] part="option" text="No Matte" value=""
+                    option [1118 709 0x0] part="option" text="2. Mask" value="1"
+                    option [1118 709 0x0] part="option" text="3. Camera Rig" value="2"
+                    option [1118 709 0x0] part="option" text="4. Background" value="3"
                   svg .tl-whip [1100 711 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [1000 709 96x18] label="Parent" on-change="timeline:parent" value=""
-                    select-text [1023 711.5 70x13] text=""
-                    svg .select-arrow [1007 712 12x12] src="rf-down"
-                    option [1000 709 0x0] text="None" value=""
-                    option [1000 709 0x0] text="2. Mask" value="1"
-                    option [1000 709 0x0] text="3. Camera Rig" value="2"
-                    option [1000 709 0x0] text="4. Background" value="3"
+                    select-text [1023 711.5 70x13] part="text" text=""
+                    svg .select-arrow [1007 712 12x12] part="arrow" src="rf-down"
+                    option [1000 709 0x0] part="option" text="None" value=""
+                    option [1000 709 0x0] part="option" text="2. Mask" value="1"
+                    option [1000 709 0x0] part="option" text="3. Camera Rig" value="2"
+                    option [1000 709 0x0] part="option" text="4. Background" value="3"
                 box .tl-row .tl-prop [1000 731 600x22] checked=false height=22px on-click="timeline:row"
                   box .tl-switches .tl-key-nav [1520 735 72x14]
                     svg .tl-nav-arrow [1565 735 14x14] label="Previous keyframe" on-click="timeline:prev-key" src="tl-prev"
@@ -519,22 +521,22 @@ box #root [0 0 1600x1000] dir=rtl
                   box .tl-name [1342 735 96x14]
                     text [1396 735 42x14] text="Position"
                   box .tl-values [1000 734 338x16]
-                    number-field .tl-value [1297 734 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="" value=960 value-text="960.0"
-                      number-arrow .dec [1297 734 0x0] left=0px
-                        svg [1297 734 0x0] src="rf-left"
-                      number-label [1297 734 0x0] display=none
-                      number-value [1301 735 33x14] text="960.0"
-                      number-arrow .inc [1297 734 0x0] right=0px
-                        svg [1297 734 0x0] src="rf-right"
-                      number-editor [1297 734 0x0]
-                    number-field .tl-value [1254 734 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="" value=525.92 value-text="525.9"
-                      number-arrow .dec [1254 734 0x0] left=0px
-                        svg [1254 734 0x0] src="rf-left"
-                      number-label [1254 734 0x0] display=none
-                      number-value [1258 735 33x14] text="525.9"
-                      number-arrow .inc [1254 734 0x0] right=0px
-                        svg [1254 734 0x0] src="rf-right"
-                      number-editor [1254 734 0x0]
+                    number-field .tl-value [1297 734 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" part="field value" precision=1 step=1 unit="" value=960 value-text="960.0"
+                      number-arrow .dec [1297 734 0x0] left=0px part="arrow dec"
+                        svg [1297 734 0x0] part="icon" src="rf-left"
+                      number-label [1297 734 0x0] display=none part="label"
+                      number-value [1301 735 33x14] part="value" text="960.0"
+                      number-arrow .inc [1297 734 0x0] part="arrow inc" right=0px
+                        svg [1297 734 0x0] part="icon" src="rf-right"
+                      number-editor [1297 734 0x0] part="editor"
+                    number-field .tl-value [1254 734 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" part="field value" precision=1 step=1 unit="" value=525.92 value-text="525.9"
+                      number-arrow .dec [1254 734 0x0] left=0px part="arrow dec"
+                        svg [1254 734 0x0] part="icon" src="rf-left"
+                      number-label [1254 734 0x0] display=none part="label"
+                      number-value [1258 735 33x14] part="value" text="525.9"
+                      number-arrow .inc [1254 734 0x0] part="arrow inc" right=0px
+                        svg [1254 734 0x0] part="icon" src="rf-right"
+                      number-editor [1254 734 0x0] part="editor"
                 box .tl-row .tl-prop [1000 754 600x22] checked=false height=22px on-click="timeline:row"
                   box .tl-switches .tl-key-nav [1520 758 72x14]
                     svg .tl-nav-arrow [1565 758 14x14] label="Previous keyframe" on-click="timeline:prev-key" src="tl-prev"
@@ -545,14 +547,14 @@ box #root [0 0 1600x1000] dir=rtl
                   box .tl-name [1342 758 96x14]
                     text [1398 758 40x14] text="Opacity"
                   box .tl-values [1000 757 338x16]
-                    number-field .tl-value [1303 757 35x16] max=100 min=0 on-change="timeline:value" precision=0 step=1 unit="%" value=100.00000000000003 value-text="100%"
-                      number-arrow .dec [1303 757 0x0] left=0px
-                        svg [1303 757 0x0] src="rf-left"
-                      number-label [1303 757 0x0] display=none
-                      number-value [1307 758 27x14] text="100%"
-                      number-arrow .inc [1303 757 0x0] right=0px
-                        svg [1303 757 0x0] src="rf-right"
-                      number-editor [1303 757 0x0]
+                    number-field .tl-value [1303 757 35x16] max=100 min=0 on-change="timeline:value" part="field value" precision=0 step=1 unit="%" value=100.00000000000003 value-text="100%"
+                      number-arrow .dec [1303 757 0x0] left=0px part="arrow dec"
+                        svg [1303 757 0x0] part="icon" src="rf-left"
+                      number-label [1303 757 0x0] display=none part="label"
+                      number-value [1307 758 27x14] part="value" text="100%"
+                      number-arrow .inc [1303 757 0x0] part="arrow inc" right=0px
+                        svg [1303 757 0x0] part="icon" src="rf-right"
+                      number-editor [1303 757 0x0] part="editor"
                 box .tl-row .tl-track [1000 777 600x24] checked=false height=24px on-click="timeline:row"
                   box .tl-switches [1520 782 72x14]
                     svg .tl-switch .tl-visible [1576 782 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
@@ -567,36 +569,36 @@ box #root [0 0 1600x1000] dir=rtl
                     text [1413 782 28x14] text="Mask"
                   svg .tl-switch .tl-shy [1322 782 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [1232 780 84x18] label="Mode" on-change="timeline:mode" value="Screen"
-                    select-text [1255 782.5 58x13] text="Screen"
-                    svg .select-arrow [1239 783 12x12] src="rf-down"
-                    option [1232 780 0x0] text="Normal" value="Normal"
-                    option [1232 780 0x0] text="Darken" value="Darken"
-                    option [1232 780 0x0] text="Multiply" value="Multiply"
-                    option [1232 780 0x0] text="Add" value="Add"
-                    option [1232 780 0x0] text="Lighten" value="Lighten"
-                    option [1232 780 0x0] text="Screen" value="Screen"
-                    option [1232 780 0x0] text="Overlay" value="Overlay"
-                    option [1232 780 0x0] text="Soft Light" value="Soft Light"
-                    option [1232 780 0x0] text="Difference" value="Difference"
+                    select-text [1255 782.5 58x13] part="text" text="Screen"
+                    svg .select-arrow [1239 783 12x12] part="arrow" src="rf-down"
+                    option [1232 780 0x0] part="option" text="Normal" value="Normal"
+                    option [1232 780 0x0] part="option" text="Darken" value="Darken"
+                    option [1232 780 0x0] part="option" text="Multiply" value="Multiply"
+                    option [1232 780 0x0] part="option" text="Add" value="Add"
+                    option [1232 780 0x0] part="option" text="Lighten" value="Lighten"
+                    option [1232 780 0x0] part="option" text="Screen" value="Screen"
+                    option [1232 780 0x0] part="option" text="Overlay" value="Overlay"
+                    option [1232 780 0x0] part="option" text="Soft Light" value="Soft Light"
+                    option [1232 780 0x0] part="option" text="Difference" value="Difference"
                   checkbox .tl-t [1210 779 18x20] checked=false label="Preserve transparency" on-change="timeline:transparency"
-                    check-box [1213 783 12x12]
-                      svg .check-mark [1213 783 12x12] src="rf-check"
-                    check-label [1210 779 0x0] display=none
+                    check-box [1213 783 12x12] part="box"
+                      svg .check-mark [1213 783 12x12] part="mark" src="rf-check"
+                    check-label [1210 779 0x0] display=none part="label"
                   select .tl-matte [1118 780 88x18] label="Track matte" on-change="timeline:matte" value=""
-                    select-text [1141 782.5 62x13] text=""
-                    svg .select-arrow [1125 783 12x12] src="rf-down"
-                    option [1118 780 0x0] text="No Matte" value=""
-                    option [1118 780 0x0] text="1. Title" value="0"
-                    option [1118 780 0x0] text="3. Camera Rig" value="2"
-                    option [1118 780 0x0] text="4. Background" value="3"
+                    select-text [1141 782.5 62x13] part="text" text=""
+                    svg .select-arrow [1125 783 12x12] part="arrow" src="rf-down"
+                    option [1118 780 0x0] part="option" text="No Matte" value=""
+                    option [1118 780 0x0] part="option" text="1. Title" value="0"
+                    option [1118 780 0x0] part="option" text="3. Camera Rig" value="2"
+                    option [1118 780 0x0] part="option" text="4. Background" value="3"
                   svg .tl-whip [1100 782 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [1000 780 96x18] label="Parent" on-change="timeline:parent" value="2"
-                    select-text [1023 782.5 70x13] text="3. Camera Rig"
-                    svg .select-arrow [1007 783 12x12] src="rf-down"
-                    option [1000 780 0x0] text="None" value=""
-                    option [1000 780 0x0] text="1. Title" value="0"
-                    option [1000 780 0x0] text="3. Camera Rig" value="2"
-                    option [1000 780 0x0] text="4. Background" value="3"
+                    select-text [1023 782.5 70x13] part="text" text="3. Camera Rig"
+                    svg .select-arrow [1007 783 12x12] part="arrow" src="rf-down"
+                    option [1000 780 0x0] part="option" text="None" value=""
+                    option [1000 780 0x0] part="option" text="1. Title" value="0"
+                    option [1000 780 0x0] part="option" text="3. Camera Rig" value="2"
+                    option [1000 780 0x0] part="option" text="4. Background" value="3"
                 box .tl-row .tl-prop [1000 802 600x22] checked=false height=22px on-click="timeline:row"
                   box .tl-switches .tl-key-nav [1520 806 72x14]
                     svg .tl-nav-arrow [1565 806 14x14] label="Previous keyframe" on-click="timeline:prev-key" src="tl-prev"
@@ -607,14 +609,14 @@ box #root [0 0 1600x1000] dir=rtl
                   box .tl-name [1342 806 96x14]
                     text [1394 806 44x14] text="Rotation"
                   box .tl-values [1000 805 338x16]
-                    number-field .tl-value [1297 805 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="°" value=84.55515151515152 value-text="84.6°"
-                      number-arrow .dec [1297 805 0x0] left=0px
-                        svg [1297 805 0x0] src="rf-left"
-                      number-label [1297 805 0x0] display=none
-                      number-value [1301 806 33x14] text="84.6°"
-                      number-arrow .inc [1297 805 0x0] right=0px
-                        svg [1297 805 0x0] src="rf-right"
-                      number-editor [1297 805 0x0]
+                    number-field .tl-value [1297 805 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" part="field value" precision=1 step=1 unit="°" value=84.55515151515152 value-text="84.6°"
+                      number-arrow .dec [1297 805 0x0] left=0px part="arrow dec"
+                        svg [1297 805 0x0] part="icon" src="rf-left"
+                      number-label [1297 805 0x0] display=none part="label"
+                      number-value [1301 806 33x14] part="value" text="84.6°"
+                      number-arrow .inc [1297 805 0x0] part="arrow inc" right=0px
+                        svg [1297 805 0x0] part="icon" src="rf-right"
+                      number-editor [1297 805 0x0] part="editor"
                 box .tl-row .tl-prop [1000 825 600x22] checked=false height=22px on-click="timeline:row"
                   box .tl-switches .tl-key-nav [1520 829 72x14]
                     svg .tl-nav-arrow [1565 829 14x14] label="Previous keyframe" on-click="timeline:prev-key" src="tl-prev"
@@ -625,14 +627,14 @@ box #root [0 0 1600x1000] dir=rtl
                   box .tl-name [1342 829 96x14]
                     text [1411 829 27x14] text="Scale"
                   box .tl-values [1000 828 338x16]
-                    number-field .tl-value [1310 828 28x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=0 step=1 unit="%" value=94.08 value-text="94%"
-                      number-arrow .dec [1310 828 0x0] left=0px
-                        svg [1310 828 0x0] src="rf-left"
-                      number-label [1310 828 0x0] display=none
-                      number-value [1314 829 20x14] text="94%"
-                      number-arrow .inc [1310 828 0x0] right=0px
-                        svg [1310 828 0x0] src="rf-right"
-                      number-editor [1310 828 0x0]
+                    number-field .tl-value [1310 828 28x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" part="field value" precision=0 step=1 unit="%" value=94.08 value-text="94%"
+                      number-arrow .dec [1310 828 0x0] left=0px part="arrow dec"
+                        svg [1310 828 0x0] part="icon" src="rf-left"
+                      number-label [1310 828 0x0] display=none part="label"
+                      number-value [1314 829 20x14] part="value" text="94%"
+                      number-arrow .inc [1310 828 0x0] part="arrow inc" right=0px
+                        svg [1310 828 0x0] part="icon" src="rf-right"
+                      number-editor [1310 828 0x0] part="editor"
                 box .tl-row .tl-track [1000 848 600x24] checked=false height=24px on-click="timeline:row"
                   box .tl-switches [1520 853 72x14]
                     svg .tl-switch .tl-visible [1576 853 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
@@ -647,36 +649,36 @@ box #root [0 0 1600x1000] dir=rtl
                     text [1381 853 60x14] text="Camera Rig"
                   svg .tl-switch .tl-shy [1322 853 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [1232 851 84x18] label="Mode" on-change="timeline:mode" value="Normal"
-                    select-text [1255 853.5 58x13] text="Normal"
-                    svg .select-arrow [1239 854 12x12] src="rf-down"
-                    option [1232 851 0x0] text="Normal" value="Normal"
-                    option [1232 851 0x0] text="Darken" value="Darken"
-                    option [1232 851 0x0] text="Multiply" value="Multiply"
-                    option [1232 851 0x0] text="Add" value="Add"
-                    option [1232 851 0x0] text="Lighten" value="Lighten"
-                    option [1232 851 0x0] text="Screen" value="Screen"
-                    option [1232 851 0x0] text="Overlay" value="Overlay"
-                    option [1232 851 0x0] text="Soft Light" value="Soft Light"
-                    option [1232 851 0x0] text="Difference" value="Difference"
+                    select-text [1255 853.5 58x13] part="text" text="Normal"
+                    svg .select-arrow [1239 854 12x12] part="arrow" src="rf-down"
+                    option [1232 851 0x0] part="option" text="Normal" value="Normal"
+                    option [1232 851 0x0] part="option" text="Darken" value="Darken"
+                    option [1232 851 0x0] part="option" text="Multiply" value="Multiply"
+                    option [1232 851 0x0] part="option" text="Add" value="Add"
+                    option [1232 851 0x0] part="option" text="Lighten" value="Lighten"
+                    option [1232 851 0x0] part="option" text="Screen" value="Screen"
+                    option [1232 851 0x0] part="option" text="Overlay" value="Overlay"
+                    option [1232 851 0x0] part="option" text="Soft Light" value="Soft Light"
+                    option [1232 851 0x0] part="option" text="Difference" value="Difference"
                   checkbox .tl-t [1210 850 18x20] checked=false label="Preserve transparency" on-change="timeline:transparency"
-                    check-box [1213 854 12x12]
-                      svg .check-mark [1213 854 12x12] src="rf-check"
-                    check-label [1210 850 0x0] display=none
+                    check-box [1213 854 12x12] part="box"
+                      svg .check-mark [1213 854 12x12] part="mark" src="rf-check"
+                    check-label [1210 850 0x0] display=none part="label"
                   select .tl-matte [1118 851 88x18] label="Track matte" on-change="timeline:matte" value=""
-                    select-text [1141 853.5 62x13] text=""
-                    svg .select-arrow [1125 854 12x12] src="rf-down"
-                    option [1118 851 0x0] text="No Matte" value=""
-                    option [1118 851 0x0] text="1. Title" value="0"
-                    option [1118 851 0x0] text="2. Mask" value="1"
-                    option [1118 851 0x0] text="4. Background" value="3"
+                    select-text [1141 853.5 62x13] part="text" text=""
+                    svg .select-arrow [1125 854 12x12] part="arrow" src="rf-down"
+                    option [1118 851 0x0] part="option" text="No Matte" value=""
+                    option [1118 851 0x0] part="option" text="1. Title" value="0"
+                    option [1118 851 0x0] part="option" text="2. Mask" value="1"
+                    option [1118 851 0x0] part="option" text="4. Background" value="3"
                   svg .tl-whip [1100 853 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [1000 851 96x18] label="Parent" on-change="timeline:parent" value=""
-                    select-text [1023 853.5 70x13] text=""
-                    svg .select-arrow [1007 854 12x12] src="rf-down"
-                    option [1000 851 0x0] text="None" value=""
-                    option [1000 851 0x0] text="1. Title" value="0"
-                    option [1000 851 0x0] text="2. Mask" value="1"
-                    option [1000 851 0x0] text="4. Background" value="3"
+                    select-text [1023 853.5 70x13] part="text" text=""
+                    svg .select-arrow [1007 854 12x12] part="arrow" src="rf-down"
+                    option [1000 851 0x0] part="option" text="None" value=""
+                    option [1000 851 0x0] part="option" text="1. Title" value="0"
+                    option [1000 851 0x0] part="option" text="2. Mask" value="1"
+                    option [1000 851 0x0] part="option" text="4. Background" value="3"
                 box .tl-row .tl-track [1000 873 600x24] checked=false height=24px on-click="timeline:row"
                   box .tl-switches [1520 878 72x14]
                     svg .tl-switch .tl-visible [1576 878 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
@@ -691,36 +693,36 @@ box #root [0 0 1600x1000] dir=rtl
                     text [1378 878 63x14] text="Background"
                   svg .tl-switch .tl-shy [1322 878 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [1232 876 84x18] label="Mode" on-change="timeline:mode" value="Normal"
-                    select-text [1255 878.5 58x13] text="Normal"
-                    svg .select-arrow [1239 879 12x12] src="rf-down"
-                    option [1232 876 0x0] text="Normal" value="Normal"
-                    option [1232 876 0x0] text="Darken" value="Darken"
-                    option [1232 876 0x0] text="Multiply" value="Multiply"
-                    option [1232 876 0x0] text="Add" value="Add"
-                    option [1232 876 0x0] text="Lighten" value="Lighten"
-                    option [1232 876 0x0] text="Screen" value="Screen"
-                    option [1232 876 0x0] text="Overlay" value="Overlay"
-                    option [1232 876 0x0] text="Soft Light" value="Soft Light"
-                    option [1232 876 0x0] text="Difference" value="Difference"
+                    select-text [1255 878.5 58x13] part="text" text="Normal"
+                    svg .select-arrow [1239 879 12x12] part="arrow" src="rf-down"
+                    option [1232 876 0x0] part="option" text="Normal" value="Normal"
+                    option [1232 876 0x0] part="option" text="Darken" value="Darken"
+                    option [1232 876 0x0] part="option" text="Multiply" value="Multiply"
+                    option [1232 876 0x0] part="option" text="Add" value="Add"
+                    option [1232 876 0x0] part="option" text="Lighten" value="Lighten"
+                    option [1232 876 0x0] part="option" text="Screen" value="Screen"
+                    option [1232 876 0x0] part="option" text="Overlay" value="Overlay"
+                    option [1232 876 0x0] part="option" text="Soft Light" value="Soft Light"
+                    option [1232 876 0x0] part="option" text="Difference" value="Difference"
                   checkbox .tl-t [1210 875 18x20] checked=false label="Preserve transparency" on-change="timeline:transparency"
-                    check-box [1213 879 12x12]
-                      svg .check-mark [1213 879 12x12] src="rf-check"
-                    check-label [1210 875 0x0] display=none
+                    check-box [1213 879 12x12] part="box"
+                      svg .check-mark [1213 879 12x12] part="mark" src="rf-check"
+                    check-label [1210 875 0x0] display=none part="label"
                   select .tl-matte [1118 876 88x18] label="Track matte" on-change="timeline:matte" value=""
-                    select-text [1141 878.5 62x13] text=""
-                    svg .select-arrow [1125 879 12x12] src="rf-down"
-                    option [1118 876 0x0] text="No Matte" value=""
-                    option [1118 876 0x0] text="1. Title" value="0"
-                    option [1118 876 0x0] text="2. Mask" value="1"
-                    option [1118 876 0x0] text="3. Camera Rig" value="2"
+                    select-text [1141 878.5 62x13] part="text" text=""
+                    svg .select-arrow [1125 879 12x12] part="arrow" src="rf-down"
+                    option [1118 876 0x0] part="option" text="No Matte" value=""
+                    option [1118 876 0x0] part="option" text="1. Title" value="0"
+                    option [1118 876 0x0] part="option" text="2. Mask" value="1"
+                    option [1118 876 0x0] part="option" text="3. Camera Rig" value="2"
                   svg .tl-whip [1100 878 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [1000 876 96x18] label="Parent" on-change="timeline:parent" value=""
-                    select-text [1023 878.5 70x13] text=""
-                    svg .select-arrow [1007 879 12x12] src="rf-down"
-                    option [1000 876 0x0] text="None" value=""
-                    option [1000 876 0x0] text="1. Title" value="0"
-                    option [1000 876 0x0] text="2. Mask" value="1"
-                    option [1000 876 0x0] text="3. Camera Rig" value="2"
+                    select-text [1023 878.5 70x13] part="text" text=""
+                    svg .select-arrow [1007 879 12x12] part="arrow" src="rf-down"
+                    option [1000 876 0x0] part="option" text="None" value=""
+                    option [1000 876 0x0] part="option" text="1. Title" value="0"
+                    option [1000 876 0x0] part="option" text="2. Mask" value="1"
+                    option [1000 876 0x0] part="option" text="3. Camera Rig" value="2"
                 box .tl-row .tl-track [1000 898 600x82] checked=false height=82px on-click="timeline:row"
                   box .tl-switches [1520 932 72x14]
                     svg .tl-switch .tl-visible [1576 932 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
@@ -786,157 +788,157 @@ box #root [0 0 1600x1000] dir=rtl
                 box .tl-grow [1125 967 302x0]
                 button .tl-text-button [1008 959 111x16] on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"
                   text [1017 960.5 93x13] text="Toggle Switches / Modes" text-key="timeline.toggle" shown="تبديل المفاتيح / الأنماط"
-            splitter .tl-split [997 658 3x320] resizes="tl-left-178"
+            splitter .tl-split [997 658 3x320] resizes="tl-left-180"
             box .tl-right [0 658 997x320]
               box .tl-nav [0 658 997x14] on-press="timeline:nav-jump"
                 box .tl-nav-thumb [0 661 997x8] left=0% on-drag="timeline:nav" width=100%
                   box .tl-nav-handle .tl-start [0 659 8x12] on-drag="timeline:nav-start"
                   box .tl-nav-handle .tl-end [989 659 8x12] on-drag="timeline:nav-end"
               time-ruler .tl-ruler [0 672 997x22] end=253 format="short" fps=25 max=250 min=0 on-change="timeline:scrub" start=-3 ticks-from=0 ticks-key="25|Short|25|5|0|250" ticks-to=250 value=62 value-text="02:12f"
-                ruler-ticks [11.683594 672 973.6328x22] left=1.171875% width=97.65625%
-                  ruler-tick .major [11.683594 685 1x9] left=0%
-                  ruler-label [15.683594 675 18x13] left=0% text="00f"
-                  ruler-tick [31.15625 690 1x4] left=2%
-                  ruler-tick [50.628906 690 1x4] left=4%
-                  ruler-tick [70.10156 690 1x4] left=6%
-                  ruler-tick [89.57422 690 1x4] left=8%
-                  ruler-tick .major [109.046875 685 1x9] left=10%
-                  ruler-label [113.046875 675 36x13] left=10% text="01:00f"
-                  ruler-tick [128.51953 690 1x4] left=12%
-                  ruler-tick [147.99219 690 1x4] left=14%
-                  ruler-tick [167.46484 690 1x4] left=16%
-                  ruler-tick [186.9375 690 1x4] left=18%
-                  ruler-tick .major [206.41016 685 1x9] left=20%
-                  ruler-label [210.41016 675 36x13] left=20% text="02:00f"
-                  ruler-tick [225.88281 690 1x4] left=22%
-                  ruler-tick [245.35547 690 1x4] left=24%
-                  ruler-tick [264.82813 690 1x4] left=26%
-                  ruler-tick [284.30078 690 1x4] left=28%
-                  ruler-tick .major [303.77344 685 1x9] left=30%
-                  ruler-label [307.77344 675 36x13] left=30% text="03:00f"
-                  ruler-tick [323.2461 690 1x4] left=32%
-                  ruler-tick [342.71875 690 1x4] left=34%
-                  ruler-tick [362.1914 690 1x4] left=36%
-                  ruler-tick [381.66406 690 1x4] left=38%
-                  ruler-tick .major [401.13672 685 1x9] left=40%
-                  ruler-label [405.13672 675 36x13] left=40% text="04:00f"
-                  ruler-tick [420.60938 690 1x4] left=42%
-                  ruler-tick [440.08203 690 1x4] left=44%
-                  ruler-tick [459.5547 690 1x4] left=46%
-                  ruler-tick [479.02734 690 1x4] left=48%
-                  ruler-tick .major [498.5 685 1x9] left=50%
-                  ruler-label [502.5 675 36x13] left=50% text="05:00f"
-                  ruler-tick [517.97266 690 1x4] left=52%
-                  ruler-tick [537.4453 690 1x4] left=54%
-                  ruler-tick [556.91797 690 1x4] left=56%
-                  ruler-tick [576.3906 690 1x4] left=58%
-                  ruler-tick .major [595.8633 685 1x9] left=60%
-                  ruler-label [599.8633 675 36x13] left=60% text="06:00f"
-                  ruler-tick [615.33594 690 1x4] left=62%
-                  ruler-tick [634.8086 690 1x4] left=64%
-                  ruler-tick [654.28125 690 1x4] left=66%
-                  ruler-tick [673.7539 690 1x4] left=68%
-                  ruler-tick .major [693.22656 685 1x9] left=70%
-                  ruler-label [697.22656 675 36x13] left=70% text="07:00f"
-                  ruler-tick [712.6992 690 1x4] left=72%
-                  ruler-tick [732.1719 690 1x4] left=74%
-                  ruler-tick [751.64453 690 1x4] left=76%
-                  ruler-tick [771.1172 690 1x4] left=78%
-                  ruler-tick .major [790.58984 685 1x9] left=80%
-                  ruler-label [794.58984 675 36x13] left=80% text="08:00f"
-                  ruler-tick [810.0625 690 1x4] left=82%
-                  ruler-tick [829.53516 690 1x4] left=84%
-                  ruler-tick [849.0078 690 1x4] left=86%
-                  ruler-tick [868.48047 690 1x4] left=88%
-                  ruler-tick .major [887.9531 685 1x9] left=90%
-                  ruler-label [891.9531 675 36x13] left=90% text="09:00f"
-                  ruler-tick [907.4258 690 1x4] left=92%
-                  ruler-tick [926.89844 690 1x4] left=94%
-                  ruler-tick [946.3711 690 1x4] left=96%
-                  ruler-tick [965.84375 690 1x4] left=98%
-                  ruler-tick .major [985.3164 685 1x9] left=100%
-                  ruler-label [989.3164 675 36x13] left=100% text="10:00f"
-                ruler-badge [0 672 0x0] left=calc(25.390625% - 24.5px) text="02:12f" width=49px
+                ruler-ticks [11.683594 672 973.6328x22] left=1.171875% part="ticks" width=97.65625%
+                  ruler-tick .major [11.683594 685 1x9] left=0% part="tick major"
+                  ruler-label [15.683594 675 18x13] left=0% part="label" text="00f"
+                  ruler-tick [31.15625 690 1x4] left=2% part="tick"
+                  ruler-tick [50.628906 690 1x4] left=4% part="tick"
+                  ruler-tick [70.10156 690 1x4] left=6% part="tick"
+                  ruler-tick [89.57422 690 1x4] left=8% part="tick"
+                  ruler-tick .major [109.046875 685 1x9] left=10% part="tick major"
+                  ruler-label [113.046875 675 36x13] left=10% part="label" text="01:00f"
+                  ruler-tick [128.51953 690 1x4] left=12% part="tick"
+                  ruler-tick [147.99219 690 1x4] left=14% part="tick"
+                  ruler-tick [167.46484 690 1x4] left=16% part="tick"
+                  ruler-tick [186.9375 690 1x4] left=18% part="tick"
+                  ruler-tick .major [206.41016 685 1x9] left=20% part="tick major"
+                  ruler-label [210.41016 675 36x13] left=20% part="label" text="02:00f"
+                  ruler-tick [225.88281 690 1x4] left=22% part="tick"
+                  ruler-tick [245.35547 690 1x4] left=24% part="tick"
+                  ruler-tick [264.82813 690 1x4] left=26% part="tick"
+                  ruler-tick [284.30078 690 1x4] left=28% part="tick"
+                  ruler-tick .major [303.77344 685 1x9] left=30% part="tick major"
+                  ruler-label [307.77344 675 36x13] left=30% part="label" text="03:00f"
+                  ruler-tick [323.2461 690 1x4] left=32% part="tick"
+                  ruler-tick [342.71875 690 1x4] left=34% part="tick"
+                  ruler-tick [362.1914 690 1x4] left=36% part="tick"
+                  ruler-tick [381.66406 690 1x4] left=38% part="tick"
+                  ruler-tick .major [401.13672 685 1x9] left=40% part="tick major"
+                  ruler-label [405.13672 675 36x13] left=40% part="label" text="04:00f"
+                  ruler-tick [420.60938 690 1x4] left=42% part="tick"
+                  ruler-tick [440.08203 690 1x4] left=44% part="tick"
+                  ruler-tick [459.5547 690 1x4] left=46% part="tick"
+                  ruler-tick [479.02734 690 1x4] left=48% part="tick"
+                  ruler-tick .major [498.5 685 1x9] left=50% part="tick major"
+                  ruler-label [502.5 675 36x13] left=50% part="label" text="05:00f"
+                  ruler-tick [517.97266 690 1x4] left=52% part="tick"
+                  ruler-tick [537.4453 690 1x4] left=54% part="tick"
+                  ruler-tick [556.91797 690 1x4] left=56% part="tick"
+                  ruler-tick [576.3906 690 1x4] left=58% part="tick"
+                  ruler-tick .major [595.8633 685 1x9] left=60% part="tick major"
+                  ruler-label [599.8633 675 36x13] left=60% part="label" text="06:00f"
+                  ruler-tick [615.33594 690 1x4] left=62% part="tick"
+                  ruler-tick [634.8086 690 1x4] left=64% part="tick"
+                  ruler-tick [654.28125 690 1x4] left=66% part="tick"
+                  ruler-tick [673.7539 690 1x4] left=68% part="tick"
+                  ruler-tick .major [693.22656 685 1x9] left=70% part="tick major"
+                  ruler-label [697.22656 675 36x13] left=70% part="label" text="07:00f"
+                  ruler-tick [712.6992 690 1x4] left=72% part="tick"
+                  ruler-tick [732.1719 690 1x4] left=74% part="tick"
+                  ruler-tick [751.64453 690 1x4] left=76% part="tick"
+                  ruler-tick [771.1172 690 1x4] left=78% part="tick"
+                  ruler-tick .major [790.58984 685 1x9] left=80% part="tick major"
+                  ruler-label [794.58984 675 36x13] left=80% part="label" text="08:00f"
+                  ruler-tick [810.0625 690 1x4] left=82% part="tick"
+                  ruler-tick [829.53516 690 1x4] left=84% part="tick"
+                  ruler-tick [849.0078 690 1x4] left=86% part="tick"
+                  ruler-tick [868.48047 690 1x4] left=88% part="tick"
+                  ruler-tick .major [887.9531 685 1x9] left=90% part="tick major"
+                  ruler-label [891.9531 675 36x13] left=90% part="label" text="09:00f"
+                  ruler-tick [907.4258 690 1x4] left=92% part="tick"
+                  ruler-tick [926.89844 690 1x4] left=94% part="tick"
+                  ruler-tick [946.3711 690 1x4] left=96% part="tick"
+                  ruler-tick [965.84375 690 1x4] left=98% part="tick"
+                  ruler-tick .major [985.3164 685 1x9] left=100% part="tick major"
+                  ruler-label [989.3164 675 36x13] left=100% part="label" text="10:00f"
+                ruler-badge [0 672 0x0] left=calc(25.390625% - 24.5px) part="badge" text="02:12f" width=49px
               box .tl-strip [0 694 997x12]
                 box .tl-scaled .tl-strip-time [0 694 997x12] left=-0% width=100%
                   box .tl-work [11.683594 696 778.90625x8] left=1.171875% on-drag="timeline:work" width=78.125%
                     box .tl-work-line [11.683594 696 778.90625x2]
                     box .tl-work-handle .tl-start [11.683594 696 6x8] on-drag="timeline:work-start"
                     box .tl-work-handle .tl-end [784.58984 696 6x8] on-drag="timeline:work-end"
-                  button .tl-marker [200.91016 694 11x11] color=#e0a030ff left=20.703125% on-drag="timeline:marker" tooltip="Intro"
-                    svg [200.91016 694 11x11] src="tl-marker"
-                  button .tl-marker [590.3633 694 11x11] color=#d05050ff left=59.765625% on-drag="timeline:marker" tooltip="Drop"
-                    svg [590.3633 694 11x11] src="tl-marker"
+                  button .tl-marker [200.91016 694 11x11] color=#e0a030ff left=20.703125% on-drag="timeline:marker" part="button marker" tooltip="Intro"
+                    svg [200.91016 694 11x11] part="icon" src="tl-marker"
+                  button .tl-marker [590.3633 694 11x11] color=#d05050ff left=59.765625% on-drag="timeline:marker" part="button marker" tooltip="Drop"
+                    svg [590.3633 694 11x11] part="icon" src="tl-marker"
               box .tl-view [0 706 997x250]
                 box .tl-lanes [0 706 997x250] on-click="timeline:lanes" on-drag="timeline:lanes"
                   box .tl-scaled .tl-time [0 706 997x400] left=-0% width=100%
                     box .tl-lane-col [0 706 997x400]
-                      box .tl-lane .tl-track [0 706 997x24] checked=true height=24px
-                        box .tl-bar [11.683594 709 973.6328x18] background-color=#bb93a2ff background-gradient-to=#a77f8eff left=1.171875% on-click="timeline:row" on-drag="timeline:bar" width=97.65625%
-                      box .tl-lane .tl-prop [0 731 997x22] checked=false height=22px
+                      box .tl-lane .tl-track [0 706 997x24] checked=true height=24px part="lane track"
+                        box .tl-bar [11.683594 709 973.6328x18] background-color=#bb93a2ff background-gradient-to=#a77f8eff left=1.171875% on-click="timeline:row" on-drag="timeline:bar" part="bar" width=97.65625%
+                      box .tl-lane .tl-prop [0 731 997x22] checked=false height=22px part="lane prop"
                         tl-key [5.1835938 735 13x13] checked=false left=1.171875% src="tl-key-le"
                         tl-key [122.01953 735 13x13] checked=false left=12.890625% src="tl-key-ee"
                         tl-key [433.58203 735 13x13] checked=false left=44.140625% src="tl-key-aa"
                         tl-key [667.2539 735 13x13] checked=false left=67.578125% src="tl-key-el"
                         tl-key [784.08984 735 13x13] checked=false left=79.296875% src="tl-key-ll"
-                      box .tl-lane .tl-prop [0 754 997x22] checked=false height=22px
+                      box .tl-lane .tl-prop [0 754 997x22] checked=false height=22px part="lane prop"
                         tl-key [5.1835938 758 13x13] checked=false left=1.171875% src="tl-key-ll"
                         tl-key [83.07422 758 13x13] checked=false left=8.984375% src="tl-key-ee"
                         tl-key [706.1992 758 13x13] checked=false left=71.484375% src="tl-key-lh"
                         tl-key [803.5625 758 13x13] checked=false left=81.25% src="tl-key-hl"
-                      box .tl-lane .tl-track [0 777 997x24] checked=false height=24px
-                        box .tl-bar [50.628906 780 798.3789x18] background-color=#89a878ff background-gradient-to=#759363ff left=5.078125% on-click="timeline:row" on-drag="timeline:bar" width=80.078125%
-                      box .tl-lane .tl-prop [0 802 997x22] checked=false height=22px
+                      box .tl-lane .tl-track [0 777 997x24] checked=false height=24px part="lane track"
+                        box .tl-bar [50.628906 780 798.3789x18] background-color=#89a878ff background-gradient-to=#759363ff left=5.078125% on-click="timeline:row" on-drag="timeline:bar" part="bar" width=80.078125%
+                      box .tl-lane .tl-prop [0 802 997x22] checked=false height=22px part="lane prop"
                         tl-key [44.128906 806 13x13] checked=false left=5.078125% src="tl-key-aa"
                         tl-key [277.80078 806 13x13] checked=false left=28.515625% src="tl-key-aa"
                         tl-key [472.52734 806 13x13] checked=false left=48.046875% src="tl-key-ee"
                         tl-key [745.14453 806 13x13] checked=false left=75.390625% src="tl-key-ee"
-                      box .tl-lane .tl-prop [0 825 997x22] checked=false height=22px
+                      box .tl-lane .tl-prop [0 825 997x22] checked=false height=22px part="lane prop"
                         tl-key [160.96484 829 13x13] checked=false left=16.796875% src="tl-key-ee"
                         tl-key [375.16406 829 13x13] checked=false left=38.28125% src="tl-key-ee"
                         tl-key [550.41797 829 13x13] checked=false left=55.859375% src="tl-key-ee"
-                      box .tl-lane .tl-track [0 848 997x24] checked=false height=24px
-                        box .tl-bar [11.683594 851 973.6328x18] background-color=#7a98c2ff background-gradient-to=#6584aeff left=1.171875% on-click="timeline:row" on-drag="timeline:bar" width=97.65625%
-                      box .tl-lane .tl-track [0 873 997x24] checked=false height=24px
-                        box .tl-bar [11.683594 876 973.6328x18] background-color=#ac8f72ff background-gradient-to=#987a5eff left=1.171875% on-click="timeline:row" on-drag="timeline:bar" width=97.65625%
-                      box .tl-lane .tl-track [0 898 997x82] checked=false height=82px
-                        box .tl-clip [89.57422 900 817.85156x77] background-color=#1f3861ff border-color=#5480c9ff left=8.984375% on-click="timeline:row" on-drag="timeline:bar" width=82.03125%
-                          box .tl-clip-title [90.57422 901 815.85156x15] background-color=#3d6fc2ff padding=0 6 0 6
-                            svg [890.4258 903.5 10x10] src="tl-type-footage"
+                      box .tl-lane .tl-track [0 848 997x24] checked=false height=24px part="lane track"
+                        box .tl-bar [11.683594 851 973.6328x18] background-color=#7a98c2ff background-gradient-to=#6584aeff left=1.171875% on-click="timeline:row" on-drag="timeline:bar" part="bar" width=97.65625%
+                      box .tl-lane .tl-track [0 873 997x24] checked=false height=24px part="lane track"
+                        box .tl-bar [11.683594 876 973.6328x18] background-color=#ac8f72ff background-gradient-to=#987a5eff left=1.171875% on-click="timeline:row" on-drag="timeline:bar" part="bar" width=97.65625%
+                      box .tl-lane .tl-track [0 898 997x82] checked=false height=82px part="lane track"
+                        box .tl-clip [89.57422 900 817.85156x77] background-color=#1f3861ff border-color=#5480c9ff left=8.984375% on-click="timeline:row" on-drag="timeline:bar" part="clip" width=82.03125%
+                          box .tl-clip-title [90.57422 901 815.85156x15] background-color=#3d6fc2ff padding=0 6 0 6 part="clip-title"
+                            svg [890.4258 903.5 10x10] part="icon" src="tl-type-footage"
                             text [824.4258 902 62x13] text="Interview-HD"
-                          box .tl-film [90.57422 916 815.85156x40]
-                            image .tl-thumb [90.57422 916 70x40] left=0px src="tl178-thumb4-0" width=70px
-                            image .tl-thumb [161.57422 916 70x40] left=71px src="tl178-thumb4-2" width=70px
-                            image .tl-thumb [232.57422 916 70x40] left=142px src="tl178-thumb4-3" width=70px
-                            image .tl-thumb [303.57422 916 70x40] left=213px src="tl178-thumb4-4" width=70px
-                            image .tl-thumb [374.57422 916 70x40] left=284px src="tl178-thumb4-6" width=70px
-                            image .tl-thumb [445.57422 916 70x40] left=355px src="tl178-thumb4-7" width=70px
-                            image .tl-thumb [516.5742 916 70x40] left=426px src="tl178-thumb4-9" width=70px
-                            image .tl-thumb [587.5742 916 70x40] left=497px src="tl178-thumb4-10" width=70px
-                            image .tl-thumb [658.5742 916 70x40] left=568px src="tl178-thumb4-11" width=70px
-                            image .tl-thumb [729.5742 916 70x40] left=639px src="tl178-thumb4-13" width=70px
-                            image .tl-thumb [800.5742 916 70x40] left=710px src="tl178-thumb4-14" width=70px
-                            image .tl-thumb [871.5742 916 70x40] left=781px src="tl178-thumb4-15" width=70px
-                          canvas .tl-wave .tl-small [90.57422 956 815.85156x20] color=#94b0ddff src="tl178-wave4"
-                        svg .tl-clip-marker [380.0586 902 11x11] color=#4a9cffff left=38.671875% src="tl-marker"
-                      box .tl-lane .tl-track [0 981 997x62] checked=false height=62px
-                        box .tl-clip [105.15234 983 564.70703x57] background-color=#184f32ff border-color=#48aa76ff left=10.546875% on-click="timeline:row" on-drag="timeline:bar" width=56.640625%
-                          box .tl-clip-title [106.15234 984 562.70703x15] background-color=#2f9e63ff padding=0 6 0 6
-                            svg [652.8594 986.5 10x10] src="tl-type-audio"
+                          box .tl-film [90.57422 916 815.85156x40] part="film"
+                            image .tl-thumb [90.57422 916 70x40] left=0px part="thumb" src="tl180-thumb4-0" width=70px
+                            image .tl-thumb [161.57422 916 70x40] left=71px part="thumb" src="tl180-thumb4-2" width=70px
+                            image .tl-thumb [232.57422 916 70x40] left=142px part="thumb" src="tl180-thumb4-3" width=70px
+                            image .tl-thumb [303.57422 916 70x40] left=213px part="thumb" src="tl180-thumb4-4" width=70px
+                            image .tl-thumb [374.57422 916 70x40] left=284px part="thumb" src="tl180-thumb4-6" width=70px
+                            image .tl-thumb [445.57422 916 70x40] left=355px part="thumb" src="tl180-thumb4-7" width=70px
+                            image .tl-thumb [516.5742 916 70x40] left=426px part="thumb" src="tl180-thumb4-9" width=70px
+                            image .tl-thumb [587.5742 916 70x40] left=497px part="thumb" src="tl180-thumb4-10" width=70px
+                            image .tl-thumb [658.5742 916 70x40] left=568px part="thumb" src="tl180-thumb4-11" width=70px
+                            image .tl-thumb [729.5742 916 70x40] left=639px part="thumb" src="tl180-thumb4-13" width=70px
+                            image .tl-thumb [800.5742 916 70x40] left=710px part="thumb" src="tl180-thumb4-14" width=70px
+                            image .tl-thumb [871.5742 916 70x40] left=781px part="thumb" src="tl180-thumb4-15" width=70px
+                          canvas .tl-wave .tl-small [90.57422 956 815.85156x20] color=#94b0ddff part="wave small" src="tl180-wave4"
+                        svg .tl-clip-marker [380.0586 902 11x11] color=#4a9cffff left=38.671875% part="clip-marker" src="tl-marker"
+                      box .tl-lane .tl-track [0 981 997x62] checked=false height=62px part="lane track"
+                        box .tl-clip [105.15234 983 564.70703x57] background-color=#184f32ff border-color=#48aa76ff left=10.546875% on-click="timeline:row" on-drag="timeline:bar" part="clip" width=56.640625%
+                          box .tl-clip-title [106.15234 984 562.70703x15] background-color=#2f9e63ff padding=0 6 0 6 part="clip-title"
+                            svg [652.8594 986.5 10x10] part="icon" src="tl-type-audio"
                             text [564.8594 985 84x13] text="Special People-SD"
-                          canvas .tl-wave [106.15234 999 562.70703x40] color=#8dcaa9ff src="tl178-wave5"
-                        box .tl-stem [110.15234 977 1x7] height=7px left=calc(10.546875% + 5px) top=-4px
-                      box .tl-lane .tl-track [0 1044 997x62] checked=false height=62px
-                        box .tl-clip [471.23828 1046 486.8164x57] background-color=#184f32ff border-color=#48aa76ff left=47.265625% on-click="timeline:row" on-drag="timeline:bar" width=48.828125%
-                          box .tl-clip-title [472.23828 1047 484.8164x15] background-color=#2f9e63ff padding=0 6 0 6
-                            svg [941.0547 1049.5 10x10] src="tl-type-audio"
+                          canvas .tl-wave [106.15234 999 562.70703x40] color=#8dcaa9ff part="wave" src="tl180-wave5"
+                        box .tl-stem [110.15234 977 1x7] height=7px left=calc(10.546875% + 5px) part="stem" top=-4px
+                      box .tl-lane .tl-track [0 1044 997x62] checked=false height=62px part="lane track"
+                        box .tl-clip [471.23828 1046 486.8164x57] background-color=#184f32ff border-color=#48aa76ff left=47.265625% on-click="timeline:row" on-drag="timeline:bar" part="clip" width=48.828125%
+                          box .tl-clip-title [472.23828 1047 484.8164x15] background-color=#2f9e63ff padding=0 6 0 6 part="clip-title"
+                            svg [941.0547 1049.5 10x10] part="icon" src="tl-type-audio"
                             text [890.0547 1048 47x13] text="Untitled-7"
-                          canvas .tl-wave [472.23828 1062 484.8164x40] color=#8dcaa9ff src="tl178-wave6"
-                        box .tl-stem [476.23828 977 1x70] height=70px left=calc(47.265625% + 5px) top=-67px
+                          canvas .tl-wave [472.23828 1062 484.8164x40] color=#8dcaa9ff part="wave" src="tl180-wave6"
+                        box .tl-stem [476.23828 977 1x70] height=70px left=calc(47.265625% + 5px) part="stem" top=-67px
                     box .tl-shade .tl-shade-before [0 706 11.683594x400] width=1.171875%
                     box .tl-shade .tl-shade-after [985.3164 706 11.683594x400] left=98.828125%
                 box .tl-graph [0 706 0x0] on-click="timeline:graph" on-drag="timeline:graph"
-                  canvas .tl-graph-canvas [0 706 0x0] src="tl178-graph"
+                  canvas .tl-graph-canvas [0 706 0x0] src="tl180-graph"
                   box .tl-graph-labels [0 706 0x0]
                   box .tl-scaled .tl-graph-world [0 706 0x0] left=-0% width=100%
                   box .tl-graph-tools [0 706 0x0]
@@ -948,10 +950,10 @@ box #root [0 0 1600x1000] dir=rtl
               box .tl-foot .tl-foot-right [0 956 997x22]
                 svg .tl-zoom-icon [975 960 14x14] src="tl-zoom-out"
                 slider .tl-zoom [859 960 110x14] max=1 min=0 on-change="timeline:zoom" tooltip="Zoom" tooltip-key="timeline.tip.zoom" value=-0 value-text="-0"
-                  slider-track [859 965 110x4]
-                    slider-fill [969 965 0x4] width=-0%
-                  slider-rail [859 960 96x14]
-                    slider-thumb [955 960 14x14] left=100%
+                  slider-track [859 965 110x4] part="track"
+                    slider-fill [969 965 0x4] part="fill" width=-0%
+                  slider-rail [859 960 96x14] part="rail"
+                    slider-thumb [955 960 14x14] left=100% part="thumb"
                 svg .tl-zoom-icon [839 960 14x14] src="tl-zoom-in"
                 box .tl-hscroll [14 962 819x10] on-press="timeline:nav-jump"
                   box .tl-hscroll-thumb [14 962 819x10] left=0% on-drag="timeline:nav" width=100%

@@ -37,7 +37,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::dnd::{DragOut, DropState};
 use super::ffi::*;
@@ -46,11 +46,12 @@ use super::input::InputState;
 use super::settings::{self, MonitorInfo};
 use super::{Shared, clipboard, last_error};
 use crate::backend::clipboard::Want;
+use crate::backend::frame_clock::DisplayClock;
 use crate::backend::pacer::{FramePacer, Pace};
 use crate::backend::popup::place_popup;
 use crate::backend::{WindowImpl, trace};
 use crate::utf16::to_wide;
-use crate::{CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Popup, RawHandle, Selection, Subpixel, WindowDesc, WindowId, logical_size, physical_size};
+use crate::{CursorIcon, DamageRect, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, MimeData, Popup, RawHandle, Selection, Subpixel, WindowDesc, WindowId, logical_size, physical_size};
 
 /// The window class of all our windows.
 pub const CLASS_NAME: &str = "renderfi.window";
@@ -74,12 +75,23 @@ pub struct WindowState {
     pub(super) client: Cell<(u32, u32)>,
     /// The window is minimized (it keeps its `client` size for later).
     minimized: Cell<bool>,
+    /// Windows asked for the window to be drawn (`WM_PAINT`: it was
+    /// uncovered or is new): the next frame is copied whole.
+    lost_pixels: Cell<bool>,
+    /// The size of the last frame the window got.
+    shown: Cell<Option<(u32, u32)>>,
     /// Device pixels per logical pixel: the window's DPI / 96.
     scale: Cell<f32>,
     /// The client size and scale of the last `Resized` event, so the app
     /// gets one event per change.
     reported: Cell<(u32, u32, f32)>,
     pacer: Cell<FramePacer>,
+    /// The frame clock (`Window::request_frame`).
+    clock: Cell<DisplayClock>,
+    /// The frame latency waitable object of the window's swapchain
+    /// (`Window::set_frame_waitable`), or 0: then a timer in step with
+    /// the desktop compositor drives the clock.
+    waitable: Cell<HANDLE>,
     monitor: Cell<MonitorInfo>,
     /// The cursor shown over the client area.
     pub(super) cursor: Cell<HCURSOR>,
@@ -88,6 +100,14 @@ pub struct WindowState {
     pub(super) input: InputState,
     pub(super) ime: ImeData,
     pub(super) drop: DropState,
+    /// The window style (`WS_*`) and extended style it was made with.
+    style: u32,
+    ex_style: u32,
+    /// The smallest logical client size (`WM_GETMINMAXINFO`).
+    min_size: Cell<Option<(u32, u32)>>,
+    visible: Cell<bool>,
+    /// While fullscreen: the window rectangle to go back to.
+    windowed: Cell<Option<RECT>>,
 }
 
 impl WindowState {
@@ -123,6 +143,70 @@ impl WindowState {
     pub fn poll_redraw(&self, now: Instant) -> Pace {
         let interval = self.monitor.get().frame_interval;
         self.update_pacer(|pacer| pacer.poll(now, interval))
+    }
+
+    /// Changes the frame clock (a `Copy` value in a `Cell`).
+    fn update_clock<R>(&self, f: impl FnOnce(&mut DisplayClock) -> R) -> R {
+        let mut clock = self.clock.get();
+        let result = f(&mut clock);
+        self.clock.set(clock);
+        result
+    }
+
+    /// Brings the clock in step with the display before it is asked.
+    ///
+    /// What drives it: the swapchain's waitable object when the window has
+    /// one, else a timer. Inside one of Windows' own message loops (a
+    /// window is moved, a menu is open) only timers reach us, so there it
+    /// is always the timer. The timer's frames are the desktop
+    /// compositor's frames when it tells them (and its rate is the
+    /// monitor's: with monitors of different rates it reports only one).
+    fn sync_clock(&self, now: Instant) {
+        let waits = self.waitable.get() != 0 && self.shared.modal_depth.get() == 0 && !crate::backend::timer_clock_forced();
+        let source = if waits { FrameSource::Display } else { FrameSource::Timer };
+        let interval = self.monitor.get().frame_interval;
+        let compositor = settings::compositor_frame(now).filter(|(_, period, _)| period.abs_diff(interval) < interval / 10);
+        self.update_clock(|c| match compositor {
+            Some((at, period, count)) => {
+                c.set_source(c.interval(), source);
+                c.feedback(at, Some(period), Some(count));
+            }
+            None => c.set_source(interval, source),
+        });
+    }
+
+    /// See `Window::request_frame`.
+    pub fn request_frame(&self) -> Option<FrameTime> {
+        let now = Instant::now();
+        self.sync_clock(now);
+        self.update_clock(|c| c.request(now))
+    }
+
+    /// A frame was shown: the clock waits for the display.
+    pub fn frame_shown(&self) {
+        self.update_clock(|c| c.presented(Instant::now()));
+    }
+
+    /// The frame event that a timer owes, and when to look again. See
+    /// `Shared::collect_redraws`.
+    pub fn poll_frame(&self, now: Instant) -> (Option<FrameTime>, Option<Duration>) {
+        self.update_clock(|c| (c.poll(now), c.deadline().map(|d| d.saturating_duration_since(now))))
+    }
+
+    /// The handle to wait on for this window's next frame: its
+    /// swapchain's waitable object, while the app waits for a frame event
+    /// and the swapchain drives the clock.
+    pub fn frame_waitable(&self) -> Option<HANDLE> {
+        let clock = self.clock.get();
+        (clock.source() == FrameSource::Display && clock.deadline().is_some()).then(|| self.waitable.get()).filter(|h| *h != 0)
+    }
+
+    /// The swapchain's waitable object was signaled: the display takes a
+    /// new frame.
+    pub fn display_frame(&self) {
+        if let Some(time) = self.update_clock(|c| c.display_frame(Instant::now())) {
+            self.push(Event::Frame { window: self.id, time });
+        }
     }
 
     /// Device pixels of a mouse message to logical pixels.
@@ -166,6 +250,8 @@ impl WindowState {
             return;
         }
         trace!("window {}: {w}x{h} device pixels, scale {scale}", self.id.0);
+        // a new size shows at once
+        self.update_clock(DisplayClock::reset);
         self.push(Event::Resized { window: self.id, width: logical_size(w, scale), height: logical_size(h, scale), scale });
     }
 
@@ -190,10 +276,29 @@ impl WindowState {
         }
     }
 
+    /// A logical client size as a window size (frame included) at the
+    /// window's DPI.
+    fn frame_size(&self, width: u32, height: u32) -> (i32, i32) {
+        let scale = self.scale.get();
+        let (w, h) = physical_size(width, height, scale);
+        let mut rect = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+        // SAFETY: a valid rectangle.
+        unsafe { AdjustWindowRectExForDpi(&mut rect, self.style, 0, self.ex_style, (scale * USER_DEFAULT_SCREEN_DPI as f32).round() as u32) };
+        (rect.right - rect.left, rect.bottom - rect.top)
+    }
+
     /// One message. `None`: not handled here, `DefWindowProcW` does it.
     fn message(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         let hwnd = self.hwnd();
         match msg {
+            WM_GETMINMAXINFO => {
+                let (w, h) = self.min_size.get()?;
+                let (w, h) = self.frame_size(w, h);
+                // SAFETY: for WM_GETMINMAXINFO, lparam points to a MINMAXINFO.
+                let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+                info.ptMinTrackSize = POINT { x: w, y: h };
+                Some(0)
+            }
             WM_SIZE => {
                 // A minimized window has no client area: keep the last size.
                 self.minimized.set(wparam == SIZE_MINIMIZED);
@@ -251,7 +356,9 @@ impl WindowState {
                 // ask the app for a frame.
                 // SAFETY: a null rectangle validates the whole client area.
                 unsafe { ValidateRect(hwnd, null()) };
+                self.lost_pixels.set(true);
                 self.update_pacer(FramePacer::request_now);
+                self.update_clock(DisplayClock::reset);
                 Some(0)
             }
             // The app draws every pixel: erasing first would only flicker.
@@ -401,6 +508,10 @@ impl Frame {
         if desc.resizable {
             style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
         }
+        if !desc.decorations {
+            // no title bar and no border
+            style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        }
         Frame { style, ex_style: 0, owner: 0, at: None, popup: None }
     }
 
@@ -465,15 +576,24 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
             hwnd: Cell::new(hwnd),
             client: Cell::new((1, 1)),
             minimized: Cell::new(false),
+            lost_pixels: Cell::new(true),
+            shown: Cell::new(None),
             scale: Cell::new(scale),
             reported: Cell::new((0, 0, 0.0)),
             pacer: Cell::new(FramePacer::requested()),
+            clock: Cell::new(DisplayClock::new(MonitorInfo::of(hwnd).frame_interval, FrameSource::Timer)),
+            waitable: Cell::new(0),
             monitor: Cell::new(MonitorInfo::of(hwnd)),
             cursor: Cell::new(load_cursor(CursorIcon::Default)),
             popup,
             input: InputState::default(),
             ime: ImeData::default(),
             drop: DropState::default(),
+            style,
+            ex_style,
+            min_size: Cell::new(desc.min_size.filter(|_| desc.resizable)),
+            visible: Cell::new(true),
+            windowed: Cell::new(None),
         });
         // From here on the window procedure sees the state.
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(state.clone()) as isize);
@@ -526,6 +646,73 @@ impl Drop for WindowsWindow {
     }
 }
 
+impl WindowsWindow {
+    /// Copy the frame to the window with GDI: all of it, or the boxes of
+    /// `damage` (what differs from the last frame).
+    ///
+    /// Windows keeps the pixels of a window (the desktop compositor has
+    /// them), so a box that did not change needs no copy. After `WM_PAINT`
+    /// or a new size the whole frame goes (`State::lost_pixels`).
+    fn present_boxes(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: Option<&[DamageRect]>) -> Result<(), Error> {
+        let hwnd = self.state.hwnd();
+        if hwnd == 0 {
+            return Err(Error("present: the window is closed".into()));
+        }
+        let whole = [DamageRect { x: 0, y: 0, width, height }];
+        let kept = !self.state.lost_pixels.get() && self.state.shown.get() == Some((width, height));
+        let boxes = damage.filter(|_| kept).unwrap_or(&whole);
+        // SAFETY: a live window; the DC is released below.
+        let dc = unsafe { GetDC(hwnd) };
+        if dc == 0 {
+            return Err(last_error("present: GetDC"));
+        }
+        let mut failed = false;
+        for b in boxes.iter().filter_map(|b| b.inside(width, height)) {
+            // The rows of the box are given to GDI as a bitmap of their own:
+            // `b.height` rows from top to bottom (negative height), 32 bits
+            // per pixel. 0xAARRGGBB in memory is blue, green, red, alpha:
+            // what GDI calls BI_RGB. GDI ignores the alpha byte. The bitmap
+            // is `stride` pixels wide; the box starts `b.x` pixels into it.
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: stride as i32,
+                    biHeight: -(b.height as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                bmiColors: [0],
+            };
+            let rows = &pixels[b.y as usize * stride as usize..];
+            // SAFETY: `info` describes `rows`: `b.height` rows of `stride`
+            // pixels, of which GDI reads `b.width` from column `b.x`
+            // (`Window::present` checked that the frame is in the slice, and
+            // the box is inside the frame). GDI copies the pixels before
+            // the call returns.
+            let copied = unsafe { SetDIBitsToDevice(dc, b.x as i32, b.y as i32, b.width, b.height, b.x as i32, 0, 0, b.height, rows.as_ptr().cast::<c_void>(), &info, DIB_RGB_COLORS) };
+            failed |= copied == 0;
+        }
+        // SAFETY: the DC from GetDC above.
+        unsafe { ReleaseDC(hwnd, dc) };
+        if failed {
+            // nothing is sure about the window's pixels now
+            self.state.lost_pixels.set(true);
+            return Err(last_error("present: SetDIBitsToDevice"));
+        }
+        self.state.lost_pixels.set(false);
+        self.state.shown.set(Some((width, height)));
+        self.state.update_pacer(|pacer| pacer.presented(Instant::now()));
+        self.state.frame_shown();
+        Ok(())
+    }
+}
+
 impl WindowImpl for WindowsWindow {
     fn id(&self) -> WindowId {
         self.state.id
@@ -560,6 +747,74 @@ impl WindowImpl for WindowsWindow {
         unsafe { SetWindowTextW(self.state.hwnd(), title.as_ptr()) };
     }
 
+    fn set_size(&mut self, width: u32, height: u32) {
+        if self.state.windowed.get().is_some() {
+            return; // fullscreen keeps the monitor's size
+        }
+        let (w, h) = self.state.frame_size(width, height);
+        // SAFETY: a live window or 0 (then the call fails). WM_SIZE reports the size.
+        unsafe { SetWindowPos(self.state.hwnd(), 0, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+
+    fn set_min_size(&mut self, size: Option<(u32, u32)>) {
+        self.state.min_size.set(size);
+        if let Some((w, h)) = size {
+            let (cw, ch, _) = self.size();
+            if cw < w || ch < h {
+                self.set_size(cw.max(w), ch.max(h));
+            }
+        }
+    }
+
+    fn set_position(&mut self, x: i32, y: i32) {
+        // SAFETY: a live window or 0 (then the call fails).
+        unsafe { SetWindowPos(self.state.hwnd(), 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        self.state.visible.set(visible);
+        // SAFETY: a live window or 0 (then the call fails).
+        unsafe { ShowWindow(self.state.hwnd(), if visible { SW_SHOW } else { SW_HIDE }) };
+    }
+
+    fn is_visible(&self) -> bool {
+        self.state.visible.get()
+    }
+
+    fn focus(&mut self) {
+        // SAFETY: a live window or 0 (then the call fails). Windows may
+        // refuse (only flash the taskbar button) when another app is active.
+        unsafe { SetForegroundWindow(self.state.hwnd()) };
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: bool) {
+        let s = &self.state;
+        let hwnd = s.hwnd();
+        if hwnd == 0 || s.popup.is_some() || fullscreen == s.windowed.get().is_some() {
+            return;
+        }
+        // SAFETY: a live window; valid buffers. SetWindowPos sends WM_SIZE.
+        unsafe {
+            if fullscreen {
+                let mut rect = RECT::default();
+                GetWindowRect(hwnd, &mut rect);
+                s.windowed.set(Some(rect));
+                let mut monitor = MONITORINFOEXW { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() };
+                GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor);
+                let m = monitor.rcMonitor;
+                SetWindowLongPtrW(hwnd, GWL_STYLE, ((s.style & !(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP) as isize);
+                SetWindowPos(hwnd, 0, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+            } else if let Some(r) = s.windowed.take() {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, s.style as isize);
+                SetWindowPos(hwnd, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+            }
+        }
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        self.state.windowed.get().is_some()
+    }
+
     fn set_cursor(&mut self, cursor: CursorIcon) {
         let handle = load_cursor(cursor);
         self.state.cursor.set(handle);
@@ -587,48 +842,32 @@ impl WindowImpl for WindowsWindow {
         self.state.request_redraw();
     }
 
+    fn request_frame(&mut self) -> Option<FrameTime> {
+        self.state.request_frame()
+    }
+
+    fn will_present(&mut self) {
+        self.state.frame_shown();
+    }
+
+    fn presented(&mut self, _at: Instant) {
+        self.state.frame_shown();
+    }
+
+    fn frame_interval(&self) -> Duration {
+        self.state.clock.get().interval()
+    }
+
+    fn set_frame_waitable(&mut self, handle: Option<*mut c_void>) {
+        self.state.waitable.set(handle.map_or(0, |h| h as HANDLE));
+    }
+
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
-        let hwnd = self.state.hwnd();
-        if hwnd == 0 {
-            return Err(Error("present: the window is closed".into()));
-        }
-        // Rows from top to bottom (negative height), 32 bits per pixel.
-        // 0xAARRGGBB in memory is blue, green, red, alpha: what GDI calls
-        // BI_RGB. GDI ignores the alpha byte. The bitmap is `stride`
-        // pixels wide; only the first `width` of each row are copied.
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: stride as i32,
-                biHeight: -(height as i32),
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                biSizeImage: 0,
-                biXPelsPerMeter: 0,
-                biYPelsPerMeter: 0,
-                biClrUsed: 0,
-                biClrImportant: 0,
-            },
-            bmiColors: [0],
-        };
-        // SAFETY: `info` describes `pixels` exactly: `height` rows of
-        // `stride` pixels (`Window::present` checked the slice length).
-        // GDI copies the pixels before the call returns.
-        let copied = unsafe {
-            let dc = GetDC(hwnd);
-            if dc == 0 {
-                return Err(last_error("present: GetDC"));
-            }
-            let copied = SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, pixels.as_ptr().cast::<c_void>(), &info, DIB_RGB_COLORS);
-            ReleaseDC(hwnd, dc);
-            copied
-        };
-        if copied == 0 {
-            return Err(last_error("present: SetDIBitsToDevice"));
-        }
-        self.state.update_pacer(|pacer| pacer.presented(Instant::now()));
-        Ok(())
+        self.present_boxes(pixels, width, height, stride, None)
+    }
+
+    fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: &[DamageRect]) -> Result<(), Error> {
+        self.present_boxes(pixels, width, height, stride, Some(damage))
     }
 
     fn raw_handle(&self) -> RawHandle {

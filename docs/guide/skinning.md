@@ -1,0 +1,438 @@
+# Skinning widgets
+
+A skin is a stylesheet that gives every widget a whole look. The widgets are made of parts with fixed names, and everything about the look is CSS: colors, borders, fonts, sizes, icons and timings. So a skin is a plain `.css` file, and an app can switch skins while it runs.
+
+Three skins are built in, next to the default look. All have a dark and a light side.
+
+| skin | what it looks like |
+|---|---|
+| `Skin::Default` | the default look (`rf_widgets::STYLE`) with a look for `button`, `input` and the dock |
+| `Skin::Harbor` | inspired by macOS ("aqua-like"): round push buttons with a soft gradient, a blue focus ring, popup buttons with a double arrow, switches, segmented controls, filled disclosure triangles |
+| `Skin::Mono` | flat: square corners, outlines only, one text color, monospace. Chosen things are shown inverted |
+| `Skin::Slate` | inspired by Windows 11: quiet boxes with a small radius, an accent line under the field that has the focus, soft fills for chosen rows |
+
+The skins are drawn with CSS and their own SVG icons. They use no images, fonts or other assets of an operating system.
+
+The gallery shows every widget in every skin: `cargo run --release -p skins` (a window), or `cargo run --release -p rf-widgets --example skins` (PNGs in `out/`).
+
+## Use a skin
+
+```rust
+// from: crates/renderfi/examples/guide_skins.rs#use-skin
+const SETTINGS: &str = r##"
+<box id="page">
+  <style> #page { flex-direction: column; gap: 10; padding: 16; background-color: var(--bg, #1d1f23) } </style>
+  <box style="flex-direction: row; gap: 8; align-items: center">
+    <button id="apply" class="primary" on-click="apply"><text>Apply</text></button>
+    <button on-click="cancel"><text>Cancel</text></button>
+    <select id="quality" value="high" style="width: 110">
+      <option value="low">Low</option><option value="high">High</option>
+    </select>
+  </box>
+  <checkbox id="shadows" checked>Shadows</checkbox>
+  <toggle id="snap">Snap to grid</toggle>
+  <slider id="strength" min="0" max="1" value="0.4" style="width: 220"/>
+  <input id="name" text="Lamp" style="width: 220"/>
+</box>"##;
+
+/// A page that uses a skin. `skin::set` loads the default look and the
+/// skin on top of it. Call it before the app adds its own stylesheets, so
+/// the app's rules win over the skin.
+pub fn settings_page() -> Harness {
+    let mut ui = Ui::new();
+    rf_widgets::register(&mut ui).expect("widget types");
+    skin::set(&mut ui, Skin::Harbor).expect("the skin parses");
+    let mut h = Harness::new(ui, SETTINGS, (360.0, 200.0));
+    // every skin has a light and a dark side: a class on the root node
+    skin::set_scheme(&mut h.ui, Scheme::Light);
+    h.frame();
+    h
+}
+
+/// Another skin at run time: only a stylesheet changes, the nodes stay.
+pub fn built_in_skins(h: &mut Harness) {
+    let apply = h.ui.find("apply").unwrap();
+    let radius = |ui: &Ui| ui.layout(apply).unwrap().style.paint.border_radius;
+    assert_eq!(radius(&h.ui), 6.0); // Harbor: round push buttons
+    h.png("skin-harbor");
+
+    skin::set(&mut h.ui, Skin::Mono).unwrap();
+    skin::set_scheme(&mut h.ui, Scheme::Dark);
+    h.frame();
+    assert_eq!(radius(&h.ui), 0.0); // Mono: square corners
+    h.png("skin-mono");
+
+    // the skin made for the system the app runs on (apps opt in)
+    let picked = h.widgets.use_platform_skin(&mut h.ui);
+    assert_eq!(picked, Skin::platform());
+    h.frame();
+    h.no_problems("the platform skin");
+}
+```
+
+| call | what it does |
+|---|---|
+| `skin::set(&mut ui, Skin::Harbor)` | use a built-in skin. Loads the default look too if it is not loaded yet |
+| `skin::set_css(&mut ui, css)` | use a skin given as CSS text. A bad sheet changes nothing and returns the problems |
+| `skin::set_file(&mut ui, "skins/mine.css")` | use a skin from an [asset file](assets.md). With an asset folder the file reloads when it changes, so you can edit a skin while the app runs |
+| `skin::set_scheme(&mut ui, Scheme::Light)` | show the light or the dark side: the class `light` or `dark` on the root node. Call it again after `set_root` |
+| `widgets.use_platform_skin(&mut ui)` | the skin made for the running system: `Harbor` on macOS and iOS, `Slate` on Windows, else the default look. Returns the skin. Apps opt in with this call |
+| `Skin::platform()`, `Skin::ALL`, `skin.name()`, `skin.css()` | the same choice without a `Ui`, the list, the short names (`default`, `harbor`, `mono`, `slate`) and the CSS text |
+
+**The order of the sheets.** A skin is made of three named stylesheets, in this order: `widgets` (the default look), `widgets-code` (the code editor's colors for both sides, from `rf_syntax`), `widgets-skin` (the skin). Sheets apply in the order they were first added. So call `skin::set` before you add the app's own sheets: then the app's rules win over the skin, and a later `skin::set` keeps the place.
+
+**Dark and light.** A skin sets its variables for the dark side on `:root, .dark` and for the light side on `.light`. The class also works on any other node: the nodes below it get that side, so one window can show both.
+
+**Fonts.** `Harbor`, `Mono` and `Slate` name font families with fallbacks (`"SF Pro Text", "Helvetica Neue", "Inter", sans`). The names apply when the app calls `ui.enable_system_fonts()` and the system has one of them. Without that, the built-in fonts are used and the app looks the same on every machine.
+
+## What a skin can change
+
+Everything a widget shows is one of these four things.
+
+| what | how a skin changes it |
+|---|---|
+| a **part** (a node the widget makes: a thumb, a track, a label) | normal CSS on the part's name: every [property](css.md#properties) works on every part |
+| an **icon** (a check mark, an arrow, a close cross) | the `icon` property on the icon's part |
+| a **metric** the widget's code reads (a row height, a delay, a gap) | a CSS property of the widget, or a CSS variable |
+| the paint of a **native widget** (data grid, node graph, code editor) | CSS variables on the widget, and its CSS font and `color` |
+
+The parts of every widget, with their states, icons and metrics, are listed in [Styling each widget](widgets.md#styling-each-widget).
+
+### Parts and states
+
+A part is a node with its own type name (`slider-thumb`) or a class (`.check-mark`). The names are a public interface: they do not change. Use them like any selector. `widget::part(name)` reaches the same nodes: `slider::part(thumb)`, `checkbox::part(mark)`. A `::part()` rule wins over the other rules for that node, so use it when your skin must win. The naming rule is in [Styling each widget](widgets.md#styling-each-widget).
+
+```css
+slider-track { height: 4; border-radius: 2; background-color: var(--line, #3a3d44) }
+slider-thumb { width: 18; border-radius: 9; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3) }
+slider:focus-visible slider-thumb { box-shadow: 0 0 0 3px #3a95ff80 }
+checkbox:checked check-box { background-color: var(--accent, #4a8cff) }
+tree-row.selected { background-color: var(--selection, #4a8cff55) }
+select::part(arrow) { width: 16; height: 16; border-radius: 4; background-color: var(--accent, #4a8cff) }
+checkbox:checked::part(box) { border-color: var(--accent, #4a8cff) }
+```
+
+States are pseudo-classes of the widget, or classes and attributes the widget sets:
+
+| state | selector | on |
+|---|---|---|
+| pointer over it, button down on it | `:hover`, `:active` | every widget and part |
+| has the keyboard focus | `:focus` | every widget that takes keys |
+| has the focus, and the user should see it: the focus came from the keyboard or from code, or the node takes text | `:focus-visible` | the same. Use it for focus rings. A click on a button then shows none |
+| on | `:checked` | `checkbox`, `toggle`, `radio`, `segment`, `password-toggle`, a toolbar `button` with a `group` |
+| cannot be used | `:disabled` | every widget |
+| wrong value | `:invalid`, `:user-invalid` | fields and widgets inside a [form](app-kit.md#form-validation) |
+| its popup is open | `.open` | `select`, `menu`, `combo-box`, `date-picker`, `color-picker`, `toolbar-overflow`, `crumb-more`; `dialog.open` |
+| shut | `.closed` | `accordion-section`, `prop-body`, a `prop-category` or group row |
+| the chosen one | `.active`, `.selected`, `.current`, `.highlight` | `tab-button.active`, `dock-tab.active`, `tree-row.selected` and `.active`, `calendar-day.selected`, `crumb.current`, `popup-item.highlight` |
+| being typed in | `.editing`, `.focused` | `number-field.editing`; `search-field.focused`, `password-field.focused` (the focus is in the field inside) |
+| direction | `[orientation=vertical]`, `.vertical` | `toolbar` |
+| sort order | `[order=asc]`, `[order=desc]` | `tree-column` |
+| right to left | `[dir=rtl]` | above the widget (see [right to left](css.md#right-to-left)) |
+
+### Icons
+
+Every icon of a widget is an `svg` node. The widget sets its built-in picture as `src`. The CSS property `icon` shows another picture in its place:
+
+| `icon` value | meaning |
+|---|---|
+| `'<svg viewBox="0 0 16 16">...</svg>'` | inline SVG, in single quotes. `currentColor` is the part's CSS `color` |
+| `my-check` | a name registered with `ui.add_svg("my-check", source)` |
+| `url(icons/check.svg)` | an [asset file](assets.md) |
+| `none` | the built-in picture again |
+
+```css
+.check-mark { icon: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 7.5 L6 10 L10.5 4.5"/></svg>' }
+tree-twirl { icon: '<svg viewBox="0 0 14 14"><path d="M5 3.5 L10 7 L5 10.5 Z" fill="currentColor"/></svg>' }
+tree-row.open tree-twirl { icon: '<svg viewBox="0 0 14 14"><path d="M3.5 5 L10.5 5 L7 10 Z" fill="currentColor"/></svg>' }
+password-toggle:checked > svg { icon: none }
+```
+
+A state can change the icon, as `tree-row.open` does above. The size of an icon is its CSS `width` and `height`, and its color is `color`. The icon parts are in the table of [Styling each widget](widgets.md#styling-each-widget).
+
+### Metrics
+
+Sizes of parts are CSS: `width`, `height`, `padding`, `gap`, `margin`. The widgets place moving parts in percent, so a larger thumb or a taller track needs no code.
+
+```css
+slider { height: 22 }
+slider-thumb { width: 22 }
+slider-rail { right: 22 }
+toggle-track { width: 38; height: 18 }
+toggle:checked toggle-knob { left: 23 }
+tree-view { row-height: 26; indent: 20 }
+time-ruler { label-room: 80 }
+```
+
+- The thumb of a slider moves inside `slider-rail`. Give the rail the thumb's width as `right`.
+- The knob of a toggle is moved by the stylesheet: set `left` for the checked state.
+- `row-height` and `indent` of a `tree-view`, and `label-room` and `tick-room` of a `time-ruler`, are properties of the widget. A stylesheet can set them. An attribute on the node wins over the skin.
+
+What the widgets' code needs to know is a CSS variable. The code reads it when something happens (a popup opens, a dialog closes), not every frame. Set them on `:root`, or on one widget.
+
+| variable | default | meaning |
+|---|---|---|
+| `--tooltip-delay` | `0.5s` | how long the pointer rests before a tooltip shows |
+| `--tooltip-gap` | `18` | distance of a tooltip from the pointer |
+| `--popup-gap` | `6` | distance of a popup placed at the side of its owner |
+| `--dialog-close-time` | `120ms` | how long the closing animation of a dialog runs. Set it together with the animation of `dialog.closing` |
+| `--toast-close-time` | `160ms` | the same for `toast.closing` |
+| `--dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
+| `--tree-expand-time`, `--tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
+| `--scrollbar-color`, `--scrollbar-size`, `--scrollbar-radius` | `#ffffff66`, `5`, half the thickness | the thumb of every scroll container's bars (`overflow: scroll`) at rest. Size 0 hides the bars |
+| `--scrollbar-hover-size` | the size + 3 | the thickness of the thumb and the track while the pointer is over the bar or holds it |
+| `--scrollbar-hover-color`, `--scrollbar-active-color` | the color, stronger | the thumb under the pointer, and the thumb while it is held |
+| `--scrollbar-track-color` | the color, faint | the track while the pointer is over the bar (`transparent`: no track) |
+
+Times are `120ms` or `0.12s`. Lengths are pixels (`12` or `12px`).
+
+### Scroll bars
+
+A scroll bar is not a node: the engine draws it on top of its scroll container, and native widgets draw theirs the same way. So it has no `::part()` name and no `:hover` rule. Its parts and states are variables instead, one per part and state:
+
+| part | at rest | pointer over the bar | held |
+|---|---|---|---|
+| thumb | `--scrollbar-color`, `--scrollbar-size` | `--scrollbar-hover-color`, `--scrollbar-hover-size` | `--scrollbar-active-color`, `--scrollbar-hover-size` |
+| track | not drawn | `--scrollbar-track-color`, `--scrollbar-hover-size` | the same |
+
+`--scrollbar-radius` rounds both. Set them on `:root` for every bar, or on one container. The data grid and the code editor read the same names with their prefix (`--grid-scrollbar-hover-size`, `--code-scrollbar-active-color`). How the bars work for the user is in [scrolling](scrolling.md#scroll-bars).
+
+```css
+:root { --scrollbar-size: 4; --scrollbar-hover-size: 10; --scrollbar-color: #ffffff40;
+        --scrollbar-hover-color: #ffffff80; --scrollbar-active-color: #4a8cff; --scrollbar-track-color: #ffffff14 }
+.log { --scrollbar-size: 0 } /* no bar here: the wheel and the keys still scroll */
+```
+
+The shadows and a few colors of the default look are variables too, so a skin can set them without a new rule: `--popup-shadow`, `--dialog-shadow`, `--toast-shadow`, `--tooltip-shadow`, `--slider-thumb-shadow`, `--slider-halo`, `--slider-halo-active`, `--slider-thumb-hover`, `--color-cursor`, `--color-cursor-shadow`. The theme variables are listed in [themes](themes-and-languages.md#themes).
+
+### Native widgets
+
+The data grid, the node graph and the code editor paint in code. A skin reaches them in two ways:
+
+- **CSS on the node**: `font-family`, `font-size`, `font-weight`, `font-style`, `letter-spacing` and `color` are the font and the text color of the widget. `background-color`, `border-*`, `border-radius` and `box-shadow` are its box.
+- **CSS variables** for everything inside. The widget parses them once when they change, not at every paint.
+
+```css
+data-grid { font-size: 12; --grid-row-height: 22; --grid-header-bg: #ffffff; --grid-cell-line: transparent; --grid-stripe: #00000009 }
+node-graph { --graph-node-radius: 0; --graph-wire-width: 1; --graph-node-line: #141414 }
+code-editor { font-family: mono; font-size: 13; --code-scrollbar-size: 8; --code-popup-radius: 8 }
+```
+
+**data-grid**
+
+| variable | default | meaning |
+|---|---|---|
+| `--grid-bg` | `--field` | background of the cells |
+| `--grid-fg` | the CSS `color` | text of the cells |
+| `--grid-header-bg`, `--grid-header-fg` | `--header`, the cell text color | the header row, the row numbers, the footer and group rows |
+| `--grid-header-font-weight` | `bold` | `bold` or `normal`: the header and footer text |
+| `--grid-line`, `--grid-cell-line` | `--line`, the line at 56% | strong lines (around the headers), and the lines between cells. `transparent`: none |
+| `--grid-stripe` | a faint light or dark veil | every second row |
+| `--grid-muted` | `--muted` | row numbers, group counts, empty check boxes |
+| `--grid-accent`, `--grid-accent-fg` | `--accent`, `--accent-fg` | the active cell, sort arrows, checked boxes |
+| `--grid-selection`, `--grid-selection-inactive` | the accent at 22% and 13% | the selected cells with and without the focus |
+| `--grid-row-height`, `--grid-header-height` | the attributes (24, 28) | an attribute on the node wins |
+| `--grid-cell-padding` | `8` | room left and right of a cell's text |
+| `--grid-check-size`, `--grid-check-radius` | `14`, `3` | the check box of a yes/no cell |
+| `--grid-scrollbar-color`, `--grid-scrollbar-active-color`, `--grid-scrollbar-size`, `--grid-scrollbar-radius` | muted at 50% and 82%, `5`, `3` | the scroll bars: the thumb at rest and held, its thickness and corners. The bars take a band of the size + 5 px at the edges. The other [scroll bar variables](#scroll-bars) work with the `grid-` prefix. The old names `--grid-scrollbar-thumb` and `--grid-scrollbar-thumb-active` still work |
+| `--grid-icon-check`, `--grid-icon-sort-asc`, `--grid-icon-sort-desc`, `--grid-icon-group-open`, `--grid-icon-group-closed` | built-in shapes | icons: inline SVG in single quotes, or a registered name |
+
+The editor over a cell is a node with the class `.grid-editor` (an `input`, a `select` or a `color-picker`): style it with rules.
+
+**node-graph**
+
+| variable | default | meaning |
+|---|---|---|
+| `--graph-bg`, `--graph-grid` | dark gray | the background and its grid lines |
+| `--graph-node`, `--graph-header`, `--graph-node-line` | grays, no line | the body of a node, its header, a line around it |
+| `--graph-text`, `--graph-title` | light, the text color | port names, and the title in the header |
+| `--graph-wire`, `--graph-port`, `--graph-wire-width` | gray, the wire color, `2` | wires and ports |
+| `--graph-accent` | `--accent` | the selected node, a port under the pointer, the focus |
+| `--graph-shadow`, `--graph-node-radius` | black at 38%, `6` | the shadow and the corners of a node |
+| `--graph-title-size`, `--graph-label-size`, `--graph-title-weight` | `12`, `11`, `bold` | text sizes (the family is the CSS font) |
+| `--graph-node-width`, `--graph-header-height`, `--graph-row-height`, `--graph-port-radius` | `150`, `24`, `20`, `5` | the sizes of a node, in graph units |
+
+**code-editor**
+
+The colors are the `--code-*` variables of [the code editor](code-editor.md) (background, gutter, selection, every token kind). A skin adds:
+
+| variable | default | meaning |
+|---|---|---|
+| `--code-marker-width`, `--code-fold-width`, `--code-change-width` | `14`, `14`, `4` | the columns left of the text: markers, fold arrows, changed lines |
+| `--code-scrollbar-size`, `--code-scrollbar-radius` | `6`, `3` | the scroll bars: the thumb's thickness and corners (its color is `--code-scrollbar`). The vertical bar's column, with the marks of find matches and problems, is the size + 6 px wide. The other [scroll bar variables](#scroll-bars) work with the `code-` prefix |
+| `--code-popup-radius` | `4` | the corners of the completion list and the other popups |
+| `--code-icon-fold-open`, `--code-icon-fold-closed` | built-in arrows | the fold arrows: inline SVG in single quotes, or a registered name |
+
+## Write a skin
+
+Start from a built-in skin (`crates/rf-widgets/skins/*.css`) or from nothing: the default look is always under your skin, so a skin only says what differs.
+
+```rust
+// from: crates/renderfi/examples/guide_skins.rs#own-skin
+/// A skin is CSS: variables for both sides, rules for the parts, icons and
+/// metrics. This one is small; the built-in ones in crates/rf-widgets/skins
+/// are complete.
+const CANDY: &str = r##"
+:root, .dark { --bg: #2b1b2e; --fg: #ffe9f5; --accent: #ff5fa2; --accent-fg: #2b1b2e; --field: #3b2540; --line: #6d4a73;
+               --button: #4a2f50; --button-hover: #5b3a62; --muted: #c9a7c4 }
+.light { --bg: #fff3f9; --fg: #4a2040; --accent: #e0347c; --accent-fg: #ffffff; --field: #ffffff; --line: #e6bcd3;
+         --button: #ffd9ea; --button-hover: #ffc4de; --muted: #8a5a78 }
+:root, .dark, .light { color: var(--fg) }
+
+/* parts: plain CSS on the part names */
+button { height: 26; padding: 0 14; border-radius: 13; background-color: var(--button) }
+button.primary { background-color: var(--accent); color: var(--accent-fg) }
+button:focus-visible { box-shadow: 0 0 0 3px var(--accent) }
+check-box { width: 18; height: 18; border-radius: 9 }
+
+/* icons: the `icon` property replaces the picture of a part */
+.check-mark { width: 12; height: 12;
+  icon: '<svg viewBox="0 0 12 12"><path d="M6 10 L1.5 5.2 A2.6 2.6 0 0 1 6 2.8 A2.6 2.6 0 0 1 10.5 5.2 Z" fill="currentColor"/></svg>' }
+
+/* metrics: sizes are CSS too */
+slider { height: 22 }
+slider-thumb { width: 22; border-radius: 11 }
+slider-rail { right: 22 }
+
+/* what the widgets' code needs to know is a variable */
+:root { --tooltip-delay: 200ms; --scrollbar-size: 8 }
+"##;
+
+pub fn own_skin(h: &mut Harness) {
+    skin::set_css(&mut h.ui, CANDY).expect("the skin parses");
+    h.frame();
+    let part = |ui: &Ui, id: &str, ty: &str| find_type(ui, ui.find(id).unwrap(), ty).unwrap();
+    assert_eq!(h.ui.layout(part(&h.ui, "strength", "slider-thumb")).unwrap().rect.width, 22.0);
+    assert_eq!(h.ui.layout(part(&h.ui, "shadows", "check-box")).unwrap().style.paint.border_radius, 9.0);
+    assert_eq!(tree::var_number(&h.ui, h.ui.find("apply").unwrap(), "--tooltip-delay", 0.5), 0.2);
+    h.png("skin-own");
+}
+```
+
+A complete skin has these sections, in this order (see `skins/harbor.css`):
+
+1. **Variables** for the dark side (`:root, .dark`) and the light side (`.light`): the [theme variables](themes-and-languages.md#themes), the variables of the native widgets, and your own. Variables a side does not set keep the value of the other side, or the default look's fallback.
+2. **Text**: `:root, .dark, .light { color: var(--fg); font-family: ...; font-size: ... }`. The font is inherited by every widget, popup, menu and tooltip.
+3. **Rules for the parts**, widget by widget. Where the default look has a rule you do not want (a border color on `:focus`), write the same selector with your value: a later sheet wins.
+4. **The plain `button`, `input` and `textarea`**: the default look leaves them to the app, so a skin styles them. Also the dock (`dock-tabs`, `dock-tab`, `dock-handle`).
+
+Things to know:
+
+- A lone `input` puts its text at the top of its box. Set a `padding` that puts it in the middle (`height: 28; padding: 5 10`).
+- A property set as an attribute or from code wins over every stylesheet. Do not give a widget sizes in its markup when a skin is to set them.
+- Check a skin with the gallery: `RF_SKIN_FILE=mine.css RF_ASSETS_DIR=folder cargo run --release -p skins`. The window follows the file while you edit it, and prints every warning.
+- `crates/rf-widgets/tests/skins.rs` opens every widget and popup in every built-in skin and fails on a warning. Add your skin to such a test.
+- Text must be readable in every state. A common mistake: a skin's `:hover` rule (`calendar-day:hover { background-color: var(--hover) }`) has the same weight as the default look's rule for the chosen state (`calendar-day.selected`), and comes later, so the chosen item loses its fill under the pointer while its text keeps the color made for that fill. Write the chosen state under the pointer too (`calendar-day.selected:hover`).
+- The test `every_text_is_readable_in_every_skin_and_state` in the same file checks it: in each skin and side it points at every control, presses it, clicks it, moves the keyboard focus through all of them and opens every popup, and fails on any text with a contrast under 3:1 to what is behind it. The check, `rf_testkit::low_contrast`, reads the display list, so it sees the text of native widgets too. Use it on your skin and your app.
+
+## A native widget of your own
+
+A [native widget](native-widgets.md) follows the skin when it reads its look from CSS variables. `rf_widgets::skin::Kept` keeps the parsed values and reads them again only when the variables at the node changed (`WidgetCx::vars_changed`): a paint then costs no style lookups.
+
+```rust
+// from: crates/renderfi/examples/guide_skins.rs#native-skin
+/// What the skin gives the widget: read from CSS variables.
+struct GaugeSkin {
+    track: u32,
+    fill: u32,
+    radius: f32,
+}
+
+impl GaugeSkin {
+    fn read(cx: &WidgetCx) -> GaugeSkin {
+        GaugeSkin {
+            // the widget's own variable, else the theme's, else a fixed color
+            track: skin::color_or(cx, &["--gauge-track", "--field"], 0xFF1B_1D21),
+            fill: skin::color_or(cx, &["--gauge-fill", "--accent"], 0xFF4A_8CFF),
+            radius: skin::px_or(cx, "--gauge-radius", 4.0),
+        }
+    }
+}
+
+/// `<gauge value="0.4"/>`: a native widget that follows the skin.
+#[derive(Default)]
+pub struct Gauge {
+    skin: Kept<GaugeSkin>,
+    reads: u32,
+}
+
+impl NativeWidget for Gauge {
+    fn measure(&mut self, _cx: &mut WidgetCx, _available: Size) -> Option<Size> {
+        Some(Size::new(160.0, 12.0))
+    }
+
+    fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        // parsed again only when the variables at the node changed
+        if self.skin.refresh(cx, GaugeSkin::read) {
+            self.reads += 1;
+        }
+        let Some(skin) = self.skin.get() else { return };
+        let s = cx.size();
+        p.rounded_rect(Rect::new(0.0, 0.0, s.width, s.height), skin.radius, skin.track);
+        p.rounded_rect(Rect::new(0.0, 0.0, s.width * cx.prop_f32("value"), s.height), skin.radius, skin.fill);
+    }
+}
+
+pub fn native_widget() {
+    let mut ui = Ui::with_threads(1);
+    ui.register_native("gauge", "box", vec![renderfi::native::prop("value", renderfi::Kind::Float, 0.0)], &[], |_| Box::<Gauge>::default()).unwrap();
+    ui.set_stylesheet("skin", ":root { --accent: #ff5fa2; --gauge-radius: 6 }").unwrap();
+    let root = ui.load_markup(r#"<box style="padding: 10"><gauge id="g" value="0.4"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let gauge = ui.find("g").unwrap();
+    let reads = |ui: &mut Ui| ui.with_native::<Gauge, _>(gauge, |g, _| g.reads).unwrap();
+    let picture = ui.render(180, 32, 1.0);
+    assert_eq!(picture.pixel(14, 16), 0xFFFF_5FA2); // the skin's accent
+    // more paints do not read the skin again
+    ui.set(gauge, "value", 0.8).unwrap();
+    let _ = ui.render(180, 32, 1.0);
+    assert_eq!(reads(&mut ui), 1);
+    // another skin: one more read
+    ui.set_stylesheet("skin", ":root { --gauge-fill: #30d158 }").unwrap();
+    let picture = ui.render(180, 32, 1.0);
+    assert_eq!((picture.pixel(14, 16), reads(&mut ui)), (0xFF30_D158, 2));
+    assert!(ui.take_warnings().is_empty());
+}
+```
+
+| helper | what it does |
+|---|---|
+| `skin::Kept<T>`: `refresh(cx, read)`, `get()`, `take()`, `put(v)` | values kept until the variables change. `refresh` returns true after a new read |
+| `skin::color(cx, &names)`, `color_or(cx, &names, fallback)` | the first of the variables that is set and is a color |
+| `skin::px(cx, name)`, `px_or(cx, name, fallback)` | a variable as pixels |
+| `skin::icon(cx, name)` | a variable that names an icon; draw it with `Painter::svg(src, rect, color)` |
+| `skin::bold(cx, name, fallback)` | a variable that is `bold` or `normal` |
+| `tree::var_number(&ui, node, name, fallback)` | for widgets made of nodes: a variable as a number (pixels, or seconds for a time) |
+| `tree::metric(&ui, node, prop)`, `ui.cascaded(node, prop)` | a property of a widget with the value a stylesheet gives it (`Ui::get` does not see stylesheets) |
+
+## A template for a part
+
+The parts a widget makes are fixed in its code. A skin styles and sizes them, hides them (`display: none`), reorders them and replaces their icons. Harbor reorders the header of a dialog with `flex-direction: row-reverse`: the close button is then at the left.
+
+When a part needs more than one box (a thumb with a grip, a track with marks, layers of shadows), give the part a template. The template is a [markup component](components.md) with the name of the part's type and `-skin` at the end:
+
+```html
+<box style="padding: 20">
+  <component name="slider-thumb-skin" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; justify-content: center; align-items: center">
+    <box part="grip" style="width: 2; height: 8; background-color: #4a8cff"/>
+  </component>
+  <slider min="0" max="10" value="5" style="width: 200"/>
+</box>
+```
+
+- Every `slider-thumb` made after the component is defined gets one instance of it inside. Define the templates before the markup that uses the widgets loads: with `ui.load_components(source)`, a component file, or `<component>` at the top of the markup.
+- The part stays: the widget places it, and it takes the pointer and the keys. The template is what the part shows. So a template cannot break a widget.
+- The instance is the part `<name>-skin` of the widget: `slider::part(thumb-skin)`. Its own nodes are styled by its `<style scoped>`, and from outside through the `part` names it gives them.
+- Parts that are an `svg` or a text take no template: replace an icon with the `icon` property.
+- The template has no props yet: it does not know the value of the widget. Use the widget's states in CSS for that (`slider:active::part(thumb-skin)`).
+
+When a look needs another structure of the whole widget, write the widget as a [composite widget](widgets.md#composite-widgets), a [component](components.md) or a [native widget](native-widgets.md) with the same properties and actions.
+
+## Limits
+
+- The paint model is what [CSS](css.md#properties) has today: one border for all sides, one radius, a vertical two-color gradient (`background-gradient-to`), one shadow, `font-weight` normal or bold. The built-in skins use only these. A focus ring is a shadow with spread and no blur (`box-shadow: 0 0 0 3px color`). A control has one shadow, so it shows no drop shadow while it has the ring.
+- There is no `backdrop-filter` yet: the `.sidebar` class of Harbor is a half-transparent color.
+- The "open" state is the class `.open`, not a pseudo-class.
+- A part template is made when the part is made. Parts that exist do not get a template that is defined later.
+- A few parts that the widgets make without the shared helpers have no `::part()` name yet (rows of the property grid made for groups, the `dialog-backdrop`). Their type names and classes work.
+- The width of the code editor's minimap is fixed.

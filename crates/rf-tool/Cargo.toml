@@ -1,0 +1,10 @@
+[package]
+name = "rf-tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What developer tools that live in an app share (the profiler, the inspector): the three places a tool is shown, its own UI, and who gets the input"
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+rf-trace = { path = "../rf-trace" }

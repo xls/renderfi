@@ -1,0 +1,42 @@
+/* Colors and base font from SCENARIOS.md, shared by every page. */
+:root {
+  --bg: #1d1f23;
+  --text: #d8dbe0;
+  --panel: #26282d;
+  --line: #3a3d44;
+  --accent: #4a8cff;
+  --error: #e5534b;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  width: 1280px;
+  height: 800px;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: sans-serif;
+  font-size: 13px;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+button {
+  padding: 4px 12px;
+}
+button:disabled {
+  opacity: 0.5;
+}
+input {
+  padding: 0 4px;
+  outline: none;
+}

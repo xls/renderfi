@@ -7,4 +7,8 @@
 !docs/*.png
 !crates/rf-image/tests/data/*.png
 __pycache__/
+examples/swift/.build/
 /third_party/unicode/
+
+# fatmap is cloned by scripts/bootstrap.sh (pinned in third_party/fatmap.lock)
+/third_party/fatmap/

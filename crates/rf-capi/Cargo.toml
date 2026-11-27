@@ -13,3 +13,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 renderfi = { path = "../renderfi" }
 rf-widgets = { path = "../rf-widgets" }
 rf-trace = { path = "../rf-trace" }
+rf-util = { path = "../rf-util" }
+rf-lsp = { path = "../rf-lsp" }
+rf-app = { path = "../rf-app" }
+rf-platform = { path = "../rf-platform" }
+
+[dev-dependencies]
+# The document tests sign a bundle.
+rf-bundle = { path = "../rf-bundle" }

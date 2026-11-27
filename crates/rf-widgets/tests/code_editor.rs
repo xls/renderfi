@@ -6,7 +6,7 @@ mod common;
 
 use common::{Test, WidgetTest};
 use renderfi::{Key, Modifiers, NodeId};
-use rf_testkit::{Golden, Tolerance};
+use rf_testkit::Golden;
 use rf_widgets::code::{self, CodeEvent, Completions, CompletionItem, CompletionKind, Diagnostic, FindOptions, Marker, MarkerKind, Pos, Severity, SignatureHelp, TextEdit};
 use std::path::PathBuf;
 
@@ -220,7 +220,9 @@ fn styled_editor(light: bool) -> Test {
 fn golden_dark_and_light() {
     for (light, name) in [(false, "code-editor-dark"), (true, "code-editor-light")] {
         let mut t = styled_editor(light);
-        t.expect_screenshot_of(&rf_testkit::id("ed"), &golden(), name, Tolerance::new(8, 40));
+        // the tree dump and a hash of the pixels (a PNG goes to out/golden only on a mismatch)
+        let picture = t.screenshot_of(&rf_testkit::id("ed"));
+        golden().check(name).text("txt", &t.ui.dump_tree()).hash(&picture).finish();
     }
 }
 

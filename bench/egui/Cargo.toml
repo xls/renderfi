@@ -1,0 +1,17 @@
+[package]
+name = "bench-egui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Not part of the parent workspace.
+[workspace]
+
+[dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

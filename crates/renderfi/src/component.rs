@@ -1,0 +1,1216 @@
+//! Markup components: a node type made in markup.
+//!
+//! ```html
+//! <component name="card" props="title image subtitle='' count:int=0" actions="visit" role="group">
+//!   <style scoped> :host { padding: 12 } .title { font-weight: bold } </style>
+//!   <image src="{image}"/>
+//!   <text class="title">{title}</text>
+//!   <text part="subtitle">{subtitle}</text>
+//!   <slot/>
+//!   <slot name="actions"><text>No actions</text></slot>
+//!   <button on-click="@visit">Visit</button>
+//! </component>
+//! ```
+//!
+//! - **A real type.** Defining a component registers a node type (like
+//!   `Context::add_type`): its props are reflected properties with kinds
+//!   and defaults, `on-<action>` properties carry its actions, and other
+//!   attributes of `<component>` (`role`, `focusable`, `class`...) are new
+//!   defaults of the base type (`base`, `box` by default). CSS selectors,
+//!   tools, accessibility and tests see `card` like any other type.
+//! - **A prototype.** The template is built once, into a list of prepared
+//!   nodes (types and converted properties). Making an instance copies
+//!   that list (`Context::create_prepared`): nothing is parsed or checked.
+//! - **Bindings.** `{prop}` in attributes and text, also inside a longer
+//!   value (`src="icons/{name}.svg"`). Each binding knows the props it
+//!   reads (a bit mask); a change of a prop sets only those properties.
+//! - **Slots.** The children written inside `<card>...</card>` stay the
+//!   page's nodes (their styles come from the page's sheets) and are moved
+//!   to the place of the `<slot>` with their `slot` name. A slot with no
+//!   children shows its fallback content. There is no slot node: the
+//!   children take the slot's place in its parent.
+//! - **Scoped style.** Nodes of the template have `Node::host` set to the
+//!   instance; `<style scoped>` sheets have the type id as their scope, and
+//!   rf-markup's cascade keeps the two worlds apart (see `matches_in_scope`).
+//! - **Actions.** `on-click="@visit"` inside the template sends the value
+//!   of the instance's `on-visit` property, with the instance as the node.
+//!
+//! Instances are made by markup, by `Ui::add`, and at the next `update`
+//! for nodes made any other way (transactions, the C API). Changes of
+//! props from anywhere are applied at once by `Ui::set` and else at the
+//! next `update`.
+
+use crate::input::Action;
+use crate::{Diagnostic, Error, NodeId, Ui, Value, atoms};
+use rf_core::{Atom, Kind, PropDesc, TypeId};
+use rf_markup::{Attr, AttrValue, Document, NodeKind, Pos};
+use rf_util::FastMap;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Deepest nesting of components inside components (a guard against a
+/// component that uses itself through others).
+const MAX_DEPTH: u32 = 32;
+
+/// A piece of a bound value: text as written, or the value of a prop.
+#[derive(Clone, Debug, PartialEq)]
+enum Piece {
+    Text(Box<str>),
+    Prop(u8),
+}
+
+/// One node of a prototype.
+struct PNode {
+    ty: TypeId,
+    /// Converted and sorted, ready for `Context::create_prepared`.
+    props: Vec<(Atom, Value)>,
+    children: Vec<PItem>,
+    /// Data bindings (`attr={path}`) to make again for each instance.
+    data: Vec<(Atom, Box<str>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PItem {
+    Node(u32),
+    Slot(u32),
+}
+
+struct PSlot {
+    /// "" for the default slot.
+    name: Box<str>,
+    fallback: Vec<PItem>,
+}
+
+struct PBinding {
+    node: u32,
+    prop: Atom,
+    pieces: Box<[Piece]>,
+    /// The props it reads, one bit each.
+    mask: u64,
+}
+
+/// A defined component.
+pub(crate) struct Def {
+    name: String,
+    ty: TypeId,
+    /// The props in declaration order (bit `i` of a mask is `props[i]`).
+    props: Vec<Atom>,
+    /// Action names and their `on-<name>` properties.
+    actions: Vec<(Box<str>, Atom)>,
+    /// Prototype nodes, parents before children.
+    nodes: Vec<PNode>,
+    /// The template's top level: the children of an instance.
+    roots: Vec<PItem>,
+    slots: Vec<PSlot>,
+    bindings: Vec<PBinding>,
+    /// Prototype nodes that have a slot among their children.
+    slot_parents: Vec<u32>,
+    /// Prototype nodes that are components themselves.
+    nested: Vec<u32>,
+    /// The file it came from (hot reload); None for markup given in code.
+    file: Option<String>,
+}
+
+/// One instance: a node of a component type with its template made.
+struct Instance {
+    def: Arc<Def>,
+    /// The node made for each prototype node.
+    nodes: Vec<NodeId>,
+    /// The props as last applied to the bindings.
+    values: Vec<Value>,
+    /// The children given to the instance (the page's nodes), in order.
+    light: Vec<NodeId>,
+    /// Per slot: the light children in it.
+    assigned: Vec<Vec<NodeId>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Components {
+    defs: HashMap<TypeId, Arc<Def>>,
+    instances: FastMap<NodeId, Instance>,
+    /// light child -> its instance
+    owner: FastMap<NodeId, NodeId>,
+    /// While a prototype is built: (markup node index, node made for it).
+    pub(crate) record: Option<Vec<(usize, NodeId)>>,
+    /// Types named by a `<link rel="component">` whose file has not
+    /// arrived: type -> file.
+    waiting: HashMap<TypeId, String>,
+    /// Attributes of nodes of a waiting type that the type does not have yet.
+    stash: FastMap<NodeId, Vec<Attr>>,
+    /// Instances being made inside instances (a guard, see MAX_DEPTH).
+    depth: u32,
+}
+
+impl Components {
+    /// Is `ty` a component whose template is known?
+    pub(crate) fn is_defined(&self, ty: TypeId) -> bool {
+        !self.defs.is_empty() && self.defs.contains_key(&ty)
+    }
+
+    /// Is `ty` named by a `<link rel="component">` whose file is still loading?
+    pub(crate) fn is_waiting(&self, ty: TypeId) -> bool {
+        !self.waiting.is_empty() && self.waiting.contains_key(&ty)
+    }
+
+    /// Keep an attribute of a node whose type is still loading.
+    pub(crate) fn stash(&mut self, node: NodeId, attr: &Attr) {
+        self.stash.entry(node).or_default().push(attr.clone());
+    }
+}
+
+/// A prop of a `<component props="...">` list.
+struct PropSpec {
+    name: String,
+    /// None: a string, or the kind of the base type's property of that name.
+    /// An enum is `Kind::Enum` with no atoms; its words are in `words`.
+    kind: Option<Kind>,
+    words: Vec<String>,
+    default: Option<String>,
+}
+
+/// What `<component>` says, before anything is registered.
+struct Spec {
+    idx: usize,
+    name: String,
+    base: String,
+    doc: String,
+    props: Vec<PropSpec>,
+    actions: Vec<String>,
+    defaults: Vec<(String, Value)>,
+    /// Markup indices of `<slot>` elements (made boxes) and their names.
+    slots: Vec<(usize, String)>,
+    /// (markup index, attribute or None for text, pieces).
+    bindings: Vec<(usize, Option<String>, Vec<Piece>)>,
+    /// Indices into `Document::stylesheets` of its `<style scoped>` blocks.
+    sheets: Vec<usize>,
+}
+
+fn diag(pos: Pos, message: impl Into<String>) -> Diagnostic {
+    Diagnostic { pos, message: message.into() }
+}
+
+fn valid_name(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// `{name}` pieces of `s`, where `name` is one of `props`. None when `s`
+/// uses no prop (then it is plain text).
+fn pieces(s: &str, props: &[PropSpec]) -> Option<Vec<Piece>> {
+    let mut out = Vec::new();
+    let (mut text, mut any) = (String::new(), false);
+    let mut rest = s;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        let close = after.find('}');
+        let prop = close.and_then(|c| props.iter().position(|p| p.name == after[..c].trim()));
+        match (close, prop) {
+            (Some(c), Some(i)) => {
+                text.push_str(&rest[..open]);
+                if !text.is_empty() {
+                    out.push(Piece::Text(std::mem::take(&mut text).into()));
+                }
+                out.push(Piece::Prop(i as u8));
+                any = true;
+                rest = &after[c + 1..];
+            }
+            _ => {
+                text.push_str(&rest[..open + 1]);
+                rest = after;
+            }
+        }
+    }
+    text.push_str(rest);
+    if !text.is_empty() {
+        out.push(Piece::Text(text.into()));
+    }
+    any.then_some(out)
+}
+
+/// Split `props="title count:int=0 label='a b'"` into specs.
+fn parse_props(src: &str, pos: Pos, errors: &mut Vec<Diagnostic>) -> Vec<PropSpec> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut quote = None;
+    for ch in src.chars() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => cur.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(ch);
+                cur.push('\u{0}'); // marks "a default was written", even an empty one
+            }
+            (None, c) if c.is_whitespace() => {
+                if !cur.is_empty() {
+                    tokens.push(std::mem::take(&mut cur));
+                }
+            }
+            (None, c) => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    let mut out: Vec<PropSpec> = Vec::new();
+    for t in tokens {
+        let (head, default) = match t.split_once('=') {
+            Some((h, d)) => (h.to_string(), Some(d.replace('\u{0}', ""))),
+            None => (t.replace('\u{0}', ""), None),
+        };
+        let (name, kind) = match head.split_once(':') {
+            Some((n, k)) => (n.trim().to_string(), Some(k.trim().to_string())),
+            None => (head.trim().to_string(), None),
+        };
+        if !valid_name(&name) {
+            errors.push(diag(pos, format!("props: '{name}' is not a property name (lowercase letters, digits and '-')")));
+            continue;
+        }
+        if out.iter().any(|p| p.name == name) {
+            errors.push(diag(pos, format!("props: '{name}' is there twice")));
+            continue;
+        }
+        let kind = match kind.as_deref() {
+            None => None,
+            Some("string") => Some(Kind::String),
+            Some("int") => Some(Kind::Int),
+            Some("float") | Some("number") => Some(Kind::Float),
+            Some("bool") => Some(Kind::Bool),
+            Some("color") => Some(Kind::Color),
+            Some("length") => Some(Kind::Length),
+            Some("edges") => Some(Kind::Edges),
+            Some(k) if k.starts_with("enum(") && k.ends_with(')') => Some(Kind::Enum(Vec::new())),
+            Some(k) => {
+                errors.push(diag(pos, format!("props: {name}: unknown kind '{k}'; use string, int, float, bool, color, length, edges or enum(a|b)")));
+                continue;
+            }
+        };
+        // the words become atoms when the type is registered
+        let words: Vec<String> = match (&kind, head.split_once(':')) {
+            (Some(Kind::Enum(_)), Some((_, k))) => k.trim()[5..k.trim().len() - 1].split('|').map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect(),
+            _ => Vec::new(),
+        };
+        if matches!(kind, Some(Kind::Enum(_))) && words.is_empty() {
+            errors.push(diag(pos, format!("props: {name}: enum() needs words, like enum(small|large)")));
+            continue;
+        }
+        out.push(PropSpec { name, kind, default, words });
+    }
+    if out.len() > 64 {
+        errors.push(diag(pos, "a component has at most 64 props"));
+        out.truncate(64);
+    }
+    out
+}
+
+/// A value as text, for a binding inside a longer value or a text.
+fn value_text(ui: &Ui, v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.to_string(),
+        other => crate::frame::fmt_value(&ui.ctx, other),
+    }
+}
+
+impl Ui {
+    // ---- defining ------------------------------------------------------------
+
+    /// Define the components in `src` (markup with one or more
+    /// `<component>` elements; other elements are ignored, `<style>`
+    /// blocks outside components become a stylesheet). Each is a node type
+    /// from now on. Defining a name again replaces it: instances that exist
+    /// are made again from the new template, and keep their props and the
+    /// children they were given. Returns the types.
+    pub fn load_components(&mut self, src: &str) -> Result<Vec<TypeId>, Vec<Diagnostic>> {
+        self.load_components_from(src, None)
+    }
+
+    /// Like [`Ui::load_components`], from an asset file. From a folder the
+    /// file is watched: when it changes, its components are defined again
+    /// and every instance is made again in place. A URL loads without
+    /// blocking and returns no types; markup that names its components with
+    /// `<link rel="component" href="..." name="...">` can use them at once
+    /// (instances are made when the file arrives).
+    pub fn load_components_file(&mut self, path: &str) -> Result<Vec<TypeId>, Vec<Diagnostic>> {
+        let start = Pos { line: 1, col: 1 };
+        let path = crate::assets::resolve(None, path).map_err(|e| vec![diag(start, e)])?;
+        self.components_file(&path, &[], start).map_err(|e| vec![diag(start, e)])
+    }
+
+    /// The component types, in no special order.
+    pub fn components(&self) -> Vec<TypeId> {
+        self.components.defs.keys().copied().collect()
+    }
+
+    /// The type of the component `name`, when it is defined.
+    pub fn component_type(&self, name: &str) -> Option<TypeId> {
+        let ty = self.ctx.registry().find(self.ctx.lookup_atom(name)?)?;
+        self.components.is_defined(ty).then_some(ty)
+    }
+
+    /// The component instance whose template made `node` (None for a node
+    /// that is not inside a component).
+    pub fn component_host(&self, node: NodeId) -> Option<NodeId> {
+        let h = self.ctx.node(node)?.host;
+        (!h.is_null()).then_some(h)
+    }
+
+    /// The node inside instance `host` that has `part="name"`.
+    pub fn component_part(&self, host: NodeId, name: &str) -> Option<NodeId> {
+        let inst = self.components.instances.get(&host)?;
+        inst.nodes.iter().copied().find(|&n| {
+            self.ctx.get_set(n, atoms::PART).and_then(Value::as_str).is_some_and(|p| p.split_ascii_whitespace().any(|x| x == name))
+        })
+    }
+
+    /// The light children of instance `host` (the ones written inside it in
+    /// markup, or added later), in order, wherever their slots put them.
+    pub fn component_children(&self, host: NodeId) -> Vec<NodeId> {
+        self.components.instances.get(&host).map(|i| i.light.clone()).unwrap_or_default()
+    }
+
+    /// Number of live component instances (tests, the inspector).
+    pub fn component_instance_count(&self) -> usize {
+        self.components.instances.len()
+    }
+
+    /// The file component type `ty` was defined in (None: markup given in
+    /// code, or not a component). For tools that open the source.
+    pub fn component_file(&self, ty: TypeId) -> Option<&str> {
+        self.components.defs.get(&ty)?.file.as_deref()
+    }
+
+    pub(crate) fn load_components_from(&mut self, src: &str, file: Option<&str>) -> Result<Vec<TypeId>, Vec<Diagnostic>> {
+        let in_file = |mut d: Vec<Diagnostic>| {
+            if let Some(f) = file {
+                d.iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
+            }
+            d
+        };
+        let mut doc = rf_markup::parse_document(src).map_err(in_file)?;
+        let types = self.take_components(&mut doc, file).map_err(in_file)?;
+        // plain <style> blocks of a components file are a global sheet
+        if !doc.stylesheets.is_empty() {
+            let slot = format!("components:{}", file.unwrap_or("code"));
+            let owner = self.ctx.root().unwrap_or_default();
+            self.markup_sheets(slot, std::mem::take(&mut doc.stylesheets), file, owner);
+        }
+        Ok(types)
+    }
+
+    /// Load the components of file `path` (resolved). `names`: the names
+    /// a `<link>` promised, usable before an async file arrives.
+    fn components_file(&mut self, path: &str, names: &[(String, Pos)], pos: Pos) -> Result<Vec<TypeId>, String> {
+        use crate::assets::{Got, Use, Waiter};
+        match self.assets.fetch(path, Waiter::Components) {
+            Got::Now(b) => {
+                let r = self.load_components_from(&String::from_utf8_lossy(&b), Some(path));
+                if self.assets.is_sync(path) {
+                    self.watch_file(path, Use::Components);
+                }
+                r.map_err(|d| d.iter().map(|d| format!("{}: {}", d.pos, d.message)).collect::<Vec<_>>().join("; "))
+            }
+            Got::Later => {
+                for (name, _) in names {
+                    self.placeholder_type(name, path, pos)?;
+                }
+                Ok(Vec::new())
+            }
+            Got::Err(e) => Err(e),
+        }
+    }
+
+    /// A type for a component whose file has not arrived, so markup can
+    /// use it now: a plain box until the file defines it.
+    fn placeholder_type(&mut self, name: &str, path: &str, _pos: Pos) -> Result<(), String> {
+        if let Some(ty) = self.ctx.registry().find(self.ctx.intern(name)) {
+            if !self.components.is_defined(ty) && !self.components.is_waiting(ty) {
+                return Err(format!("<link rel=\"component\">: '{name}' is a type already"));
+            }
+            if self.components.is_waiting(ty) {
+                return Ok(());
+            }
+            return Ok(()); // defined already (a reload): keep it
+        }
+        let ty = self.ctx.add_type(name, "box", "A component whose file is still loading.", &[], Vec::new()).map_err(|e| format!("'{name}': {e}"))?;
+        self.components.waiting.insert(ty, path.to_string());
+        Ok(())
+    }
+
+    /// The file of a `<link rel="component">` or `load_components_file`
+    /// arrived from an async source.
+    pub(crate) fn components_arrived(&mut self, path: &str, result: Result<&[u8], &str>) {
+        let r = result.map_err(str::to_string).and_then(|b| {
+            self.load_components_from(&String::from_utf8_lossy(b), Some(path))
+                .map_err(|d| d.iter().map(|d| format!("{}: {}", d.pos, d.message)).collect::<Vec<_>>().join("; "))
+        });
+        if let Err(e) = &r {
+            self.assets_warn(format!("components {path}: {e}"));
+        }
+        // names the file was meant to define and does not
+        let missing: Vec<TypeId> = self.components.waiting.iter().filter(|(_, p)| *p == path).map(|(t, _)| *t).collect();
+        for ty in missing {
+            self.components.waiting.remove(&ty);
+            if r.is_ok() {
+                let name = self.ctx.registry().get(ty).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
+                self.assets_warn(format!("components {path}: the file does not define '{name}'"));
+            }
+        }
+        self.asset_event(match &r {
+            Ok(_) => crate::AssetEvent::Loaded { path: path.to_string() },
+            Err(e) => crate::AssetEvent::Failed { path: path.to_string(), error: e.clone() },
+        });
+    }
+
+    /// A components file changed on disk: define its components again.
+    pub(crate) fn reload_components_file(&mut self, path: &str) {
+        let Some(text) = self.read_asset(path) else { return };
+        if let Err(diags) = self.load_components_from(&String::from_utf8_lossy(&text), Some(path)) {
+            for d in diags {
+                self.assets_warn(format!("{path}:{}: {}", d.pos, d.message.trim_start_matches(&format!("{path}: "))));
+            }
+        }
+    }
+
+    /// Take the `<component>` elements and `<link rel="component">`s out of
+    /// `doc` and define them. The rest of `doc` builds as before.
+    pub(crate) fn take_components(&mut self, doc: &mut Document, file: Option<&str>) -> Result<Vec<TypeId>, Vec<Diagnostic>> {
+        let mut errors = Vec::new();
+        for link in std::mem::take(&mut doc.component_links) {
+            let path = match crate::assets::resolve(file, &link.href) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.assets_warn(crate::assets::at(file, link.pos, format!("<link rel=\"component\">: {e}")));
+                    continue;
+                }
+            };
+            let names = [(link.component_name(), link.pos)];
+            if let Err(e) = self.components_file(&path, &names, link.pos) {
+                self.assets_warn(crate::assets::at(file, link.pos, format!("<link rel=\"component\">: {e}")));
+            }
+        }
+        let comps: Vec<usize> = (0..doc.nodes.len()).filter(|&i| doc.nodes[i].tag() == Some("component")).collect();
+        if comps.is_empty() {
+            return Ok(Vec::new());
+        }
+        // out of the tree: what is left builds as if they were not there
+        for &c in &comps {
+            match doc.nodes[c].parent {
+                Some(p) => doc.nodes[p].children.retain(|&x| x != c),
+                None => doc.roots.retain(|&x| x != c),
+            }
+        }
+        let mut specs = Vec::new();
+        for &c in &comps {
+            if doc.nodes[c].parent.is_some_and(|p| comps.iter().any(|&o| o != c && inside(doc, p, o))) {
+                errors.push(diag(doc.nodes[c].pos, "a <component> cannot be inside another <component>; put it next to it"));
+                continue;
+            }
+            if let Some(s) = self.read_spec(doc, c, &mut errors) {
+                specs.push(s);
+            }
+        }
+        // scoped sheets leave the document's sheets (highest index first)
+        let mut scoped: Vec<(usize, rf_markup::Stylesheet)> = Vec::new();
+        let mut taken: Vec<usize> = doc.scoped.iter().map(|&(s, _)| s).collect();
+        taken.sort_unstable();
+        for &s in taken.iter().rev() {
+            scoped.push((s, doc.stylesheets.remove(s)));
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        // 1. every type first, so templates can use each other
+        let mut types = Vec::new();
+        for s in &specs {
+            match self.register_component_type(s) {
+                Ok(ty) => types.push(ty),
+                Err(e) => errors.push(diag(doc.nodes[s.idx].pos, e)),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        // 2. the prototypes
+        let doc = Arc::new(doc.clone());
+        let mut defs = Vec::new();
+        for (s, &ty) in specs.iter().zip(&types) {
+            match self.build_prototype(&doc, s, ty, file) {
+                Ok(d) => defs.push(d),
+                Err(mut e) => errors.append(&mut e),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        // 3. use them: sheets, then instances that exist
+        for (s, def) in specs.iter().zip(defs) {
+            let mut sheet = rf_markup::Stylesheet::default();
+            for (i, part) in &scoped {
+                if s.sheets.contains(i) {
+                    sheet.rules.extend(part.rules.iter().cloned());
+                    sheet.keyframes.extend(part.keyframes.iter().cloned());
+                }
+            }
+            sheet.scope = def.ty.0;
+            let slot = format!("component:{}", def.name);
+            if sheet.rules.is_empty() && sheet.keyframes.is_empty() {
+                self.remove_stylesheet(&slot);
+            } else {
+                self.set_sheet(&slot, sheet);
+            }
+            self.install_def(def);
+        }
+        Ok(types)
+    }
+
+    /// Read the attributes of `<component>` at `c`, and prepare its
+    /// template in `doc` (slots become boxes, bound attributes are taken out).
+    fn read_spec(&mut self, doc: &mut Document, c: usize, errors: &mut Vec<Diagnostic>) -> Option<Spec> {
+        let pos = doc.nodes[c].pos;
+        let NodeKind::Element { attrs, .. } = &doc.nodes[c].kind else { return None };
+        let first_error = errors.len();
+        let (mut name, mut base, mut doc_text, mut props, mut actions, mut defaults) = (String::new(), "box".to_string(), String::new(), Vec::new(), Vec::new(), Vec::new());
+        for a in attrs {
+            let text = match &a.value {
+                AttrValue::String(s) => Some(s.as_str()),
+                AttrValue::Flag => None,
+                AttrValue::Binding(_) => {
+                    errors.push(diag(a.pos, format!("<component> {}: a binding cannot be a default", a.name)));
+                    continue;
+                }
+            };
+            match (a.name.as_str(), text) {
+                ("name", Some(n)) => name = n.trim().to_string(),
+                ("base", Some(b)) => base = b.trim().to_string(),
+                ("doc", Some(d)) => doc_text = d.to_string(),
+                ("props", Some(p)) => props = parse_props(p, a.pos, errors),
+                ("actions", Some(list)) => {
+                    for act in list.split_whitespace() {
+                        if valid_name(act) && !actions.iter().any(|x| x == act) {
+                            actions.push(act.to_string());
+                        } else {
+                            errors.push(diag(a.pos, format!("actions: '{act}' is not an action name (lowercase letters, digits and '-', once each)")));
+                        }
+                    }
+                }
+                ("style", Some(css)) => {
+                    for decl in css.split(';').map(str::trim).filter(|d| !d.is_empty()) {
+                        match decl.split_once(':') {
+                            Some((k, v)) => defaults.push((k.trim().to_string(), Value::from(v.trim()))),
+                            None => errors.push(diag(a.pos, format!("style: expected `name: value`, found '{decl}'"))),
+                        }
+                    }
+                }
+                (n, Some(v)) => defaults.push((n.to_string(), Value::from(v))),
+                (n, None) => defaults.push((n.to_string(), Value::Bool(true))),
+            }
+        }
+        if !valid_name(&name) {
+            errors.push(diag(pos, format!("<component> needs name=\"...\" (lowercase letters, digits and '-'), found '{name}'")));
+        }
+        let mut spec = Spec { idx: c, name, base, doc: doc_text, props, actions, defaults, slots: Vec::new(), bindings: Vec::new(), sheets: Vec::new() };
+        spec.sheets = doc.scoped.iter().filter(|&&(_, owner)| owner == c).map(|&(s, _)| s).collect();
+        // the template
+        let mut stack: Vec<usize> = doc.nodes[c].children.clone();
+        while let Some(i) = stack.pop() {
+            stack.extend(doc.nodes[i].children.iter().copied());
+            let npos = doc.nodes[i].pos;
+            match &mut doc.nodes[i].kind {
+                NodeKind::Text(t) => {
+                    if let Some(p) = pieces(t, &spec.props) {
+                        spec.bindings.push((i, None, p));
+                    }
+                }
+                NodeKind::Element { tag, attrs } => {
+                    match tag.as_str() {
+                        "slot" => {
+                            let slot_name = attrs.iter().find(|a| a.name == "name").and_then(|a| match &a.value {
+                                AttrValue::String(s) => Some(s.trim().to_string()),
+                                _ => None,
+                            });
+                            if attrs.iter().any(|a| a.name != "name") {
+                                errors.push(diag(npos, "<slot> takes only name=\"...\""));
+                            }
+                            let slot_name = slot_name.unwrap_or_default();
+                            if spec.slots.iter().any(|(_, n)| *n == slot_name) {
+                                errors.push(diag(npos, format!("two slots named '{slot_name}'")));
+                            }
+                            spec.slots.push((i, slot_name));
+                            *tag = "box".into();
+                            attrs.clear();
+                            continue;
+                        }
+                        "include" | "repeat" => {
+                            errors.push(diag(npos, format!("<{tag}> is not supported inside a <component> template yet; pass it in a slot")));
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    let mut keep = Vec::with_capacity(attrs.len());
+                    for a in attrs.drain(..) {
+                        let bound = match &a.value {
+                            AttrValue::String(s) => pieces(s, &spec.props),
+                            AttrValue::Binding(b) => spec.props.iter().position(|p| p.name == b.trim()).map(|i| vec![Piece::Prop(i as u8)]),
+                            AttrValue::Flag => None,
+                        };
+                        match bound {
+                            Some(p) => spec.bindings.push((i, Some(a.name.clone()), p)),
+                            None => keep.push(a),
+                        }
+                    }
+                    *attrs = keep;
+                }
+            }
+        }
+        spec.slots.sort_by_key(|(i, _)| *i); // document order
+        (errors.len() == first_error).then_some(spec)
+    }
+
+    /// Register (or register again) the node type of a component.
+    fn register_component_type(&mut self, s: &Spec) -> Result<TypeId, String> {
+        let name_atom = self.ctx.intern(&s.name);
+        if let Some(ty) = self.ctx.registry().find(name_atom)
+            && !self.components.is_defined(ty)
+            && !self.components.is_waiting(ty)
+        {
+            return Err(format!("<component name=\"{}\">: there is a type of that name already", s.name));
+        }
+        let base_ty = self.ctx.registry().find(self.ctx.intern(&s.base)).ok_or_else(|| format!("<component base=\"{}\">: no such type", s.base))?;
+        if self.components.is_defined(base_ty) || self.ctx.registry().find(name_atom).is_some_and(|t| self.ctx.registry().is_a(base_ty, t)) {
+            return Err(format!("<component base=\"{}\">: a component cannot derive from a component", s.base));
+        }
+        let base = self.ctx.registry().get(base_ty).cloned().ok_or("no base type")?;
+        let mut descs = Vec::new();
+        let mut defaults: Vec<(String, Value)> = Vec::new();
+        for p in &s.props {
+            let mut kind = p.kind.clone();
+            if let Some(Kind::Enum(_)) = &kind {
+                kind = Some(Kind::Enum(p.words.iter().map(|w| self.ctx.intern(w)).collect()));
+            }
+            if let Some(info) = base.property(self.ctx.intern(&p.name)) {
+                // a property every node has (label, color...): the prop is that property
+                if kind.as_ref().is_some_and(|k| *k != info.kind) {
+                    return Err(format!("props: '{}' is a {} property of {} already", p.name, info.kind.name(), s.base));
+                }
+                if let Some(d) = &p.default {
+                    defaults.push((p.name.clone(), Value::from(d.as_str())));
+                }
+                continue;
+            }
+            let kind = kind.unwrap_or(Kind::String);
+            let default = match (&p.default, &kind) {
+                (Some(d), _) => Value::from(d.as_str()),
+                (None, Kind::String) => Value::from(""),
+                (None, Kind::Int) => Value::Int(0),
+                (None, Kind::Float) => Value::Float(0.0),
+                (None, Kind::Bool) => Value::Bool(false),
+                (None, Kind::Color) => Value::Color(0),
+                (None, Kind::Length) => Value::Length(rf_core::Length::AUTO),
+                (None, Kind::Edges) => Value::Edges([0.0; 4]),
+                (None, Kind::Enum(words)) => words.first().map_or(Value::Null, |a| Value::Atom(*a)),
+            };
+            descs.push(PropDesc::new(&p.name, kind, default).with_category("Component").with_doc(&format!("A prop of the {} component.", s.name)));
+        }
+        for a in &s.actions {
+            let prop = format!("on-{a}");
+            if base.property(self.ctx.intern(&prop)).is_none() {
+                descs.push(PropDesc::new(&prop, Kind::String, "").with_category("Events").with_doc(&format!("Action name sent when the {} component sends '{a}'.", s.name)));
+            }
+        }
+        defaults.extend(s.defaults.iter().cloned());
+        let refs: Vec<(&str, Value)> = defaults.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        let doc = if s.doc.is_empty() { format!("The {} component (markup).", s.name) } else { s.doc.clone() };
+        let events = s.actions.iter().map(|a| rf_core::EventDesc { name: a.clone(), handler: format!("on-{a}"), payload: None, doc: format!("Sent by the {} component.", s.name) }).collect();
+        let ty = self.ctx.add_type_with_events(&s.name, &s.base, &doc, &refs, descs, events).map_err(|e| match e {
+            Error::UnknownProperty => format!("<component name=\"{}\">: an attribute is not a property of {} (attributes other than name, base, doc, props and actions are defaults of the base type's properties)", s.name, s.base),
+            e => format!("<component name=\"{}\">: {e}", s.name),
+        })?;
+        self.ctx.set_component_type(ty, true);
+        self.native.get_mut().types_changed();
+        Ok(ty)
+    }
+
+    /// Build the template of `s` once and keep it as prepared nodes.
+    fn build_prototype(&mut self, doc: &Arc<Document>, s: &Spec, ty: TypeId, file: Option<&str>) -> Result<Def, Vec<Diagnostic>> {
+        let temp = self.ctx.create(atoms::BOX).map_err(|e| vec![diag(doc.nodes[s.idx].pos, e.to_string())])?;
+        let (mut errors, mut created) = (Vec::new(), Vec::new());
+        let saved = self.components.record.replace(Vec::new());
+        self.build_children(doc, s.idx, temp, &mut errors, &mut created);
+        let record = std::mem::replace(&mut self.components.record, saved).unwrap_or_default();
+        let result = if errors.is_empty() { self.snapshot(s, ty, temp, &record, file) } else { Err(errors) };
+        let _ = self.ctx.destroy(temp);
+        for n in created {
+            let _ = self.ctx.destroy(n); // (nodes not under temp, if any)
+        }
+        result.map_err(|mut e| {
+            if let Some(f) = doc.file_of(s.idx) {
+                e.iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
+            }
+            e
+        })
+    }
+
+    /// Turn the built template under `temp` into a prototype.
+    fn snapshot(&mut self, s: &Spec, ty: TypeId, temp: NodeId, record: &[(usize, NodeId)], file: Option<&str>) -> Result<Def, Vec<Diagnostic>> {
+        let node_of = |doc_idx: usize| record.iter().find(|(d, _)| *d == doc_idx).map(|(_, n)| *n);
+        let slot_of: HashMap<NodeId, u32> = s.slots.iter().enumerate().filter_map(|(k, (d, _))| node_of(*d).map(|n| (n, k as u32))).collect();
+        let mut def = Def {
+            name: s.name.clone(),
+            ty,
+            props: s.props.iter().map(|p| self.ctx.intern(&p.name)).collect(),
+            actions: s.actions.iter().map(|a| (a.as_str().into(), self.ctx.intern(&format!("on-{a}")))).collect(),
+            nodes: Vec::new(),
+            roots: Vec::new(),
+            slots: s.slots.iter().map(|(_, n)| PSlot { name: n.as_str().into(), fallback: Vec::new() }).collect(),
+            bindings: Vec::new(),
+            slot_parents: Vec::new(),
+            nested: Vec::new(),
+            file: file.map(str::to_string),
+        };
+        // data bindings of the template's nodes, to make again per instance
+        let mut index: HashMap<NodeId, u32> = HashMap::new();
+        let top = self.ctx.node(temp).map(|n| n.children.clone()).unwrap_or_default();
+        let mut roots = Vec::new();
+        for n in top {
+            roots.push(self.snap_node(&mut def, n, &slot_of, &mut index));
+        }
+        def.roots = roots;
+        let data = self.data_bindings_of(&index);
+        for (n, prop, path) in data {
+            def.nodes[index[&n] as usize].data.push((prop, path.into()));
+        }
+        for (d, attr, p) in &s.bindings {
+            let Some(n) = node_of(*d) else { continue };
+            let Some(&pn) = index.get(&n) else { continue };
+            let prop = match attr {
+                Some(a) => self.ctx.intern(a),
+                None => atoms::TEXT,
+            };
+            if self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
+                let tag = self.ctx.type_info(n).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
+                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\">: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
+            }
+            let mask = p.iter().fold(0u64, |m, x| if let Piece::Prop(i) = x { m | 1 << i } else { m });
+            def.bindings.push(PBinding { node: pn, prop, pieces: p.clone().into(), mask });
+        }
+        for (i, pn) in def.nodes.iter().enumerate() {
+            if pn.children.iter().any(|c| matches!(c, PItem::Slot(_))) {
+                def.slot_parents.push(i as u32);
+            }
+            if pn.ty == ty {
+                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\"> uses itself", s.name))]);
+            }
+            if self.components.is_defined(pn.ty) || self.components.is_waiting(pn.ty) {
+                def.nested.push(i as u32);
+            }
+        }
+        Ok(def)
+    }
+
+    fn snap_node(&self, def: &mut Def, n: NodeId, slot_of: &HashMap<NodeId, u32>, index: &mut HashMap<NodeId, u32>) -> PItem {
+        let node = self.ctx.node(n).expect("a node just built");
+        let children = node.children.clone();
+        if let Some(&k) = slot_of.get(&n) {
+            let fallback = children.iter().map(|&c| self.snap_node(def, c, slot_of, index)).collect();
+            def.slots[k as usize].fallback = fallback;
+            return PItem::Slot(k);
+        }
+        let i = def.nodes.len() as u32;
+        index.insert(n, i);
+        def.nodes.push(PNode { ty: node.ty, props: node.props.clone(), children: Vec::new(), data: Vec::new() });
+        let items = children.iter().map(|&c| self.snap_node(def, c, slot_of, index)).collect();
+        def.nodes[i as usize].children = items;
+        PItem::Node(i)
+    }
+
+    /// Use a new definition: instances of an older one are made again.
+    fn install_def(&mut self, def: Def) {
+        let def = Arc::new(def);
+        let ty = def.ty;
+        self.components.waiting.remove(&ty);
+        self.components.defs.insert(ty, def);
+        // existing instances (hot reload), then nodes made before the type was known
+        let old: Vec<NodeId> = self.components.instances.iter().filter(|(_, i)| i.def.ty == ty).map(|(n, _)| *n).collect();
+        for host in old {
+            self.remake_instance(host);
+        }
+        let bare: Vec<NodeId> = self.ctx.tree().iter().filter(|n| n.ty == ty && !self.components.instances.contains_key(&n.id)).map(|n| n.id).collect();
+        for host in bare {
+            self.unstash(host);
+            self.component_attach(host);
+        }
+    }
+
+    /// Apply the attributes a node of a waiting type could not take.
+    fn unstash(&mut self, node: NodeId) {
+        let Some(attrs) = self.components.stash.remove(&node) else { return };
+        for a in attrs {
+            if let Err(e) = self.apply_attr(node, &a) {
+                let msg = self.explain_attr_error(node, &a.name, &e);
+                self.assets_warn(format!("{}: {msg}", a.pos));
+            }
+        }
+    }
+
+    // ---- instances -----------------------------------------------------------
+
+    /// Make the template of the component node `host`. Its children so
+    /// far are the light children (they go to the slots).
+    pub(crate) fn component_attach(&mut self, host: NodeId) {
+        let Some(ty) = self.ctx.node(host).map(|n| n.ty) else { return };
+        let Some(def) = self.components.defs.get(&ty).cloned() else { return };
+        if self.components.record.is_some() || self.components.instances.contains_key(&host) {
+            return; // a prototype is being built, or done already
+        }
+        if self.components.depth >= MAX_DEPTH {
+            self.frame.warn(format!("component '{}': components nested more than {MAX_DEPTH} deep (does it use itself?)", def.name));
+            return;
+        }
+        self.components.depth += 1;
+        let light = self.ctx.node(host).map(|n| n.children.clone()).unwrap_or_default();
+        for &c in &light {
+            let _ = self.ctx.detach(c);
+        }
+        // copy the prototype
+        let mut nodes = Vec::with_capacity(def.nodes.len());
+        for p in &def.nodes {
+            match self.ctx.create_prepared(p.ty, p.props.clone(), host) {
+                Ok(n) => nodes.push(n),
+                Err(_) => nodes.push(NodeId::NULL),
+            }
+        }
+        for (i, p) in def.nodes.iter().enumerate() {
+            for item in &p.children {
+                if let PItem::Node(c) = item {
+                    let _ = self.ctx.append_child(nodes[i], nodes[*c as usize]);
+                }
+            }
+            for (prop, path) in &p.data {
+                let name = self.ctx.atom_name(*prop).unwrap_or_default();
+                let _ = self.bind(nodes[i], &name, path);
+            }
+        }
+        for &c in &light {
+            self.components.owner.insert(c, host);
+        }
+        let values = def.props.iter().map(|&a| self.ctx.get(host, a).unwrap_or(Value::Null)).collect();
+        let inst = Instance { def: def.clone(), nodes, values, light, assigned: vec![Vec::new(); def.slots.len()] };
+        self.components.instances.insert(host, inst);
+        self.distribute(host);
+        self.apply_bindings(host, u64::MAX);
+        let nested: Vec<NodeId> = def.nested.iter().map(|&i| self.components.instances[&host].nodes[i as usize]).collect();
+        for n in nested {
+            self.component_attach(n);
+        }
+        self.components.depth -= 1;
+    }
+
+    /// Put the light children of `host` in their slots, and every slot's
+    /// content (or fallback) in its place.
+    fn distribute(&mut self, host: NodeId) {
+        let Some(inst) = self.components.instances.get_mut(&host) else { return };
+        let def = inst.def.clone();
+        let ctx = &self.ctx;
+        inst.light.retain(|&c| ctx.node(c).is_some());
+        for a in inst.assigned.iter_mut() {
+            a.clear();
+        }
+        for &c in &inst.light {
+            let name = ctx.get_set(c, atoms::SLOT).and_then(Value::as_str).unwrap_or("");
+            if let Some(k) = def.slots.iter().position(|s| &*s.name == name) {
+                inst.assigned[k].push(c);
+            }
+        }
+        // the places: the instance, and template nodes with slots
+        let mut places = vec![(host, self.expand(&def.roots, host))];
+        for &p in &def.slot_parents {
+            let parent = self.components.instances[&host].nodes[p as usize];
+            places.push((parent, self.expand(&def.nodes[p as usize].children, host)));
+        }
+        // light children in no slot are not shown
+        let unshown: Vec<NodeId> = {
+            let inst = &self.components.instances[&host];
+            inst.light.iter().copied().filter(|c| !inst.assigned.iter().any(|a| a.contains(c))).collect()
+        };
+        for c in unshown {
+            let _ = self.ctx.detach(c);
+        }
+        for (parent, want) in places {
+            self.place_children(parent, &want);
+        }
+    }
+
+    /// The nodes `items` stand for in instance `host`.
+    fn expand(&self, items: &[PItem], host: NodeId) -> Vec<NodeId> {
+        let inst = &self.components.instances[&host];
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            match *item {
+                PItem::Node(i) => out.push(inst.nodes[i as usize]),
+                PItem::Slot(k) if inst.assigned[k as usize].is_empty() => out.extend(self.expand(&inst.def.slots[k as usize].fallback, host)),
+                PItem::Slot(k) => out.extend(&inst.assigned[k as usize]),
+            }
+        }
+        out
+    }
+
+    /// Make the children of `parent` exactly `want`, moving as little as possible.
+    fn place_children(&mut self, parent: NodeId, want: &[NodeId]) {
+        let have = self.ctx.node(parent).map(|n| n.children.clone()).unwrap_or_default();
+        if have == want {
+            return;
+        }
+        for c in have {
+            if !want.contains(&c) {
+                let _ = self.ctx.detach(c);
+            }
+        }
+        for (i, &n) in want.iter().enumerate() {
+            if self.ctx.node(parent).and_then(|p| p.children.get(i)) != Some(&n) {
+                let _ = self.ctx.insert_child(parent, i, n);
+            }
+        }
+    }
+
+    /// Set the bound properties of instance `host` that read a prop in `mask`.
+    fn apply_bindings(&mut self, host: NodeId, mask: u64) {
+        let Some(inst) = self.components.instances.get(&host) else { return };
+        let def = inst.def.clone();
+        let mut sets = Vec::new();
+        for b in def.bindings.iter().filter(|b| b.mask & mask != 0) {
+            let node = inst.nodes[b.node as usize];
+            let value = match &*b.pieces {
+                [Piece::Prop(i)] => inst.values[*i as usize].clone(),
+                pieces => {
+                    let mut s = String::new();
+                    for p in pieces {
+                        match p {
+                            Piece::Text(t) => s.push_str(t),
+                            Piece::Prop(i) => s.push_str(&value_text(self, &inst.values[*i as usize])),
+                        }
+                    }
+                    Value::from(s)
+                }
+            };
+            sets.push((node, b.prop, value));
+        }
+        for (node, prop, value) in sets {
+            self.set_bound(node, prop, value);
+        }
+    }
+
+    /// Set a bound property; a value of another kind is tried as text
+    /// (an int prop shown in a text).
+    fn set_bound(&mut self, node: NodeId, prop: Atom, value: Value) {
+        let r = match self.ctx.set(node, prop, value.clone()) {
+            Err(Error::TypeMismatch { .. }) if value.as_str().is_none() => {
+                let text = value_text(self, &value);
+                self.ctx.set(node, prop, text)
+            }
+            r => r,
+        };
+        if let Err(e) = r {
+            let name = self.ctx.atom_name(prop).unwrap_or_default();
+            self.frame.warn(format!("component binding {name}: {e}"));
+        }
+        if self.components.instances.contains_key(&node) {
+            self.sync_component(node);
+        }
+    }
+
+    /// Show the props of instance `host` in its bound nodes, and put new
+    /// children of it in their slots. Cheap when nothing changed.
+    pub(crate) fn sync_component(&mut self, host: NodeId) {
+        let Some(inst) = self.components.instances.get_mut(&host) else { return };
+        let def = inst.def.clone();
+        let mut mask = 0u64;
+        for (i, &a) in def.props.iter().enumerate() {
+            let v = self.ctx.get(host, a).unwrap_or(Value::Null);
+            if inst.values[i] != v {
+                inst.values[i] = v;
+                mask |= 1 << i;
+            }
+        }
+        if mask != 0 {
+            self.apply_bindings(host, mask);
+        }
+        // children added to the instance in code are light children
+        let want = self.expand(&def.roots, host);
+        let have = self.ctx.node(host).map(|n| n.children.clone()).unwrap_or_default();
+        if have != want {
+            let inst = self.components.instances.get_mut(&host).expect("an instance");
+            for c in have {
+                if !want.contains(&c) && !inst.nodes.contains(&c) && !inst.light.contains(&c) {
+                    inst.light.push(c);
+                    self.components.owner.insert(c, host);
+                }
+            }
+            self.distribute(host);
+        }
+    }
+
+    /// At the start of `update`: make the templates of new component
+    /// nodes, show changed props, refill slots whose children went away,
+    /// forget instances that were destroyed. No cost without components.
+    pub(crate) fn sync_components(&mut self) {
+        if self.components.defs.is_empty() {
+            return;
+        }
+        let tree = self.ctx.tree();
+        let reg = self.ctx.registry();
+        let mut hosts = Vec::new();
+        let mut fresh = Vec::new();
+        for &n in tree.changed() {
+            let Some(node) = tree.get(n) else { continue };
+            if self.components.instances.contains_key(&n) {
+                hosts.push(n);
+            } else if reg.get(node.ty).is_some_and(|t| t.component) && self.components.defs.contains_key(&node.ty) {
+                fresh.push(n);
+            }
+        }
+        let mut gone = Vec::new();
+        let mut refill = Vec::new();
+        for &d in tree.detached() {
+            if self.components.instances.contains_key(&d) && !tree.contains(d) {
+                gone.push(d);
+            } else if let Some(&host) = self.components.owner.get(&d) {
+                refill.push(host);
+            }
+        }
+        for host in gone {
+            self.drop_instance(host);
+        }
+        for n in fresh {
+            self.component_attach(n);
+        }
+        refill.sort_unstable();
+        refill.dedup();
+        for host in refill {
+            self.refill(host);
+        }
+        for host in hosts {
+            self.sync_component(host);
+        }
+    }
+
+    /// Light children of `host` may have been destroyed or moved away by
+    /// the app: forget them, and show fallbacks where slots are empty now.
+    fn refill(&mut self, host: NodeId) {
+        let Some(inst) = self.components.instances.get(&host) else { return };
+        let ctx = &self.ctx;
+        let ours = |p: NodeId| p == host || ctx.node(p).is_some_and(|n| n.host == host);
+        let mut lost = Vec::new();
+        for &c in &inst.light {
+            let shown = inst.assigned.iter().any(|a| a.contains(&c));
+            let keep = match ctx.node(c) {
+                None => false,
+                Some(n) => match n.parent {
+                    Some(p) => ours(p),
+                    None => !shown, // in no slot: hidden by us, still the instance's
+                },
+            };
+            if !keep {
+                lost.push(c);
+            }
+        }
+        if lost.is_empty() {
+            return;
+        }
+        let inst = self.components.instances.get_mut(&host).expect("an instance");
+        inst.light.retain(|c| !lost.contains(c));
+        for c in lost {
+            self.components.owner.remove(&c);
+        }
+        self.distribute(host);
+    }
+
+    /// Forget a destroyed instance; destroy what only it kept alive
+    /// (hidden fallbacks, light children in no slot).
+    fn drop_instance(&mut self, host: NodeId) {
+        let Some(inst) = self.components.instances.remove(&host) else { return };
+        for &c in &inst.light {
+            self.components.owner.remove(&c);
+            if self.ctx.node(c).is_some_and(|n| n.parent.is_none()) {
+                let _ = self.ctx.destroy(c);
+            }
+        }
+        for &n in &inst.nodes {
+            if self.ctx.node(n).is_some_and(|x| x.parent.is_none()) {
+                let _ = self.ctx.destroy(n);
+            }
+        }
+    }
+
+    /// Make an instance again from its (new) definition, keeping its props
+    /// and its light children (hot reload).
+    fn remake_instance(&mut self, host: NodeId) {
+        let Some(inst) = self.components.instances.remove(&host) else { return };
+        let light: Vec<NodeId> = inst.light.iter().copied().filter(|&c| self.ctx.node(c).is_some()).collect();
+        for &c in &light {
+            let _ = self.ctx.detach(c);
+        }
+        for &n in &inst.nodes {
+            if self.ctx.node(n).is_some() {
+                let _ = self.ctx.destroy(n);
+            }
+        }
+        for c in self.ctx.node(host).map(|n| n.children.clone()).unwrap_or_default() {
+            let _ = self.ctx.destroy(c); // (a stray node: nothing else should be left)
+        }
+        for &c in &light {
+            let _ = self.ctx.append_child(host, c);
+        }
+        self.component_attach(host);
+    }
+
+    /// Actions named `@name` come from inside a component: they leave the
+    /// instance as the value of its `on-name` property, with the instance as
+    /// the node. One without a value is dropped.
+    pub(crate) fn route_component_actions(&self, actions: &mut Vec<Action>) {
+        if self.components.defs.is_empty() || !actions.iter().any(|a| a.name.starts_with('@')) {
+            return;
+        }
+        actions.retain_mut(|a| {
+            while let Some(name) = a.name.strip_prefix('@') {
+                let Some(host) = self.component_host(a.node) else { return true };
+                let Some(inst) = self.components.instances.get(&host) else { return false };
+                let Some(&(_, prop)) = inst.def.actions.iter().find(|(n, _)| &**n == name) else {
+                    return false;
+                };
+                match self.ctx.get(host, prop).ok().as_ref().and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    Some(v) => {
+                        a.name = v.into();
+                        a.node = host;
+                    }
+                    None => return false,
+                }
+            }
+            true
+        });
+    }
+
+    /// Change the children of a component instance in code: `child` is a
+    /// light child (it goes to its slot). False when `parent` is no instance.
+    pub(crate) fn component_insert(&mut self, parent: NodeId, index: usize, child: NodeId) -> bool {
+        let Some(inst) = self.components.instances.get_mut(&parent) else { return false };
+        inst.light.retain(|&c| c != child);
+        let at = index.min(inst.light.len());
+        inst.light.insert(at, child);
+        self.components.owner.insert(child, parent);
+        let _ = self.ctx.detach(child);
+        self.distribute(parent);
+        true
+    }
+}
+
+/// Is markup node `i` at or below node `ancestor`?
+fn inside(doc: &Document, mut i: usize, ancestor: usize) -> bool {
+    loop {
+        if i == ancestor {
+            return true;
+        }
+        match doc.nodes[i].parent {
+            Some(p) => i = p,
+            None => return false,
+        }
+    }
+}

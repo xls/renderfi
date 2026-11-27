@@ -52,7 +52,23 @@ pub struct AccessNode {
     pub caret: Option<usize>,
     /// Tables, rows and cells: counts and positions (see [`TableInfo`]).
     pub table: TableInfo,
+    /// Scroll bars (and parts of native widgets that have a number): the
+    /// value and its range. A screen reader sets it with
+    /// [`Ui::access_set_value`].
+    pub range: Option<AccessRange>,
+    /// A scroll bar or slider that goes up and down (else across).
+    pub vertical: bool,
     pub children: Vec<AccessNode>,
+}
+
+/// A number with its range (see [`AccessNode::range`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AccessRange {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    /// How far one step goes (a page for a scroll bar); 0 when not set.
+    pub step: f64,
 }
 
 /// How a node points to another one (see [`AccessNode::relations`]).
@@ -103,6 +119,8 @@ impl AccessNode {
             relations: Vec::new(),
             caret: None,
             table: TableInfo::default(),
+            range: None,
+            vertical: false,
             children: Vec::new(),
         }
     }
@@ -115,8 +133,7 @@ impl Ui {
         let root = self.ctx.root()?;
         let active = self.active_descendant();
         let node = self.access_role(root).and_then(|r| self.access_node(root, r, active));
-        let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)), active);
-        kids.extend(self.native_access(root)); // the parts inside a native widget (native.rs)
+        let kids = self.access_inside(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)), active);
         // the root is a plain box: a group around everything
         let mut n = node.unwrap_or_else(|| AccessNode::new(root, "group".into(), self.screen_rect(root).unwrap_or_default()));
         n.children = kids;
@@ -139,6 +156,12 @@ impl Ui {
             }
             if let Some(v) = &n.value {
                 let _ = write!(out, " value={v:?}");
+            }
+            if let Some(r) = &n.range {
+                let _ = write!(out, " range={}..{} at {}", r.min, r.max, r.value);
+            }
+            if n.vertical {
+                out.push_str(" vertical");
             }
             if !n.description.is_empty() {
                 let _ = write!(out, " description={:?}", n.description);
@@ -192,29 +215,83 @@ impl Ui {
     /// text is left out: it is already the leaf's name or value. Inert
     /// nodes, and nodes outside the active focus scope, are left out.
     fn access_children(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>) -> Vec<AccessNode> {
+        self.access_children_but(node, in_leaf, active, &[])
+    }
+
+    /// What is inside `node`: its children, and the parts a native widget
+    /// describes (native.rs). Children that a part embeds
+    /// (`AccessBuilder::embed`) are inside that part, not after it.
+    fn access_inside(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>) -> Vec<AccessNode> {
+        let mut parts = self.native_access(node);
+        // a scroll container's bars (scrollbar.rs) come after what it shows
+        parts.append(&mut self.bar_access(node));
+        if parts.is_empty() {
+            return self.access_children(node, in_leaf, active);
+        }
+        let mut embedded = Vec::new();
+        self.fill_embeds(&mut parts, active, &mut embedded);
+        let mut out = self.access_children_but(node, in_leaf, active, &embedded);
+        out.append(&mut parts);
+        out
+    }
+
+    /// Put the nodes of the embedded children in place of their stand-ins.
+    fn fill_embeds(&self, parts: &mut Vec<AccessNode>, active: Option<NodeId>, embedded: &mut Vec<NodeId>) {
+        let mut i = 0;
+        while i < parts.len() {
+            if parts[i].role == crate::native::EMBED {
+                let child = parts[i].node;
+                embedded.push(child);
+                let mut nodes = Vec::new();
+                self.access_child(child, false, active, &mut nodes);
+                let n = nodes.len();
+                parts.splice(i..i + 1, nodes);
+                i += n;
+            } else {
+                self.fill_embeds(&mut parts[i].children, active, embedded);
+                i += 1;
+            }
+        }
+    }
+
+    fn access_children_but(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>, skip: &[NodeId]) -> Vec<AccessNode> {
         let mut out = Vec::new();
         let Some(n) = self.ctx.node(node) else { return out };
-        let scope = self.modal_scope();
         for &c in &n.children {
-            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span && !l.inert);
+            if !skip.contains(&c) {
+                self.access_child(c, in_leaf, active, &mut out);
+            }
+        }
+        out
+    }
+
+    /// The accessible nodes of one child `c` (none, one, or the nodes
+    /// inside it when it means nothing on its own).
+    fn access_child(&self, c: NodeId, in_leaf: bool, active: Option<NodeId>, out: &mut Vec<AccessNode>) {
+        let scope = self.modal_scope();
+        {
+            // (a node a native widget placed may be cut away whole: out of view)
+            let cut = |l: &crate::NodeLayout| l.clip.is_some_and(|k| !(k.x < l.rect.width && k.y < l.rect.height && k.x + k.width > 0.0 && k.y + k.height > 0.0));
+            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span && !l.inert && !cut(l));
             let outside = scope.is_some_and(|s| !self.in_scope(c) && !self.ctx.tree().is_ancestor(c, s));
             if !visible || outside {
-                continue;
+                return;
             }
-            match self.access_role(c) {
+            // (a node hidden with `visibility` is nothing on its own; what
+            // is inside it may be visible again)
+            let hidden = self.layout(c).is_some_and(|l| l.style.text.hidden);
+            match self.access_role(c).filter(|_| !hidden) {
                 Some(role) if in_leaf && role == "text" => {}
                 Some(role) => {
                     let leaf = is_leaf(&role);
                     if let Some(mut a) = self.access_node(c, role, active) {
-                        a.children = self.access_children(c, leaf, active);
-                        a.children.extend(self.native_access(c)); // the parts inside a native widget (native.rs)
+                        a.children = self.access_inside(c, leaf, active);
                         out.push(a);
                     }
                 }
-                None => out.extend(self.access_children(c, in_leaf, active)),
+                None => out.extend(self.access_inside(c, in_leaf, active)),
             }
         }
-        out
     }
 
     fn has_handler(&self, node: NodeId, prop: Atom) -> bool {
@@ -252,7 +329,7 @@ impl Ui {
     /// The translation of the `key` property in the active language, else the `plain` property.
     fn translated(&self, node: NodeId, key: Atom, plain: Atom) -> Option<String> {
         self.own_string(node, key)
-            .and_then(|k| self.language.as_ref().and_then(|(_, t)| t.get(&k).cloned()))
+            .and_then(|k| self.languages.active_table().and_then(|t| t.get(&k).cloned()))
             .or_else(|| self.own_string(node, plain))
     }
 
@@ -379,7 +456,7 @@ impl Ui {
                 continue;
             }
             if self.is_type(n, atoms::TEXT) && !self.is_type(n, atoms::INPUT) {
-                let t = crate::frame::resolve_text(&self.ctx, n, self.language.as_ref().map(|(_, t)| t));
+                let t = crate::frame::resolve_text(&self.ctx, n, self.languages.active_table());
                 let rich: String = self.ctx.node(n).map(|x| x.children.iter().filter_map(|&c| self.ctx.get_set(c, atoms::TEXT).and_then(Value::as_str)).collect()).unwrap_or_default();
                 let t = if t.is_empty() { rich } else { t.into_owned() };
                 if !t.trim().is_empty() {

@@ -4,12 +4,19 @@
 //! `present` and its buffers get a new size when the window's size changes.
 //! It is a flip-model swapchain (`DXGI_SWAP_EFFECT_FLIP_DISCARD`), which is
 //! what Direct3D 12 needs and what Windows composes without a copy.
-//! `Present` waits for the screen's refresh (vsync).
+//!
+//! The swapchain keeps at most one frame waiting for the display (frame
+//! latency 1) and has a waitable object that is signaled when it can take
+//! the next frame ([`SwapchainTarget::frame_waitable`]). An app waits for
+//! that handle in its event loop (rf-platform's frame clock does), so it
+//! never blocks inside `Present` and input is as new as it can be when
+//! the frame is made.
 
 use crate::device::{DescriptorHeap, Error, Gpu, check, created};
 use crate::renderer::{Attachment, D3d12Renderer, TARGET_FORMAT};
 use crate::sys::*;
 use rf_render::DisplayList;
+use rf_render::gpu::PresentMode;
 use rf_text::FontCollection;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -30,8 +37,11 @@ pub struct SwapchainTarget {
     /// Size of the buffers: the window size they were made for.
     width: u32,
     height: u32,
-    /// Wait for the display at present (sync interval 1). Off: interval 0.
-    vsync: bool,
+    /// The frame latency waitable object (owned), or null.
+    waitable: *mut c_void,
+    mode: PresentMode,
+    /// The last present was not shown: the window is covered.
+    skipped: bool,
 }
 
 // SAFETY: as for the renderer: COM objects and a window handle that is only
@@ -46,13 +56,15 @@ impl D3d12Renderer {
             return Err(Error::Unsupported("a null window handle".into()));
         }
         let views = self.gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, BUFFER_COUNT, false)?;
-        Ok(SwapchainTarget { gpu: self.gpu.clone(), window: hwnd, swapchain: None, buffers: Vec::new(), views, width: 0, height: 0, vsync: true })
+        Ok(SwapchainTarget { gpu: self.gpu.clone(), window: hwnd, swapchain: None, buffers: Vec::new(), views, width: 0, height: 0, waitable: null_mut(), mode: PresentMode::default(), skipped: false })
     }
 
     /// Draw `list` into the window and show it. `width` and `height` are the
     /// window size in device pixels; a change resizes the swapchain.
     /// `scale` = device pixels per logical pixel; `clear` is straight alpha
-    /// 0xAARRGGBB. Blocks for vsync when the GPU is more than two frames behind.
+    /// 0xAARRGGBB. Waits for the GPU when it is two frames behind; with
+    /// `PresentMode::Vsync` also for the display when a frame still waits
+    /// (wait for [`SwapchainTarget::frame_waitable`] first to avoid that).
     #[allow(clippy::too_many_arguments)]
     pub fn present(
         &mut self,
@@ -84,10 +96,12 @@ impl D3d12Renderer {
         self.record(slot, &attachment, list, fonts, scale, clear)?;
         self.submit(slot)?;
         rf_trace::zone!("d3d12.present");
-        // interval 1: show at the next refresh, and wait when frames queue up;
-        // 0 (`set_vsync(false)`): the newest frame replaces a waiting one
-        let result = unsafe { swapchain.Present(target.vsync as u32, 0) };
-        if result == DXGI_STATUS_OCCLUDED {
+        // interval 1: show at the next refresh, and wait when a frame still
+        // waits; 0: the newest frame replaces a waiting one, no wait
+        let interval = (target.mode == PresentMode::Vsync) as u32;
+        let result = unsafe { swapchain.Present(interval, 0) };
+        target.skipped = result == DXGI_STATUS_OCCLUDED;
+        if target.skipped {
             return Ok(()); // the window is covered: the frame was not shown
         }
         check("IDXGISwapChain::Present", result).map(drop)
@@ -95,11 +109,28 @@ impl D3d12Renderer {
 }
 
 impl SwapchainTarget {
-    /// Show frames in step with the display (the default), or as soon as
-    /// they are drawn: then a present never waits for the display (a tool
-    /// window, the profiler's, uses it so that it cannot hold up the app).
-    pub fn set_vsync(&mut self, on: bool) {
-        self.vsync = on;
+    /// How frames go to the display (see [`PresentMode`]; the default is
+    /// `Vsync`). `LowLatency` and `Immediate` never wait in `Present`.
+    pub fn set_present_mode(&mut self, mode: PresentMode) {
+        self.mode = mode;
+    }
+
+    pub fn present_mode(&self) -> PresentMode {
+        self.mode
+    }
+
+    /// True when the last present was not shown because the window is
+    /// covered: draw the frame again later.
+    pub fn skipped(&self) -> bool {
+        self.skipped
+    }
+
+    /// The handle (`HANDLE`) that is signaled when the swapchain can take
+    /// the next frame: wait for it (with the window messages) before a
+    /// frame is made. `None` before the first frame. The handle lives as
+    /// long as the target.
+    pub fn frame_waitable(&self) -> Option<*mut c_void> {
+        Some(self.waitable).filter(|h| !h.is_null())
     }
 
     /// The size of the swapchain buffers in device pixels (0 before the first frame).
@@ -117,7 +148,10 @@ impl SwapchainTarget {
         match &self.swapchain {
             Some(swapchain) => {
                 // 0 and "unknown": keep the buffer count and the format
-                check("IDXGISwapChain::ResizeBuffers", unsafe { swapchain.ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0) })?;
+                // (the flags of the creation must be given again)
+                check("IDXGISwapChain::ResizeBuffers", unsafe {
+                    swapchain.ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+                })?;
             }
             None => {
                 let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -131,6 +165,7 @@ impl SwapchainTarget {
                     SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                     // the window is opaque: the UI's alpha is not for the desktop
                     AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                    Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
                     ..Default::default()
                 };
                 let mut ptr = null_mut();
@@ -140,6 +175,12 @@ impl SwapchainTarget {
                 let swapchain = first.cast::<IDXGISwapChain3>().ok_or_else(|| Error::Unsupported("this Windows has no IDXGISwapChain3".into()))?;
                 // Alt+Enter is the app's to handle, not DXGI's
                 unsafe { gpu.factory.MakeWindowAssociation(self.window, DXGI_MWA_NO_ALT_ENTER) };
+                // One frame may wait for the display, not three: input is
+                // at most one display frame old when its frame shows.
+                unsafe {
+                    swapchain.SetMaximumFrameLatency(1);
+                    self.waitable = swapchain.GetFrameLatencyWaitableObject();
+                }
                 self.swapchain = Some(swapchain);
             }
         }
@@ -160,5 +201,10 @@ impl Drop for SwapchainTarget {
     fn drop(&mut self) {
         // the GPU must be done with the buffers before they are released
         self.gpu.wait_idle();
+        if !self.waitable.is_null() {
+            // SAFETY: the handle is ours (GetFrameLatencyWaitableObject
+            // gives a handle the caller closes) and is not used again.
+            unsafe { CloseHandle(self.waitable) };
+        }
     }
 }

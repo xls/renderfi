@@ -3,7 +3,9 @@
 //! The glyph pixels come from `crate::glyph`, the same as on the GPU
 //! backends. One line of a run is blended into an image (or two, for LCD
 //! text) that fatmap then draws, so clips and the order of the display list
-//! work as for everything else.
+//! work as for everything else. The images are kept: a run that shows the
+//! same glyphs at the same place in the next frame is not blended again,
+//! and no memory is allocated for it.
 //!
 //! Text inside a transform is not drawn from masks: its outlines are filled
 //! through the transform, exact and gray, with no hinting (`draw_outlines`).
@@ -13,6 +15,7 @@
 //! no such blend, but it is a multiply by the first term followed by an add
 //! of the second, and fatmap has both.
 
+use crate::damage::{Hash128, PixelRect};
 use crate::fatmap::{Path2D, PathSink, Surface};
 use crate::{GlyphInstance, Transform};
 use crate::color_glyph::{self, ColorGlyphKey};
@@ -25,6 +28,10 @@ use rf_util::FastMap;
 const MAX_GLYPH: u32 = 4096;
 /// Drop all masks when they use more bytes than this.
 const BUDGET: usize = 64 << 20;
+/// Line images may use this many bytes. Above it only the runs of the
+/// last frame stay.
+const RUN_BUDGET: usize = 128 << 20;
+const MAX_RUNS: usize = 1 << 16;
 
 /// A glyph of a line: the device position of its mask and the mask's index
 /// (with `COLOR` for a colour glyph: its mask holds premultiplied pixels).
@@ -45,6 +52,47 @@ pub(crate) struct TextCache {
     /// Outlines in font units (y up) for text inside a transform. `None`:
     /// the glyph has no outline.
     outlines: FastMap<(FontId, GlyphId), Option<Path2D>>,
+    /// The runs of the last frames, by what they show and where: text that
+    /// stays is blended once, not in every frame.
+    runs: FastMap<Hash128, Run>,
+    run_bytes: usize,
+    frame: u64,
+}
+
+/// A run of glyphs (`Cmd::Glyphs`) as it is drawn.
+struct Run {
+    /// The device pixels it touches, inside the target.
+    bounds: PixelRect,
+    lines: Vec<Line>,
+    /// `lines` are made. A run that was only measured has none yet.
+    built: bool,
+    /// The frame that asked for it last.
+    used: u64,
+    /// The bytes of the line images.
+    bytes: usize,
+}
+
+/// One line of a run: its images (one, or two for LCD text) with the way
+/// each is blended, and the device pixel of their top left corner.
+struct Line {
+    x: i32,
+    y: i32,
+    images: [Option<(Surface, i32)>; 2],
+}
+
+/// What decides the pixels of a run drawn from masks.
+pub(crate) struct RunArgs<'a> {
+    pub fonts: &'a FontCollection,
+    pub color: u32,
+    pub glyphs: &'a [GlyphInstance],
+    pub render: &'a TextRender,
+    pub scale: f32,
+    /// The target is opaque, so LCD text can be drawn as such.
+    pub lcd: bool,
+    /// The target in pixels.
+    pub size: (u32, u32),
+    /// Added to the place of every glyph (logical pixels).
+    pub offset: (f32, f32),
 }
 
 fn div255(v: u32) -> u32 {
@@ -64,6 +112,13 @@ impl TextCache {
     }
 
     pub fn clear(&mut self) {
+        self.clear_masks();
+        self.runs.clear();
+        self.run_bytes = 0;
+    }
+
+    /// Drop the glyph masks. The line images made from them stay.
+    fn clear_masks(&mut self) {
         self.index.clear();
         self.color_index.clear();
         self.masks.clear();
@@ -71,10 +126,20 @@ impl TextCache {
         self.outlines.clear();
     }
 
-    /// Call once per frame: keeps the cache within its budget.
+    /// Call once per frame, before anything is drawn: keeps the caches
+    /// within their budgets.
     pub fn begin_frame(&mut self) {
+        self.frame += 1;
         if self.bytes > BUDGET {
-            self.clear();
+            self.clear_masks();
+        }
+        // runs that are not shown any more: at once when memory is short,
+        // else after a while (text that comes back soon is still there)
+        let over = self.run_bytes > RUN_BUDGET || self.runs.len() > MAX_RUNS;
+        if over || self.frame.is_multiple_of(64) {
+            let keep_after = self.frame.saturating_sub(if over { 1 } else { 120 });
+            self.runs.retain(|_, r| r.used >= keep_after);
+            self.run_bytes = self.runs.values().map(|r| r.bytes).sum();
         }
     }
 
@@ -105,49 +170,34 @@ impl TextCache {
         i
     }
 
-    /// Draw a run of glyphs. `lcd`: the target is opaque, so LCD text can be
-    /// drawn as such. `size`: the target in pixels. The images this makes are
-    /// added to `keep`: they must live until the canvas is flushed.
-    ///
-    /// # Safety
-    /// `ctx` must be a live fatmap canvas.
-    #[allow(clippy::too_many_arguments)]
-    pub unsafe fn draw(
-        &mut self,
-        ctx: *mut fm::fm2d_ctx,
-        fonts: &FontCollection,
-        color: u32,
-        glyphs: &[GlyphInstance],
-        render: &TextRender,
-        scale: f32,
-        lcd: bool,
-        size: (u32, u32),
-        offset: (f32, f32),
-        keep: &mut Vec<Surface>,
-    ) {
-        let gamma = gamma_table(coverage_gamma(color, render.contrast));
+    /// The run of `a` as it is kept: with its box, and with its line images
+    /// when `images` is set. `line` and the masks are used as scratch.
+    fn build(&mut self, a: &RunArgs, images: bool) -> Run {
+        rf_trace::zone!("cpu.text");
+        let gamma = gamma_table(coverage_gamma(a.color, a.render.contrast));
         let mut line = std::mem::take(&mut self.line);
-        let mut run = GlyphRun::new(render, scale, lcd).with_offset(offset);
-        let is_lcd = run.is_lcd();
-        let mut rest = glyphs;
+        let mut placer = GlyphRun::new(a.render, a.scale, a.lcd).with_offset(a.offset);
+        let is_lcd = placer.is_lcd();
+        let mut run = Run { bounds: PixelRect::EMPTY, lines: Vec::new(), built: images, used: self.frame, bytes: 0 };
+        let mut rest = a.glyphs;
         while let Some(first) = rest.first() {
             // one image per line: the glyphs on one pixel row
-            let row = run.place(first).1[1];
+            let row = placer.place(first).1[1];
             let mut bounds = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
             let mut count = 0;
             line.clear();
             for g in rest {
-                let (key, [x, y]) = run.place(g);
+                let (key, [x, y]) = placer.place(g);
                 if y != row {
                     break;
                 }
                 count += 1;
                 // a colour glyph has its own key, and sits on whole pixels
                 let (i, x) = if g.font.is_color() {
-                    let (key, at) = color_glyph::place(fonts, g, scale, color);
-                    (self.color_mask(key, fonts).map(|i| i | COLOR), at[0])
+                    let (key, at) = color_glyph::place(a.fonts, g, a.scale, a.color);
+                    (self.color_mask(key, a.fonts).map(|i| i | COLOR), at[0])
                 } else {
-                    (self.mask(key, fonts), x)
+                    (self.mask(key, a.fonts), x)
                 };
                 let Some(i) = i else { continue };
                 let m = &self.masks[(i & !COLOR) as usize];
@@ -158,23 +208,70 @@ impl TextCache {
             }
             rest = &rest[count..];
             // only the part inside the target
-            let b = [bounds[0].max(0), bounds[1].max(0), bounds[2].min(size.0 as i32), bounds[3].min(size.1 as i32)];
+            let b = [bounds[0].max(0), bounds[1].max(0), bounds[2].min(a.size.0 as i32), bounds[3].min(a.size.1 as i32)];
             if b[2] <= b[0] || b[3] <= b[1] {
                 continue;
             }
-            let images = if is_lcd { self.blend_lcd(&line, b, color, &gamma) } else { [Some((self.blend_gray(&line, b, color, &gamma), fm::FM_OP_SRC_OVER)), None] };
-            unsafe {
-                fm::fm2d_save(ctx);
-                fm::fm2d_reset_transform(ctx);
-                for (image, op) in images.into_iter().flatten() {
-                    fm::fm2d_set_composite_op(ctx, op);
-                    fm::fm2d_draw_image(ctx, image.raw_const(), b[0] as f32, b[1] as f32);
-                    keep.push(image);
-                }
-                fm::fm2d_restore(ctx);
+            run.bounds = run.bounds.union(&PixelRect::new(b[0], b[1], b[2], b[3]));
+            if images {
+                let images = if is_lcd { self.blend_lcd(&line, b, a.color, &gamma) } else { [Some((self.blend_gray(&line, b, a.color, &gamma), fm::FM_OP_SRC_OVER)), None] };
+                run.bytes += images.iter().flatten().map(|(s, _)| s.bytes()).sum::<usize>();
+                run.lines.push(Line { x: b[0], y: b[1], images });
             }
         }
         self.line = line;
+        run
+    }
+
+    /// The kept run of `a`, made now if it is new. `content`:
+    /// `damage::hash_glyphs` of the run, when the caller has it.
+    fn run(&mut self, content: Option<Hash128>, a: &RunArgs, images: bool) -> &Run {
+        let content = content.unwrap_or_else(|| crate::damage::hash_glyphs(a.color, a.glyphs, a.render));
+        let mut key = Hash128::seed(20).with(content);
+        key.f32s(a.offset.0, a.offset.1);
+        key.u32s(a.scale.to_bits(), a.lcd as u32);
+        key.u32s(a.size.0, a.size.1);
+        if !self.runs.get(&key).is_some_and(|r| r.built || !images) {
+            let run = self.build(a, images);
+            self.run_bytes += run.bytes;
+            if let Some(old) = self.runs.insert(key, run) {
+                self.run_bytes -= old.bytes;
+            }
+        }
+        let frame = self.frame;
+        let run = self.runs.get_mut(&key).expect("made above");
+        run.used = frame;
+        run
+    }
+
+    /// The device pixels the run of `a` touches (inside the target).
+    pub fn bounds(&mut self, content: Option<Hash128>, a: &RunArgs) -> PixelRect {
+        self.run(content, a, false).bounds
+    }
+
+    /// Draw the run of `a`: one image per line (two for LCD text), kept
+    /// for the next frames. The images are drawn on whole pixels with no
+    /// transform.
+    ///
+    /// # Safety
+    /// `ctx` must be a live fatmap canvas. The kept images must live until
+    /// it is flushed: no `begin_frame` before that.
+    pub unsafe fn draw(&mut self, ctx: *mut fm::fm2d_ctx, content: Option<Hash128>, a: &RunArgs) {
+        let run = self.run(content, a, true);
+        if run.lines.is_empty() {
+            return;
+        }
+        unsafe {
+            fm::fm2d_save(ctx);
+            fm::fm2d_reset_transform(ctx);
+            for line in &run.lines {
+                for (image, op) in line.images.iter().flatten() {
+                    fm::fm2d_set_composite_op(ctx, *op);
+                    fm::fm2d_draw_image(ctx, image.raw_const(), line.x as f32, line.y as f32);
+                }
+            }
+            fm::fm2d_restore(ctx);
+        }
     }
 
     /// Fill the outlines of a run through the canvas transform: text inside

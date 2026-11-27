@@ -95,7 +95,7 @@ unsafe extern "C" fn paint(instance: *mut c_void, widget: RfWidget, painter: RfP
         assert_eq!(rfPaintRect(painter, &bar, 0.0, accent), RF_SUCCESS);
         assert_eq!(rfPaintPopClip(painter), RF_SUCCESS);
         assert_eq!(rfPaintBorder(painter, &back, 4.0, 1.0, 0xFF80_8080), RF_SUCCESS);
-        let style = RfTextStyle { color: 0xFFFF_FFFF, fontSize: st.fontSize, bold: 1, monospace: 0 };
+        let style = RfTextStyle { sType: RF_STRUCTURE_TYPE_TEXT_STYLE, pNext: std::ptr::null(), color: 0xFFFF_FFFF, fontSize: st.fontSize, bold: 1, monospace: 0 };
         let (text, n) = s("Level");
         assert_eq!(rfPaintText(painter, text, n, &style, 6.0, 6.0), RF_SUCCESS);
         let m6 = [2.0f32, 0.0, 0.0, 2.0, 10.0, 0.0];
@@ -194,6 +194,7 @@ unsafe fn atom(ctx: RfContext, name: &str) -> RfAtom {
 
 unsafe fn input(ctx: RfContext, ty: RfInputType, x: f32, y: f32) {
     let mut e: RfInputEvent = unsafe { std::mem::zeroed() };
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
     e.r#type = ty;
     e.x = x;
     e.y = y;
@@ -210,7 +211,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
 
         // the type: one new property, focusable, and the callback table in pNext
         let (pn, pnn) = s("value");
-        let props = [RfPropertyDesc { name: pn, nameLength: pnn, valueType: RF_VALUE_TYPE_FLOAT, flags: RF_PROPERTY_PAINT_BIT, defaultValue: float_value(0.25), keywords: std::ptr::null(), keywordsLength: 0, doc: std::ptr::null(), docLength: 0, category: std::ptr::null(), categoryLength: 0 }];
+        let props = [RfPropertyDesc { sType: RF_STRUCTURE_TYPE_PROPERTY_DESC, pNext: std::ptr::null(), name: pn, nameLength: pnn, valueType: RF_VALUE_TYPE_FLOAT, flags: RF_PROPERTY_PAINT_BIT, defaultValue: float_value(0.25), keywords: std::ptr::null(), keywordsLength: 0, doc: std::ptr::null(), docLength: 0, category: std::ptr::null(), categoryLength: 0 }];
         let (fname, fnn) = s("focusable");
         let defaults = [RfField { name: fname, nameLength: fnn, value: string_value("true") }];
         let table = RfNativeWidgetInfo {
@@ -242,6 +243,8 @@ fn a_c_widget_measures_paints_and_handles_input() {
             propertyCount: 1,
             pDefaults: defaults.as_ptr(),
             defaultCount: 1,
+            pEvents: std::ptr::null(),
+            eventCount: 0,
         };
         let mut ty: RfTypeId = 0;
         assert_eq!(rfRegisterType(ctx, &tci, &mut ty), RF_SUCCESS);
@@ -316,6 +319,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
         // keys go to the focused widget; a property set by the app arrives
         l.lines.clear();
         let mut e: RfInputEvent = std::mem::zeroed();
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
         e.r#type = RF_INPUT_KEY_DOWN;
         e.key = RF_KEY_CHARACTER;
         e.character = 'x' as u32;

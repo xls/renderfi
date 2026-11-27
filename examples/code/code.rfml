@@ -27,6 +27,7 @@
     .editors { flex-grow: 1; min-height: 0 }
     code-editor { flex-grow: 1; font-size: 13 }
     .empty { flex-grow: 1; align-items: center; justify-content: center; color: var(--muted) }
+    .picks { gap: 6; overflow: hidden; min-width: 0 }
     .status { height: 24; flex-shrink: 0; align-items: center; gap: 16; padding: 0 10; background-color: var(--accent); color: var(--accent-fg); font-size: 12 }
   </style>
   <box class="bar">
@@ -34,6 +35,12 @@
     <box class="btn" on-click="find.open"><text>Find</text></box>
     <box class="btn" on-click="fold.all"><text>Fold all</text></box>
     <box class="btn" on-click="fold.none"><text>Unfold all</text></box>
+    <box id="lsp-buttons" style="gap: 6; display: none">
+      <box class="btn" on-click="lsp.format"><text>Format</text></box>
+      <box class="btn" on-click="lsp.rename"><text>Rename</text></box>
+      <box class="btn" on-click="lsp.references"><text>References</text></box>
+      <box class="btn" on-click="lsp.actions"><text>Fixes</text></box>
+    </box>
     <box class="grow"/>
     <box id="minimap-btn" class="btn" on-click="view.minimap"><text>Minimap</text></box>
     <box class="btn" on-click="view.theme"><text>Light / dark</text></box>
@@ -56,6 +63,19 @@
         <box class="grow"/>
         <box class="btn" on-click="find.close"><text>Close</text></box>
       </box>
+      <box id="renamebar" class="findbar" style="display: none">
+        <text>Rename to</text>
+        <input id="rename" class="field" on-submit="rename.go"/>
+        <box class="btn" on-click="rename.go"><text>Rename</text></box>
+        <box class="grow"/>
+        <box class="btn" on-click="rename.close"><text>Close</text></box>
+      </box>
+      <box id="pickbar" class="findbar" style="display: none">
+        <text id="pick-title" class="count"/>
+        <box id="picks" class="picks"/>
+        <box class="grow"/>
+        <box class="btn" on-click="pick.close"><text>Close</text></box>
+      </box>
       <box id="editors" class="editors"><box id="empty" class="empty"><text>Pick a file on the left.</text></box></box>
     </box>
   </box>
@@ -63,6 +83,7 @@
     <text id="status-pos">Ln 1, Col 1</text>
     <text id="status-lang"/>
     <text id="status-problems"/>
+    <text id="status-lsp"/>
     <box class="grow"/>
     <text id="status-msg">Ready</text>
   </box>

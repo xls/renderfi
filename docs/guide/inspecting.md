@@ -1,0 +1,322 @@
+# Inspecting a running app
+
+renderfi apps can be looked into while they run, like a web page in a browser's developer tools:
+
+- the **inspector**, a panel inside the app: pick an element with the mouse, see its styles, change them live;
+- the **inspection protocol**, JSON over a local socket: every tool uses it;
+- **`rf-inspect`**, a command-line client of the protocol: for scripts, tests and AI agents.
+
+The **layout editor** is built on these: it moves, resizes and inserts elements in the running app and writes the changes into your `.rfml` and `.css` files. It has its own page: [Editing layouts at run time](editing-layouts.md).
+
+All three are **off in a release build**. They are on in debug and editor mode (see [modes](markup.md#modes-debug-only-and-editor-only)), or when you ask for them.
+
+The protocol lets a client read the app and click and type in it. So a **release build** opens its socket only when the app also says so in code: `tools.allow_inspection(true)` before the first `tools.frame`. Without that call no environment variable turns it on. (The modeler and vterm do it when started with `--inspect`.) See [security.md](../security.md).
+
+| You want | Do this |
+|---|---|
+| the inspector and the protocol in a debug build | nothing: `cargo run` is debug mode |
+| them in a release build | `RF_MODE=debug ./app`, or `RF_INSPECT=1 ./app`; the protocol also needs `tools.allow_inspection(true)` in the app |
+| never, also in a debug build | `RF_INSPECT=0` (the protocol), `RF_INSPECTOR=0` (the panel) |
+| the panel open at the start | `RF_INSPECTOR=open` (over the window), `RF_INSPECTOR=window` (its own window) |
+| TCP instead of a Unix socket | `RF_INSPECT=tcp` |
+
+## Turn it on in your app
+
+One host has all the developer tools: the profiler, the inspector and the protocol's socket. An app that uses `rf_app::ToolHost` has them all. These are the calls in the app's loop (the [app loop](app-loop.md) listing has them in place):
+
+```text
+let mut tools = rf_app::ToolHost::new(&mut ui)?;          // once, after the UI is made
+tools.set_app_name("notes");                              // the name that rf-inspect shows
+
+loop {
+    let timeout = [my_timeout, tools.timeout(&ui)].into_iter().flatten().min();
+    // input that tools sent (rf-inspect click ...) comes with the window's events
+    for event in tools.events(&window, platform.wait_events(timeout)) {
+        if tools.event(&mut ui, &event) { continue; }      // a tool's: shortcut, pick, its own window
+        // ... the app's own event handling ...
+    }
+    let changed = tools.frame(&mut platform, &renderer, &mut ui);   // answers the protocol, draws own windows
+    if changed || ui.needs_render(w, h) {
+        tools.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale)?;   // the app, with the tools on top
+    }
+}
+```
+
+`rf_app::ProfilerHost` is the old name of the same type: an app that had the profiler this way has the inspector too. The modeler, vterm and the guide's notes app use it.
+
+What it costs when it is off: no socket, no thread, no file; `tools.event` and `tools.frame` are one branch each. Source positions (`theme.css:42`) are not kept in release mode. When the protocol is on and nobody talks, a turn of the loop costs one atomic load (about 2 ns). An open inspector with nothing new to show costs under a microsecond per turn; a refresh of its panel is about 0.4 ms for the modeler, at most ten times a second.
+
+## The inspector
+
+| Key | What it does |
+|---|---|
+| **Ctrl+Shift+C** | Pick: move the mouse over the app, click an element. The click does not reach the app. Escape ends it. |
+| **Ctrl+Shift+I** | Show or hide the inspector where it is. |
+| **Ctrl+Shift+E** | Start or end the layout editor ([editing-layouts.md](editing-layouts.md)). |
+
+While you pick, the element under the pointer is marked like in a browser: the content area blue, the padding green, the border yellow, the margin orange, and a label with the type, the classes and the size. For a flex or grid container the items are outlined and the free room between them is tinted.
+
+The panel has the element tree at the top and tabs below it:
+
+- **Elements** (the tree): click a row to select a node, click its arrow to open it. The row under the pointer marks its node in the app.
+- **Styles**: `element.style` (what is set on the node itself), then the rules that match, the strongest first, each with its file and line. A value that another rule overrides is crossed out. Then what the node inherits.
+  - Click a checkbox to switch a declaration off, and again to switch it on.
+  - Click a value and type: the app changes with every key. A value the property cannot take gets a red frame, and nothing changes.
+  - The last row of each rule adds a property: type `color: red` and press Enter.
+- **Computed**: the value of every style property.
+- **Layout**: the box model with its numbers, the flex and grid values, and "Keep the overlay on" (the mark stays on the selected node).
+- **Access**: role, name, value, states and actions, as a screen reader gets them.
+- **Props**: the properties of the node's type (not the styles), also those of a native widget. Type a value and press Enter to set it. A text property that comes from a language key (`text` with `text-key`, `label` with `label-key`, `title`, `tooltip`, `placeholder`) shows the text of the language on show, and the line under it says `editing translation 'menu.file' (en)`. A change sets the key's text in that language, and every node with the key shows it. **Edit only this node** takes the key away from this node and gives it the text as its own. Placeholders such as `{count}` are marked, and a text that drops one that the markup passes gets a warning.
+- **Lang**: the key of the selected node in every loaded language side by side, each one editable (a language without the key is marked); a list of all keys with a search, a switch for the keys of the selected subtree, and a mark on keys that some language does not have; and a button to switch the app's language.
+- **Changes**: every live edit with a Revert button, the edits as a CSS diff, and Revert all.
+
+Edits are **live edits**: the stylesheets keep what was loaded, and the edits lie over them (`ui.style_edits()`), also after a hot reload of the file. Nothing is written to your files (the [layout editor](editing-layouts.md) writes them: its Save puts the rule edits into the stylesheet files). The diff shows what to change in them:
+
+```text
+/* themes/dark.css:14 */
+.panel {
+-  padding: 8;
++  padding: 12;
++  gap: 6;
+}
+```
+
+The inspector has three places, like the profiler. **Detach** puts it into its own window, **Attach** brings it back; **Dock** asks the app for a panel (the modeler docks it beside the properties). Its own work is recorded on the profiler lane "inspector", so the profiler's numbers for your app stay your app's.
+
+## rf-inspect
+
+```sh
+cargo build --release -p rf-inspect-cli      # target/release/rf-inspect
+rf-inspect list                              # the apps that can be inspected
+rf-inspect tree 2                            # the node tree, two levels deep
+rf-inspect snapshot                          # every element: role, name, state, ref
+rf-inspect find role=button name=Save        # elements by role and name
+rf-inspect styles '#save'                    # matched rules with file:line
+rf-inspect set-style '#save' color '#ff0000' # a live edit of the node's own style
+rf-inspect set-rule rule:theme:12 padding 12 # a live edit of a rule (the id is in 'styles')
+rf-inspect diff                              # the live edits as a CSS diff
+rf-inspect revert                            # take them all back
+rf-inspect click role=button name=Save       # click, as a user would
+rf-inspect type 'Buy milk' role=textbox name=Note
+rf-inspect press Enter
+rf-inspect wait text='Buy milk' visible 3000 # wait up to 3 seconds
+rf-inspect screenshot shot.png               # the UI as a PNG
+rf-inspect lang list                         # the languages: code, file, keys, which one is on show
+rf-inspect lang get menu.file                # a key in every language, and the nodes that use it
+rf-inspect lang set menu.file Files --lang de    # a key's text (default: the language on show)
+rf-inspect lang keys menu                    # every key with "menu", missing ones marked
+rf-inspect lang use de                       # show another language (lang off: none)
+rf-inspect edit on                           # the layout editor: see editing-layouts.md
+rf-inspect edit move '#two' into '#bar' before '#one'
+rf-inspect edit diff                         # what 'edit save' would write
+rf-inspect call DOM.getBoxModel '{"nodeId": 4294967338}'    # any method
+```
+
+- A **target** is a CSS selector (`'#save'`), `key=value` pairs (`role=button name=Save`, `text='Open file'`, `id=save`, `nth=1`, `visible=true`), a node id (the number that `tree`, `find` and `snapshot` print), or for `click` and `hover` a point (`120,48`).
+- With several apps running, pick one with `--pid 1234` or `--app modeler`.
+- `--json` prints the protocol's answer as JSON.
+- The exit code is 0 when the command worked. An error goes to stderr and says what to do.
+- `click` aims at the middle of what shows of the element. It scrolls the element into view first, and it **fails** when a user could not click there: hidden, disabled, or covered by something else. The error names what covers it.
+
+## An AI agent drives an app
+
+An agent needs no pixels for most work. `snapshot` gives the UI as text, with a `ref` for every element; `click`, `type` and `wait` act on it; `styles` and `set-rule` change the look; `screenshot` is there for the cases that need a picture.
+
+```text
+$ RF_MODE=debug ./notes &
+inspect: notes (pid 48213) can be inspected: rf-inspect --pid 48213 tree
+
+$ rf-inspect snapshot
+- textbox "Note" [ref=4294967300]
+- switch "Shout" [unchecked] [ref=4294967301]
+- list
+  - text "0 note(s)" [ref=4294967306]
+
+$ rf-inspect type 'Buy milk' role=textbox name=Note
+ok
+$ rf-inspect press Enter
+ok
+$ rf-inspect wait textContains='1 note' visible 2000
+ok: 1 found, id=4294967306
+
+$ rf-inspect styles role=textbox
+element.style {    /* node:4294967300 */
+}
+.field {    /* notes.css:12  rule:markup:100000000:3 */
+  padding: 4 8;
+  border-radius: 4;
+}
+$ rf-inspect set-rule rule:markup:100000000:3 border-radius 8
+ok: edit 1
+$ rf-inspect screenshot after.png role=textbox
+after.png: 320x28 pixels, 35894 bytes
+$ rf-inspect diff
+/* notes.css:12 */
+.field {
+-  border-radius: 4;
++  border-radius: 8;
+}
+```
+
+The loop for an agent:
+
+1. `rf-inspect snapshot` (or `tree`): read what is there.
+2. Act by role and name (`click role=button name=Save`), not by coordinates. Names survive layout changes.
+3. `rf-inspect wait ...` for the result instead of sleeping. The app keeps running while the call waits.
+4. Read again. When something is wrong with the look, `styles` shows which rule wins and where it is written; try the fix with `set-rule`, look at it with `screenshot`, then write the lines of `rf-inspect diff` into the file it names.
+
+## The protocol
+
+One JSON message per line. A request has an `id`, a `method` and `params`; the answer has the same `id` and a `result` or an `error` (`code`, `message`). Events have a `method` and `params` and no `id`.
+
+```json
+{"id":1,"method":"Inspector.attach","params":{"token":"3f0c..."}}
+{"id":1,"result":{"app":"notes","pid":48213,"mode":"debug","protocolVersion":"0.1","viewport":[420,320]}}
+{"id":2,"method":"DOM.querySelector","params":{"selector":"#note"}}
+{"id":2,"result":{"nodeId":4294967300}}
+{"method":"DOM.documentUpdated","params":{}}
+```
+
+**It is not the Chrome DevTools Protocol.** The names and shapes follow it where they fit, because people and AI models know them (`DOM.getDocument`, `CSS.getMatchedStylesForNode`, `Input.dispatchMouseEvent`, `Page.captureScreenshot`). But there is no JavaScript, the nodes are renderfi nodes, and Chrome's tools cannot connect.
+
+**Finding an app.** An app that serves the protocol writes `<pid>.json` into the inspection folder: `$RF_INSPECT_DIR`, else `$XDG_RUNTIME_DIR/renderfi-inspect`, else `renderfi-inspect-<user>` in the temp folder (`%LOCALAPPDATA%\renderfi\inspect` on Windows). The file has the app's name, mode, address and a random token. The address is a Unix socket in that folder (only you can open the folder), or TCP on 127.0.0.1 with a free port (Windows, or `RF_INSPECT=tcp`).
+
+**Who may connect.** The first request of a connection must be `Inspector.attach` with the token from the file. Anything else gets one error and the connection is closed: a wrong token, another method, or text that is no JSON. The token is new each time the app starts. A client has 5 seconds to show it, the first line may be 4 KiB long and later lines 8 MiB, and 16 clients can be connected at a time. The socket never listens on a network address, and the tools ignore an endpoint file that names another computer. The inspection folder must be your own (not a link, closed to other users), else the app does not serve the protocol.
+
+**Threads.** The socket threads only move text. Every request is answered on the UI thread, between frames, in the order it came. Input (`Input.*`, `Renderfi.click`...) goes through the app's own event path, and its answer comes after the app handled it, so the next request sees the result. `Renderfi.waitFor` does not block: the app keeps drawing frames while the client waits.
+
+**Node ids** are the 64-bit node handles as whole numbers (`4294967300`). They are exact in JSON as written here; a client must not read them as floating point numbers. A destroyed node's id is never used again.
+
+**Style ids** name what a style method changes: `node:<nodeId>` is the node's own style, `rule:<stylesheet>:<index>` a rule. `CSS.getMatchedStylesForNode` gives them.
+
+**Locator parameters** (`<locator>` below): one of `selector`, `role`, `text`, `textContains`, `id`, `nodeId`; narrowed by `name`, `nameContains`, `hasText`, `visible`, `enabled` and `nth`.
+
+### Methods
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Inspector.attach` | token | The first call of a connection. Returns app, pid, mode, protocolVersion, viewport. |
+| `Inspector.getInfo` | | The same data again, with the node count. |
+| `Inspector.getMethods` | | This list, from the app itself. |
+| `DOM.enable`, `DOM.disable` | | Turn the DOM events on or off for this connection. |
+| `DOM.getDocument` | depth? | The root node with its children down to depth (default 2, -1 for all). |
+| `DOM.describeNode` | nodeId, depth? | One node: type, attributes, child count, bounds, source position. |
+| `DOM.requestChildNodes` | nodeId, depth? | The children of a node. |
+| `DOM.querySelector` | selector, nodeId? | The first node a CSS selector matches (nodeId 0: none). |
+| `DOM.querySelectorAll` | selector, nodeId? | All nodes it matches, in tree order. |
+| `DOM.getAttributes` | nodeId | The properties set on the node that are not styles: `[name, value, ...]`. |
+| `DOM.setAttributeValue` | nodeId, name, value, thisNode? | Set a property. A text with a language key (while a language is on show) changes the key's text in that language, for every node with the key. `thisNode` true: only this node, its key attribute goes. |
+| `DOM.removeAttribute` | nodeId, name | Reset a property to its default. |
+| `DOM.getBoxModel` | nodeId | content, padding, border and margin as quads of 8 numbers, width, height, and the edge widths. |
+| `DOM.getNodeForLocation` | x, y | The topmost node at a point (also one that takes no pointer input). |
+| `DOM.getSource` | nodeId | File, line, column and byte spans of the element and its attributes in markup. |
+| `DOM.focus` | nodeId | Give a node the keyboard focus. |
+| `DOM.scrollIntoViewIfNeeded` | nodeId | Scroll so that the node shows. |
+| `CSS.enable`, `CSS.disable` | | Turn the CSS events on or off for this connection. |
+| `CSS.getStyleSheets` | | The stylesheets in cascade order. |
+| `CSS.getMatchedStylesForNode` | nodeId | `inlineStyle`, `matchedCSSRules` (weakest first) and `inherited`. Every property has `overridden`, `disabled`, `editId`, `originalValue`, `line`, `range` when they apply; every rule has `styleId`, `sourceURL`, `line`, `range`. |
+| `CSS.getComputedStyleForNode` | nodeId | Every style property with its computed value. |
+| `CSS.setProperty` | styleId, name, value, important? | A live edit: change or add a property. Returns `editId`. |
+| `CSS.toggleProperty` | styleId, name, disabled | A live edit: switch a property off, or on again. |
+| `CSS.setStyleText` | styleId, text | Replace all declarations with CSS text. |
+| `CSS.addRule` | selector | Add an empty rule at the end of the cascade. Returns its `styleId`. |
+| `CSS.getEdits` | | The live edits. |
+| `CSS.revertEdit` | editId | Take one edit back. |
+| `CSS.revertAll` | | Take all edits back. |
+| `CSS.exportDiff` | | The edits as a CSS diff (`text`). |
+| `Overlay.highlightNode` | nodeId, highlightConfig? | Mark a node in the app. `highlightConfig`: `showInfo`, `showBoxModel`, `showLayout`. |
+| `Overlay.hideHighlight` | | Take the mark away. |
+| `Overlay.setInspectMode` | mode | `searchForNode` starts picking, `none` ends it. |
+| `Input.dispatchMouseEvent` | type, x, y, button?, modifiers?, deltaX?, deltaY? | `mousePressed`, `mouseReleased`, `mouseMoved` or `mouseWheel`. Modifiers: Alt 1, Ctrl 2, Meta 4, Shift 8. |
+| `Input.dispatchKeyEvent` | type, key?, text?, modifiers? | `keyDown`, `keyUp` or `char`. |
+| `Input.insertText` | text | Type text into the focused field. |
+| `Page.captureScreenshot` | format?, scale?, clip?, nodeId? | A PNG in base64 (`data`), drawn by the CPU renderer. GPU render targets (3D views) are empty in it. |
+| `Page.getLayoutMetrics` | | The viewport size. |
+| `Accessibility.getFullAXTree` | | The accessibility tree as a flat list. |
+| `Accessibility.getPartialAXTree` | nodeId | The accessibility node of one node, and what is inside it. |
+| `Renderfi.getTypes` | | All node types. |
+| `Renderfi.describeType` | name | One type with its properties: kind, enum values, default, flags, category, doc. |
+| `Renderfi.getProperties` | nodeId | Every property of a node with its value (reflection); `native` for a native widget. A text with a language key has `keyed`: `keyProperty`, `key`, `language`, `template` (null when the language does not have the key), `file`, `writable`, `placeholders`, and `args` (the names `text-args` passes). |
+| `Renderfi.setProperty` | nodeId, name, value, thisNode? | Set a property (null resets it). A text with a language key: like `DOM.setAttributeValue`. |
+| `Renderfi.snapshot` | nodeId?, all? | The UI as text: role, name, state and ref per element. |
+| `Renderfi.dumpTree` | | The laid-out node tree as text. |
+| `Renderfi.getBlockedActions` | | Actions of sandboxed documents that their policies dropped. |
+| `Renderfi.find` | &lt;locator&gt; | Elements with nodeId, role, name, bounds, visible, enabled. |
+| `Renderfi.click` | &lt;locator&gt; or x, y; button?, count?, modifiers? | Click as a user would. |
+| `Renderfi.hover` | &lt;locator&gt; or x, y | Move the pointer over an element. |
+| `Renderfi.type` | text, &lt;locator&gt;? | Type text, into the element when one is named (not by `text`). |
+| `Renderfi.press` | key | A key with modifiers: `Ctrl+S`. |
+| `Renderfi.scroll` | &lt;locator&gt; or x, y; deltaX?, deltaY? | Turn the wheel over an element. |
+| `Renderfi.waitFor` | &lt;locator&gt;, state?, timeout? | Wait until an element is `visible` (default), `hidden`, `attached` or `detached`. Timeout in milliseconds (default 5000). |
+
+The languages ([themes-and-languages.md](themes-and-languages.md#change-a-text-while-the-app-runs)). In editor mode a change is a step of the layout editor, and `Editor.save` writes it to the language file. Outside editor mode only the running app changes.
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Language.getLanguages` | | The loaded languages: `code`, `file` (null: given in code), `writable`, `keys`, `active`; and the `active` code. |
+| `Language.getTable` | code?, search?, nodeId? | Every key of every language side by side: `key`, `values` (code to text), `missing` (the languages without the key), `used` (how many nodes use it), `placeholders`. `search` looks in keys and texts; `nodeId` keeps the keys that node and the nodes inside it use. |
+| `Language.setTranslation` | key, text, code? | Give a key a text in a language (default: the one on show). Every node with the key shows it at once. Returns `code`, `key`, `file`, `writable`, `writeBack`, and `warning` when the text drops a placeholder that the markup passes. |
+| `Language.getKeyUsage` | key | The nodes that use a key: `nodeId`, `property` (`text-key`, `label-key`...), `description`. |
+| `Language.setLanguage` | code | Show another loaded language (null: none). |
+
+The layout editor ([editing-layouts.md](editing-layouts.md)). These methods need editor mode: call `Editor.enable` first, or start the app with `RF_MODE=editor`. Each change is made in the running UI and in the text of the element's markup file, as one undo step. While the editor is on, `DOM.setAttributeValue`, `DOM.removeAttribute`, `Renderfi.setProperty`, and `CSS.setProperty`, `CSS.toggleProperty` and `CSS.setStyleText` of a node's own style (`node:<nodeId>`) write to the markup too, and changes of rules are undo steps.
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Editor.enable` | | Start the editor: the app goes into editor mode, and the pointer in its window selects, resizes and moves elements. Returns the state. |
+| `Editor.disable` | | End editing with the pointer. The app has the mode it had before. Changes and undo steps stay. |
+| `Editor.getState` | | `enabled`, `mode`, `selection`, `undo` and `redo` (the names of the next steps), `dirty`, `notes`, `inserting`. |
+| `Editor.select` | nodeIds | Select these nodes. |
+| `Editor.getPalette` | | What can be inserted, from the type registry: `name`, `group`, `doc`, `markup`, and the type's own `properties` (kind, values, default, doc). |
+| `Editor.getSource` | nodeId | The element as its file has it now: `file`, `path`, `writable`, `markup`, `attributes`. `editable` false: the node was made in code. |
+| `Editor.getHandles` | nodeId? | The handles of a node (default: the selected one): `kind`, `side`, `rect`, and the point `x`, `y` to press. |
+| `Editor.setStyle` | nodeId, name, value? | One property of the element's `style` attribute (no value: take it away). |
+| `Editor.beginInsert` | markup | The next click in the app puts this markup there. |
+| `Editor.cancel` | | End `Editor.beginInsert` without inserting. |
+| `Editor.duplicate` | | A copy of each selected element right after it. |
+| `Editor.diff` | | What a save would write: `files` (`file`, `path`, `writable`, `new`, `diff`), `notes` (changes with no file to go to), `text`. |
+| `Editor.save` | file? | Write every changed file that can be written (markup, CSS and language files). `file`: the CSS file for new rules. Returns `saved` and `skipped` (file, reason). |
+| `Editor.export` | file, path | Write one file as the editor has it to a path on disk. |
+| `Editor.revert` | | Take back every change since the last save. |
+| `Editor.undo`, `Editor.redo` | | One step back, or forward. `done` false: there was none. |
+| `Editor.saveAsComponent` | nodeId, name, props?, file? | Make a markup component from an element: a new file, a `<link>` in the page, an instance in its place. Returns `nodeId` and `file`. |
+| `DOM.moveTo` | nodeId or nodeIds, targetNodeId, insertBeforeNodeId? | Move elements into the target, before one of its children or to the end. The node ids stay. |
+| `DOM.copyTo` | nodeId or nodeIds, targetNodeId, insertBeforeNodeId? | Like `DOM.moveTo`, but copies go there. Returns the copies. |
+| `DOM.removeNode` | nodeId or nodeIds | Delete elements. |
+| `DOM.insertMarkup` | targetNodeId, insertBeforeNodeId?, markup | Add one new element, indented like the elements beside it. Returns `nodeId`. |
+| `DOM.wrapNodes` | nodeId or nodeIds, container? | Put elements that follow each other into a new container: `row`, `column` (default), `grid`, or an element type. |
+| `DOM.unwrapNode` | nodeId | Put what is inside an element in its place and take the element away. |
+| `CSS.extractClass` | nodeId, className | Make the rule `.className` from the element's `style` attribute. |
+
+### Events
+
+| Event | When |
+|---|---|
+| `DOM.documentUpdated` | A node was made, destroyed or moved (after `DOM.enable`). |
+| `DOM.attributesChanged` | A property of some node changed (after `DOM.enable`). |
+| `CSS.styleSheetChanged` | A stylesheet or a live edit changed (after `CSS.enable`). |
+| `Overlay.inspectNodeRequested` | The user picked a node in inspect mode: `nodeId`. |
+
+Events say that something changed, not what: ask again for what you show.
+
+## From Rust, without a socket
+
+The same things are methods of `Ui`, and the protocol's agent can be called in the same process:
+
+- `ui.mode()`, `ui.is_debug()`, `ui.is_editor()`, `ui.set_mode(mode)`;
+- `ui.node_source(node)`: file, line, column and byte spans; `ui.set_source_positions(true)` keeps them in release mode too;
+- `ui.matched_styles(node)`, `ui.computed_style(node)`, `ui.box_model(node)`, `ui.node_at(x, y)`;
+- `ui.edit_style(&target, "color", EditChange::Set { .. })`, `ui.style_edits()`, `ui.revert_style_edit(id)`, `ui.style_edits_diff()`;
+- `ui.set_highlight(Some(Highlight::new(node)))`;
+- `ui.languages()`, `ui.set_translation(code, key, text)`, `ui.key_usage(key)`, `ui.language_key_of(node, "text")`;
+- `rf_inspect::Agent::new("app").call(&mut ui, "DOM.getDocument", &params)`: any protocol method. The inspector itself works only through this.
+- `ui.load_markup_as(text, "page.rfml")`: markup the app read itself, with its file for source positions; `ui.markup_text(node)`, `ui.asset_file_path(path)`, `ui.set_marks(marks)`: what the layout editor (`rf-editor`) builds on.
+
+## Problems
+
+- **`rf-inspect list` shows nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_INSPECT=1`. A release build also needs `tools.allow_inspection(true)` in its code (the modeler and vterm: start them with `--inspect`). Or the app does not use `rf_app::ToolHost`.
+- **No file and line in Styles.** Source positions are kept only in debug and editor mode, and only for markup and CSS loaded after the mode was set. Rules given in code as text have a line and the stylesheet's name, but no file.
+- **I changed a text and the app looks the same.** The element has a language key (`text-key="file.new"`): the text of the active language wins over `text`. The Props tab shows a line under the property, and `rf-inspect set` answers "ok, but it does not show" with the key and the language file. Change that line of the language file (it reloads live from a folder), or take the key away to see your text. Other causes: a menu item shows when its menu is open (an open menu follows the change at once); `Renderfi.getProperties` has `shadowedBy`, `shadowKey` and `shownValue` for such properties.
+- **`rf-inspect click` works but the app does not react.** The app does not pass its events through `tools.events(...)`: then sent input reaches the UI (hover, focus, typing) but the app's handlers for its actions do not run.
+- **Ctrl+Shift+C is taken by the app.** Change the keys: `tools.inspector.set_options(&mut ui, Options { pick_hotkey: Some(Hotkey::ctrl_shift('k')), ..tools.inspector.options().clone() })`.
+- **A screenshot shows an empty 3D view.** Screenshots are drawn by the CPU renderer. Render targets that only the GPU fills are not in them.

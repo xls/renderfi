@@ -12,7 +12,7 @@ use crate::atom::{Atom, Interner};
 use crate::builtin::atoms;
 use crate::error::Error;
 use crate::tree::{HandleAllocator, Node, NodeId, Tree, dirty};
-use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce, flags};
+use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce_prop, flags};
 use crate::value::Value;
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::ThreadId;
@@ -34,6 +34,8 @@ pub enum Op {
 pub struct OpError {
     pub op: Op,
     pub error: Error,
+    /// Where the op was in its transaction (0 for the first).
+    pub index: usize,
 }
 
 struct Shared {
@@ -83,6 +85,14 @@ pub struct Context {
     selector_props: Vec<Atom>,
     /// `set_root` calls, part of `structure_version`.
     root_changes: u64,
+    /// How the app runs (see `Mode`).
+    mode: rf_util::Mode,
+    /// Destroyed nodes, kept while some code wants them (`track_destroyed`):
+    /// the C API tells script hosts which nodes went away.
+    destroyed: Option<Vec<NodeId>>,
+    /// Containers of sandboxed documents: (style scope, app styles reach in).
+    /// See `set_document_scope`. Empty in apps without such documents.
+    document_scopes: std::collections::HashMap<NodeId, (u32, bool)>,
 }
 
 impl Context {
@@ -106,7 +116,25 @@ impl Context {
             paint_version: 1,
             selector_props: Vec::new(),
             root_changes: 0,
+            mode: rf_util::Mode::from_env(cfg!(debug_assertions)),
+            destroyed: None,
+            document_scopes: Default::default(),
         }
+    }
+
+    /// Keep a list of the nodes destroyed from now on (every destroy, also
+    /// of subtrees), until `take_destroyed`. Off by default.
+    pub fn track_destroyed(&mut self, on: bool) {
+        match (on, &self.destroyed) {
+            (true, None) => self.destroyed = Some(Vec::new()),
+            (false, Some(_)) => self.destroyed = None,
+            _ => {}
+        }
+    }
+
+    /// The nodes destroyed since the last call (empty when not tracking).
+    pub fn take_destroyed(&mut self) -> Vec<NodeId> {
+        self.destroyed.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// True on the owner thread.
@@ -146,19 +174,32 @@ impl Context {
     }
 
     pub fn register_type(&mut self, desc: TypeDesc) -> Result<TypeId, Error> {
-        let mut interner = self.shared.interner.write().unwrap();
-        // Other threads see the registry through `Remote::registry`. Their
-        // copy is let go while the type is added (so the registry is changed
-        // in place, not copied) and set again before the lock opens.
-        let mut shared = self.shared.registry.write().unwrap();
-        *shared = Arc::default();
-        let id = Arc::make_mut(&mut self.registry).register(desc, &mut interner);
-        *shared = self.registry.clone();
-        drop(shared);
+        let shared = self.shared.clone();
+        let mut interner = shared.interner.write().unwrap();
+        let id = self.edit_registry(|r| r.register(desc, &mut interner));
         drop(interner);
         let id = id?;
         self.layout_version += 1;
         Ok(id)
+    }
+
+    /// Change the registry. Other threads see it through
+    /// `Remote::registry`: their copy is let go while it changes (so the
+    /// registry is changed in place, not copied) and set again before the
+    /// lock opens.
+    fn edit_registry<R>(&mut self, f: impl FnOnce(&mut Registry) -> R) -> R {
+        let mut shared = self.shared.registry.write().unwrap();
+        *shared = Arc::default();
+        let r = f(Arc::make_mut(&mut self.registry));
+        *shared = self.registry.clone();
+        r
+    }
+
+    /// Mark `ty` as a markup component type (see `TypeInfo::component`).
+    pub fn set_component_type(&mut self, ty: TypeId, on: bool) {
+        if self.registry.get(ty).is_some_and(|t| t.component != on) {
+            self.edit_registry(|r| r.set_component(ty, on));
+        }
     }
 
     pub fn type_info(&self, node: NodeId) -> Option<&Arc<TypeInfo>> {
@@ -177,6 +218,19 @@ impl Context {
 
     pub fn root(&self) -> Option<NodeId> {
         self.root.filter(|r| self.tree.contains(*r))
+    }
+
+    /// How the app runs: release, debug or editor. At the start it is the
+    /// environment variable `RF_MODE`, else debug in a debug build and
+    /// release in a release build.
+    pub fn mode(&self) -> rf_util::Mode {
+        self.mode
+    }
+
+    /// Change the mode. Use `Ui::set_mode` in an app: it also brings the
+    /// styles up to date.
+    pub fn set_mode(&mut self, mode: rf_util::Mode) {
+        self.mode = mode;
     }
 
     pub fn layout_version(&self) -> u64 {
@@ -230,8 +284,58 @@ impl Context {
         Ok(id)
     }
 
+    /// Create a node from a prepared copy: `props` are already converted
+    /// to their kinds and sorted by atom (the `props` of another node of
+    /// the same type), so nothing is parsed or checked. `host` is the
+    /// component node whose template it belongs to (null: none). This is
+    /// how component templates are copied fast.
+    pub fn create_prepared(&mut self, ty: TypeId, props: Vec<(Atom, Value)>, host: NodeId) -> Result<NodeId, Error> {
+        self.registry.get(ty).ok_or(Error::UnknownType)?;
+        let id = self.shared.alloc.lock().unwrap().reserve();
+        self.tree.insert_with(id, ty, props, host)?;
+        Ok(id)
+    }
+
+    /// Say which component's inside `node` belongs to (see `Node::host`).
+    pub fn set_host(&mut self, node: NodeId, host: NodeId) -> Result<(), Error> {
+        let n = self.tree.get_mut(node).ok_or(Error::InvalidHandle)?;
+        if n.host != host {
+            n.host = host;
+            self.tree.mark(node, dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS);
+            self.paint_version += 1;
+        }
+        Ok(())
+    }
+
+    /// Make `node` the container of a sandboxed document: the nodes whose
+    /// `host` it is are styled by the sheets with this scope number only
+    /// (and by the app's sheets too when `open`). None takes it back.
+    /// Scope numbers of documents start at 0x8000_0000, above every type id.
+    pub fn set_document_scope(&mut self, node: NodeId, scope: Option<(u32, bool)>) {
+        match scope {
+            Some(s) => self.document_scopes.insert(node, s),
+            None => self.document_scopes.remove(&node),
+        };
+        self.tree.mark(node, dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS);
+        self.paint_version += 1;
+    }
+
+    /// The scope a document container gives its inside (see `set_document_scope`).
+    #[inline]
+    pub fn document_scope(&self, node: NodeId) -> Option<(u32, bool)> {
+        if self.document_scopes.is_empty() { None } else { self.document_scopes.get(&node).copied() }
+    }
+
     pub fn destroy(&mut self, id: NodeId) -> Result<(), Error> {
         let removed = self.tree.remove_subtree(id)?;
+        if !self.document_scopes.is_empty() {
+            for r in &removed {
+                self.document_scopes.remove(r);
+            }
+        }
+        if let Some(log) = &mut self.destroyed {
+            log.extend_from_slice(&removed);
+        }
         let mut alloc = self.shared.alloc.lock().unwrap();
         for r in removed {
             alloc.release(r);
@@ -260,7 +364,21 @@ impl Context {
     /// role, cursor, styles...). This is how widgets are made: markup can
     /// use the type by name, CSS can still change every default, and the
     /// engine reads type defaults everywhere.
-    pub fn add_type(&mut self, name: &str, base: &str, doc: &str, defaults: &[(&str, Value)], mut props: Vec<crate::types::PropDesc>) -> Result<TypeId, Error> {
+    pub fn add_type(&mut self, name: &str, base: &str, doc: &str, defaults: &[(&str, Value)], props: Vec<crate::types::PropDesc>) -> Result<TypeId, Error> {
+        self.add_type_with_events(name, base, doc, defaults, props, Vec::new())
+    }
+
+    /// Like `add_type`, with the events the type sends (a native widget's
+    /// emitted names), for tools and script hosts.
+    pub fn add_type_with_events(
+        &mut self,
+        name: &str,
+        base: &str,
+        doc: &str,
+        defaults: &[(&str, Value)],
+        mut props: Vec<crate::types::PropDesc>,
+        events: Vec<crate::types::EventDesc>,
+    ) -> Result<TypeId, Error> {
         let base_atom = self.intern(base);
         let base_ty = self.registry.find(base_atom).ok_or(Error::UnknownType)?;
         let info = self.registry.get(base_ty).ok_or(Error::UnknownType)?.clone();
@@ -276,7 +394,7 @@ impl Context {
                 category: self.atom_name(p.category).map(|s| s.to_string()).unwrap_or_default(),
             });
         }
-        self.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props })
+        self.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props, events })
     }
 
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
@@ -317,7 +435,7 @@ impl Context {
         }
         let v = {
             let mut interner = self.shared.interner.write().unwrap();
-            coerce(&value, &pinfo.kind, &mut interner)?
+            coerce_prop(prop, &value, &pinfo.kind, &mut interner)?
         };
         let pflags = pinfo.flags;
         // can stylesheet selectors see the change?
@@ -342,6 +460,15 @@ impl Context {
         Ok(())
     }
 
+    /// True when some node type has a property `name` that takes `value`
+    /// (CSS text). For `@supports`.
+    pub fn accepts(&self, name: &str, value: &str) -> bool {
+        let Some(prop) = self.lookup_atom(name) else { return false };
+        let value = Value::from(value);
+        let mut interner = self.shared.interner.write().unwrap();
+        self.registry.ids().filter_map(|t| self.registry.get(t)?.property(prop)).any(|p| coerce_prop(prop, &value, &p.kind, &mut interner).is_ok())
+    }
+
     /// Convert `value` to the kind of `prop` on `node`'s type, without setting it.
     /// Used by the CSS cascade.
     pub fn convert(&self, node: NodeId, prop: Atom, value: &Value) -> Result<Value, Error> {
@@ -349,7 +476,12 @@ impl Context {
         let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
         let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
         let mut interner = self.shared.interner.write().unwrap();
-        coerce(value, &pinfo.kind, &mut interner)
+        coerce_prop(prop, value, &pinfo.kind, &mut interner)
+    }
+
+    /// How many atoms there are (atoms are never taken away).
+    pub fn atom_count(&self) -> usize {
+        self.shared.interner.read().unwrap().len()
     }
 
     /// All atom strings, indexed by atom id (a snapshot; cheap Arc clones).
@@ -430,25 +562,9 @@ impl Context {
 
     fn apply_ops(&mut self, ops: Vec<Op>, continue_on_error: bool) -> Result<(), OpError> {
         let mut first_err = None;
-        for op in ops {
-            let r = match &op {
-                Op::Create { id, ty } => match self.registry.find(*ty) {
-                    Some(tid) => self.tree.insert(*id, tid),
-                    None => {
-                        // the reserved id will never materialize: free it
-                        self.shared.alloc.lock().unwrap().release(*id);
-                        Err(Error::UnknownType)
-                    }
-                },
-                Op::Destroy(id) => self.destroy(*id),
-                Op::Append { parent, child } => self.append_child(*parent, *child),
-                Op::Insert { parent, index, child } => self.insert_child(*parent, *index, *child),
-                Op::Detach(id) => self.detach(*id),
-                Op::SetRoot(id) => self.set_root(*id),
-                Op::Set { node, prop, value } => self.set(*node, *prop, value.clone()),
-            };
-            if let Err(error) = r {
-                let e = OpError { op, error };
+        for (index, op) in ops.into_iter().enumerate() {
+            if let Err(error) = self.apply_op(&op) {
+                let e = OpError { op, error, index };
                 if !continue_on_error {
                     return Err(e);
                 }
@@ -462,6 +578,27 @@ impl Context {
         match first_err {
             Some(e) => Err(e),
             None => Ok(()),
+        }
+    }
+
+    /// Apply one change now (owner thread), with no transaction around it:
+    /// the cheap path for a single change made on the owner thread.
+    pub fn apply_op(&mut self, op: &Op) -> Result<(), Error> {
+        match op {
+            Op::Create { id, ty } => match self.registry.find(*ty) {
+                Some(tid) => self.tree.insert(*id, tid),
+                None => {
+                    // the reserved id will never materialize: free it
+                    self.shared.alloc.lock().unwrap().release(*id);
+                    Err(Error::UnknownType)
+                }
+            },
+            Op::Destroy(id) => self.destroy(*id),
+            Op::Append { parent, child } => self.append_child(*parent, *child),
+            Op::Insert { parent, index, child } => self.insert_child(*parent, *index, *child),
+            Op::Detach(id) => self.detach(*id),
+            Op::SetRoot(id) => self.set_root(*id),
+            Op::Set { node, prop, value } => self.set(*node, *prop, value.clone()),
         }
     }
 }
@@ -502,6 +639,12 @@ impl Remote {
     pub fn find_type(&self, name: impl IntoAtom) -> Option<TypeId> {
         let name = name.into_atom(&self.shared.interner);
         self.shared.registry.read().unwrap().find(name)
+    }
+
+    /// True while a node handle is valid: the node exists, or its creation
+    /// is queued. Any thread.
+    pub fn is_live(&self, id: NodeId) -> bool {
+        self.shared.alloc.lock().unwrap().is_live(id)
     }
 
     /// Queue a single-op transaction.

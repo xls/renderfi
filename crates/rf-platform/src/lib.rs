@@ -111,11 +111,27 @@ pub struct WindowDesc {
     /// system's). `None`: the window system chooses. Wayland always chooses
     /// (a client cannot place its windows there); popups use their anchor.
     pub position: Option<(i32, i32)>,
+    /// The smallest logical size the user can make the window. `None`: no
+    /// limit of our own. See [`Window::set_min_size`].
+    pub min_size: Option<(u32, u32)>,
+    /// A title bar and a frame from the window system. False: none (a
+    /// splash screen, or an app that draws its own). Popups never have one.
+    pub decorations: bool,
 }
 
 impl Default for WindowDesc {
     fn default() -> Self {
-        WindowDesc { title: "renderfi".into(), width: 1280, height: 800, resizable: true, app_id: "renderfi".into(), popup: None, position: None }
+        WindowDesc {
+            title: "renderfi".into(),
+            width: 1280,
+            height: 800,
+            resizable: true,
+            app_id: "renderfi".into(),
+            popup: None,
+            position: None,
+            min_size: None,
+            decorations: true,
+        }
     }
 }
 
@@ -224,6 +240,10 @@ pub struct Appearance {
     pub reduced_motion: bool,
     /// The user asked for more contrast.
     pub high_contrast: bool,
+    /// A click in a scroll bar's track jumps to the spot instead of paging
+    /// (macOS: "Click in the scroll bar to: Jump to the spot"). Also on
+    /// with `RF_SCROLLBAR_JUMP=1` on any system (`0` turns it off).
+    pub scroll_jump: bool,
 }
 
 /// Layout-independent named keys plus characters for everything else.
@@ -409,6 +429,61 @@ pub enum Event {
     /// come from then on. The other backends lock at once and send
     /// nothing for it.
     PointerLockChanged { window: WindowId, locked: bool },
+    /// The display takes a new frame: draw now, for `time`. Comes once
+    /// after [`Window::request_frame`] gave `None`. See [`FrameTime`].
+    Frame { window: WindowId, time: FrameTime },
+    /// A frame of the window is on the screen at `time` (the display's
+    /// own report: Wayland with presentation-time; the time can be a
+    /// little ahead). `frame` says which frame: the value that
+    /// [`Window::frame_count`] had right after the frame was shown. For
+    /// measuring; window systems that do not tell send nothing.
+    Presented { window: WindowId, time: std::time::Instant, frame: u64 },
+}
+
+/// What drives a window's frame events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameSource {
+    /// The display or the compositor (Wayland frame callbacks, the X11
+    /// Present extension, the swapchain's waitable object on Windows, a
+    /// display link on macOS).
+    Display,
+    /// A timer at the display's refresh rate: the fallback.
+    Timer,
+    /// The virtual clock of the headless backend
+    /// ([`Platform::set_virtual_clock`]). The value is the frame's time
+    /// since the clock started.
+    Virtual(std::time::Duration),
+    /// Nothing: every request is answered at once and `present` is "now"
+    /// (the headless backend without a virtual clock).
+    Unpaced,
+}
+
+/// The time of a frame: when the picture that is drawn now will be on the
+/// screen. Animations should show the state of that time, not of "now":
+/// then they move by the same amount in every frame, at any refresh rate.
+///
+/// A window gets frame times from [`Window::request_frame`] (at once, when
+/// no frame is on its way to the screen) or as [`Event::Frame`] (with the
+/// display's next frame). Nothing is sent to a window that did not ask:
+/// an idle app has no wake-ups.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameTime {
+    /// When the frame will be on the screen (predicted).
+    pub present: std::time::Instant,
+    /// The time between two frames of the display (1 / refresh rate).
+    pub interval: std::time::Duration,
+    /// The number of the display frame that `present` is. An app that
+    /// draws every frame sees it grow by one; a step of `n` means `n - 1`
+    /// display frames passed without a frame of the app.
+    pub seq: u64,
+    pub source: FrameSource,
+}
+
+impl FrameTime {
+    /// A frame time for "now" that nothing paces.
+    pub fn unpaced() -> FrameTime {
+        FrameTime { present: std::time::Instant::now(), interval: backend::frame_clock::DEFAULT_FRAME_INTERVAL, seq: 0, source: FrameSource::Unpaced }
+    }
 }
 
 impl Event {
@@ -436,7 +511,9 @@ impl Event {
             | Event::ScrollPhase { window, .. }
             | Event::Pinch { window, .. }
             | Event::PointerDelta { window, .. }
-            | Event::PointerLockChanged { window, .. } => *window,
+            | Event::PointerLockChanged { window, .. }
+            | Event::Frame { window, .. }
+            | Event::Presented { window, .. } => *window,
         }
     }
 }
@@ -627,6 +704,20 @@ impl Platform {
     pub fn set_app_handler(&self, handler: impl Fn(AppEvent) + 'static) {
         self.backend.set_app_handler(Box::new(handler));
     }
+    /// Headless only: frames follow a virtual clock from now on, with one
+    /// display frame every `interval`. The clock starts at zero and only
+    /// [`Platform::advance_clock`] moves it, so tests decide when the
+    /// display's frames happen. Frame times have
+    /// [`FrameSource::Virtual`]. Real backends ignore the call.
+    pub fn set_virtual_clock(&mut self, interval: std::time::Duration) {
+        self.backend.set_virtual_clock(interval);
+    }
+    /// Headless only: move the virtual clock forward by `by`. Windows that
+    /// wait for a frame ([`Window::request_frame`]) get one
+    /// [`Event::Frame`] when a display frame passed, however many passed.
+    pub fn advance_clock(&mut self, by: std::time::Duration) {
+        self.backend.advance_clock(by);
+    }
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {
         Waker { imp: self.backend.waker() }
@@ -675,6 +766,49 @@ impl Window {
     pub fn set_title(&mut self, title: &str) {
         self.imp.set_title(title);
     }
+    /// Ask for a new logical size. A `Resized` event comes when the window
+    /// system agrees (a tiling window manager may not; a fullscreen window
+    /// keeps the screen's size).
+    pub fn set_size(&mut self, width: u32, height: u32) {
+        self.imp.set_size(width.max(1), height.max(1));
+    }
+    /// The smallest logical size the user can make the window (`None`: no
+    /// limit). A window that is not resizable keeps its size anyway.
+    pub fn set_min_size(&mut self, size: Option<(u32, u32)>) {
+        self.imp.set_min_size(size.map(|(w, h)| (w.max(1), h.max(1))));
+    }
+    /// Move the window to a place in the units of [`Window::position`].
+    /// Wayland does not let a client place its windows: there it does
+    /// nothing.
+    pub fn set_position(&mut self, x: i32, y: i32) {
+        self.imp.set_position(x, y);
+    }
+    /// Show or hide the window. A hidden window gets no input. Wayland
+    /// cannot hide a window: there hiding minimizes it, and showing it
+    /// again is up to the user.
+    pub fn set_visible(&mut self, visible: bool) {
+        self.imp.set_visible(visible);
+    }
+    /// False after `set_visible(false)`.
+    pub fn is_visible(&self) -> bool {
+        self.imp.is_visible()
+    }
+    /// Bring the window to the front and give it the keyboard. Window
+    /// systems may refuse when the app is not active (Wayland always
+    /// does: the user decides there); a `Focused` event says what happened.
+    pub fn focus(&mut self) {
+        self.imp.focus();
+    }
+    /// Fill the screen without a frame, or go back. A `Resized` event
+    /// follows.
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.imp.set_fullscreen(fullscreen);
+    }
+    /// True while the window fills the screen (asked for or done by the
+    /// user, when the window system tells).
+    pub fn is_fullscreen(&self) -> bool {
+        self.imp.is_fullscreen()
+    }
     /// Where the window's top left corner is on the screen, in device
     /// pixels: X11 only (a round trip to the server). Wayland does not
     /// tell a window where it is, and the headless backend has no screen:
@@ -719,12 +853,71 @@ impl Window {
     pub fn request_redraw(&mut self) {
         self.imp.request_redraw();
     }
+    /// Ask to draw a frame. `Some`: draw now, for that time (no frame of
+    /// this window is on its way to the screen, so nothing is gained by
+    /// waiting). `None`: the display is still busy with the last frame;
+    /// one [`Event::Frame`] comes when it takes the next one. Asking again
+    /// before that changes nothing. A frame that was asked for need not be
+    /// drawn.
+    ///
+    /// This is the frame clock: an app that draws only on these answers
+    /// draws at the display's refresh rate (60 to 240 Hz and more), and an
+    /// app that asks for nothing is never woken. `RF_FRAME_CLOCK=timer`
+    /// makes every backend use a plain timer at the refresh rate instead of
+    /// the display's own events (for finding problems with those).
+    pub fn request_frame(&mut self) -> Option<FrameTime> {
+        self.imp.request_frame()
+    }
+    /// Call right before a GPU frame is shown on [`Window::raw_handle`]
+    /// (`rf_app::Renderer` does): the window asks the display to report
+    /// that frame (Wayland: the frame callback and the presentation time
+    /// go with the swapchain's commit). [`Window::present`] does this by
+    /// itself.
+    pub fn will_present(&mut self) {
+        self.imp.will_present();
+    }
+    /// The number of frames the window was told about so far
+    /// ([`Window::will_present`], [`Window::present`]), on window systems
+    /// that report shown frames ([`Event::Presented`] names a frame by
+    /// this number); 0 elsewhere.
+    pub fn frame_count(&self) -> u64 {
+        self.imp.frame_count()
+    }
+    /// The time between two frames of the display the window is on, as
+    /// far as known (else 1/60 s).
+    pub fn frame_interval(&self) -> std::time::Duration {
+        self.imp.frame_interval()
+    }
+    /// Windows: a handle that is signaled when the display can take the
+    /// next frame of this window: the frame latency waitable object of
+    /// its swapchain (`rf_app::Renderer` gives it). The frame clock then
+    /// waits for it instead of a timer. `None`: no such handle any more.
+    /// Other backends ignore the call.
+    pub fn set_frame_waitable(&mut self, handle: Option<*mut std::ffi::c_void>) {
+        self.imp.set_frame_waitable(handle);
+    }
     /// Show a frame. `pixels`: premultiplied 0xAARRGGBB rows (`stride` in
     /// pixels), physical size `width x height`, normally `ceil(logical * scale)`.
     /// Copies the pixels; returns immediately.
     pub fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
         check_frame(pixels, width, height, stride)?;
         self.imp.present(pixels, width, height, stride)
+    }
+    /// Show a frame of which only parts changed. `pixels` is the whole
+    /// frame, as for [`Window::present`]. `damage` lists the boxes where
+    /// it differs from the frame of this window's last `present` or
+    /// `present_damaged` call. The backend then copies only those boxes
+    /// and tells the window system that only they changed (Wayland:
+    /// `wl_surface.damage_buffer`; X11 and Windows: one copy per box).
+    ///
+    /// The window shows all of `pixels` afterwards in every case. A
+    /// backend copies everything when it has to: the first frame, a new
+    /// size, a window that was covered and uncovered, or a backend that
+    /// keeps nothing (macOS for now). So a caller may always give the
+    /// true damage, and an empty list when nothing changed.
+    pub fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: &[DamageRect]) -> Result<(), Error> {
+        check_frame(pixels, width, height, stride)?;
+        self.imp.present_damaged(pixels, width, height, stride, damage)
     }
     pub fn raw_handle(&self) -> RawHandle {
         self.imp.raw_handle()
@@ -738,10 +931,17 @@ impl Window {
     }
     /// Tells the window that a frame was shown without [`Window::present`]
     /// (a GPU swapchain on [`Window::raw_handle`]). Call it after the GPU
-    /// presents (`rf_app::Renderer` does): popups of this window that wait
-    /// for its first frame open then. Cheap; does nothing on most backends.
+    /// presents (`rf_app::Renderer` does): the frame clock then waits for
+    /// the display before the next frame, and popups of this window that
+    /// wait for its first frame open. Cheap.
     pub fn frame_presented(&mut self) {
-        self.imp.presented();
+        self.imp.presented(std::time::Instant::now());
+    }
+    /// [`Window::frame_presented`] for a present that returned at `at`
+    /// (on a render thread: the UI thread hears of it later). The frame
+    /// clock learns from the true time how late a frame can start.
+    pub fn frame_presented_at(&mut self, at: std::time::Instant) {
+        self.imp.presented(at);
     }
     /// The window's name for other processes, in the form the
     /// xdg-desktop-portal takes as a parent window: `wayland:<handle>`
@@ -829,6 +1029,24 @@ impl Window {
 }
 
 /// Checks the arguments of `present` so backends can index without checks.
+/// A box of a frame in device pixels (see [`Window::present_damaged`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct DamageRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl DamageRect {
+    /// The part of the box inside a frame of `width x height`. `None`
+    /// when nothing of it is inside.
+    pub fn inside(&self, width: u32, height: u32) -> Option<DamageRect> {
+        let (x1, y1) = (self.x.saturating_add(self.width).min(width), self.y.saturating_add(self.height).min(height));
+        (self.x < x1 && self.y < y1).then(|| DamageRect { x: self.x, y: self.y, width: x1 - self.x, height: y1 - self.y })
+    }
+}
+
 fn check_frame(pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
     if width == 0 || height == 0 {
         return Err(Error(format!("present: empty frame {width}x{height}")));
@@ -882,6 +1100,15 @@ mod tests {
         assert_eq!(Subpixel::VerticalBgr.rotated(1), Subpixel::Rgb);
         assert_eq!(Subpixel::None.rotated(1), Subpixel::None);
         assert_eq!(Subpixel::Unknown.rotated(3), Subpixel::Unknown);
+    }
+
+    #[test]
+    fn damage_boxes_are_cut_to_the_frame() {
+        let r = DamageRect { x: 10, y: 20, width: 100, height: 50 };
+        assert_eq!(r.inside(200, 200), Some(r));
+        assert_eq!(r.inside(60, 30), Some(DamageRect { x: 10, y: 20, width: 50, height: 10 }));
+        assert_eq!(r.inside(10, 200), None);
+        assert_eq!(DamageRect { x: 5, y: 5, width: u32::MAX, height: 1 }.inside(8, 8), Some(DamageRect { x: 5, y: 5, width: 3, height: 1 }));
     }
 
     #[test]

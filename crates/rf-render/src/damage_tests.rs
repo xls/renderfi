@@ -1,0 +1,293 @@
+//! Drawing only the changes against drawing everything.
+//!
+//! A scene of random commands of every kind (whole-pixel and odd
+//! rectangles, round ones, borders, shadows, paths with gradients and
+//! strokes, text, images, clips, transforms, nested lists) changes a
+//! little from frame to frame. One renderer draws only the damage into a
+//! surface it keeps (`render_changes`). Another one draws every frame in
+//! full into a new surface. Every pixel must be the same, at each scale,
+//! on one thread and on all.
+//!
+//! A third render leaves no clip out (`skip_clips` off): clips that are
+//! left out because nothing inside needs them must not change a pixel.
+
+use crate::damage::PixelRect;
+use crate::{Cmd, DisplayList, FatmapRenderer, Fill, FillRule, GlyphInstance, Image, LineCap, LineJoin, Paint, Path, PathVerb, Rect, Smoothing, Spread, StrokeStyle, SubpixelOrder, Surface, TextRender};
+use rf_text::{FontCollection, FontId};
+use rf_util::Rng;
+use std::sync::Arc;
+
+const W: f32 = 360.0;
+const H: f32 = 240.0;
+
+struct Parts {
+    fonts: FontCollection,
+    font: FontId,
+    paths: Vec<Arc<Path>>,
+    images: Vec<Arc<Image>>,
+}
+
+fn parts() -> Parts {
+    let mut fonts = FontCollection::new();
+    let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSans-Regular.ttf")).unwrap();
+    let font = fonts.add(rf_text::Font::from_bytes(data).unwrap());
+    let star = (0..10).map(|i| {
+        let a = i as f32 * std::f32::consts::TAU / 10.0;
+        let r = if i % 2 == 0 { 20.0 } else { 9.0 };
+        let (x, y) = (20.0 + r * a.sin(), 20.0 - r * a.cos());
+        if i == 0 { PathVerb::MoveTo(x, y) } else { PathVerb::LineTo(x, y) }
+    });
+    let paths = vec![
+        Arc::new(Path::new(star.chain([PathVerb::Close]).collect())),
+        Arc::new(Path::new(vec![PathVerb::MoveTo(0.0, 30.0), PathVerb::CubicTo(10.0, -20.0, 40.0, 60.0, 60.0, 5.0), PathVerb::QuadTo(70.0, 30.0, 40.0, 34.0), PathVerb::Close])),
+        Arc::new(Path::new(vec![PathVerb::MoveTo(2.0, 2.0), PathVerb::LineTo(50.0, 8.0), PathVerb::LineTo(12.0, 28.0)])),
+    ];
+    let image = |w: u32, h: u32, seed: u32| {
+        let pixels = (0..w * h).map(|i| {
+            let (x, y) = (i % w, i / w);
+            let a = if (x / 4 + y / 4 + seed).is_multiple_of(5) { 0x80 } else { 0xFF };
+            let ch = |v: u32| (v % 256) * a / 255;
+            a << 24 | ch(x * 9 + seed * 40) << 16 | ch(y * 7) << 8 | ch(x + y + seed)
+        });
+        Arc::new(Image::new(w, h, pixels.collect()))
+    };
+    Parts { fonts, font, paths, images: vec![image(40, 30, 1), image(64, 64, 2), image(17, 9, 3)] }
+}
+
+fn text(p: &Parts, s: &str, x: f32, y: f32, size: f32) -> Vec<GlyphInstance> {
+    let f = p.fonts.get(p.font).unwrap();
+    let k = size / f.metrics().units_per_em as f32;
+    let mut pen = x;
+    s.chars()
+        .filter_map(|ch| {
+            let glyph = f.glyph_id(ch)?;
+            let g = GlyphInstance { font: p.font, glyph, x: pen, y, size };
+            pen += f.advance(glyph) * k;
+            Some(g)
+        })
+        .collect()
+}
+
+fn color(rng: &mut Rng) -> u32 {
+    let alpha = *rng.pick(&[0xFF, 0xFF, 0xFF, 0xC0, 0x60]);
+    alpha << 24 | (rng.bits() as u32 & 0x00FF_FFFF)
+}
+
+/// A place on whole logical pixels, on half ones or anywhere: whole device
+/// pixels at some scales only.
+fn coord(rng: &mut Rng, most: f32) -> f32 {
+    let v = rng.below(most as usize) as f32;
+    match rng.below(4) {
+        0 => v + 0.5,
+        1 => v + rng.below(100) as f32 / 100.0,
+        _ => v,
+    }
+}
+
+fn paint(rng: &mut Rng) -> Paint {
+    let stops: Arc<[(f32, u32)]> = Arc::new([(0.0, color(rng)), (0.6, color(rng)), (1.0, color(rng))]);
+    let spread = *rng.pick(&[Spread::Pad, Spread::Reflect, Spread::Repeat]);
+    match rng.below(4) {
+        0 => Paint::Linear { x1: 0.0, y1: 0.0, x2: 30.0, y2: 12.0, stops, spread, transform: crate::IDENTITY },
+        1 => Paint::Radial { cx: 20.0, cy: 20.0, r: 22.0, fx: 14.0, fy: 16.0, stops, spread, transform: crate::IDENTITY },
+        _ => Paint::Solid(color(rng)),
+    }
+}
+
+/// One random drawing command.
+fn command(rng: &mut Rng, p: &Parts) -> Cmd {
+    let rect = |rng: &mut Rng| Rect::new(coord(rng, W - 40.0), coord(rng, H - 30.0), 4.0 + coord(rng, 120.0), 3.0 + coord(rng, 70.0));
+    match rng.below(12) {
+        0 | 1 => Cmd::Rect { rect: rect(rng), radius: 0.0, fill: Fill::Solid(color(rng)) },
+        2 => Cmd::Rect { rect: rect(rng), radius: 0.0, fill: Fill::VerticalGradient(color(rng), color(rng)) },
+        3 => Cmd::Rect { rect: rect(rng), radius: 2.0 + rng.below(12) as f32, fill: if rng.one_in(2) { Fill::Solid(color(rng)) } else { Fill::VerticalGradient(color(rng), color(rng)) } },
+        4 => Cmd::Border { rect: rect(rng), radius: rng.below(9) as f32, width: 1.0 + rng.below(3) as f32 * 0.5, color: color(rng) },
+        5 => Cmd::Shadow { rect: rect(rng), radius: rng.below(8) as f32, blur: rng.below(12) as f32, color: color(rng) },
+        6 | 7 => {
+            let words = ["damage", "Hello, world", "fi ffl 0123", "WAVE Type", "a\nb"];
+            let smoothing = *rng.pick(&[Smoothing::Gray, Smoothing::Gray, Smoothing::Lcd(SubpixelOrder::Rgb), Smoothing::None]);
+            let render = TextRender { smoothing, hint: rng.one_in(2), contrast: 0.5 };
+            let size = *rng.pick(&[9.0, 12.0, 13.5, 22.0]);
+            Cmd::Glyphs { color: color(rng), glyphs: text(p, rng.pick(&words), coord(rng, W - 60.0), 10.0 + coord(rng, H - 20.0), size), render }
+        }
+        8 | 9 => {
+            let k = *rng.pick(&[1.0, 1.0, 0.5, 1.7]);
+            let transform = [k, 0.0, 0.0, k, coord(rng, W - 60.0), coord(rng, H - 40.0)];
+            let fill = (!rng.one_in(4)).then(|| (paint(rng), *rng.pick(&[FillRule::NonZero, FillRule::EvenOdd])));
+            let dash: Arc<[f32]> = if rng.one_in(3) { Arc::new([4.0, 2.0]) } else { Arc::new([]) };
+            let style = StrokeStyle { width: 1.0 + rng.below(4) as f32, cap: *rng.pick(&[LineCap::Butt, LineCap::Round, LineCap::Square]), join: *rng.pick(&[LineJoin::Miter, LineJoin::Round, LineJoin::Bevel]), miter_limit: 4.0, dash, dash_offset: 0.0 };
+            let stroke = (fill.is_none() || rng.one_in(2)).then(|| (paint(rng), style));
+            Cmd::Path { path: rng.pick(&p.paths).clone(), transform, fill, stroke }
+        }
+        _ => {
+            let image = rng.pick(&p.images).clone();
+            // its own size on whole pixels (a copy), or scaled
+            let (w, h) = if rng.one_in(2) { (image.width as f32, image.height as f32) } else { (10.0 + coord(rng, 80.0), 8.0 + coord(rng, 60.0)) };
+            Cmd::Image { rect: Rect::new(coord(rng, W - 60.0), coord(rng, H - 40.0), w, h), image, opacity: *rng.pick(&[1.0, 1.0, 0.5]) }
+        }
+    }
+}
+
+/// A group of commands: plain, in a clip (sharp or round), in a transform
+/// or as a nested list.
+#[derive(Clone)]
+enum Group {
+    Plain(Vec<Cmd>),
+    Clip(Rect, f32, Vec<Group>),
+    Transform([f32; 6], bool, Vec<Group>),
+    List(Arc<DisplayList>, (f32, f32)),
+}
+
+fn group(rng: &mut Rng, p: &Parts, depth: u32) -> Group {
+    let cmds = |rng: &mut Rng| (0..1 + rng.below(4)).map(|_| command(rng, p)).collect::<Vec<_>>();
+    let inner = |rng: &mut Rng| (0..1 + rng.below(3)).map(|_| group(rng, p, depth + 1)).collect::<Vec<_>>();
+    match rng.below(if depth >= 3 { 1 } else { 9 }) {
+        0..=3 => Group::Plain(cmds(rng)),
+        4 | 5 => {
+            let r = Rect::new(coord(rng, W / 2.0), coord(rng, H / 2.0), 30.0 + coord(rng, W / 2.0), 20.0 + coord(rng, H / 2.0));
+            let mut inside = inner(rng);
+            // often something fills the whole clip: a background or a picture
+            // on whole pixels (a round clip is then drawn without a mask)
+            let whole = Rect::new(r.x.floor() - 2.0, r.y.floor() - 1.0, r.width.ceil() + 6.0, r.height.ceil() + 4.0);
+            match rng.below(4) {
+                0 => inside.insert(0, Group::Plain(vec![Cmd::Rect { rect: whole, radius: 0.0, fill: if rng.one_in(2) { Fill::Solid(color(rng)) } else { Fill::VerticalGradient(color(rng), color(rng)) } }])),
+                1 => {
+                    let image = Arc::new(Image::new(whole.width as u32, whole.height as u32, (0..whole.width as u32 * whole.height as u32).map(|i| 0xFF00_0000 | i.wrapping_mul(2_654_435_761) >> 8).collect()));
+                    inside.insert(0, Group::Plain(vec![Cmd::Image { rect: whole, image, opacity: *rng.pick(&[1.0, 0.6]) }]));
+                }
+                _ => {}
+            }
+            Group::Clip(r, if rng.one_in(2) { 0.0 } else { 3.0 + rng.below(20) as f32 }, inside)
+        }
+        6 => {
+            let t = match rng.below(3) {
+                0 => [1.0, 0.0, 0.0, 1.0, rng.below(40) as f32, coord(rng, 30.0)],
+                1 => [0.9, 0.2, -0.2, 0.9, 20.0, 10.0],
+                _ => [1.5, 0.0, 0.0, 0.75, 10.0, 5.0],
+            };
+            Group::Transform(t, rng.one_in(4), inner(rng))
+        }
+        _ => {
+            let mut list = DisplayList::new();
+            inner(rng).iter().for_each(|g| emit(g, &mut list));
+            Group::List(Arc::new(list), (coord(rng, 60.0), coord(rng, 40.0)))
+        }
+    }
+}
+
+fn emit(g: &Group, out: &mut DisplayList) {
+    match g {
+        Group::Plain(cmds) => out.cmds.extend(cmds.iter().cloned()),
+        Group::Clip(r, radius, inner) => {
+            out.push_clip(*r, *radius);
+            inner.iter().for_each(|g| emit(g, out));
+            out.pop_clip();
+        }
+        Group::Transform(t, animating, inner) => {
+            out.push_transform(*t, *animating);
+            inner.iter().for_each(|g| emit(g, out));
+            out.pop_transform();
+        }
+        Group::List(list, offset) => out.list(list.clone(), *offset),
+    }
+}
+
+/// Change the scene a little, as a UI does between two frames.
+fn change(rng: &mut Rng, p: &Parts, scene: &mut Vec<Group>) {
+    for _ in 0..1 + rng.below(3) {
+        let n = scene.len();
+        match rng.below(10) {
+            // a group comes, goes or is made again
+            0 if n < 40 => scene.insert(rng.below(n + 1), group(rng, p, 0)),
+            1 if n > 4 => drop(scene.remove(rng.below(n))),
+            2 => scene[rng.below(n)] = group(rng, p, 0),
+            // two groups change places (the order of drawing changes)
+            3 => scene.swap(rng.below(n), rng.below(n)),
+            // one command in a group changes
+            _ => {
+                let i = rng.below(n);
+                match &mut scene[i] {
+                    Group::Plain(cmds) => {
+                        let at = rng.below(cmds.len());
+                        cmds[at] = command(rng, p);
+                    }
+                    // a clip or a transform moves a little; a list scrolls
+                    Group::Clip(r, _, _) => r.x += 1.0,
+                    Group::Transform(t, _, _) => t[5] += 0.5,
+                    Group::List(_, offset) => offset.1 += 3.0,
+                }
+            }
+        }
+    }
+}
+
+fn same(a: &Surface, b: &Surface) -> Option<(u32, u32)> {
+    for (y, (ra, rb)) in a.rows().zip(b.rows()).enumerate() {
+        if let Some(x) = ra.iter().zip(rb).position(|(p, q)| p != q) {
+            return Some((x as u32, y as u32));
+        }
+    }
+    None
+}
+
+fn run(seed: u64, scale: f32, threads: u32, frames: usize) {
+    let p = parts();
+    let mut rng = Rng::new(seed);
+    let mut scene: Vec<Group> = (0..12).map(|_| group(&mut rng, &p, 0)).collect();
+    let size = ((W * scale) as u32, (H * scale) as u32);
+    let clear = 0xFF18_1C24;
+    let mut kept = Surface::new(size.0, size.1);
+    let mut changes = FatmapRenderer::new(threads);
+    let mut full = FatmapRenderer::new(threads);
+    let mut every_clip = FatmapRenderer::new(1);
+    every_clip.skip_clips = false;
+    let (mut partial, mut drawn) = (0, 0u64);
+    for frame in 0..frames {
+        let mut list = DisplayList::new();
+        list.rect(Rect::new(0.0, 0.0, W, H), 0.0, Fill::Solid(0xFF20_2630));
+        scene.iter().for_each(|g| emit(g, &mut list));
+        let damage: Vec<PixelRect> = changes.render_changes(&list, &p.fonts, &mut kept, scale, clear).to_vec();
+        let mut want = Surface::new(size.0, size.1);
+        full.render(&list, &p.fonts, &mut want, scale, clear);
+        if let Some((x, y)) = same(&kept, &want) {
+            panic!("seed {seed}, scale {scale}, threads {threads}, frame {frame}: pixel ({x}, {y}) is {:08X}, a full render gives {:08X}; damage {damage:?}", kept.pixel(x, y), want.pixel(x, y));
+        }
+        if frame % 8 == 0 {
+            let mut clipped = Surface::new(size.0, size.1);
+            every_clip.render(&list, &p.fonts, &mut clipped, scale, clear);
+            if let Some((x, y)) = same(&clipped, &want) {
+                panic!("seed {seed}, scale {scale}, frame {frame}: pixel ({x}, {y}) is {:08X} with every clip, {:08X} with the clips that are needed", clipped.pixel(x, y), want.pixel(x, y));
+            }
+        }
+        let area: u64 = damage.iter().map(PixelRect::area).sum();
+        if frame > 0 && area < size.0 as u64 * size.1 as u64 {
+            partial += 1;
+        }
+        drawn += area;
+        // every few frames nothing changes: no damage
+        if frame % 7 == 3 {
+            assert!(changes.render_changes(&list, &p.fonts, &mut kept, scale, clear).is_empty(), "the same frame again");
+        } else {
+            change(&mut rng, &p, &mut scene);
+        }
+    }
+    // the test is worth something only when most frames were drawn in part
+    assert!(partial * 2 > frames, "seed {seed}: only {partial} of {frames} frames were drawn in part");
+    assert!(drawn < frames as u64 * size.0 as u64 * size.1 as u64 * 9 / 10);
+}
+
+#[test]
+fn drawing_the_changes_equals_drawing_everything() {
+    for (seed, scale, threads) in [(1, 1.0, 1), (2, 1.5, 1), (3, 2.0, 1), (4, 1.0, 0), (5, 1.5, 0), (6, 1.25, 0)] {
+        run(seed, scale, threads, 160);
+    }
+}
+
+/// Many more scenes: `cargo test --release -p rf-render damage -- --ignored`.
+#[test]
+#[ignore = "slow: thousands of frames"]
+fn drawing_the_changes_equals_drawing_everything_for_long() {
+    for seed in 100..160 {
+        run(seed, *Rng::new(seed).pick(&[1.0, 1.25, 1.5, 2.0, 3.0]), (seed % 2) as u32, 400);
+    }
+}

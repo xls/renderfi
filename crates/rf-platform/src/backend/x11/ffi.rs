@@ -98,6 +98,8 @@ pub const ANY_PROPERTY_TYPE: Atom = 0;
 pub const US_POSITION: c_long = 1;
 pub const P_MIN_SIZE: c_long = 1 << 4;
 pub const P_MAX_SIZE: c_long = 1 << 5;
+pub const SUBSTRUCTURE_NOTIFY_MASK: c_long = 1 << 19;
+pub const SUBSTRUCTURE_REDIRECT_MASK: c_long = 1 << 20;
 pub const P_WIN_GRAVITY: c_long = 1 << 9;
 /// The position is of the window itself, not of the frame around it.
 pub const STATIC_GRAVITY: c_int = 10;
@@ -490,6 +492,10 @@ dylib! {
         fn XRRQueryVersion(*mut Display, *mut c_int, *mut c_int) -> c_int;
         fn XRRGetMonitors(*mut Display, XID, c_int, *mut c_int) -> *mut XRRMonitorInfo;
         fn XRRFreeMonitors(*mut XRRMonitorInfo);
+        // the screen configuration (freed with XRRFreeScreenConfigInfo), and its rate in Hz
+        fn XRRGetScreenInfo(*mut Display, XID) -> *mut std::ffi::c_void;
+        fn XRRConfigCurrentRate(*mut std::ffi::c_void) -> std::ffi::c_short;
+        fn XRRFreeScreenConfigInfo(*mut std::ffi::c_void);
     }
 }
 
@@ -526,6 +532,9 @@ dylib! {
         fn XDestroyWindow(*mut Display, XID) -> c_int;
         fn XMapWindow(*mut Display, XID) -> c_int;
         fn XMoveWindow(*mut Display, XID, c_int, c_int) -> c_int;
+        fn XResizeWindow(*mut Display, XID, c_uint, c_uint) -> c_int;
+        fn XUnmapWindow(*mut Display, XID) -> c_int;
+        fn XRaiseWindow(*mut Display, XID) -> c_int;
         fn XCreatePixmap(*mut Display, XID, c_uint, c_uint, c_uint) -> XID;
         fn XFreePixmap(*mut Display, XID) -> c_int;
         fn XStoreName(*mut Display, XID, *const c_char) -> c_int;

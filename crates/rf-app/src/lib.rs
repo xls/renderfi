@@ -14,19 +14,31 @@
 //!   to other apps.
 //! - [`Renderer::for_window`]: another window's renderer on the same GPU.
 //! - [`AppWindow`]: a window with its own `Ui` and renderer, for apps with
-//!   several windows (one `Ui` per window).
+//!   several windows (one `Ui` per window). [`WindowUi`]: what it shows (a
+//!   `Ui`, or a `Ui` with widgets around it).
+//! - [`FrameClock`]: frames in step with the display (60 to 240 Hz), with
+//!   animations at the time the frame is on the screen, and no wake-ups
+//!   while nothing animates. `AppWindow` has one; a loop of your own keeps
+//!   one per window. [`PresentMode`] (`RF_PRESENT_MODE`): low latency or
+//!   least power.
+//! - [`AppOptions`]: the render thread (`render_thread`, `RF_RENDER_THREAD`;
+//!   see [`render_thread`]) and the present mode of a window.
+//! - `RF_SHOW_FPS=1`: a small frame rate line in every window.
 //! - [`encode_png`]: pixels to a PNG file in memory (to copy images).
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
+//! - [`clipboard_key`]: Ctrl+C, X and V in text fields.
 //! - [`accessibility`], [`update_access`], [`clipboard_action`]: the screen
 //!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
 //!   gives it each window of an app with several.
-//! - [`ProfilerHost`]: the profiler (rf-profiler) over the app, in a panel,
-//!   or in its own window, with a few lines in the app's loop.
+//! - [`ToolHost`]: the developer tools of an app with a few lines in its
+//!   loop: the profiler (rf-profiler) and the inspector (rf-inspector),
+//!   each over the app, in a panel or in its own window, and the socket
+//!   of the inspection protocol (rf-inspect) for outside tools.
 //!   [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]
-//!   are its parts (the viewer over the app, the desktop's file dialogs).
+//!   are parts for apps that only want the profiler.
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -38,8 +50,21 @@ pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
 
-mod profiler;
-pub use profiler::ProfilerHost;
+mod fps;
+mod frame_clock;
+pub mod render_thread;
+mod tools;
+pub use frame_clock::{FrameClock, FrameStats};
+pub use rf_inspect;
+pub use rf_render::gpu::PresentMode;
+use render_thread::{Backend, FramePacket, GpuPass, RenderThread, TargetQueue};
+use rf_render::gpu::{RenderTargets, TargetRenderer};
+pub use rf_inspector;
+pub use rf_tool;
+pub use tools::ToolHost;
+
+/// The old name of [`ToolHost`], from when the profiler was the only tool.
+pub type ProfilerHost = ToolHost;
 
 /// The GPU backend of this system: Metal on macOS and iOS, Direct3D 12 on
 /// Windows, Vulkan elsewhere.
@@ -68,37 +93,123 @@ pub const GPU_KIND: RendererKind = if cfg!(target_vendor = "apple") {
     RendererKind::Vulkan
 };
 
+/// What an [`AppWindow`] shows: a [`Ui`] by itself, or a `Ui` with more
+/// around it (widgets that see the input first, a host that keeps the `Ui`
+/// elsewhere, as the C API does). Implement the methods that differ.
+pub trait WindowUi {
+    fn ui(&self) -> &Ui;
+    fn ui_mut(&mut self) -> &mut Ui;
+    /// One input event; returns the actions for the app. Default: `Ui::input`.
+    fn input(&mut self, input: Input) -> Vec<Action> {
+        self.ui_mut().input(input)
+    }
+    /// Called after each update of the UI, before the window decides to
+    /// draw (rf-widgets places popups here). True: draw even if the UI
+    /// did not change.
+    fn after_update(&mut self) -> bool {
+        false
+    }
+    /// How long the loop may sleep for what is around the UI (a tooltip
+    /// that waits to show). `None`: until an event.
+    fn timeout(&self) -> Option<std::time::Duration> {
+        None
+    }
+}
+
+impl WindowUi for Ui {
+    fn ui(&self) -> &Ui {
+        self
+    }
+    fn ui_mut(&mut self) -> &mut Ui {
+        self
+    }
+}
+
 /// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
 /// several windows (a tool palette, popups) keep one per window: feed each
 /// event to the window it names ([`AppWindow::event`]), then
 /// [`AppWindow::draw`] every window. Windows share one GPU device.
-pub struct AppWindow {
+///
+/// `U` is usually the `Ui` itself; see [`WindowUi`] for the others.
+pub struct AppWindow<U: WindowUi = Ui> {
     /// Declared before the window, so it is dropped (and its GPU surface
     /// freed) first.
     pub renderer: Renderer,
     pub window: pf::Window,
-    pub ui: Ui,
+    pub ui: U,
     /// Draw at the next `draw` even if the UI did not change.
     pub force: bool,
     /// The title screen readers say (set it when you change the window's).
     pub title: String,
     /// The window has the keyboard focus (from `Event::Focused`).
     pub focused: bool,
+    /// The window's frames in step with its display.
+    pub clock: FrameClock,
     last_cursor: pf::CursorIcon,
 }
 
-impl AppWindow {
+/// How a window draws. `AppOptions::default()` reads the environment, so
+/// a user can try the other way without a new build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppOptions {
+    /// Draw on a render thread: the UI thread makes the display list and
+    /// hands it over; recording, the GPU work and the present (or the CPU
+    /// rasterizer) run on the other thread. See [`render_thread`] for the
+    /// rules. Off by default; `RF_RENDER_THREAD=1` turns it on and `0` off.
+    pub render_thread: bool,
+    /// How frames go to the display. `None`: `RF_PRESENT_MODE`
+    /// (`low-latency`, `vsync` or `immediate`), else low latency.
+    pub present_mode: Option<PresentMode>,
+}
+
+impl Default for AppOptions {
+    fn default() -> AppOptions {
+        let on = |name: &str| std::env::var(name).ok().map(|v| !v.is_empty() && v != "0");
+        AppOptions { render_thread: on("RF_RENDER_THREAD").unwrap_or(false), present_mode: None }
+    }
+}
+
+impl AppOptions {
+    /// The present mode to use: the one set, else `RF_PRESENT_MODE`, else
+    /// low latency (the frame clock paces the frames, so the newest frame
+    /// can always go out at once).
+    pub fn present_mode(&self) -> PresentMode {
+        self.present_mode.or_else(|| std::env::var("RF_PRESENT_MODE").ok().and_then(|v| PresentMode::parse(&v))).unwrap_or(PresentMode::LowLatency)
+    }
+}
+
+impl<U: WindowUi> AppWindow<U> {
     /// Opens a window that shows `ui`. `share`: a renderer of another
     /// window, to use the same GPU device (`None` for the first window).
-    pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: Ui, share: Option<&Renderer>) -> Result<AppWindow, pf::Error> {
+    pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: U, share: Option<&Renderer>) -> Result<AppWindow<U>, pf::Error> {
+        AppWindow::open_with(platform, desc, ui, share, &AppOptions::default())
+    }
+
+    /// [`AppWindow::open`] with the way the window draws ([`AppOptions`]:
+    /// a render thread, the present mode).
+    pub fn open_with(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: U, share: Option<&Renderer>, options: &AppOptions) -> Result<AppWindow<U>, pf::Error> {
         let window = platform.create_window(desc)?;
-        let mut ui = ui;
-        ui.set_reduced_motion(platform.appearance().reduced_motion);
         let renderer = match share {
             Some(r) => r.for_window(&window),
             None => Renderer::new(&window),
         };
-        Ok(AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, last_cursor: pf::CursorIcon::Default })
+        let renderer = renderer.with_options(platform, ui.ui().render_threads(), options);
+        Ok(AppWindow::assemble(platform, window, renderer, desc, ui))
+    }
+
+    /// [`AppWindow::open`] for a window the caller made, with the renderer
+    /// it picked (the CPU one, when the app asks for it). The renderer
+    /// gets the default [`AppOptions`] (the environment's).
+    pub fn with_renderer(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, ui: U) -> AppWindow<U> {
+        let renderer = renderer.with_options(platform, ui.ui().render_threads(), &AppOptions::default());
+        AppWindow::assemble(platform, window, renderer, desc, ui)
+    }
+
+    fn assemble(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, mut ui: U) -> AppWindow<U> {
+        let look = platform.appearance();
+        ui.ui_mut().set_reduced_motion(look.reduced_motion);
+        ui.ui_mut().set_jump_to_click(look.scroll_jump);
+        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), last_cursor: pf::CursorIcon::Default }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -111,10 +222,10 @@ impl AppWindow {
     /// Events of other windows are ignored. Quit, close and app shortcuts
     /// are the app's: look at the event first.
     pub fn event(&mut self, event: &pf::Event) -> Vec<Action> {
-        if event.window() != self.id() {
+        // (the frame events of the window are the clock's)
+        if event.window() != self.id() || self.clock.event(self.id(), event) {
             return Vec::new();
         }
-        let ui = &mut self.ui;
         match event {
             pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
                 self.force = true;
@@ -126,15 +237,15 @@ impl AppWindow {
             }
             pf::Event::Key { key, pressed, mods, .. } => {
                 // a lone modifier has no UI key: tell the UI anyway (drags read it)
-                ui.set_modifiers(key_mods(key, *pressed, *mods));
-                map_event(event).map(|i| ui.input(i)).unwrap_or_default()
+                self.ui.ui_mut().set_modifiers(key_mods(key, *pressed, *mods));
+                map_event(event).map(|i| self.ui.input(i)).unwrap_or_default()
             }
             // typed text only goes to a text field or a native widget (a code editor)
-            pf::Event::Text { .. } if ui.editing().is_none() && !ui.native_focused() => Vec::new(),
-            pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(text),
+            pf::Event::Text { .. } if self.ui.ui().editing().is_none() && !self.ui.ui().native_focused() => Vec::new(),
+            pf::Event::Clipboard { text: Some(text), .. } => self.ui.ui_mut().insert_text(text),
             _ => {
-                let actions = map_event(event).map(|i| ui.input(i)).unwrap_or_default();
-                answer_drag(ui, &mut self.window, event);
+                let actions = map_event(event).map(|i| self.ui.input(i)).unwrap_or_default();
+                answer_drag(self.ui.ui(), &mut self.window, event);
                 actions
             }
         }
@@ -145,33 +256,71 @@ impl AppWindow {
     /// true when it drew. An idle window costs nothing. A window that is
     /// not ready yet (a Wayland popup waiting for its parent's first frame,
     /// `Window::is_ready`) does not draw; its `Resized` comes later.
+    ///
+    /// Call it once per turn of the loop, after the events. Frames follow
+    /// the display ([`FrameClock`]): while the last frame is on its way to
+    /// the screen, nothing is updated or drawn here; the display's next
+    /// frame event wakes the loop, and this call then makes the frame
+    /// with all the input that came meanwhile.
     pub fn draw(&mut self) -> bool {
+        self.draw_with(None)
+    }
+
+    /// [`AppWindow::draw`] for the window the profiler watches: the
+    /// profiler is brought up to date ([`ProfilerHost::frame`]: its own
+    /// window opens, closes and draws), and the window draws with the
+    /// viewer on top while it is over the app. Call it once per loop turn
+    /// instead of `draw`, and give events to [`ProfilerHost::event`] first.
+    pub fn draw_profiled(&mut self, platform: &mut pf::Platform, profiler: &mut ProfilerHost) -> bool {
+        self.draw_with(Some((platform, profiler)))
+    }
+
+    fn draw_with(&mut self, mut profiler: Option<(&mut pf::Platform, &mut ProfilerHost)>) -> bool {
         if !self.window.is_ready() {
             return false;
         }
+        // the tools first: their own windows open, close and draw by
+        // themselves, whatever the app's frame clock says
+        if let Some((platform, p)) = profiler.as_mut() {
+            self.force |= p.frame(platform, &self.renderer, self.ui.ui_mut());
+        }
+        if !self.clock.begin(&mut self.window, &mut self.renderer, self.ui.ui_mut()) {
+            return false; // the display (or the render thread) is not ready for a frame
+        }
         let (pw, ph) = self.window.physical_size();
         let scale = self.window.scale();
+        let ui = self.ui.ui_mut();
         // before asking the UI: a window moved to another screen draws again
-        follow_screen(&mut self.ui, &self.window);
-        if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
-            return false;
+        follow_screen(ui, &self.window);
+        let mut changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
+        changed |= self.ui.after_update();
+        let drew = changed || self.force;
+        if drew {
+            self.force = false;
+            let ui = self.ui.ui_mut();
+            let drawn = match profiler {
+                Some((_, p)) => p.draw(&mut self.renderer, ui, &mut self.window, pw, ph, scale),
+                None => self.renderer.draw(ui, &mut self.window, pw, ph, scale),
+            };
+            if let Err(e) = drawn {
+                eprintln!("render failed: {e}");
+            }
+            follow_ui(ui, &mut self.window, &mut self.last_cursor);
         }
-        self.force = false;
-        if let Err(e) = self.renderer.draw(&mut self.ui, &mut self.window, pw, ph, scale) {
-            eprintln!("render failed: {e}");
-        }
-        follow_ui(&mut self.ui, &mut self.window, &mut self.last_cursor);
-        true
+        self.clock.end(&mut self.window, &mut self.renderer, self.ui.ui(), drew);
+        // a frame that the GPU could not show is drawn again
+        self.force |= self.renderer.take_skipped();
+        drew
     }
 
-    /// How long the loop may sleep for this window: a short time while an
-    /// animation or a scroll motion runs, until the next frame of an
-    /// animated image or a waiting scroll snap, else `None` (until an event).
+    /// How long the loop may sleep for this window: until the next frame
+    /// of an animated image or a waiting scroll snap, or what the UI's
+    /// surroundings need (`WindowUi::timeout`), else `None` (until an
+    /// event). Running animations need no timer: the display's frame
+    /// events wake the loop ([`FrameClock`]).
     pub fn timeout(&self) -> Option<std::time::Duration> {
-        if self.ui.is_animating() {
-            return Some(std::time::Duration::from_millis(8));
-        }
-        self.ui.next_frame_in().map(std::time::Duration::from_secs_f64)
+        let ui = self.ui.ui();
+        [self.clock.timeout(), ui.next_frame_in().map(std::time::Duration::from_secs_f64), self.ui.timeout()].into_iter().flatten().min()
     }
 
     /// This window's key in the app's screen reader bridge.
@@ -182,7 +331,7 @@ impl AppWindow {
     /// What a screen reader asked of this window (press, set a value...),
     /// as actions: handle them like those of [`AppWindow::event`].
     pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
-        access.window(self.access_key()).actions(&mut self.ui)
+        access.window(self.access_key()).actions(self.ui.ui_mut())
     }
 
     /// After [`AppWindow::draw`] (`drew`: what it returned): this window's
@@ -195,7 +344,7 @@ impl AppWindow {
         w.set_window(&self.title, self.focused);
         if active {
             w.set_geometry(self.window.screen_position(), self.window.scale());
-            w.update(&self.ui, drew);
+            w.update(self.ui.ui(), drew);
         }
     }
 
@@ -300,30 +449,271 @@ impl RendererKind {
 pub enum Renderer {
     /// [`GpuRenderer`]: Vulkan or Metal.
     Gpu { gpu: Box<GpuRenderer>, target: GpuTarget },
-    Cpu { surface: Option<Surface> },
+    Cpu(CpuTarget),
+    /// One of the two on a render thread ([`AppOptions::render_thread`],
+    /// [`render_thread`]). `cpu` is the CPU renderer's side on the UI
+    /// thread: the window's pixels while no frame is in work.
+    Threaded {
+        thread: Box<RenderThread>,
+        cpu: CpuTarget,
+        /// A frame could not be shown: draw it again.
+        skipped: bool,
+    },
+}
+
+/// The render targets of a window's GPU renderer, wherever it runs:
+/// [`Renderer::targets`]. It is [`RenderTargets`] like the GPU renderer
+/// itself. On a render thread the calls are kept and made there, in
+/// order, before the window's next frame is drawn.
+pub enum Targets<'a> {
+    Direct(&'a mut GpuRenderer),
+    Queued(&'a mut TargetQueue),
+}
+
+impl RenderTargets for Targets<'_> {
+    type Error = String;
+    type Pass = GpuPass;
+
+    fn create_target(&mut self, name: &str, width: u32, height: u32) -> Result<(), String> {
+        match self {
+            Targets::Direct(gpu) => gpu.create_target(name, width, height).map_err(|e| e.to_string()),
+            Targets::Queued(q) => q.create_target(name, width, height),
+        }
+    }
+    fn destroy_target(&mut self, name: &str) {
+        match self {
+            Targets::Direct(gpu) => gpu.destroy_target(name),
+            Targets::Queued(q) => q.destroy_target(name),
+        }
+    }
+    fn target_size(&self, name: &str) -> Option<(u32, u32)> {
+        match self {
+            Targets::Direct(gpu) => gpu.target_size(name),
+            Targets::Queued(q) => q.target_size(name),
+        }
+    }
+    fn mark_target_dirty(&mut self, name: &str) {
+        match self {
+            Targets::Direct(gpu) => gpu.mark_target_dirty(name),
+            Targets::Queued(q) => q.mark_target_dirty(name),
+        }
+    }
+    fn render_to_target(&mut self, name: &str, list: &renderfi::DisplayList, fonts: &renderfi::FontCollection, scale: f32, clear: u32) -> Result<(), String> {
+        match self {
+            Targets::Direct(gpu) => gpu.render_to_target(name, list, fonts, scale, clear).map_err(|e| e.to_string()),
+            Targets::Queued(q) => q.render_to_target(name, list, fonts, scale, clear),
+        }
+    }
+    fn set_target_scene(&mut self, name: &str, scene: rf_render::scene3d::Scene3d) {
+        match self {
+            Targets::Direct(gpu) => gpu.set_target_scene(name, scene),
+            Targets::Queued(q) => q.set_target_scene(name, scene),
+        }
+    }
+    fn set_target_renderer(&mut self, name: &str, renderer: Option<TargetRenderer<GpuPass>>) {
+        match self {
+            Targets::Direct(gpu) => gpu.set_target_renderer(name, renderer),
+            Targets::Queued(q) => q.set_target_renderer(name, renderer),
+        }
+    }
+}
+
+/// What the CPU renderer keeps for a window from frame to frame.
+///
+/// `surface` holds the app's last frame. The next frame draws only what
+/// changed into it (`Ui::render_changes_into`), and the window gets only
+/// those boxes (`Window::present_damaged`). A hover or a click then costs
+/// a small part of a full frame.
+#[derive(Default)]
+pub struct CpuTarget {
+    /// The app's frame, kept between frames.
+    surface: Option<Surface>,
+    /// The frame with the tools' overlays on top, while one is shown: the
+    /// app's frame stays clean, so it still draws only its changes.
+    composed: Option<Surface>,
+    /// The boxes the last frame drew again (device pixels).
+    damage: Vec<renderfi::PixelRect>,
+    /// The same boxes as the window takes them.
+    window_damage: Vec<pf::DamageRect>,
+}
+
+impl CpuTarget {
+    /// The surface for a frame of `pw x ph` pixels: the kept one, or a
+    /// new one when the size changed (then nothing is kept).
+    fn surface_for(&mut self, pw: u32, ph: u32) -> &mut Surface {
+        if self.surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
+            self.surface = Some(Surface::new(pw.max(1), ph.max(1)));
+            self.composed = None;
+        }
+        self.surface.as_mut().expect("made above")
+    }
+
+    /// Show the frame in `surface` (its changes are in `damage`), with the
+    /// tools' overlays on top.
+    fn show(&mut self, overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, scale: f32) -> Result<(), String> {
+        let Some(s) = self.surface.as_ref() else { return Ok(()) };
+        let (pw, ph) = (s.width(), s.height());
+        if overlays.is_empty() {
+            if self.composed.take().is_some() {
+                // the overlay went away: the window still shows it
+                self.damage.clear();
+                self.damage.push(renderfi::PixelRect::new(0, 0, pw as i32, ph as i32));
+            }
+            self.window_damage.clear();
+            self.window_damage.extend(self.damage.iter().map(|r| pf::DamageRect { x: r.x0 as u32, y: r.y0 as u32, width: r.width() as u32, height: r.height() as u32 }));
+            let (pixels, stride) = s.pixels();
+            rf_trace::zone!("cpu.present");
+            return window.present_damaged(pixels, pw, ph, stride, &self.window_damage).map_err(|e| e.to_string());
+        }
+        // Tools draw over a copy: the app's frame stays as it is, and
+        // the app's render time is the same with and without a tool.
+        let composed = self.composed.get_or_insert_with(|| Surface::new(pw.max(1), ph.max(1)));
+        composed.copy_rect(s, renderfi::PixelRect::new(0, 0, pw as i32, ph as i32));
+        for rf_tool::OverlayFrame { ui: viewer, mut lane } in overlays {
+            let _lane = lane.enter();
+            rf_trace::zone!("tool.draw");
+            viewer.render_over(composed, scale);
+        }
+        let (pixels, stride) = composed.pixels();
+        rf_trace::zone!("cpu.present");
+        window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
+    }
+}
+
+impl CpuTarget {
+    /// The boxes of the window that the last frame drew again, in device
+    /// pixels. One box for the whole window after a full frame.
+    pub fn damage(&self) -> &[renderfi::PixelRect] {
+        &self.damage
+    }
 }
 
 impl Renderer {
+    /// The CPU renderer (fatmap). It works for every window.
+    pub fn cpu() -> Renderer {
+        Renderer::Cpu(CpuTarget::default())
+    }
+
+    /// The boxes of the window that the last frame drew again, in device
+    /// pixels: the damage of the CPU renderer. `None` for a GPU renderer,
+    /// which draws every frame in full for now.
+    pub fn damage(&self) -> Option<&[renderfi::PixelRect]> {
+        match self {
+            Renderer::Cpu(cpu) => Some(cpu.damage()),
+            Renderer::Threaded { thread, cpu, .. } if !thread.is_gpu => Some(cpu.damage()),
+            Renderer::Gpu { .. } | Renderer::Threaded { .. } => None,
+        }
+    }
+
+    /// True when the GPU draws (here or on a render thread).
+    pub fn is_gpu(&self) -> bool {
+        match self {
+            Renderer::Gpu { .. } => true,
+            Renderer::Cpu(..) => false,
+            Renderer::Threaded { thread, .. } => thread.is_gpu,
+        }
+    }
+
+    /// Apply the options of a window: the present mode, and the move to a
+    /// render thread when they ask for one. `cpu_threads`: the thread
+    /// count of the CPU rasterizer (`Ui::render_threads`). On the headless
+    /// backend the render thread's work runs on the calling thread, at
+    /// once, so tests see the same thing every time.
+    pub fn with_options(mut self, platform: &pf::Platform, cpu_threads: u32, options: &AppOptions) -> Renderer {
+        self.set_present_mode(options.present_mode());
+        if !options.render_thread {
+            return self;
+        }
+        let name = self.name();
+        let backend = match self {
+            Renderer::Gpu { gpu, target } => Backend::Gpu { gpu, target },
+            Renderer::Cpu(..) => Backend::Cpu(Box::new(rf_render::FatmapRenderer::new(cpu_threads))),
+            threaded @ Renderer::Threaded { .. } => return threaded,
+        };
+        let inline = platform.backend() == pf::Backend::Headless;
+        let thread = RenderThread::start(backend, name, platform.waker(), inline);
+        Renderer::Threaded { thread: Box::new(thread), cpu: CpuTarget::default(), skipped: false }
+    }
+
+    /// How frames go to the display (a GPU renderer; the CPU renderer has
+    /// one way). [`Renderer::new`] sets low latency, or `RF_PRESENT_MODE`.
+    pub fn set_present_mode(&mut self, mode: PresentMode) {
+        match self {
+            Renderer::Gpu { target, .. } => target.set_present_mode(mode),
+            Renderer::Cpu(..) => {}
+            Renderer::Threaded { thread, .. } => {
+                thread.call(move |b| {
+                    if let Backend::Gpu { target, .. } = b {
+                        target.set_present_mode(mode);
+                    }
+                });
+            }
+        }
+    }
+
+    /// The render targets of the GPU renderer, for 3D views, cached UI
+    /// and custom renderers: `None` on the CPU renderer. Use this, not
+    /// [`Renderer::gpu`], so the app also works with a render thread
+    /// (see [`Targets`], and [`render_thread`] for what a custom renderer
+    /// may touch).
+    pub fn targets(&mut self) -> Option<Targets<'_>> {
+        match self {
+            Renderer::Gpu { gpu, .. } => Some(Targets::Direct(gpu)),
+            Renderer::Cpu(..) => None,
+            Renderer::Threaded { thread, .. } => thread.is_gpu.then_some(Targets::Queued(&mut thread.targets)),
+        }
+    }
+
+    /// True while no new frame may start: a render thread has its one
+    /// frame of lead already. Always false without a render thread.
+    pub fn busy(&self) -> bool {
+        matches!(self, Renderer::Threaded { thread, .. } if thread.busy())
+    }
+
+    /// True once after a frame that the GPU could not show (the window
+    /// system gave no image in time): draw the frame again.
+    pub fn take_skipped(&mut self) -> bool {
+        match self {
+            Renderer::Gpu { target, .. } => target.skipped(),
+            Renderer::Cpu(..) => false,
+            Renderer::Threaded { skipped, .. } => std::mem::take(skipped),
+        }
+    }
+
+    /// Take what the render thread finished: CPU pixels go to the window,
+    /// and the window hears that a GPU frame was shown. Call it once per
+    /// turn of the loop ([`FrameClock::begin`] does). The render thread
+    /// wakes the loop when there is something to take. Does nothing
+    /// without a render thread.
+    pub fn finish(&mut self, window: &mut pf::Window) {
+        let Renderer::Threaded { thread, cpu, skipped } = self else { return };
+        while let Some(done) = thread.poll() {
+            finish_frame(done, thread.is_gpu, cpu, skipped, Vec::new(), window, window.scale());
+        }
+    }
+
     /// The best renderer for the window (see [`RendererKind::order`];
     /// `RF_RENDERER` picks one). When a GPU renderer cannot start, a note
     /// goes to stderr and the next one is tried.
     pub fn new(window: &pf::Window) -> Renderer {
         let forced = std::env::var("RF_RENDERER").ok().and_then(|v| RendererKind::parse(&v));
-        RendererKind::order(&window.raw_handle(), forced)
+        let mut renderer = RendererKind::order(&window.raw_handle(), forced)
             .iter()
             .find_map(|kind| Renderer::try_new(*kind, window))
-            .unwrap_or(Renderer::Cpu { surface: None })
+            .unwrap_or(Renderer::cpu());
+        renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None }.present_mode());
+        renderer
     }
 
     /// One kind of renderer for the window. `None`: it cannot run here.
     fn try_new(kind: RendererKind, window: &pf::Window) -> Option<Renderer> {
         match kind {
-            RendererKind::Cpu => Some(Renderer::Cpu { surface: None }),
+            RendererKind::Cpu => Some(Renderer::cpu()),
             // Vulkan, Metal or Direct3D 12: the one this build has.
             kind if kind == GPU_KIND => match GpuRenderer::new(&GpuOptions::default()) {
                 // `on_window` gives the CPU renderer when it has no surface:
                 // that is "cannot run here" for this kind.
-                Ok(gpu) => Some(Renderer::on_window(Box::new(gpu), window)).filter(|r| !matches!(r, Renderer::Cpu { .. })),
+                Ok(gpu) => Some(Renderer::on_window(Box::new(gpu), window)).filter(|r| !matches!(r, Renderer::Cpu(..))),
                 Err(e) => {
                     eprintln!("{GPU_API} not available ({e}); trying the next renderer");
                     None
@@ -337,17 +727,25 @@ impl Renderer {
     /// A renderer for another window. On the GPU it shares this one's
     /// device (one GPU device for all windows, a swapchain or layer per window);
     /// otherwise it is a CPU renderer too. Declare it after its window.
+    ///
+    /// The renderer of a window with a render thread does not share its
+    /// device: the other window gets a GPU device of its own (two threads
+    /// must not use one Vulkan queue at the same time).
     pub fn for_window(&self, window: &pf::Window) -> Renderer {
-        match self {
+        let mut renderer = match self {
             Renderer::Gpu { gpu, .. } => match gpu.share_device(&GpuOptions::default()) {
                 Ok(g) => Renderer::on_window(Box::new(g), window),
                 Err(e) => {
                     eprintln!("no second {GPU_API} renderer ({e}); using the CPU renderer");
-                    Renderer::Cpu { surface: None }
+                    Renderer::cpu()
                 }
             },
-            Renderer::Cpu { .. } => Renderer::Cpu { surface: None },
-        }
+            Renderer::Cpu(..) => Renderer::cpu(),
+            Renderer::Threaded { thread, .. } if thread.is_gpu => Renderer::try_new(GPU_KIND, window).unwrap_or(Renderer::cpu()),
+            Renderer::Threaded { .. } => Renderer::cpu(),
+        };
+        renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None }.present_mode());
+        renderer
     }
 
     /// A renderer for a tool's own window (the profiler's): on the same GPU
@@ -359,7 +757,7 @@ impl Renderer {
         let mut r = self.for_window(window);
         if let Renderer::Gpu { gpu, target } = &mut r {
             gpu.set_tool_timing(true);
-            target.set_vsync(false);
+            target.set_present_mode(PresentMode::Immediate);
         }
         r
     }
@@ -380,30 +778,33 @@ impl Renderer {
             pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.create_view_target(ns_view) },
             #[cfg(target_os = "ios")]
             pf::RawHandle::UiKit { ui_view } => unsafe { gpu.create_view_target(ui_view) },
-            _ => return Renderer::Cpu { surface: None },
+            _ => return Renderer::cpu(),
         };
         match target {
             Ok(target) => Renderer::Gpu { gpu, target },
             Err(e) => {
                 eprintln!("no {GPU_API} surface ({e}); using the CPU renderer");
-                Renderer::Cpu { surface: None }
+                Renderer::cpu()
             }
         }
     }
 
-    /// The GPU renderer, when one runs (for render targets: 3D views,
-    /// custom renderers).
+    /// The GPU renderer, when it runs on this thread. `None` on the CPU
+    /// renderer and with a render thread: for render targets use
+    /// [`Renderer::targets`], which works in every case.
     pub fn gpu(&mut self) -> Option<&mut GpuRenderer> {
         match self {
             Renderer::Gpu { gpu, .. } => Some(gpu),
-            Renderer::Cpu { .. } => None,
+            Renderer::Cpu(..) | Renderer::Threaded { .. } => None,
         }
     }
 
     pub fn name(&self) -> String {
         match self {
             Renderer::Gpu { gpu, .. } => format!("{GPU_API} on {}", gpu.device_name()),
-            Renderer::Cpu { .. } => "CPU (fatmap)".into(),
+            Renderer::Cpu(..) => "CPU (fatmap)".into(),
+            Renderer::Threaded { thread, .. } if thread.is_threaded() => format!("{}, render thread", thread.name),
+            Renderer::Threaded { thread, .. } => thread.name.clone(),
         }
     }
 
@@ -412,7 +813,7 @@ impl Renderer {
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         let drawn = {
             rf_trace::zone!("app.draw");
-            self.draw_frame(ui, None, window, pw, ph, scale)
+            self.draw_frame(ui, Vec::new(), window, pw, ph, scale)
         };
         rf_trace::frame_mark();
         drawn
@@ -424,56 +825,175 @@ impl Renderer {
     pub fn draw_profiled(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         let drawn = {
             rf_trace::zone!("app.draw");
-            self.draw_frame(ui, profiler.overlay(), window, pw, ph, scale)
+            self.draw_frame(ui, profiler.overlay().into_iter().collect(), window, pw, ph, scale)
         };
         rf_trace::frame_mark();
         drawn
     }
 
-    /// Render `ui` and show it, with `overlay` on top. No zone of its own
-    /// and no frame mark: the caller says whose work it is.
-    pub(crate) fn draw_frame(&mut self, ui: &mut Ui, overlay: Option<rf_profiler::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    /// Render `ui` and show it, with the tools' own UIs in `overlays` on
+    /// top, in order. Each tool's layout and drawing are recorded on its
+    /// own lane, not as the app's work. No zone of its own and no frame
+    /// mark: the caller says whose work the frame is.
+    ///
+    /// With `RF_SHOW_FPS=1` the frame rate line is drawn last, on its own
+    /// lane. With a render thread the frame is handed over and this call
+    /// returns before it is on the screen ([`Renderer::finish`] takes the
+    /// result).
+    pub fn draw_frame(&mut self, ui: &mut Ui, overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
         follow_screen(ui, window);
+        let mut fps = fps::take(window.id(), ui);
+        let drawn = {
+            let mut all: Vec<rf_tool::OverlayFrame<'_>> = overlays;
+            if let Some(f) = &mut fps {
+                all.push(rf_tool::OverlayFrame { ui: &mut f.ui, lane: f.lane.lock().unwrap_or_else(|e| e.into_inner()) });
+            }
+            self.draw_layers(ui, all, window, pw, ph, scale)
+        };
+        if let Some(f) = fps {
+            fps::put(window.id(), f);
+        }
+        drawn
+    }
+
+    /// [`Renderer::draw_frame`] without the frame rate line.
+    fn draw_layers(&mut self, ui: &mut Ui, overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         let (w, h) = (pw as f32 / scale, ph as f32 / scale);
         match self {
             Renderer::Gpu { gpu, target } => {
                 ui.set_pixel_scale(scale);
+                // the UI's own targets (`Ui::render_node_to_target`)
+                let jobs = ui.take_target_jobs();
                 let (list, fonts) = ui.prepare_frame(w, h);
-                match overlay {
+                for job in &jobs {
+                    gpu.run_target_job(job, fonts).map_err(|e| e.to_string())?;
+                }
+                // the display is told that a frame comes (the frame clock)
+                window.will_present();
+                match overlay_list(overlays, w, h, scale) {
                     None => gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string()),
-                    Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) => {
-                        // the viewer's layout and its share of the drawing are the profiler's work
-                        let over = {
-                            let _lane = lane.enter();
-                            rf_trace::zone!("profiler.prepare");
-                            viewer.set_pixel_scale(scale);
-                            viewer.prepare_frame(w, h).0
-                        };
-                        present_with_overlay(gpu, target, list, over, &mut lane, fonts, pw, ph, scale)
-                    }
+                    Some((over, mut lane)) => present_with_overlay(gpu, target, list, &over, &mut lane, fonts, pw, ph, scale),
                 }?;
-                // the swapchain committed a frame: popups waiting for it open
-                window.frame_presented();
+                if !target.skipped() {
+                    // the swapchain committed a frame: popups waiting for it open
+                    window.frame_presented();
+                }
+                wait_on_swapchain(window, render_thread::frame_waitable(target));
                 Ok(())
             }
-            Renderer::Cpu { surface } => {
-                if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
-                    *surface = Some(Surface::new(pw.max(1), ph.max(1)));
+            Renderer::Cpu(cpu) => {
+                cpu.surface_for(pw, ph);
+                if let CpuTarget { surface: Some(s), damage, .. } = cpu {
+                    ui.render_changes_into(s, scale, damage);
                 }
-                let s = surface.as_mut().unwrap();
-                ui.render_into(s, scale);
-                if let Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) = overlay {
-                    let _lane = lane.enter();
-                    rf_trace::zone!("profiler.draw");
-                    viewer.render_over(s, scale);
+                cpu.show(overlays, window, scale)
+            }
+            Renderer::Threaded { thread, cpu, skipped } => {
+                ui.set_pixel_scale(scale);
+                let mut ops = thread.take_ops();
+                let surface = if thread.is_gpu {
+                    // the UI's own targets are drawn on the render thread too
+                    ops.extend(ui.take_target_jobs().into_iter().map(target_op));
+                    None
+                } else {
+                    // their pixels are images of the UI: they stay here
+                    ui.fill_cpu_targets();
+                    cpu.surface_for(pw, ph);
+                    cpu.surface.take()
+                };
+                let (list, fonts) = ui.prepare_frame(w, h);
+                let mut list = list.clone();
+                let fonts = thread.fonts(fonts);
+                // CPU overlays are drawn here, over the frame that comes back
+                let waits = !thread.is_gpu && !overlays.is_empty();
+                let mut late = Vec::new();
+                if thread.is_gpu {
+                    // tools over the app: their lists go after the app's
+                    if let Some((over, mut lane)) = overlay_list(overlays, w, h, scale) {
+                        let _lane = lane.enter();
+                        list.list(std::sync::Arc::new(over), (0.0, 0.0));
+                    }
+                } else {
+                    late = overlays;
                 }
-                let (pixels, stride) = s.pixels();
-                window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
+                window.will_present();
+                thread.submit(FramePacket { ops, list, fonts, width: pw, height: ph, scale, clear: 0xFF00_0000, surface });
+                if waits {
+                    for done in thread.wait() {
+                        finish_frame(done, false, cpu, skipped, std::mem::take(&mut late), window, scale);
+                    }
+                }
+                Ok(())
             }
         }
+    }
+}
+
+/// A target job of the UI as a call for the render thread.
+fn target_op(job: renderfi::TargetJob) -> render_thread::TargetOp {
+    use render_thread::TargetOp;
+    if job.destroy {
+        return TargetOp::Destroy(job.name);
+    }
+    // (`create` is not needed apart: the render thread makes the target
+    // for a list it draws; see `RenderThread::frame`)
+    TargetOp::Job(job)
+}
+
+/// One display list for the tools shown over the app, in order, and the
+/// lane of the first one (its GPU time is timed apart on Vulkan). Each
+/// tool's layout is recorded as the tool's work. `None`: no tool.
+fn overlay_list<'a>(mut overlays: Vec<rf_tool::OverlayFrame<'a>>, w: f32, h: f32, scale: f32) -> Option<(renderfi::DisplayList, std::sync::MutexGuard<'a, rf_trace::Lane>)> {
+    if overlays.is_empty() {
+        return None;
+    }
+    let prepare = |o: &mut rf_tool::OverlayFrame| {
+        let _lane = o.lane.enter();
+        rf_trace::zone!("tool.prepare");
+        o.ui.set_pixel_scale(scale);
+        o.ui.prepare_frame(w, h).0.clone()
+    };
+    let mut rest = overlays.split_off(1);
+    let mut first = overlays.pop().expect("one overlay");
+    let mut list = prepare(&mut first);
+    // more tools over the app: their lists go after the first one's
+    for l in rest.iter_mut().map(prepare) {
+        list.list(std::sync::Arc::new(l), (0.0, 0.0));
+    }
+    Some((list, first.lane))
+}
+
+/// Windows: the window's frame clock waits for the swapchain's waitable
+/// object (it is signaled when the display can take the next frame), so
+/// the UI thread waits in its event loop and never inside a present.
+fn wait_on_swapchain(window: &mut pf::Window, waitable: Option<usize>) {
+    if let Some(handle) = waitable {
+        window.set_frame_waitable(Some(handle as *mut std::ffi::c_void));
+    }
+}
+
+/// What the render thread finished comes home (see [`Renderer::finish`]).
+/// `overlays`: tools to draw over a CPU frame.
+fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, skipped: &mut bool, overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, scale: f32) {
+    if let Some(e) = &done.error {
+        eprintln!("render failed: {e}");
+    }
+    if is_gpu {
+        wait_on_swapchain(window, done.waitable);
+        match done.skipped {
+            true => *skipped = true,
+            // the swapchain committed a frame: popups waiting for it open
+            false => window.frame_presented_at(done.at),
+        }
+        return;
+    }
+    cpu.surface = done.surface;
+    cpu.damage = done.damage;
+    if let Err(e) = cpu.show(overlays, window, scale) {
+        eprintln!("render failed: {e}");
     }
 }
 
@@ -631,11 +1151,9 @@ pub fn start_drag_out(ui: &mut Ui, window: &mut pf::Window, data: pf::MimeData, 
 }
 
 /// A PNG file of premultiplied 0xAARRGGBB pixels (`width * height`, rows
-/// top to bottom), for `MimeData::with_png`. It is written by fatmap's PNG
-/// writer through a file in the temp directory. Decode PNGs with
-/// `renderfi::rf_image::decode`.
+/// top to bottom), for `MimeData::with_png` (`Surface::png_bytes` makes
+/// it). Decode PNGs with `renderfi::rf_image::decode`.
 pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Vec<u8>> {
-    use std::sync::atomic::{AtomicU32, Ordering};
     if width == 0 || height == 0 || pixels.len() < width as usize * height as usize {
         return Err(std::io::Error::other("encode_png: the pixels do not fill the size"));
     }
@@ -644,11 +1162,7 @@ pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Ve
     for (row, src) in pixels.chunks_exact(width as usize).take(height as usize).enumerate() {
         dst[row * stride as usize..][..width as usize].copy_from_slice(src);
     }
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!("rf-png-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let result = s.write_png(&path).and_then(|_| std::fs::read(&path));
-    let _ = std::fs::remove_file(&path);
-    result
+    s.png_bytes()
 }
 
 /// Give a window event to the profiler before the app uses it: one line at
@@ -660,35 +1174,31 @@ pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Ve
 /// add [`rf_profiler::Profiler::timeout`] to the loop's timeout so that the
 /// live view refreshes while the app is idle.
 pub fn profiler_event(profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &pf::Event) -> bool {
-    // the wheel has no modifiers of its own in the UI: Ctrl+wheel zooms the flame chart
-    if let pf::Event::Wheel { mods, .. } = event {
-        ui.set_modifiers(map_mods(*mods));
-    }
-    match (map_event(event), event) {
-        (Some(input), _) => profiler.event(ui, &input),
-        (None, pf::Event::Clipboard { text: Some(text), .. }) if profiler.takes_keys() => {
-            profiler.insert_text(text);
-            true
-        }
-        // keys the UI has no name for (Shift alone) are the viewer's too while it has the keys
-        (None, pf::Event::Key { .. } | pf::Event::Clipboard { .. }) => profiler.takes_keys(),
-        (None, _) => false,
-    }
+    tools::tool_event(profiler, ui, event)
 }
 
 /// The `cursor` CSS value under the pointer as a platform cursor.
 pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
     let name = ui.context().atom_name(ui.cursor()).unwrap_or_default();
-    match &*name {
-        "pointer" => pf::CursorIcon::Pointer,
-        "text" => pf::CursorIcon::Text,
-        "move" => pf::CursorIcon::Move,
-        "ew-resize" => pf::CursorIcon::ResizeHorizontal,
-        "ns-resize" => pf::CursorIcon::ResizeVertical,
+    cursor_for(&name)
+}
+
+/// The platform cursor for a CSS `cursor` keyword. A keyword the
+/// platforms have no cursor for gets the nearest one.
+pub fn cursor_for(name: &str) -> pf::CursorIcon {
+    match name {
+        "pointer" | "alias" | "copy" | "context-menu" | "help" => pf::CursorIcon::Pointer,
+        "text" | "vertical-text" => pf::CursorIcon::Text,
+        "move" | "all-scroll" => pf::CursorIcon::Move,
+        "ew-resize" | "col-resize" | "e-resize" | "w-resize" => pf::CursorIcon::ResizeHorizontal,
+        "ns-resize" | "row-resize" | "n-resize" | "s-resize" => pf::CursorIcon::ResizeVertical,
+        "nwse-resize" | "nw-resize" | "se-resize" => pf::CursorIcon::ResizeNwse,
+        "nesw-resize" | "ne-resize" | "sw-resize" => pf::CursorIcon::ResizeNesw,
         "grab" => pf::CursorIcon::Grab,
         "grabbing" => pf::CursorIcon::Grabbing,
-        "not-allowed" => pf::CursorIcon::NotAllowed,
-        "crosshair" => pf::CursorIcon::Crosshair,
+        "not-allowed" | "no-drop" => pf::CursorIcon::NotAllowed,
+        "crosshair" | "cell" => pf::CursorIcon::Crosshair,
+        // auto, default, none, progress, wait, zoom-in, zoom-out
         _ => pf::CursorIcon::Default,
     }
 }
@@ -752,7 +1262,32 @@ pub fn clipboard_action(window: &mut pf::Window, ui: &mut Ui, action: &Action) -
     if &*action.name != rf_access::CLIPBOARD {
         return false;
     }
-    match action.event {
+    clipboard_op(window, ui, action.event);
+    true
+}
+
+/// The clipboard keys of a text field: Ctrl+C, Ctrl+X and Ctrl+V (Command
+/// on macOS) while a field is edited do what [`clipboard_action`] does.
+/// True when the event was such a key: then do not use it as a shortcut,
+/// but still give it to the UI (it does nothing with it). Apps that handle
+/// these keys themselves do not call it.
+pub fn clipboard_key(window: &mut pf::Window, ui: &mut Ui, event: &pf::Event) -> bool {
+    let pf::Event::Key { key: pf::Key::Char(c), pressed: true, mods, .. } = event else { return false };
+    if !mods.command() || ui.editing().is_none() {
+        return false;
+    }
+    match c {
+        'c' => clipboard_op(window, ui, "copy"),
+        'x' => clipboard_op(window, ui, "cut"),
+        'v' => clipboard_op(window, ui, "paste"),
+        _ => return false,
+    }
+    true
+}
+
+/// Copy, cut or paste ("copy", "cut", "paste") for the edited text.
+fn clipboard_op(window: &mut pf::Window, ui: &mut Ui, op: &str) {
+    match op {
         "paste" => window.request_clipboard(),
         cut_or_copy => {
             if let Some(text) = ui.selected_text() {
@@ -763,7 +1298,6 @@ pub fn clipboard_action(window: &mut pf::Window, ui: &mut Ui, action: &Action) -
             }
         }
     }
-    true
 }
 
 /// Desktop services (see `rf_services`) whose answers wake

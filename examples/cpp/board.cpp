@@ -115,7 +115,7 @@ public:
 int main() {
     rf::Context ui;
     rf::registerNativeWidget<Masonry>(ui, "masonry");
-    RfPropertyDesc text{};
+    RfPropertyDesc text = rf::init<RfPropertyDesc>();
     text.name = "text";
     text.nameLength = 4;
     text.valueType = RF_VALUE_TYPE_STRING;
@@ -141,7 +141,7 @@ int main() {
     ui.update(520, 300);
 
     // drag over the note: a selection, and a caret area for the input method
-    RfInputEvent e{};
+    RfInputEvent e = rf::init<RfInputEvent>();
     auto send = [&](RfInputType type, float x, float y) {
         e.type = type;
         e.x = x;

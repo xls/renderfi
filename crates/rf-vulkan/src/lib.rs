@@ -325,6 +325,11 @@ impl VulkanRenderer {
         self.gpu.validation
     }
 
+    /// See [`gpu::validation_message_count`].
+    pub fn validation_message_count() -> u64 {
+        gpu::validation_message_count()
+    }
+
     pub fn stats(&self) -> FrameStats {
         self.stats
     }

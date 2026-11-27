@@ -1,0 +1,136 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, BenchWindow } from "common.slint";
+
+component Label inherits Text {
+    color: Theme.text;
+    vertical-alignment: center;
+}
+
+component Panel inherits Rectangle {
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+export component App inherits BenchWindow {
+    title: "bench app";
+    in property <int> selected: -1;
+    in property <[string]> props;
+
+    VerticalLayout {
+        // Menu bar.
+        Panel {
+            height: 26px;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 16px;
+                alignment: start;
+                for m in ["File", "Edit", "View", "Object", "Window", "Help"]: Label { text: m; }
+            }
+        }
+        // Toolbar.
+        Panel {
+            height: 36px;
+            HorizontalLayout {
+                padding: 4px;
+                spacing: 4px;
+                alignment: start;
+                for i in 24: Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    background: Theme.bg;
+                    border-radius: 3px;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    Label { text: "T\{i + 1}"; horizontal-alignment: center; }
+                }
+            }
+        }
+        HorizontalLayout {
+            // Left panel: 300 real tree rows.
+            Panel {
+                width: 260px;
+                ScrollView {
+                    VerticalLayout {
+                        for i in 300: Rectangle {
+                            height: 22px;
+                            background: i == root.selected ? Theme.accent : transparent;
+                            Label {
+                                x: (mod(i, 4) * 16 + 6) * 1px;
+                                text: "Node \{i}";
+                            }
+                        }
+                    }
+                }
+            }
+            // Center: tabs and a 2 x 2 grid of views.
+            VerticalLayout {
+                Panel {
+                    height: 30px;
+                    HorizontalLayout {
+                        alignment: start;
+                        for t[i] in ["Scene", "Graph", "Script", "Render"]: Rectangle {
+                            width: 80px;
+                            background: i == 0 ? Theme.bg : transparent;
+                            Label { text: t; horizontal-alignment: center; }
+                        }
+                    }
+                }
+                GridLayout {
+                    padding: 6px;
+                    spacing: 6px;
+                    Row {
+                        Rectangle { background: #15171a; border-width: 1px; border-color: Theme.line; Label { x: 8px; y: 6px; height: 16px; text: "View 1"; } }
+                        Rectangle { background: #15171a; border-width: 1px; border-color: Theme.line; Label { x: 8px; y: 6px; height: 16px; text: "View 2"; } }
+                    }
+                    Row {
+                        Rectangle { background: #15171a; border-width: 1px; border-color: Theme.line; Label { x: 8px; y: 6px; height: 16px; text: "View 3"; } }
+                        Rectangle { background: #15171a; border-width: 1px; border-color: Theme.line; Label { x: 8px; y: 6px; height: 16px; text: "View 4"; } }
+                    }
+                }
+            }
+            // Right panel: 100 property rows.
+            Panel {
+                width: 300px;
+                ScrollView {
+                    VerticalLayout {
+                        padding: 4px;
+                        spacing: 2px;
+                        for p[i] in root.props: HorizontalLayout {
+                            height: 24px;
+                            spacing: 6px;
+                            Label { width: 110px; text: "Property \{i}"; }
+                            Rectangle {
+                                background: Theme.bg;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                border-radius: 3px;
+                                TextInput {
+                                    x: 4px;
+                                    width: parent.width - 8px;
+                                    height: parent.height;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    color: Theme.text;
+                                    text: p;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Status bar.
+        Panel {
+            height: 24px;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 24px;
+                alignment: start;
+                Label { text: "Ready"; }
+                Label { text: "300 nodes"; }
+                Label { text: "100 properties"; }
+            }
+        }
+    }
+}

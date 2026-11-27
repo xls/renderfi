@@ -15,7 +15,8 @@ Anything markup can do, code can do with `Ui::add` and `Ui::set` (see [the Rust 
 - Attribute names are property names. Unknown names are errors with a suggestion.
 - Attribute values are quoted (`"` or `'`), or `{path}` for a data binding, or missing (a flag).
 - A flag is `true`: `<checkbox checked/>`. A string `"false"` is `false`.
-- `<style>` holds CSS. Its rules apply to the whole UI, not only to this markup.
+- `<style>` holds CSS. Its rules apply to the whole UI, not only to this markup. `<style scoped>` inside a `<component>` applies to the component only.
+- `<component name="...">` defines a reusable piece of UI, used by its name: see [Components](components.md). It does not count as the root.
 - `<!-- comments -->`, and the entities `&amp; &lt; &gt; &quot; &apos; &nbsp; &#NN; &#xNN;`.
 - No `<script>`, no `<!DOCTYPE>`, no bare `&`, no unquoted values.
 
@@ -45,12 +46,14 @@ The built-in types:
 | `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password`, and the validation rules `required`, `min-length`, `max-length`, `pattern`, `min`, `max`, `validate` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
-| `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `on-load`, `on-error` |
+| `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `icon`, `on-load`, `on-error` |
 | `image` | Pixels the app provides, or an image file. | `src`, `fit`, `playing`, `placeholder`, `on-load`, `on-error` |
 | `include` | Markup from another file, put in its place. | `src`, `on-load`, `on-error` |
 | `canvas` | A drawing the app makes in code. | `src` |
 | `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
 | `repeat` | Builds its children once per row of a data list. | `each`, `row-height` |
+
+Every node also has `slot` and `part`, for [components](components.md): `slot` names the slot of a component a child goes in, `part` marks a node inside a component's template that outside CSS can style with `card::part(name)`.
 
 [rf-widgets](widgets.md) adds `button`, `select`, `option`, `slider`, `checkbox`, `toggle`, `number-field`, `color-picker`, `menu-bar`, `menu`, `menu-item`, `context-menu`, `time-ruler`, `dock`, `dock-split`, `dock-area` and `dock-panel`.
 Register them before you load markup that uses them (`rf_widgets::register(&mut ui)`).
@@ -181,7 +184,7 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 </box>
 ```
 
-- `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md).
+- `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md). `icon` is for stylesheets: it shows another picture in place of `src` (a registered name, `url(file.svg)`, or inline SVG in quotes). Skins replace the icons of widgets with it: see [skinning](skinning.md#icons).
 - `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`. Animated files (GIF, APNG, WebP) play while the node is on screen; `playing="false"` pauses them (see [Animated images](drawing.md#animated-images)).
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
 - When the app has [asset files](assets.md) and `src` of an `svg` or `image` is not a registered name, it is a file: `src="icons/save.svg"`, `src="images/logo.png"`, or a URL. The file loads without blocking the frame. Meanwhile the node matches `:loading` and shows `placeholder` (a registered name) if it has one. `on-load` and `on-error` name the actions sent when the file arrives or fails.
@@ -192,6 +195,7 @@ With [asset files](assets.md), markup can use other files:
 
 - `<link rel="stylesheet" href="app.css"/>` adds a stylesheet file, in document order with the `<style>` blocks (a later one wins). `on-load` and `on-error` work here too.
 - `<include src="panels/outliner.rfml"/>` puts the markup of that file in place of the `include`. A file that includes itself (or a cycle) is reported and skipped. A URL that must be waited for keeps an `include` node that gets the content when it arrives.
+- `<link rel="component" href="card.rfml"/>` defines the [components](components.md) of that file, so the markup can use `<card>`. The file reloads when it changes; from a URL, nodes made before it arrives become instances when it does.
 
 Problems with these files are warnings with the file and line, never load errors.
 
@@ -450,15 +454,32 @@ pub fn run_window() -> Result<(), pf::Error> {
     let desc = pf::WindowDesc { title: "Hello renderfi".into(), width: 480, height: 170, ..Default::default() };
     let mut window = platform.create_window(&desc)?;
     let mut app = Hello::new();
+    // The display's last frame is still on its way: its next frame event wakes us.
+    let mut waiting = false;
     loop {
-        // Sleep until an event arrives. While a transition runs, wake up every few ms.
-        let timeout = app.ui.is_animating().then(|| std::time::Duration::from_millis(8));
-        for event in platform.wait_events(timeout) {
-            if !app.event(event) {
+        // Sleep until an event arrives. No timer: while a transition runs,
+        // the display's frame events wake the loop, one per display frame.
+        for event in platform.wait_events(None) {
+            if let pf::Event::Frame { .. } = event {
+                waiting = false; // the display takes a new frame
+            } else if !app.event(event) {
                 return Ok(());
             }
         }
+        if waiting {
+            continue;
+        }
+        // Ask to draw. At once when nothing is on its way to the screen;
+        // else the answer comes as `Event::Frame`.
+        let Some(time) = window.request_frame() else {
+            waiting = true;
+            continue;
+        };
+        // Transitions show the state at the time the frame is on the screen.
+        app.ui.set_present_time(time.present);
         app.draw(&mut window)?;
+        // While something animates, ask for the next frame right away.
+        waiting = app.ui.is_animating() && window.request_frame().is_none();
     }
 }
 ```
@@ -519,6 +540,29 @@ Rules to know:
 `ui.accessible_name(node)` gives the name of one node, as the tree computes it.
 
 `ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels. A real screen reader gets the same tree: see [screen readers](app-loop.md#screen-readers).
+
+## Modes: debug-only and editor-only
+
+An app runs in one of three modes: `release` (for users), `debug` (for the developer) or `editor` (inside a layout editor). `ui.mode()` returns it; `ui.is_debug()` is true in debug and editor mode, `ui.is_editor()` only in the editor. The mode comes from `ui.set_mode(Mode::Editor)`, else from the environment variable `RF_MODE` (`release`, `debug` or `editor`), else from the build: debug with `cargo build`, release with `cargo build --release`.
+
+| attribute | meaning |
+|---|---|
+| `debug-only` | The element is made only in debug and editor mode. |
+| `editor-only` | The element is made only in editor mode. |
+
+```html
+<box style="flex-direction: column; gap: 6; padding: 8">
+  <text>Shown in every mode</text>
+  <box debug-only style="background-color: #442222; padding: 4"><text>frame time, node count</text></box>
+  <box editor-only><text>drop a widget here</text></box>
+</box>
+```
+
+- In another mode the element and everything inside it are **not made at all**: no nodes, no styles, no layout. So debug panels and editor handles cost nothing in a release build.
+- Set the mode before loading markup. A later `set_mode` changes the styles, but it does not make or remove elements.
+- `debug-only="false"` is the same as leaving the attribute out.
+- Styles ask with [`@media (renderfi-mode: debug)`](css.md#media). A native widget asks with `cx.mode()`. From C: `rfGetMode`, `rfSetMode` and `rfWidgetGetMode`.
+- In debug and editor mode the inspector is on: see [inspecting a running app](inspecting.md).
 
 ## Hot reload
 

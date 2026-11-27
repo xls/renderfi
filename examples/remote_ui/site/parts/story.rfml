@@ -1,0 +1,4 @@
+<box class="story" style="flex-direction: column; gap: 4">
+  <text style="font-weight: bold">Markup from a server, shown safely</text>
+  <text style="font-size: 12">This story is a second file of the same server (an include of the page's own origin).</text>
+</box>

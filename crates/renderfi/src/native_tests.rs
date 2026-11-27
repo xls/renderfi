@@ -70,6 +70,7 @@ impl NativeWidget for Probe {
                 }
             }
             Event::AccessAction { id, action } => self.say(format!("access {id} {action}")),
+            Event::AccessSetValue { id, value } => self.say(format!("set value {id} {value}")),
         }
         if self.greedy && !matches!(e, Event::Key { key: Key::Tab, .. }) { Handled::Yes } else { Handled::No }
     }
@@ -855,4 +856,99 @@ fn a_remote_sees_types_registered_at_runtime() {
     // derived from a native type: it got its own instance
     assert!(s.ui.is_native(made));
     assert!(s.take().contains(&"create value=5".to_string()));
+}
+
+/// A sheet with a sticky top band 20 high: its children are rows that
+/// scroll under the band, cut at its edge, and the first child is told
+/// to screen readers inside a "cell" of the widget's own.
+struct Sheet {
+    scroll: f32,
+}
+
+impl NativeWidget for Sheet {
+    fn places_children(&self) -> bool {
+        true
+    }
+    fn layout(&mut self, _cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        let body = Rect::new(0.0, 20.0, size.width, size.height - 20.0);
+        for i in 0..children.len() {
+            children.place_clipped(i, Rect::new(0.0, 20.0 + i as f32 * 30.0 - self.scroll, size.width, 30.0), body);
+        }
+    }
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+    fn event(&mut self, cx: &mut WidgetCx, e: &Event) -> Handled {
+        match e {
+            Event::Wheel { dy, .. } => {
+                self.scroll += dy;
+                cx.request_layout();
+                Handled::Yes
+            }
+            Event::PointerDown { .. } => {
+                cx.emit("sheet.pressed", "");
+                Handled::Yes
+            }
+            _ => Handled::No,
+        }
+    }
+    fn access(&self, cx: &WidgetCx, b: &mut AccessBuilder) {
+        b.begin(1, "table", "sheet", Rect::new(0.0, 0.0, cx.size().width, cx.size().height));
+        b.begin(2, "cell", "first", Rect::new(0.0, 20.0, 100.0, 30.0));
+        b.embed(cx.children()[0]);
+        b.end();
+        b.end();
+    }
+}
+
+#[test]
+fn placed_children_are_clipped_take_the_wheel_through_and_sit_in_parts() {
+    let mut ui = Ui::with_threads(1);
+    ui.register_native("sheet", "box", Vec::new(), &[], |_| Box::new(Sheet { scroll: 0.0 })).unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box style="padding: 10">
+  <sheet id="s" style="width: 100; height: 100">
+    <box id="a" style="background-color: #ff0000"><text id="t">alpha</text><box id="inner" style="width: 10; height: 4"/></box>
+    <box id="b" style="background-color: #00ff00" role="button" label="beta"/>
+  </sheet>
+</box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    let (s, a, b) = (ui.find("s").unwrap(), ui.find("a").unwrap(), ui.find("b").unwrap());
+    // a row is clipped to the body: the clip goes around its paint
+    let dl = ui.display_list().clone();
+    let clip = Cmd::PushClip { rect: Rect::new(10.0, 30.0, 100.0, 80.0), radius: 0.0 };
+    let at = dl.cmds.iter().position(|c| *c == clip).expect("a clip around the first row");
+    assert!(matches!(dl.cmds[at + 1], Cmd::Rect { fill: Fill::Solid(0xFFFF_0000), .. }));
+    assert!(ui.hit_test(50.0, 40.0).is_some_and(|h| h == a || ui.context().tree().is_ancestor(a, h)));
+
+    // the wheel over a child goes to the widget; the rows move under the band
+    ui.input(Input::PointerMove { x: 50.0, y: 75.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 25.0 });
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.layout(a).unwrap().rect.y, 5.0);
+    // the part of `a` under the band is cut away: the press there is the widget's
+    assert_eq!(ui.hit_test(50.0, 20.0), Some(s));
+    assert!(ui.hit_test(50.0, 32.0).is_some_and(|h| h == a || ui.context().tree().is_ancestor(a, h)));
+    assert!(ui.input(down(50.0, 20.0)).iter().any(|x| &*x.name == "sheet.pressed"));
+
+    // a child that only moves keeps its layout; a change inside it is laid out
+    let inner = ui.find("inner").unwrap();
+    ui.set(inner, "width", 30.0).unwrap();
+    ui.input(Input::Wheel { dx: 0.0, dy: 1.0 });
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.layout(inner).unwrap().rect.width, 30.0);
+    assert_eq!(ui.layout(a).unwrap().rect.y, 4.0);
+
+    // screen readers find `a` inside the cell, and `b` after the parts
+    let tree = ui.accessibility_tree().unwrap();
+    fn find<'a>(n: &'a AccessNode, f: &dyn Fn(&AccessNode) -> bool) -> Option<&'a AccessNode> {
+        if f(n) { Some(n) } else { n.children.iter().find_map(|c| find(c, f)) }
+    }
+    let cell = find(&tree, &|n| n.role == "cell").expect("the cell");
+    assert!(find(cell, &|n| n.name == "alpha").is_some(), "{}", ui.dump_accessibility());
+    let sheet = find(&tree, &|n| n.node == s && n.virtual_id == 0).unwrap();
+    assert_eq!(sheet.children.iter().filter(|n| find(n, &|n| n.name == "alpha").is_some()).count(), 1, "{}", ui.dump_accessibility());
+    assert!(sheet.children.iter().any(|n| n.node == b && n.role == "button"));
 }

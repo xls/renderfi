@@ -144,18 +144,8 @@ impl Drop for Pty {
     }
 }
 
-/// `program` found in `PATH` (or as given when it holds a '/', or on
-/// Windows a '\\'). On Windows the name may leave out `.exe`, `.com`,
-/// `.bat` or `.cmd`.
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos", windows)), allow(dead_code))]
-fn find_program(program: &str) -> Option<std::path::PathBuf> {
-    if program.contains('/') || (cfg!(windows) && program.contains('\\')) {
-        return Some(program.into());
-    }
-    let exts: &[&str] = if cfg!(windows) { &["", ".exe", ".com", ".bat", ".cmd"] } else { &[""] };
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).flat_map(|d| exts.iter().map(move |e| d.join(format!("{program}{e}")))).find(|p| p.is_file())
-}
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos", windows)), allow(unused_imports))]
+use rf_util::paths::find_program;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sys {

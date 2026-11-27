@@ -16,7 +16,7 @@ fn bundle(files: &[(&str, &[u8])]) -> BundleAssets {
     BundleAssets::from_rfb(rf_bundle::write_rfb(&files, true)).unwrap()
 }
 
-fn ui_with(files: &[(&str, &[u8])]) -> Ui {
+pub(crate) fn ui_with(files: &[(&str, &[u8])]) -> Ui {
     let mut ui = Ui::with_threads(1);
     ui.set_assets(bundle(files));
     ui
@@ -189,10 +189,18 @@ fn svg_and_image_src_load_from_the_assets_after_registered_names() {
 #[test]
 fn files_load_from_the_assets() {
     let font = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSansMono-Regular.ttf")).unwrap();
-    let mut ui = ui_with(&[("lang/de.lang", b"hi = Hallo"), ("f.ttf", &font)]);
+    let mut ui = ui_with(&[("lang/de.lang", b"hi = Hallo"), ("lang/ar.lang", "hi = \u{645}\u{631}\u{62d}\u{628}\u{627}".as_bytes()), ("f.ttf", &font)]);
     ui.load_language_file("de", "lang/de.lang").unwrap();
     assert_eq!(ui.language(), Some("de"));
     assert!(ui.load_language_file("fr", "lang/fr.lang").is_err());
+    // a language beside the active one: it keeps its file
+    ui.add_language_file("ar", "lang/ar.lang").unwrap();
+    assert_eq!(ui.language(), Some("de"));
+    assert_eq!((ui.language_file(), ui.language_file_of("ar")), (Some("lang/de.lang"), Some("lang/ar.lang")));
+    assert_eq!(ui.language_table("ar").unwrap()["hi"], "\u{645}\u{631}\u{62d}\u{628}\u{627}");
+    ui.use_language("ar").unwrap();
+    assert_eq!(ui.translate("hi"), Some("\u{645}\u{631}\u{62d}\u{628}\u{627}"));
+    assert!(ui.use_language("fr").is_err());
     let before = ui.fonts().len();
     ui.add_font_file("f.ttf").unwrap();
     assert_eq!(ui.fonts().len(), before + 1);
@@ -385,6 +393,7 @@ fn changed_files_reload_live() {
     let dir = temp_dir("reload");
     std::fs::write(dir.join("app.css"), "#x { background-color: #111111 }").unwrap();
     std::fs::write(dir.join("en.lang"), "k = one").unwrap();
+    std::fs::write(dir.join("de.lang"), "k = eins").unwrap();
     std::fs::write(dir.join("s.svg"), SVG).unwrap();
     std::fs::write(dir.join("main.rfml"), r#"<box id="main" style="align-items: flex-start"><box id="x"/><svg id="s" src="s.svg"/><text id="t" text-key="k"/></box>"#).unwrap();
     let mut ui = Ui::with_threads(1);
@@ -395,6 +404,7 @@ fn changed_files_reload_live() {
     });
     ui.set_assets(DirAssets::new(&dir));
     ui.set_stylesheet_file("app", "app.css").unwrap();
+    ui.add_language_file("de", "de.lang").unwrap();
     ui.load_language_file("en", "en.lang").unwrap();
     let root = ui.load_markup_file("main.rfml").unwrap();
     ui.set_root(root).unwrap();
@@ -409,10 +419,13 @@ fn changed_files_reload_live() {
     // check_assets applies changes right away
     rewrite(&dir.join("s.svg"), &SVG.replace("height=\"20\"", "height=\"40\""));
     rewrite(&dir.join("en.lang"), "k = two");
+    rewrite(&dir.join("de.lang"), "k = zwei");
     ui.check_assets();
     ui.update(200.0, 200.0);
     assert_eq!(size(&ui, "s"), (10.0, 40.0));
     assert!(ui.dump_tree().contains("two"));
+    // a language that is not active reloads too, and stays not active
+    assert_eq!((ui.language(), ui.language_table("de").unwrap()["k"].as_str()), (Some("en"), "zwei"));
     // markup is built again and put in place
     rewrite(&dir.join("main.rfml"), r#"<box id="main"><box id="x"/><box id="new"/></box>"#);
     ui.check_assets();
@@ -448,4 +461,102 @@ fn app_files_load_on_a_thread_and_arrive_as_events() {
     });
     assert!(got.contains(&AssetEvent::File { path: "src/main.rs".into(), data: Ok(Arc::from(&b"fn main() {}"[..])) }));
     assert!(got.iter().any(|e| matches!(e, AssetEvent::File { path, data: Err(_) } if path == "src/missing.rs")));
+}
+
+// ---- components ------------------------------------------------------------------
+
+const CARD_V1: &str = r#"<component name="card" props="title"><text class="t">{title}</text><box class="body"><slot/></box></component>"#;
+const CARD_V2: &str = r#"<component name="card" props="title"><style scoped>.t2 { color: #00ff00 }</style><box class="body2"><slot/></box><text class="t2">New: {title}</text></component>"#;
+
+/// The text of the first node inside instance `host` that has one.
+fn first_text(ui: &Ui, host: NodeId) -> String {
+    let mut stack = vec![host];
+    while let Some(n) = stack.pop() {
+        if ui.component_host(n) == Some(host)
+            && let Ok(Value::String(s)) = ui.get(n, "text")
+        {
+            return s.to_string();
+        }
+        stack.extend(ui.context().node(n).unwrap().children.iter().rev().copied());
+    }
+    String::new()
+}
+
+#[test]
+fn component_files_reload_in_place() {
+    let dir = temp_dir("components");
+    std::fs::write(dir.join("card.rfml"), CARD_V1).unwrap();
+    std::fs::write(dir.join("main.rfml"), r#"<box><link rel="component" href="card.rfml"/><card id="c" title="Mars"><text id="mine">kept</text></card></box>"#).unwrap();
+    let mut ui = Ui::with_threads(1);
+    ui.set_assets(DirAssets::new(&dir));
+    let root = ui.load_markup_file("main.rfml").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    let card = ui.find("c").unwrap();
+    let mine = ui.find("mine").unwrap();
+    assert_eq!(first_text(&ui, card), "Mars");
+    ui.set(card, "title", "Venus").unwrap();
+    // the file changes: the same node gets the new template, with its props and children
+    rewrite(&dir.join("card.rfml"), CARD_V2);
+    ui.check_assets();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.find("c"), Some(card));
+    assert_eq!(first_text(&ui, card), "New: Venus");
+    let body = ui.context().node(mine).unwrap().parent.unwrap();
+    assert!(ui.has_class(body, "body2"), "the slotted child is in the new slot");
+    let t2 = ui.select("card .t2").unwrap()[0];
+    assert_eq!(ui.layout(t2).unwrap().style.text.color, 0xFF00_FF00, "the new scoped style applies");
+    assert!(ui.asset_events().contains(&AssetEvent::Changed { path: "card.rfml".into() }));
+    // a broken edit keeps the old definition and warns
+    rewrite(&dir.join("card.rfml"), r#"<component name="card"><text>unclosed</component>"#);
+    ui.check_assets();
+    ui.update(200.0, 200.0);
+    assert_eq!(first_text(&ui, card), "New: Venus");
+    assert!(ui.take_warnings().iter().any(|w| w.starts_with("card.rfml:")));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn components_from_the_network_upgrade_their_nodes() {
+    let net = Later::with(&[("http://h/ui/card.rfml", CARD_V1.as_bytes())]);
+    let mut ui = Ui::with_threads(1);
+    ui.set_url_source(net.clone());
+    let root = ui
+        .load_markup(r#"<box><link rel="component" href="http://h/ui/card.rfml"/><card id="c" title="Mars" style="width: 50"><text id="mine">kept</text></card></box>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    // before the file: a plain box with its children, the props kept aside
+    let card = ui.find("c").unwrap();
+    assert_eq!(ui.component_type("card"), None);
+    assert_eq!(ui.context().node(card).unwrap().children, [ui.find("mine").unwrap()]);
+    assert_eq!(ui.layout(card).unwrap().rect.width, 50.0);
+    net.answer();
+    wait(&mut ui, |ui| ui.component_type("card").is_some());
+    ui.update(200.0, 200.0);
+    assert_eq!(first_text(&ui, card), "Mars");
+    let mine = ui.find("mine").unwrap();
+    assert!(ui.has_class(ui.context().node(mine).unwrap().parent.unwrap(), "body"));
+    assert!(ui.asset_events().contains(&AssetEvent::Loaded { path: "http://h/ui/card.rfml".into() }));
+    // nodes made after it arrived are instances at once
+    let more = ui.load_markup(r#"<card title="Venus"/>"#).unwrap();
+    assert_eq!(first_text(&ui, more), "Venus");
+}
+
+/// The same-origin rule compared origins that could not be read as equal:
+/// from a file of an app's own URL scheme, `file:///etc/passwd` and other
+/// hosts passed as "the same origin" and went to the app's fetcher.
+#[test]
+fn a_file_of_a_custom_scheme_stays_on_its_origin() {
+    assert_eq!(resolve(Some("app://ui/page.rfml"), "part.rfml").unwrap(), "app://ui/part.rfml");
+    assert_eq!(resolve(Some("app://ui/a/page.rfml"), "/img/x.png").unwrap(), "app://ui/img/x.png");
+    for bad in ["file:///etc/passwd", "app://other/x.rfml", "other://ui/x.rfml", "http://ui/x.rfml", "//other/x.rfml"] {
+        let e = resolve(Some("app://ui/page.rfml"), bad).unwrap_err();
+        assert!(e.contains("same origin"), "{bad}: {e}");
+    }
+    // http as before
+    assert!(resolve(Some("https://a.example/x/page.rfml"), "../y.png").is_ok());
+    assert!(resolve(Some("https://a.example/page.rfml"), "https://b.example/y.png").is_err());
+    assert!(resolve(Some("https://a.example/page.rfml"), "file:///etc/passwd").is_err());
+    assert!(resolve(Some("https://a.example/page.rfml"), "http://a.example/y.png").is_err(), "another scheme is another origin");
 }

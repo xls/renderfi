@@ -1,0 +1,20 @@
+[package]
+name = "rf-inspect-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "rf-inspect: look into a running renderfi app and drive it from the command line (for people, scripts and AI agents)"
+publish = false
+
+[[bin]]
+name = "rf-inspect"
+path = "src/main.rs"
+
+[dependencies]
+# only the client: no UI code is built for the tool
+rf-inspect = { path = "../../crates/rf-inspect", default-features = false }
+
+[dev-dependencies]
+# the test is an app that the tool talks to
+rf-inspect = { path = "../../crates/rf-inspect" }
+renderfi = { path = "../../crates/renderfi" }

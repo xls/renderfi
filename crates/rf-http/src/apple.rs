@@ -33,6 +33,8 @@ unsafe fn string(ns: Id) -> Option<String> {
 }
 
 pub fn get(req: &Request, url: &str, _max_redirects: u32, deadline: Instant) -> Result<Response, Error> {
+    // Foundation does not tell where it connects: check before
+    req.allow_before(url)?;
     let left = remaining(deadline)?;
     if url.contains('\0') {
         return Err(Error::InvalidUrl(url.into()));
@@ -62,6 +64,12 @@ pub fn get(req: &Request, url: &str, _max_redirects: u32, deadline: Instant) -> 
             });
         }
 
+        let final_url = string(msg![Id: msg![Id: response, "URL"], "absoluteString"]).unwrap_or_else(|| url.to_string());
+        if final_url != url {
+            // Foundation followed redirects on its own: the check can only
+            // refuse the result now
+            req.allow_before(&final_url)?;
+        }
         let status = msg![isize: response, "statusCode"];
         let len = msg![usize: data, "length"];
         let bytes = msg![*const u8: data, "bytes"];
@@ -74,7 +82,7 @@ pub fn get(req: &Request, url: &str, _max_redirects: u32, deadline: Instant) -> 
         Ok(Response {
             status: u16::try_from(status).map_err(|_| Error::Protocol(format!("bad status {status}")))?,
             body,
-            url: string(msg![Id: msg![Id: response, "URL"], "absoluteString"]).unwrap_or_else(|| url.to_string()),
+            url: final_url,
             content_type: string(msg![Id: response, "MIMEType"]),
         })
     }

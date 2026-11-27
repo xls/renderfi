@@ -15,3 +15,5 @@ rf-trace = { path = "../rf-trace" }
 rf-timeline = { path = "../rf-timeline" }
 # The UI test driver (the widget tests).
 rf-testkit = { path = "../rf-testkit" }
+# Random input for the damage test.
+rf-util = { path = "../rf-util" }

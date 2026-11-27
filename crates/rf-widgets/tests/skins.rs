@@ -1,0 +1,433 @@
+//! The skins: every built-in skin shows every widget without a warning,
+//! dark and light, with the popups open too; the gallery (examples/skins)
+//! as goldens per skin and side; skins switch at run time; a skin's CSS
+//! reaches the parts, the icons and the metrics.
+
+#[path = "../../../examples/skins/demo.rs"]
+mod demo;
+
+use demo::{Gallery, SIZE, node};
+use renderfi::{Input, Key, Modifiers, PointerButton, Ui, Value};
+use rf_testkit::Golden;
+use rf_widgets::skin::{self, Scheme, Skin};
+use std::path::PathBuf;
+
+const SCHEMES: [Scheme; 2] = [Scheme::Dark, Scheme::Light];
+
+fn open(skin: Skin, scheme: Scheme) -> (Ui, Gallery) {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let mut g = demo::load(&mut ui, skin, scheme);
+    g.settle(&mut ui);
+    (ui, g)
+}
+
+/// Render (so every paint runs) and fail on any warning.
+fn no_warnings(ui: &mut Ui, what: &str) {
+    let (w, h) = SIZE;
+    let _ = ui.render(w as u32, h as u32, 1.0);
+    let warnings = ui.take_warnings();
+    assert!(warnings.is_empty(), "{what}: {warnings:#?}");
+}
+
+fn escape(ui: &mut Ui, g: &mut Gallery) {
+    for pressed in [true, false] {
+        g.input(ui, Input::Key { key: Key::Escape, pressed, mods: Modifiers::default() });
+    }
+    g.settle(ui);
+}
+
+/// The type names of all nodes below the root.
+fn types_in(ui: &Ui) -> Vec<String> {
+    let ctx = ui.context();
+    let mut names: Vec<String> = ctx.tree().iter().filter_map(|n| ctx.registry().get(n.ty)).filter_map(|t| ctx.atom_name(t.name)).map(|n| n.to_string()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+#[test]
+fn the_gallery_has_every_widget() {
+    let (ui, _g) = open(Skin::Default, Scheme::Dark);
+    let have = types_in(&ui);
+    let widgets = [
+        "button", "input", "select", "combo-box", "checkbox", "toggle", "radio-group", "radio", "segmented", "slider", "number-field", "color-picker",
+        "date-picker", "time-picker", "search-field", "password-field", "progress", "spinner", "menu-bar", "menu", "toolbar", "tabs", "breadcrumbs",
+        "accordion", "time-ruler", "tree-view", "property-grid", "data-grid", "code-editor", "node-graph", "dock", "dialog", "context-menu",
+    ];
+    for w in widgets {
+        assert!(have.iter().any(|t| t == w), "the gallery has no <{w}>");
+    }
+}
+
+#[test]
+fn every_widget_renders_without_warnings_in_every_skin() {
+    for skin in Skin::ALL {
+        for scheme in SCHEMES {
+            let what = format!("{} {}", skin.name(), scheme.class());
+            let (mut ui, mut g) = open(skin, scheme);
+            no_warnings(&mut ui, &what);
+            // every kind of popup: a list, the combo's list, the calendar, the color picker, a menu
+            for id in ["select", "color", "menu-file"] {
+                let n = node(&ui, id);
+                g.click(&mut ui, n);
+                assert!(g.widgets.popup_open(), "{what}: #{id} opens a popup");
+                no_warnings(&mut ui, &format!("{what}, popup of #{id}"));
+                escape(&mut ui, &mut g);
+                assert!(!g.widgets.popup_open(), "{what}: Escape closes the popup of #{id}");
+            }
+            for (id, part) in [("combo", "combo-arrow"), ("date", "date-button")] {
+                let button = descendant(&ui, node(&ui, id), part);
+                g.click(&mut ui, button);
+                assert!(g.widgets.popup_open(), "{what}: the {part} opens a popup");
+                no_warnings(&mut ui, &format!("{what}, popup of #{id}"));
+                escape(&mut ui, &mut g);
+            }
+            // a context menu
+            let menu = node(&ui, "context");
+            g.widgets.open_context_menu(&mut ui, menu, 400.0, 300.0).unwrap();
+            g.settle(&mut ui);
+            no_warnings(&mut ui, &format!("{what}, context menu"));
+            escape(&mut ui, &mut g);
+            // a tooltip: the pointer rests on a button
+            let r = ui.screen_rect(node(&ui, "toast")).unwrap();
+            g.input(&mut ui, Input::PointerMove { x: r.x + 4.0, y: r.y + 4.0 });
+            g.settle(&mut ui);
+            assert!(g.widgets.tooltip_node().is_some(), "{what}: a tooltip shows");
+            no_warnings(&mut ui, &format!("{what}, tooltip"));
+            // the dialog, toasts and a menu over them; the keyboard focus on a few widgets
+            g.show_overlays(&mut ui);
+            no_warnings(&mut ui, &format!("{what}, overlays"));
+            escape(&mut ui, &mut g);
+            for id in ["check", "slider", "select", "number", "name", "tabs"] {
+                let n = node(&ui, id);
+                ui.focus(Some(n));
+                g.settle(&mut ui);
+                no_warnings(&mut ui, &format!("{what}, focus on #{id}"));
+            }
+        }
+    }
+}
+
+/// The first node of type `ty` below `root`.
+fn descendant(ui: &Ui, root: renderfi::NodeId, ty: &str) -> renderfi::NodeId {
+    let ctx = ui.context();
+    let want = ctx.registry().find(ctx.intern(ty)).unwrap_or_else(|| panic!("no type {ty}"));
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        let node = ctx.node(n).unwrap();
+        if node.ty == want {
+            return n;
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    panic!("no <{ty}> below the node");
+}
+
+fn golden() -> Golden {
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    Golden::new(here.join("tests/golden"), here.join("../../out/golden"))
+}
+
+#[test]
+fn golden_gallery_per_skin_dark_and_light() {
+    let (w, h) = SIZE;
+    for skin in Skin::ALL {
+        for scheme in SCHEMES {
+            let (mut ui, mut g) = open(skin, scheme);
+            let name = format!("skins-{}-{}", skin.name(), scheme.class());
+            // the tree as text and a hash of the pixels; on a difference
+            // the picture goes to out/golden for a look
+            golden().check(&name).text("txt", &ui.dump_tree()).hash(&ui.render(w as u32, h as u32, 1.0)).finish();
+            g.show_overlays(&mut ui);
+            golden().check(&format!("{name}-overlays")).text("txt", &ui.dump_tree()).hash(&ui.render(w as u32, h as u32, 1.0)).finish();
+        }
+    }
+}
+
+#[test]
+fn a_skin_switches_at_run_time_and_keeps_the_page() {
+    let (mut ui, mut g) = open(Skin::Default, Scheme::Dark);
+    let button = node(&ui, "ask");
+    let nodes = ui.context().tree().iter().count();
+    let radius = |ui: &Ui| ui.layout(button).unwrap().style.paint.border_radius;
+    assert_eq!(radius(&ui), 4.0);
+    // the segmented control at the top picks the skin
+    let harbor = ui.context().tree().iter().find(|n| ui.get(n.id, "value") == Ok(Value::from("harbor"))).map(|n| n.id).expect("the Harbor segment");
+    g.click(&mut ui, harbor);
+    assert_eq!(g.skin, Skin::Harbor);
+    assert_eq!(radius(&ui), 6.0);
+    g.set_skin(&mut ui, Skin::Mono);
+    g.settle(&mut ui);
+    assert_eq!(radius(&ui), 0.0);
+    // the same nodes: a skin is only a stylesheet
+    assert_eq!(ui.context().tree().iter().count(), nodes);
+    // the scheme is a class on the root
+    let bg = |ui: &Ui| ui.css_var(button, "--bg").map(str::to_string);
+    let dark = bg(&ui);
+    g.set_scheme(&mut ui, Scheme::Light);
+    g.settle(&mut ui);
+    assert_ne!(bg(&ui), dark);
+    // the default look and the skin are two sheets, in this order
+    let names: Vec<&str> = ui.stylesheet_names().collect();
+    let at = |name: &str| names.iter().position(|n| *n == name).unwrap_or_else(|| panic!("no sheet {name}"));
+    assert!(at(skin::STYLE_SHEET) < at(skin::CODE_SHEET) && at(skin::CODE_SHEET) < at(skin::SKIN_SHEET));
+    no_warnings(&mut ui, "after the switches");
+}
+
+#[test]
+fn a_skin_of_your_own_sets_icons_metrics_and_native_parts() {
+    let (mut ui, mut g) = open(Skin::Default, Scheme::Dark);
+    ui.add_svg("my-check", r#"<svg viewBox="0 0 20 10"><rect width="20" height="10" fill="currentColor"/></svg>"#).unwrap();
+    let css = r#"
+        .check-mark { icon: my-check; width: 20; height: 10 }
+        tree-view { row-height: 30; indent: 24 }
+        slider-thumb { width: 24 } slider-rail { right: 24 }
+        :root { --grid-row-height: 40; --tooltip-delay: 2s; --scrollbar-size: 9 }
+    "#;
+    skin::set_css(&mut ui, css).unwrap();
+    g.settle(&mut ui);
+    // an icon of a part
+    let mark = rf_widgets::tree::find_class(&ui, node(&ui, "check"), "check-mark").expect("the check mark");
+    assert_eq!((ui.layout(mark).unwrap().rect.width, ui.layout(mark).unwrap().rect.height), (20.0, 10.0));
+    // metrics of widgets made of nodes
+    let rows: Vec<f32> = g.widgets.tree_visible(node(&ui, "outline")).iter().take(2).filter_map(|&i| g.widgets.tree_row(node(&ui, "outline"), i)).map(|r| ui.layout(r).unwrap().rect.height).collect();
+    assert_eq!(rows, [30.0, 30.0]);
+    let thumb = descendant(&ui, node(&ui, "slider"), "slider-thumb");
+    assert_eq!(ui.layout(thumb).unwrap().rect.width, 24.0);
+    // a native widget reads its variables
+    let grid = node(&ui, "grid");
+    let (first, second) = (rf_widgets::datagrid::cell_rect(&mut ui, grid, 0, 0).unwrap(), rf_widgets::datagrid::cell_rect(&mut ui, grid, 1, 0).unwrap());
+    assert_eq!((first.height, second.y - first.y), (40.0, 40.0));
+    // a delay: no tooltip after the default half second
+    let r = ui.screen_rect(node(&ui, "toast")).unwrap();
+    g.input(&mut ui, Input::PointerMove { x: r.x + 4.0, y: r.y + 4.0 });
+    let (w, h) = SIZE;
+    ui.set_time(ui.now() + 1.0);
+    ui.update(w, h);
+    g.frame(&mut ui);
+    assert!(g.widgets.tooltip_node().is_none());
+    ui.set_time(ui.now() + 1.5);
+    ui.update(w, h);
+    g.frame(&mut ui);
+    assert!(g.widgets.tooltip_node().is_some());
+    no_warnings(&mut ui, "a skin of one's own");
+}
+
+#[test]
+fn the_platform_skin_is_one_of_the_built_in_ones() {
+    let (mut ui, mut g) = open(Skin::Default, Scheme::Dark);
+    let skin = g.widgets.use_platform_skin(&mut ui);
+    assert_eq!(skin, Skin::platform());
+    if cfg!(target_os = "linux") {
+        assert_eq!(skin, Skin::Default);
+    }
+    g.settle(&mut ui);
+    no_warnings(&mut ui, "the platform skin");
+}
+
+#[test]
+fn parts_are_reached_with_part_selectors() {
+    let (mut ui, mut g) = open(Skin::Default, Scheme::Dark);
+    let css = r#"
+        slider::part(thumb) { width: 30 }
+        slider::part(rail) { right: 30 }
+        checkbox:checked::part(box) { border-radius: 7 }
+        number-field::part(dec) { width: 21 }
+        popup::part(item) { height: 31 }
+        dialog::part(title) { font-size: 20 }
+        tree-view::part(row) { border-radius: 9 }
+    "#;
+    skin::set_css(&mut ui, css).unwrap();
+    g.settle(&mut ui);
+    let width = |ui: &Ui, id: &str, ty: &str| ui.layout(descendant(ui, node(ui, id), ty)).unwrap().rect.width;
+    assert_eq!(width(&ui, "slider", "slider-thumb"), 30.0);
+    assert_eq!(width(&ui, "number", "number-arrow"), 21.0);
+    let radius = |ui: &Ui, n: renderfi::NodeId| ui.layout(n).unwrap().style.paint.border_radius;
+    assert_eq!(radius(&ui, descendant(&ui, node(&ui, "check"), "check-box")), 7.0);
+    assert_eq!(radius(&ui, descendant(&ui, node(&ui, "outline"), "tree-row")), 9.0);
+    // the rows of a popup, once it shows
+    let select = node(&ui, "select");
+    g.click(&mut ui, select);
+    let popup = g.widgets.popup_node().expect("the list");
+    assert_eq!(ui.layout(descendant(&ui, popup, "popup-item")).unwrap().rect.height, 31.0);
+    escape(&mut ui, &mut g);
+    g.open_dialog(&mut ui);
+    g.settle(&mut ui);
+    assert_eq!(ui.layout(descendant(&ui, node(&ui, "dialog"), "dialog-title")).unwrap().style.text.font_size, 20.0);
+    // a part knows its widget and its names
+    let thumb = descendant(&ui, node(&ui, "slider"), "slider-thumb");
+    assert_eq!(ui.component_host(thumb), Some(node(&ui, "slider")));
+    assert_eq!(ui.get(thumb, "part"), Ok(Value::from("thumb")));
+    assert_eq!(rf_widgets::tree::part_names("number-arrow", "dec"), "arrow dec");
+    assert_eq!(rf_widgets::tree::part_names("svg", "check-mark"), "mark");
+    assert_eq!(rf_widgets::tree::part_names("svg", ""), "icon");
+    no_warnings(&mut ui, "part selectors");
+}
+
+#[test]
+fn a_component_is_the_template_of_a_part() {
+    // defined before the widgets build their parts
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    rf_widgets::register(&mut ui).unwrap();
+    skin::set(&mut ui, Skin::Default).unwrap();
+    ui.load_components(
+        r#"<component name="slider-thumb-skin" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; justify-content: center; align-items: center">
+             <box class="grip" part="grip" style="width: 2; height: 8; background-color: #4a8cff"/>
+           </component>"#,
+    )
+    .unwrap();
+    let root = ui.load_markup(r#"<box style="padding: 20"><slider id="s" min="0" max="10" value="5" style="width: 200"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let mut widgets = rf_widgets::Widgets::new(&mut ui).unwrap();
+    let frame = |ui: &mut Ui, w: &mut rf_widgets::Widgets| {
+        for _ in 0..3 {
+            ui.update(300.0, 100.0);
+            w.frame(ui);
+        }
+        ui.update(300.0, 100.0);
+    };
+    frame(&mut ui, &mut widgets);
+    let slider = node(&ui, "s");
+    let thumb = descendant(&ui, slider, "slider-thumb");
+    let inside = descendant(&ui, thumb, "slider-thumb-skin");
+    let grip = rf_widgets::tree::find_class(&ui, inside, "grip").expect("the template's node");
+    let (t, g) = (ui.screen_rect(thumb).unwrap(), ui.screen_rect(grip).unwrap());
+    assert_eq!((g.width, g.height), (2.0, 8.0));
+    assert!(g.x > t.x && g.x + g.width < t.x + t.width, "the grip is inside the thumb: {g:?} in {t:?}");
+    assert_eq!(ui.get(inside, "part"), Ok(Value::from("thumb-skin")));
+    // the widget works as before: a press on the track moves the thumb
+    let r = ui.screen_rect(slider).unwrap();
+    for event in [
+        Input::PointerMove { x: r.x + 180.0, y: r.y + 7.0 },
+        Input::PointerDown { x: r.x + 180.0, y: r.y + 7.0, button: renderfi::PointerButton::Primary, mods: Modifiers::default() },
+        Input::PointerUp { x: r.x + 180.0, y: r.y + 7.0, button: renderfi::PointerButton::Primary },
+    ] {
+        widgets.input(&mut ui, event);
+    }
+    frame(&mut ui, &mut widgets);
+    assert!(rf_widgets::slider::value(&ui, slider) > 8.0);
+    let _ = ui.render(300, 100, 1.0);
+    assert!(ui.take_warnings().is_empty());
+}
+
+/// The contrast every text of a skin must have: 3:1 (WCAG AA for large
+/// text and for controls). Accent buttons with white text are often a
+/// little under 4.5:1 (the blue of the default look is 3.2:1), so body
+/// text is held to 3:1 as well.
+const READABLE: rf_testkit::Contrast = rf_testkit::Contrast { body: 3.0, large: 3.0, large_size: 24.0, faded: 0.6 };
+
+/// Low-contrast texts now, as lines `what: problem`, added to `bad` once each.
+fn contrast(ui: &mut Ui, what: &str, bad: &mut Vec<String>) {
+    for l in rf_testkit::low_contrast(ui, READABLE) {
+        let line = format!("{what}: {l}");
+        if !bad.contains(&line) {
+            bad.push(line);
+        }
+    }
+}
+
+/// The shown texts below `below` that a user can point at: something
+/// above them takes clicks or the focus. Not the skin switches.
+fn text_targets(ui: &Ui, below: renderfi::NodeId) -> Vec<renderfi::NodeId> {
+    let ctx = ui.context();
+    let skip: Vec<_> = ["skin", "dark"].iter().filter_map(|id| ui.find(id)).collect();
+    let takes = |m: renderfi::NodeId| ui.get(m, "focusable") == Ok(Value::from(true)) || matches!(ui.get(m, "on-click"), Ok(Value::String(s)) if !s.is_empty());
+    let mut out = Vec::new();
+    let mut stack = vec![below];
+    while let Some(n) = stack.pop() {
+        let Some(node) = ctx.node(n) else { continue };
+        stack.extend(node.children.iter().rev());
+        let shown = ui.layout(n).is_some_and(|l| l.rect.width > 0.0 && l.rect.height > 0.0);
+        let is_text = node.children.is_empty() && !ui.text_content(n).trim().is_empty();
+        if !shown || !is_text || skip.iter().any(|&s| s == n || ctx.tree().is_ancestor(s, n)) {
+            continue;
+        }
+        let mut cur = Some(n);
+        while let Some(m) = cur {
+            if takes(m) {
+                out.push(n);
+                break;
+            }
+            cur = ctx.node(m).and_then(|x| x.parent);
+        }
+    }
+    out
+}
+
+fn hover(ui: &mut Ui, g: &mut Gallery, n: renderfi::NodeId) -> bool {
+    let Some(r) = ui.screen_rect(n) else { return false };
+    g.input(ui, Input::PointerMove { x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 });
+    let (w, h) = SIZE;
+    ui.update(w, h);
+    g.frame(ui);
+    ui.update(w, h);
+    true
+}
+
+/// Every text of the gallery in every skin, dark and light, has enough
+/// contrast with what is behind it: as it loads, with the pointer on each
+/// control, with the keyboard focus on each control, after a click on each
+/// control (chosen, checked, open: the rows of the popups with the pointer
+/// on them too), and with the dialog and toasts open.
+#[test]
+fn every_text_is_readable_in_every_skin_and_state() {
+    let mut bad = Vec::new();
+    for skin in Skin::ALL {
+        for scheme in SCHEMES {
+            let what = format!("{} {}", skin.name(), scheme.class());
+            let (mut ui, mut g) = open(skin, scheme);
+            let root = ui.context().root().unwrap();
+            contrast(&mut ui, &what, &mut bad);
+            let targets = text_targets(&ui, root);
+            for &n in &targets {
+                if hover(&mut ui, &mut g, n) {
+                    let at = format!("{what}, pointer on {}", rf_testkit::describe(&ui, n));
+                    contrast(&mut ui, &at, &mut bad);
+                }
+            }
+            for _ in 0..targets.len() + 10 {
+                for pressed in [true, false] {
+                    g.input(&mut ui, Input::Key { key: Key::Tab, pressed, mods: Modifiers::default() });
+                }
+                g.settle(&mut ui);
+                let at = ui.focused().map(|f| rf_testkit::describe(&ui, f)).unwrap_or_default();
+                contrast(&mut ui, &format!("{what}, focus on {at}"), &mut bad);
+            }
+            // the buttons that open popups and show no text
+            let popups = [descendant(&ui, node(&ui, "combo"), "combo-arrow"), descendant(&ui, node(&ui, "date"), "date-button"), node(&ui, "color")];
+            // native widgets: their text has no nodes
+            let native = [node(&ui, "grid"), node(&ui, "code"), node(&ui, "graph")];
+            for n in targets.into_iter().chain(popups).chain(native) {
+                if ui.context().node(n).is_none() || ui.layout(n).is_none() {
+                    continue;
+                }
+                let at = rf_testkit::describe(&ui, n);
+                let Some(r) = ui.screen_rect(n) else { continue };
+                let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+                g.input(&mut ui, Input::PointerMove { x, y });
+                g.input(&mut ui, Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+                g.frame(&mut ui);
+                ui.update(SIZE.0, SIZE.1);
+                contrast(&mut ui, &format!("{what}, pressing {at}"), &mut bad);
+                g.input(&mut ui, Input::PointerUp { x, y, button: PointerButton::Primary });
+                g.settle(&mut ui);
+                contrast(&mut ui, &format!("{what}, after a click on {at}"), &mut bad);
+                if let Some(popup) = g.widgets.popup_node() {
+                    for item in text_targets(&ui, popup) {
+                        if hover(&mut ui, &mut g, item) {
+                            let on = format!("{what}, popup of {at}, pointer on {}", rf_testkit::describe(&ui, item));
+                            contrast(&mut ui, &on, &mut bad);
+                        }
+                    }
+                }
+                escape(&mut ui, &mut g);
+                escape(&mut ui, &mut g);
+            }
+            g.show_overlays(&mut ui);
+            contrast(&mut ui, &format!("{what}, overlays"), &mut bad);
+        }
+    }
+    assert!(bad.is_empty(), "{} texts are hard to read:\n{}", bad.len(), bad.join("\n"));
+}

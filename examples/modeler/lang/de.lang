@@ -51,6 +51,7 @@ view.profiler = Profiler zeigen oder ausblenden
 view.profiler_panel = Profiler-Bereich
 view.profiler_overlay = Profiler über dem Fenster
 view.profiler_window = Profiler im eigenen Fenster
+view.edit_layout = Layout bearbeiten
 help.manual = Handbuch
 help.about = Über renderfi
 # Werkzeugleiste, Werkzeuge und Tooltips

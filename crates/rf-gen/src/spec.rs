@@ -70,6 +70,10 @@ pub struct Func {
     pub name: String,
     pub ret: CType,
     pub thread: String,
+    /// Marked `read`: the function only reads (the tree, layout, reflection)
+    /// and changes nothing, so inspectors and test drivers may call it at
+    /// any time on its thread.
+    pub read: bool,
     pub doc: String,
     pub params: Vec<Param>,
 }
@@ -80,6 +84,19 @@ pub struct NodeType {
     pub base: Option<String>,
     pub doc: String,
     pub props: Vec<Prop>,
+    pub events: Vec<Event>,
+}
+
+/// An event a node type sends as an action (`event` line in a `type` block).
+#[derive(Debug, Clone)]
+pub struct Event {
+    /// The action event, as `RfAction.event` names it: "click", "drag-start".
+    pub name: String,
+    /// The handler property that holds the action name ("on-click").
+    pub handler: String,
+    /// What `RfAction.payload` holds: "none" or a property kind ("string").
+    pub payload: String,
+    pub doc: String,
 }
 
 #[derive(Debug, Clone)]
@@ -121,6 +138,10 @@ impl CType {
         self.base == "void" && self.ptr == 0
     }
 }
+
+/// Enum values from here up are reserved for extensions (Vulkan style:
+/// extension `n` uses `EXTENSION_ENUM_BASE + (n - 1) * 1000 + i`).
+pub const EXTENSION_ENUM_BASE: i64 = 1_000_000_000;
 
 pub const PRIMITIVES: &[&str] = &[
     "void", "char", "float", "double", "size_t", "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t",
@@ -268,6 +289,25 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                     f.params.push(Param { dir, ty, name, len, optional, doc });
                 }
                 Item::Type(nt) => {
+                    if t[0] == "event" {
+                        // event <name> handler=<prop> payload=<kind> "doc"
+                        let doc = take_doc(&mut t, 2);
+                        let (mut handler, mut payload) = (None, None);
+                        for extra in &t[2..] {
+                            if let Some(h) = extra.strip_prefix("handler=") {
+                                handler = Some(h.to_string());
+                            } else if let Some(k) = extra.strip_prefix("payload=") {
+                                payload = Some(k.to_string());
+                            } else {
+                                return Err(err(format!("unexpected token {extra}")));
+                            }
+                        }
+                        let (Some(name), Some(handler)) = (t.get(1), handler) else {
+                            return Err(err("expected event <name> handler=<prop> [payload=<kind>]".into()));
+                        };
+                        nt.events.push(Event { name: name.clone(), handler, payload: payload.unwrap_or_else(|| "none".into()), doc });
+                        continue;
+                    }
                     if t[0] == "category" && t.len() == 2 {
                         category = unq(&t[1]);
                         continue;
@@ -358,7 +398,14 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                 let thread_pos = t.iter().position(|s| s.starts_with("thread=")).ok_or_else(|| err("missing thread=".into()))?;
                 let ret = CType::parse(&t[arrow + 1..thread_pos].join(" "));
                 let thread = t[thread_pos]["thread=".len()..].to_string();
-                open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, doc, params: Vec::new() }));
+                let mut read = false;
+                for extra in &t[thread_pos + 1..] {
+                    match extra.as_str() {
+                        "read" => read = true,
+                        o => return Err(err(format!("unexpected token {o}"))),
+                    }
+                }
+                open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, read, doc, params: Vec::new() }));
             }
             "callback" => {
                 let doc = take_doc(&mut t, 4);
@@ -367,13 +414,13 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                     return Err(err("expected callback <Name> -> <c-type>".into()));
                 }
                 let ret = CType::parse(&t[3..].join(" "));
-                open = Some(Item::Callback(Func { name: t[1].clone(), ret, thread: String::new(), doc, params: Vec::new() }));
+                open = Some(Item::Callback(Func { name: t[1].clone(), ret, thread: String::new(), read: false, doc, params: Vec::new() }));
             }
             "type" => {
                 let doc = take_doc(&mut t, 2);
                 let base = if t.len() >= 4 && t[2] == ":" { Some(t[3].clone()) } else { None };
                 category.clear();
-                open = Some(Item::Type(NodeType { name: t[1].clone(), base, doc, props: Vec::new() }));
+                open = Some(Item::Type(NodeType { name: t[1].clone(), base, doc, props: Vec::new(), events: Vec::new() }));
             }
             o => return Err(err(format!("unknown keyword {o}"))),
         }
@@ -398,7 +445,8 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
     let mut structs: HashSet<String> = HashSet::new();
     let mut enum_values: HashSet<String> = HashSet::new();
     let mut names: HashMap<String, ()> = HashMap::new();
-    let mut node_types: HashSet<String> = HashSet::new();
+    // node type -> its property names, inherited ones included
+    let mut node_types: HashMap<String, HashSet<String>> = HashMap::new();
 
     let mut def = |n: &str| -> Result<(), String> {
         if names.insert(n.to_string(), ()).is_some() {
@@ -432,6 +480,10 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                     }
                     if *n < i32::MIN as i64 || *n > u32::MAX as i64 {
                         return Err(format!(" {v}: does not fit 32 bits"));
+                    }
+                    // the range from EXTENSION_ENUM_BASE up is kept for extensions
+                    if !e.is_flags && *n >= EXTENSION_ENUM_BASE {
+                        return Err(format!(" {v}: values from {EXTENSION_ENUM_BASE} up are reserved for extensions"));
                     }
                 }
                 known.insert(e.name.clone());
@@ -471,6 +523,9 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                 if !callback && !["free", "any", "owner"].contains(&f.thread.as_str()) {
                     return Err(format!(" {}: thread must be free|any|owner", f.name));
                 }
+                if f.read && f.thread == "any" {
+                    return Err(format!(" {}: a read is never queued: thread must be free or owner", f.name));
+                }
                 if !known.contains(&f.ret.base) || (f.ret.ptr == 0 && structs.contains(&f.ret.base)) {
                     return Err(format!(" {}: return type must be a scalar, handle or void", f.name));
                 }
@@ -499,13 +554,23 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                 }
             }
             Item::Type(t) => {
-                if !node_types.insert(t.name.clone()) {
+                if node_types.contains_key(&t.name) {
                     return Err(format!(" duplicate node type {}", t.name));
                 }
-                if let Some(b) = &t.base
-                    && !node_types.contains(b) {
-                        return Err(format!(" type {}: base {b} must be defined first", t.name));
+                let mut props: HashSet<String> = match &t.base {
+                    Some(b) => node_types.get(b).ok_or_else(|| format!(" type {}: base {b} must be defined first", t.name))?.clone(),
+                    None => HashSet::new(),
+                };
+                props.extend(t.props.iter().map(|p| p.name.clone()));
+                for e in &t.events {
+                    if !props.contains(&e.handler) {
+                        return Err(format!(" {} event {}: handler {} is not a property of the type", t.name, e.name, e.handler));
                     }
+                    if e.payload != "none" && !["bool", "int", "float", "string", "color", "length", "edges"].contains(&e.payload.as_str()) {
+                        return Err(format!(" {} event {}: unknown payload kind {}", t.name, e.name, e.payload));
+                    }
+                }
+                node_types.insert(t.name.clone(), props);
                 let kinds = ["bool", "int", "float", "string", "color", "length", "edges", "enum"];
                 let flag_names = ["layout", "paint", "inherited", "animatable", "read-only"];
                 for p in &t.props {

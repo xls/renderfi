@@ -22,37 +22,52 @@ pub mod canvas;
 mod anchor;
 mod animate;
 mod builder;
+mod component;
 mod data;
 mod edit;
 mod textfield;
 mod richtext;
+mod sandbox;
 mod frame;
+mod generated;
+mod html;
 mod input;
+mod inspect;
+mod lang;
 mod images;
 pub mod locale;
 mod markup;
 pub mod native;
 mod query;
 pub mod scroll;
+pub mod scrollbar;
 pub mod schema;
 mod targets;
 mod vectors;
 
-pub use access::{AccessNode, Relation, TableInfo};
+pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
-pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
+pub use animate::Easing;
+pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
+pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
-pub use frame::{FrameStats, NodeLayout};
+pub use lang::{LanguageInfo, parse_language, placeholders};
+pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
+pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
+pub use rf_core::Mode;
+pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
-    Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
+    Atom, Color, Context, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
-pub use native::{NativeWidget, WidgetCx};
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
+/// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
+pub use rf_core::value::parse_color;
+pub use native::{NativeWidget, VarsStamp, WidgetCx};
+pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
@@ -99,7 +114,10 @@ pub struct Ui {
     style_index: Option<rf_markup::StyleIndex>,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
-    language: Option<(String, HashMap<String, String>)>,
+    /// `@property` rules of all stylesheets.
+    registered: frame::Registered,
+    /// Language tables and the active one (lang.rs).
+    languages: lang::Languages,
     input: input::InputState,
     vectors: vectors::VectorStore,
     /// App images by name (set_image).
@@ -116,6 +134,8 @@ pub struct Ui {
     /// Fixed time set by `set_time` (tests, recording); None = real time.
     fixed_time: Option<f64>,
     started: std::time::Instant,
+    /// The time of the frame being made, on the UI clock (`set_present_time`).
+    present_time: f64,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
@@ -124,6 +144,16 @@ pub struct Ui {
     schemas: schema::Schemas,
     /// Asset files: sources, requests, hot reload (assets/).
     assets: assets::Assets,
+    /// What tools keep: source positions, live style edits (inspect.rs).
+    tools: inspect::ToolState,
+    /// Markup components: definitions and instances (component.rs).
+    components: component::Components,
+    /// Documents that are not trusted and their policies (sandbox.rs).
+    sandbox: sandbox::Sandbox,
+    /// The HTML preset, when it is on (html.rs).
+    html: Option<Box<html::Html>>,
+    /// The nodes `::before` and `::after` rules made (generated.rs).
+    generated: generated::GeneratedNodes,
 }
 
 impl Ui {
@@ -144,7 +174,8 @@ impl Ui {
             sheets: Vec::new(),
             style_index: None,
             keyframes: HashMap::new(),
-            language: None,
+            registered: frame::Registered::default(),
+            languages: lang::Languages::default(),
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
             images: HashMap::new(),
@@ -156,10 +187,16 @@ impl Ui {
             viewport: (0.0, 0.0),
             fixed_time: None,
             started: std::time::Instant::now(),
+            present_time: 0.0,
             rendered: None,
             native: Default::default(),
             schemas: Default::default(),
             assets: Default::default(),
+            tools: Default::default(),
+            components: Default::default(),
+            sandbox: Default::default(),
+            html: None,
+            generated: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -224,12 +261,16 @@ impl Ui {
 
     // ---- building ---------------------------------------------------------
 
-    /// Create a node of type `ty`, apply CSS declarations, append it to `parent`.
+    /// Create a node of type `ty`, apply CSS declarations, append it to
+    /// `parent`. A component type gets its template at once.
     pub fn add(&mut self, parent: Option<NodeId>, ty: &str, style: &str) -> Result<NodeId, Error> {
         let n = self.ctx.create(ty)?;
         self.set_style(n, style)?;
         if let Some(p) = parent {
-            self.ctx.append_child(p, n)?;
+            self.append_child(p, n)?;
+        }
+        if self.ctx.node(n).is_some_and(|x| self.components.is_defined(x.ty)) {
+            self.component_attach(n);
         }
         Ok(n)
     }
@@ -241,8 +282,12 @@ impl Ui {
         Ok(n)
     }
 
+    /// Set a property. On a component instance, the nodes bound to the
+    /// prop show the new value at once.
     pub fn set(&mut self, node: NodeId, prop: impl IntoAtom, value: impl Into<Value>) -> Result<(), Error> {
-        self.ctx.set(node, prop, value)
+        self.ctx.set(node, prop, value)?;
+        self.sync_component(node); // (one map lookup when there are components)
+        Ok(())
     }
 
     /// A property's value. The `text` of a field is its current text even
@@ -268,17 +313,66 @@ impl Ui {
                 continue;
             }
             let (k, v) = decl.split_once(':').ok_or(Error::InvalidArgument("expected `name: value`"))?;
-            self.ctx.set(node, k.trim(), v.trim())?;
+            self.set_declaration(node, k.trim(), v.trim())?;
         }
         Ok(())
     }
 
-    pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
-        self.ctx.append_child(parent, child)
+    /// Set one CSS declaration on the node, the way a stylesheet reads it:
+    /// a property, or one of the web's shorthands (`flex: 1`, `margin: 0
+    /// auto`, `inset: 0`), which sets its longhands.
+    pub fn set_declaration(&mut self, node: NodeId, k: &str, v: &str) -> Result<(), Error> {
+        match self.ctx.set(node, k, v) {
+            // the last one wins: a shorthand takes its sides back
+            Ok(()) => {
+                let sides: &[Atom] = match k {
+                    "margin" => &[atoms::MARGIN_TOP, atoms::MARGIN_RIGHT, atoms::MARGIN_BOTTOM, atoms::MARGIN_LEFT],
+                    "padding" => &[atoms::PADDING_TOP, atoms::PADDING_RIGHT, atoms::PADDING_BOTTOM, atoms::PADDING_LEFT],
+                    "gap" => &[atoms::ROW_GAP, atoms::COLUMN_GAP],
+                    "overflow" => &[atoms::OVERFLOW_X, atoms::OVERFLOW_Y],
+                    _ => &[],
+                };
+                for &side in sides {
+                    if self.ctx.get_set(node, side).is_some() {
+                        self.ctx.set(node, side, Value::Null)?;
+                    }
+                }
+                Ok(())
+            }
+            // the web's shorthands (`flex: 1`, `margin: 0 auto`) and
+            // value names (`font-weight: 600`): their longhands
+            Err(e) => {
+                let mut result = Ok(());
+                let mut any = false;
+                // initial, unset and revert take the node's own value away
+                // (inherit needs a stylesheet rule)
+                if ["initial", "unset", "revert"].iter().any(|w| v.eq_ignore_ascii_case(w)) && !matches!(e, Error::UnknownProperty) {
+                    return self.ctx.set(node, k, Value::Null);
+                }
+                let expanded = rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |name, value| {
+                    any = true;
+                    if result.is_ok() {
+                        result = self.ctx.set(node, name, value);
+                    }
+                });
+                if expanded == rf_markup::Expanded::Yes && any { result } else { Err(e) }
+            }
+        }
     }
 
-    /// Move `child` to position `index` among `parent`'s children (a large index appends).
+    /// Make `child` the last child of `parent`. The child of a component
+    /// instance goes to the slot its `slot` property names.
+    pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
+        self.insert_child(parent, usize::MAX, child)
+    }
+
+    /// Move `child` to position `index` among `parent`'s children (a large
+    /// index appends). For a component instance the index counts its
+    /// light children (see [`Ui::component_children`]).
     pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) -> Result<(), Error> {
+        if self.ctx.node(child).is_some() && self.component_insert(parent, index, child) {
+            return Ok(());
+        }
         self.ctx.insert_child(parent, index, child)
     }
 
@@ -338,6 +432,11 @@ impl Ui {
 
     /// All nodes that have `class`, in tree order.
     pub fn find_by_class(&self, class: &str) -> Vec<NodeId> {
+        if self.sandbox.active() {
+            // not the nodes of sandboxed documents: the app must not take
+            // a node that a document named like one of its own
+            return self.own_nodes().into_iter().filter(|&n| self.has_class(n, class)).collect();
+        }
         let mut out = Vec::new();
         let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
         while let Some(n) = stack.pop() {
@@ -351,8 +450,13 @@ impl Ui {
         out
     }
 
-    /// The node whose `id` property is `id`.
+    /// The node whose `id` property is `id`. Nodes of sandboxed documents
+    /// are never found (see `find_in_document`): a document cannot pass
+    /// one of its nodes off as a node of the app.
     pub fn find(&self, id: &str) -> Option<NodeId> {
+        if self.sandbox.active() {
+            return self.own_nodes().into_iter().find(|&n| self.ctx.get_set(n, atoms::ID).and_then(Value::as_str) == Some(id));
+        }
         self.ctx.find_by_id(id)
     }
 
@@ -362,7 +466,10 @@ impl Ui {
     /// in the cascade, so swapping a theme is `set_stylesheet("theme", css)`.
     /// On parse errors nothing changes.
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
-        let sheet = rf_markup::parse_stylesheet(css)?;
+        let (sheet, diags) = rf_markup::parse_stylesheet_with(css, self.parse_options());
+        if !diags.is_empty() {
+            return Err(diags);
+        }
         self.set_sheet(name, sheet); // with @import: put together from files (assets/refs.rs)
         Ok(())
     }
@@ -389,18 +496,58 @@ impl Ui {
     }
 
     fn rebuild_style_index(&mut self) {
-        let sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
-        self.keyframes = sheets.iter().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        self.index_styles();
+        self.frame.invalidate_style();
+    }
+
+    /// Make the style index from the sheets (with the live style edits of
+    /// tools applied, inspect.rs). The caller says which nodes to restyle.
+    fn index_styles(&mut self) {
+        let mut sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
+        self.apply_style_edits(&mut sheets);
+        self.tools.style_version += 1;
+        // (keyframes of sandboxed documents first: a name the app uses stays the app's)
+        let is_doc = |s: &&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
+        let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
+        self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
         // properties the selectors read: a change of one restyles the subtree
-        let attrs = sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors).flat_map(|s| &s.parts).flat_map(|c| &c.attrs);
-        let mut props: Vec<Atom> = attrs.map(|a| match a {
-            rf_markup::AttrMatch::Exists(name) | rf_markup::AttrMatch::Equals(name, _) => self.ctx.intern(name),
-        }).collect();
+        // (also the ones inside :not(), :is(), :has() ...)
+        let mut props: Vec<Atom> = Vec::new();
+        for selector in sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors) {
+            selector.visit(&mut |c| props.extend(c.attrs.iter().map(|a| self.ctx.intern(a.name()))));
+        }
+        // `@supports (name: value)`: a property some node type has, with
+        // a value it takes; or a shorthand whose longhands all do
+        let ctx = &self.ctx;
+        let takes = |name: &str, value: &str| {
+            let wide = ["inherit", "initial", "unset", "revert"].iter().any(|k| value.eq_ignore_ascii_case(k));
+            ((wide || value.contains("var(")) && ctx.lookup_atom(name).is_some()) || ctx.accepts(name, value)
+        };
+        let supports = |name: &str, value: &str| {
+            let (mut any, mut all) = (false, true);
+            takes(name, value)
+                || (rf_markup::expand_shorthand(name, value, &mut |n, v| {
+                    any = true;
+                    all &= takes(n, &v);
+                }) == rf_markup::Expanded::Yes
+                    && any
+                    && all)
+        };
+        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports));
+        // (what the frame kept by rule number is for the old index)
+        self.frame.new_style_index();
+        // (a new sheet may be the first that uses :focus-within)
+        self.sync_focus_within();
+        // :placeholder-shown reads the text of a field
+        if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder) {
+            props.push(atoms::TEXT);
+        }
+        // ::before and ::after: the attributes their content reads (generated.rs)
+        self.generated_setup(&mut props);
         props.sort_unstable();
         props.dedup();
         self.ctx.set_selector_props(props);
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::new(&sheets));
-        self.frame.invalidate_style();
     }
 
     // ---- vector images ----------------------------------------------------
@@ -465,54 +612,6 @@ impl Ui {
         }
     }
 
-    // ---- languages --------------------------------------------------------
-
-    /// Use `table` (key -> text) for text nodes with a `text-key`.
-    pub fn set_language(&mut self, code: &str, table: HashMap<String, String>) {
-        self.language = Some((code.to_string(), table));
-        self.frame.invalidate();
-    }
-
-    /// Like [`Ui::set_language`], from `key = value` lines (`#` starts a comment).
-    pub fn set_language_text(&mut self, code: &str, text: &str) {
-        let table = text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .filter_map(|l| l.split_once('='))
-            .map(|(k, v)| (k.trim().to_string(), v.trim().replace("\\n", "\n")))
-            .collect();
-        self.set_language(code, table);
-    }
-
-    /// Back to the plain `text` of every node.
-    pub fn clear_language(&mut self) {
-        self.language = None;
-        self.frame.invalidate();
-    }
-
-    pub fn language(&self) -> Option<&str> {
-        self.language.as_ref().map(|(c, _)| c.as_str())
-    }
-
-    /// The text of `key` in the active language. None when no language is
-    /// set or the table has no such key.
-    pub fn translate(&self, key: &str) -> Option<&str> {
-        self.language.as_ref()?.1.get(key).map(String::as_str)
-    }
-
-    /// How the active language writes numbers and dates (its `locale.*`
-    /// keys; English without a language). See [`locale`].
-    pub fn locale(&self) -> locale::Locale<'_> {
-        self.language.as_ref().map(|(_, t)| locale::Locale::from_table(t)).unwrap_or_default()
-    }
-
-    /// The text a node shows: its `text-key` translated (else its `text`),
-    /// with the `text-args` placeholders filled in.
-    pub fn shown_text(&self, node: NodeId) -> String {
-        frame::resolve_text(&self.ctx, node, self.language.as_ref().map(|(_, t)| t)).into_owned()
-    }
-
     // ---- frames -----------------------------------------------------------
 
     /// Frame boundary: apply queued changes, cascade, style and lay out.
@@ -521,16 +620,22 @@ impl Ui {
         rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
+        if self.sandbox.active() {
+            self.sandbox_before_update(); // documents whose container is gone
+        }
         self.assets_before_update(); // files that arrived or changed (assets/)
         self.apply_loaded_images();
+        self.prune_sources(); // of destroyed nodes (inspect.rs)
+        self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
+            registered: &self.registered,
             index: self.style_index.as_ref(),
             states: &self.input.states,
-            language: self.language.as_ref().map(|(_, t)| t),
+            language: self.languages.active_table(),
             vectors: &self.vectors,
             images: &self.images,
             now: self.now(),
@@ -554,6 +659,16 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        // the HTML preset: list items have their markers (html.rs)
+        if self.html.is_some() && self.html_sync(&stats) {
+            return self.update(width, height);
+        }
+        // ::before and ::after: the styled nodes have their generated children (generated.rs)
+        if self.frame.keep_styled && self.sync_generated() && self.generated.depth < generated::PASSES {
+            self.generated.depth += 1;
+            return self.update(width, height);
+        }
+        self.generated.depth = 0;
         self.edit_autoscroll();
         self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
         self.input.focus_seen = self.input.focused;
@@ -561,9 +676,26 @@ impl Ui {
     }
 
 
-    /// Seconds since the UI was created, or the time given to `set_time`.
+    /// The UI clock in seconds: the time given to `set_time`, else the
+    /// seconds since the UI was created, or the time of the frame being
+    /// made when that is later ([`Ui::set_present_time`]).
     pub fn now(&self) -> f64 {
-        self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64())
+        self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64().max(self.present_time))
+    }
+
+    /// The frame that is made next will be on the screen at `at` (the
+    /// frame clock's `FrameTime::present`). Until the real time gets
+    /// there, the UI clock shows that time: transitions, animations and
+    /// scroll motions show the state the frame is seen in, and move by the
+    /// same amount in every frame, at any refresh rate. The clock never
+    /// goes back, and input that comes later reads the real time again.
+    /// A window host calls this before each update (`rf_app::FrameClock`
+    /// does). Nothing changes while `set_time` holds the clock.
+    pub fn set_present_time(&mut self, at: std::time::Instant) {
+        // (a frame time far ahead would freeze the clock: a display has
+        // no frame that is a second away)
+        let ahead = at.saturating_duration_since(std::time::Instant::now()).min(std::time::Duration::from_secs(1));
+        self.present_time = self.present_time.max(self.started.elapsed().as_secs_f64() + ahead.as_secs_f64());
     }
 
     /// Use a fixed clock (seconds) for transitions. For tests and recordings.
@@ -638,13 +770,28 @@ impl Ui {
         self.frame.css_var(node, name)
     }
 
+    /// A property of `node` after the cascade: the value set on the node
+    /// (attribute, code), else the one the stylesheets give it (as of the
+    /// last update), else the type's default. `Ui::get` does not see
+    /// stylesheets; widgets read with this the properties a skin may set,
+    /// like `tree-view { row-height: 24 }`.
+    pub fn cascaded(&self, node: NodeId, prop: impl rf_core::IntoAtom) -> Result<Value, Error> {
+        let prop = self.ctx.atom_of(prop);
+        if self.ctx.get_set(node, prop).is_none()
+            && let Some(v) = self.frame.sheet_value(node, prop)
+        {
+            return Ok(v.clone());
+        }
+        self.ctx.get(node, prop)
+    }
+
     /// Display list of the last update.
     pub fn display_list(&mut self) -> &DisplayList {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         let now = self.now();
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
         self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
     }
 
@@ -700,7 +847,7 @@ impl Ui {
         let edit = self.edit_view();
         let now = self.now();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
         let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native);
         (dl, &self.fonts)
     }
@@ -708,34 +855,66 @@ impl Ui {
     /// Update, then render into `target` with the CPU backend (fatmap).
     /// The surface size sets the viewport: `surface size / scale`.
     pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
-        self.render_with(target, scale, Some(0xFF00_0000))
+        self.render_with(target, scale, Draw::Full(0xFF00_0000))
+    }
+
+    /// Update, then render into `target`, which still shows the frame this
+    /// UI rendered into it last: only what changed is drawn (see
+    /// `FatmapRenderer::render_changes`). The pixels are the same as after
+    /// [`Ui::render_into`]. `damage` gets the boxes that were drawn, in
+    /// device pixels: what a window has to show again. Empty: nothing
+    /// changed. A window's renderer does this for every frame.
+    pub fn render_changes_into(&mut self, target: &mut Surface, scale: f32, damage: &mut Vec<PixelRect>) -> FrameStats {
+        self.render_with(target, scale, Draw::Changes(0xFF00_0000, damage))
     }
 
     /// Like [`Ui::render_into`], drawn on top of what `target` shows: an
     /// overlay UI (a tool over an app) is drawn after the app's.
     pub fn render_over(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
-        self.render_with(target, scale, None)
+        self.render_with(target, scale, Draw::Over)
     }
 
-    /// `clear`: the color to start from, `None` to draw over the target.
-    fn render_with(&mut self, target: &mut Surface, scale: f32, clear: Option<u32>) -> FrameStats {
+    fn render_with(&mut self, target: &mut Surface, scale: f32, draw: Draw) -> FrameStats {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
+        self.set_pixel_scale(scale);
+        self.fill_cpu_targets();
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
-        self.set_pixel_scale(scale);
-        if !self.target_jobs.is_empty() {
-            rf_trace::zone!("targets.fill");
-            self.run_target_jobs(&mut renderer);
-        }
         let (dl, fonts) = self.prepare_frame(w, h);
-        match clear {
-            Some(clear) => renderer.render(dl, fonts, target, scale, clear),
-            None => renderer.render_over(dl, fonts, target, scale),
+        match draw {
+            Draw::Full(clear) => renderer.render(dl, fonts, target, scale, clear),
+            Draw::Over => renderer.render_over(dl, fonts, target, scale),
+            Draw::Changes(clear, damage) => {
+                damage.clear();
+                damage.extend_from_slice(renderer.render_changes(dl, fonts, target, scale, clear));
+            }
         }
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
         self.renderer = Some(renderer);
         self.frame.stats
+    }
+
+    /// The CPU path: draw the waiting render-target lists
+    /// (`Ui::render_node_to_target`) into the pixels of their targets now.
+    /// `render_into` does this by itself. A host that draws the display
+    /// list with its own `FatmapRenderer` (rf-app's render thread) calls
+    /// it before `prepare_frame`, on the UI thread: the targets' pixels
+    /// are images of the UI.
+    pub fn fill_cpu_targets(&mut self) {
+        if self.target_jobs.is_empty() {
+            return;
+        }
+        rf_trace::zone!("targets.fill");
+        let threads = self.threads;
+        let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
+        self.run_target_jobs(&mut renderer);
+        self.renderer = Some(renderer);
+    }
+
+    /// The thread count of the CPU renderer (`Ui::with_threads`; 0: all cores).
+    pub fn render_threads(&self) -> u32 {
+        self.threads
     }
 
     /// Update, then render to a new surface (`width x height` logical pixels).
@@ -769,7 +948,7 @@ impl Ui {
     /// Show an outline and a label (type, id, classes, size) on the hovered
     /// node. For finding out which node is where while building a UI.
     pub fn set_debug_overlay(&mut self, on: bool) {
-        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()) });
+        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()), look: None });
         self.frame.invalidate_paint();
     }
 
@@ -788,7 +967,7 @@ impl Ui {
     /// classes, rect and the properties set on it. For tests, diffs, and AI
     /// agents checking their UI without looking at pixels.
     pub fn dump_tree(&self) -> String {
-        self.frame.dump(&self.ctx, self.language.as_ref().map(|(_, t)| t))
+        self.frame.dump(&self.ctx, self.languages.active_table())
     }
 }
 
@@ -801,8 +980,28 @@ impl Default for Ui {
 #[cfg(test)]
 mod incremental_tests;
 #[cfg(test)]
+mod html_tests;
+#[cfg(test)]
+mod web_tests;
+#[cfg(test)]
+mod inspect_tests;
+#[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod scrollbar_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod rtl_tests;
+#[cfg(test)]
+mod component_tests;
+
+/// How [`Ui`] renders a frame on the CPU.
+enum Draw<'a> {
+    /// Everything, on the clear color.
+    Full(u32),
+    /// Everything, over what the target shows.
+    Over,
+    /// Only what changed since the last frame; the boxes go to the list.
+    Changes(u32, &'a mut Vec<PixelRect>),
+}

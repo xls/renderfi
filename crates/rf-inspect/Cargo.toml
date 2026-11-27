@@ -1,0 +1,25 @@
+[package]
+name = "rf-inspect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The renderfi inspection and automation protocol: JSON over a local socket. The agent and server live in the app; the client is for tools."
+
+[features]
+default = ["agent"]
+# The side that lives in an app: the agent (it answers requests on a Ui)
+# and the socket server. Without it only the client is built, which needs
+# no UI code (the command-line tool).
+agent = ["dep:renderfi", "dep:rf-testkit", "dep:rf-markup", "dep:rf-editor"]
+
+[dependencies]
+rf-util = { path = "../rf-util" }
+renderfi = { path = "../renderfi", optional = true }
+rf-markup = { path = "../rf-markup", optional = true }
+# the layout editor's operations (the Editor.* methods)
+rf-editor = { path = "../rf-editor", optional = true }
+# locators and the rules of "a user could click this"
+rf-testkit = { path = "../rf-testkit", optional = true }
+
+[dev-dependencies]
+rf-widgets = { path = "../rf-widgets" }

@@ -1,0 +1,267 @@
+//! Skins for the widgets.
+//!
+//! A skin is a stylesheet that goes on top of the default look
+//! ([`crate::STYLE`]): it sets the theme variables, restyles the parts of
+//! the widgets, replaces their icons (the CSS `icon` property) and sets
+//! their metrics. Skins are plain CSS files; the ones in `skins/` are built
+//! in:
+//!
+//! - [`HARBOR`]: inspired by macOS (an "aqua-like" look): rounded push
+//!   buttons, a blue focus ring, popup buttons with a double arrow.
+//! - [`MONO`]: flat, square, outlines only, monospace.
+//! - [`SLATE`]: inspired by Windows 11.
+//!
+//! ```no_run
+//! use renderfi::Ui;
+//! use rf_widgets::skin::{self, Scheme, Skin};
+//! let mut ui = Ui::new();
+//! rf_widgets::register(&mut ui).unwrap();
+//! skin::set(&mut ui, Skin::Harbor).unwrap();      // the default look and the skin
+//! skin::set_scheme(&mut ui, Scheme::Dark);        // every skin has a light and a dark side
+//! // a skin of your own, from a file that reloads when it changes:
+//! // skin::set_file(&mut ui, "skins/mine.css").unwrap();
+//! ```
+//!
+//! Call [`set`] before the app adds its own stylesheets, so the app's rules
+//! win over the skin. A later call keeps the place.
+//!
+//! The second half of this module is for native widgets (the data grid, the
+//! node graph, the code editor): they paint in code, so a skin reaches them
+//! through CSS variables. [`Kept`] keeps the parsed values and reads them
+//! again only when the variables at the node changed, not at every paint.
+
+use renderfi::native::WidgetCx;
+use renderfi::{Diagnostic, Ui, VarsStamp};
+use std::sync::Arc;
+
+/// The macOS-inspired skin ("aqua-like").
+pub const HARBOR: &str = include_str!("../skins/harbor.css");
+/// The flat monospace skin: square corners, outlines only.
+pub const MONO: &str = include_str!("../skins/mono.css");
+/// The Windows-11-inspired skin.
+pub const SLATE: &str = include_str!("../skins/slate.css");
+
+/// The name of the default look's stylesheet ([`crate::STYLE`]).
+pub const STYLE_SHEET: &str = "widgets";
+/// The name of the stylesheet with the code editor's colors for the dark
+/// and the light side (the themes of `rf_syntax`). It comes before the
+/// skin, so a skin can set any `--code-*` variable itself.
+pub const CODE_SHEET: &str = "widgets-code";
+/// The name of the skin's stylesheet. It comes after the two above.
+pub const SKIN_SHEET: &str = "widgets-skin";
+
+/// The built-in skins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Skin {
+    /// The default look alone.
+    #[default]
+    Default,
+    /// Inspired by macOS.
+    Harbor,
+    /// Flat, square, monospace.
+    Mono,
+    /// Inspired by Windows 11.
+    Slate,
+}
+
+impl Skin {
+    pub const ALL: [Skin; 4] = [Skin::Default, Skin::Harbor, Skin::Mono, Skin::Slate];
+
+    /// The skin's stylesheet. The default look has none of its own: its
+    /// sheet only gives the light scheme its colors.
+    pub fn css(self) -> &'static str {
+        match self {
+            Skin::Default => include_str!("../skins/default.css"),
+            Skin::Harbor => HARBOR,
+            Skin::Mono => MONO,
+            Skin::Slate => SLATE,
+        }
+    }
+
+    /// A short name: `default`, `harbor`, `mono`, `slate`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Skin::Default => "default",
+            Skin::Harbor => "harbor",
+            Skin::Mono => "mono",
+            Skin::Slate => "slate",
+        }
+    }
+
+    /// The skin made to look at home on the running system: [`Skin::Harbor`]
+    /// on macOS and iOS, [`Skin::Slate`] on Windows, else the default look.
+    pub fn platform() -> Skin {
+        if cfg!(any(target_os = "macos", target_os = "ios")) {
+            Skin::Harbor
+        } else if cfg!(target_os = "windows") {
+            Skin::Slate
+        } else {
+            Skin::Default
+        }
+    }
+}
+
+/// The light or the dark side of a skin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Scheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl Scheme {
+    /// The class the skins look for: `dark` or `light`.
+    pub fn class(self) -> &'static str {
+        match self {
+            Scheme::Dark => "dark",
+            Scheme::Light => "light",
+        }
+    }
+}
+
+/// Use a built-in skin: loads the default look (if it is not loaded yet)
+/// and the skin on top of it.
+pub fn set(ui: &mut Ui, skin: Skin) -> Result<(), Vec<Diagnostic>> {
+    set_css(ui, skin.css())
+}
+
+/// Use a skin given as CSS text (see the guide page "Skinning widgets").
+/// A bad sheet changes nothing and returns the problems.
+pub fn set_css(ui: &mut Ui, css: &str) -> Result<(), Vec<Diagnostic>> {
+    base_sheets(ui)?;
+    ui.set_stylesheet(SKIN_SHEET, css)
+}
+
+/// The sheets under every skin, added once: the default look, and the code
+/// editor's colors for both sides.
+fn base_sheets(ui: &mut Ui) -> Result<(), Vec<Diagnostic>> {
+    let has = |ui: &Ui, name: &str| ui.stylesheet_names().any(|n| n == name);
+    if !has(ui, STYLE_SHEET) {
+        ui.set_stylesheet(STYLE_SHEET, crate::STYLE)?;
+    }
+    if !has(ui, CODE_SHEET) {
+        use rf_syntax::theme::{DARK, LIGHT};
+        ui.set_stylesheet(CODE_SHEET, &format!("{}{}", DARK.css(":root, .dark"), LIGHT.css(".light")))?;
+    }
+    Ok(())
+}
+
+/// Use a skin from an asset file. With an asset directory the file reloads
+/// when it changes, so a skin can be edited while the app runs.
+pub fn set_file(ui: &mut Ui, path: &str) -> Result<(), String> {
+    base_sheets(ui).map_err(|_| "the default widget style does not parse".to_string())?;
+    ui.set_stylesheet_file(SKIN_SHEET, path)
+}
+
+/// Show the light or the dark side of the skin: sets the class `light` or
+/// `dark` on the root node (call it again after `Ui::set_root`). The class
+/// also works on any other node: the nodes below it get that side.
+pub fn set_scheme(ui: &mut Ui, scheme: Scheme) {
+    let Some(root) = ui.context().root() else { return };
+    for s in [Scheme::Dark, Scheme::Light] {
+        let _ = if s == scheme { ui.add_class(root, s.class()) } else { ui.remove_class(root, s.class()) };
+    }
+}
+
+// ---- native widgets ------------------------------------------------------------
+
+/// Values a native widget made from CSS variables, kept until the
+/// variables at its node change.
+pub struct Kept<T> {
+    stamp: VarsStamp,
+    value: Option<T>,
+}
+
+impl<T> Default for Kept<T> {
+    fn default() -> Self {
+        Kept { stamp: VarsStamp::default(), value: None }
+    }
+}
+
+impl<T> Kept<T> {
+    /// Make the values new with `read` when the variables changed since
+    /// the last call (or nothing is kept). True: they are new.
+    pub fn refresh(&mut self, cx: &WidgetCx, read: impl FnOnce(&WidgetCx) -> T) -> bool {
+        let changed = cx.vars_changed(&mut self.stamp);
+        if changed || self.value.is_none() {
+            self.value = Some(read(cx));
+            return true;
+        }
+        false
+    }
+
+    /// The kept values. None before the first [`Kept::refresh`].
+    pub fn get(&self) -> Option<&T> {
+        self.value.as_ref()
+    }
+
+    /// Take the values out (to use them while the widget itself is
+    /// borrowed); give them back with [`Kept::put`].
+    pub fn take(&mut self) -> Option<T> {
+        self.value.take()
+    }
+
+    pub fn put(&mut self, value: T) {
+        self.value = Some(value);
+    }
+}
+
+/// The first of the variables `names` that is set and is a color.
+pub fn color(cx: &WidgetCx, names: &[&str]) -> Option<u32> {
+    names.iter().find_map(|n| cx.var(n).and_then(|v| renderfi::parse_color(v.trim())))
+}
+
+/// Like [`color`], or `fallback`.
+pub fn color_or(cx: &WidgetCx, names: &[&str], fallback: u32) -> u32 {
+    color(cx, names).unwrap_or(fallback)
+}
+
+/// A variable as a number of pixels (`12`, `12px`).
+pub fn px(cx: &WidgetCx, name: &str) -> Option<f32> {
+    cx.var(name).and_then(crate::tree::parse_number).map(|v| v as f32)
+}
+
+/// Like [`px`], or `fallback`.
+pub fn px_or(cx: &WidgetCx, name: &str, fallback: f32) -> f32 {
+    px(cx, name).unwrap_or(fallback)
+}
+
+/// A variable that names an icon: a name registered with `Ui::add_svg`,
+/// or inline SVG in quotes. `none` and a missing variable are None: the
+/// widget then draws its built-in shape.
+pub fn icon(cx: &WidgetCx, name: &str) -> Option<Arc<str>> {
+    let v = cx.var(name)?.trim();
+    let v = v.strip_prefix(['"', '\'']).and_then(|u| u.strip_suffix(['"', '\''])).unwrap_or(v);
+    (!v.is_empty() && v != "none").then(|| Arc::from(v))
+}
+
+/// A variable that is `bold` or `normal` (`--grid-header-font-weight`).
+pub fn bold(cx: &WidgetCx, name: &str, fallback: bool) -> bool {
+    match cx.var(name).map(str::trim) {
+        Some("bold") => true,
+        Some("normal") => false,
+        _ => fallback,
+    }
+}
+
+/// `c` with its alpha replaced.
+pub fn alpha(c: u32, a: u8) -> u32 {
+    (c & 0x00FF_FFFF) | ((a as u32) << 24)
+}
+
+impl crate::Widgets {
+    /// Use a built-in skin (see [`set`]).
+    pub fn set_skin(&mut self, ui: &mut Ui, skin: Skin) -> Result<(), Vec<Diagnostic>> {
+        set(ui, skin)
+    }
+
+    /// Use the skin made for the running system ([`Skin::platform`]):
+    /// macOS-inspired on macOS, Windows-11-inspired on Windows, else the
+    /// default look. Apps opt in with this call. Returns the skin.
+    pub fn use_platform_skin(&mut self, ui: &mut Ui) -> Skin {
+        let skin = Skin::platform();
+        let r = set(ui, skin);
+        debug_assert!(r.is_ok(), "the built-in skin {} does not parse: {r:?}", skin.name());
+        skin
+    }
+}

@@ -18,6 +18,7 @@ EXT = [
     (WP + "stable/xdg-shell/xdg-shell.xml", ["xdg_wm_base", "xdg_positioner", "xdg_surface", "xdg_toplevel",
                                               "xdg_popup"]),
     (WP + "stable/viewporter/viewporter.xml", ["wp_viewporter", "wp_viewport"]),
+    (WP + "stable/presentation-time/presentation-time.xml", ["wp_presentation", "wp_presentation_feedback"]),
     (WP + "staging/fractional-scale/fractional-scale-v1.xml",
      ["wp_fractional_scale_manager_v1", "wp_fractional_scale_v1"]),
     (WP + "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml",

@@ -4,28 +4,57 @@
 
 use crate::cursor::{Cursor, MAX_DIAGNOSTICS, diag};
 use crate::selector::parse_selector_list;
-use crate::{Declaration, Diagnostic, MediaQuery, Pos, Rule, Stylesheet};
+use crate::{DeclSpan, Declaration, Diagnostic, MediaQuery, Mode, Pos, Rule, RuleSpan, SheetSpans, Span, Stylesheet};
 
-/// Parse a whole stylesheet. `base` is the position of the first char of `src`.
-pub(crate) fn parse_stylesheet_at(src: &str, base: Pos) -> (Stylesheet, Vec<Diagnostic>) {
-    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new() };
+/// Parse a whole stylesheet. `base` is the position of the first char of
+/// `src`. `spans`: keep byte spans; the number is the byte offset of `src`
+/// in its file (not 0 for a `<style>` block inside markup).
+pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>) -> (Stylesheet, Vec<Diagnostic>) {
+    let mut p = CssParser::new(src, base);
+    p.spans = spans.map(|_| SheetSpans::default());
+    p.offset = spans.unwrap_or(0) as usize;
     let mut rules = Vec::new();
-    p.parse_rules(None, None, &mut rules);
-    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports }, p.diags)
+    p.parse_rules(&Scope::default(), None, &mut rules);
+    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0, spans: p.spans.map(Box::new), layers: p.layers, properties: p.properties }, p.diags)
 }
 
 /// Parse a declaration list (the `style` attribute).
 pub(crate) fn parse_declarations_at(src: &str, base: Pos) -> (Vec<Declaration>, Vec<Diagnostic>) {
-    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new() };
+    let mut p = CssParser::new(src, base);
     let decls = p.parse_decl_list(None);
     (decls, p.diags)
 }
 
+/// The blocks around the rules being parsed.
+#[derive(Clone, Default)]
+struct Scope {
+    media: Option<MediaQuery>,
+    at: Option<std::sync::Arc<crate::AtRules>>,
+}
+
+impl Scope {
+    /// This scope with `change` made to its at-rules.
+    fn with(&self, change: impl FnOnce(&mut crate::AtRules)) -> Scope {
+        let mut at = self.at.as_deref().cloned().unwrap_or_default();
+        change(&mut at);
+        Scope { media: self.media, at: Some(std::sync::Arc::new(at)) }
+    }
+}
+
 struct CssParser<'a> {
+    /// `@layer` names, in the order they are first named.
+    layers: Vec<String>,
+    properties: Vec<crate::PropertyRule>,
     c: Cursor<'a>,
     diags: Vec<Diagnostic>,
     keyframes: Vec<crate::Keyframes>,
     imports: Vec<crate::Import>,
+    /// The spans of the rules so far, when they are kept.
+    spans: Option<SheetSpans>,
+    /// Byte offset of the source text in its file.
+    offset: usize,
+    /// The declaration list being parsed is a rule's: note its spans.
+    record: bool,
 }
 
 /// What stopped a scan of balanced CSS text.
@@ -36,6 +65,15 @@ enum Stop {
 }
 
 impl<'a> CssParser<'a> {
+    fn new(src: &'a str, base: Pos) -> CssParser<'a> {
+        CssParser { layers: Vec::new(), properties: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false }
+    }
+
+    /// A span of the file from two byte offsets of the source text.
+    fn span(&self, start: usize, end: usize) -> Span {
+        Span::new(self.offset + start, self.offset + end)
+    }
+
     fn error(&mut self, pos: Pos, msg: impl Into<String>) {
         if self.diags.len() < MAX_DIAGNOSTICS {
             self.diags.push(diag(pos, msg));
@@ -163,7 +201,7 @@ impl<'a> CssParser<'a> {
 
     /// Parse rules until the end of input, or until the `}` closing a block
     /// (when `block_open` is set).
-    fn parse_rules(&mut self, media: Option<MediaQuery>, block_open: Option<Pos>, out: &mut Vec<Rule>) {
+    fn parse_rules(&mut self, scope: &Scope, block_open: Option<Pos>, out: &mut Vec<Rule>) {
         loop {
             if self.full() {
                 return;
@@ -172,7 +210,7 @@ impl<'a> CssParser<'a> {
             match self.c.peek() {
                 None => {
                     if let Some(pos) = block_open {
-                        self.error(pos, "unclosed '{' of @media; add '}'");
+                        self.error(pos, "unclosed '{' of an at-rule block; add '}'");
                     }
                     return;
                 }
@@ -185,13 +223,13 @@ impl<'a> CssParser<'a> {
                     self.error(pos, "unexpected '}' without a matching '{'");
                     self.c.bump();
                 }
-                Some('@') => self.at_rule(block_open.is_some(), out),
-                Some(_) => self.qualified_rule(media, out),
+                Some('@') => self.at_rule(scope, block_open.is_some(), out),
+                Some(_) => self.qualified_rule(scope, out),
             }
         }
     }
 
-    fn qualified_rule(&mut self, media: Option<MediaQuery>, out: &mut Vec<Rule>) {
+    fn qualified_rule(&mut self, scope: &Scope, out: &mut Vec<Rule>) {
         let pos = self.c.pos();
         let start = self.c.i;
         let (stop, _, _) = self.scan(&['{', '}']);
@@ -212,8 +250,22 @@ impl<'a> CssParser<'a> {
         self.c.bump();
         match parse_selector_list(prelude, pos) {
             Ok(selectors) => {
+                let block_start = self.c.i;
+                let first_decl = self.spans.as_ref().map_or(0, |s| s.decls.len());
+                self.record = self.spans.is_some();
                 let declarations = self.parse_decl_list(Some(open));
-                out.push(Rule { selectors, declarations, media, pos });
+                self.record = false;
+                let end = self.c.i;
+                let selectors_span = self.span(start, start + prelude.trim_end().len());
+                // (an unclosed block ends at the end of the text)
+                let block_end = if self.c.src[..end].ends_with('}') { end - 1 } else { end };
+                let (rule, block) = (self.span(start, end), self.span(block_start, block_end.max(block_start)));
+                if let Some(spans) = &mut self.spans {
+                    // the spans stay in step with the rules, also after rules without spans
+                    spans.rules.resize(out.len(), RuleSpan { first_decl: first_decl as u32, ..RuleSpan::default() });
+                    spans.rules.push(RuleSpan { rule, selectors: selectors_span, block, first_decl: first_decl as u32 });
+                }
+                out.push(Rule { selectors, declarations, media: scope.media, pos, at: scope.at.clone() });
             }
             Err(d) => {
                 let msg = format!("{}; the rule was skipped", d.message);
@@ -223,7 +275,95 @@ impl<'a> CssParser<'a> {
         }
     }
 
-    fn at_rule(&mut self, nested: bool, out: &mut Vec<Rule>) {
+    /// Note a layer name (and the layers it is in), in first-named order.
+    fn note_layer(&mut self, name: &str) {
+        if let Some((parent, _)) = name.rsplit_once('.') {
+            self.note_layer(parent);
+        }
+        if !self.layers.iter().any(|l| l == name) {
+            self.layers.push(name.to_string());
+        }
+    }
+
+    /// `@layer`, `@supports`, `@container` and `@property`. Returns false
+    /// when `name` is none of them.
+    #[allow(clippy::too_many_arguments)]
+    fn web_at_rule(&mut self, scope: &Scope, name: &str, prelude: &str, pos: Pos, block: Option<Pos>, nested: bool, out: &mut Vec<Rule>) -> bool {
+        let parent = scope.at.as_ref().and_then(|a| a.layer.clone());
+        let full = |n: &str| match &parent {
+            Some(p) => format!("{p}.{n}"),
+            None => n.to_string(),
+        };
+        let valid = |n: &str| !n.is_empty() && n.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'));
+        match (name, block) {
+            // `@layer reset, base;` says the order
+            ("layer", None) => {
+                for n in prelude.split(',').map(str::trim) {
+                    if valid(n) {
+                        self.note_layer(&full(n));
+                    } else {
+                        self.error(pos, format!("'{n}' is not a layer name; write @layer reset, base;"));
+                    }
+                }
+            }
+            ("layer", Some(open)) => {
+                let n = prelude.trim();
+                // a layer without a name is a layer of its own
+                let layer = if n.is_empty() { full(&format!("\0{}:{}", pos.line, pos.col)) } else { full(n) };
+                if !n.is_empty() && !valid(n) {
+                    self.error(pos, format!("'{n}' is not a layer name; write @layer base {{ ... }}"));
+                    self.skip_block(open);
+                    return true;
+                }
+                self.note_layer(&layer);
+                self.parse_rules(&scope.with(|a| a.layer = Some(layer)), Some(open), out);
+            }
+            ("supports", Some(open)) => match crate::atrule::parse_supports(prelude, pos) {
+                Ok(cond) => {
+                    let inner = scope.with(|a| {
+                        a.supports = Some(match a.supports.take() {
+                            Some(outer) => crate::Supports::And(vec![outer, cond]),
+                            None => cond,
+                        })
+                    });
+                    self.parse_rules(&inner, Some(open), out)
+                }
+                Err(d) => {
+                    self.error(d.pos, format!("{}; the @supports block was skipped", d.message));
+                    self.skip_block(open);
+                }
+            },
+            ("container", Some(open)) => {
+                let query = match crate::atrule::parse_container(prelude, pos) {
+                    Ok(_) if scope.at.as_ref().is_some_and(|a| a.container.is_some()) => Err(diag(pos, "@container inside @container is not supported; use one query")),
+                    r => r,
+                };
+                match query {
+                    Ok(q) => self.parse_rules(&scope.with(|a| a.container = Some(q)), Some(open), out),
+                    Err(d) => {
+                        self.error(d.pos, format!("{}; the @container block was skipped", d.message));
+                        self.skip_block(open);
+                    }
+                }
+            }
+            ("property", Some(open)) => {
+                let decls = self.parse_decl_list(Some(open));
+                if nested {
+                    self.error(pos, "@property must be at the top level of the sheet");
+                } else {
+                    match crate::atrule::property_rule(prelude.trim(), &decls, pos) {
+                        Ok(p) => self.properties.push(p),
+                        Err(d) => self.error(d.pos, d.message),
+                    }
+                }
+            }
+            ("supports" | "container" | "property", None) => self.error(pos, format!("@{name} needs a '{{ ... }}' block")),
+            _ => return false,
+        }
+        true
+    }
+
+    fn at_rule(&mut self, scope: &Scope, nested: bool, out: &mut Vec<Rule>) {
         let pos = self.c.pos();
         self.c.bump();
         let name_start = self.c.i;
@@ -257,12 +397,15 @@ impl<'a> CssParser<'a> {
             }
             return;
         }
+        if self.web_at_rule(scope, &name, prelude, pos, has_block.then_some(open), nested, out) {
+            return;
+        }
         if name != "media" {
             let hint = match name.as_str() {
                 "font-face" => "; it is not supported yet",
                 _ => "",
             };
-            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import{hint}"));
+            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property{hint}"));
             if has_block {
                 self.skip_block(open);
             }
@@ -272,13 +415,13 @@ impl<'a> CssParser<'a> {
             self.error(pos, "@media needs a '{ ... }' block of rules");
             return;
         }
-        if nested {
+        if scope.media.is_some() {
             self.error(pos, "nested @media is not supported; combine the conditions with 'and'");
             self.skip_block(open);
             return;
         }
         match parse_media(prelude, prelude_pos) {
-            Ok(mq) => self.parse_rules(Some(mq), Some(open), out),
+            Ok(mq) => self.parse_rules(&Scope { media: Some(mq), at: scope.at.clone() }, Some(open), out),
             Err(d) => {
                 let msg = format!("{}; the @media block was skipped", d.message);
                 self.error(d.pos, msg);
@@ -388,7 +531,9 @@ impl<'a> CssParser<'a> {
                 continue;
             }
             self.c.bump();
+            let value_start = self.c.i;
             let (_, raw_value, ok) = self.scan(stops);
+            let value_end = self.c.i;
             if !ok {
                 continue; // already reported; the scan stopped at the next ';'
             }
@@ -404,7 +549,31 @@ impl<'a> CssParser<'a> {
                 self.error(pos, format!("missing value for '{name}'; write '{name}: <value>'"));
                 continue;
             }
-            out.push(Declaration { name, value: value.to_string(), important, pos });
+            // shorthands become their longhands here
+            let decl = Declaration { name, value: value.to_string(), important, pos };
+            let first = out.len();
+            let expanded = if custom || crate::shorthand::family_of(&decl.name).is_some() { crate::Expanded::No } else { crate::shorthand::expand_decl(&decl, &mut out) };
+            match expanded {
+                crate::Expanded::Yes => {}
+                crate::Expanded::No => out.push(decl),
+                crate::Expanded::Invalid => {
+                    self.error(pos, format!("'{}' is not a value of '{}'", decl.value, decl.name));
+                    continue;
+                }
+            }
+            if self.record {
+                let src = &self.c.src[value_start..value_end];
+                // the value as written: trimmed, and without `!important`
+                let cut = if important { src.rfind('!').unwrap_or(src.len()) } else { src.len() };
+                let lead = src.len() - src.trim_start().len();
+                let v = self.span(value_start + lead.min(cut), value_start + src[..cut].trim_end().len().max(lead.min(cut)));
+                let end = value_end + (self.c.peek() == Some(';')) as usize;
+                let decl = self.span(name_start, end);
+                if let Some(spans) = &mut self.spans {
+                    // (every longhand of a shorthand has the shorthand's span)
+                    spans.decls.extend(std::iter::repeat_n(DeclSpan { decl, value: v }, out.len() - first));
+                }
+            }
         }
     }
 
@@ -465,9 +634,9 @@ fn top_level_rfind_bang(v: &str) -> Option<usize> {
 }
 
 /// Parse an `@media` prelude: `[screen|all and] (feature: Npx) [and (...)]*`.
-fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
+pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
     const SUPPORTED: &str =
-        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx) joined with 'and'";
+        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor) joined with 'and'";
     let mut c = Cursor::new(src, base);
     let mut mq = MediaQuery::default();
     let mut had_type = false;
@@ -493,11 +662,24 @@ fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
                 }
                 let name = c.src[name_start..c.i].to_ascii_lowercase();
                 c.skip_ws();
+                // the range form: (width > 400px), (height <= 90px)
+                if matches!(name.as_str(), "width" | "height" | "inline-size" | "block-size") {
+                    range_feature(&mut c, &name, &mut mq, pos)?;
+                    any = true;
+                    c.skip_ws();
+                    if !c.eof() && !c.starts_with_ci("and") && c.peek() != Some(',') {
+                        return Err(diag(c.pos(), format!("expected 'and' between media conditions; {SUPPORTED}")));
+                    }
+                    continue;
+                }
+                let is_mode = name == "renderfi-mode";
+                let mut unused = None;
                 let slot = match name.as_str() {
                     "min-width" => &mut mq.min_width,
                     "max-width" => &mut mq.max_width,
                     "min-height" => &mut mq.min_height,
                     "max-height" => &mut mq.max_height,
+                    _ if is_mode => &mut unused,
                     _ => return Err(diag(pos, format!("unsupported media feature '({name})'; {SUPPORTED}"))),
                 };
                 if c.peek() != Some(':') {
@@ -515,19 +697,23 @@ fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
                     return Err(diag(pos, "unclosed '(' in @media; add ')'"));
                 }
                 c.bump();
-                let px = parse_px(v).ok_or_else(|| {
-                    diag(
-                        vpos,
-                        format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)"),
-                    )
-                })?;
-                // Several bounds of the same kind: keep the tightest one.
-                let is_min = name.starts_with("min");
-                *slot = Some(match *slot {
-                    Some(old) if is_min => old.max(px),
-                    Some(old) => old.min(px),
-                    None => px,
-                });
+                if is_mode {
+                    // how the app runs (`Mode`): release, debug or editor
+                    let mode = Mode::parse(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a mode; write release, debug or editor")))?;
+                    if mq.mode.is_some_and(|m| m != mode) {
+                        return Err(diag(vpos, "two different modes in one @media never hold together"));
+                    }
+                    mq.mode = Some(mode);
+                } else {
+                    let px = parse_px(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)")))?;
+                    // Several bounds of the same kind: keep the tightest one.
+                    let is_min = name.starts_with("min");
+                    *slot = Some(match *slot {
+                        Some(old) if is_min => old.max(px),
+                        Some(old) => old.min(px),
+                        None => px,
+                    });
+                }
                 any = true;
             }
             Some(_) => {
@@ -564,6 +750,42 @@ fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
             return Err(diag(c.pos(), format!("expected 'and' between media conditions; {SUPPORTED}")));
         }
     }
+}
+
+/// `(width > 400px)` and its relatives, after the name: the operator, the
+/// length and the `)`.
+fn range_feature(c: &mut Cursor, name: &str, mq: &mut MediaQuery, pos: Pos) -> Result<(), Diagnostic> {
+    let op_start = c.i;
+    while c.peek().is_some_and(|ch| matches!(ch, '<' | '>' | '=' | ':')) {
+        c.bump();
+    }
+    let op = &c.src[op_start..c.i];
+    let v_start = c.i;
+    while c.peek().is_some_and(|ch| ch != ')') {
+        c.bump();
+    }
+    let v = c.src[v_start..c.i].trim();
+    if c.peek() != Some(')') {
+        return Err(diag(pos, "unclosed '(' in the condition; add ')'"));
+    }
+    c.bump();
+    let px = parse_px(v).ok_or_else(|| diag(pos, format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)")))?;
+    let (min, max) = if matches!(name, "width" | "inline-size") { (&mut mq.min_width, &mut mq.max_width) } else { (&mut mq.min_height, &mut mq.max_height) };
+    let (low, high) = match op {
+        ">=" => (Some(px), None),
+        ">" => (Some(px.next_up()), None),
+        "<=" => (None, Some(px)),
+        "<" => (None, Some(px.next_down())),
+        "=" | ":" => (Some(px), Some(px)),
+        _ => return Err(diag(pos, format!("expected <, <=, >, >= or = after '{name}', found '{op}'"))),
+    };
+    if let Some(l) = low {
+        *min = Some(min.map_or(l, |old| old.max(l)));
+    }
+    if let Some(h) = high {
+        *max = Some(max.map_or(h, |old| old.min(h)));
+    }
+    Ok(())
 }
 
 fn parse_px(v: &str) -> Option<f32> {

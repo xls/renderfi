@@ -22,6 +22,12 @@ pub struct App {
     /// Show a frame even if nothing changed (the window was exposed).
     force: bool,
     last_cursor: pf::CursorIcon,
+    /// The developer tools: the profiler (Ctrl+Shift+P) and, in debug mode,
+    /// the inspector (Ctrl+Shift+C) and the protocol for `rf-inspect`.
+    pub tools: rf_app::ToolHost,
+    /// Frames in step with the display: one per display frame while
+    /// something animates, none while nothing does.
+    pub clock: rf_app::FrameClock,
 }
 
 impl App {
@@ -30,7 +36,8 @@ impl App {
         let root = ui.load_markup(NOTES).expect("markup");
         ui.set_root(root).unwrap();
         let widgets = Widgets::new(&mut ui).unwrap(); // after the markup: it builds the widgets' parts
-        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default };
+        let tools = rf_app::ToolHost::new(&mut ui).unwrap();
+        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools, clock: rf_app::FrameClock::new() };
         app.show_notes();
         app
     }
@@ -63,6 +70,14 @@ impl App {
 
     /// One window event. Returns false when the app should quit.
     pub fn event(&mut self, window: &mut pf::Window, event: pf::Event) -> bool {
+        // The display's frame events are the clock's.
+        if self.clock.event(window.id(), &event) {
+            return true;
+        }
+        // Then the tools: their shortcuts, their own windows, input over them.
+        if self.tools.event(&mut self.ui, &event) {
+            return true;
+        }
         let ui = &mut self.ui;
         let actions = match event {
             pf::Event::CloseRequested { .. } => return false,
@@ -109,6 +124,11 @@ impl App {
                 if pressed && mods.command() && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
                     return false;
                 }
+                // F2: the layout editor on or off (Ctrl+Shift+E does the same in every app with the tools).
+                if pressed && key == pf::Key::F(2) {
+                    self.tools.set_editing(ui, !self.tools.is_editing());
+                    return true;
+                }
                 match map_key(&key) {
                     Some(k) => self.widgets.input(ui, Input::Key { key: k, pressed, mods: map_mods(mods) }),
                     None => Vec::new(),
@@ -129,30 +149,42 @@ impl App {
         rest.iter().all(|a| self.action(a))
     }
 
-    /// How long the loop may sleep: until the next event, or until something needs a frame.
+    /// How long the loop may sleep: until the next event, or until a timer is due.
+    /// A running transition needs no timer: the display's frame events wake the loop.
     pub fn timeout(&self) -> Option<Duration> {
-        if self.ui.is_animating() {
-            return Some(Duration::from_millis(8)); // a transition is running
-        }
-        // a tooltip is waiting to show
-        self.widgets.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)))
+        // a tooltip is waiting to show, or a tool wants a turn
+        let tooltip = self.widgets.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)));
+        [self.clock.timeout(), tooltip, self.tools.timeout(&self.ui)].into_iter().flatten().min()
     }
 
     /// Update, and draw only if the picture would change. Idle apps do no work.
     /// Returns true when it drew.
-    pub fn draw(&mut self, window: &mut pf::Window, renderer: &mut Renderer) -> bool {
+    pub fn draw(&mut self, platform: &mut pf::Platform, window: &mut pf::Window, renderer: &mut Renderer) -> bool {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
+        // The tools' turn: they answer `rf-inspect`, and draw their own windows.
+        self.force |= self.tools.frame(platform, renderer, &mut self.ui);
+        // May the window draw now? Not while the last frame is on its way to the
+        // screen: then the display's next frame event wakes the loop, and the
+        // frame made then has all the input that came meanwhile.
+        if !self.clock.begin(window, renderer, &mut self.ui) {
+            return false;
+        }
+        // (the UI clock now shows the time the frame will be on the screen)
         let changed = self.ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // After the update: build the parts of new widgets, place popups and tooltips.
         let widgets_changed = self.widgets.frame(&mut self.ui);
         if !(changed || widgets_changed || self.force) {
+            self.clock.end(window, renderer, &self.ui, false);
             return false;
         }
         self.force = false;
-        if let Err(e) = renderer.draw(&mut self.ui, window, pw, ph, scale) {
+        // (the app's frame, with the tools that are open over it on top)
+        if let Err(e) = self.tools.draw(renderer, &mut self.ui, window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
+        // The frame is out. While something animates, the next one is asked of the display.
+        self.clock.end(window, renderer, &self.ui, true);
         // The input method is on only while a text field is edited, and its list sits at the caret.
         window.set_ime_allowed(self.ui.editing().is_some());
         if let Some(r) = self.ui.ime_area() {
@@ -189,7 +221,9 @@ pub fn run() -> Result<(), pf::Error> {
     let mut access = rf_app::accessibility(&platform, "Notes");
     let mut app = App::new();
     loop {
-        for event in platform.wait_events(app.timeout()) {
+        // (input that `rf-inspect click ...` sent comes with the events)
+        let events = platform.wait_events(app.timeout());
+        for event in app.tools.events(&window, events) {
             if let pf::Event::Focused { focused, .. } = event {
                 access.set_window("Notes", focused);
             }
@@ -203,7 +237,7 @@ pub fn run() -> Result<(), pf::Error> {
         if !app.asked(asked) {
             return Ok(());
         }
-        let drew = app.draw(&mut window, &mut renderer);
+        let drew = app.draw(&mut platform, &mut window, &mut renderer);
         rf_app::update_access(&mut access, &window, &app.ui, drew);
     }
 }
@@ -296,16 +330,59 @@ Notes:
 | `ui.set_subpixel_order(order)` | the color stripes of the screen (`window.subpixel()` knows them), for LCD text: see [Crisp text](css.md#crisp-text). `rf_app::Renderer::draw` sets it |
 | `ui.set_text_contrast(c)` | 0 to 1: how much light text and small strokes are strengthened (default 0.5) |
 | `ui.now()`, `ui.set_time(secs)`, `ui.use_real_time()` | the clock of transitions, animations and tooltips. A fixed clock makes tests and recordings repeatable |
+| `ui.set_present_time(instant)` | the frame made next will be on the screen at this time: the clock shows it until the real time gets there. `rf_app::FrameClock` calls it |
 
 Hover, press and focus changes only restyle. Paint-only changes (colors, opacity, shadows, theme variables) keep the layout. An unchanged frame costs about nothing.
 
 The sleep rule of the loop:
 
 ```text
-timeout = 8 ms           if ui.is_animating()
-        = until tooltip  if widgets.wake_at() is set
-        = None (forever) otherwise
+timeout = clock.timeout()  a timer only when nothing paces the window (see below)
+        = until tooltip    if widgets.wake_at() is set
+        = None (forever)   otherwise
 ```
+
+There is no timer for animations. The display wakes the loop: see the next section.
+
+## The frame clock
+
+A window draws in step with its display. `rf_app::FrameClock` does it (one per window; `AppWindow` has one inside, and `rfRun` and `rfRenderWindow` of the C API use that):
+
+```text
+let mut clock = rf_app::FrameClock::new();
+loop {
+    for event in platform.wait_events(clock.timeout()) {
+        if clock.event(window.id(), &event) { continue; }   // Event::Frame, Event::Presented
+        // ... input ...
+    }
+    if clock.begin(&mut window, &mut renderer, &mut ui) {   // may the window draw now?
+        let drew = ui.needs_render(w, h);
+        if drew { renderer.draw(&mut ui, &mut window, pw, ph, scale)?; }
+        clock.end(&mut window, &mut renderer, &ui, drew);   // asks for the next frame while something animates
+    }
+}
+```
+
+| rule | what it means |
+|---|---|
+| one frame per display frame | at 60, 120, 144 or 240 Hz alike. The window system says when the display takes a frame: Wayland frame callbacks, the X11 Present extension, the swapchain's waitable object on Windows, a display link on macOS (a timer at the refresh rate where there is none) |
+| the first frame after a pause starts at once | `begin` is true right away when no frame is on its way to the screen |
+| `begin` is false while a frame is on its way | nothing is updated then. Input that comes meanwhile is handled first, and the frame that the display's next frame event starts has all of it |
+| animations show the time of their frame | `begin` sets the UI clock to the time the frame will be on the screen (`FrameTime::present`), so motion moves by the same amount every frame |
+| a late app does not catch up | after a stall there is one frame, for the next display frame. The animation is where the time is |
+| idle is idle | nothing animates: no frame events, no timer, no wake-ups |
+| frames start late | where the window system reports shown frames (Wayland), a frame starts as late as it still gets into its display frame, so its input is as new as it can be |
+
+`clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.
+
+| variable | effect |
+|---|---|
+| `RF_PRESENT_MODE` | `low-latency` (the default: the newest frame goes out at once; Vulkan mailbox), `vsync` (FIFO: least power for a loop that draws without the clock), `immediate` |
+| `RF_FRAME_CLOCK` | `timer`: a timer at the refresh rate instead of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing, a timer of 8 ms while something animates (the loop before the frame clock) |
+| `RF_RENDER_THREAD` | `1`: record and present on a render thread (`AppOptions::render_thread`); see [Threads](#threads) |
+| `RF_SHOW_FPS` | `1`: the frame rate line |
+
+A loop of your own without rf-app asks the window itself: `window.request_frame()` gives a `FrameTime` at once or `None`, and then one `Event::Frame` comes (the hello window in the [README](README.md) does that). In tests the headless backend has a virtual clock: `platform.set_virtual_clock(interval)` and `platform.advance_clock(by)`; nothing sleeps, and every run is the same ([`crates/rf-app/tests/frame_clock.rs`](../../crates/rf-app/tests/frame_clock.rs)).
 
 If you call `ui.set_data` or `ui.set` from an event, no extra call is needed: the next `needs_render` sees it.
 If a change comes from another thread, wake the loop with `waker.wake()` (see [Threads](#threads)).
@@ -360,7 +437,8 @@ renderer.draw(&mut ui, &mut window, pw, ph, scale)?;
 
 - The GPU path calls `ui.prepare_frame` and hands the display list to `gpu.present`. The CPU path calls `ui.render_into` and `window.present`.
 - Declare the renderer **after** the window, so it is dropped (and its GPU surface freed) first.
-- Do not render on every loop turn. Ask `needs_render`.
+- Do not render on every loop turn. Ask `needs_render`, inside `clock.begin` and `clock.end` (see [The frame clock](#the-frame-clock)).
+- For 3D views and custom renderers use `renderer.targets()` (it is `RenderTargets`), not `renderer.gpu()`: it also works when the renderer runs on a render thread.
 - `Ui::new()` uses one render worker per core for the CPU renderer. `Ui::with_threads(1)` renders on the calling thread.
 
 ## Clipboard
@@ -754,6 +832,13 @@ The modeler uses it: File > Open… and File > Save show the system's dialogs, a
 
 ## Threads
 
+- **The render thread** (optional: `AppOptions { render_thread: true, .. }` for `AppWindow::open_with`, `Renderer::with_options` for a loop of your own, or `RF_RENDER_THREAD=1`). The UI thread makes the display list and hands the frame over as one owned packet; the GPU work and the present (or the CPU rasterizer) run on the other thread. The rules, in full in [`rf_app::render_thread`](../../crates/rf-app/src/render_thread.rs):
+  - the UI thread may be one frame ahead, not more (`renderer.busy()`; the frame clock waits);
+  - render targets and custom renderers run on the render thread: ask through `renderer.targets()`. A custom renderer is a `Send` closure; it gets the backend's pass and what it captured, and must not touch the `Ui`;
+  - the window stays on the UI thread; CPU pixels come back and are shown there;
+  - another window of the app gets a GPU device of its own;
+  - on the headless backend the same packets run on the calling thread, so tests are the same every time.
+  It is off by default: on the machines measured so far it changes the latency by nothing (the UI thread's part of a GPU frame is small). Turn it on when the renderer's part of a frame is large (a big CPU-rendered window, heavy custom renderers).
 - **The owner thread** is the thread that made the `Ui`. Keep the `Ui`, the platform and the renderer there. Reads (`get`, `layout`, `find`) are on this thread only.
 - **Other threads** change the UI through queues. Changes are applied in order, at the next `ui.update` (a frame boundary).
   - `ui.remote()` gives a `Remote` (`Clone + Send + Sync`). `remote.transaction()` makes a `Transaction`: `create`, `set`, `append_child`, `insert_child`, `detach`, `destroy`, `set_root`. `commit()` queues all of it as one unit, so no frame shows half a panel. A node's handle is valid as soon as `create` returns, even before it exists. A `Remote` sees every type registered so far, also those registered at runtime (`remote.find_type(name)`, `remote.registry()`); registering is for the owner thread.

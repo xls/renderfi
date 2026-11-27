@@ -236,6 +236,22 @@ pub const SW_SHOWNOACTIVATE: i32 = 4;
 pub const SWP_NOMOVE: u32 = 0x0002;
 pub const SWP_NOZORDER: u32 = 0x0004;
 pub const SWP_NOACTIVATE: u32 = 0x0010;
+pub const SWP_NOSIZE: u32 = 0x0001;
+pub const SWP_FRAMECHANGED: u32 = 0x0020;
+pub const SW_HIDE: i32 = 0;
+pub const GWL_STYLE: i32 = -16;
+pub const WM_GETMINMAXINFO: u32 = 0x0024;
+
+/// `lparam` of `WM_GETMINMAXINFO`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MINMAXINFO {
+    pub ptReserved: POINT,
+    pub ptMaxSize: POINT,
+    pub ptMaxPosition: POINT,
+    pub ptMinTrackSize: POINT,
+    pub ptMaxTrackSize: POINT,
+}
 pub const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 
 // ---- messages ----
@@ -567,6 +583,7 @@ unsafe extern "system" {
     pub fn DestroyWindow(hwnd: HWND) -> BOOL;
     pub fn DefWindowProcW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
     pub fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
+    pub fn SetForegroundWindow(hwnd: HWND) -> BOOL;
     pub fn SetWindowLongPtrW(hwnd: HWND, index: i32, value: isize) -> isize;
     pub fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
     pub fn SetWindowTextW(hwnd: HWND, text: *const u16) -> BOOL;
@@ -659,6 +676,44 @@ unsafe extern "system" {
     pub fn DwmSetWindowAttribute(hwnd: HWND, attribute: u32, value: *const c_void, size: u32) -> HRESULT;
     /// `color` is 0xAARRGGBB.
     pub fn DwmGetColorizationColor(color: *mut u32, opaque: *mut BOOL) -> HRESULT;
+    /// A null window: the compositor's own timing.
+    pub fn DwmGetCompositionTimingInfo(hwnd: HWND, info: *mut DWM_TIMING_INFO) -> HRESULT;
+}
+
+/// `DWM_TIMING_INFO` (the header packs it to 1 byte; 292 bytes). Only
+/// the first fields are named: the display's refresh.
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+pub struct DWM_TIMING_INFO {
+    pub cbSize: u32,
+    /// The monitor's refresh rate as a fraction.
+    pub rateRefresh: [u32; 2],
+    /// The time between two frames, in performance counter ticks.
+    pub qpcRefreshPeriod: u64,
+    pub rateCompose: [u32; 2],
+    /// The performance counter at the last vertical blank.
+    pub qpcVBlank: u64,
+    /// The count of the display's frames.
+    pub cRefresh: u64,
+    pub rest: [u8; 248],
+}
+
+impl Default for DWM_TIMING_INFO {
+    fn default() -> Self {
+        DWM_TIMING_INFO { cbSize: 0, rateRefresh: [0; 2], qpcRefreshPeriod: 0, rateCompose: [0; 2], qpcVBlank: 0, cRefresh: 0, rest: [0; 248] }
+    }
+}
+
+const _: () = assert!(size_of::<DWM_TIMING_INFO>() == 292);
+
+/// The first handle of `MsgWaitForMultipleObjectsEx` was signaled; the
+/// handle at index `i` gives `WAIT_OBJECT_0 + i`.
+pub const WAIT_OBJECT_0: u32 = 0;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    pub fn QueryPerformanceCounter(count: *mut i64) -> BOOL;
+    pub fn QueryPerformanceFrequency(per_second: *mut i64) -> BOOL;
 }
 
 #[link(name = "advapi32")]

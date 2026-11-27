@@ -40,6 +40,9 @@ mod guide_assets;
 #[path = "../examples/guide_composite.rs"]
 mod guide_composite;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_components.rs"]
+mod guide_components;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
 #[allow(dead_code, unused)]
@@ -78,6 +81,9 @@ mod guide_scroll;
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_skins.rs"]
+mod guide_skins;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_trouble.rs"]
 mod guide_trouble;
 #[allow(dead_code, unused)]
@@ -108,6 +114,10 @@ fn example_appkit() {
 #[test]
 fn example_forms() {
     guide_forms::main();
+}
+#[test]
+fn example_components() {
+    guide_components::main();
 }
 #[test]
 fn example_rtl() {
@@ -164,6 +174,10 @@ fn example_propgrid() {
 #[test]
 fn example_tree() {
     guide_tree::main();
+}
+#[test]
+fn example_skins() {
+    guide_skins::main();
 }
 #[test]
 fn example_trouble() {
@@ -372,13 +386,22 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
     ui.set_time(0.0);
     let root = ui.add(None, "box", "").unwrap();
     ui.set_root(root).unwrap();
-    let types = ["box", "text", "input", "image", "svg", "canvas", "select", "slider", "number-field", "dock-panel", "menu-item", "splitter", "repeat"];
+    let types = ["box", "text", "input", "image", "svg", "canvas", "select", "slider", "number-field", "dock-panel", "menu-item", "splitter", "repeat", "tree-view", "time-ruler"];
     for (name, value) in decls {
+        // `content` is a property of the nodes ::before and ::after make
+        if name == "content" {
+            if rf_markup::content_text(&value, &|_| None).is_none() && !matches!(value.trim(), "none" | "normal") {
+                out.push(format!("CSS: content: {value}: only strings and attr() are read"));
+            }
+            continue;
+        }
         // the node types a property may belong to: take the first one that has it
         let mut result = Err(renderfi::Error::UnknownProperty);
         for ty in types {
             let probe = ui.add(Some(root), ty, "").unwrap();
-            result = ui.set(probe, name, value.as_str());
+            // (inherit and the like are for rules: here the property must exist)
+            let wide = ["inherit", "initial", "unset", "revert", "revert-layer"].contains(&value.as_str());
+            result = if wide { ui.get(probe, name).map(drop) } else { ui.set_declaration(probe, name, value.as_str()) };
             if !matches!(result, Err(renderfi::Error::UnknownProperty)) {
                 break;
             }

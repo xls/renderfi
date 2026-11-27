@@ -26,6 +26,9 @@ fn field_value(kind: FieldKind, v: &RfValue) -> Result<Option<PropValue>, ()> {
 /// The field a C description stands for, with the title of its category
 /// and the id of its parent group.
 fn field_from_c(d: &RfPropertyField) -> Result<(Field, String, String), &'static str> {
+    if d.sType != RF_STRUCTURE_TYPE_PROPERTY_FIELD {
+        return Err("rfSetPropertySchema: RfPropertyField.sType must be RF_STRUCTURE_TYPE_PROPERTY_FIELD");
+    }
     let text = |p: *const c_char, n: usize| unsafe { str_arg(p, n) }.ok_or("rfSetPropertySchema: strings must be UTF-8");
     let (id, label) = (text(d.id, d.idLength)?, text(d.label, d.labelLength)?);
     if id.is_empty() {
@@ -151,6 +154,7 @@ mod tests {
     /// A zeroed field with what every field needs.
     fn field(id: &'static str, label: &'static str, category: &'static str, kind: RfPropertyFieldKind) -> RfPropertyField {
         let mut f: RfPropertyField = unsafe { std::mem::zeroed() };
+        f.sType = RF_STRUCTURE_TYPE_PROPERTY_FIELD;
         (f.id, f.idLength) = (id.as_ptr() as *const c_char, id.len());
         (f.label, f.labelLength) = (label.as_ptr() as *const c_char, label.len());
         (f.category, f.categoryLength) = (category.as_ptr() as *const c_char, category.len());

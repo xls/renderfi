@@ -12,13 +12,13 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Item | Status |
 |---|---|
 | Linux: Wayland, X11, headless; Vulkan; CPU (fatmap) | done |
-| Windows: Win32 platform layer, D3D12 backend | in progress (user tests on Windows) |
-| macOS: AppKit platform layer, Metal backend | in progress (user tests on a Mac) |
+| Windows: Win32 platform layer, D3D12 backend | done; runs on the user's PC (modeler, multiwindow, vterm on ConPTY). Open: the CPU renderer is slower than on Linux (docs/platforms/windows.md, "CPU renderer: open work") |
+| macOS: AppKit platform layer, Metal backend | done; runs on the user's Mac (modeler, multiwindow, Swift demo) |
 | iOS: UIKit platform layer on the Metal backend | later |
 | Android: NativeActivity/GameActivity, Vulkan (GLES fallback) | later |
-| Static and dynamic linking of every system library (`rf-syslib`) | in progress |
-| OS drag and drop, multiple windows, popup windows, clipboard formats | in progress |
-| System appearance (dark/light, accent, reduced motion, high contrast) | in progress |
+| Static and dynamic linking of every system library (`rf-syslib`) | done |
+| OS drag and drop, multiple windows, popup windows, clipboard formats | done |
+| System appearance (dark/light, accent, reduced motion, high contrast) | done |
 | File open/save dialogs (xdg-desktop-portal, IFileDialog, NSOpenPanel): `rf-services` | done on Linux; Windows and macOS type-checked |
 | Notifications (`rf-services`) | done on Linux; Windows balloons and macOS type-checked; Windows toasts later |
 | Tray / status icon, badges | planned |
@@ -36,17 +36,19 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Item | Status |
 |---|---|
 | Crisp text: hinting, gamma, LCD subpixel, `font-smooth`, `text-rendering` | done |
-| Colour emoji, grapheme clusters, system font index and fallback | in progress |
+| Colour emoji, grapheme clusters, system font index and fallback | done |
 | Right-to-left and bidirectional text (UAX #9), Arabic/Hebrew shaping, `direction` and `dir="rtl"` mirroring | done (DESIGN.md §5.4). Later: Arabic fonts that need multiple and contextual substitution (the newer Noto Sans Arabic, Naskh, Kufi), Nastaliq, visual caret movement |
 | Math typesetting (`rf-math`): MathML Core and a TeX subset, OpenType MATH layout, inline and display, in Markdown | done |
 | Complex shaping for Indic scripts (GSUB/GPOS beyond Latin) | later |
 | Variable fonts (fvar/gvar), font features in CSS (`font-feature-settings`) | later |
-| Effect layers: correct group opacity, CSS `filter`, `backdrop-filter` (glass), masks, blend modes | planned (after the current shader work) |
-| CSS 3D transforms: `perspective`, `rotateX/Y`, `translateZ`, `matrix3d`; plus `matrix` and skew | planned (with effect layers) |
+| Effect layers: correct group opacity, CSS `filter`, `backdrop-filter` (glass), masks, blend modes | in progress |
+| CSS 3D transforms: `perspective`, `rotateX/Y`, `translateZ`, `matrix3d`; plus `matrix` and skew | in progress (with effect layers) |
 | Transparent windows and OS materials (Mica/Acrylic, macOS vibrancy, Wayland/KDE blur) | planned (with effect layers) |
-| `clip-path`, borders per side, `outline`, dashed borders | planned |
-| Incremental layout and style reuse | in progress |
+| `clip-path`, borders per side, `outline`, dashed borders | in progress (effects) |
+| Incremental layout and style reuse | done; selector invalidation sets and memory per node in progress |
+| Web compatibility of CSS and markup (review item 7): units (`em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `ch`, `ex`), `calc()` with all units, `min()`/`max()`/`clamp()`, all color names, `hsl()`, `hwb()`, `color-mix()`, `currentColor`; shorthands split at parse time; selectors (`+`, `~`, `:not`, `:is`, `:where`, `:has`, `:nth-*`, attribute operators, `:focus-within`, `::before`/`::after`); `position: fixed` and `sticky`, `z-index` with stacking contexts, `visibility`, `overflow: auto` and `clip`, `order`, baseline alignment, `wrap-reverse`, `aspect-ratio`, `box-sizing`, content sizes, multi-column; `text-decoration`, `text-overflow`, `text-transform`, `white-space` forms, `word-break`, `overflow-wrap`, `text-indent`, `vertical-align`, `tabular-nums`; all `cursor` keywords, `@supports`, `@layer`, `@container`, `@property`, `inherit`/`initial`/`unset`/`revert`; the HTML preset (HTML element names with a user-agent sheet; tables on Grid) | done (DESIGN.md §2.6.1, guide: css.md and porting-from-the-web.md). No table layout and no floats, by decision. Later: `border`, `background`, `outline` shorthands (the effects work); `::marker` and `counter()`; `display: contents` and `rowspan`; text that breaks across columns inside one node; `tnum` through GSUB; animatable registered properties; `transition-*` and `animation-*` longhands; `grid-template-areas` and single grid lines; content sizes in `min-*`/`max-*`; `line-clamp`, `text-align: justify`, `word-spacing`, `hyphens`; CSS Nesting; `prefers-color-scheme` and `@font-face`; `scroll_into_view` with sticky and fixed nodes; checkbox, radio and `select` in the preset without rf-widgets; a lint tool that reads a web stylesheet and lists what will not work |
 | Scroll physics: kinetic scrolling, overscroll, scroll snapping, smooth scroll | done (X11 smooth scrolling through XInput2, and gliding inside native widgets: later) |
+| Scroll bars the pointer can use, one implementation for scroll containers and native widgets (`renderfi::scrollbar`): drag the thumb, page on the track with repeat, Shift+click or the system setting jumps (macOS "Jump to the spot", `RF_SCROLLBAR_JUMP`), wider under the pointer with hover and held colors (`--scrollbar-hover-size`, `-hover-color`, `-active-color`, `-track-color`), the bar takes the pointer before the content, `scrollbar` role with a value screen readers set; the data grid and the code editor (whose overview marks jump) use it | done (guide: scrolling.md, skinning.md). Later: a range and a set-value event for parts of native widgets written in C (their bars cannot be told to screen readers yet); the GTK setting "primary button warps slider" on Linux; scroll bar parts as nodes for `::part()` rules |
 | Video playback (OS decoders: VA-API/GStreamer via syslib, Media Foundation, AVFoundation) | later |
 | Audio output (PipeWire/ALSA, WASAPI, CoreAudio) | later |
 | PDF viewing (render pages to images) | later |
@@ -61,18 +63,26 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Item | Status |
 |---|---|
 | Widget pack 1, docking, tree-view, timeline, native widgets | done |
-| Widget registration gaps: child layout, composite trait, C text layout, nested lists, Python widget | in progress |
-| Tree-view row templates and columns | in progress |
-| Property grid and data grid | in progress |
-| Widget pack 2a: toolbar, tabs, accordion, radio, segmented, progress, spinner, breadcrumbs, search/password fields | in progress |
-| Widget pack 2b: dialogs, focus scopes, toasts, combo box, date/time pickers | in progress |
-| Undo/redo, form validation, locale number/date formatting | in progress |
-| Assets: bundles, includes, hot reload, async network loading | in progress |
+| Markup components: `<component>` with typed props, `{prop}` bindings, slots, scoped style (`:host`, `::part`), actions, files, URLs, hot reload, C API | done (DESIGN.md §2.8.1, guide: components.md). Later: `<repeat>` and `<include>` inside templates, widget skins as components |
+| Skins: every widget is styled with CSS only (parts with `::part()` names, the `icon` property, metrics and timings from CSS, cached skin variables for the data grid, node graph and code editor, `:focus-visible`, skinnable scroll bars); built-in skins Harbor (macOS-inspired), Mono (flat) and Slate (Windows-11-inspired) with dark and light sides, `Widgets::use_platform_skin`, part templates from components, the gallery `apps/skins`, a contrast test of every text in every skin and state (`rf_testkit::low_contrast`) | done (DESIGN.md §2.8.2, guide: skinning.md). Later: the skins use multi-stop gradients, inset and multiple shadows, per-side borders and `backdrop-filter` when the paint model has them; props for part templates |
+| Widget registration gaps: child layout, composite trait, C text layout, nested lists, Python widget | done |
+| Tree-view row templates and columns | done (with expand and collapse slides) |
+| Tree-view: opening and closing slide (only the rows on screen move; `--tree-expand-time`, reduced motion) | done |
+| Property grid and data grid | done (data grid with template columns: widgets and components in cells) |
+| Data grid template columns: widgets, components or markup in the cells in view, pooled and reused while scrolling, changes back to the source (undoable), keys into cells and back, sorting and copying by value, cells inside their gridcells for screen readers, rows of their own heights, `rfDataGridSetColumnTemplate` | done (DESIGN.md §2.8.3, guide: data-grid.md). Later: measured auto row heights, a grid source from C |
+| Widget pack 2a: toolbar, tabs, accordion, radio, segmented, progress, spinner, breadcrumbs, search/password fields | done |
+| Widget pack 2b: dialogs, focus scopes, toasts, combo box, date/time pickers | done |
+| Undo/redo, form validation, locale number/date formatting | done |
+| Assets: bundles, includes, hot reload, async network loading | done |
+| Security review of the loading paths (docs/security.md): fixes with tests for nesting, selectors, redirects, include chains, image bombs, SVG, the LSP workspace file | done |
+| Sandbox for documents that are not trusted: `Ui::load_document` with a `DocumentPolicy` (contained drawing, element and action lists, origin policy, limits while parsing and decoding, scoped style, data paths), signed bundles (Ed25519), C API, fuzz test, `examples/remote_ui` | done |
+| Sandbox, later: a time budget per document, frame limits for animations of the app's own loads, limits for fonts when documents can load them, the decoder cases listed in docs/security.md "What is left" | planned |
 | Rich text editor (styled spans, lists, links, embeds) | planned |
 | Native widgets can transform and fade the children they place (`Children::place_with`); `<carousel>` widget and a custom-carousel guide example | planned (with effect layers) |
 | Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap, find, editor services): `rf_widgets::code`, `rf-syntax` | done |
-| Markdown viewer | planned |
-| Charts (line, bar, area, scatter, pie on canvas; large data downsampling) | planned |
+| Language servers for the code editor (LSP client: diagnostics, completion, hover, signatures, definitions, references, semantic tokens, inlay hints, format, rename, code actions; restarts after crashes; C API): `rf-lsp`, the `code` app opens a folder | done (drawing inlay hints and snippet placeholders later) |
+| Markdown viewer | done (`rf-markdown`, with math and the shared highlighter) |
+| Charts (line, bar, area, scatter, pie on canvas; large data downsampling) | done (`rf-charts`) |
 | Spell checking (Hunspell via syslib, Windows spell checker, NSSpellChecker) | later |
 | Virtual keyboard support on touch screens; touch gestures (pinch, pan, long press) | later |
 | The modeler (`apps/modeler`) as a working 3D modeler in app code: mesh crate, `<viewport-3d>` widget, shading modes, picking (CPU, and hover on the GPU), gizmo, edit tools, OBJ and glTF import, keyframes, undo by snapshot; guide page `custom-widgets-modeler.md` | done |
@@ -83,8 +93,16 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Item | Status |
 |---|---|
 | Profiler (rf-trace, rf-profiler, GPU lane) | done |
-| Real-time inspector / devtools (elements, styles, box model, accessibility) | planned (DESIGN.md milestone 8) |
-| UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | planned |
+| Modes: release, debug, editor (`Ui::mode`, `RF_MODE`, `@media (renderfi-mode)`, `debug-only`, `editor-only`, C API) | done |
+| Source positions in markup and CSS (file, line, byte spans; debug and editor mode only) | done |
+| Inspection and automation protocol (`rf-inspect`: JSON over a local socket, CDP-like names, events) and the `rf-inspect` command-line tool | done (profile start/stop over the protocol: later) |
+| Real-time inspector (pick, elements, styles with live edits and a CSS diff, computed, box model, flex/grid overlay, accessibility, reflection; over the window, docked, own window) | done |
+| Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`; one placement state machine, `rf_tool::Placement`) | done |
+| Layout editor at run time (`rf-editor`, Ctrl+Shift+E, `ToolHost::set_editing`): selection and handles (size, padding, margin, gap), drag and drop in the app and in the element tree, a palette from reflection, typed attribute fields, classes and "extract to class", write-back into `.rfml` and `.css` (only the changed bytes), a diff, save and export, undo and redo, save as component, every operation a protocol method and an `rf-inspect edit` command | done (DESIGN.md §8.2, guide: editing-layouts.md). Later: handles on the left and top edges, grid track handles that write `grid-template-*`, editing a component's template through its instances, a `<style>` block for new rules when the app has no CSS file, rulers and snapping |
+| Translations at run time: an edit of a text with a language key changes the key in the language on show, for every node with the key (`Ui::set_translation`, only those nodes laid out again); the inspector's Props note and "edit only this node", placeholders marked and checked, a Lang tab with every language side by side, missing keys, a key search and a language switch; the layout editor writes `.lang` files (only the value's bytes, new keys beside their kind) with diff, save, undo and export; many languages per UI with their files and hot reload (`add_language_file`, `use_language`); the `Language` protocol domain and `rf-inspect lang` | done (guides: themes-and-languages.md, editing-layouts.md, inspecting.md). Later: rename and remove keys, plural forms, a key made from a plain text ("make this text translatable") |
+| Inspector: animation and transition panel, data bindings, console; remote inspector window over the socket | later |
+| Test kit for other languages on the protocol; a CDP shim for Playwright | later |
+| UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | done in Rust (`rf-testkit`) and over the protocol (`rf-inspect`); other languages later |
 | App packaging: AppImage/Flatpak, MSI/MSIX, .app/.dmg; code signing notes | later |
 | Crash reporting (minidumps), auto-update | later |
 | Memory profiler (allocation counters per subsystem) | later |
@@ -94,11 +112,61 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 See [scripting.md](scripting.md). No script language is added yet; the API
 and the generated bindings must make adding one a pure extension.
 
+| C API item for bindings and script hosts | Status |
+|---|---|
+| Tree reads: parent, children, siblings, type, id, CSS selector queries, hit test, boxes (layout and screen), computed values, text | done (0.2) |
+| Events in reflection (`rfGetEventInfo`, `event` lines in the spec, `RfEventDesc` for registered types) | done (0.2) |
+| Node user data and a batched destroy callback; re-entrancy rules written down | done (0.2) |
+| Batches (`rfApplyCommands`): 53 to 35 ns per property change from Rust, 820 to 45 ns from ctypes | done (0.2) |
+| ABI hardening: `sType`/`pNext` on every struct that can grow, pointer kind, id, pressure, tilt and a timestamp in `RfInputEvent`, `rfGetProcAddress`, an extension list, reserved enum ranges | done (0.2) |
+| ABI manifest in CI (`spec/renderfi.abi`, a C compile check, a version and a note for every change) | done (0.2) |
+| Swift wrapper generated by rf-gen (`examples/swift`) | done (0.2), to be tried on a Mac |
+| A whole app from C: apps, windows (size, place, visibility, focus, fullscreen, popups), `rfRun` and `rfPollEvents`/`rfRenderWindow`, wake-ups from any thread, app and window events, the clipboard, file dialogs, `rfEnableWidgets`, the profiler; windowed examples in C, C++, Python and Swift | done (0.2.3); Swift to be tried on a Mac |
+| Docking, timeline and node graph from C; GPU render target callbacks from C | planned |
+| Reflected commands (actions a node accepts), a synchronous event hook to cancel a default action, text direction and caret affinity in the text layout calls | planned |
+| One string lifetime rule with the copy emitted by every binding | planned |
+
 ## 6. Speed targets (to measure and keep in CI)
 
 - Cold start to first frame: under 50 ms for a modeler-sized app.
-- Idle: zero CPU and GPU work.
+- Idle: zero CPU and GPU work. Kept by the frame clock: no frame events
+  and no timer while nothing animates (test `an_idle_window_gets_no_frame_events`).
+- Input to screen: under two display frames. Measured on Wayland at
+  240 Hz (`latency_bench`): Vulkan 7.5 ms (it was 23 ms with the 8 ms
+  timer and FIFO), CPU renderer 7.5 ms; the first frame after a pause
+  4 ms. Open: the same numbers on Windows and macOS, and at 60 Hz.
+- CPU renderer: a hover or a click under 4 ms of render time at 3840x2160,
+  scale 2. Done: 0.2 ms (damage regions, `cpu_bench`). Open: a drag that
+  changes a large box with round clips (17 ms), a DXGI swapchain for CPU
+  frames on Windows, partial updates on macOS, damage for the GPU
+  backends; two changes in fatmap (clip masks of the clip's size, a
+  scissor).
 - Hover, click, scroll: under 0.2 ms of UI work in typical apps.
 - Typing in big documents and terminals: cost proportional to the change.
 - Memory: a hello-world window under 30 MB resident.
 - Binary: a hello-world app under 10 MB with fonts.
+- Measured on 2026-11-27 (`bench/`, against Electron, Qt Quick, Slint and
+  egui): hello 7.2 MB (met), 43 MB resident on Vulkan, 21 MB on the CPU
+  renderer (Vulkan: open), idle zero (met), start 33 ms with only the
+  needed Vulkan driver but 190 ms when the loader also loads an unused
+  NVIDIA driver (open: first frame on the CPU while Vulkan starts), live
+  charts 0.92 ms per frame (open: canvas drawings rebuilt per sample).
+
+## 7. Next (from the architecture review, docs/reviews/2026-11-27-architecture.md)
+
+| Item | Status |
+|---|---|
+| Frame clock from the display; optional render thread (review 5) | done and measured on Wayland; X11 runs on its timer under XWayland, the Present path is to be run on a real X server; written and type-checked for Windows and macOS, to be run there |
+| Frame clock, next: late frame starts on X11, Windows and macOS (they need the display's report of shown frames: Present CompleteNotify for our own pixmaps, DXGI frame statistics, `CAMetalDisplayLink`); `CVDisplayLink` before macOS 14 (a timer now); one GPU device for several windows with render threads (a queue lock); GPU time of tools apart with a render thread | next |
+| Selector invalidation sets, ancestor filter, memory per node, node id blocks (review 11, 12, 18) | in progress |
+| Benchmark suite against Electron, Flutter, Qt Quick, Slint, egui (review §5) | in progress |
+| UI Automation (Windows) and NSAccessibility (macOS) bridges (review 13) | next |
+| Decide the text stack: OS shapers through rf-syslib, Indic, variable fonts (review 8) | planned |
+| Host engines bring their own GPU device; texture import with sync; gamepad; tear-off panels (review 9) | planned |
+| Markup hot reload that keeps node ids (review 14) | planned |
+| Animation control and finished events (review 16) | planned |
+| Reads from other threads through a frame snapshot (review 19) | planned |
+| SVG gaps: clipPath, style, text, inline svg (review 21) | later |
+| Thumbnail grid with a decode budget (review 22) | later |
+| `dist` build profile for shipping (review 15) | done |
+| fatmap through a bootstrap script instead of a submodule | done |

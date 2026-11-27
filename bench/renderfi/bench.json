@@ -1,0 +1,11 @@
+{
+  "toolkit": "renderfi",
+  "version": ["git", "log", "-1", "--format=renderfi %h (%cs), dist profile"],
+  "check": ["../../target/dist/rf-bench-{scenario}"],
+  "build": [["cargo", "build", "--profile", "dist", "-p", "rf-bench"]],
+  "run": ["../../target/dist/rf-bench-{scenario}"],
+  "env": {},
+  "env_vsync_off": {},
+  "size": ["../../target/dist/rf-bench-{scenario}"],
+  "scenarios": ["hello", "list", "form", "dashboard", "editor", "cards", "app"]
+}

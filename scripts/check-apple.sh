@@ -26,5 +26,5 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     echo "== $cmd $target"
     "$cargo" "$cmd" --target "$target" \
         -p rf-objc -p rf-metal -p rf-services -p rf-http -p rf-platform -p rf-access -p rf-term -p rf-app -p renderfi -p rf-widgets \
-        -p modeler -p vterm -p multiwindow
+        -p modeler -p vterm -p multiwindow -p rf-lsp -p code -p skins -p rf-capi
 done
