@@ -30,19 +30,23 @@ rf-access = { path = "../rf-access", default-features = false }
 rf-services = { path = "../rf-services" }
 rf-platform = { path = "../rf-platform" }
 
-# the GPU backend: Metal on macOS and iOS, Direct3D 12 on Windows, Vulkan elsewhere
+# the GPU backend: Metal on macOS and iOS, Direct3D 12 on Windows, WebGPU on
+# the web, Vulkan elsewhere
 [target.'cfg(target_vendor = "apple")'.dependencies]
 rf-metal = { path = "../rf-metal" }
 
 [target.'cfg(windows)'.dependencies]
 rf-d3d12 = { path = "../rf-d3d12" }
 
-[target.'cfg(not(any(target_vendor = "apple", windows)))'.dependencies]
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rf-webgpu = { path = "../rf-webgpu" }
+
+[target.'cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))'.dependencies]
 rf-vulkan = { path = "../rf-vulkan" }
 
 
 [dev-dependencies]
 rf-testkit = { path = "../rf-testkit" }
 
-[target.'cfg(not(any(target_vendor = "apple", windows)))'.dev-dependencies]
+[target.'cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))'.dev-dependencies]
 rf-vulkan = { path = "../rf-vulkan" }

@@ -12,8 +12,13 @@ rf-bundle = { path = "../../crates/rf-bundle" }
 [dependencies]
 renderfi = { path = "../../crates/renderfi" }
 rf-widgets = { path = "../../crates/rf-widgets" }
-rf-app = { path = "../../crates/rf-app" }
+# The web build leaves the developer tools and the screen reader bridge out
+# (they use threads, sockets and D-Bus); native builds have all of rf-app.
+rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rf-app = { path = "../../crates/rf-app" }
 
 [dev-dependencies]
 rf-testkit = { path = "../../crates/rf-testkit" }

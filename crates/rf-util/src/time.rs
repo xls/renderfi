@@ -33,6 +33,7 @@ mod web {
     use std::ops::{Add, AddAssign, Sub, SubAssign};
     use std::time::Duration;
 
+    #[link(wasm_import_module = "env")]
     unsafe extern "C" {
         /// `performance.now()`: milliseconds since the page started.
         fn rf_now() -> f64;

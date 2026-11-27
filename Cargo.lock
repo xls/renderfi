@@ -131,6 +131,7 @@ dependencies = [
  "rf-trace",
  "rf-util",
  "rf-vulkan",
+ "rf-webgpu",
 ]
 
 [[package]]
@@ -447,6 +448,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-webgpu"
+version = "0.1.0"
+dependencies = [
+ "rf-render",
+ "rf-text",
+ "rf-trace",
+ "rf-util",
+]
+
+[[package]]
 name = "rf-widgets"
 version = "0.1.0"
 dependencies = [
@@ -501,4 +512,15 @@ dependencies = [
  "rf-profiler",
  "rf-term",
  "rf-trace",
+]
+
+[[package]]
+name = "web-hello"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+ "rf-render",
+ "rf-vulkan",
 ]

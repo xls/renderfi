@@ -653,7 +653,7 @@ impl Assets {
             None if remote => src.request(path, sink),
             None => {
                 let path = path.to_string();
-                std::thread::spawn(move || {
+                crate::pool::detached(move || {
                     let r = src.read(&path).map(Cow::into_owned).ok_or_else(|| "not found".to_string());
                     sink.finish(r);
                 });

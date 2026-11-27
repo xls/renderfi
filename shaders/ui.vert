@@ -3,9 +3,10 @@
 // It draws 4 vertices per instance as a triangle strip.
 // All positions are device pixels, y down, origin top left.
 //
-// Translated by hand to MSL in shaders/msl/ui.metal and to HLSL in
-// shaders/hlsl: keep the functions there in sync with this file (the lists
-// are at their heads; crates/rf-d3d12/tests/shader_sync.rs checks the HLSL).
+// Translated by hand to MSL in shaders/msl/ui.metal, to HLSL in shaders/hlsl
+// and to WGSL in shaders/wgsl: keep the functions there in sync with this file
+// (the lists are at their heads; crates/rf-d3d12/tests/shader_sync.rs checks
+// the HLSL and the WGSL).
 
 layout(push_constant) uniform Push {
     vec2 viewport; // target size in pixels

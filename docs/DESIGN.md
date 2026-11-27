@@ -2830,7 +2830,8 @@ basic; `\newcommand` and equation numbers are missing.
 | optional features | small pure-Rust crates such as `harfrust` (image decoders, D-Bus and the screen reader bridges are our own: `rf-image`, `rf-dbus`, `rf-access`) |
 | never | wgpu, winit, lyon, vello, usvg, tokio, serde in the core |
 
-**Platforms**: Windows, macOS, Linux, iOS and Android.
+**Platforms**: Windows, macOS, Linux, the web (WebAssembly in a browser,
+section 6.1.2), iOS and Android.
 
 - `rf-platform` is optional. The core supports **embedding mode**: the host
   passes in a native surface and input events. This lets mobile apps put
@@ -2972,6 +2973,40 @@ example of each step.
 12. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
     done, and a manual test list for things a machine cannot check (IME,
     screens with different scales, the look of the system).
+
+### 6.1.2 The web (docs/platforms/web.md)
+
+The web is one more platform, and the rules of 6.1 hold: everything for
+it is behind `cfg(target_arch = "wasm32")`, in one module per crate, and
+native builds are not changed by it.
+
+- **Target**: `wasm32-unknown-unknown`, with no crates and no generated
+  bindings. The program imports and exports plain C functions; the page's
+  side is one hand-written file, `web/renderfi.js`. WebGPU objects live in
+  a table of the loader and are made from the JSON of their WebGPU
+  descriptors, so the loader has no code per pipeline.
+- **No fatmap**: the web build has no C code. The renderer is WebGPU only
+  (`rf-webgpu`, on the shared GPU builder, shaders in WGSL and checked
+  against the GLSL by the shader sync test). The glyph and path sprites
+  of the GPU builder are drawn by a small rasterizer in Rust
+  (`rf-render/src/raster.rs`) where native builds use fatmap. Vector
+  colour glyphs and the CPU renderer are not in the web build. Decided
+  2026-11-27: compiling fatmap for the web was too much code for what a
+  page needs.
+- **No blocking**: a browser never lets a program wait. `wait_events`
+  returns at once, and the app's loop is turned inside out: the app gives
+  the parts of one turn (`rf_app::App`), and `rf_app::run` is the loop
+  natively and the page's callback on the web. The frame clock is
+  `requestAnimationFrame`; an idle page asks for no frames.
+- **The clock**: `rf_util::time::Instant` everywhere (the standard type
+  natively, `performance.now()` on the web), because `std::time::Instant`
+  panics in WebAssembly.
+- **No threads** for now: worker pools run their jobs on the calling
+  thread, and network loads go through `fetch` (`rf_http::web`).
+- **Tests without a browser**: the program runs in Node or Deno with a
+  host of the test in the place of the page. Deno has a real WebGPU, so
+  the shaders are compiled and frames are drawn and compared with
+  rf-vulkan's (`scripts/test_web.sh`).
 
 ### 6.1.1 Data between apps, and several windows
 

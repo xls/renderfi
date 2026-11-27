@@ -21,6 +21,8 @@
 //!   while nothing animates. `AppWindow` has one; a loop of your own keeps
 //!   one per window. [`PresentMode`] (`RF_PRESENT_MODE`): low latency or
 //!   least power.
+//! - [`run`] and [`App`]: the loop of an app, for native windows and for the
+//!   web (where a program cannot own a loop).
 //! - [`AppOptions`]: the render thread (`render_thread`, `RF_RENDER_THREAD`;
 //!   see [`render_thread`]) and the present mode of a window.
 //! - `RF_SHOW_FPS=1`: a small frame rate line in every window.
@@ -54,6 +56,7 @@ use rf_platform as pf;
 mod fps;
 mod frame_clock;
 pub mod render_thread;
+mod run;
 #[cfg(feature = "tools")]
 mod tools;
 // without the `tools` feature: the same names, doing nothing
@@ -63,6 +66,7 @@ mod tools;
 #[cfg(not(feature = "tools"))]
 use tools::fps;
 pub use frame_clock::{FrameClock, FrameStats};
+pub use run::{App, Flow, run, run_on};
 #[cfg(feature = "tools")]
 pub use rf_inspect;
 pub use rf_render::gpu::PresentMode;
@@ -78,13 +82,15 @@ pub use tools::{OverlayFrame, ToolHost};
 pub type ProfilerHost = ToolHost;
 
 /// The GPU backend of this system: Metal on macOS and iOS, Direct3D 12 on
-/// Windows, Vulkan elsewhere.
+/// Windows, WebGPU on the web, Vulkan elsewhere.
 /// Both have the same methods (`rf_render::gpu::Renderer`, `RenderTargets`).
 #[cfg(target_vendor = "apple")]
 pub use rf_metal::{LayerTarget as GpuTarget, MetalOptions as GpuOptions, MetalRenderer as GpuRenderer};
 #[cfg(windows)]
 pub use rf_d3d12::{D3d12Options as GpuOptions, D3d12Renderer as GpuRenderer, SwapchainTarget as GpuTarget};
-#[cfg(not(any(target_vendor = "apple", windows)))]
+#[cfg(target_arch = "wasm32")]
+pub use rf_webgpu::{CanvasTarget as GpuTarget, WebGpuOptions as GpuOptions, WebGpuRenderer as GpuRenderer};
+#[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
 pub use rf_vulkan::{SwapchainTarget as GpuTarget, VulkanOptions as GpuOptions, VulkanRenderer as GpuRenderer};
 
 /// Name of the GPU API behind [`GpuRenderer`].
@@ -92,6 +98,8 @@ pub const GPU_API: &str = if cfg!(target_vendor = "apple") {
     "Metal"
 } else if cfg!(windows) {
     "Direct3D 12"
+} else if cfg!(target_arch = "wasm32") {
+    "WebGPU"
 } else {
     "Vulkan"
 };
@@ -100,6 +108,8 @@ pub const GPU_KIND: RendererKind = if cfg!(target_vendor = "apple") {
     RendererKind::Metal
 } else if cfg!(windows) {
     RendererKind::D3d12
+} else if cfg!(target_arch = "wasm32") {
+    RendererKind::WebGpu
 } else {
     RendererKind::Vulkan
 };
@@ -405,6 +415,8 @@ pub enum RendererKind {
     Metal,
     /// `rf-d3d12`: Windows.
     D3d12,
+    /// `rf-webgpu`: a browser.
+    WebGpu,
     /// fatmap on the CPU: works everywhere, also without a GPU.
     Cpu,
 }
@@ -416,6 +428,7 @@ impl RendererKind {
             "vulkan" => RendererKind::Vulkan,
             "metal" => RendererKind::Metal,
             "d3d12" => RendererKind::D3d12,
+            "webgpu" => RendererKind::WebGpu,
             "cpu" => RendererKind::Cpu,
             _ => return None,
         })
@@ -429,6 +442,7 @@ impl RendererKind {
     /// | Wayland, X11 | Vulkan, CPU |
     /// | Windows | D3D12, CPU |
     /// | macOS, iOS | Metal, CPU |
+    /// | a browser | WebGPU (the web build has no CPU renderer) |
     /// | headless | CPU |
     ///
     /// `forced` (the value of `RF_RENDERER`) puts one kind first and
@@ -442,6 +456,7 @@ impl RendererKind {
             (Some(Vulkan), _) => &[Vulkan, Cpu],
             (Some(Metal), _) => &[Metal, Cpu],
             (Some(D3d12), _) => &[D3d12, Cpu],
+            (Some(WebGpu), _) | (None, pf::RawHandle::Web) => &[WebGpu, Cpu],
             (None, pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. }) => &[Vulkan, Cpu],
             (None, pf::RawHandle::Win32 { .. }) => &[D3d12, Cpu],
             (None, pf::RawHandle::AppKit { .. } | pf::RawHandle::UiKit { .. }) => &[Metal, Cpu],
@@ -562,6 +577,11 @@ impl CpuTarget {
     /// Show the frame in `surface` (its changes are in `damage`), with the
     /// tools' overlays on top.
     fn show(&mut self, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) -> Result<(), String> {
+        // The web build has no CPU renderer (it draws with WebGPU only, see
+        // docs/platforms/web.md): there is nothing to show.
+        if cfg!(target_arch = "wasm32") {
+            return Err("this build has no CPU renderer: the web needs WebGPU".into());
+        }
         let Some(s) = self.surface.as_ref() else { return Ok(()) };
         let (pw, ph) = (s.width(), s.height());
         if overlays.is_empty() {
@@ -583,7 +603,10 @@ impl CpuTarget {
         for OverlayFrame { ui: viewer, mut lane } in overlays {
             let _lane = lane.enter();
             rf_trace::zone!("tool.draw");
+            #[cfg(not(target_arch = "wasm32"))]
             viewer.render_over(composed, scale);
+            #[cfg(target_arch = "wasm32")]
+            let _ = (viewer, scale);
         }
         let (pixels, stride) = composed.pixels();
         rf_trace::zone!("cpu.present");
@@ -638,10 +661,18 @@ impl Renderer {
         let name = self.name();
         let backend = match self {
             Renderer::Gpu { gpu, target } => Backend::Gpu { gpu, target },
+            #[cfg(not(target_arch = "wasm32"))]
             Renderer::Cpu(..) => Backend::Cpu(Box::new(rf_render::FatmapRenderer::new(cpu_threads))),
+            // the web build has no CPU renderer to move
+            #[cfg(target_arch = "wasm32")]
+            cpu @ Renderer::Cpu(..) => {
+                let _ = cpu_threads;
+                return cpu;
+            }
             threaded @ Renderer::Threaded { .. } => return threaded,
         };
-        let inline = platform.backend() == pf::Backend::Headless;
+        // (the web has no threads: the work runs here too)
+        let inline = platform.backend() == pf::Backend::Headless || cfg!(target_arch = "wasm32");
         let thread = RenderThread::start(backend, name, platform.waker(), inline);
         Renderer::Threaded { thread: Box::new(thread), cpu: CpuTarget::default(), skipped: false }
     }
@@ -654,6 +685,8 @@ impl Renderer {
             Renderer::Cpu(..) => {}
             Renderer::Threaded { thread, .. } => {
                 thread.call(move |b| {
+                    // (the web build's backend is always the GPU)
+                    #[cfg_attr(target_arch = "wasm32", allow(irrefutable_let_patterns))]
                     if let Backend::Gpu { target, .. } = b {
                         target.set_present_mode(mode);
                     }
@@ -732,7 +765,7 @@ impl Renderer {
                 }
             },
             // a GPU API that this build does not have
-            RendererKind::Vulkan | RendererKind::Metal | RendererKind::D3d12 => None,
+            RendererKind::Vulkan | RendererKind::Metal | RendererKind::D3d12 | RendererKind::WebGpu => None,
         }
     }
 
@@ -778,9 +811,9 @@ impl Renderer {
     /// has nothing the GPU can draw to.
     fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
         let target = match window.raw_handle() {
-            #[cfg(not(any(target_vendor = "apple", windows)))]
+            #[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
             pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
-            #[cfg(not(any(target_vendor = "apple", windows)))]
+            #[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
             pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
             #[cfg(windows)]
             pf::RawHandle::Win32 { hwnd, .. } => gpu.create_hwnd_target(hwnd),
@@ -790,6 +823,8 @@ impl Renderer {
             pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.create_view_target(ns_view) },
             #[cfg(target_os = "ios")]
             pf::RawHandle::UiKit { ui_view } => unsafe { gpu.create_view_target(ui_view) },
+            #[cfg(target_arch = "wasm32")]
+            pf::RawHandle::Web => gpu.create_canvas_target(),
             _ => return Renderer::cpu(),
         };
         match target {
@@ -901,6 +936,7 @@ impl Renderer {
             }
             Renderer::Cpu(cpu) => {
                 cpu.surface_for(pw, ph);
+                #[cfg(not(target_arch = "wasm32"))]
                 if let CpuTarget { surface: Some(s), damage, .. } = cpu {
                     ui.render_changes_into(s, scale, damage);
                 }
@@ -915,6 +951,7 @@ impl Renderer {
                     None
                 } else {
                     // their pixels are images of the UI: they stay here
+                    #[cfg(not(target_arch = "wasm32"))]
                     ui.fill_cpu_targets();
                     cpu.surface_for(pw, ph);
                     cpu.surface.take()
@@ -1032,18 +1069,18 @@ pub fn follow_screen(ui: &mut Ui, window: &pf::Window) {
 /// Present the frame's list with the profiler's viewer on top. Vulkan
 /// draws the viewer's list after the app's and times it on the lane "GPU
 /// tools", so it does not count as the app's GPU time.
-#[cfg(not(any(target_vendor = "apple", windows)))]
+#[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
 #[allow(clippy::too_many_arguments)]
 fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
     let overlay = rf_vulkan::Overlay { list: over, lane };
     gpu.present_with_overlay(target, list, Some(overlay), fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
 }
 
-/// Present the frame's list with the profiler's viewer on top. Metal and
-/// Direct3D 12 draw one list: the app's is copied with the viewer's after
-/// it (on the profiler's lane), and the viewer's GPU time is not split
-/// from the app's yet.
-#[cfg(any(target_vendor = "apple", windows))]
+/// Present the frame's list with the profiler's viewer on top. Metal,
+/// Direct3D 12 and WebGPU draw one list: the app's is copied with the
+/// viewer's after it (on the profiler's lane), and the viewer's GPU time is
+/// not split from the app's yet.
+#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
     let both = {

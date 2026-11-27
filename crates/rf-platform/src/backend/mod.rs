@@ -50,6 +50,8 @@ mod windows;
 mod x11;
 #[cfg(target_os = "macos")]
 mod macos; // AppKit through the Objective-C runtime (rf-objc)
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web; // a canvas in a browser, through web/renderfi.js
 
 // Future backends plug in here, one gated module each:
 //
@@ -60,7 +62,7 @@ mod macos; // AppKit through the Objective-C runtime (rf-objc)
 
 /// One notch of a mouse wheel, in logical pixels (`Event::Wheel`). The
 /// same on every backend.
-#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows", target_arch = "wasm32")), allow(dead_code))]
 pub(crate) const WHEEL_NOTCH_PX: f32 = 48.0;
 
 /// Prints a debug line to stderr when `RF_PLATFORM_LOG` is set. The example
@@ -308,6 +310,14 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    {
+        match forced {
+            None | Some("web") => Ok(Box::new(web::WebBackend::connect()?)),
+            Some(other) => Err(unknown(other, "web, headless")),
+        }
+    }
+
     // Future backends: one block per OS, each is the function's value like
     // the ones above.
     //
@@ -315,7 +325,7 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
     // #[cfg(target_os = "android")] { ... android::AndroidBackend::connect() ... }
 
     // Add each new OS to this list when its block above exists.
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
     {
         match forced {
             Some(other) => Err(unknown(other, "headless")),

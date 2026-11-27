@@ -1,0 +1,23 @@
+[package]
+name = "web-hello"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Hello world for the web: the smallest renderfi app that runs in a browser (and in a native window), and the app the web tests drive"
+publish = false
+
+# The slim web preset of docs/platforms/web.md: the core with the bundled
+# font, PNG images only, a window and the GPU renderer through rf-app, and
+# nothing else.
+[dependencies]
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts"] }
+rf-app = { path = "../../crates/rf-app", default-features = false }
+rf-platform = { path = "../../crates/rf-platform" }
+
+# The reference of the web tests reads the GPU builder's frames.
+[dev-dependencies]
+rf-render = { path = "../../crates/rf-render" }
+
+# ... and draws them with Vulkan for the pictures the WebGPU test compares.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rf-vulkan = { path = "../../crates/rf-vulkan" }

@@ -5,6 +5,12 @@
 //! system's stack (libcurl on Linux, NSURLSession on Apple, WinHTTP on
 //! Windows). Apps with their own HTTP/TLS stack implement an async
 //! [`super::AssetSource`] instead and pass it to `Ui::set_url_source`.
+//!
+//! On the web the page's `fetch` does the work (`rf_http::web`): no
+//! threads, and the browser's rules. There a path with no scheme is a URL
+//! relative to the page, so `Ui::set_assets(HttpAssets::new())` loads the
+//! app's asset files from the folder of the page. The timeout and the
+//! redirect limit are the browser's.
 
 use super::{AssetSink, AssetSource, FetchCheck};
 use crate::pool::Pool;
@@ -13,6 +19,7 @@ use std::time::Duration;
 
 /// Loads asset URLs over HTTP(S). Requests that nobody waits for any more
 /// are cancelled.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct HttpAssets {
     pool: Pool,
     timeout: Duration,
@@ -82,6 +89,26 @@ impl AssetSource for HttpAssets {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+impl HttpAssets {
+    fn start(&self, path: &str, check: Option<FetchCheck>, sink: AssetSink) {
+        // The browser follows redirects itself and does not show them: the
+        // check sees the first URL only.
+        if let Some(Err(e)) = check.map(|c| c(rf_http::Hop::Url(path))) {
+            return sink.finish(Err(format!("blocked: {e}")));
+        }
+        let max_bytes = self.max_bytes;
+        rf_http::web::fetch(path, move |answer| {
+            sink.finish(match answer {
+                Ok(r) if r.body.len() > max_bytes => Err(rf_http::Error::TooLarge.to_string()),
+                Ok(r) => Ok(r.body),
+                Err(e) => Err(e.to_string()),
+            })
+        });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl HttpAssets {
     fn start(&self, path: &str, check: Option<FetchCheck>, sink: AssetSink) {
         let url = path.to_string();

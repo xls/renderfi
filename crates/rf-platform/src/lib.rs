@@ -89,6 +89,13 @@ mod vkey;
 
 pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
 
+/// The web backend's own calls: the driver of an app's loop (a browser
+/// never lets a program wait, see `backend/web/mod.rs`) and the console.
+#[cfg(target_arch = "wasm32")]
+pub mod web {
+    pub use crate::backend::web::{log, set_driver, set_timeout};
+}
+
 use backend::clipboard::Want;
 use backend::{BackendImpl, WakeImpl, WindowImpl};
 
@@ -559,6 +566,9 @@ pub enum RawHandle {
     AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
     /// iOS: the `UIView*` the app draws into.
     UiKit { ui_view: *mut std::ffi::c_void },
+    /// The canvas of the page (the web backend). There is one per page,
+    /// and the loader `renderfi.js` holds it: nothing to point at.
+    Web,
     Headless,
 }
 
@@ -570,6 +580,8 @@ pub enum Backend {
     Windows,
     /// macOS (AppKit).
     Macos,
+    /// A canvas in a browser (WebAssembly).
+    Web,
     Headless,
 }
 

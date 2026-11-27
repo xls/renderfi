@@ -47,6 +47,7 @@
 use crate::{GpuRenderer, GpuTarget};
 use renderfi::{DisplayList, FontCollection, PixelRect, Surface};
 use rf_platform as pf;
+#[cfg(not(target_arch = "wasm32"))]
 use rf_render::FatmapRenderer;
 use rf_render::gpu::{RenderTargets, TargetRenderer};
 use rf_render::scene3d::Scene3d;
@@ -121,6 +122,8 @@ pub fn frame_waitable(target: &GpuTarget) -> Option<usize> {
 /// CPU renderer.
 pub enum Backend {
     Gpu { gpu: Box<GpuRenderer>, target: GpuTarget },
+    /// (Not in the web build: it has no CPU renderer.)
+    #[cfg(not(target_arch = "wasm32"))]
     Cpu(Box<FatmapRenderer>),
 }
 
@@ -146,6 +149,7 @@ impl Backend {
                 }
                 FrameDone { error, skipped: target.skipped(), surface: None, damage: Vec::new(), at: rf_util::time::Instant::now(), waitable: frame_waitable(target) }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Backend::Cpu(renderer) => {
                 let mut surface = p.surface.take().unwrap_or_else(|| Surface::new(p.width.max(1), p.height.max(1)));
                 let damage = renderer.render_changes(&p.list, &p.fonts, &mut surface, p.scale, p.clear).to_vec();

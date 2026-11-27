@@ -2,6 +2,9 @@
 //! sends to the first. The transport is per OS (a unix socket, a named
 //! pipe): see `backend`.
 
+// The web has no second launch of an app: the message code is not used there.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
 use crate::{Event, Handle, uri};
 use std::io::{Read, Write};
 use std::path::PathBuf;

@@ -31,6 +31,7 @@ members = [
     "crates/rf-vulkan",
     "crates/rf-metal",
     "crates/rf-d3d12",
+    "crates/rf-webgpu",
     "crates/rf-term",
     "crates/rf-dbus",
     "crates/rf-access",
@@ -52,6 +53,7 @@ members = [
     "apps/showcase",
     "examples/game_hud",
     "examples/slim",
+    "examples/web_hello",
     "bench/renderfi",
 ]
 # The competitor benchmarks are separate Cargo projects with crates.io
@@ -79,3 +81,10 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+# For the web (scripts/build_web.sh): the dist profile, optimized for size.
+# A page downloads the program before it starts, so bytes count more here
+# than on a disk (docs/platforms/web.md has the numbers).
+[profile.web]
+inherits = "dist"
+opt-level = "s"

@@ -1,0 +1,73 @@
+#!/bin/sh
+# Test the web build without a browser.
+#
+#   scripts/test_web.sh           # build and test hello, the showcase, the game HUD
+#   scripts/test_web.sh web-hello # one app
+#
+# What runs (see web/tests/):
+# 1. The apps are built for wasm32-unknown-unknown (scripts/build_web.sh).
+# 2. Node (or Deno) runs each app with a host of the test in the place of
+#    the page and a GPU that only records: the app starts, takes pointer,
+#    wheel and key input through the exported functions, and draws frames.
+#    For the hello app the bytes it gives the GPU (instances, clips, draw
+#    calls) must be the bytes the native GPU builder makes for the same UI
+#    and the same input (examples/web_hello/examples/reference.rs).
+# 3. With Deno, which has a real WebGPU: the WGSL shaders are compiled and
+#    the apps are drawn by the GPU into a texture. The hello app's pixels
+#    are compared with rf-vulkan's picture of the same frames (Linux).
+#    Pictures to look at are in out/web/test/.
+#
+# Nothing here opens a window. Without a toolchain for the target, or
+# without node and deno, the script says what it skips and ends with success.
+set -e
+cd "$(dirname "$0")/.."
+. scripts/web_env.sh
+if ! web_toolchain; then
+    echo "test_web: SKIPPED (no toolchain for the web)"
+    exit 0
+fi
+node=$(command -v node || true)
+deno=$(command -v deno || true)
+if [ -z "$node" ] && [ -z "$deno" ]; then
+    echo "test_web: SKIPPED (neither node nor deno is installed)"
+    exit 0
+fi
+# Deno runs the same scripts as Node, and has WebGPU
+run() {
+    if [ -n "$deno" ]; then
+        "$deno" run --allow-all --quiet "$@"
+    else
+        "$node" "$@"
+    fi
+}
+
+apps=${*:-web-hello showcase game-hud}
+shots=out/web/test
+mkdir -p "$shots"
+# The native reference needs a native build; the system's cargo does it.
+native_cargo=${RF_NATIVE_CARGO:-cargo}
+
+status=0
+echo "== the WGSL shaders"
+run web/tests/shaders.mjs || status=1
+for app in $apps; do
+    echo "== $app"
+    scripts/build_web.sh "$app" > "$shots/$app.build.log" 2>&1 || { cat "$shots/$app.build.log"; exit 1; }
+    tail -n 2 "$shots/$app.build.log" | head -n 1
+    wasm=out/web/$app/app.wasm
+    case $app in
+    web-hello)
+        # (the native build must not see the web toolchain's RUSTC)
+        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-hello --example reference -- --pixels "$shots" > "$shots/reference.txt"
+        run web/tests/hello.mjs "$wasm" "$shots/reference.txt" --pixels "$shots" || status=1
+        ;;
+    showcase)
+        run web/tests/smoke.mjs "$wasm" 1280 820 --pixels "$shots" || status=1
+        ;;
+    *)
+        run web/tests/smoke.mjs "$wasm" 1280 720 --pixels "$shots" || status=1
+        ;;
+    esac
+done
+[ $status -eq 0 ] && echo "test_web: passed" || echo "test_web: FAILED"
+exit $status
