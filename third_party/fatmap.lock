@@ -1,0 +1,6 @@
+# The fatmap version renderfi builds with. scripts/bootstrap.sh (or
+# bootstrap.ps1 on Windows) clones the repository into third_party/fatmap and
+# checks out this commit. To update fatmap, change both lines and run the
+# script again.
+url = https://github.com/xls/fatmap
+commit = b63b24a26353f7204330758f9568be2db6e2d66f

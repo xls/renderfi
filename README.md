@@ -67,7 +67,7 @@ tables, icons); the app logic is `apps/modeler/src/main.rs`.
 ## Try it
 
 ```sh
-git submodule update --init
+sh scripts/bootstrap.sh    # once: clones fatmap (Windows: powershell scripts\bootstrap.ps1)
 cargo test --workspace
 cargo run --release -p renderfi --example modeler     # -> out/modeler.png
 scripts/build_c_example.sh                            # C API demo -> out/hello_c.png
@@ -128,7 +128,7 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/fatmap-sys` | builds vendored fatmap with the system C compiler |
 | `crates/renderfi` | Rust API: frame loop, CSS-style declarations, headless rendering |
 | `crates/rf-capi` | C ABI (`librenderfi_c`), signatures checked against the spec at compile time |
-| `third_party/fatmap` | git submodule |
+| `third_party/fatmap` | fatmap (the CPU renderer), cloned by `scripts/bootstrap.sh` at the commit in `third_party/fatmap.lock` |
 
 There are no third-party Rust crates in the dependency graph.
 

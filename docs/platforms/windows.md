@@ -227,7 +227,7 @@ Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
 3. **Build and run.**
 
    ```bat
-   git submodule update --init
+   powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
    cargo run --release -p modeler
    cargo run --release -p multiwindow
    cargo run --release -p rf-platform --example window

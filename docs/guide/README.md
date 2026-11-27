@@ -20,7 +20,7 @@ This guide is written for an AI model that builds apps with renderfi, and for hu
 renderfi is not on crates.io. Use path dependencies, and fetch the CPU renderer once:
 
 ```sh
-git submodule update --init            # fatmap, the CPU renderer
+sh scripts/bootstrap.sh                # fatmap, the CPU renderer (Windows: scripts\bootstrap.ps1)
 ```
 
 ```toml

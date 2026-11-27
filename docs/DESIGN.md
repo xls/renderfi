@@ -3088,7 +3088,7 @@ others do no style or layout work.
 
 ## 10. Build notes
 
-- `git submodule update --init` (fatmap).
+- `sh scripts/bootstrap.sh` (or `scripts\bootstrap.ps1` on Windows) clones fatmap into `third_party/fatmap` at the commit pinned in `third_party/fatmap.lock`. To update fatmap, change the lock file and run it again.
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
   `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`
   when there is one (on `PATH`, or the one of Visual Studio), else `cl`
