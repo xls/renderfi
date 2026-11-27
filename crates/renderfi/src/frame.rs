@@ -2043,7 +2043,12 @@ impl FrameState {
     /// one piece, with nothing kept from the frame before: for measuring,
     /// and for telling whether a wrong picture comes from a kept piece.
     pub(crate) fn new() -> FrameState {
-        FrameState { flat: std::env::var_os("RF_PAINT_FLAT").is_some_and(|v| v != "0"), ..Default::default() }
+        let mut frame = FrameState { flat: std::env::var_os("RF_PAINT_FLAT").is_some_and(|v| v != "0"), ..Default::default() };
+        if frame.flat {
+            // nothing is kept: no need to note what changed
+            frame.kept.drop_all();
+        }
+        frame
     }
 
     /// Force a full restyle and relayout on the next update.
@@ -3964,7 +3969,7 @@ impl FrameState {
         dl.clear();
         // The frame's list is built from kept pieces (kept.rs); the list of
         // a subtree (a render target) is not.
-        let keep = self.paint_root.is_none() && !self.flat;
+        let mut keep = self.paint_root.is_none() && !self.flat;
         let mut kept = std::mem::take(&mut self.kept);
         if keep {
             let fresh = ctx.paint_version() == self.styled_paint && ctx.layout_version() == self.layout_key.0;
@@ -3973,7 +3978,7 @@ impl FrameState {
             // tree), and sticky nodes (where one is drawn follows the
             // scrolling and the boxes around it).
             let always = edit.map(|e| e.node).into_iter().chain(self.bar.map(|b| b.node)).chain(self.sticky.iter().copied());
-            kept.begin(ctx, scroll, always, fresh);
+            keep = kept.begin(ctx, scroll, always, fresh);
         }
         if let Some(root) = self.paint_root.or(ctx.root()) {
             // a subtree is painted with its top left corner at 0,0
@@ -3985,18 +3990,24 @@ impl FrameState {
             let layered = !self.lifted.is_empty();
             // (a subtree is painted from its top node also when that is a lifted one)
             let first = if layered && self.lifted.contains(&root) { LIFTED } else { 0 };
-            let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL)];
-            while let Some((id, parent_opacity, mut off, leave, mut snapping, target)) = stack.pop() {
+            // The field after it, `quiet`: nothing is kept of the node or
+            // looked up for it (kept.rs: it moves, or the list is built in
+            // one piece).
+            let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep)];
+            while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet)) = stack.pop() {
                 // A node entered in tree order: its kept piece, if it holds.
                 // (A lifted node is drawn from its layer, never from a piece
                 // of its own: it is part of the piece of the layer's node.)
-                if leave == 0
-                    && keep
-                    && !(layered && self.lifted.contains(&id))
-                    && let Some(piece) = kept.reuse(id, parent_opacity, off, snapping)
-                {
-                    dl.cmds.push(piece);
-                    continue;
+                let above = crate::kept::Above { opacity: parent_opacity, off, snapping };
+                if leave == 0 && !quiet && !(layered && self.lifted.contains(&id)) {
+                    match kept.reuse(id, above) {
+                        crate::kept::Reuse::Piece(piece) => {
+                            dl.cmds.push(piece);
+                            continue;
+                        }
+                        crate::kept::Reuse::Moved => quiet = true,
+                        crate::kept::Reuse::Record => {}
+                    }
                 }
                 let Some(l) = self.layout(id) else { continue };
                 if leave & (POPS | CLOSE_KEPT) != 0 {
@@ -4039,14 +4050,11 @@ impl FrameState {
                 }
                 let mut leave = if pass { PASS } else { 0 };
                 // A node entered in tree order may become a kept piece: its
-                // commands and the ones of its subtree, up to `Kept::close`.
+                // commands and the ones of its subtree, from here on.
                 // (The root's commands are the frame's list itself; a lifted
-                // node is part of the piece of its layer's node; a node that
-                // changed for this list will likely change for the next.)
-                let piece = keep && !pass && id != root && !kept.changed(id) && !(layered && self.lifted.contains(&id));
-                if piece {
-                    kept.open(&dl, id, parent_opacity, off, snapping);
-                }
+                // node is part of the piece of its layer's node.)
+                let piece = !quiet && !pass && id != root && !(layered && self.lifted.contains(&id));
+                let start = dl.cmds.len();
                 if !self.sticky.is_empty() && self.sticky.contains(&id) {
                     off = self.sticky_off(ctx, scroll, id, l, off);
                 }
@@ -4144,19 +4152,22 @@ impl FrameState {
                 if piece {
                     // nothing comes after its own commands: the piece ends here
                     if leave == 0 && ctx.node(id).is_none_or(|n| n.children.is_empty()) && !(layered && self.layers.contains_key(&id)) {
-                        kept.close(&mut dl);
+                        kept.leaf(&mut dl, id, start, above);
                         continue;
                     }
+                    kept.open(id, start, above);
                     leave |= CLOSE_KEPT;
                 }
                 if leave & (POPS | CLOSE_KEPT) != 0 {
-                    stack.push((id, op, off, leave, snapping, NodeId::NULL));
+                    stack.push((id, op, off, leave, snapping, NodeId::NULL, quiet));
                 }
+                // what is below a scroll container that scrolled moves
+                let quiet = quiet || (ps.clip && kept.scrolled(id));
                 // a lifted node below `id`: straight to it when it is a
                 // child, else through the nodes between
                 let toward = |to: NodeId| {
                     let next = child_toward(ctx, id, to);
-                    if next == to { (to, op, child_off, LIFTED, snapping, NodeId::NULL) } else { (next, op, child_off, PASS, snapping, to) }
+                    if next == to { (to, op, child_off, LIFTED, snapping, NodeId::NULL, quiet) } else { (next, op, child_off, PASS, snapping, to, quiet) }
                 };
                 if pass {
                     stack.push(toward(target));
@@ -4165,12 +4176,12 @@ impl FrameState {
                 let Some(n) = ctx.node(id) else { continue };
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
                 // (the stack gives back the last entry first)
-                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL) } else { toward(e.node) };
+                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL, quiet) } else { toward(e.node) };
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
                 }
                 for &c in n.children.iter().rev() {
-                    stack.push((c, op, child_off, 0, snapping, NodeId::NULL));
+                    stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet));
                 }
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z < 0).map(lifted));

@@ -207,7 +207,9 @@ impl Ui {
     #[cfg(feature = "default-fonts")]
     pub fn load_default_fonts(&mut self) {
         let _start = rf_trace::startup::span("fonts (the three bundled ones)");
-        let load = |b: &[u8]| Font::from_bytes(b.to_vec()).expect("bundled font parses");
+        // The bytes are part of the program: nothing is copied, and only
+        // the pages of the tables and glyphs that are read get loaded.
+        let load = |b: &'static [u8]| Font::from_font_bytes(rf_text::FontBytes::from_static(b), 0).expect("bundled font parses");
         let sans = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf")));
         let sans_bold = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf")));
         let mono = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf")));

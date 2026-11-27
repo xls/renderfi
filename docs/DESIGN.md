@@ -880,11 +880,17 @@ measured sizes during one update.
      container whose scroll bar is hovered or held, and sticky nodes are
      recorded for every list. A change whose reach is not known
      (`invalidate_paint`: the scale, the text contrast) drops every piece.
-   - A node that changed or moved for this list gets no piece now: it will
-     likely change again (a row being typed in, a playhead, a list that
-     scrolls), and a piece that is never used again only costs an
-     allocation. When a big part of the tree changed, nothing is kept. So
-     frames where everything changes cost what a list in one piece costs.
+   - A piece costs an allocation and a copy of its commands, so it must
+     be used again to pay, and what changed for one list mostly changes
+     for the next (a row being typed in, a playhead, a list that scrolls).
+     So a subtree becomes a piece only when it is recorded a second time
+     with nothing changed in it. A subtree that was recorded for another
+     offset or opacity before is moving, with everything below it: nothing
+     is looked up or noted there; the same holds below a scroll container
+     whose offset changed. When every node is styled again or most of the
+     tree changed, the list is built in one piece. So frames where
+     everything changes cost what a list in one piece costs, and after a
+     change the tree has its pieces back within two lists.
    - A node drawn out of tree order (z-index, fixed) is part of the piece
      of the node whose layer it is in.
    - The pieces are the very commands a list in one piece has, so the

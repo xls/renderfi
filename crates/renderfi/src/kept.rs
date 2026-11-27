@@ -21,6 +21,26 @@
 //!   `Ui::set_drawing`): the nodes that show such things are remembered;
 //! - a native widget that asks for a repaint: touched;
 //! - anything else (`FrameState::invalidate_paint`): no piece is kept.
+//!
+//! # When a piece is made
+//!
+//! A piece costs an allocation and a copy of its commands, so it must be
+//! used again to pay. What changed for one list mostly changes for the
+//! next too (a row being typed in, a playhead, a list that scrolls). So:
+//!
+//! - A subtree becomes a piece when it is recorded **a second time** with
+//!   nothing changed in it and the same values from above. The first time
+//!   only those values are noted (`Piece::list` is `None`).
+//! - A subtree that was recorded for other values before (it scrolls, or
+//!   fades with a node above) is moving: everything below it moves the
+//!   same way, so nothing is looked up or noted below it (`Reuse::Moved`).
+//!   The same holds below a scroll container whose offset changed.
+//! - When every node is styled again, or most of the tree changed, the
+//!   list is built in one piece.
+//!
+//! With these rules a frame where everything changes costs what a list in
+//! one piece costs, and after a change the tree gets its pieces back
+//! within two lists.
 
 use rf_core::{Context, NodeId};
 use rf_render::{Cmd, DisplayList};
@@ -33,16 +53,41 @@ use std::sync::Arc;
 /// allocation, and the backends follow a pointer for it.
 const MIN_WEIGHT: usize = 12;
 
-/// One kept piece: the commands of `id` and its subtree.
+/// The values from above that the commands of a subtree are made with.
+#[derive(Clone, Copy)]
+pub(crate) struct Above {
+    pub opacity: f32,
+    pub off: (f32, f32),
+    pub snapping: bool,
+}
+
+impl Above {
+    /// The same bits (so `-0.0` is not `0.0`: the commands may differ).
+    fn same(&self, o: &Above) -> bool {
+        self.opacity.to_bits() == o.opacity.to_bits() && self.off.0.to_bits() == o.off.0.to_bits() && self.off.1.to_bits() == o.off.1.to_bits() && self.snapping == o.snapping
+    }
+}
+
+/// What is kept of a subtree that is big enough for a piece.
 struct Piece {
     id: NodeId,
-    list: Arc<DisplayList>,
-    /// The values from above the commands were made with.
-    opacity: f32,
-    off: (f32, f32),
-    snapping: bool,
+    /// The piece. None: the subtree was recorded once with `above`; it
+    /// becomes a piece when it is recorded again unchanged.
+    list: Option<Arc<DisplayList>>,
+    above: Above,
     /// Commands in the list and in the pieces nested in it.
     total: usize,
+}
+
+/// What `Kept::reuse` found for a node.
+pub(crate) enum Reuse {
+    /// Its piece holds: this command stands for the whole subtree.
+    Piece(Cmd),
+    /// It was recorded for other values from above: it is moving, and so
+    /// is everything below it.
+    Moved,
+    /// Nothing to use: record it.
+    Record,
 }
 
 #[derive(Default)]
@@ -51,9 +96,8 @@ pub(crate) struct Kept {
     pieces: Vec<Option<Piece>>,
     /// Nodes that changed since the last list.
     touched: Vec<NodeId>,
-    /// Per node index: the round (`round`, one per list) in which the node
-    /// last changed: its piece and the ones of every node above it were
-    /// dropped, or its piece was made for other values from above.
+    /// Per node index: the round (`round`, one per list) in which the
+    /// pieces of the node and of every node above it were dropped.
     dropped_at: Vec<u32>,
     round: u32,
     /// Nothing kept holds (set by changes whose reach is unknown).
@@ -64,6 +108,8 @@ pub(crate) struct Kept {
     outside_changed: bool,
     /// The scroll offsets of the last list.
     scroll: HashMap<NodeId, (f32, f32)>,
+    /// The scroll containers whose offset changed for the list being built.
+    scrolled: Vec<NodeId>,
     /// The nodes that were recorded for the last list whatever changed:
     /// the edited text field and the container of the active scroll bar
     /// (their looks are not in the tree) and sticky nodes.
@@ -73,9 +119,6 @@ pub(crate) struct Kept {
     nested: usize,
     /// Open subtrees of the list being built (see `open`).
     open: Vec<Open>,
-    /// Most nodes changed for the list being built: every node counts as
-    /// changed (see `changed`).
-    most_changed: bool,
     /// Tests make pieces of smaller subtrees: 0 stands for `MIN_WEIGHT`.
     min_weight: usize,
 }
@@ -85,13 +128,11 @@ struct Open {
     id: NodeId,
     start: usize,
     nested: usize,
-    opacity: f32,
-    off: (f32, f32),
-    snapping: bool,
+    above: Above,
 }
 
-/// How much work recording `cmds` again is, about in commands: a glyph run
-/// is copied glyph by glyph.
+/// How much work recording `cmds` again is, about in commands (a glyph run
+/// is copied glyph by glyph), counted up to `enough`.
 fn weight(cmds: &[Cmd], enough: usize) -> usize {
     let mut w = 0;
     for c in cmds {
@@ -139,22 +180,16 @@ impl Kept {
 
     /// Before a list is built: drop the pieces that show something that
     /// changed. `fresh` is false when the tree changed after the last
-    /// update (then nothing is known about what changed).
-    pub(crate) fn begin(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, always: impl Iterator<Item = NodeId>, fresh: bool) {
+    /// update (then nothing is known about what changed). `always`: nodes
+    /// to record whatever changed.
+    ///
+    /// False: build this list in one piece (nothing is kept, and nothing
+    /// in this list is worth keeping).
+    pub(crate) fn begin(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, always: impl Iterator<Item = NodeId>, fresh: bool) -> bool {
         let recorded = std::mem::take(&mut self.always);
         self.nested = 0;
         self.open.clear();
-        // a new round: no node has changed for this list so far
-        self.most_changed = false;
-        let cap = ctx.tree().capacity();
-        if self.dropped_at.len() < cap {
-            self.dropped_at.resize(cap, 0);
-        }
-        self.round = self.round.wrapping_add(1);
-        if self.round == 0 {
-            self.dropped_at.fill(0);
-            self.round = 1;
-        }
+        self.scrolled.clear();
         if self.all || !fresh {
             self.all = false;
             self.pieces.clear();
@@ -167,15 +202,16 @@ impl Kept {
             if self.scroll != *scroll {
                 self.scroll.clone_from(scroll);
             }
-            return;
+            return false;
         }
         if self.scroll != *scroll {
             for (n, at) in scroll {
                 if self.scroll.get(n) != Some(at) {
-                    self.touched.push(*n);
+                    self.scrolled.push(*n);
                 }
             }
-            self.touched.extend(self.scroll.keys().filter(|n| !scroll.contains_key(n)));
+            self.scrolled.extend(self.scroll.keys().filter(|n| !scroll.contains_key(n)));
+            self.touched.extend(&self.scrolled);
             self.scroll.clone_from(scroll);
         }
         if std::mem::take(&mut self.outside_changed) {
@@ -190,17 +226,26 @@ impl Kept {
         self.always.extend(always);
         self.touched.extend(&self.always);
         if self.touched.is_empty() {
-            return;
+            return true;
         }
-        // A big part of the tree changed (a terminal that scrolls, a list
-        // that flings): nothing is worth keeping, now or for the next list,
-        // and finding the pieces to drop would cost more than it saves.
-        // (Tests that ask for small pieces want them in every case.)
-        if self.touched.len() * 2 > ctx.tree().len() && self.min_weight == 0 {
+        // Most of the tree changed (a terminal that scrolls): nothing is
+        // worth keeping, now or for the next list, and finding the pieces
+        // to drop would cost more than it saves. (A node is touched up to
+        // three times: changed, styled, placed. Tests that ask for small
+        // pieces want them in every case.)
+        if self.touched.len() > 2 * ctx.tree().len() && self.min_weight == 0 {
             self.pieces.clear();
             self.touched.clear();
-            self.most_changed = true;
-            return;
+            return false;
+        }
+        let cap = ctx.tree().capacity();
+        if self.dropped_at.len() < cap {
+            self.dropped_at.resize(cap, 0);
+        }
+        self.round = self.round.wrapping_add(1);
+        if self.round == 0 {
+            self.dropped_at.fill(0);
+            self.round = 1;
         }
         for k in 0..self.touched.len() {
             let mut at = Some(self.touched[k]);
@@ -219,62 +264,85 @@ impl Kept {
             }
         }
         self.touched.clear();
+        true
     }
 
-    /// The kept piece of `node` for these values from above, as a command.
+    /// True when the scroll offset of `node` changed for this list: what
+    /// is below it moves.
     #[inline]
-    pub(crate) fn reuse(&mut self, node: NodeId, opacity: f32, off: (f32, f32), snapping: bool) -> Option<Cmd> {
-        let i = node.index()?;
-        let p = self.pieces.get(i)?.as_ref()?;
-        if p.id != node || p.opacity.to_bits() != opacity.to_bits() || (p.off.0.to_bits(), p.off.1.to_bits()) != (off.0.to_bits(), off.1.to_bits()) || p.snapping != snapping {
-            // made for other values (the node scrolls, or fades with a node
-            // above): it changed, see `changed`
-            self.pieces[i] = None;
-            if let Some(r) = self.dropped_at.get_mut(i) {
-                *r = self.round;
-            }
-            return None;
+    pub(crate) fn scrolled(&self, node: NodeId) -> bool {
+        !self.scrolled.is_empty() && self.scrolled.contains(&node)
+    }
+
+    /// What is kept of `node` for these values from above.
+    #[inline]
+    pub(crate) fn reuse(&mut self, node: NodeId, above: Above) -> Reuse {
+        let Some(Some(p)) = node.index().and_then(|i| self.pieces.get_mut(i)) else { return Reuse::Record };
+        if p.id != node {
+            return Reuse::Record;
         }
-        self.nested += p.total - 1;
-        Some(Cmd::List { list: p.list.clone(), offset: (0.0, 0.0) })
+        if !p.above.same(&above) {
+            // it moves: note where it is now, to see when it has come to rest
+            (p.list, p.above, p.total) = (None, above, 0);
+            return Reuse::Moved;
+        }
+        match &p.list {
+            Some(list) => {
+                self.nested += p.total - 1;
+                Reuse::Piece(Cmd::List { list: list.clone(), offset: (0.0, 0.0) })
+            }
+            None => Reuse::Record,
+        }
     }
 
-    /// True when `node`, or a node below it, changed for the list being
-    /// built, or when it moved (its piece was made for another offset).
-    /// Such a node gets no piece now: what changed once (a row being typed
-    /// in, a playhead, a list that scrolls) mostly changes again for the
-    /// next list, and a piece that is never used again only costs. Its commands go into the list around it; it gets a piece
-    /// with the first list it did not change for.
+    /// The commands of `node` and its subtree are in `dl` from `start` on,
+    /// until `close`. Subtrees nest.
     #[inline]
-    pub(crate) fn changed(&self, node: NodeId) -> bool {
-        self.most_changed || node.index().and_then(|i| self.dropped_at.get(i)) == Some(&self.round)
+    pub(crate) fn open(&mut self, node: NodeId, start: usize, above: Above) {
+        self.open.push(Open { id: node, start, nested: self.nested, above });
     }
 
-    /// The commands of `node` and its subtree come next in `dl`; `close`
-    /// ends them. Subtrees nest.
+    /// The subtree opened last is recorded.
     #[inline]
-    pub(crate) fn open(&mut self, dl: &DisplayList, node: NodeId, opacity: f32, off: (f32, f32), snapping: bool) {
-        self.open.push(Open { id: node, start: dl.cmds.len(), nested: self.nested, opacity, off, snapping });
-    }
-
-    /// The subtree opened last is recorded: make it a piece if it is big
-    /// enough.
     pub(crate) fn close(&mut self, dl: &mut DisplayList) {
-        let Some(o) = self.open.pop() else { return };
+        if let Some(o) = self.open.pop() {
+            self.recorded(dl, o);
+        }
+    }
+
+    /// `open` and `close` in one, for a node with nothing below it.
+    #[inline]
+    pub(crate) fn leaf(&mut self, dl: &mut DisplayList, node: NodeId, start: usize, above: Above) {
+        if dl.cmds.len() > start {
+            self.recorded(dl, Open { id: node, start, nested: self.nested, above });
+        }
+    }
+
+    /// A subtree was recorded. If it is big enough: the second time in a
+    /// row with nothing changed it becomes a piece, the first time its
+    /// values from above are noted (see the module's docs).
+    fn recorded(&mut self, dl: &mut DisplayList, o: Open) {
         let Some(i) = o.id.index() else { return };
         let min = if self.min_weight == 0 { MIN_WEIGHT } else { self.min_weight };
         if weight(&dl.cmds[o.start..], min) < min {
             return;
         }
-        let cmds: Vec<Cmd> = dl.cmds.drain(o.start..).collect();
-        let total = cmds.len() + (self.nested - o.nested);
-        let list = Arc::new(DisplayList { cmds });
-        dl.cmds.push(Cmd::List { list: list.clone(), offset: (0.0, 0.0) });
-        self.nested = o.nested + total - 1;
         if self.pieces.len() <= i {
             self.pieces.resize_with(i + 1, || None);
         }
-        self.pieces[i] = Some(Piece { id: o.id, list, opacity: o.opacity, off: o.off, snapping: o.snapping, total });
+        // (an entry that is still there is this node's, for these values:
+        // `reuse` saw it before the node was recorded)
+        let again = self.pieces[i].as_ref().is_some_and(|p| p.id == o.id && p.above.same(&o.above));
+        let mut piece = Piece { id: o.id, list: None, above: o.above, total: 0 };
+        if again {
+            let cmds: Vec<Cmd> = dl.cmds.drain(o.start..).collect();
+            piece.total = cmds.len() + (self.nested - o.nested);
+            let list = Arc::new(DisplayList { cmds });
+            dl.cmds.push(Cmd::List { list: list.clone(), offset: (0.0, 0.0) });
+            self.nested = o.nested + piece.total - 1;
+            piece.list = Some(list);
+        }
+        self.pieces[i] = Some(piece);
     }
 
     /// Commands in the kept pieces the built list refers to, less one for
@@ -293,6 +361,6 @@ impl Kept {
     /// How many pieces are kept (for tests).
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.pieces.iter().flatten().count()
+        self.pieces.iter().flatten().filter(|p| p.list.is_some()).count()
     }
 }
