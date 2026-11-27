@@ -133,6 +133,10 @@ impl DataGrid {
                             b.vars(CHECK_VARS);
                         }
                         b.access(row_id + 1 + pos as u64);
+                        // a template cell: its widgets are real nodes inside the cell
+                        if let Some(node) = self.cells.node_at(r, col) {
+                            b.node(node);
+                        }
                         b.end();
                     }
                     b.end();

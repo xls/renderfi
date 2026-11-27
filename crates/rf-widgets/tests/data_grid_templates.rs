@@ -5,7 +5,7 @@
 mod common;
 
 use common::{Test, WidgetTest};
-use renderfi::{Input, Key, Modifiers, NodeId, Value};
+use renderfi::{Input, Key, Modifiers, NodeId, Picked, Value};
 use rf_widgets::datagrid::{self, CellTemplate, CellValue, Column, GridEvent, GridSource, SortOrder, VecSource};
 use rf_testkit::Golden;
 use std::collections::HashMap;
@@ -385,4 +385,30 @@ fn golden_template_cells() {
     // the tree dump and a hash of the pixels (a PNG goes to out/golden only on a mismatch)
     let picture = t.screenshot_of(&rf_testkit::id("grid"));
     golden.check("data-grid-templates").text("txt", &t.ui.dump_tree()).hash(&picture).finish();
+}
+
+#[test]
+fn a_pick_on_a_template_cell_gets_its_widget() {
+    let (mut t, g) = open(1000);
+    let _ = t.ui.parts(g).expect("the grid has parts");
+    let tree = |t: &Test, a: NodeId, n: NodeId| t.ui.context().tree().is_ancestor(a, n);
+    // the cell part holds the node of its template cell
+    let check = datagrid::cell_node(&mut t.ui, g, 4, 1).unwrap();
+    assert_eq!(t.ui.part_holding(check), Some((g, "row:4/cell:1".to_string())));
+    // a pick on the checkbox gets it, not the cell
+    let (x, y) = t.center_of(check);
+    match t.ui.pick_at(x, y) {
+        Some(Picked::Node(n)) => assert!(tree(&t, check, n), "picked {n:?}"),
+        other => panic!("picked {other:?}"),
+    }
+    // the progress bar inside a component cell: a node inside the cell's node
+    let progress = datagrid::cell_node(&mut t.ui, g, 5, 2).unwrap();
+    let (x, y) = t.center_of(progress);
+    match t.ui.pick_at(x, y) {
+        Some(Picked::Node(n)) => assert!(tree(&t, progress, n), "picked {n:?}"),
+        other => panic!("picked {other:?}"),
+    }
+    // a plain cell is the cell part
+    let r = datagrid::cell_rect(&mut t.ui, g, 5, 3).unwrap();
+    assert_eq!(t.ui.pick_at(r.x + r.width / 2.0, r.y + r.height / 2.0), Some(Picked::Part(g, "row:5/cell:3".to_string())));
 }
