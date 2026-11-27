@@ -27,7 +27,7 @@ mod markup;
 mod selector;
 mod shorthand;
 
-pub use shorthand::{Expanded, expand as expand_shorthand};
+pub use shorthand::{ANIMATION_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, join_lists};
 
 pub use rf_util::Mode;
 

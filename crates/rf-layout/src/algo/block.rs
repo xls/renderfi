@@ -29,7 +29,7 @@ use super::*;
 
 impl<'t, T: LayoutTree> Ctx<'t, T> {
     pub(super) fn block(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
-        let f = Frame::new(style, &inp);
+        let f = self.frame(node, style, &inp);
         // Child margins that escape through our edges matter to the parent
         // even when our size is fixed, so only skip the work when they cannot.
         if !inp.collapse
@@ -145,7 +145,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     pub(super) fn block_slot(&mut self, c: T::NodeId, cs: &Style, cb: Size<Option<f32>>, rtl: bool) -> (Margins, f32, f32, f32) {
         let m = margins(cs, cb.width);
         let pb = box_edges(cs, cb.width).pb;
-        let s = node_sizes(cs, NONE, cb, pb, 0);
+        let limits = self.content_limits(c, cs, NONE, cb, cb.width.map_or(MaxContent, Definite), 0);
+        let s = node_sizes(cs, NONE, cb, pb, 0, limits.as_ref());
         let room = cb.width.unwrap_or(0.0) - m.v.left - m.v.right;
         let w = match s.size.width {
             Some(w) => w,

@@ -1004,15 +1004,24 @@ renderfi.
   - Number properties (`font-size`, `gap`, `border-width` ...) take
     lengths too; a percentage is a share for `opacity`, `font-size` and
     `line-height`. `line-height: 20px` is 20 px.
-- **Colors.** All CSS names, `hsl()`, `hwb()`, `color-mix(in srgb)`,
+- **Colors.** All CSS names, `hsl()`, `hwb()`, `color-mix()` in `srgb`,
+  `srgb-linear`, `oklab`, `oklch`, `hsl` and `hwb` (premultiplied, hue
+  methods),
   `currentColor` (kept as a keyword until the style is computed).
 - **Shorthands** are split into longhands when a sheet is parsed
   (`rf-markup/src/shorthand.rs`), so the cascade is right per longhand.
-  - `margin`, `padding`, `gap` and `overflow` were properties before and
-    stay properties (code sets them). The rule index splits them only when
+  - `margin`, `padding`, `gap`, `overflow`, `grid-row`, `grid-column`,
+    `transition` and `animation` were properties before and stay
+    properties (code sets them). The rule index splits them only when
     some sheet declares one of their longhands; a sheet without longhands
     pays nothing. A value the property cannot hold (`margin: 0 auto`) is
     split when the frame converts it.
+  - The longhands of `transition` and `animation` share one place each in
+    the one pass over the values that every node gets; only a node with
+    one set puts the lists together again (`rf_markup::join_lists`, the
+    CSS rule: the property or name list says how many, shorter lists
+    repeat). The grid lines are applied after `grid-row` and
+    `grid-column`, so they win for their side.
   - A shorthand with `var()` cannot be split early: each longhand holds
     the whole shorthand and is split after the substitution.
 - **Selectors.** `+`, `~`, `:not()`, `:is()`, `:where()`, `:has()`,
@@ -1047,9 +1056,15 @@ renderfi.
 - **Flex and sizes.** `order` (layout order only; paint, hits and Tab stay
   in tree order), `align-items: baseline` (`LayoutTree::baseline`),
   `wrap-reverse`, `aspect-ratio`, `box-sizing`, and `min-content`,
-  `max-content`, `fit-content` for `width`, `height` and `flex-basis`. A
-  result that was asked with a baseline, or of a box sized by its content,
-  never counts as a fixed relayout boundary.
+  `max-content`, `fit-content` for `width`, `height`, `flex-basis` and the
+  `min-`/`max-` sizes. A result that was asked with a baseline, or of a
+  box sized by its content, never counts as a fixed relayout boundary.
+  - A content size in `min_size` or `max_size` is measured where sizes are
+    resolved (`Ctx::content_limits`, rf-layout): a measure of the node
+    without its own size, cached like any other measure. While it is
+    measured the bit `IGNORE_LIMITS` of `ignore_size` makes those bounds
+    count as `auto`, which ends the recursion and keeps the cache keys
+    apart. A style without such a bound pays four compares.
 - **Columns.** `column-count`, `column-width`, `column-span: all`,
   `column-fill`, `column-rule`. A break comes only between two children:
   every child keeps one real rect, which painting, hit tests, carets and

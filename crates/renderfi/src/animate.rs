@@ -56,14 +56,19 @@ pub enum Easing {
     CubicBezier(f32, f32, f32, f32),
     /// `steps(n, jump-end)`
     Steps(u32),
+    /// `steps(n, jump-start)`: the first step comes at once.
+    StepsStart(u32),
 }
 
 impl Easing {
     /// `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`,
-    /// `cubic-bezier(x1, y1, x2, y2)` or `steps(n)`.
+    /// `step-start`, `step-end`, `cubic-bezier(x1, y1, x2, y2)` or
+    /// `steps(n[, start | end | jump-start | jump-end])`.
     pub fn parse(s: &str) -> Option<Easing> {
         Some(match s {
             "linear" => Easing::Linear,
+            "step-start" => Easing::StepsStart(1),
+            "step-end" => Easing::Steps(1),
             "ease" => Easing::CubicBezier(0.25, 0.1, 0.25, 1.0),
             "ease-in" => Easing::CubicBezier(0.42, 0.0, 1.0, 1.0),
             "ease-out" => Easing::CubicBezier(0.0, 0.0, 0.58, 1.0),
@@ -80,8 +85,13 @@ impl Easing {
                     return None;
                 }
                 let inner = s.strip_prefix("steps(")?.strip_suffix(')')?;
-                let n: u32 = inner.split(',').next()?.trim().parse().ok()?;
-                Easing::Steps(n.max(1))
+                let (n, at) = inner.split_once(',').map_or((inner, "end"), |(n, at)| (n, at.trim()));
+                let n: u32 = n.trim().parse().ok()?;
+                match at {
+                    "start" | "jump-start" => Easing::StepsStart(n.max(1)),
+                    "end" | "jump-end" => Easing::Steps(n.max(1)),
+                    _ => return None,
+                }
             }
         })
     }
@@ -91,6 +101,7 @@ impl Easing {
         match self {
             Easing::Linear => t,
             Easing::Steps(n) => (t * n as f32).floor() / n as f32,
+            Easing::StepsStart(n) => (t * n as f32).ceil() / n as f32,
             Easing::CubicBezier(x1, y1, x2, y2) => {
                 // solve x(u) = t for u (Newton, then bisection), return y(u)
                 let bez = |a: f32, b: f32, u: f32| 3.0 * a * u * (1.0 - u) * (1.0 - u) + 3.0 * b * u * u * (1.0 - u) + u * u * u;
@@ -124,35 +135,44 @@ fn parse_time(s: &str) -> Option<f64> {
     }
 }
 
+/// The longhand lists of a `transition` or `animation` value (see
+/// `rf_markup::expand_shorthand`), each split on its commas. `None`: the
+/// value cannot be read.
+fn lists(shorthand: &str, value: &str) -> Option<Vec<Vec<String>>> {
+    let mut out = Vec::new();
+    let r = rf_markup::expand_shorthand(shorthand, value, &mut |_, v| out.push(split_top(&v).into_iter().map(str::to_string).collect::<Vec<_>>()));
+    (r == rf_markup::Expanded::Yes && out.iter().all(|l| !l.is_empty())).then_some(out)
+}
+
 /// Parse a `transition` value. Unknown properties are reported in `errors`.
 pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
+    let Some(l) = lists("transition", value) else {
+        errors.push(format!("transition: '{value}' cannot be read; write property duration [easing] [delay], ..."));
+        return Vec::new();
+    };
     let mut out = Vec::new();
-    // `none`: no transitions (a rule that turns off the ones of another)
-    if value.trim() == "none" {
-        return out;
-    }
-    for part in split_top(value) {
-        let mut target = None;
-        let mut times = Vec::new();
-        let mut easing = Easing::CubicBezier(0.25, 0.1, 0.25, 1.0); // CSS default: ease
-        for tok in split_ws_top(part) {
-            if let Some(t) = parse_time(tok) {
-                times.push(t);
-            } else if let Some(e) = Easing::parse(tok) {
-                easing = e;
-            } else if tok == "all" {
-                target = Some(Target::All);
-            } else if let Some(i) = FIELDS.iter().position(|f| f.name == tok) {
-                target = Some(Target::Field(i));
-            } else if tok.len() > 2 && tok.starts_with("--") {
-                target = Some(Target::Var(Arc::from(tok)));
-            } else {
-                errors.push(format!("transition: '{tok}' is not an animatable property or a time/easing"));
-            }
-        }
-        let duration = times.first().copied().unwrap_or(0.0).max(0.0);
-        if let Some(target) = target.filter(|_| duration > 0.0) {
-            out.push(Transition { target, duration, delay: times.get(1).copied().unwrap_or(0.0), easing });
+    // (as many as there are properties; a shorter list repeats)
+    for i in 0..l[0].len() {
+        let at = |k: usize| l[k][i % l[k].len()].as_str();
+        let target = match at(0) {
+            // `none`: no transitions (a rule that turns off the ones of another)
+            "none" => continue,
+            "all" => Target::All,
+            name if name.len() > 2 && name.starts_with("--") => Target::Var(Arc::from(name)),
+            name => match FIELDS.iter().position(|f| f.name == name) {
+                Some(f) => Target::Field(f),
+                None => {
+                    errors.push(format!("transition: '{name}' is not an animatable property or a time/easing"));
+                    continue;
+                }
+            },
+        };
+        let (Some(duration), Some(easing), Some(delay)) = (parse_time(at(1)), Easing::parse(at(2)), parse_time(at(3))) else {
+            errors.push(format!("transition: '{}' has a time or an easing that cannot be read", at(0)));
+            continue;
+        };
+        if duration > 0.0 {
+            out.push(Transition { target, duration, delay, easing });
         }
     }
     out
@@ -174,31 +194,6 @@ fn split_top(s: &str) -> Vec<&str> {
     }
     out.push(s[start..].trim());
     out.retain(|p| !p.is_empty());
-    out
-}
-
-/// Split on whitespace that is not inside parentheses.
-fn split_ws_top(s: &str) -> Vec<&str> {
-    let (mut depth, mut start, mut out) = (0, None, Vec::new());
-    for (i, c) in s.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            c if c.is_whitespace() && depth == 0 => {
-                if let Some(st) = start.take() {
-                    out.push(&s[st..i]);
-                }
-                continue;
-            }
-            _ => {}
-        }
-        if start.is_none() {
-            start = Some(i);
-        }
-    }
-    if let Some(st) = start {
-        out.push(&s[st..]);
-    }
     out
 }
 
@@ -425,48 +420,70 @@ pub struct Animation {
     easing: Easing,
     /// None = infinite.
     count: Option<f64>,
-    alternate: bool,
+    direction: Direction,
+    /// Fill modes: the first keyframe holds during the delay, the last
+    /// one after the end.
+    backwards: bool,
     forwards: bool,
+    /// `animation-play-state: paused`: it keeps its place.
+    paused: bool,
+}
+
+/// `animation-direction`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Direction {
+    Normal,
+    Reverse,
+    Alternate,
+    AlternateReverse,
+}
+
+impl Animation {
+    /// The same animation, perhaps paused or playing otherwise.
+    fn same_but_state(&self, other: &Animation) -> bool {
+        *self == Animation { paused: self.paused, ..other.clone() }
+    }
 }
 
 /// Parse an `animation` value (comma-separated list).
 pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation> {
+    let Some(l) = lists("animation", value) else {
+        errors.push(format!("animation: '{value}' cannot be read; write name duration [easing] [delay] [count] [direction] [fill-mode], ..."));
+        return Vec::new();
+    };
     let mut out = Vec::new();
-    for part in split_top(value) {
-        let mut a = Animation {
-            name: String::new(),
-            duration: 0.0,
-            delay: 0.0,
-            easing: Easing::CubicBezier(0.25, 0.1, 0.25, 1.0),
-            count: Some(1.0),
-            alternate: false,
-            forwards: false,
+    // (as many as there are names; a shorter list repeats)
+    for i in 0..l[7].len() {
+        let at = |k: usize| l[k][i % l[k].len()].as_str();
+        let name = at(7).trim_matches(['"', '\'']);
+        let count = match at(3) {
+            "infinite" => Some(None),
+            n => n.parse::<f64>().ok().filter(|n| *n >= 0.0).map(Some),
         };
-        let mut times = Vec::new();
-        for tok in split_ws_top(part) {
-            if let Some(t) = parse_time(tok) {
-                times.push(t);
-            } else if let Some(e) = Easing::parse(tok) {
-                a.easing = e;
-            } else if tok == "infinite" {
-                a.count = None;
-            } else if let Ok(n) = tok.parse::<f64>() {
-                a.count = Some(n.max(0.0));
-            } else if tok == "alternate" {
-                a.alternate = true;
-            } else if tok == "forwards" || tok == "both" {
-                a.forwards = true;
-            } else if matches!(tok, "normal" | "none" | "backwards" | "running") {
-            } else if a.name.is_empty() {
-                a.name = tok.to_string();
-            } else {
-                errors.push(format!("animation: unknown word '{tok}'"));
-            }
-        }
-        a.duration = times.first().copied().unwrap_or(0.0).max(0.0);
-        a.delay = times.get(1).copied().unwrap_or(0.0);
-        if !a.name.is_empty() && a.duration > 0.0 {
-            out.push(a);
+        let direction = match at(4) {
+            "reverse" => Some(Direction::Reverse),
+            "alternate" => Some(Direction::Alternate),
+            "alternate-reverse" => Some(Direction::AlternateReverse),
+            "normal" => Some(Direction::Normal),
+            _ => None,
+        };
+        let fill = at(5);
+        let (Some(duration), Some(easing), Some(delay), Some(count), Some(direction)) = (parse_time(at(0)), Easing::parse(at(1)), parse_time(at(2)), count, direction) else {
+            errors.push(format!("animation: '{name}' has a value that cannot be read"));
+            continue;
+        };
+        if name != "none" && !name.is_empty() && duration > 0.0 {
+            out.push(Animation {
+                name: name.to_string(),
+                duration,
+                delay,
+                easing,
+                count,
+                direction,
+                backwards: matches!(fill, "backwards" | "both"),
+                forwards: matches!(fill, "forwards" | "both"),
+                paused: at(6) == "paused",
+            });
         }
     }
     out
@@ -485,8 +502,18 @@ enum Phase {
 impl Animation {
     fn phase(&self, local: f64) -> Phase {
         let local = local - self.delay;
+        let reversed = |whole: f64| match self.direction {
+            Direction::Normal => false,
+            Direction::Reverse => true,
+            Direction::Alternate => (whole as i64) % 2 == 1,
+            Direction::AlternateReverse => (whole as i64) % 2 == 0,
+        };
         if local < 0.0 {
-            return Phase::Waiting;
+            // (`backwards`: the first keyframe it will show)
+            return match self.backwards {
+                true => Phase::At { p: if reversed(0.0) { 1.0 } else { 0.0 }, finished: false },
+                false => Phase::Waiting,
+            };
         }
         let iteration = local / self.duration;
         let finished = self.count.is_some_and(|c| iteration >= c);
@@ -499,7 +526,7 @@ impl Animation {
         } else {
             (iteration.floor(), iteration.fract())
         };
-        if self.alternate && (whole as i64) % 2 == 1 {
+        if reversed(whole) {
             p = 1.0 - p;
         }
         Phase::At { p: p as f32, finished }
@@ -514,18 +541,41 @@ fn segment<T>(points: &[(f32, T)], p: f32) -> (usize, f32) {
     (i, if o1 > o0 { ((p - o0) / (o1 - o0)).clamp(0.0, 1.0) } else { 1.0 })
 }
 
+/// The fonts `em` and `rem` in keyframes are measured with.
+#[derive(Clone, Copy)]
+pub(crate) struct KeyframeEnv<'a> {
+    /// The node's: `em` is its font size.
+    pub node: &'a rf_core::LenEnv,
+    /// For `font-size` itself: `em` is the parent's font size.
+    pub font_size: &'a rf_core::LenEnv,
+}
+
 /// A keyframe value as text -> a value of the same kind as `like`.
-fn parse_val(like: Val, text: &str) -> Option<Val> {
+/// Lengths in `em`, `rem` and the viewport units become px with `env`.
+fn parse_val(like: Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
     let t = text.trim();
+    let px = |t: &str| rf_core::Length::parse(t)?.resolve_px(env);
     Some(match like {
         // (a percentage is a share of one: `opacity: 50%`)
         Val::F(_) => match t.strip_suffix('%') {
             Some(p) => Val::F(p.trim().parse::<f32>().ok()? / 100.0),
-            None => Val::F(t.strip_suffix("px").unwrap_or(t).parse().ok()?),
+            None => Val::F(px(t)?),
         },
         Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
-        Val::D(_) => Val::D(rf_core::style::dimension(rf_core::Length::parse(t)?)),
-        Val::E(_) => Val::E(rf_core::value::parse_edges(t)?),
+        Val::D(_) => Val::D(rf_core::Length::parse(t)?.resolve(env)),
+        Val::E(_) => Val::E(match rf_core::value::parse_edges(t) {
+            Some(e) => e,
+            None => {
+                let v = t.split_whitespace().map(px).collect::<Option<Vec<f32>>>()?;
+                match v[..] {
+                    [a] => [a; 4],
+                    [a, b] => [a, b, a, b],
+                    [a, b, c] => [a, b, c, b],
+                    [a, b, c, d] => [a, b, c, d],
+                    _ => return None,
+                }
+            }
+        }),
         Val::T(_) => Val::T(TransformList::parse(t).ok()?),
         Val::O(_) => origin_val(&TransformOrigin::parse(t).ok()?),
     })
@@ -539,8 +589,8 @@ pub(crate) struct Animator {
     /// Nodes with a size track still to be measured.
     pending: Vec<NodeId>,
     parsed: HashMap<Arc<str>, Arc<Vec<Transition>>>,
-    /// Keyframe animations per node: the `animation` value and when it started.
-    playing: HashMap<NodeId, (Arc<str>, f64)>,
+    /// Keyframe animations per node.
+    playing: HashMap<NodeId, Playing>,
     parsed_animations: HashMap<Arc<str>, Arc<Vec<Animation>>>,
     /// Typed custom properties (`@property`) with a transition: the last
     /// target value of each, per node.
@@ -550,6 +600,21 @@ pub(crate) struct Animator {
 
 /// Typed custom properties and the target value of each (None: not set).
 type VarTargets = Vec<(Arc<str>, Option<String>)>;
+
+/// The keyframe animations of a node: its `animation` value, and a clock
+/// for each animation of the list.
+struct Playing {
+    value: Arc<str>,
+    list: Arc<Vec<Animation>>,
+    clocks: Vec<Clock>,
+}
+
+#[derive(Clone, Copy)]
+struct Clock {
+    start: f64,
+    /// When it was paused (`animation-play-state: paused`).
+    paused: Option<f64>,
+}
 
 /// A typed custom property moving in a transition.
 struct VarTrack {
@@ -692,6 +757,7 @@ impl Animator {
     }
 
     /// Play the node's keyframe animations into `cs` (after transitions).
+    #[allow(clippy::too_many_arguments)]
     pub fn animate(
         &mut self,
         node: NodeId,
@@ -699,27 +765,28 @@ impl Animator {
         value: &Arc<str>,
         keyframes: &HashMap<String, rf_markup::Keyframes>,
         now: f64,
+        env: KeyframeEnv,
         errors: &mut Vec<String>,
     ) -> Running {
-        let (start, list) = self.playing_list(node, value, now, errors);
+        let (list, played) = self.playing_list(node, value, now, errors);
         let base = cs.clone();
         let mut running = Running::default();
-        for a in list.iter() {
+        for (a, &played) in list.iter().zip(&played) {
             let Some(kf) = keyframes.get(&a.name) else {
                 errors.push(format!("animation: no @keyframes named '{}'", a.name));
                 continue;
             };
-            let (p, finished) = match a.phase(now - start) {
+            let (p, finished) = match a.phase(played) {
                 Phase::Waiting => {
-                    running.any = true;
+                    running.any |= !a.paused;
                     continue;
                 }
                 Phase::Over => continue,
-                Phase::At { p, finished } => (p, finished),
+                Phase::At { p, finished } => (p, finished || a.paused),
             };
             running.any |= !finished;
             let mut fields = Running::default();
-            apply_keyframes(cs, &base, kf, p, a.easing, &mut fields);
+            apply_keyframes(cs, &base, kf, p, a.easing, env, &mut fields);
             running.layout |= fields.layout;
             running.transform |= fields.transform && !finished;
             running.origin |= fields.origin;
@@ -727,16 +794,9 @@ impl Animator {
         running
     }
 
-    /// When the node's animations (`value`) started, and their list: a
-    /// new or changed value starts them now.
-    fn playing_list(&mut self, node: NodeId, value: &Arc<str>, now: f64, errors: &mut Vec<String>) -> (f64, Arc<Vec<Animation>>) {
-        let start = match self.playing.get(&node) {
-            Some((v, start)) if v == value => *start,
-            _ => {
-                self.playing.insert(node, (value.clone(), now));
-                now
-            }
-        };
+    /// The node's animations (`value`) and how long each has played: a new
+    /// value starts them now, unless only their play states changed.
+    fn playing_list(&mut self, node: NodeId, value: &Arc<str>, now: f64, errors: &mut Vec<String>) -> (Arc<Vec<Animation>>, Vec<f64>) {
         let list = match self.parsed_animations.get(value) {
             Some(l) => l.clone(),
             None => {
@@ -745,7 +805,29 @@ impl Animator {
                 l
             }
         };
-        (start, list)
+        let fresh = || Playing { value: value.clone(), list: list.clone(), clocks: vec![Clock { start: now, paused: None }; list.len()] };
+        let p = self.playing.entry(node).or_insert_with(fresh);
+        if p.value != *value {
+            let same = p.list.len() == list.len() && p.list.iter().zip(list.iter()).all(|(a, b)| a.same_but_state(b));
+            if same {
+                (p.value, p.list) = (value.clone(), list.clone());
+            } else {
+                *p = fresh();
+            }
+        }
+        let played = list
+            .iter()
+            .zip(&mut p.clocks)
+            .map(|(a, c)| {
+                match (a.paused, c.paused) {
+                    (true, None) => c.paused = Some(now),
+                    (false, Some(at)) => (c.start, c.paused) = (c.start + now - at, None),
+                    _ => {}
+                }
+                c.paused.unwrap_or(now) - c.start
+            })
+            .collect();
+        (list, played)
     }
 
     /// The typed custom properties of `node` that move now, from a
@@ -793,8 +875,8 @@ impl Animator {
         }
         // keyframes that set a typed custom property
         if let Some(value) = input.animation {
-            let (start, list) = self.playing_list(node, value, now, errors);
-            for a in list.iter() {
+            let (list, played) = self.playing_list(node, value, now, errors);
+            for (a, &played) in list.iter().zip(&played) {
                 let Some(kf) = input.keyframes.get(&a.name) else { continue };
                 let mut names: Vec<&str> = kf.frames.iter().flat_map(|(_, decls)| decls).filter(|d| typed_of(&d.name).is_some()).map(|d| d.name.as_str()).collect();
                 if names.is_empty() {
@@ -802,10 +884,10 @@ impl Animator {
                 }
                 names.sort_unstable();
                 names.dedup();
-                let p = match a.phase(now - start) {
+                let p = match a.phase(played) {
                     Phase::Waiting | Phase::Over => continue,
                     Phase::At { p, finished } => {
-                        running |= !finished;
+                        running |= !finished && !a.paused;
                         p
                     }
                 };
@@ -869,7 +951,7 @@ impl Animator {
 
 /// Set every property the keyframes mention to its value at progress `p`.
 /// A property missing from the first or last frame uses the node's own value there.
-fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup::Keyframes, p: f32, easing: Easing, running: &mut Running) {
+fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup::Keyframes, p: f32, easing: Easing, env: KeyframeEnv, running: &mut Running) {
     // The fields the keyframes mention, in the order of `FIELDS`: the
     // transform is set before its origin, however the frames list them.
     let mut fields: Vec<usize> = kf.frames.iter().flat_map(|(_, decls)| decls).filter_map(|d| FIELDS.iter().position(|x| x.name == d.name)).collect();
@@ -878,9 +960,10 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
     for f in fields {
         let name = FIELDS[f].name;
         let own = (FIELDS[f].get)(base);
+        let env = if name == "font-size" { env.font_size } else { env.node };
         // (offset, value) of this property in every frame that sets it
         let mut points: Vec<(f32, Val)> =
-            kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| parse_val(own, &x.value)).map(|v| (*o, v))).collect();
+            kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| parse_val(own, &x.value, env)).map(|v| (*o, v))).collect();
         if points.first().is_none_or(|x| x.0 > 0.0) {
             points.insert(0, (0.0, own));
         }

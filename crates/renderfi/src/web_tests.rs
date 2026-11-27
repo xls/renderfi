@@ -1261,6 +1261,119 @@ fn registered_properties_move() {
     assert!(!ui.is_animating());
 }
 
+#[test]
+fn motion_longhands() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    ui.set_stylesheet(
+        "main",
+        "@keyframes grow { from { width: 0px } to { width: 100px } }
+         .t { opacity: 1; width: 0px; transition: opacity 1s linear, width 1s linear }
+         .t.slow { transition-duration: 2s }
+         .t.off { opacity: 0; width: 50px }
+         .a { animation: grow 1s linear }
+         .a.paused { animation-play-state: paused }
+         .r { animation: grow 1s linear; animation-direction: reverse }
+         .b { animation: grow 1s linear 1s both }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    let t = ui.add(Some(root), "box", "class: t slow").unwrap();
+    let a = ui.add(Some(root), "box", "class: a").unwrap();
+    let r = ui.add(Some(root), "box", "class: r").unwrap();
+    let b = ui.add(Some(root), "box", "class: b").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let w = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.layout.size.width;
+    assert_eq!(w(&ui, b), L::Dimension::Px(0.0), "backwards: the first keyframe during the delay");
+    ui.add_class(t, "off").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    let s = ui.layout(t).unwrap().style.clone();
+    assert_eq!(s.paint.opacity, 0.75, "the longhand wins over the duration of the shorthand, for every item (the list repeats)");
+    assert_eq!(s.layout.size.width, L::Dimension::Px(12.5));
+    assert_eq!(w(&ui, a), L::Dimension::Px(50.0));
+    assert_eq!(w(&ui, r), L::Dimension::Px(50.0));
+    ui.add_class(a, "paused").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.75);
+    ui.update(400.0, 300.0);
+    assert_eq!(w(&ui, a), L::Dimension::Px(50.0), "paused: it keeps its place");
+    assert_eq!(w(&ui, r), L::Dimension::Px(25.0), "reverse: from the end to the start");
+    ui.remove_class(a, "paused").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.85);
+    ui.update(400.0, 300.0);
+    assert!(matches!(w(&ui, a), L::Dimension::Px(v) if (v - 60.0).abs() < 1e-3), "it goes on from where it was paused");
+    ui.set_time(1.5);
+    ui.update(400.0, 300.0);
+    assert_eq!(w(&ui, b), L::Dimension::Px(50.0));
+    ui.set_time(3.0);
+    ui.update(400.0, 300.0);
+    assert_eq!(w(&ui, b), L::Dimension::Px(100.0), "forwards: the last keyframe stays");
+    // set on the node, a longhand changes its part of the shorthand
+    ui.set(t, "transition-property", "width").unwrap();
+    ui.set(t, "transition-delay", "1s").unwrap();
+    ui.update(400.0, 300.0);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn grid_line_longhands() {
+    let (mut ui, _, k) = page(
+        ".i { grid-column: 1 / 2; grid-row: 1 } .i.moved { grid-column-start: 2; grid-column-end: span 2 } .j { grid-area: 2 / 1 / 3 / 4; grid-row-start: 1 }",
+        "display: grid; grid-template-columns: 50px 50px 50px; grid-auto-rows: 20px; width: 150px",
+        &[("box", "class: i moved"), ("box", "class: j")],
+    );
+    ui.update(400.0, 300.0);
+    let r = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().rect;
+    assert_eq!((r(&ui, k[0]).x, r(&ui, k[0]).width), (50.0, 100.0), "the longhands win for their side");
+    assert_eq!((r(&ui, k[1]).y, r(&ui, k[1]).height, r(&ui, k[1]).width), (0.0, 40.0, 150.0), "grid-area splits into the four lines");
+    ui.set(k[0], "grid-column-start", "1").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((r(&ui, k[0]).x, r(&ui, k[0]).width), (0.0, 100.0));
+}
+
+#[test]
+fn content_sizes_in_min_and_max() {
+    let (mut ui, _, k) = page(
+        ".m { width: 10px; min-width: max-content } .n { width: 400px; max-width: min-content } .f { width: 1px; min-width: fit-content }
+         .h { height: 2px; min-height: max-content } .w { width: max-content } .c { width: min-content }",
+        "flex-direction: column; align-items: flex-start; width: 300px",
+        &[("text", "class: m; text: two words"), ("text", "class: n; text: two words"), ("text", "class: f; text: two words"), ("text", "class: h; text: two words"), ("text", "class: w; text: two words"), ("text", "class: c; text: two words")],
+    );
+    ui.update(400.0, 300.0);
+    let r = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().rect;
+    let (max, min) = (r(&ui, k[4]).width, r(&ui, k[5]).width);
+    assert!(max > min && min > 10.0, "{max} {min}");
+    assert_eq!(r(&ui, k[0]).width, max, "min-width: max-content");
+    assert_eq!(r(&ui, k[1]).width, min, "max-width: min-content");
+    assert_eq!(r(&ui, k[2]).width, max, "min-width: fit-content (it fits)");
+    assert!(r(&ui, k[3]).height > 2.0, "min-height: max-content");
+}
+
+#[test]
+fn em_in_keyframes_is_the_font_size_of_the_node() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    ui.set_stylesheet(
+        "main",
+        ":root { font-size: 20px } @keyframes k { from { width: 2em } to { width: 4rem } } @keyframes f { from { font-size: 2em } to { font-size: 2em } }
+         .a { font-size: 10px; animation: k 1s linear } .b { font-size: 10px; animation: f 1s linear }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    let a = ui.add(Some(root), "box", "class: a").unwrap();
+    let b = ui.add(Some(root), "box", "class: b").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(b).unwrap().style.text.font_size, 40.0, "font-size: 2em is twice the parent's font size");
+    assert_eq!(ui.layout(a).unwrap().style.layout.size.width, L::Dimension::Px(50.0), "half way from 2em (20px at a 10px font) to 4rem (80px)");
+}
+
 /// The generated children of `n`: (type name, text).
 fn generated_of(ui: &Ui, n: NodeId) -> Vec<(String, String)> {
     let ctx = ui.context();
