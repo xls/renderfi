@@ -86,7 +86,8 @@ impl FontId {
     }
     #[inline]
     pub fn is_color(self) -> bool {
-        self.0 & Self::COLOR != 0
+        // (without colour glyphs no id is a colour one: the code that draws them is left out)
+        cfg!(feature = "color-emoji") && self.0 & Self::COLOR != 0
     }
     #[inline]
     pub fn synth_bold(self) -> bool {

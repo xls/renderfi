@@ -601,9 +601,17 @@ fn a_property_change_restyles_only_what_it_can_reach() {
     ui.set(p, "color", "#ff0000").unwrap();
     assert_eq!(ui.update(300.0, 100.0).styled, 4);
     assert_eq!(ui.layout(a).unwrap().style.text.color, 0xFFFF_0000);
-    // a new child: its parent's subtree (first-child and last-child may change)
+    // a new child: the child and its parent (no rule looks at positions)
     ui.add(Some(p), "box", "").unwrap();
-    assert_eq!(ui.update(300.0, 100.0).styled, 5);
+    assert_eq!(ui.update(300.0, 100.0).styled, 2);
+    // with a rule that does, the children that became or stopped being
+    // the first too: the parent, the moved child and the old first child
+    // (no rule has :last-child: the new last child keeps its style)
+    ui.set_stylesheet("s", ".leaf:first-child { width: 12 }").unwrap();
+    ui.update(300.0, 100.0);
+    ui.insert_child(p, 0, ui.context().node(p).unwrap().children[3]).unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 3);
+    assert_eq!(ui.layout(a).unwrap().rect.width, 0.0);
 }
 
 #[test]
@@ -692,7 +700,7 @@ fn rich_text_spans() {
     let t = ui.find("t").unwrap();
     let l = ui.layout(t).unwrap();
     // "Hello ", "bold", " and ", "red", " ", "x = 1": the space between </span> and <code> is kept
-    assert_eq!(l.spans.len(), 6, "{:?}", l.spans);
+    assert_eq!(l.spans().len(), 6, "{:?}", l.spans());
     let text = l.text.as_ref().unwrap();
     assert_eq!(text.lines.len(), 1);
     // the red span is drawn red
@@ -1509,7 +1517,7 @@ fn boxes_flow_in_text() {
     let text = t.text.clone().unwrap();
     assert_eq!(text.lines.len(), 1);
     assert_eq!(text.inlines.len(), 3);
-    assert_eq!(t.spans.len(), 4, "the text around the boxes: {:?}", t.spans);
+    assert_eq!(t.spans().len(), 4, "the text around the boxes: {:?}", t.spans());
     // in text order, each between the letters around it
     let (ctrl, key, save) = (node(&ui, "ctrl").rect, node(&ui, "s").rect, node(&ui, "save").rect);
     let glyph_x = |cluster: usize| t.content.x + text.glyphs.iter().find(|g| g.cluster == cluster).unwrap().x;

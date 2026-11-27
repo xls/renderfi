@@ -9,13 +9,54 @@ description = "renderfi C ABI (header: include/renderfi/renderfi.h, generated fr
 name = "renderfi_c"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# The parts of the library, as Cargo features (see docs/guide/slim-builds.md).
+# `default` has everything. A slim library: `--no-default-features` and
+# the features it needs. The functions of a part that is left out are still
+# exported; they return RF_ERROR_FEATURE_NOT_PRESENT, and rfGetFeatures
+# tells what is in.
+[features]
+default = [
+    "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
+    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images",
+]
+# rf-widgets: rfEnableWidgets and every widget group but the code editor.
+widgets = ["dep:rf-widgets"]
+code-editor = ["widgets", "rf-widgets/code-editor"]
+# Language servers for the code editor (rf-lsp).
+lsp = ["code-editor", "dep:rf-lsp"]
+# The profiler and the inspector (RF_APP_PROFILER_BIT).
+tools = ["rf-app/tools"]
+accessibility = ["renderfi/accessibility", "rf-app/accessibility"]
+# The features of renderfi, under the same names.
+sandbox = ["renderfi/sandbox"]
+components = ["renderfi/components"]
+default-fonts = ["renderfi/default-fonts"]
+bidi = ["renderfi/bidi"]
+color-emoji = ["renderfi/color-emoji"]
+system-fonts = ["renderfi/system-fonts"]
+html-preset = ["renderfi/html-preset"]
+inspect = ["renderfi/inspect"]
+animations = ["renderfi/animations"]
+images = ["renderfi/images"]
+jpeg = ["renderfi/jpeg"]
+webp = ["renderfi/webp"]
+gif = ["renderfi/gif"]
+tiff = ["renderfi/tiff"]
+bmp = ["renderfi/bmp"]
+ico = ["renderfi/ico"]
+tga = ["renderfi/tga"]
+qoi = ["renderfi/qoi"]
+psd = ["renderfi/psd"]
+hdr = ["renderfi/hdr"]
+dds = ["renderfi/dds"]
+
 [dependencies]
-renderfi = { path = "../renderfi" }
-rf-widgets = { path = "../rf-widgets" }
+renderfi = { path = "../renderfi", default-features = false }
+rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "node-graph", "skins"], optional = true }
 rf-trace = { path = "../rf-trace" }
 rf-util = { path = "../rf-util" }
-rf-lsp = { path = "../rf-lsp" }
-rf-app = { path = "../rf-app" }
+rf-lsp = { path = "../rf-lsp", optional = true }
+rf-app = { path = "../rf-app", default-features = false }
 rf-platform = { path = "../rf-platform" }
 
 [dev-dependencies]

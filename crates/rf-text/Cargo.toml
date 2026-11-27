@@ -4,4 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["bidi", "color-emoji", "system-fonts"]
+# Right-to-left and mixed text (the UAX #9 tables) and Arabic joining
+# forms. Without it all text is laid out left to right.
+bidi = []
+# Colour glyphs (COLR, CBDT, sbix, SVG fonts). Without it colour fonts
+# draw their outlines in the text colour.
+color-emoji = []
+# The fonts installed on the system, for fallback and for families asked
+# for by name. Without it only the fonts the app adds are used.
+system-fonts = []
+
 [dependencies]

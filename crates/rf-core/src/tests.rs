@@ -122,6 +122,52 @@ fn remote_transactions_from_threads() {
     }
 }
 
+/// Transactions take node ids from a block per thread: ids from many
+/// threads never collide, stale handles stay stale, and the ids a thread
+/// did not use are free again when it ends.
+#[test]
+fn node_ids_come_in_blocks_per_thread() {
+    use std::collections::HashSet;
+    let mut ctx = Context::new();
+    let root = ctx.create("box").unwrap();
+    ctx.set_root(root).unwrap();
+    let remote = ctx.remote();
+    let handles: Vec<_> = (0..6)
+        .map(|_| {
+            let remote = remote.clone();
+            std::thread::spawn(move || {
+                let mut ids = Vec::new();
+                for _ in 0..100 {
+                    let mut tx = remote.transaction();
+                    let n = tx.create("box");
+                    assert!(remote.is_live(n), "an id is valid at once");
+                    tx.append_child(root, n);
+                    tx.commit();
+                    ids.push(n);
+                }
+                ids
+            })
+        })
+        .collect();
+    let ids: Vec<NodeId> = handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
+    assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 600, "no id twice");
+    ctx.apply_pending();
+    assert!(ctx.take_errors().is_empty());
+    assert_eq!(ctx.node(root).unwrap().children.len(), 600);
+    // a destroyed node's handle is stale, as before
+    let gone = ids[0];
+    ctx.destroy(gone).unwrap();
+    assert!(!remote.is_live(gone));
+    assert_eq!(ctx.set(gone, "width", 3.0), Err(Error::InvalidHandle));
+    // the threads ended: the ids of their blocks (two of 64 each) they did
+    // not use are free again, so new nodes take those slots
+    let reserved = 1 + 6 * 128;
+    for _ in 0..6 * 28 - 1 {
+        let n = ctx.create("box").unwrap();
+        assert!(n.index().unwrap() < reserved, "a slot of a block came back");
+    }
+}
+
 #[test]
 fn queued_errors_are_reported_not_fatal() {
     let mut ctx = Context::new();

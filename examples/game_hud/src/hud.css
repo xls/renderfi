@@ -1,0 +1,65 @@
+/* The look of the HUD. Everything is plain CSS: change it while the game
+   runs with RF_ASSETS_DIR, or swap the whole file for another theme. */
+:root {
+  --hud-fg: #e8ecf2;
+  --hud-dim: #8b95a5;
+  --hud-panel: #0b0f16b0;
+  --hud-line: #ffffff30;
+  --health: #e5484d;
+  --health-low: #ff9f1a;
+  --dial-fill: #3d7bd9;
+  --dial-ready: #52d273;
+  --dial-track: #0b0f16c0;
+}
+
+#hud { width: 100%; height: 100%; color: var(--hud-fg); font-size: 14 }
+#scene { position: absolute; left: 0; top: 0; width: 100%; height: 100% }
+
+.top { position: absolute; left: 16; right: 16; top: 16; flex-direction: row; justify-content: space-between }
+.bottom { position: absolute; left: 16; right: 16; bottom: 16; flex-direction: row; justify-content: space-between; align-items: flex-end }
+
+.caption { color: var(--hud-dim); font-size: 11; font-weight: bold }
+.value { color: var(--hud-fg); font-size: 14 }
+.big { font-size: 34; font-weight: bold }
+
+/* health bar: the game sets the width of .fill */
+.health { width: 260; gap: 4; padding: 10; border-radius: 6; background-color: var(--hud-panel) }
+.bar { height: 12; border-radius: 6; background-color: #ffffff18; overflow: hidden }
+.fill { width: 100%; height: 100%; border-radius: 6; background-color: var(--health); transition: width 0.25s ease-out }
+.fill.low { background-color: var(--health-low) }
+
+/* minimap frame: the game moves the dot */
+.minimap { width: 120; height: 120; border-radius: 60; border: 2 solid var(--hud-line); background-color: var(--hud-panel); align-items: center }
+.map-ring { position: absolute; left: 30; top: 30; width: 56; height: 56; border-radius: 28; border: 1 solid var(--hud-line) }
+.dot { position: absolute; width: 8; height: 8; border-radius: 4; background-color: var(--dial-ready) }
+
+/* abilities: three cooldown dials (the HUD's own native widget) */
+.abilities { flex-direction: row; gap: 10; padding: 10; border-radius: 6; background-color: var(--hud-panel) }
+cooldown-dial { width: 44; height: 44; font-size: 15; font-weight: bold }
+
+/* inventory grid: 4 by 2 */
+.inventory { width: 248; flex-direction: row; flex-wrap: wrap; gap: 6; padding: 10; border-radius: 6; background-color: var(--hud-panel) }
+.slot { width: 52; height: 40; border-radius: 4; border: 1 solid var(--hud-line); background-color: #ffffff10; align-items: center; justify-content: center; font-size: 11 }
+.slot.empty { background-color: transparent }
+.slot.selected { border: 2 solid var(--dial-fill) }
+
+.ammo { flex-direction: row; align-items: baseline; gap: 6; padding: 10; border-radius: 6; background-color: var(--hud-panel) }
+.ammo.empty .big { color: var(--health) }
+
+/* damage numbers: made by the game, float up and fade out */
+#damage-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none }
+.damage { position: absolute; color: #ffd35c; font-size: 22; font-weight: bold; animation: rise 0.9s ease-out forwards }
+.damage.crit { color: #ff5c5c; font-size: 30 }
+@keyframes rise {
+  from { transform: translate(0, 0) scale(1.2); opacity: 1 }
+  to { transform: translate(0, -60) scale(0.9); opacity: 0 }
+}
+
+/* pause menu */
+.pause { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background-color: #00000090; align-items: center; justify-content: center }
+.pause.hidden { display: none }
+.menu { width: 280; gap: 8; padding: 20; border-radius: 10; background-color: #141a24f0; border: 1 solid var(--hud-line) }
+.title { font-size: 24; font-weight: bold; align-self: center; margin-bottom: 8 }
+.item { padding: 10 14; border-radius: 6; background-color: #ffffff10; cursor: pointer; transition: background-color 0.12s }
+.item:hover { background-color: var(--dial-fill) }
+.hint { color: var(--hud-dim); font-size: 11; margin-top: 8; align-self: center }

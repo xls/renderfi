@@ -266,7 +266,8 @@ impl Bridge {
     /// Starts the bridge for this OS. `wake` is called from the bridge's
     /// threads when there is something for the UI thread (a request, or a
     /// screen reader started); it should wake the event loop (with
-    /// rf-platform: `Waker::wake`).
+    /// rf-platform: `Waker::wake`). Without the `bridge` feature this is
+    /// [`Bridge::off`].
     pub fn start(options: Options, wake: impl Fn() + Send + Sync + 'static) -> Bridge {
         let off = match std::env::var("RF_ACCESSIBILITY").as_deref() {
             Ok("0") => true,
@@ -275,7 +276,8 @@ impl Bridge {
         };
         let force = options.force || std::env::var("RF_ACCESSIBILITY").as_deref() == Ok("1");
         let mut b = Bridge::with_wake(Arc::new(wake), &options);
-        if !off {
+        // (without the `bridge` feature the OS code is left out)
+        if cfg!(feature = "bridge") && !off {
             b.post = backend::start(Options { force, ..options }, b.link.clone());
         }
         b

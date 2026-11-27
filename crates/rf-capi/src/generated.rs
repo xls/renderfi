@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, c_void};
 
-pub const RF_HEADER_VERSION: u32 = 0x00002008; // 0.2.8
+pub const RF_HEADER_VERSION: u32 = 0x00002009; // 0.2.9
 
 /// 0 = false, 1 = true
 pub type RfBool32 = u32;
@@ -109,6 +109,8 @@ pub const RF_ERROR_INTERNAL: RfResult = -11;
 pub const RF_ERROR_PARSE: RfResult = -12;
 /// Called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback.
 pub const RF_ERROR_BUSY: RfResult = -13;
+/// The library was built without the Cargo feature this function needs (a slim build); rfGetFeatures says what is in.
+pub const RF_ERROR_FEATURE_NOT_PRESENT: RfResult = -14;
 
 /// Identifies extensible structs (sType).
 pub type RfStructureType = i32;
@@ -1155,6 +1157,59 @@ pub struct RfExtensionProperties {
     pub specVersion: u32,
 }
 
+/// The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT.
+pub type RfFeatureFlags = u32;
+/// rf-widgets: rfEnableWidgets, the data grid (feature widgets).
+pub const RF_FEATURE_WIDGETS_BIT: RfFeatureFlags = 1;
+/// The code editor: the rfCodeEditor functions (feature code-editor).
+pub const RF_FEATURE_CODE_EDITOR_BIT: RfFeatureFlags = 2;
+/// Language servers for the code editor (feature lsp).
+pub const RF_FEATURE_LANGUAGE_SERVER_BIT: RfFeatureFlags = 4;
+/// The profiler and the inspector of RF_APP_PROFILER_BIT (feature tools).
+pub const RF_FEATURE_TOOLS_BIT: RfFeatureFlags = 8;
+/// Screen readers: the accessibility tree and the bridge of the OS (feature accessibility).
+pub const RF_FEATURE_ACCESSIBILITY_BIT: RfFeatureFlags = 16;
+/// Documents that are not trusted: rfLoadDocument (feature sandbox).
+pub const RF_FEATURE_SANDBOX_BIT: RfFeatureFlags = 32;
+/// Markup components: rfLoadComponents, <component> (feature components).
+pub const RF_FEATURE_COMPONENTS_BIT: RfFeatureFlags = 64;
+/// The HTML preset (feature html-preset).
+pub const RF_FEATURE_HTML_PRESET_BIT: RfFeatureFlags = 128;
+/// Source positions of nodes and rules for tools (feature inspect).
+pub const RF_FEATURE_INSPECT_BIT: RfFeatureFlags = 256;
+/// CSS transition and animation (feature animations).
+pub const RF_FEATURE_ANIMATIONS_BIT: RfFeatureFlags = 512;
+/// Right-to-left and mixed text, Arabic joining (feature bidi). Without it text is left to right.
+pub const RF_FEATURE_BIDI_BIT: RfFeatureFlags = 1024;
+/// Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour.
+pub const RF_FEATURE_COLOR_EMOJI_BIT: RfFeatureFlags = 2048;
+/// The fonts installed on the system (feature system-fonts).
+pub const RF_FEATURE_SYSTEM_FONTS_BIT: RfFeatureFlags = 4096;
+/// The bundled Noto Sans fonts (feature default-fonts).
+pub const RF_FEATURE_DEFAULT_FONTS_BIT: RfFeatureFlags = 8192;
+/// JPEG images. PNG is always in.
+pub const RF_FEATURE_JPEG_BIT: RfFeatureFlags = 16384;
+/// WebP images.
+pub const RF_FEATURE_WEBP_BIT: RfFeatureFlags = 32768;
+/// GIF images.
+pub const RF_FEATURE_GIF_BIT: RfFeatureFlags = 65536;
+/// TIFF images.
+pub const RF_FEATURE_TIFF_BIT: RfFeatureFlags = 131072;
+/// BMP images.
+pub const RF_FEATURE_BMP_BIT: RfFeatureFlags = 262144;
+/// ICO and CUR images.
+pub const RF_FEATURE_ICO_BIT: RfFeatureFlags = 524288;
+/// TGA images.
+pub const RF_FEATURE_TGA_BIT: RfFeatureFlags = 1048576;
+/// QOI images.
+pub const RF_FEATURE_QOI_BIT: RfFeatureFlags = 2097152;
+/// PSD images.
+pub const RF_FEATURE_PSD_BIT: RfFeatureFlags = 4194304;
+/// Radiance HDR images.
+pub const RF_FEATURE_HDR_BIT: RfFeatureFlags = 8388608;
+/// DDS textures.
+pub const RF_FEATURE_DDS_BIT: RfFeatureFlags = 16777216;
+
 /// Which renderer the windows of an app use.
 pub type RfRendererPreference = i32;
 /// The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one.
@@ -1617,6 +1672,7 @@ pub type PFN_rfSetNodeUserData = unsafe extern "C" fn(RfContext, RfNode, *mut c_
 pub type PFN_rfGetNodeUserData = unsafe extern "C" fn(RfContext, RfNode, *mut *mut c_void) -> RfResult;
 pub type PFN_rfApplyCommands = unsafe extern "C" fn(RfContext, *const RfCommand, u32, *mut RfNode) -> RfResult;
 pub type PFN_rfGetProcAddress = unsafe extern "C" fn(*const c_char, usize) -> RfVoidFunction;
+pub type PFN_rfGetFeatures = unsafe extern "C" fn(*mut RfFeatureFlags) -> RfResult;
 pub type PFN_rfEnumerateExtensions = unsafe extern "C" fn(*mut u32, *mut RfExtensionProperties) -> RfResult;
 pub type PFN_rfCreateApp = unsafe extern "C" fn(*const RfAppCreateInfo, *mut RfApp) -> RfResult;
 pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
@@ -1658,6 +1714,183 @@ pub type PFN_rfLanguageServerSetWakeCallback = unsafe extern "C" fn(RfContext, R
 pub type PFN_rfCodeEditorStartLanguageServer = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
 pub type PFN_rfCodeEditorStopLanguageServer = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfCodeEditorGetLanguageServerStatus = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
+
+// ---- functions of rf-capi features that are off ----
+
+/// Without the `sandbox` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "sandbox"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadDocument(_: RfContext, _: RfNode, _: *const RfDocumentInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `sandbox` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "sandbox"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfUnloadDocument(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `sandbox` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "sandbox"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetDocument(_: RfContext, _: RfNode, _: *mut RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `components` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "components"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadComponents(_: RfContext, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `components` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "components"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadComponentsFile(_: RfContext, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `components` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "components"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfEnumerateComponents(_: RfContext, _: *mut u32, _: *mut RfTypeId) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `accessibility` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "accessibility"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDumpAccessibility(_: RfContext, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfEnableWidgets(_: RfContext) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDataGridSetColumnTemplate(_: RfContext, _: RfNode, _: u32, _: *const c_char, _: usize, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorRegister(_: RfContext) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorSetText(_: RfContext, _: RfNode, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorGetText(_: RfContext, _: RfNode, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorSetLanguage(_: RfContext, _: RfNode, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorSetDiagnostics(_: RfContext, _: RfNode, _: *const RfCodeDiagnostic, _: u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorSetMarkers(_: RfContext, _: RfNode, _: *const RfCodeMarker, _: u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorSetFoldRanges(_: RfContext, _: RfNode, _: *const RfCodeFoldRange, _: u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorFold(_: RfContext, _: RfNode, _: u32, _: RfBool32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorPaste(_: RfContext, _: RfNode, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorApplyEdits(_: RfContext, _: RfNode, _: *const RfCodeTextEdit, _: u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorNextEvent(_: RfContext, _: RfNode, _: *mut RfCodeEvent) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `lsp` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "lsp"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLanguageServerConfigure(_: RfContext, _: *const c_char, _: usize, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `lsp` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "lsp"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLanguageServerSetWakeCallback(_: RfContext, _: RfWakeFn, _: *mut c_void) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `lsp` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "lsp"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorStartLanguageServer(_: RfContext, _: RfNode, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `lsp` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "lsp"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorStopLanguageServer(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `lsp` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "lsp"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorGetLanguageServerStatus(_: RfContext, _: RfNode, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
 
 /// Compile-time check that every exported function matches the spec exactly.
 /// Invoke once in the crate that defines the `#[unsafe(no_mangle)] extern "C"` functions.
@@ -1800,6 +2033,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetNodeUserData = rfGetNodeUserData;
         const _: $crate::generated::PFN_rfApplyCommands = rfApplyCommands;
         const _: $crate::generated::PFN_rfGetProcAddress = rfGetProcAddress;
+        const _: $crate::generated::PFN_rfGetFeatures = rfGetFeatures;
         const _: $crate::generated::PFN_rfEnumerateExtensions = rfEnumerateExtensions;
         const _: $crate::generated::PFN_rfCreateApp = rfCreateApp;
         const _: $crate::generated::PFN_rfDestroyApp = rfDestroyApp;
@@ -1909,6 +2143,7 @@ macro_rules! rf_proc_table {
             ("rfGetComputedValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetComputedValue, unsafe extern "C" fn()>(rfGetComputedValue) })),
             ("rfGetDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetDocument, unsafe extern "C" fn()>(rfGetDocument) })),
             ("rfGetEventInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetEventInfo, unsafe extern "C" fn()>(rfGetEventInfo) })),
+            ("rfGetFeatures", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFeatures, unsafe extern "C" fn()>(rfGetFeatures) })),
             ("rfGetFirstChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFirstChild, unsafe extern "C" fn()>(rfGetFirstChild) })),
             ("rfGetImeArea", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetImeArea, unsafe extern "C" fn()>(rfGetImeArea) })),
             ("rfGetLastChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetLastChild, unsafe extern "C" fn()>(rfGetLastChild) })),
@@ -2170,6 +2405,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetNodeUserData", "owner"),
     ("rfApplyCommands", "any"),
     ("rfGetProcAddress", "free"),
+    ("rfGetFeatures", "free"),
     ("rfEnumerateExtensions", "free"),
     ("rfCreateApp", "free"),
     ("rfDestroyApp", "owner"),

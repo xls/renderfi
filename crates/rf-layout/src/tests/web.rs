@@ -24,7 +24,7 @@ fn order_places_grid_items() {
     let mut t = Tree::default();
     let a = t.leaf(height(10.0));
     let b = t.leaf(Style { order: -1, ..height(10.0) });
-    let grid = Style { display: Display::Grid, grid_template_columns: vec![TrackSize::Px(50.0), TrackSize::Px(50.0)], ..s() };
+    let grid = Style { display: Display::Grid, grid: Some(Box::new(GridTemplate { columns: vec![TrackSize::Px(50.0), TrackSize::Px(50.0)], ..GridTemplate::DEFAULT })), ..s() };
     let root = t.node(grid, &[a, b]);
     t.run(root, Definite(100.0), W);
     assert_eq!((t.layout(b).rect.x, t.layout(a).rect.x), (0.0, 50.0));
@@ -77,7 +77,7 @@ fn baseline_in_a_column_or_a_grid_is_the_start() {
     assert_rect(&t, a, 0.0, 0.0, 32.0, 16.0);
     assert_rect(&t, b, 0.0, 16.0, 32.0, 16.0);
     let c = t.text(s(), 4, 4);
-    let grid = Style { display: Display::Grid, grid_template_rows: vec![TrackSize::Px(50.0)], align_items: AlignItems::Baseline, ..s() };
+    let grid = Style { display: Display::Grid, grid: Some(Box::new(GridTemplate { rows: vec![TrackSize::Px(50.0)], ..GridTemplate::DEFAULT })), align_items: AlignItems::Baseline, ..s() };
     let g = t.node(grid, &[c]);
     t.run(g, Definite(100.0), W);
     assert_eq!((t.layout(c).rect.y, t.layout(c).rect.height), (0.0, 16.0));

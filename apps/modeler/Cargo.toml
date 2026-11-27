@@ -12,6 +12,8 @@ rf-bundle = { path = "../../crates/rf-bundle" }
 [dependencies]
 renderfi = { path = "../../crates/renderfi" }
 rf-render = { path = "../../crates/rf-render" }
+# the mesh model, the edit tools and the file formats: app code, not framework
+mesh = { package = "modeler-mesh", path = "crates/mesh" }
 rf-widgets = { path = "../../crates/rf-widgets" }
 rf-timeline = { path = "../../crates/rf-timeline" }
 rf-platform = { path = "../../crates/rf-platform" }

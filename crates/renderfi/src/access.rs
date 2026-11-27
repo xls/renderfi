@@ -128,7 +128,11 @@ impl AccessNode {
 
 impl Ui {
     /// The accessibility tree of the last update (call `update` first).
+    /// Always `None` without the `accessibility` feature.
     pub fn accessibility_tree(&self) -> Option<AccessNode> {
+        if !cfg!(feature = "accessibility") {
+            return None;
+        }
         rf_trace::zone!("ui.accessibility");
         let root = self.ctx.root()?;
         let active = self.active_descendant();
@@ -271,7 +275,7 @@ impl Ui {
         let scope = self.modal_scope();
         {
             // (a node a native widget placed may be cut away whole: out of view)
-            let cut = |l: &crate::NodeLayout| l.clip.is_some_and(|k| !(k.x < l.rect.width && k.y < l.rect.height && k.x + k.width > 0.0 && k.y + k.height > 0.0));
+            let cut = |l: &crate::NodeLayout| l.clip().is_some_and(|k| !(k.x < l.rect.width && k.y < l.rect.height && k.x + k.width > 0.0 && k.y + k.height > 0.0));
             let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span && !l.inert && !cut(l));
             let outside = scope.is_some_and(|s| !self.in_scope(c) && !self.ctx.tree().is_ancestor(c, s));
             if !visible || outside {
