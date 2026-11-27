@@ -1452,6 +1452,30 @@ fn height_transitions_to_and_from_auto() {
     assert_eq!(h(&ui), 80.0, "auto again after the transition");
 }
 
+#[test]
+fn a_size_moving_to_auto_is_measured_with_the_end_of_the_other_moves() {
+    // the padding grows while the height slides open: the end height must
+    // hold the end padding, or the slide stops short and jumps at the end
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("a", ".body { flex-shrink: 0; overflow: hidden; padding: 10 0; transition: height 100ms linear, padding 100ms linear }
+        .body.closed { height: 0; padding: 0 } .row { height: 20; flex-shrink: 0 }").unwrap();
+    let root = ui.load_markup(r#"<box style="flex-direction: column"><box id="b" class="body closed" style="flex-direction: column"><box class="row"/><box class="row"/></box></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let b = ui.find("b").unwrap();
+    ui.set_time(0.0);
+    ui.update(100.0, 200.0);
+    ui.toggle_class(b, "closed").unwrap();
+    let mut last = 0.0;
+    for i in 0..=12 {
+        ui.set_time(i as f64 * 0.01);
+        ui.update(100.0, 200.0);
+        let h = ui.layout(b).unwrap().rect.height;
+        assert!(h >= last && h - last <= 6.01, "frame {i}: {last} then {h}");
+        last = h;
+    }
+    assert_eq!(last, 60.0, "two rows and the padding");
+}
+
 // ---- boxes in text (inline-block) ---------------------------------------------
 
 const INLINE_CSS: &str = "text { font-size: 16; color: #ffffff }

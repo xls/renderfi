@@ -577,7 +577,7 @@ Things to know:
 `transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)` and `steps(n)`.
 
 Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `filter`, `backdrop-filter`, `clip-path`.
-`px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`.
+`px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`. A size that goes to `auto` is measured once, when the transition starts, with the end values of every transition that runs then: a body that slides open while its `padding` grows ends at its full height, without a jump.
 
 ```css
 .btn { background-color: #383b42; transition: background-color 150ms ease-out }

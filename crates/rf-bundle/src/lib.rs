@@ -22,8 +22,14 @@
 //! | - raw length   | u32      | size after decoding                           |
 //! | - stored length| u32      | size in the archive                           |
 //! | data           | bytes    | all blobs, in index order, no gaps            |
+//!
+//! A signed archive has a 72 byte trailer after the data (see [`sign`]):
+//! an app that embeds a public key loads it with [`Bundle::from_signed_rfb`].
 
 pub mod deflate;
+pub mod ed25519;
+pub mod sha512;
+pub mod sign;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -92,6 +98,14 @@ impl Bundle {
     /// Use a static `.rfb` archive (for example from `include_bytes!`).
     pub fn from_static_rfb(bytes: &'static [u8]) -> Result<Bundle, String> {
         Self::archive(Cow::Borrowed(bytes))
+    }
+
+    /// Use an owned `.rfb` archive only when it is signed with the secret
+    /// key of `public` (made by `rf-bundle sign`). Nothing of the file is
+    /// parsed before the signature is checked.
+    pub fn from_signed_rfb(bytes: Vec<u8>, public: &sign::PublicKey) -> Result<Bundle, String> {
+        sign::verify_rfb(&bytes, public)?;
+        Self::archive(Cow::Owned(bytes))
     }
 
     fn archive(buf: Cow<'static, [u8]>) -> Result<Bundle, String> {
@@ -238,6 +252,8 @@ impl<'a> Reader<'a> {
 
 /// Parse and check an archive index. Records come back sorted by path.
 fn parse(bytes: &[u8]) -> Result<Vec<Rec>, String> {
+    // the trailer of a signed archive is not part of the data
+    let bytes = sign::split_signature(bytes).0;
     if bytes.get(..4) != Some(MAGIC) {
         return Err("not an .rfb archive (bad magic)".into());
     }

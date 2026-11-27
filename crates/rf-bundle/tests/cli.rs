@@ -113,3 +113,44 @@ fn errors() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("Usage:"));
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn keygen_sign_verify() {
+    let d = temp_dir("sign");
+    let src = d.join("ui");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("main.rfml"), "<box/>").unwrap();
+    let rfb = d.join("ui.rfb");
+    assert!(run(&["pack", s(&src), "-o", s(&rfb)]).status.success());
+
+    let name = d.join("app");
+    let out = run(&["keygen", "-o", s(&name)]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let (key, public) = (d.join("app.key"), d.join("app.pub"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&key).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "the secret key is for the user only");
+    }
+    // a second keygen does not replace the key
+    assert!(!run(&["keygen", "-o", s(&name)]).status.success());
+
+    // not signed yet
+    assert!(!run(&["verify", s(&rfb), "--pub", s(&public)]).status.success());
+    assert!(run(&["sign", s(&rfb), "--key", s(&key)]).status.success());
+    assert!(run(&["verify", s(&rfb), "--pub", s(&public)]).status.success());
+    // the key as hex works too, and list still reads the signed file
+    let hex = std::fs::read_to_string(&public).unwrap();
+    assert!(run(&["verify", s(&rfb), "--pub", hex.trim()]).status.success());
+    assert!(run(&["list", s(&rfb)]).status.success());
+
+    // one changed byte
+    let mut bytes = std::fs::read(&rfb).unwrap();
+    bytes[10] ^= 1;
+    std::fs::write(&rfb, &bytes).unwrap();
+    let out = run(&["verify", s(&rfb), "--pub", s(&public)]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("signature"));
+    let _ = std::fs::remove_dir_all(&d);
+}

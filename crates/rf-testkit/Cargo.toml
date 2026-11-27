@@ -8,4 +8,5 @@ description = "A headless UI test driver for renderfi apps: locators, input, wai
 [dependencies]
 renderfi = { path = "../renderfi" }
 rf-layout = { path = "../rf-layout" }
+rf-render = { path = "../rf-render" }
 rf-widgets = { path = "../rf-widgets" }

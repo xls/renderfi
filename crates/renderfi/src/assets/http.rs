@@ -6,7 +6,7 @@
 //! Windows). Apps with their own HTTP/TLS stack implement an async
 //! [`super::AssetSource`] instead and pass it to `Ui::set_url_source`.
 
-use super::{AssetSink, AssetSource};
+use super::{AssetSink, AssetSource, FetchCheck};
 use crate::pool::Pool;
 use std::borrow::Cow;
 use std::time::Duration;
@@ -74,6 +74,16 @@ impl AssetSource for HttpAssets {
     }
 
     fn request(&self, path: &str, sink: AssetSink) {
+        self.start(path, None, sink);
+    }
+
+    fn request_checked(&self, path: &str, check: FetchCheck, sink: AssetSink) {
+        self.start(path, Some(check), sink);
+    }
+}
+
+impl HttpAssets {
+    fn start(&self, path: &str, check: Option<FetchCheck>, sink: AssetSink) {
         let url = path.to_string();
         let (timeout, max_bytes, max_redirects, backend) = (self.timeout, self.max_bytes, self.max_redirects, self.backend);
         self.pool.run(move || {
@@ -86,6 +96,10 @@ impl AssetSource for HttpAssets {
             req.max_redirects = max_redirects;
             req.backend = backend;
             req.cancel = Some(sink.cancel_flag());
+            let ask = |hop: rf_http::Hop| check.as_ref().map_or(Ok(()), |c| c(hop));
+            if check.is_some() {
+                req.check = Some(rf_http::Check(&ask));
+            }
             let r = rf_http::get(&req).map(|r| r.body).map_err(|e| e.to_string());
             sink.finish(r);
         });

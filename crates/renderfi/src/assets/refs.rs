@@ -32,7 +32,19 @@ pub(crate) struct SheetSource {
     pub(crate) waiting: HashSet<String>,
     /// Paths whose load was reported (events, actions) already.
     reported: HashSet<String>,
+    /// The sandboxed document these sheets belong to (its container) and
+    /// its style scope (sandbox.rs).
+    doc: Option<(NodeId, u32)>,
+    /// Files whose bytes were counted for the document's CSS limit, and
+    /// the ones that went over it.
+    charged: HashSet<String>,
+    over: HashSet<String>,
 }
+
+/// Includes nest at most this deep in any markup (a file that includes a
+/// file...): a server that answers every include with a new one must not
+/// keep the app loading for ever.
+const MAX_INCLUDE_DEPTH: usize = 32;
 
 /// What a sync include produced, for `on-load` / `on-error` after building.
 pub(crate) struct IncludeNote {
@@ -51,6 +63,10 @@ struct Expander<'a> {
     files: Vec<String>,
     chain: Vec<String>,
     notes: Vec<IncludeNote>,
+    /// The sandboxed document being built, if any.
+    doc: Option<NodeId>,
+    /// How deep the node being copied is (included files add up).
+    depth: usize,
 }
 
 fn attr_str<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
@@ -68,13 +84,20 @@ impl Expander<'_> {
                 self.include(file, node, attrs, parent);
                 return;
             }
-            NodeKind::Element { tag, attrs } if file.is_some_and(is_url) && matches!(tag.as_str(), "image" | "svg") => {
-                // a remote file's images come from its own origin
+            NodeKind::Element { tag, attrs } if (file.is_some_and(is_url) || self.doc.is_some()) && matches!(tag.as_str(), "image" | "svg") => {
+                // a remote file's images come from its own origin; a
+                // sandboxed document's from where its policy allows
                 NodeKind::Element { tag: tag.clone(), attrs: self.rewrite(file, attrs, &["src", "placeholder"]) }
             }
             k => k.clone(),
         };
+        if self.depth >= rf_markup::MAX_DEPTH {
+            // (each file is checked by the parser; includes add up)
+            self.ui.assets_warn(at(file, node.pos, format!("elements are nested more than {} deep with the includes; the rest is left out", rf_markup::MAX_DEPTH)));
+            return;
+        }
         let new = self.push(kind, node.pos, parent);
+        self.depth += 1;
         // the byte spans follow the node (they are spans of its own file)
         if let (Some(from), Some(to)) = (&doc.spans, &mut self.out.spans) {
             to.nodes[new] = rf_markup::NodeSpan { first_attr: to.attrs.len() as u32, ..from.nodes[idx] };
@@ -82,6 +105,16 @@ impl Expander<'_> {
         }
         for &c in &node.children {
             self.copy(doc, file, c, Some(new));
+        }
+        self.depth -= 1;
+    }
+
+    /// The path a reference in `file` means, checked by the rules of the
+    /// markup being built (a sandboxed document has its own).
+    fn resolve(&self, file: Option<&str>, href: &str, kind: crate::sandbox::RefKind) -> Result<String, String> {
+        match self.doc {
+            Some(d) => self.ui.document_resolve(d, file, href, kind),
+            None => resolve(file, href),
         }
     }
 
@@ -104,8 +137,9 @@ impl Expander<'_> {
         for a in out.iter_mut().filter(|a| names.contains(&a.name.as_str())) {
             if let AttrValue::String(v) = &mut a.value
                 && !v.trim_start().starts_with('<')
+                && !v.is_empty()
             {
-                match resolve(file, v) {
+                match self.resolve(file, v, crate::sandbox::RefKind::Image) {
                     Ok(p) => *v = p,
                     Err(e) => {
                         self.ui.assets_warn(at(file, a.pos, e));
@@ -126,7 +160,7 @@ impl Expander<'_> {
             self.ui.assets_warn(at(file, pos, "<include> needs src=\"file.rfml\""));
             return;
         };
-        let path = match resolve(file, src) {
+        let path = match self.resolve(file, src, crate::sandbox::RefKind::Include) {
             Ok(p) => p,
             Err(e) => {
                 self.ui.assets_warn(at(file, pos, format!("<include>: {e}")));
@@ -137,6 +171,12 @@ impl Expander<'_> {
         if self.chain.contains(&path) {
             let e = format!("include cycle: {} -> {path}", self.chain.join(" -> "));
             self.ui.assets_warn(at(file, pos, &e));
+            self.notes.extend(note("on-error", &path, Some(e)));
+            return;
+        }
+        let too_deep = (self.chain.len() >= MAX_INCLUDE_DEPTH).then(|| format!("includes nest more than {MAX_INCLUDE_DEPTH} deep"));
+        if let Some(e) = too_deep.or_else(|| self.ui.document_include(self.chain.len()).err()) {
+            self.ui.assets_warn(at(file, pos, format!("<include src=\"{path}\">: {e}")));
             self.notes.extend(note("on-error", &path, Some(e)));
             return;
         }
@@ -162,7 +202,7 @@ impl Expander<'_> {
             }
         };
         self.files.push(path.clone());
-        let mut sub = match rf_markup::parse_document_with(&text, self.ui.parse_options()) {
+        let mut sub = match self.ui.parse_included(&text, self.depth) {
             Ok(d) => d,
             Err(diags) => {
                 for d in &diags {
@@ -200,7 +240,7 @@ impl Ui {
     /// `doc` came from. Cheap when there is nothing to do.
     pub(crate) fn expand_includes(&mut self, mut doc: Document, file: Option<&str>) -> (Document, Vec<String>, Vec<IncludeNote>) {
         let has_include = doc.nodes.iter().any(|n| n.tag() == Some("include"));
-        let remote = file.is_some_and(is_url);
+        let remote = file.is_some_and(is_url) || self.sandbox.building.is_some();
         if !has_include && !remote {
             // with source positions the nodes know their file
             if let (Some(f), true) = (file, doc.spans.is_some()) {
@@ -214,8 +254,9 @@ impl Ui {
         {
             chain.push(f.to_string());
         }
+        let sandboxed = self.sandbox.building.map(|b| b.doc);
         let out = Document { spans: doc.spans.as_ref().map(|_| Default::default()), ..Document::default() };
-        let mut x = Expander { ui: self, out, included_sheets: Vec::new(), files: Vec::new(), chain, notes: Vec::new() };
+        let mut x = Expander { ui: self, out, included_sheets: Vec::new(), files: Vec::new(), chain, notes: Vec::new(), doc: sandboxed, depth: 0 };
         x.out.files.push((0, file.unwrap_or_default().to_string()));
         for &r in &doc.roots {
             x.copy(&doc, file, r, None);
@@ -251,7 +292,19 @@ impl Ui {
                 continue;
             }
             self.set_loading(node, true);
-            match self.assets.fetch(&path, Waiter::Include { node, chain: chain.clone() }) {
+            // an include of a sandboxed document follows its policy; one
+            // of a remote file stays on that file's origin (redirects too)
+            let check = match self.document_for(node) {
+                Some(d) => match self.document_resolve(d, None, &path, crate::sandbox::RefKind::Include) {
+                    Ok(_) => self.document_fetch_check(d, crate::sandbox::RefKind::Include),
+                    Err(e) => {
+                        self.include_arrived(node, &path, chain.clone(), Err(&e));
+                        continue;
+                    }
+                },
+                None => chain.last().filter(|r| is_url(r)).map(|r| crate::sandbox::same_origin_check(r)),
+            };
+            match self.assets.fetch_with(&path, Waiter::Include { node, chain: chain.clone() }, check) {
                 Got::Now(b) => self.include_arrived(node, &path, chain.clone(), Ok(&b)),
                 Got::Later => {}
                 Got::Err(e) => self.include_arrived(node, &path, chain.clone(), Err(&e)),
@@ -286,12 +339,38 @@ impl Ui {
 
     /// Build markup `text` from file `path` as children of `parent`.
     fn build_file_into(&mut self, parent: NodeId, text: &str, path: &str) -> Result<(), String> {
+        if self.sandbox.active() && self.document_for(parent).is_some() {
+            // an include of a sandboxed document: built under its policy
+            return self.build_document_file(parent, text, Some(path));
+        }
         let mut doc = rf_markup::parse_document_with(text, self.parse_options()).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
         self.take_components(&mut doc, Some(path)).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
-        let mut chain = self.assets.chain.clone();
-        chain.push(path.to_string());
-        self.assets.chain = chain;
-        let (doc, _files, notes) = self.expand_includes(doc, Some(path));
+        self.build_parsed_into(parent, doc, Some(path))
+    }
+
+    /// Build parsed markup (from `file`) as children of `parent`.
+    pub(crate) fn build_parsed_into(&mut self, parent: NodeId, doc: Document, file: Option<&str>) -> Result<(), String> {
+        let path = file.unwrap_or("document");
+        if let Some(f) = file {
+            let mut chain = self.assets.chain.clone();
+            chain.push(f.to_string());
+            self.assets.chain = chain;
+        }
+        // how deep the new nodes are in the tree (the nesting limit)
+        let mut depth = 1;
+        let mut cur = self.ctx.node(parent).and_then(|n| n.parent);
+        while let Some(p) = cur {
+            depth += 1;
+            cur = self.ctx.node(p).and_then(|n| n.parent);
+        }
+        let outer_depth = std::mem::replace(&mut self.sandbox.depth, depth);
+        let r = self.build_parsed_at(parent, doc, file, path);
+        self.sandbox.depth = outer_depth;
+        r
+    }
+
+    fn build_parsed_at(&mut self, parent: NodeId, doc: Document, file: Option<&str>, path: &str) -> Result<(), String> {
+        let (doc, _files, notes) = self.expand_includes(doc, file);
         let doc = Arc::new(doc);
         let (mut errors, mut created, mut roots) = (Vec::new(), Vec::new(), Vec::new());
         for r in doc.roots.clone() {
@@ -311,7 +390,7 @@ impl Ui {
         for n in roots {
             let _ = self.ctx.append_child(parent, n);
         }
-        self.markup_sheets(format!("include:{:x}", parent.0), doc.stylesheets.clone(), Some(path), parent);
+        self.markup_sheets(format!("include:{:x}", parent.0), doc.stylesheets.clone(), file, parent);
         self.finish_includes(parent, notes);
         Ok(())
     }
@@ -320,21 +399,37 @@ impl Ui {
 
     /// The stylesheets of markup (from `<style>` and `<link>`) into slot
     /// `slot`. Without links this is a plain merge (as it always was).
-    pub(crate) fn markup_sheets(&mut self, slot: String, sheets: Vec<Stylesheet>, file: Option<&str>, owner: NodeId) {
+    pub(crate) fn markup_sheets(&mut self, slot: String, mut sheets: Vec<Stylesheet>, file: Option<&str>, owner: NodeId) {
         if sheets.is_empty() {
             return;
         }
+        // the sheets of a sandboxed document: checked, and with its scope
+        let doc = self.sandbox.building.and_then(|b| Some((b.doc, self.sandbox.doc(b.doc)?.scope)));
+        if let Some((container, _)) = doc {
+            self.document_slot(container, &slot);
+            for s in &mut sheets {
+                self.sanitize_document_sheet(container, s, file);
+            }
+        }
         if sheets.iter().all(|s| s.imports.is_empty()) {
-            let mut merged = Stylesheet::default();
+            let mut merged = Stylesheet { scope: doc.map_or(0, |d| d.1), ..Default::default() };
             for s in &sheets {
                 merged.append(s, file);
             }
             self.put_stylesheet(&slot, merged);
             return;
         }
-        let src = SheetSource { referrer: file.map(str::to_string), sheets, owner: Some(owner), ..Default::default() };
+        let src = SheetSource { referrer: file.map(str::to_string), sheets, owner: Some(owner), doc, ..Default::default() };
         self.assets.sheets.insert(slot.clone(), src);
         self.assemble(&slot);
+    }
+
+    /// Drop from a document's sheet what its policy does not allow, with warnings.
+    fn sanitize_document_sheet(&mut self, container: NodeId, sheet: &mut Stylesheet, file: Option<&str>) {
+        let Some(policy) = self.sandbox.doc(container).map(|d| d.policy.clone()) else { return };
+        for w in crate::sandbox::sanitize_sheet(&policy, sheet) {
+            self.assets_warn(format!("{}:{w}", file.unwrap_or("document")));
+        }
     }
 
     /// A stylesheet given in code: with `@import`s it is put together from
@@ -369,7 +464,7 @@ impl Ui {
     /// Put slot `slot` together from its parts and use it.
     pub(crate) fn assemble(&mut self, slot: &str) {
         let Some(mut src) = self.assets.sheets.remove(slot) else { return };
-        let mut out = Stylesheet::default();
+        let mut out = Stylesheet { scope: src.doc.map_or(0, |d| d.1), ..Default::default() };
         let mut stack = Vec::new();
         let mut files = Vec::new();
         let (sheets, referrer) = (std::mem::take(&mut src.sheets), src.referrer.clone());
@@ -387,7 +482,11 @@ impl Ui {
     #[allow(clippy::too_many_arguments)]
     fn add_sheet(&mut self, slot: &str, src: &mut SheetSource, sheet: &Stylesheet, referrer: Option<&str>, stack: &mut Vec<String>, out: &mut Stylesheet, files: &mut Vec<String>) {
         for imp in &sheet.imports {
-            let path = match resolve(referrer, &imp.href) {
+            let resolved = match src.doc {
+                Some((d, _)) => self.document_resolve(d, referrer, &imp.href, crate::sandbox::RefKind::Style),
+                None => resolve(referrer, &imp.href),
+            };
+            let path = match resolved {
                 Ok(p) => p,
                 Err(e) => {
                     self.assets_warn(at(referrer, imp.pos, format!("@import: {e}")));
@@ -401,7 +500,7 @@ impl Ui {
             }
             let text: Result<Arc<str>, String> = match src.fetched.get(&path) {
                 Some(r) => r.clone(),
-                None => match self.assets.fetch(&path, Waiter::Sheet(slot.to_string())) {
+                None => match self.fetch_sheet(&path, slot, src.doc.map(|d| d.0), referrer) {
                     Got::Now(b) => {
                         if self.assets.is_sync(&path) {
                             files.push(path.clone());
@@ -417,9 +516,24 @@ impl Ui {
             };
             match text {
                 Ok(t) => {
-                    let (part, diags) = rf_markup::parse_stylesheet_with(&t, self.parse_options());
+                    if let Some((d, _)) = src.doc
+                        && src.charged.insert(path.clone())
+                        && !self.document_css_bytes(d, t.len())
+                    {
+                        src.over.insert(path.clone());
+                    }
+                    if src.over.contains(&path) {
+                        let e = "the stylesheets of this document are over its size limit".to_string();
+                        self.assets_warn(at(referrer, imp.pos, format!("{path}: {e}")));
+                        self.link_done(src, imp, &path, Some(&e));
+                        continue;
+                    }
+                    let (mut part, diags) = rf_markup::parse_stylesheet_with(&t, self.parse_options());
                     for d in diags {
                         self.assets_warn(at(Some(&path), d.pos, d.message));
+                    }
+                    if let Some((d, _)) = src.doc {
+                        self.sanitize_document_sheet(d, &mut part, Some(&path));
                     }
                     self.link_done(src, imp, &path, None);
                     stack.push(path.clone());
@@ -433,6 +547,17 @@ impl Ui {
             }
         }
         out.append(sheet, referrer);
+    }
+
+    /// Get a stylesheet file. For a sandboxed document, and for a file
+    /// that a remote sheet imports, the request carries a check (redirects
+    /// must follow the same rules as the URL).
+    fn fetch_sheet(&mut self, path: &str, slot: &str, doc: Option<NodeId>, referrer: Option<&str>) -> Got {
+        let check = match doc {
+            Some(d) => self.document_fetch_check(d, crate::sandbox::RefKind::Style),
+            None => referrer.filter(|r| is_url(r)).map(crate::sandbox::same_origin_check),
+        };
+        self.assets.fetch_with(path, Waiter::Sheet(slot.to_string()), check)
     }
 
     /// Report a `<link>`'s or import's file once: its action and event.

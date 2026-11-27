@@ -54,14 +54,19 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 |---|---|
 | Widget pack 1, docking, tree-view, timeline, native widgets | done |
 | Markup components: `<component>` with typed props, `{prop}` bindings, slots, scoped style (`:host`, `::part`), actions, files, URLs, hot reload, C API | done (DESIGN.md §2.8.1, guide: components.md). Later: `<repeat>` and `<include>` inside templates, widget skins as components |
-| Skins: every widget is styled with CSS only (parts with `::part()` names, the `icon` property, metrics and timings from CSS, cached skin variables for the data grid, node graph and code editor, `:focus-visible`, skinnable scroll bars); built-in skins Harbor (macOS-inspired), Mono (flat) and Slate (Windows-11-inspired) with dark and light sides, `Widgets::use_platform_skin`, part templates from components, the gallery `apps/skins` | done (DESIGN.md §2.8.2, guide: skinning.md). Later: the skins use multi-stop gradients, inset and multiple shadows, per-side borders and `backdrop-filter` when the paint model has them; props for part templates |
+| Skins: every widget is styled with CSS only (parts with `::part()` names, the `icon` property, metrics and timings from CSS, cached skin variables for the data grid, node graph and code editor, `:focus-visible`, skinnable scroll bars); built-in skins Harbor (macOS-inspired), Mono (flat) and Slate (Windows-11-inspired) with dark and light sides, `Widgets::use_platform_skin`, part templates from components, the gallery `apps/skins`, a contrast test of every text in every skin and state (`rf_testkit::low_contrast`) | done (DESIGN.md §2.8.2, guide: skinning.md). Later: the skins use multi-stop gradients, inset and multiple shadows, per-side borders and `backdrop-filter` when the paint model has them; props for part templates |
 | Widget registration gaps: child layout, composite trait, C text layout, nested lists, Python widget | in progress |
 | Tree-view row templates and columns | in progress |
+| Tree-view: opening and closing slide (only the rows on screen move; `--tree-expand-time`, reduced motion) | done |
 | Property grid and data grid | in progress |
+| Data grid template columns: widgets, components or markup in the cells in view, pooled and reused while scrolling, changes back to the source (undoable), keys into cells and back, sorting and copying by value, cells inside their gridcells for screen readers, rows of their own heights, `rfDataGridSetColumnTemplate` | done (DESIGN.md §2.8.3, guide: data-grid.md). Later: measured auto row heights, a grid source from C |
 | Widget pack 2a: toolbar, tabs, accordion, radio, segmented, progress, spinner, breadcrumbs, search/password fields | in progress |
 | Widget pack 2b: dialogs, focus scopes, toasts, combo box, date/time pickers | in progress |
 | Undo/redo, form validation, locale number/date formatting | in progress |
 | Assets: bundles, includes, hot reload, async network loading | in progress |
+| Security review of the loading paths (docs/security.md): fixes with tests for nesting, selectors, redirects, include chains, image bombs, SVG, the LSP workspace file | done |
+| Sandbox for documents that are not trusted: `Ui::load_document` with a `DocumentPolicy` (contained drawing, element and action lists, origin policy, limits while parsing and decoding, scoped style, data paths), signed bundles (Ed25519), C API, fuzz test, `examples/remote_ui` | done |
+| Sandbox, later: a time budget per document, frame limits for animations of the app's own loads, limits for fonts when documents can load them, the decoder cases listed in docs/security.md "What is left" | planned |
 | Rich text editor (styled spans, lists, links, embeds) | planned |
 | Native widgets can transform and fade the children they place (`Children::place_with`); `<carousel>` widget and a custom-carousel guide example | planned (with effect layers) |
 | Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap, find, editor services): `rf_widgets::code`, `rf-syntax` | done |

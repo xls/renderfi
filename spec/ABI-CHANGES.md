@@ -11,6 +11,25 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
+## 0.2.6
+
+Adds only (callers of 0.2.0 to 0.2.5 keep working):
+
+- Data grids: `rfDataGridSetColumnTemplate` makes the cells of a column
+  real nodes (a component or a widget) with props from the row.
+- The node types `grid-template` and `grid-cell` (property tables, not
+  the ABI).
+
+## 0.2.5
+
+Adds (callers of 0.2.0 to 0.2.4 keep working):
+
+- Documents that are not trusted: `rfLoadDocument` (`RfDocumentInfo`,
+  `RfDocumentPolicy`, `RfDocumentFlags`, `RfDocumentSourceType`),
+  `rfUnloadDocument`, `rfGetDocument`.
+- Signed asset bundles: `rfSetAssetBundleSigned`.
+- New `RfStructureType` values 30 and 31.
+
 ## 0.2.4
 
 Adds (callers of 0.2.0 to 0.2.3 keep working):

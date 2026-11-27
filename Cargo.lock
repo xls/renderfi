@@ -138,6 +138,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-bundle",
  "rf-lsp",
  "rf-platform",
  "rf-trace",
@@ -356,6 +357,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-layout",
+ "rf-render",
  "rf-widgets",
 ]
 

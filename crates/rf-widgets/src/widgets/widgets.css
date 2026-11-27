@@ -281,7 +281,7 @@ calendar-day.cursor { background-color: var(--button, #383b42) }
 calendar-day.selected { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff); opacity: 1 }
 calendar-day:disabled { opacity: 0.25 }
 calendar-today { padding: 4 0; border-radius: 4; color: var(--accent, #4a8cff) }
-calendar-today:hover { background-color: var(--button-hover, #454953) }
+calendar-today:hover { background-color: var(--button-hover, #454953); color: var(--fg, #d8dbe0) }
 calendar-today:disabled { opacity: 0.4 }
 
 /* time-picker */
@@ -330,6 +330,11 @@ input.grid-editor.end { text-align: end }
 select.grid-editor { padding: 0 2 0 6 }
 select.grid-editor:hover, select.grid-editor.open { background-color: var(--field, #1b1d21) }
 color-picker.grid-editor { padding: 3 }
+/* data-grid: template cells. A reused cell shows another row at once:
+   no transitions in it */
+.grid-cell { padding: 0 6 }
+checkbox.grid-cell, toggle.grid-cell { justify-content: center }
+.grid-cell .check-mark, .grid-cell toggle-knob, .grid-cell progress-fill { transition: none }
 
 /* Right to left (dir="rtl" on the root or on a part of the UI). Flex rows,
    grids and text mirror by themselves (direction: rtl). What is left are

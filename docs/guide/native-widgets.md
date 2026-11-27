@@ -312,7 +312,10 @@ impl NativeWidget for Masonry {
 
 - `children.measure(index, available)` (or `cx.measure_child(node, available)`) is the border-box size a child wants in the room offered: its CSS `width` and `height` where set (percentages are of the room), else the size of its content. `f32::INFINITY` means as much as wanted, 0 as little as possible. Margins of the child are not used.
 - `children.place(index, rect)` puts the child's border box at a rectangle in local coordinates. The size given wins over the child's CSS size. The engine then lays out what is inside the child for that size; painting, clipping, hit testing, focus order and accessibility follow, as for any node.
+- `children.place_clipped(index, rect, clip)` places it the same way and cuts it (with what is inside it) at `clip`, a rectangle in local coordinates: the rows of a table under its sticky header, the cells under frozen columns. Where the child is cut away, presses and the wheel go to the widget. A child cut away whole is not in the accessibility tree. The data grid's template cells are placed this way.
 - A child that is not placed is hidden, like `display: none`. A `display: none` child measures as zero and stays hidden.
+- In `access`, `b.embed(child)` puts the accessibility nodes of a child inside the node begun last (a widget inside a table cell). Children no node embeds come after the widget's own nodes.
+- The wheel over a child goes to the native widget when the child does not use it and no scroll container is between them.
 - `measure` is used for such a widget, and it may ask the children for their sizes. A size that depends on children is measured again in every layout pass; a size that does not is kept as before.
 - `layout` runs when the layout around the widget is computed again (a child or a layout property changed, `request_layout`, a new size). `ui.native_stats(node).layouts` counts the calls.
 - With `overflow: scroll` on the node, the engine scrolls over the placed children.

@@ -653,6 +653,14 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   hidden. Everything after layout (paint, hit testing, focus,
   accessibility, scrolling) sees ordinary node boxes. A size that depends
   on children is measured again in every layout pass.
+  `Children::place_clipped` also cuts a child at a rectangle (a cell
+  under a sticky header): the clip is kept in the child's `NodeLayout`
+  from its own corner, so it moves with the child; paint pushes it, hit
+  tests stop at it, and a child cut away whole (or not placed) is not in
+  the accessibility tree. `AccessBuilder::embed(child)` puts a child's
+  accessibility nodes inside one of the widget's own (a widget in a
+  table cell). The wheel over a child goes to the native widget above it
+  when no scroll container is between.
 - **Input method.** A widget that edits text gives its caret area
   (`set_ime_area`, local). `Ui::ime_area` maps it to the window through
   scrolling and transforms, the opposite way of pointer events.
@@ -1181,6 +1189,72 @@ A skin is a stylesheet that gives every widget a whole look. Guide:
   were written (one border, one radius, a two-color gradient, one
   shadow). A template has no props. "Open" is a class, not a
   pseudo-class.
+
+### 2.8.3 Template cells in the data grid (`rf-widgets/src/datagrid/cells.rs`)
+
+A column of the data grid can show its cells as real nodes: a widget, a
+markup component, or the markup of a `<grid-template>` child (guide:
+data-grid.md, "Widgets and components in cells"). The grid keeps its
+own paint for the other columns.
+
+- **The model.** A `CellTemplate` names a node type and a prop list
+  (`name:col(2) done:value index:row label:'x'`), or a fill callback. It
+  lives on the `Column`, next to the column's kind: the kind is still the
+  value that sorts, copies, pastes, and shows while a cell has no node.
+  The app can set it on the grid (`set_column_template`, C:
+  `rfDataGridSetColumnTemplate`), over what the source says.
+- **One pool, shared.** `rf-widgets/src/reuse.rs` is the pool of the
+  tree-view's template rows and of the grid's template cells: row `r`
+  lives in slot `r % n` (an even `n`, enough for the view plus overscan),
+  and a `Bound` keeps what each slot shows per prop and what the user
+  changed. A slot that shows another row gets only the props that
+  differ; for a component that restyles only the nodes bound to them.
+- **Who does what.** A native widget cannot change the tree, so the work
+  that needs the `Ui` (make nodes, set props, read changes) is
+  `cells::sync`. It takes the pool out of the grid, works, and puts it
+  back. It runs after input (`Widgets::input`), in `Widgets::frame`, and
+  in the `datagrid::` functions that move the view, so props are set
+  before the frame that shows them. The grid places the slots over their
+  cells in its own `layout` with `Children::place_clipped`, at the rows
+  they were given; so a slot always shows the row it is over, even
+  before a sync. A scroll asks for a layout of the grid only: the slots
+  are moved, the layout of everything else stays. A placed child that
+  holds no changed node and gets the size it had keeps its layout and is
+  only moved (frame.rs, `Local::dirty`): that halved the fling frame.
+- **Writing back.** A prop the user changed (a checkbox's `checked`)
+  goes to the column it is bound to through `GridSource::set_cell` and
+  gives a `GridEvent::Change` with the `on-change` action; a prop bound to
+  no column gives `GridEvent::CellEdit`. Actions from inside a cell are
+  tagged with `GridEvent::CellAction` (row and column).
+- **Keys and pointer.** Enter or F2 puts the keyboard into the active
+  cell, Tab steps through its widgets and back to the grid one cell on,
+  Escape goes back. A press on a part that takes no focus selects the
+  cell. The controller code is `datagrid/interact.rs`.
+- **Rows of their own heights.** `GridSource::row_height` (when
+  `has_row_heights`) gives each row its height: the grid keeps the top of
+  every shown row (8 bytes a row, made once per refresh) and finds rows
+  with a binary search. Measured auto heights are not done: they need a
+  node per row.
+
+Measured (1200 x 800, release, Ryzen + Radeon 8060S, headless,
+`cargo run --release -p rf-widgets --example task_grid`): 1,000,000
+tasks, a checkbox column and a progress-bar component column, about 30
+rows in view.
+
+| Case | Time |
+|---|---|
+| a frame of a fling (wheel step + update + paint), 20 flings, 2,430 frames | 0.09 ms median, 0.17 ms at 95%, 0.33 ms worst |
+| the same flings, both columns with the grid's own paint | 0.03 ms median |
+| a jump to another part (every slot shows another row) | 0.41 ms |
+| click a checkbox in a cell (input + frame) | 0.15 ms |
+| nothing changed | 0.2 µs |
+| cell nodes made | 80 before, during and after the flings: the pool stays at its size |
+
+- **Limits.** Measured auto row heights are not done. The page's rules do
+  not reach inside a component, so a component styles its widgets in its
+  scoped style. Widgets in cells must not keep state of their own that
+  is not a prop: a reused node shows another row. The C API sets
+  templates but has no grid source yet.
 
 ### 2.9 UI tests (rf-testkit)
 
@@ -2286,6 +2360,10 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   `placeholder`). Problems are warnings with file and line.
 - **Security.** A file from a URL resolves relative paths against itself
   and may only reach its own origin; it can never name a local file.
+  Redirects of its loads must stay on that origin too (rf-http asks a
+  check about every URL and every address it connects to). Includes nest
+  32 deep at most, elements 256 deep (includes counted). Markup that is
+  not the app's own is loaded as a sandboxed document: section 6.4.
 - **Hot reload.** Files read from a source with modification times are
   watched (inotify on Linux, else polling, on one thread that wakes the
   event loop). Stylesheets, languages, SVGs and images apply in place.
@@ -2304,6 +2382,72 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
   Apple, WinHTTP on Windows; Apple and Windows untested so far; Android:
   later, through JNI). Apps with their own TLS plug in an async source.
+
+### 6.4 Documents that are not trusted (`renderfi/src/sandbox.rs`)
+
+Full text: docs/security.md (threat model, the holes the review found,
+policy reference, what is left). Guide: docs/guide/assets.md, "Loading
+remote UI safely". Example: examples/remote_ui.
+
+**The rule.** Markup the app ships is trusted and works as before.
+Markup from a server, a user or a plugin is loaded with
+`Ui::load_document(container, source, &policy)` (C: `rfLoadDocument`) and
+is then held to its `DocumentPolicy`. **Trusted markup pays nothing**:
+every hook starts with a test that is false while no document is loaded
+(an empty map, a `None`).
+
+**How each part is done.**
+
+- **Containment** is one forced flag: the container always clips
+  (`FrameState::contained`, set in `style_node`). Painting and hit tests
+  walk the tree and honor clips, and there is no z-index or top layer, so
+  nothing of the document can be outside. Popups of widgets go into the
+  container (`Ui::document_popup_scope`, used by rf-widgets). `modal` is
+  refused (attribute and CSS). The badge is drawn when the container's
+  clip is popped, so it is over the document.
+- **Style isolation reuses the component scopes** (2.8.1), not a second
+  scheme: the container is the `host` of the document's nodes, its style
+  scope is a number above every type id (`Context::set_document_scope`),
+  and the document's sheets carry that scope. `:host` and `::part()`
+  rules are dropped, so the container itself is out of reach. One
+  addition to rf-markup: `Element::outer_rules`, true inside a document
+  whose policy lets the app's styles in.
+- **Which node is in which document** is asked by walking up the parents
+  (`Ui::document_of`), only for rare things: an action that leaves, an
+  image that loads. Styling uses the host field, with no walk.
+- **Building** goes through the same `build_element` as all markup, with
+  `Sandbox::building` set: elements are checked against the built-in
+  types and the policy's list, bindings against the data paths, nodes are
+  counted, the host is set. Rows that repeats build later carry the
+  document in their template.
+- **Limits hold while the work is done.** The parser takes
+  `ParseLimits` (nodes, depth, CSS bytes) and stops at the first one
+  passed. Images decode under `DecodeOptions::max_pixels`, which every
+  decoder checks before it takes memory (a per-thread limit read by
+  `ImageBuf::pixel_count` and the allocation helper).
+- **Files.** References are resolved by `Ui::document_resolve` (the
+  policy's `OriginPolicy`), and each fetch carries a `FetchCheck` to the
+  source (`AssetSource::request_checked`): rf-http asks it about every
+  redirect and about the address of every connection, which also catches
+  a public name that points to a private address. A bundle document gets
+  a URL scheme of its own (`rfdoc<n>://`), so "its own origin" is the
+  bundle and nothing else.
+- **Actions** are filtered where they leave the Ui (`input`,
+  `take_actions`, `activate`): one pass that does nothing while no
+  document is loaded.
+- **Signed bundles** (`rf-bundle`): Ed25519 over the archive in a
+  trailer; Ed25519 and SHA-512 are written there (RFC 8032 vectors).
+
+**Bugs the review fixed for all markup**: nesting over 256 (the stack
+ran out), a selector matcher that took exponential time, redirects that
+left a remote file's origin, endless include chains, a same-origin test
+that held for unreadable origins, decompression bombs (TIFF tiles; a
+caller pixel limit), three SVG crashes, the language server
+environment from a workspace file, and the inspection socket (8.2).
+
+**Fuzzing.** `tests/fuzz_documents.rs`: random documents under random
+policies; no panic, the limits hold, the picture and the hit tests
+outside the container are those of the app without the document.
 
 ## 7. Acceptance apps
 
@@ -2562,6 +2706,16 @@ its own window (`Options::mode`).
 
 Guide: docs/guide/inspecting.md. The rule for all of it: **an app that
 does not use it pays nothing**.
+
+**Who may use the socket** (docs/security.md). It is off in a release
+build unless the app calls `ToolHost::allow_inspection(true)`: no
+environment variable alone turns a shipped app into something a client
+can read and drive. It listens only locally (a Unix socket in the user's
+folder, or 127.0.0.1), refuses peers that are not local, and answers
+nothing before `Inspector.attach` with the token (compared in constant
+time; anything else gets one error and the connection ends). A client has
+5 seconds to attach; lines and connections have limits. The folder must
+be the user's own real folder, and the endpoint file is always made new.
 
 **Modes.** An app runs in release, debug or editor mode (`Ui::mode`,
 `rf_util::Mode`; debug includes the editor, as in game engines). It comes

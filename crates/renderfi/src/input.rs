@@ -258,6 +258,7 @@ impl Ui {
     pub fn input(&mut self, event: Input) -> Vec<Action> {
         let mut out = self.input_event(event);
         self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
 
@@ -610,6 +611,7 @@ impl Ui {
         }
         let mut out = std::mem::take(&mut self.input.pending);
         self.bubble(node, atoms::ON_CLICK, "click", center, &mut out);
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
 

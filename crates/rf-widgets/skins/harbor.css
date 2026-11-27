@@ -52,6 +52,8 @@
   --graph-text: #e3e3e6; --graph-wire: #98989f; --graph-node-radius: 9; --graph-shadow: #00000070;
 
   --code-bg: #1e1e20; --code-gutter: #1e1e20; --code-current-line: #2a2a2d; --code-selection: #0a4a9a;
+  /* line numbers the theme draws a little too dim (3:1 at least) */
+  --code-line-number: #737885;
   --code-scrollbar-radius: 4; --code-popup-radius: 7;
   --code-icon-fold-open: '<svg viewBox="0 0 12 12"><path d="M2.5 4 L9.5 4 L6 9 Z" fill="currentColor"/></svg>';
   --code-icon-fold-closed: '<svg viewBox="0 0 12 12"><path d="M4 2.5 L9 6 L4 9.5 Z" fill="currentColor"/></svg>';
@@ -87,6 +89,7 @@
   --graph-text: #262628; --graph-wire: #8e8e93; --graph-shadow: #0000002e;
 
   --code-bg: #ffffff; --code-gutter: #ffffff; --code-current-line: #f2f6fc; --code-selection: #b3d7ff;
+  --code-line-number: #80868f; --code-string: #3f8a3e;
 }
 :root, .dark, .light { color: var(--fg); font-family: "SF Pro Text", "Helvetica Neue", "Inter", sans; font-size: 13 }
 
@@ -275,6 +278,8 @@ toast-close { border-radius: 10 }
 /* ---- calendar ---------------------------------------------------------------- */
 
 calendar-day { border-radius: 13 }
+/* the chosen day keeps its accent fill under the pointer (the hover rule above would hide its text) */
+calendar-day.selected:hover { background-color: var(--accent) }
 calendar-day:hover, calendar-nav:hover, calendar-today:hover { background-color: var(--hover) }
 calendar-nav { border-radius: 6 }
 calendar-today { border-radius: 6 }

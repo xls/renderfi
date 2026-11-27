@@ -303,12 +303,43 @@ impl Document {
 /// whitespace runs become one space, whitespace-only text is dropped, and
 /// text at the start/end of a parent is trimmed.
 pub fn parse_document(src: &str) -> Result<Document, Vec<Diagnostic>> {
-    markup::parse(src, ParseOptions::default())
+    markup::parse(src, ParseOptions::default(), &ParseLimits::default())
+}
+
+/// Elements nested deeper than this are an error in every document: code
+/// that walks the tree (building, layout, hit tests) uses the call stack,
+/// and a small file of `<box><box><box>...` must not be able to end the
+/// process.
+pub const MAX_DEPTH: usize = 256;
+
+/// Limits for markup that is not trusted (see [`parse_document_with`]).
+/// The parser stops with an error at the first limit that is passed, so a
+/// hostile file costs no more than the limits allow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseLimits {
+    /// Most nodes (elements and texts).
+    pub nodes: usize,
+    /// Deepest nesting of elements (never more than [`MAX_DEPTH`]).
+    pub depth: usize,
+    /// Most bytes of CSS in all `<style>` elements together.
+    pub style_bytes: usize,
+}
+
+impl Default for ParseLimits {
+    /// No limits but [`MAX_DEPTH`].
+    fn default() -> Self {
+        ParseLimits { nodes: usize::MAX, depth: MAX_DEPTH, style_bytes: usize::MAX }
+    }
 }
 
 /// [`parse_document`] with options (byte spans).
 pub fn parse_document_with(src: &str, options: ParseOptions) -> Result<Document, Vec<Diagnostic>> {
-    markup::parse(src, options)
+    markup::parse(src, options, &ParseLimits::default())
+}
+
+/// Like [`parse_document_with`], with limits that hold while parsing.
+pub fn parse_document_limited(src: &str, options: ParseOptions, limits: &ParseLimits) -> Result<Document, Vec<Diagnostic>> {
+    markup::parse(src, options, limits)
 }
 
 // ---- CSS ---------------------------------------------------------------------
@@ -582,6 +613,13 @@ pub trait Element: Copy {
     /// The scope the element is in: its host's scope, 0 in a document.
     fn scope(&self) -> u32 {
         self.host().map_or(0, |h| h.type_scope())
+    }
+    /// True when the rules of normal sheets (scope 0) apply to this element
+    /// too, although it is in a scope: they then match as if there were no
+    /// scopes. renderfi sets it inside a sandboxed document that lets the
+    /// app's styles in. Default: false.
+    fn outer_rules(&self) -> bool {
+        false
     }
 }
 

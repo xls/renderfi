@@ -8,6 +8,11 @@
 //! Only GET. Redirects are followed. A status that is not 2xx after the
 //! redirects is [`Error::Status`].
 //!
+//! A caller that fetches for untrusted content sets [`Request::check`]: it
+//! sees every URL (the first one and each redirect) and every address a
+//! connection goes to, and can refuse them ([`Error::Blocked`]). See
+//! [`is_private_address`] and [`is_private_host`].
+//!
 //! ```no_run
 //! let req = rf_http::Request::new("http://example.com/");
 //! let resp = rf_http::get(&req)?;
@@ -20,10 +25,32 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 mod builtin;
+mod net;
 mod system;
 mod url;
 
+pub use net::{is_private_address, is_private_host};
 pub use url::{Url, join, origin, parse_url};
+
+/// One step of a request that [`Request::check`] may refuse.
+#[derive(Clone, Copy, Debug)]
+pub enum Hop<'a> {
+    /// A URL about to be requested: the first one, then every redirect.
+    Url(&'a str),
+    /// An address about to be connected to (after the name lookup).
+    Addr(std::net::IpAddr),
+}
+
+/// The caller's rule for where a request may go: `Err(why)` stops the
+/// request with [`Error::Blocked`].
+#[derive(Clone, Copy)]
+pub struct Check<'a>(pub &'a (dyn Fn(Hop) -> Result<(), String> + Sync));
+
+impl fmt::Debug for Check<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Check(..)")
+    }
+}
 
 /// What to fetch and the limits for it.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +69,15 @@ pub struct Request<'a> {
     pub cancel: Option<&'a AtomicBool>,
     /// Which HTTP stack to use. Default [`Backend::Auto`].
     pub backend: Backend,
+    /// Asked before every URL is requested and before every connect.
+    /// Default none: everything is allowed.
+    ///
+    /// The built-in client and libcurl (7.80 or newer) check the address
+    /// they really connect to. WinHTTP and Foundation cannot tell it: there
+    /// the name is looked up and checked before the request, WinHTTP
+    /// follows no redirect, and Foundation's redirects are checked only
+    /// after the fact (the final URL).
+    pub check: Option<Check<'a>>,
 }
 
 impl<'a> Request<'a> {
@@ -55,7 +91,33 @@ impl<'a> Request<'a> {
             max_redirects: 5,
             cancel: None,
             backend: Backend::Auto,
+            check: None,
         }
+    }
+
+    /// Ask `check` about a step.
+    fn allow(&self, hop: Hop) -> Result<(), Error> {
+        match self.check {
+            Some(Check(f)) => f(hop).map_err(Error::Blocked),
+            None => Ok(()),
+        }
+    }
+
+    /// For stacks that do not tell which address they connect to: check
+    /// the URL, then look the host up and check every address it has.
+    #[allow(dead_code)] // used by the WinHTTP and Foundation stacks
+    fn allow_before(&self, url: &str) -> Result<(), Error> {
+        use std::net::ToSocketAddrs;
+        if self.check.is_none() {
+            return Ok(());
+        }
+        self.allow(Hop::Url(url))?;
+        let u = parse_url(url)?;
+        let addrs = (u.host, u.port).to_socket_addrs().map_err(|e| Error::Io(format!("cannot resolve {}: {e}", u.host)))?;
+        for a in addrs {
+            self.allow(Hop::Addr(a.ip()))?;
+        }
+        Ok(())
     }
 
     fn cancelled(&self) -> bool {
@@ -100,6 +162,8 @@ pub enum Error {
     Unsupported(String),
     /// The server broke the HTTP rules.
     Protocol(String),
+    /// [`Request::check`] refused a URL or an address; the text says why.
+    Blocked(String),
 }
 
 impl fmt::Display for Error {
@@ -114,6 +178,7 @@ impl fmt::Display for Error {
             Error::Cancelled => f.write_str("request cancelled"),
             Error::Unsupported(e) => write!(f, "unsupported: {e}"),
             Error::Protocol(e) => write!(f, "HTTP protocol error: {e}"),
+            Error::Blocked(e) => write!(f, "blocked: {e}"),
         }
     }
 }

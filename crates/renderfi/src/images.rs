@@ -27,7 +27,17 @@ pub(crate) enum Input {
 /// the decoder for the others.
 enum Decoded {
     Still(ImageBuf),
-    Animated(AnimFrame, Box<dyn AnimationDecoder>),
+    /// The last part is the pixel limit of the load (sandboxed documents).
+    Animated(AnimFrame, Box<dyn AnimationDecoder>, Option<u64>),
+}
+
+/// The next frame of an animation, under the pixel limit of its load. A
+/// panic in the decoder (a broken file it did not expect) is an error,
+/// not the end of the worker thread.
+fn next_frame(dec: &mut dyn AnimationDecoder, limit: Option<u64>) -> Result<Option<AnimFrame>, Error> {
+    rf_image::with_pixel_limit(limit, || {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dec.next_frame())).unwrap_or_else(|_| Err(Error::Corrupt("the animation decoder failed".into())))
+    })
 }
 
 struct Done {
@@ -45,6 +55,8 @@ struct Ahead {
     /// A job for this animation is queued or running.
     busy: bool,
     error: Option<Error>,
+    /// The pixel limit of the load.
+    limit: Option<u64>,
 }
 
 /// Slack when comparing frame times (seconds).
@@ -75,7 +87,7 @@ pub(crate) struct Player {
 }
 
 impl Player {
-    fn new(first: &AnimFrame, decoder: Box<dyn AnimationDecoder>, now: f64) -> Player {
+    fn new(first: &AnimFrame, decoder: Box<dyn AnimationDecoder>, now: f64, limit: Option<u64>) -> Player {
         let frames = decoder.frame_count().max(1);
         let loops = decoder.loop_count();
         let bytes = (decoder.width() as usize * decoder.height() as usize * 4).saturating_mul(frames);
@@ -85,7 +97,7 @@ impl Player {
             c
         });
         Player {
-            ahead: Arc::new(Mutex::new(Ahead { decoder: Some(decoder), queue: VecDeque::new(), busy: false, error: None })),
+            ahead: Arc::new(Mutex::new(Ahead { decoder: Some(decoder), queue: VecDeque::new(), busy: false, error: None, limit })),
             frames,
             loops,
             shown: 0,
@@ -191,7 +203,8 @@ impl Loader {
         self.players.remove(name);
     }
 
-    pub(crate) fn submit(&mut self, name: &str, input: Input) {
+    /// `max_pixels`: the pixel limit for a file that is not trusted.
+    pub(crate) fn submit(&mut self, name: &str, input: Input, max_pixels: Option<u64>) {
         self.forget(name);
         self.next_ticket += 1;
         let cancel = CancelToken::new();
@@ -202,7 +215,7 @@ impl Loader {
             if cancel.is_cancelled() {
                 return;
             }
-            let result = decode_input(&registry, input, &cancel);
+            let result = decode_input(&registry, input, &cancel, max_pixels);
             if let Ok(mut d) = done.lock() {
                 d.push(Done { name, ticket, result });
             }
@@ -228,13 +241,13 @@ impl Loader {
 /// works, so the UI thread never waits for a frame decode.
 fn decode_ahead(ahead: &Arc<Mutex<Ahead>>) {
     rf_trace::zone!("image.frames");
-    let Some((mut dec, queued)) = ahead.lock().ok().and_then(|mut a| Some((a.decoder.take()?, a.queue.len()))) else { return };
+    let Some((mut dec, queued, limit)) = ahead.lock().ok().and_then(|mut a| Some((a.decoder.take()?, a.queue.len(), a.limit))) else { return };
     let mut frames = Vec::new();
     let mut error = None;
     let mut rewound = false;
     // a strong count of 1 means the player is gone: stop
     while queued + frames.len() < AHEAD && Arc::strong_count(ahead) > 1 {
-        match dec.next_frame() {
+        match next_frame(dec.as_mut(), limit) {
             Ok(Some(f)) => {
                 frames.push(f);
                 rewound = false;
@@ -262,7 +275,7 @@ fn decode_ahead(ahead: &Arc<Mutex<Ahead>>) {
     }
 }
 
-fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken) -> Result<Decoded, Error> {
+fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken, max_pixels: Option<u64>) -> Result<Decoded, Error> {
     let src = match input {
         Input::Bytes(b) => Source::from_vec(b, None),
         Input::File(p) => Source::from_path(p)?,
@@ -273,24 +286,37 @@ fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken) -> Resu
             Source::from_vec(bytes.into_owned(), Some(PathBuf::from(&path)))
         }
     };
-    decode_source(registry, &src, cancel)
+    decode_source(registry, &src, cancel, max_pixels)
 }
 
 /// Decode a file: a still image, or the first frame of an animation.
-fn decode_source(registry: &Registry, src: &Source<'static>, cancel: &CancelToken) -> Result<Decoded, Error> {
+fn decode_source(registry: &Registry, src: &Source<'static>, cancel: &CancelToken, max_pixels: Option<u64>) -> Result<Decoded, Error> {
     static DECODED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     rf_trace::zone!("image.decode");
     rf_trace::counter!("images decoded", DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
-    match registry.load(src, &DecodeOptions::with_cancel(cancel.clone()))? {
+    let mut options = DecodeOptions::with_cancel(cancel.clone());
+    options.max_pixels = max_pixels;
+    match registry.load(src, &options)? {
         Loaded::Still(img) => Ok(Decoded::Still(img)),
         Loaded::Animated(mut dec) => {
-            let first = dec.next_frame()?.ok_or_else(|| Error::Corrupt("animation without frames".into()))?;
-            Ok(Decoded::Animated(first, dec))
+            // under a limit, all frames together may take 8 times the
+            // pixels of one image (they are kept decoded while they play)
+            let all = dec.width() as u64 * dec.height() as u64 * dec.frame_count().max(1) as u64;
+            if max_pixels.is_some_and(|max| all > max.saturating_mul(8)) {
+                return Err(Error::TooLarge { width: dec.width(), height: dec.height() });
+            }
+            let first = next_frame(dec.as_mut(), max_pixels)?.ok_or_else(|| Error::Corrupt("animation without frames".into()))?;
+            Ok(Decoded::Animated(first, dec, max_pixels))
         }
     }
 }
 
 impl Ui {
+    /// How many frames of image `name` are kept decoded (1 for a still image).
+    pub(crate) fn loader_frames(&self, name: &str) -> usize {
+        self.loader.players.get(name).map_or(1, |p| if p.cache.is_some() { p.frames } else { AHEAD + 1 })
+    }
+
     /// The image decoders. The built-in ones are there by default.
     pub fn decoders(&self) -> &Registry {
         &self.loader.registry
@@ -311,7 +337,7 @@ impl Ui {
         let r = match self.loader.registry.load(&Source::from_bytes(bytes, None), &opts) {
             Ok(Loaded::Still(img)) => Ok(Decoded::Still(img)),
             // an animation goes on decoding later: it needs its own copy of the bytes
-            Ok(Loaded::Animated(_)) => decode_source(&self.loader.registry, &Source::from_vec(bytes.to_vec(), None), &opts.cancel),
+            Ok(Loaded::Animated(_)) => decode_source(&self.loader.registry, &Source::from_vec(bytes.to_vec(), None), &opts.cancel, None),
             Err(e) => Err(e),
         };
         self.finish_load(name, r)
@@ -321,7 +347,7 @@ impl Ui {
     /// without a signature (TGA).
     pub fn load_image_file(&mut self, name: &str, path: impl AsRef<Path>) -> Result<(), Error> {
         let path = path.as_ref();
-        let r = Source::from_path(path).and_then(|s| decode_source(&self.loader.registry, &s, &CancelToken::new()));
+        let r = Source::from_path(path).and_then(|s| decode_source(&self.loader.registry, &s, &CancelToken::new(), None));
         self.finish_load(name, r)
     }
 
@@ -329,12 +355,12 @@ impl Ui {
     /// after the decode ends; errors become warnings. A later load or
     /// `set_image` / `remove_image` of the same name wins over this one.
     pub fn load_image_async(&mut self, name: &str, bytes: Vec<u8>) {
-        self.loader.submit(name, Input::Bytes(bytes));
+        self.loader.submit(name, Input::Bytes(bytes), None);
     }
 
     /// Like [`Ui::load_image_async`]; the file is also read on the worker.
     pub fn load_image_file_async(&mut self, name: &str, path: impl Into<PathBuf>) {
-        self.loader.submit(name, Input::File(path.into()));
+        self.loader.submit(name, Input::File(path.into()), None);
     }
 
     /// Number of async loads not yet shown.
@@ -377,8 +403,8 @@ impl Ui {
                 self.set_image(name, w, h, px);
                 Ok(())
             }
-            Ok(Decoded::Animated(first, dec)) => {
-                let player = Player::new(&first, dec, self.now());
+            Ok(Decoded::Animated(first, dec, limit)) => {
+                let player = Player::new(&first, dec, self.now(), limit);
                 let (w, h, px) = first.image.into_parts();
                 self.set_image(name, w, h, px);
                 if let Some(ahead) = player.want_frames() {
