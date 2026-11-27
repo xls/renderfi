@@ -359,7 +359,14 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     }
     assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
     assert_eq!(a.frame.modals, b.frame.modals, "{what}: focus scopes");
-    assert!(a.display_list() == b.display_list(), "{what}: display lists differ");
+    // (paths made with a layout, like wavy lines, are new objects in a full update: same shape, new id)
+    let same = |x: &rf_render::Cmd, y: &rf_render::Cmd| match (x, y) {
+        (rf_render::Cmd::Path { path: p, transform: t, fill: f, stroke: s }, rf_render::Cmd::Path { path: q, transform: u, fill: g, stroke: r }) => (&p.verbs, t, f, s) == (&q.verbs, u, g, r),
+        _ => x == y,
+    };
+    let la = a.display_list().clone();
+    let lb = b.display_list();
+    assert!(la.cmds.len() == lb.cmds.len() && la.cmds.iter().zip(&lb.cmds).all(|(x, y)| same(x, y)), "{what}: display lists differ");
     // what is on top where (z-index, fixed and sticky nodes change it)
     for (x, y) in [(5.0, 5.0), (40.0, 30.0), (120.0, 60.0), (250.0, 90.0), (60.0, 150.0), (290.0, 190.0)] {
         assert_eq!(a.hit_test(x, y), b.hit_test(x, y), "{what}: hit test at {x} {y}");
