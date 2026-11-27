@@ -3075,7 +3075,17 @@ impl FrameState {
                 Some(c) => (c.names, c.inline_only, c.state) = (names, inline_only, u64::MAX),
                 None => {
                     let unknown = (f32::NAN, f32::NAN);
-                    let state = pass.inputs.index.map_or(0, |i| i.container_state(&names, unknown));
+                    // A node styled before that becomes a container: the
+                    // nodes inside were matched against another container
+                    // (or none), and this pass may not style them again.
+                    // The next look at the sizes styles them again. (A new
+                    // node's insides are styled after it, with this state.)
+                    let styled_before = self.layouts[i].as_ref().is_some_and(|l| l.id == id);
+                    let state = match pass.inputs.index {
+                        Some(_) if styled_before => u64::MAX,
+                        Some(index) => index.container_state(&names, unknown),
+                        None => 0,
+                    };
                     self.containers.insert(id, Container { names, inline_only, size: unknown, state });
                 }
             }
