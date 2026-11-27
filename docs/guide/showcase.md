@@ -87,7 +87,7 @@ The CSS does the rest. Rules such as `.switch.on + .body`, `.demo:has(.switch.on
 ```
 
 ```css
-.t-color .swatch { background-color: var(--panel); transition: background-color 700ms ease }
+.t-color .swatch { background-color: var(--panel, #26282d); transition: background-color 700ms ease }
 .t-color:has(.switch.on) .swatch { background-color: #e5534b }
 ```
 
