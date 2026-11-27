@@ -25,6 +25,7 @@
 //! [`Scrollbar::follow`] and [`Scrollbar::frame`] for the glides. The
 //! look comes from CSS variables: [`ScrollbarStyle::read`].
 
+use crate::native::WidgetCx;
 use crate::{NodeId, Rect};
 
 /// A press on the track pages again after this time (seconds) when the
@@ -221,6 +222,13 @@ pub struct BarPaint {
     pub track: Option<(Rect, f32, u32)>,
     /// The thumb (None when the style hides the bar).
     pub thumb: Option<(Rect, f32, u32)>,
+}
+
+impl BarPaint {
+    /// The rectangles in drawing order (the track, then the thumb).
+    pub fn rects(&self) -> impl Iterator<Item = (Rect, f32, u32)> {
+        self.track.into_iter().chain(self.thumb)
+    }
 }
 
 impl BarGeom {
@@ -498,6 +506,61 @@ impl Scrollbar {
     /// Stop a running glide (the wheel or a key took over).
     pub fn stop(&mut self) {
         self.glide = None;
+    }
+
+    // ---- native widgets: the calls above, wired to a WidgetCx ------------
+
+    /// A native widget's primary press at (x, y) (local). None: not on
+    /// the bar. Some: the widget's new scroll position; the bar holds the
+    /// pointer (send it the moves with [`Scrollbar::widget_drag`] and the
+    /// release with [`Scrollbar::release`]). `cur` is the scroll position
+    /// now. Shift and the app's [`crate::ScrollConfig`] choose between
+    /// paging and jumping; frames are asked for while a page glides.
+    #[allow(clippy::too_many_arguments)]
+    pub fn widget_press(&mut self, cx: &mut WidgetCx, g: &BarGeom, style: &ScrollbarStyle, x: f32, y: f32, mods: crate::Modifiers, cur: f64) -> Option<f64> {
+        let c = cx.scroll_config();
+        let mv = self.press(g, style, x, y, c.jump_to_click != mods.shift, cx.time())?;
+        let p = self.follow(mv, cur, cx.time(), c.reduced_motion);
+        self.ask(cx);
+        Some(p)
+    }
+
+    /// A native widget's pointer move while the bar holds it: the new
+    /// scroll position of a thumb drag.
+    pub fn widget_drag(&mut self, cx: &mut WidgetCx, g: &BarGeom, style: &ScrollbarStyle, x: f32, y: f32, cur: f64) -> Option<f64> {
+        let mv = self.drag(g, style, x, y)?;
+        let p = self.follow(mv, cur, cx.time(), cx.scroll_config().reduced_motion);
+        self.ask(cx);
+        Some(p)
+    }
+
+    /// A native widget's pointer move (not held) or leave (`at` None):
+    /// the bar under it is drawn hovered. True when that changed.
+    pub fn widget_hover(&mut self, cx: &mut WidgetCx, g: Option<&BarGeom>, style: &ScrollbarStyle, at: Option<(f32, f32)>) -> bool {
+        let changed = match at {
+            Some((x, y)) => self.hover(g, style, x, y),
+            None => self.leave(),
+        };
+        if changed {
+            cx.request_repaint();
+        }
+        changed
+    }
+
+    /// A native widget's `Event::Frame`: the next page of a held track and
+    /// the running glide. Some: the widget's new scroll position.
+    pub fn widget_frame(&mut self, cx: &mut WidgetCx, g: Option<&BarGeom>, style: &ScrollbarStyle, cur: f64) -> Option<f64> {
+        let p = self.frame(g, style, cur, cx.time(), cx.scroll_config().reduced_motion);
+        self.ask(cx);
+        p
+    }
+
+    /// Paint again, and ask for a frame while the bar moves by itself.
+    fn ask(&self, cx: &mut WidgetCx) {
+        cx.request_repaint();
+        if self.wants_frames() {
+            cx.request_frame();
+        }
     }
 }
 

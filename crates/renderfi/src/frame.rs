@@ -2690,8 +2690,7 @@ impl FrameState {
         let pos = scroll.get(&id).copied().unwrap_or((0.0, 0.0));
         for g in self.bars(l, pos).into_iter().flatten() {
             let state = self.bar.filter(|b| b.node == id && b.axis == g.axis).map_or(Scrollbar::default(), |b| b.bar);
-            let p = state.paint(&g, &l.bar);
-            for (r, radius, color) in p.track.into_iter().chain(p.thumb) {
+            for (r, radius, color) in state.paint(&g, &l.bar).rects() {
                 dl.rect(Rect::new(l.rect.x - off.0 + r.x, l.rect.y - off.1 + r.y, r.width, r.height), radius, Fill::Solid(color));
             }
         }
