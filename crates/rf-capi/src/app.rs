@@ -395,7 +395,6 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             decorations: info.decorations != 0,
             transparent: info.transparent != 0,
             material,
-            ..pf::WindowDesc::default()
         };
         let window = match st.platform.create_window(&desc) {
             Ok(w) => w,
