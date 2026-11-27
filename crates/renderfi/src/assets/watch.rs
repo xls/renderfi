@@ -91,6 +91,16 @@ impl Ui {
         }
     }
 
+    /// The app wrote the watched file `path` itself and its UI shows the
+    /// new content already: the change on disk is not applied again (no
+    /// reload of markup that would replace the tree).
+    pub fn asset_written(&mut self, path: &str) {
+        let Some(src) = self.assets.local().cloned() else { return };
+        if let Some(entry) = self.assets.watch.files.get_mut(path) {
+            entry.0 = src.modified(path);
+        }
+    }
+
     /// Apply watched files that changed on disk now. `update` does this by
     /// itself when the watcher saw a change; call it to check right away.
     pub fn check_assets(&mut self) {
@@ -119,10 +129,10 @@ impl Ui {
         match what {
             Use::Sheet(slot) => self.assemble(&slot),
             Use::Language(code) => {
-                if self.assets.language.as_ref().is_some_and(|(c, p)| *c == code && p == path)
+                if self.language_is_from(&code, path)
                     && let Some(b) = src.read(path)
                 {
-                    self.set_language_text(&code, &String::from_utf8_lossy(&b));
+                    self.put_language_file(&code, &String::from_utf8_lossy(&b), path, false);
                 }
             }
             Use::Svg(name) => {

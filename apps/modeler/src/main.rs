@@ -32,6 +32,10 @@
 //! File > Open… and File > Save use the system's file dialogs (rf-services):
 //! Save writes the panel layout to a file and shows a notification whose
 //! "Show folder" button opens the folder; Open loads a saved layout.
+//! View > Edit Layout (Ctrl+Shift+E) starts the layout editor: click an
+//! element to select it, drag its handles, drag it to another place; the
+//! inspector's panel has the palette, the properties and the diff with
+//! Save (it writes examples/modeler when `RF_ASSETS_DIR` points there).
 //! `RF_LAYOUT=<text>` starts with a saved panel layout; the layout is
 //! printed at exit when `RF_VERBOSE` is set.
 //! `RF_RECORD=<file>` writes the input as a script that a test can play
@@ -264,6 +268,14 @@ fn main() {
                 if tool_panel::PROFILER.action(&mut ui, &mut dock, &mut tools.profiler, &a) || tool_panel::INSPECTOR.action(&mut ui, &mut dock, &mut tools.inspector, &a) {
                     continue;
                 }
+                // View > Edit Layout: the layout editor on or off (Ctrl+Shift+E does the same)
+                if &*a.name == "view.edit_layout" && a.event == "click" {
+                    if !tools.inspector.is_enabled() {
+                        eprintln!("Edit Layout needs debug or editor mode: start the app with RF_MODE=editor");
+                    }
+                    tools.set_editing(&mut ui, !tools.is_editing());
+                    continue;
+                }
                 if !dock.handle(&mut ui, &a) {
                     app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
                 }
@@ -307,6 +319,12 @@ fn main() {
         // Attach into the panel, a hidden panel goes, the menu's check marks
         tool_panel::PROFILER.frame(&mut ui, &mut dock, &mut tools.profiler);
         tool_panel::INSPECTOR.frame(&mut ui, &mut dock, &mut tools.inspector);
+        // the check mark of View > Edit Layout follows the editor
+        if let Some(item) = ui.find("edit-layout")
+            && check::checked(&ui, item) != tools.is_editing()
+        {
+            let _ = check::set_checked(&mut ui, item, tools.is_editing());
+        }
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
@@ -388,8 +406,9 @@ impl App {
     }
 
     fn switch_language(&mut self, ui: &mut Ui) {
-        self.lang = if self.lang == "en" { "de" } else { "en" };
-        ui.load_language_file(self.lang, &format!("lang/{}.lang", self.lang)).expect("language file");
+        // (every language is loaded with its file: modeler::open; the inspector's Lang tab switches too)
+        self.lang = if ui.language() == Some("en") { "de" } else { "en" };
+        ui.use_language(self.lang).expect("the modeler loads its languages");
     }
 
     /// Show a frame of the animation: the timeline, the Frame field and the 3D views.

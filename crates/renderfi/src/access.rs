@@ -303,7 +303,7 @@ impl Ui {
     /// The translation of the `key` property in the active language, else the `plain` property.
     fn translated(&self, node: NodeId, key: Atom, plain: Atom) -> Option<String> {
         self.own_string(node, key)
-            .and_then(|k| self.language.as_ref().and_then(|(_, t)| t.get(&k).cloned()))
+            .and_then(|k| self.languages.active_table().and_then(|t| t.get(&k).cloned()))
             .or_else(|| self.own_string(node, plain))
     }
 
@@ -430,7 +430,7 @@ impl Ui {
                 continue;
             }
             if self.is_type(n, atoms::TEXT) && !self.is_type(n, atoms::INPUT) {
-                let t = crate::frame::resolve_text(&self.ctx, n, self.language.as_ref().map(|(_, t)| t));
+                let t = crate::frame::resolve_text(&self.ctx, n, self.languages.active_table());
                 let rich: String = self.ctx.node(n).map(|x| x.children.iter().filter_map(|&c| self.ctx.get_set(c, atoms::TEXT).and_then(Value::as_str)).collect()).unwrap_or_default();
                 let t = if t.is_empty() { rich } else { t.into_owned() };
                 if !t.trim().is_empty() {

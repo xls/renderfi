@@ -163,6 +163,12 @@ pub trait WindowImpl {
     /// The arguments were checked by `Window::present`: `width`, `height` > 0,
     /// `stride >= width`, and `pixels` is long enough.
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error>;
+    /// See `Window::present_damaged` (the frame was checked as for
+    /// `present`; the boxes were not: cut them with `DamageRect::inside`).
+    /// A backend that keeps nothing of the last frame copies everything.
+    fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, _damage: &[crate::DamageRect]) -> Result<(), Error> {
+        self.present(pixels, width, height, stride)
+    }
     fn raw_handle(&self) -> RawHandle;
     /// See `Window::is_ready`. Backends whose windows can always draw keep
     /// the default.

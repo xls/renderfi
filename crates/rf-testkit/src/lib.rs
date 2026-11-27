@@ -31,12 +31,15 @@
 //!   frames until a condition holds or nothing changes.
 //! - **Checks**: [`TestApp::expect`] (text, visible, checked, value, count,
 //!   computed CSS values, accessibility), [`TestApp::expect_action`].
+//! - **Contrast**: [`low_contrast`] finds drawn text that is hard to read
+//!   on what is behind it.
 //! - **Pictures**: screenshots, and [`Golden`] files compared with a
 //!   tolerance (`RF_BLESS=1` stores new ones).
 //! - **Recording**: [`Recorder`] writes a live app's input as a script that
 //!   [`TestApp::replay`] plays.
 
 mod app;
+mod contrast;
 mod driver;
 mod expect;
 mod golden;
@@ -46,6 +49,7 @@ pub mod record;
 mod report;
 
 pub use app::{Actions, DRAG_STEPS, STEP, TIMEOUT, Target, TestApp};
+pub use contrast::{Contrast, LowContrast, low_contrast, ratio as contrast_ratio};
 pub use driver::Driver;
 pub use expect::Expect;
 pub use golden::{BLESS, Check, Golden, Tolerance, crop};

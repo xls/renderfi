@@ -111,6 +111,13 @@ pub trait AssetSource: Send + Sync + 'static {
     fn watch_dir(&self) -> Option<PathBuf> {
         None
     }
+
+    /// The file on disk behind `path`, for sources that read from a folder
+    /// (also when the file is not there yet). Tools that write changes
+    /// back (the layout editor) save there. `None`: a bundle, the network.
+    fn file_path(&self, _path: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Where an async source delivers a file. Dropping it without `finish`
@@ -212,6 +219,10 @@ impl AssetSource for DirAssets {
     fn watch_dir(&self) -> Option<PathBuf> {
         Some(self.root.clone())
     }
+
+    fn file_path(&self, path: &str) -> Option<PathBuf> {
+        Some(self.file(path))
+    }
 }
 
 fn list_dir(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -299,6 +310,10 @@ impl AssetSource for ChainAssets {
     fn watch_dir(&self) -> Option<PathBuf> {
         self.sources.iter().find_map(|s| s.watch_dir())
     }
+
+    fn file_path(&self, path: &str) -> Option<PathBuf> {
+        self.owner(path)?.file_path(path)
+    }
 }
 
 /// `RF_ASSETS_DIR`: when set to a folder, files come from it first (with
@@ -335,6 +350,9 @@ impl AssetSource for Box<dyn AssetSource> {
     }
     fn watch_dir(&self) -> Option<PathBuf> {
         (**self).watch_dir()
+    }
+    fn file_path(&self, path: &str) -> Option<PathBuf> {
+        (**self).file_path(path)
     }
 }
 
@@ -511,8 +529,6 @@ pub(crate) struct Assets {
     failed: HashSet<String>,
     /// Stylesheet slots put together from files (refs.rs).
     pub(crate) sheets: HashMap<String, SheetSource>,
-    /// The latest `load_language_file`: (code, path).
-    language: Option<(String, String)>,
     /// Markup roots loaded from files, for hot reload: root -> path.
     pub(crate) markup: HashMap<NodeId, String>,
     /// `<include>` nodes made while building, waiting for their file.
@@ -723,6 +739,17 @@ impl Ui {
         }
     }
 
+    /// The file on disk behind a local asset path, when the assets come
+    /// from a folder ([`AssetSource::file_path`]). `None` for a file of a
+    /// bundle or a URL: it cannot be written.
+    pub fn asset_file_path(&self, path: &str) -> Option<PathBuf> {
+        let path = normalize_path(path)?;
+        match self.assets.route(&path) {
+            Ok((src, false)) => src.file_path(&path),
+            _ => None,
+        }
+    }
+
     /// The most pixels (width times height) an image file from the assets
     /// may have; larger files fail to load before memory is taken for
     /// them. None (the default): the decoders' own limit of 2^30 pixels,
@@ -798,18 +825,35 @@ impl Ui {
 
     // ---- loading files ---------------------------------------------------------
 
-    /// Load a language table (`key = value` lines) from an asset file. A
-    /// file from the network applies when it arrives.
+    /// Load a language table (`key = value` lines) from an asset file and
+    /// make it the active language. A file from the network applies when
+    /// it arrives. The language keeps its file: a change of the file on
+    /// disk loads it again (hot reload), and tools write their changes of
+    /// its texts back to it (rf-editor).
     pub fn load_language_file(&mut self, code: &str, path: &str) -> Result<(), String> {
+        self.read_language_file(code, path, true)
+    }
+
+    /// Like [`Ui::load_language_file`], but the active language stays: a
+    /// language the app can switch to ([`Ui::use_language`]) and tools
+    /// can show and edit beside the active one.
+    pub fn add_language_file(&mut self, code: &str, path: &str) -> Result<(), String> {
+        self.read_language_file(code, path, false)
+    }
+
+    fn read_language_file(&mut self, code: &str, path: &str, activate: bool) -> Result<(), String> {
         let path = resolve(None, path)?;
-        self.assets.language = Some((code.to_string(), path.clone()));
         match self.assets.fetch(&path, Waiter::Language(code.to_string())) {
             Got::Now(b) => {
-                self.set_language_text(code, &String::from_utf8_lossy(&b));
+                self.put_language_file(code, &String::from_utf8_lossy(&b), &path, activate);
                 self.watch_file(&path, Use::Language(code.to_string()));
                 Ok(())
             }
-            Got::Later => Ok(()),
+            Got::Later => {
+                // (empty until it arrives)
+                self.put_language_file(code, "", &path, activate);
+                Ok(())
+            }
             Got::Err(e) => Err(e),
         }
     }
@@ -896,10 +940,10 @@ impl Ui {
             Waiter::Sheet(slot) => self.sheet_part_arrived(&slot, path, result),
             Waiter::Components => self.components_arrived(path, result),
             Waiter::Language(code) => {
-                if self.assets.language.as_ref().is_some_and(|(c, p)| *c == code && p == path) {
+                if self.language_is_from(&code, path) {
                     match result {
                         Ok(b) => {
-                            self.set_language_text(&code, &String::from_utf8_lossy(b));
+                            self.put_language_file(&code, &String::from_utf8_lossy(b), path, false);
                             self.assets.event(AssetEvent::Loaded { path: path.to_string() });
                         }
                         Err(e) => {

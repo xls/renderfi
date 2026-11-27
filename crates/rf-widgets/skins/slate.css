@@ -45,6 +45,8 @@
   --graph-wire: #9a9a9a; --graph-node-line: #484848; --graph-node-radius: 6; --graph-shadow: #00000060;
 
   --code-bg: #1c1c1c; --code-gutter: #1c1c1c; --code-current-line: #ffffff0a; --code-selection: #264f78;
+  /* line numbers the theme draws a little too dim (3:1 at least) */
+  --code-line-number: #737885;
   --code-scrollbar-radius: 3; --code-popup-radius: 6;
 }
 .light {
@@ -73,6 +75,7 @@
   --graph-wire: #868686; --graph-node-line: #d6d6d6; --graph-shadow: #00000024;
 
   --code-bg: #ffffff; --code-gutter: #ffffff; --code-current-line: #00000008; --code-selection: #add6ff;
+  --code-line-number: #80868f; --code-string: #3f8a3e;
 }
 :root, .dark, .light { color: var(--fg); font-family: "Segoe UI Variable", "Segoe UI", "Inter", sans; font-size: 13 }
 
@@ -234,6 +237,8 @@ toast-action { border-radius: 4 }
 toast-action:hover, toast-close:hover { background-color: var(--hover) }
 calendar-day:hover, calendar-nav:hover, calendar-today:hover { background-color: var(--hover) }
 calendar-day { border-radius: 13 }
+/* the chosen day keeps its accent fill under the pointer (the hover rule above would hide its text) */
+calendar-day.selected:hover { background-color: var(--accent-hover) }
 
 /* ---- dock --------------------------------------------------------------------- */
 

@@ -1,0 +1,133 @@
+box .ins-outer .ins-overlay [0 0 1400x900] display=flex
+  box .ins-window [980 0 420x900]
+    box .ins-bar [981 1 418x34]
+      box .ins-btn .ins-pick [989 7 26x22] label="Pick an element in the app" on-click="rf-inspector:pick" role=button
+        svg .ins-pick-icon [995 11 14x14] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 14 14\"><path d=\"M1 1h9v2H3v7H1z\" fill=\"#d8dbe0\"/><path d=\"M5 5l8 3-3.4 1.2L8.4 13z\" fill=\"#d8dbe0\"/></svg>"
+      box .ins-btn .ins-edit .on [1021 7 38x22] label="Edit the layout of the app" on-click="rf-inspector:edit" role=button
+        text [1029 10.5 22x15] text="Edit"
+      text .ins-title [1067 9.5 63x17] text="Inspector"
+      box .ins-crumb-box [1140 7 110x22]
+        text .ins-crumb [1140 11 291x14] text="button.button.wide  53 x 25  modeler.rfml:58"
+      box .ins-btn .ins-dock [1256 7 45x22] label="Dock as a panel of the app" on-click="rf-inspector:dock" role=button
+        text [1264 10.5 29x15] text="Dock"
+      box .ins-btn .ins-detach [1307 7 56x22] on-click="rf-inspector:detach" role=button
+        text .ins-detach-text [1315 10.5 40x15] text="Detach"
+      box .ins-btn .ins-close [1369 7 22x22] label="Close the inspector" on-click="rf-inspector:close" role=button
+        text [1375 8 10x20] text="×"
+    box .ins-tree [981 35 418x334.8] label="Elements" role=tree
+      box #ins-r0 .ins-row [981 39 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 4 role=treeitem
+        box #ins-r1 .ins-arrow [985 39 14x18] on-click="rf-inspector:do"
+          svg [988 44 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0.5 2h7l-3.5 4.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [999 41 20x14] text="box"
+        text .ins-id [1019 41 33x14] text="#root"
+      box #ins-r2 .ins-row [981 57 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r3 .ins-arrow [997 57 14x18] on-click="rf-inspector:do"
+          svg [1000 62 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 59 53x14] text="menu-bar"
+        text .ins-class [1064 59 53x14] text=".menubar"
+      box #ins-r4 .ins-row [981 75 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r5 .ins-arrow [997 75 14x18] on-click="rf-inspector:do"
+          svg [1000 80 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0.5 2h7l-3.5 4.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 77 47x14] text="toolbar"
+        text .ins-class [1058 77 53x14] text=".toolbar"
+      box #ins-r6 .ins-row [981 93 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 28 role=treeitem
+        box #ins-r7 .ins-arrow [1009 93 14x18] on-click="rf-inspector:do"
+          svg [1012 98 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1023 95 40x14] text="button"
+        text .ins-class [1063 95 47x14] text=".button"
+      box #ins-r8 .ins-row .sel [981 111 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 28 role=treeitem
+        box #ins-r9 .ins-arrow [1009 111 14x18] on-click="rf-inspector:do"
+          svg [1012 116 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1023 113 40x14] text="button"
+        text .ins-class [1063 113 80x14] text=".button.wide"
+      box #ins-r10 .ins-row [981 129 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 28 role=treeitem
+        box #ins-r11 .ins-arrow [1009 129 14x18] on-click="rf-inspector:do"
+          svg [1012 134 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1023 131 40x14] text="button"
+        text .ins-class [1063 131 47x14] text=".button"
+      box #ins-r12 .ins-row [981 147 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 28 role=treeitem
+        box #ins-r13 .ins-arrow [1009 147 14x18] on-click="rf-inspector:do"
+          svg [1012 152 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1023 149 40x14] text="button"
+        text .ins-class [1063 149 47x14] text=".button"
+      box #ins-r14 .ins-row [981 165 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 28 role=treeitem
+        box .ins-arrow [1009 165 14x18]
+        text .ins-tag [1023 167 113x14] text="toolbar-separator"
+        text .ins-class [1136 167 66x14] text=".separator"
+      box #ins-r16 .ins-row [981 183 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 28 role=treeitem
+        box #ins-r17 .ins-arrow [1009 183 14x18] on-click="rf-inspector:do"
+          svg [1012 188 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1023 185 40x14] text="toggle"
+        text .ins-id [1063 185 33x14] text="#snap"
+        text .ins-snip [1101 185 40x14] text="\"Snap\""
+      box #ins-r18 .ins-row [981 201 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 28 role=treeitem
+        box .ins-arrow [1009 201 14x18]
+        text .ins-tag [1023 203 20x14] text="box"
+        text .ins-class [1043 203 47x14] text=".spacer"
+      box #ins-r20 .ins-row [981 219 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 28 role=treeitem
+        box #ins-r21 .ins-arrow [1009 219 14x18] on-click="rf-inspector:do"
+          svg [1012 224 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1023 221 40x14] text="select"
+        text .ins-id [1063 221 53x14] text="#shading"
+        text .ins-class [1116 221 53x14] text=".shading"
+      box #ins-r22 .ins-row [981 237 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 28 role=treeitem
+        box #ins-r23 .ins-arrow [1009 237 14x18] on-click="rf-inspector:do"
+          svg [1012 242 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1023 239 106x14] text="toolbar-overflow"
+      box #ins-r24 .ins-row [981 255 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r25 .ins-arrow [997 255 14x18] on-click="rf-inspector:do"
+          svg [1000 260 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 257 27x14] text="dock"
+        text .ins-id [1038 257 33x14] text="#dock"
+        text .ins-class [1071 257 86x14] text=".dock-animate"
+      box #ins-r26 .ins-row [981 273 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r27 .ins-arrow [997 273 14x18] on-click="rf-inspector:do"
+          svg [1000 278 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 275 80x14] text="context-menu"
+        text .ins-id [1091 275 66x14] text="#view-menu"
+      box #ins-r28 .ins-row [981 291 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r29 .ins-arrow [997 291 14x18] on-click="rf-inspector:do"
+          svg [1000 296 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 293 80x14] text="context-menu"
+        text .ins-id [1091 293 93x14] text="#outliner-menu"
+      box #ins-r30 .ins-row [981 309 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 16 role=treeitem
+        box #ins-r31 .ins-arrow [997 309 14x18] on-click="rf-inspector:do"
+          svg [1000 314 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
+        text .ins-tag [1011 311 20x14] text="box"
+        text .ins-class [1031 311 66x14] text=".statusbar"
+    box .ins-rule-line [981 369.8 418x1]
+    box .ins-tabs [981 370.8 418x26] role=tablist
+      box #ins-r32 .ins-tab [985 373.8 41x20] on-click="rf-inspector:do" role=tab
+        text [989 376.3 33x15] text="Styles"
+      box #ins-r33 .ins-tab [1027 373.8 68x20] on-click="rf-inspector:do" role=tab
+        text [1031 376.3 60x15] text="Computed"
+      box #ins-r34 .ins-tab [1096 373.8 47x20] on-click="rf-inspector:do" role=tab
+        text [1100 376.3 39x15] text="Layout"
+      box #ins-r35 .ins-tab [1144 373.8 46x20] on-click="rf-inspector:do" role=tab
+        text [1148 376.3 38x15] text="Access"
+      box #ins-r36 .ins-tab [1191 373.8 41x20] on-click="rf-inspector:do" role=tab
+        text [1195 376.3 33x15] text="Props"
+      box #ins-r37 .ins-tab [1233 373.8 36x20] on-click="rf-inspector:do" role=tab
+        text [1237 376.3 28x15] text="Lang"
+      box #ins-r38 .ins-tab [1270 373.8 48x20] on-click="rf-inspector:do" role=tab
+        text [1274 376.3 40x15] text="Palette"
+      box #ins-r39 .ins-tab .on [1319 373.8 67x20] on-click="rf-inspector:do" role=tab
+        text [1323 376.3 59x15] text="Changes *"
+    box .ins-panel [981 396.8 418x502.2]
+      box .ins-actions [981 402.8 418x34]
+        box #ins-r40 .ins-btn [991 408.8 59x22] label="Save all" on-click="rf-inspector:do" role=button
+          text [999 412.3 43x15] text="Save all"
+        box #ins-r41 .ins-btn [1056 408.8 53x22] label="Revert" on-click="rf-inspector:do" role=button
+          text [1064 412.3 37x15] text="Revert"
+        box #ins-r42 .ins-btn [1115 408.8 102x22] label="Undo: Set class" on-click="rf-inspector:do" role=button
+          text [1123 412.3 86x15] text="Undo: Set class"
+        box #ins-r43 .ins-btn [1223 408.8 125x22] label="Redo: Set flex-basis" on-click="rf-inspector:do" role=button
+          text [1231 412.3 109x15] text="Redo: Set flex-basis"
+      text .ins-head [981 436.8 418x22] text="modeler.rfml"
+      text .ins-diff .note [981 458.8 418x14] text="@@ -56,5 +56,5 @@"
+      text .ins-diff [981 472.8 418x14] text="   <toolbar class=\"toolbar\" label=\"Tools\" label-key=\"panel.tools\" on-change=\"tool\">"
+      text .ins-diff [981 486.8 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.select\" tooltip=\"Select (W)\" tooltip-key=\"tip.select\"><text text-key=\"tool.select\">Select</text></button>"
+      text .ins-diff .del [981 500.8 418x14] text="-    <button class=\"button\" group=\"tool\" checked on-click=\"tool.move\" tooltip=\"Move (G)\" tooltip-key=\"tip.move\"><text text-key=\"tool.move\">Move</text></button>"
+      text .ins-diff .add [981 514.8 418x14] text="+    <button class=\"button wide\" group=\"tool\" checked on-click=\"tool.move\" tooltip=\"Move (G)\" tooltip-key=\"tip.move\"><text text-key=\"tool.move\">Move</text></button>"
+      text .ins-diff [981 528.8 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.rotate\" tooltip=\"Rotate (R)\" tooltip-key=\"tip.rotate\"><text text-key=\"tool.rotate\">Rotate</text></button>"
+      text .ins-diff [981 542.8 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.scale\" tooltip=\"Scale (S)\" tooltip-key=\"tip.scale\"><text text-key=\"tool.scale\">Scale</text></button>"

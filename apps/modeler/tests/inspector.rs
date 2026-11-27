@@ -1,129 +1,11 @@
 //! The inspector over the modeler: picking, the panel's parts, a live
 //! edit, the dock panel, and goldens of the pictures (dark theme).
 
-#[path = "../../../crates/renderfi/tests/common/modeler.rs"]
-mod modeler;
-#[allow(dead_code)]
-#[path = "../src/tool_panel.rs"]
-mod tool_panel;
+mod harness;
 
-use renderfi::{Action, Input, Key, Mode, Modifiers, NodeId, PointerButton, Surface, Ui, Value};
+use harness::{App, H, W, check, key, modeler, tool_panel};
+use renderfi::{Input, Key, Mode, Modifiers, Ui, Value};
 use rf_app::rf_inspector::Inspector;
-use rf_testkit::Golden;
-use rf_widgets::dock::Dock;
-
-const W: f32 = 1400.0;
-const H: f32 = 900.0;
-
-struct App {
-    ui: Ui,
-    m: modeler::Modeler,
-    dock: Dock,
-    inspector: Inspector,
-    /// The actions the modeler itself got.
-    actions: Vec<Action>,
-}
-
-fn key(c: char) -> Input {
-    Input::Key { key: Key::Char(c), pressed: true, mods: Modifiers { ctrl: true, shift: true, ..Modifiers::default() } }
-}
-
-impl App {
-    fn new() -> App {
-        let mut ui = Ui::with_threads(1);
-        ui.set_mode(Mode::Debug);
-        ui.set_time(0.0);
-        let mut m = modeler::open(&mut ui, "dark", "en");
-        let node = modeler::dock_node(&ui);
-        let dock = Dock::attach(&mut ui, node).unwrap();
-        m.frame(&mut ui, W, H);
-        let inspector = Inspector::new(&ui);
-        assert!(inspector.is_enabled() && !inspector.is_open() && inspector.ui().is_none());
-        App { ui, m, dock, inspector, actions: Vec::new() }
-    }
-
-    /// One turn of the app's loop.
-    fn turn(&mut self) {
-        for _ in 0..3 {
-            self.inspector.frame(&mut self.ui);
-            tool_panel::INSPECTOR.frame(&mut self.ui, &mut self.dock, &mut self.inspector);
-            self.dock.frame(&mut self.ui);
-            self.m.frame(&mut self.ui, W, H);
-        }
-        // (the clock moves on: the inspector follows the app ten times a second)
-        self.ui.set_time(self.ui.now() + 0.2);
-        self.inspector.frame(&mut self.ui);
-        self.m.frame(&mut self.ui, W, H);
-    }
-
-    /// An input event as the app's loop gives it: the inspector first.
-    fn send(&mut self, input: Input) {
-        if !self.inspector.event(&mut self.ui, &input) {
-            let actions = self.m.widgets.input(&mut self.ui, input);
-            for a in actions {
-                if !tool_panel::INSPECTOR.action(&mut self.ui, &mut self.dock, &mut self.inspector, &a) && !self.dock.handle(&mut self.ui, &a) {
-                    self.actions.push(a);
-                }
-            }
-        }
-        self.turn();
-    }
-
-    fn click(&mut self, x: f32, y: f32) {
-        self.send(Input::PointerMove { x, y });
-        self.send(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
-        self.send(Input::PointerUp { x, y, button: PointerButton::Primary });
-    }
-
-    /// The middle of a node of the UI the inspector's panel is in.
-    fn panel_point(&self, node: NodeId) -> (f32, f32) {
-        let ui = self.inspector.ui().unwrap_or(&self.ui);
-        let r = ui.box_model(node).expect("laid out").border;
-        (r.x + r.width / 2.0, r.y + r.height / 2.0)
-    }
-
-    /// The first node of the panel with this class (and text, if given).
-    fn part(&self, class: &str, text: Option<&str>) -> NodeId {
-        let ui = self.inspector.ui().unwrap_or(&self.ui);
-        let fits = |n: &NodeId| text.is_none_or(|t| ui.text_content(*n).contains(t));
-        ui.find_by_class(class).into_iter().find(fits).unwrap_or_else(|| panic!("no .{class} {text:?} in the panel"))
-    }
-
-    fn click_part(&mut self, class: &str, text: Option<&str>) {
-        let (x, y) = self.panel_point(self.part(class, text));
-        self.click(x, y);
-    }
-
-    /// The app's picture with the inspector on top, as the window shows it.
-    fn picture(&mut self) -> Surface {
-        let mut s = Surface::new(W as u32, H as u32);
-        self.ui.render_into(&mut s, 1.0);
-        if let Some(over) = self.inspector.overlay() {
-            over.ui.render_over(&mut s, 1.0);
-        }
-        s
-    }
-
-    /// The texts of the panel's rows of one class.
-    fn texts(&self, class: &str) -> Vec<String> {
-        let ui = self.inspector.ui().unwrap_or(&self.ui);
-        ui.find_by_class(class).into_iter().map(|n| ui.text_content(n)).collect()
-    }
-}
-
-/// Compare the picture (the app with the inspector over it) and the
-/// panel's laid-out tree with the stored golden `name`. The picture is
-/// also written to `out/golden/<name>.png`: look at it before blessing
-/// (`RF_BLESS=1`).
-fn check(app: &mut App, name: &str) {
-    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let out = here.join("../../out/golden");
-    let picture = app.picture();
-    let _ = std::fs::create_dir_all(&out);
-    picture.write_png(&out.join(format!("{name}.png"))).expect("the picture is written");
-    let panel = app.inspector.ui().map(Ui::dump_tree).unwrap_or_default();
-    Golden::new(here.join("tests/golden"), out).check(name).text("txt", &panel).hash(&picture).finish();
-}
 
 #[test]
 fn pick_selects_and_the_panel_shows_the_node() {
@@ -313,4 +195,150 @@ fn an_open_inspector_refreshes_in_well_under_a_frame() {
     let idle = t.elapsed() / 10_000;
     println!("inspector over the modeler ({nodes} nodes): DOM.getDocument of the whole tree {whole_tree:?}, a refresh {refresh:?}, an idle turn {idle:?}");
     assert!(refresh < std::time::Duration::from_millis(8) && idle < std::time::Duration::from_micros(200), "{refresh:?} {idle:?}");
+}
+
+/// A value changed in the panel shows in the app with no other input:
+/// the app's own next frames have it.
+#[test]
+fn an_edit_in_the_panel_shows_in_the_app_without_more_input() {
+    let mut app = App::new();
+    app.inspector.open(&mut app.ui).unwrap();
+    // a text with no language key: the status bar's backend text
+    let plain = app.ui.select(".statusbar text").unwrap().into_iter().find(|n| app.ui.shown_text(*n).starts_with("backend")).expect("the backend text");
+    app.inspector.select(&app.ui, Some(plain));
+    app.turn();
+    app.click_part("ins-tab", Some("Props"));
+    let before = app.app_pixels();
+    app.edit_value("text", "Edited here");
+    assert_eq!(app.ui.shown_text(plain), "Edited here");
+    // (frames with no input)
+    app.turn();
+    app.turn();
+    let after = app.app_pixels();
+    assert_ne!(before, after, "the new text is not in the app's picture");
+
+    // a style in the Styles tab: the color of that text
+    app.click_part("ins-tab", Some("Styles"));
+    let add = app.part("ins-add", None);
+    let (x, y) = app.panel_point(add);
+    app.click(x, y);
+    app.send(Input::Text("color: #ff0000".into()));
+    app.send(Input::Key { key: Key::Enter, pressed: true, mods: Modifiers::default() });
+    app.turn();
+    let red = app.app_pixels();
+    assert_ne!(after, red, "the new color is not in the app's picture");
+
+    // a text with a language key: the field holds the language's text, and
+    // an edit changes the key's text in the language, for every node with it
+    let keyed = app.ui.select(".toolbar button text").unwrap()[0];
+    app.inspector.select(&app.ui, Some(keyed));
+    app.turn();
+    app.click_part("ins-tab", Some("Props"));
+    assert!(app.texts("ins-keyed-text").iter().any(|t| t.contains("editing translation `tool.select` (en): lang/en.lang")), "{:?}", app.texts("ins-keyed-text"));
+    let users = app.ui.key_usage("tool.select");
+    assert!(users.len() >= 3, "{users:?}");
+    let before = app.app_pixels();
+    app.edit_value("text", "Pick");
+    assert_eq!(app.ui.translate("tool.select"), Some("Pick"));
+    assert_eq!(app.ui.get(keyed, "text").unwrap().as_str(), Some("Select"), "the node's own text stays");
+    for (node, prop) in &users {
+        if prop == "text-key" {
+            assert_eq!(app.ui.shown_text(*node), "Pick");
+        }
+    }
+    assert_ne!(before, app.app_pixels(), "the new text is not in the app's picture");
+    assert!(app.texts("ins-flash").is_empty(), "{:?}", app.texts("ins-flash"));
+    // "edit only this node": the key goes, the node keeps the text as its own
+    app.click_part("ins-own", None);
+    assert_eq!(app.ui.language_key_of(keyed, "text"), None);
+    assert_eq!(app.ui.shown_text(keyed), "Pick");
+    app.edit_value("text", "Mine");
+    assert_eq!((app.ui.shown_text(keyed).as_str(), app.ui.translate("tool.select")), ("Mine", Some("Pick")));
+    assert!(app.texts("ins-keyed-text").iter().all(|t| !t.contains("tool.select")));
+    assert_eq!(app.inspector.take_warnings(), Vec::<String>::new());
+    // (the app draws what it has now)
+    let red = app.app_pixels();
+
+    // through the protocol: the app's loop sees that it must draw (it asks
+    // `needs_render` after the tools' frame), with no input at all
+    assert!(!app.ui.needs_render(W, H));
+    let set = app.inspector.agent.call(&mut app.ui, "Renderfi.setProperty", &rf_app::rf_inspect::Json::obj([("nodeId", plain.0.into()), ("name", "text".into()), ("value", "From the protocol".into())])).unwrap();
+    assert!(set.get("note").is_null());
+    assert!(app.ui.needs_render(W, H), "a property set through the protocol asks for no frame");
+    assert_ne!(red, app.app_pixels());
+}
+
+/// The Props panel shows a text's placeholders; the Lang tab has every
+/// language side by side, a list to switch the app's language, the keys
+/// that some language misses, and the keys of the selected subtree.
+#[test]
+fn the_lang_tab_edits_every_language() {
+    let mut app = App::new();
+    app.inspector.open(&mut app.ui).unwrap();
+    // the status text: a template whose placeholders the markup passes
+    let status = app.ui.select(".statusbar text").unwrap().into_iter().find(|n| app.ui.language_key_of(*n, "text").is_some_and(|(_, k)| k == "status.selection")).expect("the status text");
+    app.inspector.select(&app.ui, Some(status));
+    app.turn();
+    app.click_part("ins-tab", Some("Props"));
+    assert_eq!(app.texts("ins-param"), ["{name}", "{verts}"]);
+    app.edit_value("text", "{name}: {verts} points");
+    assert_eq!(app.ui.shown_text(status), "Cube: 8 points");
+    assert!(app.texts("ins-warn").is_empty());
+    // a text that drops a placeholder the markup passes: it is said
+    app.edit_value("text", "{name} only");
+    assert_eq!(app.ui.shown_text(status), "Cube only");
+    assert!(app.texts("ins-flash").join(" ").contains("{verts}"), "{:?}", app.texts("ins-flash"));
+    assert!(app.texts("ins-warn").join(" ").contains("drops {verts}"), "{:?}", app.texts("ins-warn"));
+
+    // the Lang tab: the key of the selected node on top, in every language
+    app.click_part("ins-tab", Some("Lang"));
+    assert!(app.texts("ins-head").iter().any(|t| t.contains("`status.selection`  used by 1 node")), "{:?}", app.texts("ins-head"));
+    let field = |app: &App, code: &str| app.inspector.ui().unwrap().get(app.value_field(code), "text").unwrap().as_str().unwrap_or_default().to_string();
+    assert_eq!((field(&app, "en"), field(&app, "de")), ("{name} only".to_string(), "{name} ausgewählt · {verts} Eckpunkte".to_string()));
+    // a language that is not on show is edited beside the active one
+    app.edit_value("de", "{name} gewählt");
+    assert_eq!(app.ui.language_table("de").unwrap()["status.selection"], "{name} gewählt");
+    assert_eq!(app.ui.shown_text(status), "Cube only");
+    // the language list switches the app's language
+    app.scroll_to_top();
+    app.click_part("ins-lang", None);
+    app.click_part("ins-option", Some("lang/de.lang"));
+    assert_eq!(app.ui.language(), Some("de"));
+    assert_eq!(app.ui.shown_text(status), "Cube gewählt");
+    // right to left: Arabic
+    app.scroll_to_top();
+    app.click_part("ins-lang", None);
+    app.click_part("ins-option", Some("lang/ar.lang"));
+    app.edit_value("ar", "تم تحديد {name} فقط");
+    assert_eq!(app.ui.shown_text(status), "تم تحديد Cube فقط");
+    assert_eq!(field(&app, "ar"), "تم تحديد {name} فقط");
+    // a key that some languages miss is marked in the list
+    let set = app.inspector.agent.call(&mut app.ui, "Language.setTranslation", &rf_app::rf_inspect::Json::obj([("key", "extra.hint".into()), ("text", "Only in English".into()), ("code", "en".into())])).unwrap();
+    assert_eq!(set.get("key").as_str(), Some("extra.hint"));
+    app.scroll_to_top();
+    let search = app.part("ins-field", None);
+    let (x, y) = app.panel_point(search);
+    app.click(x, y);
+    app.send(Input::Text("extra".into()));
+    assert_eq!(app.texts("ins-lkey-name"), ["extra.hint"]);
+    assert_eq!(app.texts("ins-lkey-missing"), ["missing: ar, de"]);
+    // a click puts a key on top; only the keys of the selected subtree
+    app.click_part("ins-lkey", Some("extra.hint"));
+    assert!(app.texts("ins-head").iter().any(|t| t.contains("`extra.hint`  used by 0 nodes")));
+    // (the key on top moved the search field down)
+    let (x, y) = app.panel_point(app.part("ins-field", None));
+    app.click(x, y);
+    app.send(Input::Key { key: Key::Char('a'), pressed: true, mods: Modifiers { ctrl: true, ..Modifiers::default() } });
+    app.send(Input::Key { key: Key::Backspace, pressed: true, mods: Modifiers::default() });
+    let search = app.part("ins-field", None);
+    assert_eq!(app.inspector.ui().unwrap().get(search, "text").unwrap().as_str(), Some(""));
+    app.click_part("ins-btn", Some("selected subtree"));
+    assert_eq!(app.texts("ins-lkey-name"), ["status.selection"]);
+    // no language at all: every node shows its own text
+    app.scroll_to_top();
+    app.click_part("ins-lang", None);
+    app.click_part("ins-option", Some("none"));
+    assert_eq!(app.ui.language(), None);
+    assert_eq!(app.ui.shown_text(status), "Cube selected · 8 vertices");
+    assert_eq!(app.inspector.take_warnings(), Vec::<String>::new());
 }

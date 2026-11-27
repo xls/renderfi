@@ -207,10 +207,23 @@ Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
    | compiler | how to get it | note |
    |---|---|---|
    | `$CC` (with `$AR`) | set them yourself | any of the two below, by path |
-   | `clang-cl` (with `llvm-lib`) | install LLVM and put it on `PATH` | preferred: finds Visual Studio by itself, full C11, works from any prompt |
-   | `cl` (with `lib`) | start an "x64 Native Tools Command Prompt for VS" | needs Visual Studio 2019 version 16.8 or later for C11 |
+   | `clang-cl` (with `llvm-lib`) | add the Visual Studio component "C++ Clang Compiler for Windows" (Visual Studio Installer, Individual components). It is found by itself through `vswhere.exe`. A `clang-cl` on `PATH` or in `C:\Program Files\LLVM` is found too | preferred: its code is faster, it finds Visual Studio's headers by itself, full C11, works from any prompt |
+   | `cl` (with `lib`) | comes with "Desktop development with C++"; found by itself, or start an "x64 Native Tools Command Prompt for VS" | works, but slower code. The build prints one line that says so. Needs Visual Studio 2019 version 16.8 or later for C11 |
 
    fatmap itself is tested with MSVC 19.5x and with clang.
+
+   - `RF_BUILD_VERBOSE=1` prints the compiler, its flags for each SIMD level
+     and the archiver in the build output.
+   - Both compilers build all SIMD kernels (SSE2, AVX2, AVX-512). fatmap
+     picks one when the program starts. `RF_PLATFORM_LOG=1` (or
+     `RF_RENDER_LOG=1`) prints the choice and the number of CPU cores when
+     the first CPU renderer is made, for example
+     `fatmap 0.12.0, SIMD avx2 (best for this CPU: avx2), 32 CPU cores, threads on`.
+   - `fatmap.lib` is about 4 MB: `/Z7` puts the debug information into the
+     object files. It is not linked into the program.
+   - A new `CC` or `AR` makes cargo build fatmap again.
+     `cargo clean -p fatmap-sys` cleans only the dev profile; add
+     `--release` for a release build.
 3. **Build and run.**
 
    ```bat
@@ -246,7 +259,7 @@ gives no library to link. That is only good for `cargo check` and
 | renderer | note |
 |---|---|
 | Direct3D 12 (`rf-d3d12`) | the GPU renderer of a Windows build; see the first part of this page |
-| CPU (fatmap, shown with GDI `SetDIBitsToDevice`) | always works |
+| CPU (fatmap, shown with GDI `SetDIBitsToDevice`: only the boxes that changed are copied) | always works |
 
 Start with `RF_RENDERER=cpu`: it only needs the platform layer to be
 right. Then test without it.
@@ -426,3 +439,135 @@ it with Win+Space, and turn on Hiragana (Alt+`).
       there than with `RF_SUBPIXEL=none`, the rotation rule in
       `settings.rs` (`MonitorInfo::subpixel`) has the two portrait
       directions swapped.
+
+## CPU renderer: open work
+
+The state of the CPU renderer (`RF_RENDERER=cpu`) after the work of
+2026-11-27, done on Linux. Nothing of it ran on Windows yet. This is the
+list for the next session on a Windows PC. `docs/DESIGN.md` section 4.2
+says how the renderer works.
+
+### What is done
+
+- **A crash is fixed.** `Soft3d::resize` (the CPU 3D views of the modeler)
+  freed its color and depth buffers before fatmap copied the last MSAA
+  samples into them: fatmap wrote into freed memory each time a 3D view
+  changed size (a dock splitter drag). Windows stops the program for that
+  (`STATUS_HEAP_CORRUPTION`); glibc mostly does not notice. An address
+  sanitizer build of fatmap shows it at the first resize. Tests:
+  `a_view_that_changes_size_every_frame` (rf-render) and
+  `a_splitter_drag_with_the_cpu_renderer` (modeler).
+- **Only what changed is drawn** (`FatmapRenderer::render_changes`), and
+  the result is the same as a full frame, bit for bit.
+- **Round clips cost much less.** For fatmap a round clip is a mask of the
+  size of the window, allocated and cleared for every clip in every frame
+  (8 MB at 3840x2160). The modeler has 34 of them. Clips that change
+  nothing are left out now; 7 of the 34 still need a mask. On
+  Windows a block of that size comes from `VirtualAlloc` each time, so
+  this was most likely the largest part of the 27 to 70 ms per frame.
+- **Buffers are kept**: the fatmap canvas (its command list and the
+  rasterizers of all worker threads) and the images of text lines live
+  from frame to frame.
+- **GDI copies only the changed boxes** (`Window::present_damaged`).
+- **The build finds Visual Studio's clang-cl.**
+
+### Measure first
+
+1. `cargo run --release -p renderfi --example cpu_bench` (no window). It
+   prints, for the modeler and the skin gallery at 1920x1080 scale 1,
+   2560x1440 scale 1.5 and 3840x2160 scale 2: a full frame, each kind of
+   command alone, the round clips that still need a mask, and the frames
+   of a hover, a click, a slider drag, a scroll and an animation with
+   their `cpu.*` zones and allocations per frame. `RF_BENCH_FULL=1` draws
+   every frame in full. Compare with the Linux numbers in
+   `docs/DESIGN.md` section 4.2: the PC is faster, so each number should
+   be lower. A number that is much higher is the next thing to look at.
+2. `RF_PLATFORM_LOG=1 RF_RENDERER=cpu cargo run --release -p modeler`:
+   check the line `rf-render: CPU renderer: ...`. It must say `avx2` (or
+   `avx512`) and the real number of cores. `SIMD scalar` or `sse2` on a
+   modern CPU means the kernels were not built or not picked.
+3. `RF_BUILD_VERBOSE=1 cargo build --release -p fatmap-sys` (after
+   `cargo clean --release -p fatmap-sys`): which compiler was used. Then
+   the bench once with `cl` and once with clang-cl (`CC` picks one).
+4. In the app with the profiler: the zones `cpu.render`, `cpu.damage`,
+   `cpu.record`, `cpu.flush`, `cpu.copy`, `cpu.text`, `cpu.shadow`,
+   `cpu.image` and `cpu.present`. `RF_SHOW_DAMAGE=1` tints what is drawn
+   again: a hover should tint a button, not the window.
+
+### Allocations per frame (Linux, modeler at 3840x2160 scale 2)
+
+- Rust side: 2 to 4 allocations for a hover or a click (0.5 to 0.9 KB,
+  from the damage list and the tracker). The first frame that draws a
+  changed box allocates the work surface once (lazy memory).
+- fatmap surfaces: 0 for a hover, a click and an animation; one or two
+  per line of text that changed (a slider that shows its value: about 9).
+- Not counted by the bench: fatmap's own `malloc` calls. The known large
+  ones are the clip masks (one of the size of the target per round clip
+  that is still drawn as a mask, in every pass) and the pattern copy of a
+  picture that fills a round clip (once per picture version). Count them
+  on Windows with a heap profiler (WPA "Heap" or VS "Memory Usage").
+
+### Not done
+
+- **A DXGI flip-model swapchain for CPU frames.** `present` still uses
+  GDI (`SetDIBitsToDevice`), now for the changed boxes only. A flip-model
+  swapchain (a D3D11 device, WARP when there is no GPU; upload the changed
+  boxes with `UpdateSubresource`, `Present1` with dirty rectangles; each
+  back buffer is two frames behind, as on Wayland in
+  `backend/wayland/mod.rs`) would let the compositor show the frame
+  without a copy. It was not written: it is about 300 lines of COM calls
+  that could only be type-checked here. Measure `cpu.present` first; GDI
+  with small boxes may be fast enough.
+- **macOS** still gives the layer a new image of the whole frame.
+- **The mask of a round clip in fatmap.** `fm_clip_impl` (fm2d_ctx.c)
+  makes `fm_surface_create(target width, target height, A8)` for every
+  clip that is not a whole-pixel rectangle: a `malloc` and a `memset` of
+  the whole target, though only the clip's box is used. Making the mask
+  as large as the clip's box, or keeping the buffers in the context,
+  removes the last large per-frame allocation. This is a change in
+  fatmap itself (the user's project), not in renderfi.
+- **A scissor in fatmap.** fatmap cuts shapes at the clip before it
+  computes coverage, so a shape under a smaller clip can differ in the
+  last bit. That is why changed boxes are drawn into a second surface
+  and copied. A scissor that only limits where pixels are written (the
+  strips already do this for rows) would make the second surface
+  unnecessary.
+- **GPU backends** do not use the damage yet. `Renderer::damage` and
+  `rf_render::DamageTracker` are there for them.
+
+### Suspects for the rest of the gap to Linux
+
+In the order to check:
+
+1. **Large allocations per frame** (`VirtualAlloc`, fresh pages, page
+   faults): the clip masks that are left, new text line images, shadow
+   images of a panel that changes size (one image of the panel's size per
+   new size, computed pixel by pixel on one thread: slow in a splitter
+   drag), the pixels of a CPU 3D view (`Soft3d::pixels` makes a new `Vec`
+   and `Ui::set_image` a new surface for each new picture).
+2. **cl against clang-cl** for the code that is not a SIMD kernel
+   (flattening paths, the edge lists, the coverage accumulation).
+3. **The thread pool on Windows** (`fm_thread.c`): how workers wake up
+   (events or spinning), and whether 32 threads for a small frame cost
+   more than they give. Boxes under 256x256 pixels are drawn on the
+   calling thread already (`THREADED_PIXELS` in `fatmap.rs`).
+4. **`cpu.present`**: the GDI copy. A full-window `SetDIBitsToDevice` at
+   3840x2160 is a 33 MB copy plus the compositor's copy.
+5. **The Windows timer and frame pacing** (`backend/pacer.rs`): time
+   between frames that is not render time.
+
+### Crashes: what else was checked
+
+- Every surface and buffer that crosses to fatmap is made and freed by
+  fatmap (`fm_surface_create` / `fm_surface_destroy`), or wrapped and
+  owned by Rust (`Surface::untouched`: fatmap frees only its header). No
+  memory is allocated on one side and freed on the other.
+- The splitter drag stress (all cores, MSAA views, 300 frames) and all
+  rf-render tests ran clean with an address sanitizer build of fatmap
+  after the fix. The sanitizer saw only fatmap's C code, not Rust code.
+- Not checked on Windows: the stack. The main thread and the message
+  loop's fiber have 1 MB each (`fiber.rs`), Linux has 8 MB. fatmap has no
+  large arrays on the stack (the largest is about 10 KB). If a crash
+  stays, get its exit code: `0xC00000FD` is a stack overflow,
+  `0xC0000374` heap corruption, `0xC0000005` an access violation; and run
+  once with `RF_WIN32_FIBERS=0`.

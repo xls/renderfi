@@ -23,6 +23,9 @@ pub struct Transition {
     easing: Easing,
 }
 
+/// A CSS timing function: how a transition's progress (0 to 1) maps to
+/// how far it has gone. Widgets that animate from code use it with times
+/// and curves a skin gives in CSS variables.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Easing {
     Linear,
@@ -32,7 +35,9 @@ pub enum Easing {
 }
 
 impl Easing {
-    fn parse(s: &str) -> Option<Easing> {
+    /// `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`,
+    /// `cubic-bezier(x1, y1, x2, y2)` or `steps(n)`.
+    pub fn parse(s: &str) -> Option<Easing> {
         Some(match s {
             "linear" => Easing::Linear,
             "ease" => Easing::CubicBezier(0.25, 0.1, 0.25, 1.0),
@@ -58,7 +63,7 @@ impl Easing {
     }
 
     /// Progress 0..1 -> eased value.
-    fn apply(self, t: f32) -> f32 {
+    pub fn apply(self, t: f32) -> f32 {
         match self {
             Easing::Linear => t,
             Easing::Steps(n) => (t * n as f32).floor() / n as f32,
@@ -558,6 +563,14 @@ impl Animator {
     /// styles from `apply` (they hold `auto` there), then call `resolve`.
     pub fn take_pending(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.pending)
+    }
+
+    /// The nodes that are moving and the styles they move to (with `auto`
+    /// for a size moving to `auto`). An `auto` end is measured with these:
+    /// a body that slides open while its padding grows must be measured
+    /// with the padding it ends with, or the slide stops short and jumps.
+    pub fn ends(&self) -> impl Iterator<Item = (NodeId, &ComputedStyle)> + '_ {
+        self.tracks.keys().filter_map(|n| Some((*n, self.targets.get(n)?)))
     }
 
     /// The measured border-box size of a pending node: its size tracks get

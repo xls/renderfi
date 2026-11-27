@@ -38,7 +38,23 @@ impl Ui {
         self.load_markup_from(&String::from_utf8_lossy(&text), Some(&path))
     }
 
+    /// Like [`Ui::load_markup`], for text the app read from the asset
+    /// file `file` itself: source positions name the file (the inspector
+    /// shows `file:line`, the layout editor writes changes back to it) and
+    /// paths in the text are from the asset root. The file is not watched:
+    /// for an app that keeps node ids and cannot take a new tree.
+    pub fn load_markup_as(&mut self, src: &str, file: &str) -> Result<NodeId, Vec<Diagnostic>> {
+        let start = Pos { line: 1, col: 1 };
+        let file = crate::assets::resolve(None, file).map_err(|e| vec![diag(start, e)])?;
+        self.load_markup_with(src, Some(&file), false)
+    }
+
     pub(crate) fn load_markup_from(&mut self, src: &str, file: Option<&str>) -> Result<NodeId, Vec<Diagnostic>> {
+        self.load_markup_with(src, file, true)
+    }
+
+    /// Build markup. `watch`: build it again when its files change.
+    fn load_markup_with(&mut self, src: &str, file: Option<&str>, watch: bool) -> Result<NodeId, Vec<Diagnostic>> {
         let in_file = |mut d: Vec<Diagnostic>| {
             if let Some(f) = file {
                 d.iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
@@ -52,6 +68,7 @@ impl Ui {
         self.sandbox.depth = 0;
         let (doc, files, notes) = self.expand_includes(doc, file);
         let doc = Arc::new(doc);
+        self.note_markup_text(&doc, src, file);
         let roots: Vec<usize> = doc.roots.iter().copied().filter(|&i| matches!(doc.nodes[i].kind, NodeKind::Element { .. })).collect();
         if roots.len() != 1 {
             let pos = roots.get(1).map_or(Pos { line: 1, col: 1 }, |&i| doc.nodes[i].pos);
@@ -67,7 +84,7 @@ impl Ui {
         match root {
             Some(root) if errors.is_empty() => {
                 self.markup_sheets(sheet_name(root), doc.stylesheets.clone(), file, root);
-                if let Some(f) = file.filter(|f| self.assets.is_sync(f)) {
+                if let Some(f) = file.filter(|f| watch && self.assets.is_sync(f)) {
                     // hot reload (assets/watch.rs)
                     self.assets.markup.insert(root, f.to_string());
                     for p in std::iter::once(f.to_string()).chain(files) {

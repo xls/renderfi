@@ -50,7 +50,7 @@ use crate::backend::pacer::{FramePacer, Pace};
 use crate::backend::popup::place_popup;
 use crate::backend::{WindowImpl, trace};
 use crate::utf16::to_wide;
-use crate::{CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Popup, RawHandle, Selection, Subpixel, WindowDesc, WindowId, logical_size, physical_size};
+use crate::{CursorIcon, DamageRect, DragAction, DragIcon, Error, Event, MimeData, Popup, RawHandle, Selection, Subpixel, WindowDesc, WindowId, logical_size, physical_size};
 
 /// The window class of all our windows.
 pub const CLASS_NAME: &str = "renderfi.window";
@@ -74,6 +74,11 @@ pub struct WindowState {
     client: Cell<(u32, u32)>,
     /// The window is minimized (it keeps its `client` size for later).
     minimized: Cell<bool>,
+    /// Windows asked for the window to be drawn (`WM_PAINT`: it was
+    /// uncovered or is new): the next frame is copied whole.
+    lost_pixels: Cell<bool>,
+    /// The size of the last frame the window got.
+    shown: Cell<Option<(u32, u32)>>,
     /// Device pixels per logical pixel: the window's DPI / 96.
     scale: Cell<f32>,
     /// The client size and scale of the last `Resized` event, so the app
@@ -271,6 +276,7 @@ impl WindowState {
                 // ask the app for a frame.
                 // SAFETY: a null rectangle validates the whole client area.
                 unsafe { ValidateRect(hwnd, null()) };
+                self.lost_pixels.set(true);
                 self.update_pacer(FramePacer::request_now);
                 Some(0)
             }
@@ -484,6 +490,8 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
             hwnd: Cell::new(hwnd),
             client: Cell::new((1, 1)),
             minimized: Cell::new(false),
+            lost_pixels: Cell::new(true),
+            shown: Cell::new(None),
             scale: Cell::new(scale),
             reported: Cell::new((0, 0, 0.0)),
             pacer: Cell::new(FramePacer::requested()),
@@ -547,6 +555,72 @@ impl Drop for WindowsWindow {
         // Events of a closed window are of no use to anybody.
         let id = self.state.id;
         self.state.shared.events.borrow_mut().retain(|e| e.window() != id);
+    }
+}
+
+impl WindowsWindow {
+    /// Copy the frame to the window with GDI: all of it, or the boxes of
+    /// `damage` (what differs from the last frame).
+    ///
+    /// Windows keeps the pixels of a window (the desktop compositor has
+    /// them), so a box that did not change needs no copy. After `WM_PAINT`
+    /// or a new size the whole frame goes (`State::lost_pixels`).
+    fn present_boxes(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: Option<&[DamageRect]>) -> Result<(), Error> {
+        let hwnd = self.state.hwnd();
+        if hwnd == 0 {
+            return Err(Error("present: the window is closed".into()));
+        }
+        let whole = [DamageRect { x: 0, y: 0, width, height }];
+        let kept = !self.state.lost_pixels.get() && self.state.shown.get() == Some((width, height));
+        let boxes = damage.filter(|_| kept).unwrap_or(&whole);
+        // SAFETY: a live window; the DC is released below.
+        let dc = unsafe { GetDC(hwnd) };
+        if dc == 0 {
+            return Err(last_error("present: GetDC"));
+        }
+        let mut failed = false;
+        for b in boxes.iter().filter_map(|b| b.inside(width, height)) {
+            // The rows of the box are given to GDI as a bitmap of their own:
+            // `b.height` rows from top to bottom (negative height), 32 bits
+            // per pixel. 0xAARRGGBB in memory is blue, green, red, alpha:
+            // what GDI calls BI_RGB. GDI ignores the alpha byte. The bitmap
+            // is `stride` pixels wide; the box starts `b.x` pixels into it.
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: stride as i32,
+                    biHeight: -(b.height as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                bmiColors: [0],
+            };
+            let rows = &pixels[b.y as usize * stride as usize..];
+            // SAFETY: `info` describes `rows`: `b.height` rows of `stride`
+            // pixels, of which GDI reads `b.width` from column `b.x`
+            // (`Window::present` checked that the frame is in the slice, and
+            // the box is inside the frame). GDI copies the pixels before
+            // the call returns.
+            let copied = unsafe { SetDIBitsToDevice(dc, b.x as i32, b.y as i32, b.width, b.height, b.x as i32, 0, 0, b.height, rows.as_ptr().cast::<c_void>(), &info, DIB_RGB_COLORS) };
+            failed |= copied == 0;
+        }
+        // SAFETY: the DC from GetDC above.
+        unsafe { ReleaseDC(hwnd, dc) };
+        if failed {
+            // nothing is sure about the window's pixels now
+            self.state.lost_pixels.set(true);
+            return Err(last_error("present: SetDIBitsToDevice"));
+        }
+        self.state.lost_pixels.set(false);
+        self.state.shown.set(Some((width, height)));
+        self.state.update_pacer(|pacer| pacer.presented(Instant::now()));
+        Ok(())
     }
 }
 
@@ -668,47 +742,11 @@ impl WindowImpl for WindowsWindow {
     }
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
-        let hwnd = self.state.hwnd();
-        if hwnd == 0 {
-            return Err(Error("present: the window is closed".into()));
-        }
-        // Rows from top to bottom (negative height), 32 bits per pixel.
-        // 0xAARRGGBB in memory is blue, green, red, alpha: what GDI calls
-        // BI_RGB. GDI ignores the alpha byte. The bitmap is `stride`
-        // pixels wide; only the first `width` of each row are copied.
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: stride as i32,
-                biHeight: -(height as i32),
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                biSizeImage: 0,
-                biXPelsPerMeter: 0,
-                biYPelsPerMeter: 0,
-                biClrUsed: 0,
-                biClrImportant: 0,
-            },
-            bmiColors: [0],
-        };
-        // SAFETY: `info` describes `pixels` exactly: `height` rows of
-        // `stride` pixels (`Window::present` checked the slice length).
-        // GDI copies the pixels before the call returns.
-        let copied = unsafe {
-            let dc = GetDC(hwnd);
-            if dc == 0 {
-                return Err(last_error("present: GetDC"));
-            }
-            let copied = SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, pixels.as_ptr().cast::<c_void>(), &info, DIB_RGB_COLORS);
-            ReleaseDC(hwnd, dc);
-            copied
-        };
-        if copied == 0 {
-            return Err(last_error("present: SetDIBitsToDevice"));
-        }
-        self.state.update_pacer(|pacer| pacer.presented(Instant::now()));
-        Ok(())
+        self.present_boxes(pixels, width, height, stride, None)
+    }
+
+    fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: &[DamageRect]) -> Result<(), Error> {
+        self.present_boxes(pixels, width, height, stride, Some(damage))
     }
 
     fn raw_handle(&self) -> RawHandle {

@@ -708,6 +708,22 @@ impl Window {
         check_frame(pixels, width, height, stride)?;
         self.imp.present(pixels, width, height, stride)
     }
+    /// Show a frame of which only parts changed. `pixels` is the whole
+    /// frame, as for [`Window::present`]. `damage` lists the boxes where
+    /// it differs from the frame of this window's last `present` or
+    /// `present_damaged` call. The backend then copies only those boxes
+    /// and tells the window system that only they changed (Wayland:
+    /// `wl_surface.damage_buffer`; X11 and Windows: one copy per box).
+    ///
+    /// The window shows all of `pixels` afterwards in every case. A
+    /// backend copies everything when it has to: the first frame, a new
+    /// size, a window that was covered and uncovered, or a backend that
+    /// keeps nothing (macOS for now). So a caller may always give the
+    /// true damage, and an empty list when nothing changed.
+    pub fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: &[DamageRect]) -> Result<(), Error> {
+        check_frame(pixels, width, height, stride)?;
+        self.imp.present_damaged(pixels, width, height, stride, damage)
+    }
     pub fn raw_handle(&self) -> RawHandle {
         self.imp.raw_handle()
     }
@@ -811,6 +827,24 @@ impl Window {
 }
 
 /// Checks the arguments of `present` so backends can index without checks.
+/// A box of a frame in device pixels (see [`Window::present_damaged`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct DamageRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl DamageRect {
+    /// The part of the box inside a frame of `width x height`. `None`
+    /// when nothing of it is inside.
+    pub fn inside(&self, width: u32, height: u32) -> Option<DamageRect> {
+        let (x1, y1) = (self.x.saturating_add(self.width).min(width), self.y.saturating_add(self.height).min(height));
+        (self.x < x1 && self.y < y1).then(|| DamageRect { x: self.x, y: self.y, width: x1 - self.x, height: y1 - self.y })
+    }
+}
+
 fn check_frame(pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
     if width == 0 || height == 0 {
         return Err(Error(format!("present: empty frame {width}x{height}")));
@@ -864,6 +898,15 @@ mod tests {
         assert_eq!(Subpixel::VerticalBgr.rotated(1), Subpixel::Rgb);
         assert_eq!(Subpixel::None.rotated(1), Subpixel::None);
         assert_eq!(Subpixel::Unknown.rotated(3), Subpixel::Unknown);
+    }
+
+    #[test]
+    fn damage_boxes_are_cut_to_the_frame() {
+        let r = DamageRect { x: 10, y: 20, width: 100, height: 50 };
+        assert_eq!(r.inside(200, 200), Some(r));
+        assert_eq!(r.inside(60, 30), Some(DamageRect { x: 10, y: 20, width: 50, height: 10 }));
+        assert_eq!(r.inside(10, 200), None);
+        assert_eq!(DamageRect { x: 5, y: 5, width: u32::MAX, height: 1 }.inside(8, 8), Some(DamageRect { x: 5, y: 5, width: 3, height: 1 }));
     }
 
     #[test]
