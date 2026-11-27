@@ -196,6 +196,25 @@ fn bench(template: &str) {
     });
     println!("expand / collapse the first item ({inside} of {all} rows inside it): {us:.0} us");
 
+    // the same with the slide (`--tree-expand-time`, 150 ms): the frames
+    // while it runs, at 120 Hz on the clock
+    let (mut frames, mut total, mut worst) = (0, 0.0f64, 0.0f64);
+    for run in 0..20 {
+        let t0 = 2000.0 + run as f64;
+        ui.set_time(t0);
+        let key = if run % 2 == 0 { Key::Right } else { Key::Left };
+        w.input(&mut ui, Input::Key { key, pressed: true, mods: Modifiers::default() });
+        frame(&mut ui, &mut w);
+        for i in 1..=24 {
+            ui.set_time(t0 + i as f64 / 120.0);
+            let t = Instant::now();
+            frame(&mut ui, &mut w);
+            let us = t.elapsed().as_secs_f64() * 1e6;
+            (frames, total, worst) = (frames + 1, total + us, worst.max(us));
+        }
+    }
+    println!("slide frame (expand / collapse of {inside} rows): {:.1} us average, {worst:.1} us worst", total / frames as f64);
+
     // filter
     let us = time(20, |i| {
         let text = if i % 2 == 0 { "item 9999" } else { "" };

@@ -40,6 +40,7 @@ mod targets;
 mod vectors;
 
 pub use access::{AccessNode, Relation, TableInfo};
+pub use animate::Easing;
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
