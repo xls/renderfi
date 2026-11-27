@@ -16,6 +16,11 @@
 //! every edit. Nodes that the editor made itself are in a table of their
 //! own.
 //!
+//! **Translations**: a text that comes from a language key is changed in
+//! the language, not in the markup ([`Editor::set_translation`]). The
+//! language file is one more file of the change set: its diff, its save,
+//! its undo steps (lang.rs keeps the rest of the file as it is).
+//!
 //! **CSS** rule edits stay the engine's live edits (`Ui::edit_style`)
 //! until [`Editor::save`]: then they are written into the files
 //! (css.rs). A node's own style is an attribute of markup and is written
@@ -71,6 +76,17 @@ fn identity(n: usize) -> Vec<Option<u32>> {
     (0..n as u32).map(Some).collect()
 }
 
+/// The language file of one language the editor changed.
+struct LangFile {
+    code: String,
+    /// The asset path, or `lang:<code>` for a language the app gave in code.
+    key: String,
+    asset: Option<String>,
+    /// The text as it is on disk (for a language from code: its table as text).
+    saved: String,
+    text: String,
+}
+
 /// A style edit as it was when a save wrote it: target, property, value
 /// and whether it is switched off.
 type SavedEdit = (StyleTarget, String, Option<(String, bool)>, bool);
@@ -79,6 +95,7 @@ type SavedEdit = (StyleTarget, String, Option<(String, bool)>, bool);
 #[derive(Default)]
 pub struct State {
     files: Vec<File>,
+    langs: Vec<LangFile>,
     /// (the engine's parse, file) -> generation.
     docs: HashMap<(u64, usize), usize>,
     own: HashMap<NodeId, (usize, u32)>,
@@ -170,6 +187,8 @@ enum Live {
     Prop { node: NodeId, name: String, before: Option<Value>, after: Option<Value> },
     Place { node: NodeId, from: Slot, to: Slot, _keep: Rc<()> },
     Styles { before: Vec<StyleEdit>, after: Vec<StyleEdit> },
+    /// The text of a language key (`None`: the language had no such key).
+    Lang { code: String, key: String, before: Option<String>, after: Option<String> },
 }
 
 impl Live {
@@ -178,6 +197,7 @@ impl Live {
             Live::Prop { node, name, after, .. } => set_raw(ui, *node, name, after),
             Live::Place { node, to, .. } => put(ui, *node, to),
             Live::Styles { after, .. } => restore_styles(ui, after),
+            Live::Lang { code, key, after, .. } => drop(ui.set_translation(code, key, after.as_deref())),
         }
     }
 
@@ -186,6 +206,7 @@ impl Live {
             Live::Prop { node, name, before, .. } => set_raw(ui, *node, name, before),
             Live::Place { node, from, .. } => put(ui, *node, from),
             Live::Styles { before, .. } => restore_styles(ui, before),
+            Live::Lang { code, key, before, .. } => drop(ui.set_translation(code, key, before.as_deref())),
         }
     }
 }
@@ -206,6 +227,8 @@ impl Context for EditCx {
 struct Step {
     label: String,
     files: Vec<(usize, Arc<Snap>, Arc<Snap>)>,
+    /// Language files: index, the text before and after.
+    langs: Vec<(usize, Arc<str>, Arc<str>)>,
     live: Vec<Live>,
     /// The selection before and after.
     sel: Option<(Vec<NodeId>, Vec<NodeId>)>,
@@ -218,6 +241,10 @@ impl Command<EditCx> for Step {
     fn apply(&mut self, cx: &mut Cx<'_>) {
         for (f, _, after) in &self.files {
             cx.st.install(*f, after.clone());
+        }
+        for (f, _, after) in &self.langs {
+            cx.st.langs[*f].text = after.to_string();
+            cx.st.version += 1;
         }
         for l in &self.live {
             l.apply(cx.ui);
@@ -233,6 +260,10 @@ impl Command<EditCx> for Step {
         }
         for (f, before, _) in self.files.iter().rev() {
             cx.st.install(*f, before.clone());
+        }
+        for (f, before, _) in self.langs.iter().rev() {
+            cx.st.langs[*f].text = before.to_string();
+            cx.st.version += 1;
         }
         if let Some((before, _)) = &self.sel {
             cx.st.selection = before.clone();
@@ -255,7 +286,14 @@ impl Command<EditCx> for Step {
         match (&mut self.live[0], &next.live[0]) {
             (Live::Prop { after, .. }, Live::Prop { after: new, .. }) => *after = new.clone(),
             (Live::Styles { after, .. }, Live::Styles { after: new, .. }) => *after = new.clone(),
+            (Live::Lang { after, .. }, Live::Lang { after: new, .. }) => *after = new.clone(),
             _ => return false,
+        }
+        for (f, before, after) in &next.langs {
+            match self.langs.iter_mut().find(|(of, ..)| of == f) {
+                Some(mine) => mine.2 = after.clone(),
+                None => self.langs.push((*f, before.clone(), after.clone())),
+            }
         }
         for (f, before, after) in &next.files {
             match self.files.iter_mut().find(|(of, ..)| of == f) {
@@ -267,7 +305,7 @@ impl Command<EditCx> for Step {
     }
 
     fn size(&self) -> usize {
-        std::mem::size_of::<Self>() + self.files.iter().map(|(_, _, after)| after.text.len() + after.maps.iter().map(|m| m.len() * 8).sum::<usize>()).sum::<usize>()
+        std::mem::size_of::<Self>() + self.files.iter().map(|(_, _, after)| after.text.len() + after.maps.iter().map(|m| m.len() * 8).sum::<usize>()).sum::<usize>() + self.langs.iter().map(|(_, a, b)| a.len() + b.len()).sum::<usize>()
     }
 }
 
@@ -579,7 +617,7 @@ impl Editor {
         }
         let sel = select.map(|after| (std::mem::replace(&mut self.st.selection, after.clone()), after));
         self.st.version += 1;
-        self.undo.record(Step { label: label.to_string(), files, live, sel, key });
+        self.undo.record(Step { label: label.to_string(), files, langs: Vec::new(), live, sel, key });
         self.st.sweep(ui);
     }
 
@@ -956,7 +994,7 @@ impl Editor {
         let after = ui.style_edits().to_vec();
         if before != after {
             self.st.version += 1;
-            self.undo.record(Step { label: "Change a style".into(), files: Vec::new(), live: vec![Live::Styles { before, after }], sel: None, key: Some(1) });
+            self.undo.record(Step { label: "Change a style".into(), files: Vec::new(), langs: Vec::new(), live: vec![Live::Styles { before, after }], sel: None, key: Some(1) });
         }
     }
 
@@ -1061,6 +1099,77 @@ impl Editor {
         Ok((new, path))
     }
 
+    // ---- translations ------------------------------------------------------------------
+
+    /// The editor's text of the file of language `code`, read when first
+    /// needed: from its asset file, or (a language the app gave in code)
+    /// its table as text. A file that changed on disk starts again from
+    /// the disk.
+    fn lang_file(&mut self, ui: &Ui, code: &str) -> Res<usize> {
+        let table = ui.language_table(code).ok_or_else(|| format!("no language '{code}' is loaded (known: {})", ui.language_codes().join(", ")))?;
+        let asset = ui.language_file_of(code).map(str::to_string);
+        let disk = asset.as_ref().and_then(|a| ui.read_asset(a)).map(|b| String::from_utf8_lossy(&b).into_owned());
+        if let Some(f) = self.st.langs.iter().position(|l| l.code == code && l.asset == asset) {
+            let file = &mut self.st.langs[f];
+            if let Some(disk) = disk.filter(|d| *d != file.saved) {
+                // changed by another program: start again from the disk
+                if file.text != file.saved {
+                    self.st.notes.push(format!("{} changed on disk: the changes to it that were not saved are gone", file.key));
+                }
+                (file.saved, file.text) = (disk.clone(), disk);
+                self.undo.clear();
+                self.saved_at = 0;
+            }
+            return Ok(f);
+        }
+        let text = disk.unwrap_or_else(|| crate::lang::render(table));
+        let key = asset.clone().unwrap_or_else(|| format!("lang:{code}"));
+        self.st.langs.push(LangFile { code: code.to_string(), key, asset, saved: text.clone(), text });
+        Ok(self.st.langs.len() - 1)
+    }
+
+    /// Give `key` the text `text` in language `code` (`None`: the active
+    /// language): every node that shows the key changes at once, and the
+    /// line of the key in the language's file changes (a key the file
+    /// does not have gets a line beside the keys like it). One undo step;
+    /// typing into a field makes one step. Returns the file: an asset
+    /// path, or `lang:<code>` for a language the app gave in code.
+    pub fn set_translation(&mut self, ui: &mut Ui, code: Option<&str>, key: &str, text: &str) -> Res<String> {
+        let code = match code {
+            Some(c) => c.to_string(),
+            None => ui.language().map(str::to_string).ok_or("no language is active: give the language's code")?,
+        };
+        if key.is_empty() || key.contains('=') || key.contains(char::is_whitespace) || key.starts_with('#') {
+            return Err(format!("'{key}' is not a language key (no spaces, no '=')"));
+        }
+        let f = self.lang_file(ui, &code)?;
+        // (as the file will read back: one line, no space at the ends)
+        let value = text.trim().replace("\r\n", "\n");
+        let before = ui.language_table(&code).and_then(|t| t.get(key).cloned());
+        let old: Arc<str> = Arc::from(self.st.langs[f].text.as_str());
+        let new: Arc<str> = Arc::from(apply(&old, vec![crate::lang::set_value(&old, key, &value)]).as_str());
+        if before.as_deref() == Some(value.as_str()) && old == new {
+            return Ok(self.st.langs[f].key.clone());
+        }
+        ui.set_translation(&code, key, Some(&value))?;
+        self.st.langs[f].text = new.to_string();
+        self.st.version += 1;
+        let live = Live::Lang { code: code.clone(), key: key.to_string(), before, after: Some(value) };
+        let merge = key_of(NodeId(u64::MAX), &format!("{code}:{key}"));
+        self.undo.record(Step { label: format!("Translate {key}"), files: Vec::new(), langs: vec![(f, old, new)], live: vec![live], sel: None, key: merge });
+        Ok(self.st.langs[f].key.clone())
+    }
+
+    /// The file a language's changes go to: its asset path, or
+    /// `lang:<code>` when the app gave it in code (it cannot be saved;
+    /// [`Editor::export`] writes it). And whether it can be written.
+    pub fn language_target(&self, ui: &Ui, code: &str) -> (String, bool) {
+        match ui.language_file_of(code) {
+            Some(f) => (f.to_string(), Editor::path_of(ui, f).is_some()),
+            None => (format!("lang:{code}"), false),
+        }
+    }
+
     // ---- diff, save, undo --------------------------------------------------------------
 
     /// The file new CSS rules go to: the one that was set, else a CSS
@@ -1136,6 +1245,7 @@ impl Editor {
     fn pending(&self, ui: &Ui) -> (Vec<(String, String, String)>, Baked) {
         let baked = self.bake(ui);
         let mut out: Vec<(String, String, String)> = self.st.files.iter().map(|f| (f.key.clone(), f.saved.clone(), f.snap.text.clone())).collect();
+        out.extend(self.st.langs.iter().map(|l| (l.key.clone(), l.saved.clone(), l.text.clone())));
         for (file, old, new, _) in &baked.files {
             match out.iter_mut().find(|(k, ..)| k == file) {
                 Some(entry) => entry.2 = new.clone(),
@@ -1149,7 +1259,7 @@ impl Editor {
     /// Where a file of the editor is written: `None` for text in code and
     /// for files of a bundle or a URL.
     fn path_of(ui: &Ui, file: &str) -> Option<PathBuf> {
-        if file.starts_with("inline:") { None } else { ui.asset_file_path(file) }
+        if file.starts_with("inline:") || file.starts_with("lang:") { None } else { ui.asset_file_path(file) }
     }
 
     /// What [`Editor::save`] would write: one diff per changed file, and
@@ -1172,7 +1282,11 @@ impl Editor {
         let mut written: Vec<String> = Vec::new();
         for (file, _, new) in pending {
             let Some(path) = Editor::path_of(ui, &file) else {
-                let why = if file.starts_with("inline:") { "the markup was given as text in code" } else { "the file is in a bundle or comes from a URL" };
+                let why = match file.split_once(':') {
+                    Some(("inline", _)) => "the markup was given as text in code".to_string(),
+                    Some(("lang", code)) => format!("the language '{code}' was given as text in code (Ui::set_language_text), not loaded from a file (Ui::load_language_file)"),
+                    _ => "the file is in a bundle or comes from a URL".to_string(),
+                };
                 report.skipped.push((file, format!("{why}: it cannot be written; use Editor.export to write it to a file")));
                 continue;
             };
@@ -1180,6 +1294,11 @@ impl Editor {
             if let Err(e) = done {
                 report.skipped.push((file, format!("{}: {e}", path.display())));
                 continue;
+            }
+            if let Some(l) = self.st.langs.iter_mut().find(|l| l.key == file) {
+                // (the table has the text already: hot reload need not read it)
+                l.saved = new.clone();
+                ui.asset_written(&file);
             }
             if let Some(f) = self.st.files.iter().position(|x| x.key == file) {
                 // the text with the style edits of its <style> blocks; the saved text is the base of the tables now
@@ -1225,7 +1344,12 @@ impl Editor {
     /// came from.
     pub fn export(&self, ui: &Ui, file: &str, path: &std::path::Path) -> Res<()> {
         let (pending, _) = self.pending(ui);
-        let text = pending.iter().find(|(k, ..)| k == file).map(|(_, _, new)| new.clone()).or_else(|| self.st.files.iter().find(|f| f.key == file).map(|f| f.snap.text.clone()));
+        let text = pending
+            .iter()
+            .find(|(k, ..)| k == file)
+            .map(|(_, _, new)| new.clone())
+            .or_else(|| self.st.files.iter().find(|f| f.key == file).map(|f| f.snap.text.clone()))
+            .or_else(|| self.st.langs.iter().find(|l| l.key == file).map(|l| l.text.clone()));
         let text = text.ok_or_else(|| format!("the editor has no file '{file}' (Editor.diff lists the changed files)"))?;
         path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, text)).map_err(|e| format!("{}: {e}", path.display()))
     }
@@ -1254,7 +1378,7 @@ impl Editor {
     }
 
     pub fn status(&self, ui: &Ui) -> Status {
-        let dirty = self.st.files.iter().any(|f| f.saved != f.snap.text) || !self.bake(ui).edits.is_empty();
+        let dirty = self.st.files.iter().any(|f| f.saved != f.snap.text) || self.st.langs.iter().any(|l| l.saved != l.text) || !self.bake(ui).edits.is_empty();
         Status { selection: self.st.selection.clone(), undo: self.undo.undo_label().map(str::to_string), redo: self.undo.redo_label().map(str::to_string), dirty, notes: self.st.notes.clone() }
     }
 

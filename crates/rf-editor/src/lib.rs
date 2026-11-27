@@ -41,6 +41,7 @@ mod canvas;
 pub mod css;
 mod editor;
 mod palette;
+pub mod lang;
 pub mod source;
 
 pub use canvas::{Canvas, Drop, Handle, HandleKind, handle_at, handles};
