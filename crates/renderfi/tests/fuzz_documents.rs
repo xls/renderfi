@@ -18,18 +18,24 @@ use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 /// A small random number source (xorshift): the same numbers on every run.
+/// `clean`: make only text that parses and builds (hostile in what it
+/// asks for, not in its form), so that the document loads and the later
+/// stages are tested too.
 #[derive(Clone)]
-struct Rng(u64);
+struct Rng(u64, bool);
 
 impl Rng {
     fn new(seed: u64) -> Rng {
-        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, false)
     }
     fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
+    }
+    fn clean(&self) -> bool {
+        self.1
     }
     fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
@@ -58,8 +64,93 @@ const VALUES: &[&str] = &[
 const ACTIONS: &[&str] = &["ok", "ok-text", "delete-account", "widget:close", "app.quit", "nav:home", ""];
 const PATHS: &[&str] = &["feed.title", "feed.items", "user.token", "item.name", "item", "a..b", "feed"];
 
+/// Declarations that every element takes, with values that try to get
+/// out of the container or to cost a lot.
+const DECLS: &[&str] = &[
+    "width: 5000", "width: 50%", "width: auto", "height: 5000", "height: 1", "min-width: 99999", "max-height: 3", "left: -5000", "left: 9999", "top: -5000", "top: 40", "right: -300", "bottom: -300", "position: absolute", "position: relative",
+    "background-color: #ff0000", "background-color: #00ff0080", "color: #ffffff", "opacity: 0.5", "opacity: 1", "transform: scale(50)", "transform: translate(-9999px, -9999px)", "transform: rotate(45deg)", "transform: scale(-3, 0.1) translate(500px, 0)",
+    "overflow: visible", "overflow: hidden", "overflow: scroll", "display: none", "flex-direction: row", "flex-direction: column", "flex-grow: 1000", "flex-shrink: 0", "gap: 99999", "padding: 5000", "margin: -5000", "margin: 300", "border-width: 500",
+    "border-color: #0000ff", "border-radius: 9999", "font-size: 5000", "font-size: 1", "line-height: 50", "transition: all 0.1s", "animation: spin 0.01s infinite", "pointer-events: none", "box-shadow: 0 0 5000px #000000", "cursor: pointer",
+];
+
+/// Markup that parses and builds: built-in elements, valid attributes.
+fn gen_clean(r: &mut Rng, depth: usize, out: &mut String) {
+    let n = if depth == 0 { 1 + r.below(3) } else { r.below(5) };
+    for _ in 0..n {
+        if out.len() > 6000 {
+            return;
+        }
+        if r.chance(6) {
+            out.push_str("<style>");
+            gen_css(r, out);
+            out.push_str("</style>");
+            continue;
+        }
+        if r.chance(4) {
+            out.push_str(&format!(r#"<link rel="stylesheet" href="{}"/>"#, r.pick(&["look.css", "more.css", "fuzz/look.css", "https://evil.example/x.css", "../app/app.css"])));
+            continue;
+        }
+        if r.chance(2) {
+            let count = [10, 70, 300, 3000][r.below(4)];
+            if r.chance(50) {
+                out.push_str(&"<box>".repeat(count));
+                out.push_str(&"</box>".repeat(count));
+            } else {
+                out.push_str(&"<box/>".repeat(count));
+            }
+            continue;
+        }
+        let tag = r.pick(&["box", "box", "box", "box", "text", "text", "image", "svg", "input", "textarea", "include", "canvas"]);
+        out.push('<');
+        out.push_str(tag);
+        let mut used = [false; 6];
+        for _ in 0..r.below(4) {
+            let k = r.below(6);
+            if std::mem::replace(&mut used[k], true) {
+                continue;
+            }
+            out.push(' ');
+            match k {
+                0 => out.push_str(&format!(r#"id="{}""#, r.pick(IDS))),
+                1 => out.push_str(&format!(r#"class="{} {}""#, r.pick(CLASSES), r.pick(CLASSES))),
+                2 => {
+                    out.push_str("style=\"");
+                    for _ in 0..r.below(6) {
+                        out.push_str(r.pick(DECLS));
+                        out.push_str("; ");
+                    }
+                    out.push('"');
+                }
+                3 if matches!(tag, "image" | "svg" | "include") => out.push_str(&format!(r#"src="{}""#, r.pick(FILES).trim_matches('\0'))),
+                4 => out.push_str(&format!(r#"on-click="{}""#, r.pick(ACTIONS))),
+                5 => out.push_str(&format!(r#"{}="{}""#, r.pick(&["on-press", "on-hover", "on-key", "on-drag"]), r.pick(ACTIONS))),
+                _ => out.push_str("disabled"),
+            }
+        }
+        match tag {
+            "box" if depth < 9 => {
+                out.push('>');
+                gen_clean(r, depth + 1, out);
+                out.push_str("</box>");
+            }
+            "text" => {
+                out.push('>');
+                out.push_str(r.pick(&["hello", "a &lt; b", "x", "many words that wrap over the lines of a small box", "💥"]));
+                if r.chance(30) {
+                    out.push_str("<b>bold</b> <i>it</i>");
+                }
+                out.push_str("</text>");
+            }
+            _ => out.push_str("/>"),
+        }
+    }
+}
+
 /// Random markup: mostly well formed, with some damage.
 fn gen_markup(r: &mut Rng, depth: usize, out: &mut String) {
+    if r.clean() {
+        return gen_clean(r, depth, out);
+    }
     let n = if depth == 0 { 1 + r.below(3) } else { r.below(5) };
     for _ in 0..n {
         if out.len() > 6000 {
@@ -129,11 +220,13 @@ fn gen_markup(r: &mut Rng, depth: usize, out: &mut String) {
 }
 
 fn gen_selector(r: &mut Rng, out: &mut String) {
-    for i in 0..1 + r.below(if r.chance(5) { 30 } else { 4 }) {
+    let most = if r.chance(5) { 30 } else { 4 };
+    let clean = r.clean();
+    for i in 0..1 + r.below(most) {
         if i > 0 {
-            out.push_str(r.pick(&[" ", " ", " > ", " + ", ", "]));
+            out.push_str(r.pick(if clean { &[" ", " ", " > ", ", "] } else { &[" ", " ", " > ", " + ", ", "] }));
         }
-        match r.below(12) {
+        match r.below(if clean { 9 } else { 12 }) {
             0 | 1 => out.push_str(r.pick(TAGS)),
             2 | 3 => out.push_str(&format!(".{}", r.pick(CLASSES))),
             4 => out.push_str(&format!("#{}", r.pick(IDS))),
@@ -149,6 +242,31 @@ fn gen_selector(r: &mut Rng, out: &mut String) {
 }
 
 fn gen_css(r: &mut Rng, out: &mut String) {
+    if r.clean() {
+        for _ in 0..r.below(8) {
+            match r.below(10) {
+                0 => out.push_str(&format!("@keyframes {} {{ from {{ {} }} to {{ {} }} }}\n", r.pick(&["spin", "pulse", "x"]), r.pick(DECLS), r.pick(DECLS))),
+                1 => {
+                    out.push_str(&format!("@media (min-width: {}px) {{ ", r.below(500)));
+                    gen_selector(r, out);
+                    out.push_str(&format!(" {{ {} }} }}\n", r.pick(DECLS)));
+                }
+                2 => {
+                    out.push_str(r.pick(&[":host", "box::part(x)", "#frame", "#root", "#title", ".heading", "*", "[class=heading] box", "#root box"]));
+                    out.push_str(&format!(" {{ {}; {}; modal: true }}\n", r.pick(DECLS), r.pick(DECLS)));
+                }
+                _ => {
+                    gen_selector(r, out);
+                    out.push_str(" { ");
+                    for _ in 0..r.below(5) {
+                        out.push_str(&format!("{}{}; ", r.pick(DECLS), if r.chance(10) { " !important" } else { "" }));
+                    }
+                    out.push_str("}\n");
+                }
+            }
+        }
+        return;
+    }
     for _ in 0..r.below(8) {
         match r.below(14) {
             0 => out.push_str(&format!("@import \"{}\";\n", r.pick(FILES))),
@@ -179,8 +297,8 @@ fn gen_svg(r: &mut Rng) -> String {
         match r.below(6) {
             0 => s.push_str(&format!(r#"<rect id="p" width="{}" height="{}" fill="{}"/>"#, r.pick(VALUES), r.pick(VALUES), r.pick(&["red", "url(#g)", "url(#g) url(#g) url(#g) red", "none", "#12"]))),
             1 => s.push_str(&format!(r#"<path d="M{} {} L{} {} C1 2 3 4 5 6 A{} 2 0 1 1 9 9 z {}" stroke="red" stroke-dasharray="{}"/>"#, r.below(99), r.below(99), r.pick(VALUES), r.below(99), r.pick(VALUES), r.pick(&["", "Q", "M", "1e99"]), r.pick(&["1", "0.000001", "0", "-1", "1e30 1"]))),
-            2 => s.push_str(&r#"<g><use href="#p"/><use href="#p"/>"#.repeat(1 + r.below(20))),
-            3 => s.push_str(r#"<linearGradient id="g" href="#g"><stop offset="2" stop-color="red"/></linearGradient>"#),
+            2 => s.push_str(&r##"<g><use href="#p"/><use href="#p"/>"##.repeat(1 + r.below(20))),
+            3 => s.push_str(r##"<linearGradient id="g" href="#g"><stop offset="2" stop-color="red"/></linearGradient>"##),
             4 => s.push_str(&"<g>".repeat([1, 50, 400][r.below(3)])),
             _ => s.push_str(r.pick(&["</g>", "<svg>", "</svg>", "<!--", "<![CDATA[", "&e;", "<image href=\"file:///etc/passwd\"/>"])),
         }
@@ -228,6 +346,7 @@ impl AssetSource for FakeLoader {
         if r.chance(10) {
             return None;
         }
+        r.1 = r.chance(60);
         let mut s = String::new();
         let bytes = match path.rsplit('.').next().unwrap_or("") {
             "rfml" => {
@@ -293,7 +412,8 @@ fn measure(ui: &Ui, node: NodeId, depth: usize, count: &mut usize, deepest: &mut
     }
 }
 
-fn run(seed: u64, baseline: &[u32]) {
+/// One document. Returns (it loaded, the nodes it had).
+fn run(seed: u64, baseline: &[u32]) -> (bool, usize) {
     let mut r = Rng::new(seed);
     let (mut ui, frame, _root) = app(seed);
     let limits = DocumentLimits {
@@ -324,8 +444,12 @@ fn run(seed: u64, baseline: &[u32]) {
     let badge = policy.badge.is_some();
 
     let mut text = String::new();
+    r.1 = r.chance(70);
+    let clean = r.clean();
     gen_markup(&mut r, 0, &mut text);
-    if r.chance(10) {
+    if clean {
+        // (a document has any number of roots)
+    } else if r.chance(10) {
         // raw damage
         let mut bytes = text.into_bytes();
         for _ in 0..1 + r.below(6) {
@@ -415,6 +539,7 @@ fn run(seed: u64, baseline: &[u32]) {
     // unloading leaves the app as it was
     ui.unload_document(frame);
     assert_eq!(picture(&mut ui), baseline, "seed {seed}: the app is not as before after unloading");
+    (loaded, count)
 }
 
 #[test]
@@ -426,13 +551,18 @@ fn random_documents_stay_in_the_sandbox() {
         picture(&mut ui)
     };
     let started = Instant::now();
+    let (mut loaded, mut nodes) = (0, 0);
     for seed in first..first + iters {
-        run(seed, &baseline);
+        let (ok, count) = run(seed, &baseline);
+        loaded += u64::from(ok);
+        nodes += count;
         if iters > 2000 && seed % 1000 == 0 {
             eprintln!("seed {seed} ({:?})", started.elapsed());
         }
     }
-    eprintln!("{iters} documents in {:?}", started.elapsed());
+    eprintln!("{iters} documents in {:?}: {loaded} loaded, {nodes} nodes built", started.elapsed());
+    // the test is worth something only when a good part of the documents load
+    assert!(loaded * 5 >= iters, "only {loaded} of {iters} documents loaded");
 }
 
 /// The parsers alone, with plain random bytes and damaged text: no panic.
