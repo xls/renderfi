@@ -38,6 +38,7 @@ pub(crate) fn parse(src: &str, options: ParseOptions, limits: &crate::ParseLimit
         text_edges: Vec::new(),
         spans: options.spans.then(DocSpans::default),
         value_span: Span::default(),
+        html: options.html,
     };
     p.run();
     p.doc.spans = p.spans.map(Box::new);
@@ -81,6 +82,8 @@ impl TextBuf {
 }
 
 struct Parser<'a> {
+    /// HTML rules for void elements and `<!DOCTYPE>` (`ParseOptions::html`).
+    html: bool,
     limits: crate::ParseLimits,
     /// Bytes of CSS seen in `<style>` elements.
     style_bytes: usize,
@@ -153,6 +156,8 @@ impl<'a> Parser<'a> {
             self.comment();
         } else if self.c.starts_with("</") {
             self.close_tag();
+        } else if self.c.rest().get(..9).is_some_and(|d| d.eq_ignore_ascii_case("<!doctype")) {
+            self.skip_past('>');
         } else if self.c.starts_with("<!") {
             self.error(pos, "'<!' declarations (like <!DOCTYPE>) are not supported; remove it");
             self.skip_past('>');
@@ -320,7 +325,8 @@ impl<'a> Parser<'a> {
                 break;
             }
             if self.c.eat(">") {
-                self_closing = false;
+                // HTML: these elements never have content
+                self_closing = self.html && matches!(tag.as_str(), "br" | "img" | "input" | "hr" | "meta" | "wbr");
                 break;
             }
             match self.c.peek() {
@@ -478,8 +484,15 @@ impl<'a> Parser<'a> {
             }
             return;
         }
+        if get("rel").as_deref() == Some("preset") {
+            match get("href").as_deref().map(str::trim) {
+                Some("html") => (self.html, self.doc.html) = (true, true),
+                other => self.error(pos, format!("<link rel=\"preset\"> needs href=\"html\" (the only preset), found '{}'", other.unwrap_or(""))),
+            }
+            return;
+        }
         if get("rel").as_deref() != Some("stylesheet") {
-            self.error(pos, "<link> needs rel=\"stylesheet\" or rel=\"component\" (other links are not supported)");
+            self.error(pos, "<link> needs rel=\"stylesheet\", rel=\"component\" or rel=\"preset\" (other links are not supported)");
             return;
         }
         for a in &attrs {

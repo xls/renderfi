@@ -73,7 +73,7 @@ An unknown property **inside** `style="..."` is reported as `unknown attribute '
 ### wrong value
 
 ```html bad
-<box style="width: 2em; flex-direction: diagonal"/>
+<box style="width: wide; flex-direction: row"/>
 ```
 
 ```text
@@ -151,13 +151,12 @@ pub fn braces_in_text_are_text() {
 A bad value is skipped and reported once. The rest of the rule still works.
 
 ```css bad
-.card { border: 1px solid #3a3d44; width: 2em; gap: 4 8 }
+.card { border: 1px solid #3a3d44; width: wide; gap: 4 8 }
 ```
 
 ```text
 CSS: unknown property 'border'
-CSS: width: 2em: expected a length value, got string
-CSS: gap: 4 8: expected a float value, got string
+CSS: width: wide: expected a length value, got string
 ```
 
 The full list of what is and is not supported is in [CSS](css.md#what-is-not-supported).
@@ -239,8 +238,8 @@ Row keys become parts of data paths, so they must be letters, digits, `_` and `-
 pub fn stylesheet_errors_change_nothing() {
     let mut ui = Ui::new();
     ui.set_stylesheet("theme", ".a { color: #ff0000 }").unwrap();
-    let problems = ui.set_stylesheet("theme", ".a:not(.b) { color: blue }").unwrap_err();
-    assert_eq!(problems[0].to_string(), "1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :focus-visible, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host; the rule was skipped");
+    let problems = ui.set_stylesheet("theme", ".a::first-line { color: blue }").unwrap_err();
+    assert_eq!(problems[0].to_string(), "1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped");
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme"]); // the old sheet is still in place
 }
 ```

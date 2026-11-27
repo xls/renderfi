@@ -29,33 +29,145 @@ pub(crate) const CSS: &str = "
     [kind=note] { border-width: 2 }
     span.em { font-weight: bold }
     @media (min-width: 500px) { .wide { width: 40% } .col { gap: 6 } }
+    .units { width: calc(10vw + 2em); min-height: 2rem; max-width: min(100%, 300px); font-size: 1.2em; gap: 0.5em }
+    .units text { color: navy; border-color: currentColor; letter-spacing: 0.05em }
+    .short { flex: 1 2 30px; margin: 0 auto; padding: 1px 0.5em; gap: 2px 6px; inset: 1px 2px; overflow: hidden visible }
+    .short > box { padding-left: 7px; margin-block: 3px; flex-flow: column wrap; place-items: center end; row-gap: 5px }
+    .col .short { margin-top: 9px; overflow-y: scroll; font: italic 600 15px/1.4 mono }
+    .cols { display: block; columns: 2; column-rule: 2px solid #80c0ff }
+    .cols3 { display: block; column-width: 60px; column-count: 3; column-gap: 6px; column-fill: auto; max-height: 90px }
+    .cols > .big, .span { column-span: all }
+    .pin { position: fixed; right: 8px; bottom: 6px; width: 70px; height: 30px; background-color: #703030 }
+    .stick { position: sticky; top: 4px; left: 2px; background-color: #307030 }
+    .over { z-index: 3; background-color: #303070 }
+    .under { z-index: -1; position: absolute; left: 20px; top: 10px; width: 50px; height: 50px; background-color: #505050 }
+    .ghost { visibility: hidden }
+    .ghost > text { visibility: visible }
+    .auto { overflow: auto; max-height: 60px }
+    .clipped { overflow: clip; opacity: 0.8 }
+    .row + .col { border-width: 3 }
+    .grow ~ box { min-height: 7px }
+    .row:hover + box { background-color: #503030 }
+    box:nth-child(3n+1) > text { color: #a0ffa0 }
+    .col > :nth-last-child(2) { min-width: 21px }
+    box:nth-child(2 of .row) { border-radius: 3 }
+    box:not(.row, .col) > text:first-child { font-size: 12 }
+    :is(.grid, .block) > box { min-height: 9px }
+    :where(.big) span:last-of-type { color: #ff8800 }
+    .col:has(> .fixed) { background-color: #203020 }
+    box:has(text:hover) { border-color: #ff00ff }
+    .row:has(+ .hide) { opacity: 0.9 }
+    .grid:has(.var ~ .wide) > box { min-width: 17px }
+    box:empty { min-width: 14px }
+    text:only-child { letter-spacing: 1 }
+    text:first-of-type { text-align: center }
+    [class^=gr] { border-radius: 2 }
+    [class*=ID i] { max-height: 300px }
+    [class~=fixed] > box { min-height: 4px }
+    box:focus-within { border-color: #00ffff }
+    input:focus-visible { border-width: 2 }
+    input:placeholder-shown { min-width: 31px }
+    box:enabled:focus { opacity: 0.8 }
+    .base { flex-direction: row; align-items: baseline; width: 260px; height: 70px; gap: 3px }
+    .base > box { width: 60px; height: 30px; padding-top: 4px }
+    .base > text:last-child { align-self: baseline; font-size: 19px; order: -1 }
+    .revwrap { flex-flow: row wrap-reverse; width: 150px; align-content: flex-start }
+    .revwrap > * { order: 2; min-width: 40px }
+    .revwrap > :first-child { order: 3; aspect-ratio: 2 / 1; width: 50px }
+    .cbox { box-sizing: content-box; width: 80px; height: 24px; padding: 5px; border-width: 2; flex-basis: 30px }
+    .fit { width: fit-content; height: max-content; max-width: 200px }
+    .fit > text { width: min-content }
+    .col > .fit { width: max-content; flex-basis: min-content }
+    .deco { text-decoration: underline dotted #ff8800 2px; text-transform: uppercase; text-indent: 12px }
+    .deco span { text-decoration: line-through; vertical-align: super; text-transform: none }
+    .deco:hover { text-decoration-color: #00ff88; text-decoration-line: overline underline }
+    .dots { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70px; font-variant-numeric: tabular-nums }
+    .brk { word-break: break-all; overflow-wrap: normal; white-space: break-spaces; text-indent: 10% }
+    .brk > box { vertical-align: sub }
+    @layer low, high;
+    @layer high { .row { min-height: 3px } .grow { color: #aabbcc } }
+    @layer low { .row.col, .grow { min-height: 6px; color: #ccbbaa !important } }
+    @supports (display: grid) { .wide { min-height: 4px } }
+    @supports (float: left) { .wide { min-height: 40px } }
+    .cq { container-type: inline-size; container-name: box }
+    .cqs { container: side / size; width: 40% }
+    @container (min-width: 150px) { text { letter-spacing: 1px } .row { gap: 9px } }
+    @container box (max-width: 100px) { box { padding: 1 } }
+    @container side (min-height: 60px) { .col { flex-direction: row } }
+    .inh > box { width: inherit; color: inherit; padding-left: inherit; cursor: inherit }
+    .inh text { font-size: initial; color: unset; white-space: inherit }
+    .rev { margin: revert; color: revert }
+    @property --pad2 { syntax: '<length>'; inherits: false; initial-value: 2px }
+    @property --tint { syntax: '<color>'; inherits: true; initial-value: #808080 }
+    .reg { --pad2: 7px; --tint: #204060; padding-top: var(--pad2) }
+    .regc { padding-bottom: var(--pad2); border-color: var(--tint) }
+    .gen::before { content: '<'; color: #ff8800 }
+    .gen::after { content: attr(kind) '!'; font-size: 0.8em }
+    .row:hover::after { content: 'h'; color: #00ff00 }
+    text.gen::before { content: '*' }
+    .gen:empty::before { content: 'e' }
+    .big > .gen::after { content: none }
+    .gen + .gen::before { content: '+' }
 ";
 
-pub(crate) const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em"];
+pub(crate) const CLASSES: &[&str] = &["gen", "row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
-    ("width", &["auto", "30", "120", "50%"]),
-    ("height", &["auto", "20", "75"]),
+    ("container-type", &["normal", "inline-size", "size"]),
+    ("pointer-events", &["auto", "none"]),
+    ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)", "min-content", "max-content", "fit-content"]),
+    ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)", "max-content"]),
+    ("align-items", &["stretch", "baseline", "center", "flex-start"]),
+    ("align-self", &["auto", "baseline", "flex-end"]),
+    ("flex-wrap", &["nowrap", "wrap", "wrap-reverse"]),
+    ("order", &["0", "1", "-2"]),
+    ("aspect-ratio", &["auto", "2", "3 / 4"]),
+    ("box-sizing", &["border-box", "content-box"]),
+    ("flex-basis", &["auto", "40px", "max-content"]),
     ("min-width", &["auto", "40"]),
     ("max-height", &["auto", "50"]),
-    ("margin", &["0", "3", "5 1 0 8"]),
-    ("padding", &["0", "4"]),
+    ("margin", &["0", "3", "5 1 0 8", "0 auto", "1em 2%"]),
+    ("padding", &["0", "4", "2px 1em"]),
+    ("margin-left", &["0", "auto", "6px"]),
+    ("padding-top", &["0", "5px", "10%"]),
+    ("flex", &["1", "none", "0 0 40px"]),
+    ("gap", &["0", "3", "2px 8px"]),
+    ("inset", &["auto", "4px 8px"]),
+    ("overflow-x", &["visible", "hidden"]),
+    ("column-count", &["auto", "2", "4"]),
+    ("column-width", &["auto", "50px", "8em"]),
+    ("column-span", &["none", "all"]),
+    ("column-fill", &["balance", "auto"]),
+    ("column-rule", &["none", "1px solid red", "thick dotted"]),
+    ("columns", &["auto", "3", "40px 2"]),
     ("flex-grow", &["0", "1"]),
     ("flex-shrink", &["1", "0"]),
     ("left", &["auto", "5", "40"]),
     ("top", &["auto", "9"]),
-    ("position", &["relative", "absolute"]),
+    ("position", &["relative", "absolute", "fixed", "sticky"]),
+    ("z-index", &["auto", "0", "2", "-1"]),
+    ("visibility", &["visible", "hidden", "collapse"]),
+    ("bottom", &["auto", "3"]),
     ("display", &["flex", "block", "none", "grid"]),
-    ("overflow", &["visible", "hidden", "scroll"]),
+    ("overflow", &["visible", "hidden", "scroll", "auto", "clip"]),
     ("color", &["#ff0000", "#00ff00", "#8080ff"]),
     ("background-color", &["#202020", "#404060"]),
-    ("font-size", &["11", "16"]),
+    ("font-size", &["11", "16", "1.5em", "90%", "1.1rem"]),
     ("font-family", &["sans", "mono", "\"Noto Serif\", serif", "monospace", "no-such-font, sans-serif"]),
     ("font-style", &["normal", "italic", "oblique"]),
     ("font-weight", &["normal", "bold"]),
     ("letter-spacing", &["0", "1.5", "-0.5"]),
-    ("white-space", &["normal", "nowrap"]),
+    ("white-space", &["normal", "nowrap", "pre-wrap", "break-spaces"]),
+    ("text-decoration", &["none", "underline", "line-through overline double", "underline wavy red 3px"]),
+    ("text-decoration-color", &["currentcolor", "#3366ff"]),
+    ("text-overflow", &["clip", "ellipsis"]),
+    ("text-transform", &["none", "uppercase", "capitalize", "lowercase"]),
+    ("word-break", &["normal", "break-all", "keep-all"]),
+    ("overflow-wrap", &["break-word", "normal", "anywhere"]),
+    ("text-indent", &["0", "15px", "20%", "1em"]),
+    ("vertical-align", &["baseline", "middle", "sub", "super", "text-top", "text-bottom", "4px", "-20%"]),
+    ("font-variant-numeric", &["normal", "tabular-nums"]),
     ("text-align", &["start", "center", "end"]),
     ("opacity", &["1", "0.5"]),
     ("vertical-align", &["baseline", "middle", "top"]),
@@ -131,7 +243,8 @@ pub(crate) fn live(ui: &Ui) -> Vec<NodeId> {
     let mut out = vec![ui.context().root().unwrap()];
     let mut i = 0;
     while i < out.len() {
-        out.extend(ui.context().node(out[i]).unwrap().children.iter().copied());
+        // (the nodes of ::before and ::after are the engine's: the test leaves them alone)
+        out.extend(ui.context().node(out[i]).unwrap().children.iter().copied().filter(|&c| !ui.is_generated(c)));
         i += 1;
     }
     out
@@ -150,7 +263,17 @@ pub(crate) fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
     let to = *r.pick(&nodes);
     let can_move = n != nodes[0] && !uis[0].context().tree().is_ancestor(n, to);
     let mut all = |f: &dyn Fn(&mut Ui)| uis.iter_mut().for_each(|ui| f(ui));
-    match r.below(16) {
+    match r.below(18) {
+        // a scroll offset (sticky nodes follow it)
+        17 => {
+            let (x, y) = (r.below(40) as f32, r.below(80) as f32);
+            all(&|ui| ui.set_scroll_offset(n, x, y));
+        }
+        // the focus
+        16 => {
+            let to = if r.below(4) == 0 { None } else { Some(n) };
+            all(&|ui| ui.focus(to));
+        }
         // a new node: what can go where follows the types
         0..=3 => {
             let kinds: &[&str] = match ty.as_str() {
@@ -229,6 +352,8 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
         assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
         assert_eq!((la.inert, la.modal), (lb.inert, lb.modal), "{name}: inert, modal");
         assert_eq!(la.spans, lb.spans, "{name}: spans");
+        assert_eq!(la.decorations, lb.decorations, "{name}: text decorations");
+        assert_eq!(la.clip, lb.clip, "{name}: clip from a placing widget");
         assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
         assert_eq!(la.field.as_ref().map(|f| (f.width, f.height)), lb.field.as_ref().map(|f| (f.width, f.height)), "{name}: field");
     }
@@ -236,12 +361,17 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     assert_eq!(a.frame.modals, b.frame.modals, "{what}: focus scopes");
     // (a list is built from kept pieces: compare the commands they stand for)
     assert!(a.display_list().flatten() == b.display_list().flatten(), "{what}: display lists differ");
+    // what is on top where (z-index, fixed and sticky nodes change it)
+    for (x, y) in [(5.0, 5.0), (40.0, 30.0), (120.0, 60.0), (250.0, 90.0), (60.0, 150.0), (290.0, 190.0)] {
+        assert_eq!(a.hit_test(x, y), b.hit_test(x, y), "{what}: hit test at {x} {y}");
+    }
 }
 
 #[test]
 fn random_changes_match_a_full_update() {
     let mut r = Rng::new(0x9E37_79B9_7F4A_7C15);
     let mut relayouts = 0;
+    let mut generated = 0;
     for case in 0..150 {
         let (mut inc, mut full) = (new_ui(), new_ui());
         let mut size = (480.0, 600.0);
@@ -253,9 +383,11 @@ fn random_changes_match_a_full_update() {
             full.frame.invalidate();
             full.update(size.0, size.1);
             assert_same(&mut inc, &mut full, &format!("case {case}, round {round}"));
+            generated += inc.context().tree().iter().filter(|n| inc.is_generated(n.id)).count();
         }
     }
     assert!(relayouts > 5000, "the changes must lay out often ({relayouts})");
+    assert!(generated > 5000, "::before and ::after nodes must be there often ({generated})");
 }
 
 /// A change in one row of a big list costs that row, not the list.

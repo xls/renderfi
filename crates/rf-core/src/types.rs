@@ -380,6 +380,51 @@ impl Registry {
     }
 }
 
+/// [`coerce`] for the property `name`: the few properties whose CSS text
+/// reads differently from other properties of their kind.
+pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, Error> {
+    match (name, v) {
+        // `line-height: 20px` is 20 px; a plain number is a multiple of the font size
+        (crate::builtin::atoms::LINE_HEIGHT, Value::String(s)) if s.trim_end().len() > 2 && s.trim_end().as_bytes()[s.trim_end().len() - 2..].eq_ignore_ascii_case(b"px") => {
+            let l = Length::parse(&s.trim().to_ascii_lowercase()).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            Ok(Value::Length(l))
+        }
+        // `vertical-align: 4px` or `20%` raises by that much; else a keyword
+        (crate::builtin::atoms::VERTICAL_ALIGN, Value::String(s)) if s.trim_start().starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) || s.trim_start().starts_with("calc(") => {
+            let l = Length::parse(s).filter(|l| l.unit != crate::value::LengthUnit::Auto).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            Ok(Value::Length(l))
+        }
+        (crate::builtin::atoms::VERTICAL_ALIGN, Value::Length(l)) if l.value.is_finite() => Ok(Value::Length(*l)),
+        // `aspect-ratio: 16 / 9` is the number 16 / 9; `auto` is 0 (none)
+        (crate::builtin::atoms::ASPECT_RATIO, Value::String(s)) => {
+            let ratio = aspect_ratio(s).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            Ok(Value::Float(ratio))
+        }
+        // `column-count: auto` is 0
+        (crate::builtin::atoms::COLUMN_COUNT, Value::String(s)) if s.trim().eq_ignore_ascii_case("auto") => Ok(Value::Int(0)),
+        // `gap: normal` is "not set" (a negative number): 0, or 1em between columns
+        (crate::builtin::atoms::GAP | crate::builtin::atoms::COLUMN_GAP | crate::builtin::atoms::ROW_GAP, Value::String(s)) if s.trim().eq_ignore_ascii_case("normal") => Ok(Value::Float(-1.0)),
+        (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("thin") => Ok(Value::Float(1.0)),
+        (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("medium") => Ok(Value::Float(3.0)),
+        (crate::builtin::atoms::COLUMN_RULE_WIDTH, Value::String(s)) if s.trim().eq_ignore_ascii_case("thick") => Ok(Value::Float(5.0)),
+        _ => coerce(v, kind, interner),
+    }
+}
+
+/// `auto`, `1.5`, `16 / 9` or `auto 16 / 9` as width / height; 0 for `auto`.
+fn aspect_ratio(s: &str) -> Option<f64> {
+    let s = s.trim().to_ascii_lowercase();
+    let s = s.strip_prefix("auto").map_or(s.as_str(), str::trim_start);
+    if s.is_empty() {
+        return Some(0.0);
+    }
+    let (w, h) = match s.split_once('/') {
+        Some((w, h)) => (w.trim().parse::<f64>().ok()?, h.trim().parse::<f64>().ok()?),
+        None => (s.parse::<f64>().ok()?, 1.0),
+    };
+    (w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0).then(|| if h > 0.0 { w / h } else { 0.0 })
+}
+
 /// Convert `v` to a property of `kind`, the way CSS and scripts expect:
 /// numbers become pixel lengths, "4 8" becomes edges, "#fff" a color,
 /// keywords are checked against the allowed values.
@@ -399,16 +444,23 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
         (Kind::Int, Value::String(s)) => Value::Int(s.trim().parse().map_err(|_| mismatch())?),
         (Kind::Float, Value::Float(f)) if f.is_finite() => Value::Float(*f),
         (Kind::Float, Value::Int(i)) => Value::Float(*i as f64),
-        (Kind::Float, Value::String(s)) => {
-            let f: f64 = s.trim().strip_suffix("px").unwrap_or(s.trim()).parse().map_err(|_| mismatch())?;
-            if !f.is_finite() {
-                return Err(mismatch());
-            }
-            Value::Float(f)
-        }
+        (Kind::Float, Value::String(s)) => match s.trim().strip_suffix("px").unwrap_or(s.trim()).parse::<f64>() {
+            Ok(f) if f.is_finite() => Value::Float(f),
+            Ok(_) => return Err(mismatch()),
+            // a number with another unit, a percentage or math: it becomes
+            // a number when the style is computed (`2em`, `50%`, `calc()`)
+            Err(_) => match Length::parse(s) {
+                Some(l) if l.is_number() => Value::Length(l),
+                _ => return Err(mismatch()),
+            },
+        },
+        (Kind::Float, Value::Length(l)) if l.value.is_finite() && l.is_number() => Value::Length(*l),
         (Kind::String, Value::String(s)) => Value::String(s.clone()),
         (Kind::Color, Value::Color(c)) => Value::Color(*c),
         (Kind::Color, Value::Int(i)) => Value::Color(*i as u32),
+        // `currentColor` stays a keyword: the text color is known when the style is computed
+        (Kind::Color, Value::String(s)) if s.trim().eq_ignore_ascii_case("currentcolor") => Value::Atom(crate::builtin::atoms::CURRENTCOLOR),
+        (Kind::Color, Value::Atom(a)) if *a == crate::builtin::atoms::CURRENTCOLOR => Value::Atom(*a),
         (Kind::Color, Value::String(s)) => Value::Color(parse_color(s).ok_or_else(mismatch)?),
         (Kind::Length, Value::Length(l)) if l.value.is_finite() => Value::Length(*l),
         (Kind::Length, Value::Float(f)) if f.is_finite() => Value::Length(Length::px(*f as f32)),

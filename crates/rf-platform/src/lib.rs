@@ -233,6 +233,10 @@ pub struct Appearance {
     pub reduced_motion: bool,
     /// The user asked for more contrast.
     pub high_contrast: bool,
+    /// A click in a scroll bar's track jumps to the spot instead of paging
+    /// (macOS: "Click in the scroll bar to: Jump to the spot"). Also on
+    /// with `RF_SCROLLBAR_JUMP=1` on any system (`0` turns it off).
+    pub scroll_jump: bool,
 }
 
 /// Layout-independent named keys plus characters for everything else.

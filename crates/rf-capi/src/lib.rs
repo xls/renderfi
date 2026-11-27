@@ -228,6 +228,22 @@ unsafe fn str_arg<'a>(p: *const c_char, len: usize) -> Option<&'a str> {
     std::str::from_utf8(unsafe { std::slice::from_raw_parts(p as *const u8, len) }).ok()
 }
 
+/// The length units after `calc`, with their C values (in the order of the C enum).
+const RELATIVE_UNITS: [(LengthUnit, RfLengthUnit); 12] = [
+    (LengthUnit::Em, RF_LENGTH_UNIT_EM),
+    (LengthUnit::Rem, RF_LENGTH_UNIT_REM),
+    (LengthUnit::Vw, RF_LENGTH_UNIT_VW),
+    (LengthUnit::Vh, RF_LENGTH_UNIT_VH),
+    (LengthUnit::Vmin, RF_LENGTH_UNIT_VMIN),
+    (LengthUnit::Vmax, RF_LENGTH_UNIT_VMAX),
+    (LengthUnit::Ch, RF_LENGTH_UNIT_CH),
+    (LengthUnit::Ex, RF_LENGTH_UNIT_EX),
+    (LengthUnit::Expr, RF_LENGTH_UNIT_EXPR),
+    (LengthUnit::MinContent, RF_LENGTH_UNIT_MIN_CONTENT),
+    (LengthUnit::MaxContent, RF_LENGTH_UNIT_MAX_CONTENT),
+    (LengthUnit::FitContent, RF_LENGTH_UNIT_FIT_CONTENT),
+];
+
 fn value_from_c(v: &RfValue) -> Option<Value> {
     Some(match v.r#type {
         RF_VALUE_TYPE_NULL => Value::Null,
@@ -241,6 +257,7 @@ fn value_from_c(v: &RfValue) -> Option<Value> {
             RF_LENGTH_UNIT_PERCENT => Length::percent(v.number[0] as f32),
             RF_LENGTH_UNIT_AUTO => Length::AUTO,
             RF_LENGTH_UNIT_CALC => Length::calc(v.number[0] as f32, v.number[1] as f32),
+            unit @ RF_LENGTH_UNIT_EM..=RF_LENGTH_UNIT_FIT_CONTENT => Length { value: v.number[0] as f32, unit: RELATIVE_UNITS[(unit - RF_LENGTH_UNIT_EM) as usize].0, offset: 0.0 },
             _ => return None,
         }),
         RF_VALUE_TYPE_EDGES => Value::Edges([v.number[0] as f32, v.number[1] as f32, v.number[2] as f32, v.number[3] as f32]),
@@ -296,6 +313,7 @@ fn value_to_c(v: &Value) -> RfValue {
                 LengthUnit::Percent => RF_LENGTH_UNIT_PERCENT,
                 LengthUnit::Auto => RF_LENGTH_UNIT_AUTO,
                 LengthUnit::Calc => RF_LENGTH_UNIT_CALC,
+                unit => RELATIVE_UNITS.iter().find(|(u, _)| *u == unit).map_or(RF_LENGTH_UNIT_AUTO, |(_, c)| *c),
             };
         }
         Value::Edges(e) => {

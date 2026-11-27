@@ -14,7 +14,8 @@
 //! What can change a node's commands:
 //! - its style, box, text or image: `update` touches the node;
 //! - a scroll offset: compared with the offsets of the last list;
-//! - the edited text field (caret, selection): touched in every list;
+//! - the edited text field (caret, selection) and sticky nodes (their
+//!   place follows the scrolling): recorded for every list;
 //! - pixels or a drawing replaced from outside (`Ui::set_image`,
 //!   `Ui::set_drawing`): the nodes that show such things are remembered;
 //! - a native widget that asks for a repaint: touched;
@@ -61,8 +62,10 @@ pub(crate) struct Kept {
     outside_changed: bool,
     /// The scroll offsets of the last list.
     scroll: HashMap<NodeId, (f32, f32)>,
-    /// The text field that showed a caret in the last list.
-    edit: Option<NodeId>,
+    /// The nodes that were recorded for the last list whatever changed:
+    /// the edited text field (its caret, selection and composition are not
+    /// in the tree) and sticky nodes.
+    always: Vec<NodeId>,
     /// Commands in the pieces the list being built refers to, less one for
     /// each reference.
     nested: usize,
@@ -130,7 +133,8 @@ impl Kept {
     /// Before a list is built: drop the pieces that show something that
     /// changed. `fresh` is false when the tree changed after the last
     /// update (then nothing is known about what changed).
-    pub(crate) fn begin(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, edit: Option<NodeId>, fresh: bool) {
+    pub(crate) fn begin(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, always: impl Iterator<Item = NodeId>, fresh: bool) {
+        let recorded = std::mem::take(&mut self.always);
         self.nested = 0;
         self.open.clear();
         if self.all || !fresh {
@@ -139,7 +143,9 @@ impl Kept {
             self.touched.clear();
             self.outside.clear();
             self.outside_changed = false;
-            self.edit = edit;
+            self.always = recorded;
+            self.always.clear();
+            self.always.extend(always);
             if self.scroll != *scroll {
                 self.scroll.clone_from(scroll);
             }
@@ -158,10 +164,13 @@ impl Kept {
             self.outside.retain(|n| ctx.node(*n).is_some());
             self.touched.extend(self.outside.iter());
         }
-        // the caret, the selection and the composition are not in the tree
-        self.touched.extend(self.edit);
-        self.touched.extend(edit);
-        self.edit = edit;
+        // The nodes recorded for every list: the ones of the last list
+        // (the edited field may be another now) and the ones of this list.
+        self.touched.extend(&recorded);
+        self.always = recorded;
+        self.always.clear();
+        self.always.extend(always);
+        self.touched.extend(&self.always);
         if self.touched.is_empty() {
             return;
         }

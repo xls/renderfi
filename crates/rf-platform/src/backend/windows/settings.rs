@@ -35,6 +35,8 @@ impl Settings {
                 // "Animation effects" in the Windows settings
                 reduced_motion: system_bool(SPI_GETCLIENTAREAANIMATION) == Some(false),
                 high_contrast: high_contrast(),
+                // Windows has no "jump to the spot" setting (Shift+click jumps)
+                scroll_jump: false,
             },
             cleartype: cleartype(),
         }
