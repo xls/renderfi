@@ -185,6 +185,9 @@ pub const DXGI_ADAPTER_FLAG_SOFTWARE: u32 = 2;
 pub const DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE: i32 = 2;
 pub const DXGI_USAGE_RENDER_TARGET_OUTPUT: u32 = 0x20;
 pub const DXGI_SCALING_STRETCH: i32 = 0;
+/// The buffer is shown 1:1 at the top-left corner of the window, never
+/// scaled to the window size (flip model only).
+pub const DXGI_SCALING_NONE: i32 = 1;
 pub const DXGI_SWAP_EFFECT_FLIP_DISCARD: i32 = 4;
 pub const DXGI_ALPHA_MODE_PREMULTIPLIED: i32 = 1;
 pub const DXGI_ALPHA_MODE_IGNORE: i32 = 3;

@@ -12,3 +12,7 @@ examples/swift/.build/
 
 # fatmap is cloned by scripts/bootstrap.sh (pinned in third_party/fatmap.lock)
 /third_party/fatmap/
+
+# AngelScript for examples/angelscript, from scripts/bootstrap_angelscript.sh
+# (pinned in third_party/angelscript.lock)
+/third_party/angelscript/

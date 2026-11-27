@@ -268,6 +268,8 @@ pub struct RenderThread {
     pending: usize,
     /// The GPU draws (else the CPU renderer).
     pub is_gpu: bool,
+    /// The size (device pixels) of the last frame handed over.
+    pub size: (u32, u32),
     pub name: String,
     pub targets: TargetQueue,
     /// The clone of the UI's fonts that the packets share.
@@ -309,7 +311,7 @@ impl RenderThread {
                 Err(e) => panic!("no render thread: {e}"),
             }
         };
-        RenderThread { exec, ready: VecDeque::new(), pending: 0, is_gpu, name, targets: TargetQueue::default(), fonts: None }
+        RenderThread { exec, ready: VecDeque::new(), pending: 0, is_gpu, size: (0, 0), name, targets: TargetQueue::default(), fonts: None }
     }
 
     /// True for a real thread (false: packets run on the calling thread).

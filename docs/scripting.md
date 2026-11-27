@@ -1,6 +1,8 @@
 # Scripting plan
 
-Status: **plan only, nothing implemented on purpose.**
+Status: **AngelScript is done** as a generated binding plus an example host
+(see [guide/scripting.md](guide/scripting.md)); the other languages are
+still plans.
 
 The user wants to try a few script languages before choosing: AngelScript
 first, one more small embeddable language, and QuickJS (JavaScript /
