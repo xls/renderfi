@@ -26,9 +26,6 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** The message for a browser without WebGPU. */
-export const NO_WEBGPU = "This browser has no WebGPU, which this app needs to draw. Try a current Chrome, Edge, Firefox or Safari.";
-
 /**
  * Load and prepare the program. `wasm` is a `Response` (or a promise of
  * one), a URL, or the bytes. Nothing runs yet: call `run()` on the result.
@@ -431,15 +428,43 @@ export function showMessage(canvas, message) {
 }
 
 /**
+ * Why a page has no WebGPU, in words a user can act on, or `null` when it
+ * has. Each case is a different fix, so each has its own message.
+ */
+export function webgpuProblem(step, detail) {
+  switch (step) {
+    case "insecure":
+      return `WebGPU needs a secure page. Open it as http://localhost:${location.port || 80}/ or over https, not as ${location.origin}.`;
+    case "api":
+      return "This browser has no WebGPU (navigator.gpu is missing). Use a current Chrome, Edge, Firefox or Safari. On Linux, Chrome needs chrome://flags/#enable-unsafe-webgpu and chrome://flags/#enable-vulkan turned on.";
+    case "adapter":
+      return "The browser has WebGPU but gives no GPU adapter. Open chrome://gpu and look at the WebGPU line. On Linux, turn on chrome://flags/#enable-vulkan, or start Chrome with --enable-unsafe-webgpu --enable-features=Vulkan. A GPU on the browser's block list also gives no adapter (chrome://flags/#ignore-gpu-blocklist).";
+    case "device":
+      return `The GPU adapter gives no device: ${detail || "no reason given"}.`;
+    case "context":
+      return "The canvas gives no WebGPU context.";
+    default:
+      return null;
+  }
+}
+
+/**
  * Take the GPU for a canvas: the device and the canvas's WebGPU context.
- * `null` when the browser has no WebGPU or gives no device.
+ * On failure: `{ problem }`, a message from `webgpuProblem`.
  */
 export async function canvasGpu(canvas) {
-  const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
-  const device = await adapter?.requestDevice().catch(() => null);
-  if (!device) return null;
+  if (globalThis.isSecureContext === false) return { problem: webgpuProblem("insecure") };
+  if (!navigator.gpu) return { problem: webgpuProblem("api") };
+  const adapter = await navigator.gpu.requestAdapter().catch(() => null);
+  if (!adapter) return { problem: webgpuProblem("adapter") };
+  let reason = "";
+  const device = await adapter.requestDevice().catch((e) => {
+    reason = e?.message ?? String(e);
+    return null;
+  });
+  if (!device) return { problem: webgpuProblem("device", reason) };
   const context = canvas.getContext("webgpu");
-  if (!context) return null;
+  if (!context) return { problem: webgpuProblem("context") };
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({ device, format, alphaMode: "opaque" });
   device.addEventListener?.("uncapturederror", (e) => console.error(`renderfi: WebGPU: ${e.error?.message}`));
@@ -471,9 +496,9 @@ export async function start(options) {
     document.body.appendChild(canvas);
   }
   const gpu = await canvasGpu(canvas);
-  if (!gpu) {
-    showMessage(canvas, NO_WEBGPU);
-    console.error(`renderfi: ${NO_WEBGPU}`);
+  if (gpu.problem) {
+    showMessage(canvas, gpu.problem);
+    console.error(`renderfi: ${gpu.problem}`);
     return null;
   }
   const host = domHost(canvas, gpu);
