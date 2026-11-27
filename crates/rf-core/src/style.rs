@@ -52,14 +52,36 @@ impl Default for FontFamily {
     }
 }
 
-/// `vertical-align`: where a box inside a text node sits on its line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+/// `vertical-align`: where a box or a span inside a text node sits on its line.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum VerticalAlign {
     #[default]
     Baseline,
     Middle,
     Top,
     Bottom,
+    Sub,
+    Super,
+    TextTop,
+    TextBottom,
+    /// Raised by this many px (negative: lowered).
+    Raise(f32),
+    /// Raised by this percentage of the line height.
+    RaisePercent(f32),
+}
+
+impl VerticalAlign {
+    /// Px above the baseline for text of `font_size` (`sub`, `super`, a
+    /// length, a percentage of the line height); 0 for the other values.
+    pub fn raise(self, font_size: f32, line_height: f32) -> f32 {
+        match self {
+            VerticalAlign::Sub => -font_size / 5.0,
+            VerticalAlign::Super => font_size / 3.0,
+            VerticalAlign::Raise(px) => px,
+            VerticalAlign::RaisePercent(p) => font_size * line_height * p / 100.0,
+            _ => 0.0,
+        }
+    }
 }
 
 /// `font-smooth`: how text edges are smoothed.
@@ -111,7 +133,30 @@ pub struct TextStyle {
     pub hidden: bool,
     pub smooth: FontSmooth,
     pub rendering: TextRendering,
+    /// The rarer text properties, packed: see the constants of [`TextStyle`].
+    pub bits: u16,
+    /// `vertical-align` of a span as px above the baseline. Not inherited.
+    pub rise: f32,
+    /// The text values few nodes set ([`TextRare`]), as a number in a
+    /// table shared by the program; 0: none is set. Read with
+    /// [`TextStyle::rare`]. This keeps the style small: it is copied and
+    /// compared for every node.
+    pub rare: u16,
 }
+
+/// The text values few nodes set (see [`TextStyle::rare`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextRare {
+    /// `text-indent`: px, or a percentage with [`TextStyle::INDENT_PERCENT`].
+    pub indent: f32,
+    /// `text-decoration-color`; alpha 0 means the text color.
+    pub decoration_color: u32,
+    /// `text-decoration-thickness` in px; 0 means auto.
+    pub decoration_thickness: f32,
+}
+
+/// Every different [`TextRare`] in use (a handful per app).
+static RARE: std::sync::RwLock<Vec<TextRare>> = std::sync::RwLock::new(Vec::new());
 
 /// One CSS box shadow.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -651,7 +696,78 @@ impl TextStyle {
         hidden: false,
         smooth: FontSmooth::Auto,
         rendering: TextRendering::Auto,
+        bits: 0,
+        rise: 0.0,
+        rare: 0,
     };
+
+    // `bits`:
+    /// text-decoration-line (three bits).
+    pub const UNDERLINE: u16 = 1;
+    pub const OVERLINE: u16 = 2;
+    pub const LINE_THROUGH: u16 = 4;
+    pub const DECORATION: u16 = 7;
+    /// text-decoration-style, in the three bits from [`TextStyle::DECORATION_STYLE_SHIFT`]:
+    /// 0 solid, 1 double, 2 dotted, 3 dashed, 4 wavy.
+    pub const DECORATION_STYLE_SHIFT: u16 = 3;
+    /// text-transform, in the two bits from [`TextStyle::TRANSFORM_SHIFT`]:
+    /// 0 none, 1 uppercase, 2 lowercase, 3 capitalize.
+    pub const TRANSFORM_SHIFT: u16 = 6;
+    pub const TRANSFORM: u16 = 3 << 6;
+    /// word-break: break-all.
+    pub const BREAK_ALL: u16 = 1 << 8;
+    /// word-break: keep-all.
+    pub const KEEP_ALL: u16 = 1 << 9;
+    /// overflow-wrap: normal (a word that is too wide is not cut).
+    pub const KEEP_WORDS: u16 = 1 << 10;
+    /// white-space: break-spaces.
+    pub const BREAK_SPACES: u16 = 1 << 11;
+    /// font-variant-numeric: tabular-nums.
+    pub const TABULAR: u16 = 1 << 12;
+    /// text-overflow: ellipsis. Not inherited.
+    pub const ELLIPSIS: u16 = 1 << 13;
+    /// `indent` is a percentage of the text's width.
+    pub const INDENT_PERCENT: u16 = 1 << 14;
+    /// The bits that change how text is laid out (the others only how it is drawn).
+    pub const LAYOUT_BITS: u16 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT;
+
+    /// text-decoration-style as its number (see [`TextStyle::DECORATION_STYLE_SHIFT`]).
+    pub fn decoration_style(&self) -> u16 {
+        (self.bits >> Self::DECORATION_STYLE_SHIFT) & 7
+    }
+
+    fn set_bits(&mut self, mask: u16, value: u16) {
+        self.bits = (self.bits & !mask) | (value & mask);
+    }
+
+    /// The indent and the decoration color and thickness.
+    pub fn rare(&self) -> TextRare {
+        if self.rare == 0 {
+            return TextRare::default();
+        }
+        let table = RARE.read().unwrap_or_else(|p| p.into_inner());
+        table.get(self.rare as usize - 1).copied().unwrap_or_default()
+    }
+
+    /// Change the rare values. (More than 65535 different sets: the new
+    /// one is dropped.)
+    fn set_rare(&mut self, change: impl FnOnce(&mut TextRare)) {
+        let mut r = self.rare();
+        change(&mut r);
+        self.rare = if r == TextRare::default() {
+            0
+        } else {
+            let mut table = RARE.write().unwrap_or_else(|p| p.into_inner());
+            match table.iter().position(|x| *x == r) {
+                Some(i) => i as u16 + 1,
+                None if table.len() < u16::MAX as usize => {
+                    table.push(r);
+                    table.len() as u16
+                }
+                None => 0,
+            }
+        };
+    }
 }
 
 /// Compute the style of `node` given its parent's text style.
@@ -686,6 +802,8 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
         None => blank(*parent_text),
     };
     cs.text.bidi = UnicodeBidi::Normal;
+    cs.text.bits &= !TextStyle::ELLIPSIS;
+    cs.text.rise = 0.0;
     // A type that overrides an inherited property's default (like `b` for
     // font-weight) uses that default instead of the parent's value, the way a
     // browser's built-in stylesheet does.
@@ -733,7 +851,8 @@ impl StyleBase {
         for p in &ty.props {
             let declared = Some(p.declared_by) != node_type;
             match p.name {
-                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY => {
+                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
+                | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -1036,7 +1155,83 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 _ => UnicodeBidi::Normal,
             }
         }
-        a::WHITE_SPACE => cs.text.nowrap = matches!(atom(v()), a::NOWRAP | a::PRE),
+        a::WHITE_SPACE => {
+            let x = atom(v());
+            cs.text.nowrap = matches!(x, a::NOWRAP | a::PRE);
+            cs.text.set_bits(TextStyle::BREAK_SPACES, if x == a::BREAK_SPACES { TextStyle::BREAK_SPACES } else { 0 });
+        }
+        a::TEXT_DECORATION_LINE => {
+            let mut lines = 0;
+            for word in text().split_ascii_whitespace() {
+                lines |= match word {
+                    "underline" => TextStyle::UNDERLINE,
+                    "overline" => TextStyle::OVERLINE,
+                    "line-through" => TextStyle::LINE_THROUGH,
+                    _ => 0,
+                };
+            }
+            cs.text.set_bits(TextStyle::DECORATION, lines);
+        }
+        a::TEXT_DECORATION_STYLE => {
+            let style = match atom(v()) {
+                a::DOUBLE => 1,
+                a::DOTTED => 2,
+                a::DASHED => 3,
+                a::WAVY => 4,
+                _ => 0,
+            };
+            cs.text.set_bits(7 << TextStyle::DECORATION_STYLE_SHIFT, style << TextStyle::DECORATION_STYLE_SHIFT);
+        }
+        // (`currentColor` stays 0: the line follows the text color when it is drawn)
+        a::TEXT_DECORATION_COLOR => {
+            let c = color(value, 0);
+            if c != 0 || cs.text.rare != 0 {
+                cs.text.set_rare(|r| r.decoration_color = c);
+            }
+        }
+        a::TEXT_DECORATION_THICKNESS => {
+            let t = num(value, env).unwrap_or(0.0).max(0.0);
+            if t != 0.0 || cs.text.rare != 0 {
+                cs.text.set_rare(|r| r.decoration_thickness = t);
+            }
+        }
+        a::TEXT_OVERFLOW => cs.text.set_bits(TextStyle::ELLIPSIS, if atom(v()) == a::ELLIPSIS { TextStyle::ELLIPSIS } else { 0 }),
+        a::TEXT_TRANSFORM => {
+            let t = match atom(v()) {
+                a::UPPERCASE => 1,
+                a::LOWERCASE => 2,
+                a::CAPITALIZE => 3,
+                _ => 0,
+            };
+            cs.text.set_bits(TextStyle::TRANSFORM, t << TextStyle::TRANSFORM_SHIFT);
+        }
+        a::WORD_BREAK => {
+            let b = match atom(v()) {
+                a::BREAK_ALL => TextStyle::BREAK_ALL,
+                a::KEEP_ALL => TextStyle::KEEP_ALL,
+                _ => 0,
+            };
+            cs.text.set_bits(TextStyle::BREAK_ALL | TextStyle::KEEP_ALL, b);
+        }
+        a::OVERFLOW_WRAP => cs.text.set_bits(TextStyle::KEEP_WORDS, if atom(v()) == a::NORMAL { TextStyle::KEEP_WORDS } else { 0 }),
+        a::TEXT_INDENT => match value {
+            Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => {
+                let p = *value;
+                cs.text.set_rare(|r| r.indent = p);
+                cs.text.bits |= TextStyle::INDENT_PERCENT;
+            }
+            v => {
+                let px = num(v, env).unwrap_or(0.0);
+                if px != 0.0 || cs.text.rare != 0 {
+                    cs.text.set_rare(|r| r.indent = px);
+                }
+                cs.text.bits &= !TextStyle::INDENT_PERCENT;
+            }
+        },
+        a::FONT_VARIANT_NUMERIC => {
+            let on = text().split_ascii_whitespace().any(|w| w == "tabular-nums");
+            cs.text.set_bits(TextStyle::TABULAR, if on { TextStyle::TABULAR } else { 0 });
+        }
         a::FONT_SMOOTH => {
             cs.text.smooth = match atom(v()) {
                 x if x == a::SUBPIXEL => FontSmooth::Subpixel,
@@ -1054,11 +1249,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
         }
         a::VERTICAL_ALIGN => {
-            cs.vertical_align = match atom(v()) {
-                x if x == a::MIDDLE => VerticalAlign::Middle,
-                x if x == a::TOP => VerticalAlign::Top,
-                x if x == a::BOTTOM => VerticalAlign::Bottom,
-                _ => VerticalAlign::Baseline,
+            cs.vertical_align = match value {
+                Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => VerticalAlign::RaisePercent(*value),
+                Value::Length(l) => VerticalAlign::Raise(l.resolve_px(env).unwrap_or(0.0)),
+                _ => match atom(v()) {
+                    a::MIDDLE => VerticalAlign::Middle,
+                    a::TOP => VerticalAlign::Top,
+                    a::BOTTOM => VerticalAlign::Bottom,
+                    a::SUB => VerticalAlign::Sub,
+                    a::SUPER => VerticalAlign::Super,
+                    a::TEXT_TOP => VerticalAlign::TextTop,
+                    a::TEXT_BOTTOM => VerticalAlign::TextBottom,
+                    _ => VerticalAlign::Baseline,
+                },
             }
         }
         a::SCROLL_BEHAVIOR => cs.scroll.smooth = atom(v()) == a::SMOOTH,
@@ -1080,6 +1283,8 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
 /// What depends on several values: grid properties count on a grid only,
 /// the box clips when it does not show its overflow, and the transform.
 fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
+    // how far a span with this style is raised on its line
+    cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_height);
     let s = &mut cs.layout;
     // the layout mirrors with the text direction, and the logical sides
     // become real ones

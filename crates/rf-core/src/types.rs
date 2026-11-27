@@ -389,6 +389,12 @@ pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) 
             let l = Length::parse(&s.trim().to_ascii_lowercase()).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
             Ok(Value::Length(l))
         }
+        // `vertical-align: 4px` or `20%` raises by that much; else a keyword
+        (crate::builtin::atoms::VERTICAL_ALIGN, Value::String(s)) if s.trim_start().starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) || s.trim_start().starts_with("calc(") => {
+            let l = Length::parse(s).filter(|l| l.unit != crate::value::LengthUnit::Auto).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            Ok(Value::Length(l))
+        }
+        (crate::builtin::atoms::VERTICAL_ALIGN, Value::Length(l)) if l.value.is_finite() => Ok(Value::Length(*l)),
         // `aspect-ratio: 16 / 9` is the number 16 / 9; `auto` is 0 (none)
         (crate::builtin::atoms::ASPECT_RATIO, Value::String(s)) => {
             let ratio = aspect_ratio(s).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;

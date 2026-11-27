@@ -73,6 +73,9 @@ pub struct NodeLayout {
     pub field: Option<Arc<rf_text::TextBlock>>,
     /// Rich text: (end byte, span node) per piece, for per-span colors.
     pub spans: Vec<(usize, NodeId)>,
+    /// The lines of `text-decoration`, from the top left of the text.
+    /// (Boxed: few nodes have any.)
+    pub(crate) decorations: Option<Box<[Decoration]>>,
     /// This node is a span inside a text node: it has no box of its own.
     pub is_span: bool,
     /// A transition or animation is changing the `transform` in this frame.
@@ -88,6 +91,80 @@ pub struct NodeLayout {
     /// it). Paint and hit tests stop at its edges; a node cut away whole
     /// is not in the accessibility tree.
     pub clip: Option<Rect>,
+}
+
+/// One line of a `text-decoration`: an underline, an overline or a line
+/// through one piece of one text line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Decoration {
+    /// From the top left of the text.
+    pub rect: Rect,
+    /// text-decoration-style (see `TextStyle::decoration_style`).
+    pub style: u8,
+    /// The node whose style gives the color (the text node or a span).
+    pub node: NodeId,
+}
+
+/// The decoration lines of a laid-out text: one per text line and piece
+/// that has a `text-decoration-line`. `pieces`: (end byte, node, style).
+fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &[(usize, NodeId, TextStyle)]) -> Vec<Decoration> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for &(end, node, st) in pieces {
+        let from = std::mem::replace(&mut start, end);
+        let lines = st.bits & TextStyle::DECORATION;
+        if lines == 0 {
+            continue;
+        }
+        // what the font says about its lines, else shares of the font size
+        let m = fonts.get(font_for(fonts, set, &st)).map(|f| f.metrics()).unwrap_or_default();
+        let k = st.font_size / m.units_per_em.max(1) as f32;
+        let auto = if m.underline_thickness > 0.0 { m.underline_thickness * k } else { st.font_size / 15.0 };
+        let wanted = st.rare().decoration_thickness;
+        let thick = if wanted > 0.0 { wanted } else { auto.max(1.0) };
+        // tops of the lines, px above the baseline
+        let under = if m.underline_thickness > 0.0 { m.underline_position * k } else { -st.font_size * 0.1 };
+        let through = if m.strikeout_thickness > 0.0 { m.strikeout_position * k } else { st.font_size * 0.3 };
+        let over = if m.units_per_em > 0 { m.ascender * k } else { st.font_size * 0.9 };
+        for (li, line) in tl.lines.iter().enumerate() {
+            let (a, z) = (from.max(line.start), end.min(line.end));
+            if a >= z {
+                continue;
+            }
+            tl.line_range(li, a, z, &mut |x0, x1| {
+                for (bit, up) in [(TextStyle::UNDERLINE, under), (TextStyle::OVERLINE, over), (TextStyle::LINE_THROUGH, through)] {
+                    if lines & bit != 0 && x1 > x0 {
+                        let y = (line.baseline - st.rise - up).round();
+                        out.push(Decoration { rect: Rect::new(x0, y, x1 - x0, thick), style: st.decoration_style() as u8, node });
+                    }
+                }
+            });
+        }
+    }
+    out
+}
+
+/// The letters `text-transform` shows for `text` (`how`: the transform
+/// bits of a text style, not 0).
+fn transform_text(text: Cow<'_, str>, how: u16) -> Cow<'_, str> {
+    match how >> TextStyle::TRANSFORM_SHIFT {
+        1 => Cow::Owned(text.to_uppercase()),
+        2 => Cow::Owned(text.to_lowercase()),
+        _ => {
+            // capitalize: the first letter of every word
+            let mut out = String::with_capacity(text.len());
+            let mut start = true;
+            for c in text.chars() {
+                if start && c.is_alphabetic() {
+                    out.extend(c.to_uppercase());
+                } else {
+                    out.push(c);
+                }
+                start = c.is_whitespace();
+            }
+            Cow::Owned(out)
+        }
+    }
 }
 
 /// How a CSS `transform` places a node and its children.
@@ -462,6 +539,10 @@ fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bo
         && a.rtl == b.rtl
         && a.bidi == b.bidi
         && a.nowrap == b.nowrap
+        // (the decoration lines are made with the text; their color is not)
+        && a.bits == b.bits
+        // (the indent and the decoration's thickness; its color comes along)
+        && a.rare == b.rare
         && new.vertical_align == old.vertical_align
         && (!whole_text || a == b)
 }
@@ -667,6 +748,8 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
                 line_height: p.style.line_height,
                 letter_spacing: p.style.letter_spacing,
                 color: p.style.color,
+                rise: p.style.rise,
+                tabular: p.style.bits & TextStyle::TABULAR != 0,
             },
         })
         .collect();
@@ -678,7 +761,20 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         TextAlign::Right => rf_text::TextAlign::Right,
     };
     let (direction, bidi_override) = text_direction(para);
-    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override })
+    let mut options = LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override, ..LayoutOptions::default() };
+    if para.bits != 0 || para.rare != 0 {
+        let indent = para.rare().indent;
+        // (a percentage is of the width the text has; the wrap width has half a pixel of slack)
+        options.indent = if para.bits & TextStyle::INDENT_PERCENT != 0 { w.wrap.map(|w| (w - 0.5).max(0.0)).or(w.align).map_or(0.0, |w| w * indent / 100.0) } else { indent };
+        options.word_break = match para.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL) {
+            TextStyle::BREAK_ALL => rf_text::WordBreak::BreakAll,
+            TextStyle::KEEP_ALL => rf_text::WordBreak::KeepAll,
+            _ => rf_text::WordBreak::Normal,
+        };
+        options.keep_words = para.bits & TextStyle::KEEP_WORDS != 0;
+        options.break_spaces = para.bits & TextStyle::BREAK_SPACES != 0;
+    }
+    rf_text::layout_inline(fonts, &spans, boxes, &options)
 }
 
 /// Whether one-line text of this style depends on the width it is aligned
@@ -726,7 +822,17 @@ impl TextCache {
         let mut sig = std::mem::take(&mut self.key);
         sig.clear();
         sig.push(para.align as u8);
-        sig.push(para.rtl as u8 | (para.bidi as u8) << 1);
+        // The rarer things (breaking rules, an indent; per piece a raised
+        // or tabular span) are in the key only where they are used: a bit
+        // in a byte that is there anyway says that they follow.
+        let rules = para.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::KEEP_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
+        let indent = if para.rare != 0 { para.rare().indent } else { 0.0 };
+        let extra = rules != 0 || indent != 0.0;
+        sig.push(para.rtl as u8 | (para.bidi as u8) << 1 | (extra as u8) << 7);
+        if extra {
+            sig.extend_from_slice(&rules.to_le_bytes());
+            sig.extend_from_slice(&indent.to_bits().to_le_bytes());
+        }
         sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
@@ -735,7 +841,14 @@ impl TextCache {
             sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.letter_spacing.to_bits().to_le_bytes());
-            sig.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
+            // (the top bit of the length: a raise and the tabular flag follow)
+            let tabular = st.bits & TextStyle::TABULAR != 0;
+            let extra = st.rise != 0.0 || tabular;
+            sig.extend_from_slice(&(p.text.len() as u32 | (extra as u32) << 31).to_le_bytes());
+            if extra {
+                sig.extend_from_slice(&st.rise.to_bits().to_le_bytes());
+                sig.push(tabular as u8);
+            }
             sig.extend_from_slice(p.text.as_bytes());
         }
         // boxes after a marker no piece header can hold (a font id of u32::MAX)
@@ -840,7 +953,12 @@ fn pieces<'a>(
             placeholder = false;
         }
         out.placeholder = placeholder;
-        out.list = vec![Piece { text, style: own, node }];
+        // (text fields show what was typed)
+        if own.bits & TextStyle::TRANSFORM != 0 && !is_kind(ctx, node, types.input) {
+            text = transform_text(text, own.bits & TextStyle::TRANSFORM);
+        }
+        // (`rise` is for a span on its line; the node's own text sits on the baseline)
+        out.list = vec![Piece { text, style: TextStyle { rise: 0.0, ..own }, node }];
     }
     if rich || boxes {
         let mut at = out.list.first().map_or(0, |p| p.text.len());
@@ -850,7 +968,10 @@ fn pieces<'a>(
                     out.inlines.push((at, c));
                 }
             } else if let Some(style) = styles(c) {
-                let text = resolve_text(ctx, c, language);
+                let mut text = resolve_text(ctx, c, language);
+                if style.bits & TextStyle::TRANSFORM != 0 {
+                    text = transform_text(text, style.bits & TextStyle::TRANSFORM);
+                }
                 at += text.len();
                 out.list.push(Piece { text, style, node: c });
             }
@@ -1258,8 +1379,12 @@ impl<'a> Adapter<'a> {
             VerticalAlign::Bottom => InlineAlign::Bottom,
             // CSS: the middle of the box is half an x-height above the baseline
             VerticalAlign::Middle => InlineAlign::Baseline(h * 0.5 + em * 0.27),
-            // the first text line in the box, else the bottom of the box
-            VerticalAlign::Baseline => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b)),
+            // the top or the bottom of the letters (from the font size)
+            VerticalAlign::TextTop => InlineAlign::Baseline(em * 0.9),
+            VerticalAlign::TextBottom => InlineAlign::Baseline(h - em * 0.25),
+            // the first text line in the box, else the bottom of the box;
+            // sub, super and lengths move it from there
+            raised => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b) + raised.raise(em, 1.25)),
         };
         let bx = InlineBox { offset: 0, width: w, height: h, align };
         let c = InlineChild { bx, margin: (px(m.left), px(m.top)), natural: natural.unwrap_or(r.width), limit };
@@ -2001,6 +2126,7 @@ impl FrameState {
                     placeholder: false,
                     field: None,
                     spans: Vec::new(),
+                    decorations: None,
                     is_span: false,
                     transform_animating,
                     placed: false,
@@ -2509,6 +2635,8 @@ impl FrameState {
             let mut spans = Vec::new();
             let mut inlines = Vec::new();
             let mut field = None;
+            let mut decorated: Vec<(usize, NodeId, TextStyle)> = Vec::new();
+            let mut decorations = None;
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
@@ -2519,6 +2647,14 @@ impl FrameState {
                     for p in p.list.iter().filter(|p| p.node != id) {
                         end += p.text.len();
                         spans.push((end, p.node));
+                    }
+                    // (end byte, node, style) of the pieces with a text-decoration
+                    if p.list.iter().any(|p| p.style.bits & TextStyle::DECORATION != 0) {
+                        let mut end = 0;
+                        for p in &p.list {
+                            end += p.text.len();
+                            decorated.push((end, p.node, p.style));
+                        }
                     }
                     let w = final_widths(ctx, id, types, &own, content.width);
                     if is_kind(ctx, id, types.textarea) {
@@ -2533,9 +2669,19 @@ impl FrameState {
                         None
                     } else {
                         let boxes = boxes_at(&p.inlines, |c| self.inline.get(&c).map(|b| b.bx));
-                        let tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &own, w);
+                        let mut tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &own, w);
                         if is_kind(ctx, id, types.input) {
                             field = Some(Arc::new(rf_text::TextBlock::single(tl.clone())));
+                        } else {
+                            // text-overflow: ellipsis, for one line that is cut at the box
+                            if own.bits & TextStyle::ELLIPSIS != 0 && w.wrap.is_none() && nl.style.paint.clip
+                                && let Some(cut) = tl.ellipsize(fonts, content.width)
+                            {
+                                tl = Arc::new(cut);
+                            }
+                            if !decorated.is_empty() {
+                                decorations = Some(self::decorations(fonts, &set, &tl, &decorated).into_boxed_slice()).filter(|d| !d.is_empty());
+                            }
                         }
                         inlines = p.inlines.iter().map(|&(_, c)| c).collect();
                         Some(tl)
@@ -2563,6 +2709,7 @@ impl FrameState {
                 None => (l.content_size.width, l.content_size.height),
             };
             (nl.text, nl.placeholder, nl.field, nl.spans, nl.inlines) = (text, placeholder, field, spans, inlines);
+            nl.decorations = decorations;
         }
         if is_text {
             // span children: no box, but they keep their style (live colors)

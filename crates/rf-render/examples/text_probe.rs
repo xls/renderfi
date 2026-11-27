@@ -63,7 +63,7 @@ fn main() {
         let mut y = top + 6.0;
         for font in faces {
             for (i, size) in [11.0f32, 12.0, 13.0].into_iter().enumerate() {
-                let style = TextStyle { font, size, line_height: 1.4, letter_spacing: 0.0, color: fg };
+                let style = TextStyle { font, size, line_height: 1.4, letter_spacing: 0.0, color: fg, ..TextStyle::default() };
                 let t = rf_text::layout(&fonts, &[Span { text: LINES[i], style }], &LayoutOptions::default());
                 // odd offsets: text in a real UI does not start on whole pixels
                 let (ox, oy) = (8.0 + 0.3 * i as f32, y + 0.4 * i as f32);

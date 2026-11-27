@@ -156,7 +156,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
 | `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
-| `vertical-align` | `baseline`, `middle`, `top`, `bottom` (for a box inside a `text`) | `baseline` |
+| `vertical-align` | `baseline`, `middle`, `top`, `bottom`, `sub`, `super`, `text-top`, `text-bottom`, a length or a percentage of the line height (for a box or a span inside a `text`; see [Text extras](#text-extras)) | `baseline` |
 
 ### Paint
 
@@ -187,7 +187,17 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-align` | `start`, `center`, `end`, `left`, `right`. `start` is left, or right for right-to-left text | `start` | yes |
 | `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
-| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line) | `normal` | yes |
+| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line), `pre-wrap`, `pre-line`, `break-spaces` (see [Text extras](#text-extras)) | `normal` | yes |
+| `text-decoration-line` | `none`, or one or more of `underline`, `overline`, `line-through` | `none` | yes |
+| `text-decoration-style` | `solid`, `double`, `dotted`, `dashed`, `wavy` (drawn solid) | `solid` | yes |
+| `text-decoration-color` | color | `currentcolor` | yes |
+| `text-decoration-thickness` | `auto`, `from-font`, a length | `auto` | yes |
+| `text-overflow` | `clip`, `ellipsis` | `clip` | no |
+| `text-transform` | `none`, `uppercase`, `lowercase`, `capitalize` | `none` | yes |
+| `word-break` | `normal`, `break-all`, `keep-all`, `break-word` | `normal` | yes |
+| `overflow-wrap` (old name: `word-wrap`) | `normal`, `break-word`, `anywhere` | `break-word` | yes |
+| `text-indent` | a length, or a percentage of the text's width | `0` | yes |
+| `font-variant-numeric` | `normal`, `tabular-nums` | `normal` | yes |
 | `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
 | `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
 
@@ -482,6 +492,45 @@ Not supported: several shadows (comma list), `inset`.
 .flat { box-shadow: none }
 ```
 
+### Text extras
+
+```css
+a, .link { text-decoration: underline }
+.link:hover { text-decoration: underline dotted #4a8cff 2px }
+.old-price { text-decoration: line-through; color: #888 }
+.title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.label { text-transform: uppercase; letter-spacing: 0.08em }
+.url { word-break: break-all }
+.code { overflow-wrap: normal }
+p { text-indent: 1.5em }
+.amount { font-variant-numeric: tabular-nums }
+sup, .sup { vertical-align: super; font-size: 0.75em }
+```
+
+**`text-decoration`** is the shorthand of the four `text-decoration-*` properties (lines, style, color, thickness, in any order).
+The lines are drawn per text line, at the place and with the thickness the font asks for (else a tenth and a fifteenth of the font size).
+`dotted`, `dashed` and `double` are drawn as such; `wavy` is drawn solid.
+Where this differs from the web: the decoration is an inherited property here. A text node and its spans take it from the box around them, as on the web, but a child can switch it off with `text-decoration: none`, and each piece of text draws its own line in its own font size.
+Text fields (`input`, `textarea`) draw no decoration. The lines are made with the text: a change of the decoration (also of its own color or thickness) lays that text node out again, which is cheap. A change of the text color alone does not.
+
+**`text-overflow: ellipsis`** ends a line that is too wide with "…". As on the web it needs one-line text (`white-space: nowrap`) and a box that clips (`overflow: hidden` or another value that is not `visible`).
+It works for left-to-right text without boxes inside; other text is clipped. `line-clamp` is not supported.
+
+**`text-transform`** changes the letters shown; the `text` property keeps what was written. `capitalize` makes the first letter of every word upper case. Text fields show what was typed.
+
+**`white-space`**: text nodes always keep the spaces and line breaks of their `text` (markup collapses white space when it reads loose text, as HTML does; a `text="..."` attribute is kept as written).
+So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line break like `nowrap`. With `break-spaces`, spaces at the end of a line take room and wrap instead of hanging out of the line.
+
+**`overflow-wrap`** says what happens to a word wider than the line. The default here is `break-word`: the word is cut at the end of the line (this was always so in renderfi; the web's default is `normal`).
+`normal` keeps the word whole: it sticks out of the box. **`word-break: break-all`** lets a line break between any two characters; `keep-all` stops breaks between Chinese, Japanese and Korean characters.
+
+**`text-indent`** moves the start of the first line. It works for left-to-right text.
+
+**`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
+On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
+
+**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 the width of the widest digit, so numbers line up in columns. This works with every font; the font's own `tnum` glyphs are not used. The built-in fonts already have digits of one width.
+
 ### Crisp text
 
 Text is fitted to the pixel rows (light hinting): the baseline, the height of small and capital letters and thin horizontal strokes land on whole pixels. Only heights move, so widths and the layout stay exactly the same. Light text on a dark background is strengthened a little, and the strokes of small text are made a little wider. Two inherited properties change this:
@@ -704,6 +753,7 @@ A shorthand is split into its longhands when the sheet is parsed, as on the web,
 | `overflow` (1 or 2 values) | `overflow-x`, `overflow-y` |
 | `font: [style] [weight] size[/line-height] family` | `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` |
 | `list-style` | `list-style-type` |
+| `text-decoration` | `text-decoration-line`, `text-decoration-style`, `text-decoration-color`, `text-decoration-thickness` |
 | `columns` | `column-width`, `column-count` |
 | `column-rule` | `column-rule-width`, `column-rule-style`, `column-rule-color` |
 | `transition`, `animation` | properties of their own (no longhands) |
@@ -734,7 +784,7 @@ A stylesheet that uses none of their longhands pays nothing for the split.
 | `transition-duration` and the other transition and animation longhands | unknown property | the `transition` and `animation` properties |
 | `font-weight: 600` | error | `normal` or `bold` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
-| `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | not supported |
+| `line-clamp`, `hyphens`, `word-spacing`, `text-align: justify`, `text-shadow`, `font-feature-settings` | unknown property / error | not supported |
 | `transform: matrix(...)`, `skew(...)`, 3D functions | warning, no transform | `translate`, `rotate`, `scale` |
 | `filter`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
 

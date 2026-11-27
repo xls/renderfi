@@ -150,6 +150,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "list-style" => list(&["list-style-type"]),
         "columns" => list(&["column-width", "column-count"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
+        "text-decoration" => list(&["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]),
         _ => return None,
     })
 }
@@ -165,6 +166,8 @@ fn alias(name: &str) -> Option<&'static str> {
         "inset-block-end" => "bottom",
         "inset-inline-start" => "left",
         "inset-inline-end" => "right",
+        // (the old name)
+        "word-wrap" => "overflow-wrap",
         _ => return None,
     })
 }
@@ -188,6 +191,11 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
             return Expanded::No;
         }
         out(name, mapped.to_string());
+        return Expanded::Yes;
+    }
+    // (`from-font` is what `auto` does here)
+    if name == "text-decoration-thickness" && value == "from-font" {
+        out(name, "auto".to_string());
         return Expanded::Yes;
     }
     if name == "font-weight" {
@@ -386,6 +394,28 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(1, style.unwrap_or("none"));
             set(2, color.unwrap_or("currentcolor"));
         }
+        // lines, a style, a color and a thickness, in any order
+        "text-decoration" => {
+            let (mut lines, mut style, mut color, mut thick) = (Vec::new(), None, None, None);
+            for tok in &t {
+                match *tok {
+                    "none" | "underline" | "overline" | "line-through" => lines.push(*tok),
+                    "blink" => {}
+                    "solid" | "double" | "dotted" | "dashed" | "wavy" if style.is_none() => style = Some(*tok),
+                    "auto" | "from-font" if thick.is_none() => thick = Some("auto"),
+                    w if thick.is_none() && (w.starts_with(|c: char| c.is_ascii_digit() || c == '.') || w.starts_with("calc(") || w.starts_with("min(") || w.starts_with("max(") || w.starts_with("clamp(")) => thick = Some(w),
+                    c if color.is_none() => color = Some(c),
+                    _ => return None,
+                }
+            }
+            if lines.len() > 1 && lines.contains(&"none") {
+                return None;
+            }
+            set(0, &if lines.is_empty() { "none".to_string() } else { lines.join(" ") });
+            set(1, style.unwrap_or("solid"));
+            set(2, color.unwrap_or("currentcolor"));
+            set(3, thick.unwrap_or("auto"));
+        }
         // the marker type; the position and an image are not supported
         "list-style" => {
             let kind = t.iter().find(|x| !matches!(**x, "inside" | "outside") && !x.starts_with("url("));
@@ -509,6 +539,18 @@ mod tests {
         assert_eq!(ex("font-weight", "bold"), "no");
         assert_eq!(ex("list-style", "square inside"), "list-style-type: square");
         assert_eq!(ex("list-style", "none"), "list-style-type: none");
+        assert_eq!(
+            ex("text-decoration", "underline"),
+            "text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: currentcolor; text-decoration-thickness: auto"
+        );
+        assert_eq!(
+            ex("text-decoration", "red wavy underline line-through 2px"),
+            "text-decoration-line: underline line-through; text-decoration-style: wavy; text-decoration-color: red; text-decoration-thickness: 2px"
+        );
+        assert_eq!(ex("text-decoration", "none"), "text-decoration-line: none; text-decoration-style: solid; text-decoration-color: currentcolor; text-decoration-thickness: auto");
+        assert_eq!(ex("text-decoration", "none underline"), "invalid");
+        assert_eq!(ex("text-decoration-thickness", "from-font"), "text-decoration-thickness: auto");
+        assert_eq!(ex("word-wrap", "break-word"), "overflow-wrap: break-word");
     }
 
     #[test]

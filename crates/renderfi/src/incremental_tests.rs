@@ -78,9 +78,15 @@ const CSS: &str = "
     .fit { width: fit-content; height: max-content; max-width: 200px }
     .fit > text { width: min-content }
     .col > .fit { width: max-content; flex-basis: min-content }
+    .deco { text-decoration: underline dotted #ff8800 2px; text-transform: uppercase; text-indent: 12px }
+    .deco span { text-decoration: line-through; vertical-align: super; text-transform: none }
+    .deco:hover { text-decoration-color: #00ff88; text-decoration-line: overline underline }
+    .dots { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70px; font-variant-numeric: tabular-nums }
+    .brk { word-break: break-all; overflow-wrap: normal; white-space: break-spaces; text-indent: 10% }
+    .brk > box { vertical-align: sub }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span"];
+const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
@@ -126,7 +132,16 @@ const PROPS: &[(&str, &[&str])] = &[
     ("font-style", &["normal", "italic", "oblique"]),
     ("font-weight", &["normal", "bold"]),
     ("letter-spacing", &["0", "1.5", "-0.5"]),
-    ("white-space", &["normal", "nowrap"]),
+    ("white-space", &["normal", "nowrap", "pre-wrap", "break-spaces"]),
+    ("text-decoration", &["none", "underline", "line-through overline double", "underline wavy red 3px"]),
+    ("text-decoration-color", &["currentcolor", "#3366ff"]),
+    ("text-overflow", &["clip", "ellipsis"]),
+    ("text-transform", &["none", "uppercase", "capitalize", "lowercase"]),
+    ("word-break", &["normal", "break-all", "keep-all"]),
+    ("overflow-wrap", &["break-word", "normal", "anywhere"]),
+    ("text-indent", &["0", "15px", "20%", "1em"]),
+    ("vertical-align", &["baseline", "middle", "sub", "super", "text-top", "text-bottom", "4px", "-20%"]),
+    ("font-variant-numeric", &["normal", "tabular-nums"]),
     ("text-align", &["start", "center", "end"]),
     ("opacity", &["1", "0.5"]),
     ("vertical-align", &["baseline", "middle", "top"]),
@@ -310,6 +325,7 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
         assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
         assert_eq!((la.inert, la.modal), (lb.inert, lb.modal), "{name}: inert, modal");
         assert_eq!(la.spans, lb.spans, "{name}: spans");
+        assert_eq!(la.decorations, lb.decorations, "{name}: text decorations");
         assert_eq!(la.clip, lb.clip, "{name}: clip from a placing widget");
         assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
         assert_eq!(la.field.as_ref().map(|f| (f.width, f.height)), lb.field.as_ref().map(|f| (f.width, f.height)), "{name}: field");

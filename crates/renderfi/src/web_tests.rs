@@ -818,3 +818,197 @@ fn column_rules_are_drawn_between_columns_with_content() {
     assert_eq!(rule, Some(rf_core::style::ColumnRule { width: 2.0, color: RED }));
     assert_eq!(ui.layout(k[1]).unwrap().style.column_rule, None, "style none: no line");
 }
+
+// ---- text ------------------------------------------------------------------------
+
+/// A UI with `css` and one text node per entry of `texts` (text, style) in a
+/// block root that is `width` wide.
+fn texts(css: &str, width: f32, texts: &[(&str, &str)]) -> (Ui, Vec<NodeId>) {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", css).unwrap();
+    let root = ui.add(None, "box", "display: block; font-size: 20px; color: #ffffff").unwrap();
+    let nodes = texts.iter().map(|(text, style)| ui.add_text(root, text, style).unwrap()).collect();
+    ui.set_root(root).unwrap();
+    ui.update(width, 400.0);
+    (ui, nodes)
+}
+
+fn glyph_ids(ui: &Ui, n: NodeId) -> Vec<u16> {
+    ui.layout(n).unwrap().text.as_ref().unwrap().glyphs.iter().map(|g| g.glyph.0).collect()
+}
+
+fn line_count(ui: &Ui, n: NodeId) -> usize {
+    ui.layout(n).unwrap().text.as_ref().unwrap().lines.len()
+}
+
+#[test]
+fn text_decoration_lines() {
+    let (mut ui, t) = texts(
+        ".u { text-decoration: underline } .all { text-decoration: underline overline line-through dotted #ff0000 3px } .off { text-decoration: none }",
+        400.0,
+        &[("plain", ""), ("under", "class: u"), ("every line", "class: all"), ("two lines of text that wrap", "class: u; width: 120px")],
+    );
+    let lines = |ui: &Ui, n| ui.layout(n).unwrap().decorations.clone().map_or(Vec::new(), Vec::from);
+    assert!(lines(&ui, t[0]).is_empty());
+    let under = lines(&ui, t[1]);
+    assert_eq!(under.len(), 1);
+    let tl = ui.layout(t[1]).unwrap().text.clone().unwrap();
+    assert!(under[0].rect.y > tl.lines[0].baseline && under[0].rect.y < tl.lines[0].top + tl.lines[0].height, "the underline is below the baseline, in the line");
+    assert!((under[0].rect.width - tl.lines[0].width).abs() < 0.5 && under[0].rect.height >= 1.0);
+    let all = lines(&ui, t[2]);
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().all(|d| d.rect.height == 3.0 && d.style == 2));
+    let (mut ys, baseline) = (all.iter().map(|d| d.rect.y).collect::<Vec<_>>(), ui.layout(t[2]).unwrap().text.as_ref().unwrap().lines[0].baseline);
+    ys.sort_by(f32::total_cmp);
+    assert!(ys[0] < ys[1] && ys[1] < baseline && ys[2] >= baseline, "over, through, under: {ys:?} around {baseline}");
+    assert_eq!(ui.layout(t[2]).unwrap().style.text.rare().decoration_color, 0xFFFF_0000);
+    assert_eq!(lines(&ui, t[3]).len(), line_count(&ui, t[3]), "one underline per text line");
+    // the lines are drawn: more rectangles than without them
+    let rects = |ui: &mut Ui| ui.display_list().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { .. })).count();
+    let with = rects(&mut ui);
+    // a class change takes them away and brings them back
+    ui.set(t[1], "class", "u off").unwrap();
+    ui.update(400.0, 400.0);
+    assert!(lines(&ui, t[1]).is_empty());
+    assert_eq!(rects(&mut ui), with - 1);
+    ui.set(t[1], "class", "u").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(lines(&ui, t[1]).len(), 1);
+    // children take the decoration over; a span can have its own
+    let span = ui.add(Some(t[0]), "span", "text: struck; text-decoration: line-through").unwrap();
+    let inherits = ui.add(Some(t[1]), "span", "text: too").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(lines(&ui, t[0]).iter().map(|d| d.node).collect::<Vec<_>>(), [span]);
+    assert_eq!(lines(&ui, t[1]).iter().map(|d| d.node).collect::<Vec<_>>(), [inherits]);
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn text_overflow_ellipsis() {
+    let long = "a long line of text that does not fit";
+    let (mut ui, t) = texts(
+        ".cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 120px } .clip { white-space: nowrap; overflow: hidden; width: 120px }",
+        400.0,
+        &[(long, "class: cut"), (long, "class: clip"), ("short", "class: cut"), ("\u{2026}", "")],
+    );
+    let dots = glyph_ids(&ui, t[3])[0];
+    let cut = ui.layout(t[0]).unwrap().text.clone().unwrap();
+    let whole = ui.layout(t[1]).unwrap().text.clone().unwrap();
+    assert!(cut.width <= 120.0 && cut.width > 80.0, "{}", cut.width);
+    assert!(cut.glyphs.len() < whole.glyphs.len());
+    // the kept glyphs are the first ones, then the dots, then the end mark
+    let n = cut.glyphs.len();
+    assert_eq!(cut.glyphs[n - 2].glyph.0, dots);
+    assert_eq!(&cut.glyphs[..n - 2], &whole.glyphs[..n - 2]);
+    assert!(whole.width > 200.0);
+    assert!(!glyph_ids(&ui, t[2]).contains(&dots), "text that fits is not cut");
+    // a wider box shows more
+    ui.set_style(t[0], "width: 200px").unwrap();
+    ui.update(400.0, 400.0);
+    let wider = ui.layout(t[0]).unwrap().text.clone().unwrap();
+    assert!(wider.glyphs.len() > n && wider.width <= 200.0);
+}
+
+#[test]
+fn text_transform() {
+    let (mut ui, t) = texts(
+        ".up { text-transform: uppercase } .low { text-transform: lowercase } .cap { text-transform: capitalize }",
+        400.0,
+        &[("Hello there", "class: up"), ("HELLO THERE", ""), ("Hello There", "class: low"), ("hello there", ""), ("hello there", "class: cap"), ("Hello There", "")],
+    );
+    assert_eq!(glyph_ids(&ui, t[0]), glyph_ids(&ui, t[1]));
+    assert_eq!(glyph_ids(&ui, t[2]), glyph_ids(&ui, t[3]));
+    assert_eq!(glyph_ids(&ui, t[4]), glyph_ids(&ui, t[5]));
+    // the property keeps the text as written; spans take the transform over
+    assert_eq!(ui.get(t[0], "text").unwrap(), Value::from("Hello there"));
+    let span = ui.add(Some(t[3]), "span", "text: abc").unwrap();
+    ui.set_style(t[3], "text-transform: uppercase").unwrap();
+    ui.update(400.0, 400.0);
+    let upper = glyph_ids(&ui, t[3]);
+    ui.set_style(t[3], "text-transform: none").unwrap();
+    ui.set(span, "text", "ABC").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(glyph_ids(&ui, t[3]), upper);
+    // a text field shows what was typed
+    let root = ui.context().root().unwrap();
+    let field = ui.add(Some(root), "input", "text: abc; text-transform: uppercase").unwrap();
+    let plain = ui.add(Some(root), "input", "text: abc").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(glyph_ids(&ui, field), glyph_ids(&ui, plain));
+}
+
+#[test]
+fn word_breaking() {
+    let word = "Pneumonoultramicroscopicsilicovolcanoconiosis";
+    let (ui, t) = texts(
+        ".n { width: 100px } .keep { overflow-wrap: normal } .any { overflow-wrap: anywhere } .all { word-break: break-all } .old { word-wrap: normal }",
+        400.0,
+        &[(word, "class: n"), (word, "class: n keep"), (word, "class: n any"), ("aaaa bbbbbbbb cc", "class: n"), ("aaaa bbbbbbbb cc", "class: n all"), (word, "class: n old"), ("a b c d e f g h i j k l m n o p", "class: n; white-space: pre-wrap")],
+    );
+    assert!(line_count(&ui, t[0]) > 1, "a long word is cut by default");
+    assert_eq!(line_count(&ui, t[1]), 1, "overflow-wrap: normal keeps it whole");
+    assert!(ui.layout(t[1]).unwrap().text.as_ref().unwrap().width > 100.0);
+    assert_eq!(line_count(&ui, t[2]), line_count(&ui, t[0]));
+    assert_eq!(line_count(&ui, t[5]), 1, "word-wrap is the old name of overflow-wrap");
+    // break-all fills each line; normal breaks at the spaces
+    let starts = |n| ui.layout(n).unwrap().text.as_ref().unwrap().lines.iter().map(|l| l.start).collect::<Vec<_>>();
+    assert_eq!(starts(t[3]), [0, 5, 14]);
+    assert!(starts(t[4])[1] > 5, "{:?}", starts(t[4]));
+    assert!(line_count(&ui, t[6]) > 1, "pre-wrap wraps");
+}
+
+#[test]
+fn text_indent_and_break_spaces() {
+    let (ui, t) = texts(
+        ".i { text-indent: 30px } .p { text-indent: 10%; width: 200px } .bs { white-space: break-spaces; width: 60px }",
+        400.0,
+        &[("indented text that goes on to a second line for sure, yes it does, it really does", "class: i; width: 200px"), ("percent", "class: p"), ("plain", ""), ("ab                    cd", "class: bs"), ("ab                    cd", "width: 60px")],
+    );
+    let tl = |n| ui.layout(n).unwrap().text.clone().unwrap();
+    let first = tl(t[0]);
+    assert_eq!(first.glyphs[0].x, 30.0);
+    assert!(first.lines.len() > 1);
+    assert_eq!(first.glyphs[first.lines[1].glyph_start].x, 0.0, "only the first line");
+    assert_eq!(tl(t[1]).glyphs[0].x, 20.0);
+    assert_eq!(tl(t[2]).glyphs[0].x, 0.0);
+    // spaces that do not fit hang out of the line; with break-spaces they wrap
+    assert!(tl(t[3]).lines.len() > tl(t[4]).lines.len(), "{} {}", tl(t[3]).lines.len(), tl(t[4]).lines.len());
+}
+
+#[test]
+fn vertical_align_and_tabular_numbers() {
+    let (mut ui, t) = texts(".tab { font-variant-numeric: tabular-nums }", 400.0, &[("x", ""), ("x", ""), ("x", ""), ("1111", "class: tab"), ("0000", "class: tab"), ("1111", ""), ("0000", "")]);
+    // (a text node with spans shows the spans, not its own text)
+    for n in &t[..3] {
+        ui.add(Some(*n), "span", "text: x").unwrap();
+    }
+    let sup = ui.add(Some(t[0]), "span", "text: 2; vertical-align: super").unwrap();
+    let sub = ui.add(Some(t[1]), "span", "text: 2; vertical-align: sub").unwrap();
+    let up = ui.add(Some(t[2]), "span", "text: 2; vertical-align: 5px").unwrap();
+    ui.update(400.0, 400.0);
+    let ys = |n: NodeId| {
+        let tl = ui.layout(n).unwrap().text.clone().unwrap();
+        (tl.glyphs[0].y, tl.glyphs[1].y)
+    };
+    let ((base, raised), (_, lowered), (_, by5)) = (ys(t[0]), ys(t[1]), ys(t[2]));
+    assert!((base - raised - 20.0 / 3.0).abs() < 0.01, "super: {base} {raised}");
+    assert!((lowered - ys(t[1]).0 - 4.0).abs() < 0.01, "sub: {lowered}");
+    assert!((ys(t[2]).0 - by5 - 5.0).abs() < 0.01);
+    assert_eq!(ui.layout(sup).unwrap().style.vertical_align, rf_core::style::VerticalAlign::Super);
+    assert!(ui.layout(sub).is_some() && ui.layout(up).is_some());
+    // a raised span makes its line taller
+    assert!(ui.layout(t[0]).unwrap().rect.height > ui.layout(t[3]).unwrap().rect.height);
+    // digits of one width
+    let w = |n| ui.layout(n).unwrap().text.as_ref().unwrap().width;
+    assert_eq!(w(t[3]), w(t[4]));
+    assert!(w(t[5]) <= w(t[6]));
+    // a box in text can be raised too
+    let boxed = ui.add(Some(t[5]), "box", "width: 10px; height: 10px; vertical-align: super").unwrap();
+    let flat = ui.add(Some(t[6]), "box", "width: 10px; height: 10px").unwrap();
+    ui.update(400.0, 400.0);
+    let bottom = |b: NodeId, t: NodeId| ui.layout(b).unwrap().rect.y + 10.0 - ui.layout(t).unwrap().rect.y - ui.layout(t).unwrap().text.as_ref().unwrap().lines[0].baseline;
+    // (boxes sit on whole pixels)
+    assert!(bottom(flat, t[6]).abs() < 1.0, "{}", bottom(flat, t[6]));
+    assert!((bottom(boxed, t[5]) + 20.0 / 3.0).abs() < 1.0, "{}", bottom(boxed, t[5]));
+}
