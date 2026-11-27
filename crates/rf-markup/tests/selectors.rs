@@ -282,3 +282,19 @@ fn before_and_after() {
         assert_eq!(content_text(nothing, &attr), None, "{nothing}");
     }
 }
+
+#[test]
+fn escapes_in_names() {
+    let one = |src: &str| parse_selectors(src).unwrap_or_else(|e| panic!("{src}: {e}")).remove(0);
+    let s = one(r"mylib\:card");
+    assert_eq!(s.parts[0].tag.as_deref(), Some("mylib:card"));
+    assert_eq!(s.to_string(), r"mylib\:card", "printed with the escape, so it reads back");
+    assert_eq!(one(r"mylib\3A card").parts[0].tag.as_deref(), Some("mylib:card"));
+    assert_eq!(one(r"mylib\00003acard").parts[0].tag.as_deref(), Some("mylib:card"), "six hex digits end the code");
+    let s = one(r".w-1\/2.a\.b #x\ y");
+    assert_eq!(s.parts[0].classes, ["w-1/2", "a.b"]);
+    assert_eq!(s.parts[1].id.as_deref(), Some("x y"));
+    assert_eq!(one(&s.to_string()), s);
+    assert_eq!(one(r".\31 0").parts[0].classes, ["10"], "a class that starts with a digit");
+    assert!(parse_selectors("a\\").is_err());
+}

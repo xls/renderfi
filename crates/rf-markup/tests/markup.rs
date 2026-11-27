@@ -436,3 +436,13 @@ fn file_of_maps_node_ranges() {
     assert_eq!(d.file_of(1), Some("panel.rfml"));
     assert_eq!(d.file_of(7), Some("panel.rfml"));
 }
+
+#[test]
+fn names_with_a_package() {
+    let d = parse(r#"<mylib:card x:y="1"><mylib:item/></mylib:card>"#);
+    assert_eq!(d.nodes[0].tag(), Some("mylib:card"));
+    assert!(d.nodes[0].attr("x:y").is_some());
+    assert_eq!(d.nodes[1].tag(), Some("mylib:item"));
+    // a colon at the end is no part of the name
+    assert!(parse_document("<mylib:/>").is_err());
+}
