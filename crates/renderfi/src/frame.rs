@@ -207,7 +207,7 @@ pub(crate) struct FrameState {
     vars: Vec<Option<Arc<Vars>>>,
     /// CSS text -> typed value, per node type and property. The same few
     /// declarations repeat on many nodes and every frame; parse them once.
-    converted: FastMap<(TypeId, Atom), FastMap<String, Option<Value>>>,
+    converted: FastMap<(TypeId, Atom), FastMap<String, Option<Converted>>>,
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
@@ -254,6 +254,27 @@ impl Local {
 /// Did the size of a box (or of its content) change, not just its place?
 fn resized(old: Option<L::Layout>, new: L::Layout) -> bool {
     old.is_none_or(|o| (o.rect.width, o.rect.height, o.content_size) != (new.rect.width, new.rect.height, new.content_size))
+}
+
+/// One CSS value, converted for a property.
+#[derive(Clone)]
+enum Converted {
+    One(Value),
+    /// The longhands of a shorthand whose own property cannot hold the
+    /// value (`margin: 0 auto`).
+    Many(Arc<[(Atom, Value)]>),
+}
+
+/// The longhands of `name: value` converted for `node`, when `name` is a
+/// shorthand and every part can be read.
+fn split_shorthand(ctx: &Context, node: NodeId, name: &str, value: &str) -> Option<Arc<[(Atom, Value)]>> {
+    let mut out = Vec::new();
+    let mut ok = true;
+    let expanded = rf_markup::expand_shorthand(name, value, &mut |n, v| match ctx.lookup_atom(n).and_then(|a| Some((a, ctx.convert(node, a, &Value::from(v)).ok()?))) {
+        Some(part) => out.push(part),
+        None => ok = false,
+    });
+    (expanded == rf_markup::Expanded::Yes && ok && !out.is_empty()).then(|| out.into())
 }
 
 /// What the stylesheets give one node: the cascade's values, converted.
@@ -1523,12 +1544,16 @@ impl FrameState {
                 Some(v) => v.clone(),
                 None => {
                     let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
-                        Ok(v) => Some(v),
+                        Ok(v) => Some(Converted::One(v)),
                         Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
-                        Err(e) => {
-                            pass.warnings.push(format!("CSS: {name}: {value}: {e}"));
-                            None
-                        }
+                        // a shorthand with a value its own property cannot hold: its longhands
+                        Err(e) => match split_shorthand(ctx, node, name, &value) {
+                            Some(parts) => Some(Converted::Many(parts)),
+                            None => {
+                                pass.warnings.push(format!("CSS: {name}: {value}: {e}"));
+                                None
+                            }
+                        },
                     };
                     if per_prop.len() > 1024 {
                         per_prop.clear();
@@ -1537,8 +1562,10 @@ impl FrameState {
                     v
                 }
             };
-            if let Some(v) = v {
-                vals.push((a, v));
+            match v {
+                Some(Converted::One(v)) => vals.push((a, v)),
+                Some(Converted::Many(parts)) => vals.extend(parts.iter().cloned()),
+                None => {}
             }
         }
         pass.decls = decls;

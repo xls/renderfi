@@ -31,9 +31,12 @@ const CSS: &str = "
     @media (min-width: 500px) { .wide { width: 40% } .col { gap: 6 } }
     .units { width: calc(10vw + 2em); min-height: 2rem; max-width: min(100%, 300px); font-size: 1.2em; gap: 0.5em }
     .units text { color: navy; border-color: currentColor; letter-spacing: 0.05em }
+    .short { flex: 1 2 30px; margin: 0 auto; padding: 1px 0.5em; gap: 2px 6px; inset: 1px 2px; overflow: hidden visible }
+    .short > box { padding-left: 7px; margin-block: 3px; flex-flow: column wrap; place-items: center end; row-gap: 5px }
+    .col .short { margin-top: 9px; overflow-y: scroll; font: italic 600 15px/1.4 mono }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units"];
+const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
@@ -41,8 +44,14 @@ const PROPS: &[(&str, &[&str])] = &[
     ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)"]),
     ("min-width", &["auto", "40"]),
     ("max-height", &["auto", "50"]),
-    ("margin", &["0", "3", "5 1 0 8"]),
-    ("padding", &["0", "4"]),
+    ("margin", &["0", "3", "5 1 0 8", "0 auto", "1em 2%"]),
+    ("padding", &["0", "4", "2px 1em"]),
+    ("margin-left", &["0", "auto", "6px"]),
+    ("padding-top", &["0", "5px", "10%"]),
+    ("flex", &["1", "none", "0 0 40px"]),
+    ("gap", &["0", "3", "2px 8px"]),
+    ("inset", &["auto", "4px 8px"]),
+    ("overflow-x", &["visible", "hidden"]),
     ("flex-grow", &["0", "1"]),
     ("flex-shrink", &["1", "0"]),
     ("left", &["auto", "5", "40"]),

@@ -63,12 +63,12 @@ fn important() {
 
 #[test]
 fn strings_and_nested_brackets() {
-    let s = sheet(r#".a { content: "a;}b" ; font: 'x\'y'; width: calc(100% - (2 * 3px)); grid: [a] 1fr [b] }"#);
+    let s = sheet(r#".a { content: "a;}b" ; font-family: 'x\'y'; width: calc(100% - (2 * 3px)); grid: [a] 1fr [b] }"#);
     assert_eq!(
         decls(&s.rules[0].declarations),
         vec![
             ("content", "\"a;}b\"", false),
-            ("font", r#"'x\'y'"#, false),
+            ("font-family", r#"'x\'y'"#, false),
             ("width", "calc(100% - (2 * 3px))", false),
             ("grid", "[a] 1fr [b]", false),
         ]

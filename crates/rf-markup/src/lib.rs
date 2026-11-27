@@ -24,6 +24,9 @@ mod css;
 mod cursor;
 mod markup;
 mod selector;
+mod shorthand;
+
+pub use shorthand::{Expanded, expand as expand_shorthand};
 
 pub use rf_util::Mode;
 
@@ -316,6 +319,10 @@ pub fn parse_document_with(src: &str, options: ParseOptions) -> Result<Document,
 #[derive(Clone, Debug, PartialEq)]
 pub struct Declaration {
     /// Lowercase property name; custom properties keep their `--` prefix.
+    /// Shorthands are already split into their longhands (`flex: 1` is
+    /// three declarations), except `margin`, `padding`, `gap` and
+    /// `overflow`, which are properties of their own (the rule index
+    /// splits them when a sheet uses their longhands).
     pub name: String,
     /// Raw value text, trimmed, `!important` removed. May contain `var(...)`.
     pub value: String,

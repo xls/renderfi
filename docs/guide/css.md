@@ -529,6 +529,42 @@ Only animatable properties change. The core runs the animation. No script runs p
 .once { animation: pulse 300ms 2 forwards }
 ```
 
+## Shorthands
+
+A shorthand is split into its longhands when the sheet is parsed, as on the web, so shorthands and longhands mix in the cascade the usual way: the stronger rule wins per longhand.
+
+| shorthand | longhands |
+|---|---|
+| `margin` (1 to 4 values) | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` |
+| `padding` (1 to 4 values) | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` |
+| `margin-inline`, `padding-inline` | `*-inline-start`, `*-inline-end` (they follow `direction`) |
+| `margin-block`, `padding-block`, `margin-block-start` ... | the top and bottom sides |
+| `inset`, `inset-block`, `inset-inline` | `top`, `right`, `bottom`, `left` (`inset-inline` is left then right: it does not follow `direction`) |
+| `flex` | `flex-grow`, `flex-shrink`, `flex-basis` (`flex: 1` is `1 1 0%`, `auto` is `1 1 auto`, `none` is `0 0 auto`) |
+| `flex-flow` | `flex-direction`, `flex-wrap` |
+| `gap` (1 or 2 values) | `row-gap`, `column-gap` |
+| `grid-area: row / column / row-end / column-end` | `grid-row`, `grid-column` |
+| `grid-template: rows / columns` | `grid-template-rows`, `grid-template-columns` |
+| `place-items`, `place-content`, `place-self` | `align-*` then `justify-*` |
+| `overflow` (1 or 2 values) | `overflow-x`, `overflow-y` |
+| `font: [style] [weight] size[/line-height] family` | `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` |
+| `list-style` | `list-style-type` |
+| `transition`, `animation` | properties of their own (no longhands) |
+
+The alignment properties also take the web's `start`, `end` and `normal`. `font-weight` takes numbers: 600 and more is `bold`.
+A shorthand with `var()` is split when the variable is known.
+
+A box has one overflow mode: the stronger of `overflow-x` and `overflow-y` (`scroll`, then `hidden`, then `visible`).
+
+`margin`, `padding`, `gap` and `overflow` are also properties of their own (for code and markup attributes: `ui.set(node, "padding", "4 8")`). On a node, a longhand set next to them wins for its side; `set_style` and the `style` attribute keep the web's rule, the last one wins.
+A stylesheet that uses none of their longhands pays nothing for the split.
+
+```css
+.card { margin: 0 auto; padding: 1em 2em; flex: 1 1 20rem; inset: 0; gap: 8px 16px }
+.card { margin-top: 2rem; padding-inline: 12px; overflow: hidden scroll; font: italic 600 1.2em/1.5 sans }
+.grid > .wide { grid-area: 1 / 1 / 2 / 4; place-self: center stretch }
+```
+
 ## What is not supported
 
 | you may write | what happens | use instead |
@@ -536,10 +572,8 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `border: 1px solid red`, `border-top`, `outline` | unknown property | `border-width` + `border-color` (all sides) |
 | `border-radius: 4px 8px` | error | one number |
 | `background: ...`, `background-image` | unknown property | `background-color`, `background-gradient-to` |
-| `flex: 1` | **silently ignored** | `flex-grow: 1` (and `flex-basis: 0` if needed) |
-| `flex-flow`, `inset`, `overflow-x`, `overflow-y` | unknown property | the longhand properties |
-| `margin: 0 auto`, `margin-left` | error / unknown | `align-self`, `justify-content`, a spacer `box` with `flex-grow: 1` |
-| `padding-left` and other per-side forms | unknown property | `padding: t r b l`, or `padding-inline-start` and `padding-inline-end` |
+| `grid-template-areas`, `grid-area: name`, `grid-row-start` and the other single grid lines | unknown property / error | `grid-row` and `grid-column` with line numbers |
+| `transition-duration` and the other transition and animation longhands | unknown property | the `transition` and `animation` properties |
 | `font-weight: 600` | error | `normal` or `bold` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
 | `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | not supported |
@@ -552,16 +586,13 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `filter`, `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
 
 ```css bad
-.card { border: 1px solid #3a3d44; margin: 0 auto; flex: 1; font-weight: 600 }
+.card { border: 1px solid #3a3d44; grid-row-start: 2; font-weight: heavy }
 ```
 
 ```text
 CSS: unknown property 'border'
-CSS: margin: 0 auto: expected a edges value, got string
-CSS: unknown property 'flex'
-CSS: font-weight: 600: expected a enum value, got string
+CSS: unknown property 'grid-row-start'
+CSS: font-weight: heavy: expected a enum value, got string
 ```
 
-(`flex: 1` in a real stylesheet gives no warning at all. The check above is stricter on purpose.)
 
-A trap with numbers: `gap` takes one number, not two.

@@ -1,0 +1,488 @@
+//! CSS shorthands, turned into their longhand declarations when a sheet
+//! is parsed (`flex: 1` becomes `flex-grow: 1; flex-shrink: 1; flex-basis:
+//! 0%`), and the web's other names for values (`font-weight: 600`,
+//! `align-items: start`).
+//!
+//! Four shorthands are properties of their own in renderfi: `margin`,
+//! `padding`, `gap` and `overflow`. They stay one declaration as long as
+//! no sheet uses one of their longhands (so old sheets cost what they
+//! did); the rule index expands them when one does (see [`families`]).
+//! The engine splits a value the property cannot hold (`margin: 0 auto`)
+//! with [`expand`] when it reads it.
+//!
+//! A shorthand with `var()` cannot be split before the variable is known.
+//! Each longhand then holds the whole shorthand ([`PENDING`]); the cascade
+//! splits it after the substitution ([`resolve_pending`]).
+
+use crate::Declaration;
+
+/// First char of a longhand value that still holds its whole shorthand:
+/// `\x01<shorthand name>\x01<shorthand value>`.
+pub(crate) const PENDING: char = '\u{1}';
+
+/// What [`expand`] did with a declaration.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Expanded {
+    /// Not a shorthand: the declaration stays as it is.
+    No,
+    /// The longhands were given to the callback.
+    Yes,
+    /// A shorthand with a value that cannot be read.
+    Invalid,
+}
+
+const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
+
+/// The shorthands that are also properties of their own, with their longhands.
+const FAMILIES: [(&str, &[&str]); 4] = [
+    ("margin", &["margin-top", "margin-right", "margin-bottom", "margin-left"]),
+    ("padding", &["padding-top", "padding-right", "padding-bottom", "padding-left"]),
+    ("gap", &["row-gap", "column-gap"]),
+    ("overflow", &["overflow-x", "overflow-y"]),
+];
+
+/// Which of the [`FAMILIES`] must be expanded, as bits, given every
+/// declaration of the sheets: a family whose longhand is declared
+/// somewhere. (A shorthand whose value the property itself cannot hold,
+/// like `margin: 0 auto`, is split by the engine when it reads the value:
+/// with no longhand declared anywhere the result is the same.)
+pub(crate) fn families<'a>(decls: impl Iterator<Item = &'a Declaration>) -> u8 {
+    let mut mask = 0;
+    for d in decls {
+        for (i, (_, longhands)) in FAMILIES.iter().enumerate() {
+            if longhands.contains(&d.name.as_str()) {
+                mask |= 1 << i;
+            }
+        }
+    }
+    mask
+}
+
+/// The family (see [`families`]) whose shorthand `name` is.
+pub(crate) fn family_of(name: &str) -> Option<usize> {
+    FAMILIES.iter().position(|(n, _)| *n == name)
+}
+
+/// Split on whitespace outside parentheses and quotes. With `slash`, a
+/// `/` outside them is a token of its own.
+fn tokens(value: &str, slash: bool) -> Vec<&str> {
+    let (mut depth, mut quote, mut start) = (0u32, None, None);
+    let mut out = Vec::new();
+    for (i, c) in value.char_indices() {
+        let plain = depth == 0 && quote.is_none();
+        match c {
+            _ if quote == Some(c) => quote = None,
+            _ if quote.is_some() => {}
+            '"' | '\'' => quote = Some(c),
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if plain && (c.is_whitespace() || (slash && c == '/')) {
+            if let Some(s) = start.take() {
+                out.push(&value[s..i]);
+            }
+            if c == '/' {
+                out.push(&value[i..i + 1]);
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(s) = start {
+        out.push(&value[s..]);
+    }
+    out
+}
+
+fn is_number(t: &str) -> bool {
+    t.parse::<f32>().is_ok()
+}
+
+/// The web's other names for alignment values, in renderfi's.
+fn align_value<'a>(name: &str, v: &'a str) -> &'a str {
+    match v {
+        "start" | "self-start" | "left" => "flex-start",
+        "end" | "self-end" | "right" => "flex-end",
+        "normal" => match name {
+            "justify-content" => "flex-start",
+            "align-self" | "justify-self" => "auto",
+            _ => "stretch",
+        },
+        v => v,
+    }
+}
+
+/// `font-weight` as renderfi has it: `normal` or `bold`.
+fn weight(v: &str) -> Option<&'static str> {
+    match v {
+        "normal" | "lighter" => Some("normal"),
+        "bold" | "bolder" => Some("bold"),
+        n => n.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| if n >= 600.0 { "bold" } else { "normal" }),
+    }
+}
+
+/// The longhands a shorthand sets, whatever its value (for a value that
+/// waits for a `var()`).
+fn longhands(name: &str) -> Option<Vec<String>> {
+    let sides = |prefix: &str| SIDES.iter().map(|s| format!("{prefix}{s}")).collect();
+    let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+    Some(match name {
+        "margin" => sides("margin-"),
+        "padding" => sides("padding-"),
+        "inset" => sides(""),
+        "margin-inline" => list(&["margin-inline-start", "margin-inline-end"]),
+        "padding-inline" => list(&["padding-inline-start", "padding-inline-end"]),
+        "margin-block" => list(&["margin-top", "margin-bottom"]),
+        "padding-block" => list(&["padding-top", "padding-bottom"]),
+        "inset-block" => list(&["top", "bottom"]),
+        "inset-inline" => list(&["left", "right"]),
+        "flex" => list(&["flex-grow", "flex-shrink", "flex-basis"]),
+        "flex-flow" => list(&["flex-direction", "flex-wrap"]),
+        "gap" => list(&["row-gap", "column-gap"]),
+        "grid-area" => list(&["grid-row", "grid-column"]),
+        "grid-template" => list(&["grid-template-rows", "grid-template-columns"]),
+        "place-items" => list(&["align-items", "justify-items"]),
+        "place-content" => list(&["align-content", "justify-content"]),
+        "place-self" => list(&["align-self", "justify-self"]),
+        "overflow" => list(&["overflow-x", "overflow-y"]),
+        "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family"]),
+        "list-style" => list(&["list-style-type"]),
+        _ => return None,
+    })
+}
+
+/// One name for another (the logical names of one side).
+fn alias(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "margin-block-start" => "margin-top",
+        "margin-block-end" => "margin-bottom",
+        "padding-block-start" => "padding-top",
+        "padding-block-end" => "padding-bottom",
+        "inset-block-start" => "top",
+        "inset-block-end" => "bottom",
+        "inset-inline-start" => "left",
+        "inset-inline-end" => "right",
+        _ => return None,
+    })
+}
+
+/// Expand the declaration `name: value` (name in lowercase). The
+/// longhands go to `out` as (name, value). Also gives a value its
+/// renderfi form where the web has other names (`font-weight: 600`,
+/// `align-items: start`): then `out` gets the same name with the new value.
+///
+/// The inline directions follow left-to-right text for `inset-inline`;
+/// the block directions are top and bottom.
+pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Expanded {
+    let value = value.trim();
+    if let Some(to) = alias(name) {
+        out(to, value.to_string());
+        return Expanded::Yes;
+    }
+    if matches!(name, "align-items" | "align-self" | "align-content" | "justify-content" | "justify-items" | "justify-self") {
+        let mapped = align_value(name, value);
+        if mapped == value {
+            return Expanded::No;
+        }
+        out(name, mapped.to_string());
+        return Expanded::Yes;
+    }
+    if name == "font-weight" {
+        return match weight(value) {
+            Some(w) if w == value => Expanded::No,
+            Some(w) => {
+                out(name, w.to_string());
+                Expanded::Yes
+            }
+            None => Expanded::No, // (a var(), or an error the property reports)
+        };
+    }
+    let Some(names) = longhands(name) else { return Expanded::No };
+    if has_var(value) {
+        for n in &names {
+            out(n, format!("{PENDING}{name}{PENDING}{value}"));
+        }
+        return Expanded::Yes;
+    }
+    // the keywords every property takes go to every longhand
+    if matches!(value, "inherit" | "initial" | "unset" | "revert") {
+        for n in &names {
+            out(n, value.to_string());
+        }
+        return Expanded::Yes;
+    }
+    match split(name, value, &names, out) {
+        Some(()) => Expanded::Yes,
+        None => Expanded::Invalid,
+    }
+}
+
+/// The values of the longhands `names` of shorthand `name`, from `value`.
+fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, String)) -> Option<()> {
+    let t = tokens(value, matches!(name, "font" | "grid-area" | "grid-template"));
+    if t.is_empty() {
+        return None;
+    }
+    let mut set = |i: usize, v: &str| out(&names[i], v.to_string());
+    match name {
+        // one to four values: all; top-bottom, left-right; top, sides, bottom; each
+        "margin" | "padding" | "inset" => {
+            let pick: [usize; 4] = match t.len() {
+                1 => [0, 0, 0, 0],
+                2 => [0, 1, 0, 1],
+                3 => [0, 1, 2, 1],
+                4 => [0, 1, 2, 3],
+                _ => return None,
+            };
+            pick.iter().enumerate().for_each(|(i, &k)| set(i, t[k]));
+        }
+        // one or two values: start, end
+        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" => {
+            if t.len() > 2 {
+                return None;
+            }
+            set(0, t[0]);
+            set(1, t.get(1).unwrap_or(&t[0]));
+        }
+        // row gap, then column gap
+        "gap" => {
+            if t.len() > 2 {
+                return None;
+            }
+            let v = |x: &str| if x == "normal" { "0".to_string() } else { x.to_string() };
+            out(&names[0], v(t[0]));
+            out(&names[1], v(t.get(1).unwrap_or(&t[0])));
+        }
+        "place-items" | "place-content" | "place-self" => {
+            if t.len() > 2 {
+                return None;
+            }
+            out(&names[0], align_value(&names[0], t[0]).to_string());
+            out(&names[1], align_value(&names[1], t.get(1).unwrap_or(&t[0])).to_string());
+        }
+        "flex" => {
+            let (grow, shrink, basis) = match t[..] {
+                ["none"] => ("0", "0", "auto"),
+                ["auto"] => ("1", "1", "auto"),
+                [g] if is_number(g) => (g, "1", "0%"),
+                [b] => ("1", "1", b),
+                [g, s] if is_number(g) && is_number(s) => (g, s, "0%"),
+                [g, b] if is_number(g) => (g, "1", b),
+                [g, s, b] if is_number(g) && is_number(s) => (g, s, b),
+                _ => return None,
+            };
+            set(0, grow);
+            set(1, shrink);
+            set(2, basis);
+        }
+        "flex-flow" => {
+            let (mut direction, mut wrap) = (None, None);
+            for tok in &t {
+                match *tok {
+                    "row" | "column" | "row-reverse" | "column-reverse" if direction.is_none() => direction = Some(*tok),
+                    "nowrap" | "wrap" | "wrap-reverse" if wrap.is_none() => wrap = Some(*tok),
+                    _ => return None,
+                }
+            }
+            set(0, direction.unwrap_or("row"));
+            set(1, wrap.unwrap_or("nowrap"));
+        }
+        // row-start / column-start / row-end / column-end
+        "grid-area" => {
+            let parts: Vec<String> = t.split(|x| *x == "/").map(|p| p.join(" ")).collect();
+            if parts.len() > 4 || parts.iter().any(String::is_empty) {
+                return None;
+            }
+            let line = |start: usize, end: usize| match parts.get(end) {
+                Some(e) => format!("{} / {e}", parts[start]),
+                None => parts[start].clone(),
+            };
+            out(&names[0], line(0, 2));
+            out(&names[1], if parts.len() > 1 { line(1, 3) } else { "auto".to_string() });
+        }
+        // rows / columns
+        "grid-template" => {
+            if value == "none" {
+                set(0, "none");
+                set(1, "none");
+                return Some(());
+            }
+            let parts: Vec<String> = t.split(|x| *x == "/").map(|p| p.join(" ")).collect();
+            if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.contains(['"', '\''])) {
+                return None; // (area names in strings are not supported)
+            }
+            out(&names[0], parts[0].clone());
+            out(&names[1], parts[1].clone());
+        }
+        // [style] [variant] [weight] [stretch] size[/line-height] family
+        "font" => {
+            let (mut style, mut bold) = ("normal", "normal");
+            let mut i = 0;
+            // the words before the size, in any order
+            while i < t.len() {
+                match t[i] {
+                    "normal" | "small-caps" => {}
+                    "italic" | "oblique" => style = t[i],
+                    "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => {}
+                    w if weight(w).is_some() => bold = weight(w)?,
+                    _ => break,
+                }
+                i += 1;
+            }
+            let size = *t.get(i)?;
+            let mut line = "normal";
+            i += 1;
+            if t.get(i) == Some(&"/") {
+                line = t.get(i + 1)?;
+                i += 2;
+            }
+            let family = t.get(i..).filter(|f| !f.is_empty())?.join(" ");
+            if size == "/" || family.starts_with('/') {
+                return None;
+            }
+            set(0, style);
+            set(1, bold);
+            set(2, size);
+            // (`normal` is the default of 1.25)
+            set(3, if line == "normal" { "1.25" } else { line });
+            set(4, &family);
+        }
+        // the marker type; the position and an image are not supported
+        "list-style" => {
+            let kind = t.iter().find(|x| !matches!(**x, "inside" | "outside") && !x.starts_with("url("));
+            set(0, kind.copied().unwrap_or("disc"));
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+/// Like [`expand`] for a parsed declaration: the longhands (with the
+/// declaration's importance and position) are pushed to `out`. Returns
+/// what [`expand`] did; nothing is pushed unless it is `Yes`.
+pub(crate) fn expand_decl(d: &Declaration, out: &mut Vec<Declaration>) -> Expanded {
+    let start = out.len();
+    let r = expand(&d.name, &d.value, &mut |name, value| out.push(Declaration { name: name.to_string(), value, important: d.important, pos: d.pos }));
+    if r != Expanded::Yes {
+        out.truncate(start);
+    }
+    r
+}
+
+/// The value of longhand `name` from a pending value (see [`PENDING`])
+/// whose `var()`s are now replaced. `None`: the shorthand cannot be read.
+pub(crate) fn resolve_pending(name: &str, pending: &str) -> Option<String> {
+    let (shorthand, value) = pending.strip_prefix(PENDING)?.split_once(PENDING)?;
+    let mut found = None;
+    let r = expand(shorthand, value, &mut |n, v| {
+        if n == name {
+            found = Some(v);
+        }
+    });
+    found.filter(|_| r == Expanded::Yes)
+}
+
+/// True when `v` has a `var(` (any case).
+fn has_var(v: &str) -> bool {
+    crate::cascade::has_var(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ex(name: &str, value: &str) -> String {
+        let mut out = Vec::new();
+        match expand(name, value, &mut |n, v| out.push(format!("{n}: {v}"))) {
+            Expanded::Yes => out.join("; "),
+            Expanded::No => "no".to_string(),
+            Expanded::Invalid => "invalid".to_string(),
+        }
+    }
+
+    #[test]
+    fn boxes() {
+        assert_eq!(ex("margin", "0 auto"), "margin-top: 0; margin-right: auto; margin-bottom: 0; margin-left: auto");
+        assert_eq!(ex("padding", "1em"), "padding-top: 1em; padding-right: 1em; padding-bottom: 1em; padding-left: 1em");
+        assert_eq!(ex("padding", "1px 2px 3px"), "padding-top: 1px; padding-right: 2px; padding-bottom: 3px; padding-left: 2px");
+        assert_eq!(ex("inset", "0 calc(1px + 2%) 3px 4px"), "top: 0; right: calc(1px + 2%); bottom: 3px; left: 4px");
+        assert_eq!(ex("margin", "1 2 3 4 5"), "invalid");
+        assert_eq!(ex("margin-inline", "1px 2px"), "margin-inline-start: 1px; margin-inline-end: 2px");
+        assert_eq!(ex("padding-block", "3px"), "padding-top: 3px; padding-bottom: 3px");
+        assert_eq!(ex("margin-block-start", "3px"), "margin-top: 3px");
+        assert_eq!(ex("inset-inline", "1px 2px"), "left: 1px; right: 2px");
+        assert_eq!(ex("inset-block-end", "0"), "bottom: 0");
+        assert_eq!(ex("margin-top", "3px"), "no");
+        assert_eq!(ex("overflow", "hidden scroll"), "overflow-x: hidden; overflow-y: scroll");
+        assert_eq!(ex("gap", "4px 1em"), "row-gap: 4px; column-gap: 1em");
+        assert_eq!(ex("gap", "normal"), "row-gap: 0; column-gap: 0");
+    }
+
+    #[test]
+    fn flex() {
+        assert_eq!(ex("flex", "1"), "flex-grow: 1; flex-shrink: 1; flex-basis: 0%");
+        assert_eq!(ex("flex", "none"), "flex-grow: 0; flex-shrink: 0; flex-basis: auto");
+        assert_eq!(ex("flex", "auto"), "flex-grow: 1; flex-shrink: 1; flex-basis: auto");
+        assert_eq!(ex("flex", "2 3"), "flex-grow: 2; flex-shrink: 3; flex-basis: 0%");
+        assert_eq!(ex("flex", "1 200px"), "flex-grow: 1; flex-shrink: 1; flex-basis: 200px");
+        assert_eq!(ex("flex", "0 0 calc(50% - 4px)"), "flex-grow: 0; flex-shrink: 0; flex-basis: calc(50% - 4px)");
+        assert_eq!(ex("flex", "30%"), "flex-grow: 1; flex-shrink: 1; flex-basis: 30%");
+        assert_eq!(ex("flex", "1 2 3 4"), "invalid");
+        assert_eq!(ex("flex-flow", "column wrap"), "flex-direction: column; flex-wrap: wrap");
+        assert_eq!(ex("flex-flow", "wrap"), "flex-direction: row; flex-wrap: wrap");
+        assert_eq!(ex("flex-flow", "wrap wrap"), "invalid");
+    }
+
+    #[test]
+    fn grid_and_place() {
+        assert_eq!(ex("grid-area", "1 / 2 / 3 / 4"), "grid-row: 1 / 3; grid-column: 2 / 4");
+        assert_eq!(ex("grid-area", "2 / span 3"), "grid-row: 2; grid-column: span 3");
+        assert_eq!(ex("grid-area", "2"), "grid-row: 2; grid-column: auto");
+        assert_eq!(ex("grid-template", "auto 1fr / repeat(3, 1fr)"), "grid-template-rows: auto 1fr; grid-template-columns: repeat(3, 1fr)");
+        assert_eq!(ex("grid-template", "\"a b\" 1fr / 1fr"), "invalid");
+        assert_eq!(ex("place-items", "center"), "align-items: center; justify-items: center");
+        assert_eq!(ex("place-content", "start space-between"), "align-content: flex-start; justify-content: space-between");
+        assert_eq!(ex("place-self", "end normal"), "align-self: flex-end; justify-self: auto");
+        assert_eq!(ex("align-items", "start"), "align-items: flex-start");
+        assert_eq!(ex("align-items", "center"), "no");
+        assert_eq!(ex("justify-content", "end"), "justify-content: flex-end");
+    }
+
+    #[test]
+    fn font_and_list() {
+        assert_eq!(ex("font", "12px Arial"), "font-style: normal; font-weight: normal; font-size: 12px; line-height: 1.25; font-family: Arial");
+        assert_eq!(
+            ex("font", "italic 600 1.2em/1.5 \"Helvetica Neue\", Arial, sans-serif"),
+            "font-style: italic; font-weight: bold; font-size: 1.2em; line-height: 1.5; font-family: \"Helvetica Neue\", Arial, sans-serif"
+        );
+        assert_eq!(ex("font", "bold 14px / 20px mono"), "font-style: normal; font-weight: bold; font-size: 14px; line-height: 20px; font-family: mono");
+        assert_eq!(ex("font", "12px"), "invalid");
+        assert_eq!(ex("font", "caption"), "invalid");
+        assert_eq!(ex("font-weight", "600"), "font-weight: bold");
+        assert_eq!(ex("font-weight", "300"), "font-weight: normal");
+        assert_eq!(ex("font-weight", "bold"), "no");
+        assert_eq!(ex("list-style", "square inside"), "list-style-type: square");
+        assert_eq!(ex("list-style", "none"), "list-style-type: none");
+    }
+
+    #[test]
+    fn a_var_waits() {
+        let pending = ex("flex", "var(--f)");
+        assert!(pending.starts_with("flex-grow: \u{1}flex\u{1}var(--f); flex-shrink: "), "{pending}");
+        assert_eq!(resolve_pending("flex-basis", "\u{1}flex\u{1}2 10px"), Some("10px".to_string()));
+        assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}2 10px"), Some("2".to_string()));
+        assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}1 2 3 4"), None);
+        assert_eq!(ex("margin", "inherit"), "margin-top: inherit; margin-right: inherit; margin-bottom: inherit; margin-left: inherit");
+    }
+
+    #[test]
+    fn families_expand_only_when_needed() {
+        let d = |name: &str, value: &str| Declaration { name: name.to_string(), value: value.to_string(), important: false, pos: crate::Pos::default() };
+        assert_eq!(families([d("margin", "4 8"), d("padding", "2px"), d("gap", "4"), d("overflow", "hidden")].iter()), 0);
+        assert_eq!(families([d("margin", "0 auto"), d("margin", "var(--m)")].iter()), 0, "the engine splits these");
+        assert_eq!(families([d("padding-left", "4px")].iter()), 2);
+        assert_eq!(families([d("row-gap", "4"), d("overflow-x", "hidden")].iter()), 4 | 8);
+        assert_eq!(families([d("margin-inline-start", "4px")].iter()), 0, "the inline sides are their own properties");
+    }
+}

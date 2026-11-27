@@ -91,6 +91,9 @@ fn layer(sel: &Selector) -> u64 {
 impl Index {
     pub(crate) fn new(sheets: &[Stylesheet], mode: Mode) -> Index {
         let mut ix = Index::default();
+        // `margin`, `padding`, `gap` and `overflow` stay whole unless a
+        // sheet needs their longhands (see `shorthand::families`)
+        let split = crate::shorthand::families(sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.declarations));
         let rules = sheets.iter().enumerate().flat_map(|(s, sheet)| sheet.rules.iter().enumerate().map(move |(i, r)| ((s as u32, i as u32), r, sheet.scope)));
         for (origin, rule, scope) in rules {
             // rules for another mode are not indexed at all
@@ -98,8 +101,16 @@ impl Index {
                 continue;
             }
             let r = ix.rules.len() as u32;
+            let mut declarations = Vec::with_capacity(rule.declarations.len());
+            for d in &rule.declarations {
+                let whole = crate::shorthand::family_of(&d.name).is_none_or(|f| split & (1 << f) == 0);
+                // (a value that cannot be split stays: the property reports it)
+                if whole || crate::shorthand::expand_decl(d, &mut declarations) != crate::Expanded::Yes {
+                    declarations.push(d.clone());
+                }
+            }
             ix.rules.push(IndexedRule {
-                declarations: rule.declarations.clone(),
+                declarations,
                 media: rule.media,
                 has_important: rule.declarations.iter().any(|d| d.important),
                 origin,
@@ -207,7 +218,11 @@ impl Index {
             if !has_var(value) {
                 out.push((name, std::borrow::Cow::Borrowed(value)));
             } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
-                out.push((name, std::borrow::Cow::Owned(v)));
+                // a longhand of a shorthand that waited for its variables
+                let v = if v.starts_with(crate::shorthand::PENDING) { crate::shorthand::resolve_pending(name, &v) } else { Some(v) };
+                if let Some(v) = v {
+                    out.push((name, std::borrow::Cow::Owned(v)));
+                }
             }
             // else: invalid at computed-value time; the property is dropped.
         }
@@ -287,7 +302,7 @@ const MAX_VALUE_LEN: usize = 64 * 1024;
 /// Deepest nesting of `var()` fallbacks we follow.
 const MAX_DEPTH: u32 = 64;
 
-fn has_var(v: &str) -> bool {
+pub(crate) fn has_var(v: &str) -> bool {
     find_var(v, 0).is_some()
 }
 

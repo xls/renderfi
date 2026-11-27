@@ -285,9 +285,46 @@ impl Ui {
                 continue;
             }
             let (k, v) = decl.split_once(':').ok_or(Error::InvalidArgument("expected `name: value`"))?;
-            self.ctx.set(node, k.trim(), v.trim())?;
+            self.set_declaration(node, k.trim(), v.trim())?;
         }
         Ok(())
+    }
+
+    /// Set one CSS declaration on the node, the way a stylesheet reads it:
+    /// a property, or one of the web's shorthands (`flex: 1`, `margin: 0
+    /// auto`, `inset: 0`), which sets its longhands.
+    pub fn set_declaration(&mut self, node: NodeId, k: &str, v: &str) -> Result<(), Error> {
+        match self.ctx.set(node, k, v) {
+            // the last one wins: a shorthand takes its sides back
+            Ok(()) => {
+                let sides: &[Atom] = match k {
+                    "margin" => &[atoms::MARGIN_TOP, atoms::MARGIN_RIGHT, atoms::MARGIN_BOTTOM, atoms::MARGIN_LEFT],
+                    "padding" => &[atoms::PADDING_TOP, atoms::PADDING_RIGHT, atoms::PADDING_BOTTOM, atoms::PADDING_LEFT],
+                    "gap" => &[atoms::ROW_GAP, atoms::COLUMN_GAP],
+                    "overflow" => &[atoms::OVERFLOW_X, atoms::OVERFLOW_Y],
+                    _ => &[],
+                };
+                for &side in sides {
+                    if self.ctx.get_set(node, side).is_some() {
+                        self.ctx.set(node, side, Value::Null)?;
+                    }
+                }
+                Ok(())
+            }
+            // the web's shorthands (`flex: 1`, `margin: 0 auto`) and
+            // value names (`font-weight: 600`): their longhands
+            Err(e) => {
+                let mut result = Ok(());
+                let mut any = false;
+                let expanded = rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |name, value| {
+                    any = true;
+                    if result.is_ok() {
+                        result = self.ctx.set(node, name, value);
+                    }
+                });
+                if expanded == rf_markup::Expanded::Yes && any { result } else { Err(e) }
+            }
+        }
     }
 
     /// Make `child` the last child of `parent`. The child of a component

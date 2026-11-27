@@ -439,6 +439,18 @@ impl<'a> CssParser<'a> {
                 self.error(pos, format!("missing value for '{name}'; write '{name}: <value>'"));
                 continue;
             }
+            // shorthands become their longhands here
+            let decl = Declaration { name, value: value.to_string(), important, pos };
+            let first = out.len();
+            let expanded = if custom || crate::shorthand::family_of(&decl.name).is_some() { crate::Expanded::No } else { crate::shorthand::expand_decl(&decl, &mut out) };
+            match expanded {
+                crate::Expanded::Yes => {}
+                crate::Expanded::No => out.push(decl),
+                crate::Expanded::Invalid => {
+                    self.error(pos, format!("'{}' is not a value of '{}'", decl.value, decl.name));
+                    continue;
+                }
+            }
             if self.record {
                 let src = &self.c.src[value_start..value_end];
                 // the value as written: trimmed, and without `!important`
@@ -448,10 +460,10 @@ impl<'a> CssParser<'a> {
                 let end = value_end + (self.c.peek() == Some(';')) as usize;
                 let decl = self.span(name_start, end);
                 if let Some(spans) = &mut self.spans {
-                    spans.decls.push(DeclSpan { decl, value: v });
+                    // (every longhand of a shorthand has the shorthand's span)
+                    spans.decls.extend(std::iter::repeat_n(DeclSpan { decl, value: v }, out.len() - first));
                 }
             }
-            out.push(Declaration { name, value: value.to_string(), important, pos });
         }
     }
 

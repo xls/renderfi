@@ -596,6 +596,19 @@ pub fn transform_origin(value: Option<Value>, warnings: &mut Vec<String>) -> Tra
     parsed(value, TransformOrigin::parse, warnings)
 }
 
+fn overflow(x: Atom) -> L::Overflow {
+    match x {
+        a::HIDDEN => L::Overflow::Hidden,
+        a::SCROLL => L::Overflow::Scroll,
+        _ => L::Overflow::Visible,
+    }
+}
+
+/// A padding: `auto` is no padding.
+fn no_auto(d: L::Dimension) -> L::Dimension {
+    if d == L::Dimension::Auto { L::Dimension::Px(0.0) } else { d }
+}
+
 fn atom(v: Value) -> crate::atom::Atom {
     match v {
         Value::Atom(x) => x,
@@ -708,6 +721,9 @@ impl StyleBase {
                 // a placement counts only when the node or the sheet sets it;
                 // a transform also when a derived type declares one
                 a::GRID_COLUMN | a::GRID_ROW => {}
+                // so do the longhands of margin, padding, gap and overflow:
+                // their defaults must not undo the shorthand of a type
+                a::MARGIN_TOP | a::MARGIN_RIGHT | a::MARGIN_BOTTOM | a::MARGIN_LEFT | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::ROW_GAP | a::COLUMN_GAP | a::OVERFLOW_X | a::OVERFLOW_Y => {}
                 a::TRANSFORM | a::TRANSFORM_ORIGIN if !declared => {}
                 _ => apply(ctx, &mut style, &mut late, &LenEnv::default(), p.name, &p.default),
             }
@@ -725,6 +741,8 @@ struct Late<'v> {
     /// The logical margins and paddings that are set (nearly no node has
     /// one). Which side they are is known when the direction is.
     logical: Option<Box<Logical>>,
+    /// `overflow-x` and `overflow-y`, where set after `overflow`.
+    overflow: (Option<L::Overflow>, Option<L::Overflow>),
 }
 
 /// `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
@@ -803,6 +821,17 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::FLEX_BASIS => s.flex_basis = len(value, env),
         a::MARGIN => s.margin = px(edges(v())),
         a::PADDING => s.padding = px(edges(v())),
+        a::MARGIN_TOP => s.margin.top = len(value, env),
+        a::MARGIN_RIGHT => s.margin.right = len(value, env),
+        a::MARGIN_BOTTOM => s.margin.bottom = len(value, env),
+        a::MARGIN_LEFT => s.margin.left = len(value, env),
+        // (padding has no auto)
+        a::PADDING_TOP => s.padding.top = no_auto(len(value, env)),
+        a::PADDING_RIGHT => s.padding.right = no_auto(len(value, env)),
+        a::PADDING_BOTTOM => s.padding.bottom = no_auto(len(value, env)),
+        a::PADDING_LEFT => s.padding.left = no_auto(len(value, env)),
+        a::ROW_GAP => s.gap.height = num(value, env).unwrap_or(0.0).max(0.0),
+        a::COLUMN_GAP => s.gap.width = num(value, env).unwrap_or(0.0).max(0.0),
         a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END => {
             // (auto: not set; a later value that is auto takes an earlier one back)
             let d = Some(len(value, env)).filter(|d| *d != L::Dimension::Auto);
@@ -877,12 +906,11 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::GRID_ROW => s.grid_row = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
         a::JUSTIFY_SELF => s.justify_self = own(atom(v())),
         a::OVERFLOW => {
-            s.overflow = match atom(v()) {
-                x if x == a::HIDDEN => L::Overflow::Hidden,
-                x if x == a::SCROLL => L::Overflow::Scroll,
-                _ => L::Overflow::Visible,
-            }
+            s.overflow = overflow(atom(v()));
+            late.overflow = (None, None);
         }
+        a::OVERFLOW_X => late.overflow.0 = Some(overflow(atom(v()))),
+        a::OVERFLOW_Y => late.overflow.1 = Some(overflow(atom(v()))),
         a::TRANSFORM => late.transform = Some(value),
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
         a::BACKGROUND_COLOR => cs.paint.background = color(value, current),
@@ -1005,6 +1033,18 @@ fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
         s.grid_auto_rows = L::TrackSize::Auto;
         s.grid_auto_flow = L::GridAutoFlow::Row;
         s.justify_items = L::AlignItems::Stretch;
+    }
+    // one mode for the box: the stronger of the two directions
+    if let (x, y) = late.overflow
+        && (x.is_some() || y.is_some())
+    {
+        let rank = |o: L::Overflow| match o {
+            L::Overflow::Visible => 0,
+            L::Overflow::Hidden => 1,
+            L::Overflow::Scroll => 2,
+        };
+        let (x, y) = (x.unwrap_or(s.overflow), y.unwrap_or(s.overflow));
+        s.overflow = if rank(x) >= rank(y) { x } else { y };
     }
     cs.paint.clip = s.overflow != L::Overflow::Visible;
     // nearly no node has a transform; the origin only matters with one

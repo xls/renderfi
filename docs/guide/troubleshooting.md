@@ -157,7 +157,6 @@ A bad value is skipped and reported once. The rest of the rule still works.
 ```text
 CSS: unknown property 'border'
 CSS: width: wide: expected a length value, got string
-CSS: gap: 4 8: expected a float value, got string
 ```
 
 The full list of what is and is not supported is in [CSS](css.md#what-is-not-supported).
