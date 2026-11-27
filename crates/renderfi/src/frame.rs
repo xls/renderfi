@@ -544,6 +544,12 @@ pub(crate) struct FrameState {
     child_vars: FastMap<NodeId, (Arc<Vars>, Arc<Vars>)>,
     /// CSS variables in effect at each node (by node index), for reuse.
     vars: Vec<Option<Arc<Vars>>>,
+    /// `--press-x` and `--press-y` of the nodes a press gave them (see
+    /// `press_point`), as declarations set on the node itself. They stay
+    /// after the release, so that a fade-out still starts at the point.
+    press: FastMap<NodeId, Arc<[Declaration]>>,
+    /// Nodes whose press point changed: their selectors are matched again.
+    press_dirty: Vec<NodeId>,
     /// CSS text -> typed value, per node type and property. The same few
     /// declarations repeat on many nodes and every frame; parse them once.
     converted: FastMap<(TypeId, Atom), FastMap<String, Option<Converted>>>,
@@ -2403,6 +2409,9 @@ impl FrameState {
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
+                if !self.press.is_empty() {
+                    self.press.remove(&n);
+                }
                 let local = self.local.get_mut();
                 if let Some(l) = local.rects.get_mut(i) {
                     *l = None;
@@ -2539,7 +2548,8 @@ impl FrameState {
     /// tree's list of such changes, with the old values), a state (hover,
     /// focus...), a child list. `dirty`: nodes to match again with their
     /// subtrees; `states`: state bits that changed per node.
-    fn mark_changes(&self, ctx: &Context, pass: &mut StylePass, root: NodeId, same_size: bool, dirty: &FastSet<NodeId>, states: &FastMap<NodeId, u32>) {
+    #[allow(clippy::too_many_arguments)]
+    fn mark_changes(&self, ctx: &Context, pass: &mut StylePass, root: NodeId, same_size: bool, dirty: &FastSet<NodeId>, states: &FastMap<NodeId, u32>, press: &[NodeId]) {
         use rf_core::tree::dirty::{CHILDREN, SELECTORS};
         let names = pass.names.clone();
         let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated };
@@ -2581,6 +2591,9 @@ impl FrameState {
         }
         for &id in dirty {
             *pass.marks.entry(id).or_insert(0) |= MATCH_ALL;
+        }
+        for &id in press {
+            *pass.marks.entry(id).or_insert(0) |= MATCH;
         }
         if !same_size {
             pass.todo.push(root);
@@ -2720,8 +2733,13 @@ impl FrameState {
             matched.iter().for_each(|m| h.write_u32(m.1));
             h.finish()
         };
+        // (a node with a press point has its own declarations: its sheet is not shared)
+        let press = match self.press.is_empty() {
+            true => None,
+            false => self.press.get(&node).cloned(),
+        };
         let same = |s: &&Arc<Sheet>| s.ty == ty && Arc::ptr_eq(&s.parent_vars, parent_vars) && s.rules.len() == matched.len() && s.rules.iter().zip(&matched).all(|(a, b)| *a == b.1);
-        if let Some(sheet) = self.sheet_cache.get(&key).and_then(|list| list.iter().find(same)) {
+        if let Some(sheet) = self.sheet_cache.get(&key).filter(|_| press.is_none()).and_then(|list| list.iter().find(same)) {
             let sheet = sheet.clone();
             pass.rules = matched;
             if !self.inheriting.is_empty() {
@@ -2729,14 +2747,15 @@ impl FrameState {
             }
             return sheet;
         }
-        let mut decls = std::mem::take(&mut pass.decls);
-        let own_vars = index.cascade_matched(&matched, &[], parent_vars, &mut decls);
-        let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
-        let mut inherits = false;
-        for (name, value) in decls.drain(..) {
-            self.convert_decl(ctx, node, ty, name, value, &mut pass.warnings, &mut inherits, &mut vals);
-        }
-        pass.decls = decls;
+        let (own_vars, vals, inherits) = match &press {
+            None => {
+                let mut decls = std::mem::take(&mut pass.decls);
+                let out = self.cascade_values(ctx, index, &matched, &[], parent_vars, node, ty, &mut pass.warnings, &mut decls);
+                pass.decls = decls;
+                out
+            }
+            Some(own) => self.cascade_values(ctx, index, &matched, own, parent_vars, node, ty, &mut pass.warnings, &mut Vec::new()),
+        };
         if inherits {
             self.inheriting.insert(node);
         } else if !self.inheriting.is_empty() {
@@ -2747,7 +2766,7 @@ impl FrameState {
         let sheet = Arc::new(Sheet { rules: matched.iter().map(|m| m.1).collect(), ty, values: vals.into(), parent_vars: parent_vars.clone(), vars });
         pass.rules = matched;
         // (a value read from a node above is this node's alone)
-        if !inherits {
+        if !inherits && press.is_none() {
             if self.sheet_cache_len >= SHEET_CACHE_MAX {
                 self.sheet_cache.clear();
                 self.sheet_cache_len = 0;
@@ -2843,14 +2862,61 @@ impl FrameState {
         let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
         let mut matched = Vec::new();
         index.matching_into(el, pass.viewport, None, &mut matched);
-        let mut decls = Vec::new();
-        let own = index.cascade_matched(&matched, &strongest, &parent.vars, &mut decls);
         let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
-        let mut vals = Vec::with_capacity(decls.len());
-        for (name, value) in decls {
-            self.convert_decl(ctx, id, ty, name, value, &mut pass.warnings, &mut false, &mut vals);
-        }
+        // (the press point first: the moving values are stronger)
+        let strongest: Vec<Declaration> = self.press.get(&id).into_iter().flat_map(|p| p.iter().cloned()).chain(strongest).collect();
+        let (own, vals, _) = self.cascade_values(ctx, index, &matched, &strongest, &parent.vars, id, ty, &mut pass.warnings, &mut Vec::new());
         Some((vals.into(), own.map_or_else(|| parent.vars.clone(), Arc::new)))
+    }
+
+    /// The cascade of the rules `matched` and the `inline` declarations
+    /// for `node` (of type `ty`), converted: (the node's own variables,
+    /// the values, whether a value is read from a node above). `decls` is
+    /// scratch.
+    #[allow(clippy::too_many_arguments)]
+    fn cascade_values<'d>(
+        &mut self,
+        ctx: &Context,
+        index: &'d StyleIndex,
+        matched: &[(u64, u32)],
+        inline: &'d [Declaration],
+        parent_vars: &Vars,
+        node: NodeId,
+        ty: TypeId,
+        warnings: &mut Vec<String>,
+        decls: &mut Vec<(&'d str, Cow<'d, str>)>,
+    ) -> (Option<Vars>, Vec<(Atom, Value)>, bool) {
+        let own = index.cascade_matched(matched, inline, parent_vars, decls);
+        let mut vals = Vec::with_capacity(decls.len());
+        let mut inherits = false;
+        for (name, value) in decls.drain(..) {
+            self.convert_decl(ctx, node, ty, name, value, warnings, &mut inherits, &mut vals);
+        }
+        (own, vals, inherits)
+    }
+
+    /// A press at the window point (x, y) on `node`: the nodes from it up
+    /// whose `:active` state a rule reacts to (they are restyled for the
+    /// press anyway) get `--press-x` and `--press-y`, the point in px from
+    /// the top left corner of their border box, with the scrolling and the
+    /// transforms undone. Their subtrees inherit the values. Call it after
+    /// the press set the `:active` state (`invalidate_states`).
+    pub(crate) fn press_point(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) {
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            cur = ctx.node(n).and_then(|n| n.parent);
+            if self.state_changes.get(&n).is_none_or(|bits| bits & rf_markup::state::ACTIVE == 0) {
+                continue;
+            }
+            let (px, py) = self.point_in_box(ctx, scroll, n, x, y);
+            // (two decimals: enough for a pixel, and short text)
+            let decl = |name: &str, v: f32| Declaration { name: name.into(), value: format!("{}px", (v * 100.0).round() / 100.0), important: false, pos: Default::default() };
+            let own: Arc<[Declaration]> = Arc::new([decl("--press-x", px), decl("--press-y", py)]);
+            if self.press.get(&n).is_none_or(|old| **old != *own) {
+                self.press.insert(n, own);
+                self.press_dirty.push(n);
+            }
+        }
     }
 
     /// The value a CSS-wide keyword (see `css_wide`) stands for at `node`.
@@ -3340,7 +3406,7 @@ impl FrameState {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
         let same_tree = key == self.layout_key && !self.force;
         let paint_same = ctx.paint_version() == self.styled_paint;
-        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.layout_dirty.is_empty() {
+        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
             (self.stats.styled, self.stats.matched) = (0, 0);
@@ -3384,6 +3450,7 @@ impl FrameState {
         self.media = media;
         let dirty = std::mem::take(&mut self.style_dirty);
         let states = std::mem::take(&mut self.state_changes);
+        let press = std::mem::take(&mut self.press_dirty);
         self.force = false;
         self.restyle = false;
         self.layout_key = key;
@@ -3451,7 +3518,7 @@ impl FrameState {
             pass.marks.insert(root, MATCH_ALL);
             self.style_walk(ctx, &mut pass, root, top);
         } else {
-            self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states);
+            self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states, &press);
             // parents first, siblings next to each other (their walks share
             // the ancestors in the filter)
             let parent = |id: NodeId| ctx.node(id).and_then(|n| n.parent).unwrap_or(NodeId::NULL);
@@ -4748,10 +4815,16 @@ impl FrameState {
     /// from the content box of `node`, with the scrolling and the transforms
     /// at and above the node undone (the way `hit` walks down).
     pub(crate) fn point_in(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
+        let (bx, by) = self.point_in_box(ctx, scroll, node, x, y);
+        self.layout(node).map_or((x, y), |l| (bx + l.rect.x - l.content.x, by + l.rect.y - l.content.y))
+    }
+
+    /// `point_in`, from the top left corner of the border box.
+    pub(crate) fn point_in_box(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
         let Some(l) = self.layout(node) else { return (x, y) };
         // (a node squashed to nothing cannot be hit: any answer will do)
         let (x, y) = rf_render::invert(&self.node_to_screen(ctx, scroll, node)).map_or((x, y), |back| rf_render::map_point(&back, x, y));
-        (x - l.content.x, y - l.content.y)
+        (x - l.rect.x, y - l.rect.y)
     }
 
     /// The names of the images that `image` nodes show on screen (inside

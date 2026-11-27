@@ -327,7 +327,12 @@ impl Ui {
                 } else if button == PointerButton::Primary {
                     // (before the text selection: a drag scroll does not select)
                     self.drag_scroll_press(hit, x, y);
-                    self.set_state_chain(self.input.pressed, hit.filter(|_| !self.drag_scrolling()), state::ACTIVE);
+                    let active = hit.filter(|_| !self.drag_scrolling());
+                    self.set_state_chain(self.input.pressed, active, state::ACTIVE);
+                    if let Some(a) = active {
+                        // `--press-x` and `--press-y` for the nodes an `:active` rule styles
+                        self.frame.press_point(&self.ctx, &self.input.scroll, a, x, y);
+                    }
                     self.input.pressed = hit;
                     // a press on inert content (outside a focus scope) keeps the focus
                     if hit.is_some() || self.input.scope.is_none() {
