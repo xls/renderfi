@@ -3430,7 +3430,8 @@ impl FrameState {
     /// is a stacking context when it is lifted itself (it has a z-index or
     /// is fixed), has an opacity below 1 or a transform; the root is one.
     /// A node with a z-index belongs to the nearest context above it; a
-    /// fixed node to the root.
+    /// fixed node to the root; a sticky node without a z-index to its
+    /// scroll container, if that comes first.
     fn build_layers(&mut self, ctx: &Context, root: NodeId) {
         let mut layers = std::mem::take(&mut self.layers);
         layers.clear();
@@ -3439,6 +3440,11 @@ impl FrameState {
             let Some(l) = self.layout(n) else { continue };
             let fixed = l.style.layout.position == L::Position::Fixed;
             let z = l.style.z_index.unwrap_or(0);
+            // A sticky node without a z-index stays in its scroll container
+            // (the nearest clipping node above it): drawn above the rest of
+            // the container's content, but below the container's scroll
+            // bar, which is drawn when the container is left.
+            let in_scroller = l.style.z_index.is_none() && self.sticky.contains(&n);
             let (mut context, mut opacity, mut shown) = (root, 1.0, n != root);
             let mut cur = ctx.node(n).and_then(|x| x.parent);
             while let Some(p) = cur {
@@ -3450,7 +3456,7 @@ impl FrameState {
                     // nothing above a fixed node holds it, but it fades and hides with them
                     opacity *= pl.paint.opacity;
                     shown &= pl.layout.display != L::Display::None;
-                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() {
+                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || (in_scroller && pl.paint.clip) {
                     context = p;
                     break;
                 }
