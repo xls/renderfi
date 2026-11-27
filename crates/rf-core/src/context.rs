@@ -261,6 +261,39 @@ impl Context {
         }
     }
 
+    /// What the node tree holds, for memory reports (`rf_util::mem`):
+    /// `nodes/tree` (nodes, child lists, properties, the slot table) and
+    /// `nodes/names` (atoms and shared class lists). With `details`, the
+    /// nodes by type.
+    pub fn memory(&self, out: &mut rf_util::mem::Snapshot, details: bool) {
+        let slot = size_of::<Option<crate::tree::Node>>();
+        let mut bytes = self.tree.table_bytes();
+        let mut by_type: Vec<(usize, usize)> = Vec::new(); // by TypeId: (count, bytes)
+        for n in self.tree.iter() {
+            let heap = n.heap_bytes();
+            bytes += heap;
+            if details {
+                let i = n.ty.0 as usize;
+                if by_type.len() <= i {
+                    by_type.resize(i + 1, (0, 0));
+                }
+                by_type[i].0 += 1;
+                by_type[i].1 += slot + heap;
+            }
+        }
+        out.usage.add("nodes/tree", bytes, self.tree.len());
+        let names = self.shared.interner.read().map(|it| (it.heap_bytes(), it.len())).unwrap_or((0, 0));
+        let classes: usize = self.class_lists.iter().map(|c| c.len() + 2 * size_of::<usize>()).sum::<usize>() + rf_util::mem::set_bytes(&self.class_lists);
+        out.usage.add("nodes/names", names.0 + classes, names.1 + self.class_lists.len());
+        if details {
+            let interner = self.shared.interner.read().ok();
+            for (i, &(count, bytes)) in by_type.iter().enumerate().filter(|(_, c)| c.0 > 0) {
+                let name = self.registry.get(TypeId(i as u32)).and_then(|t| interner.as_ref()?.name(t.name).cloned());
+                out.detail("nodes/tree", name.as_deref().unwrap_or("?"), bytes, count);
+            }
+        }
+    }
+
     pub fn type_info(&self, node: NodeId) -> Option<&Arc<TypeInfo>> {
         self.registry.get(self.tree.get(node)?.ty)
     }

@@ -214,6 +214,15 @@ impl<N> Default for LayoutCache<N> {
 }
 
 impl<N: Copy> LayoutCache<N> {
+    /// About the bytes the cache holds (for memory reports).
+    pub fn heap_bytes(&self) -> usize {
+        fn vec_bytes<T>(v: &Vec<T>) -> usize {
+            v.capacity() * size_of::<T>()
+        }
+        let overflow = self.overflow.capacity() * (size_of::<(u32, u32, Key)>() + size_of::<Output>() + 1);
+        vec_bytes(&self.slots) + vec_bytes(&self.more) + vec_bytes(&self.free) + vec_bytes(&self.used) + overflow + vec_bytes(&self.roots)
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

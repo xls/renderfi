@@ -1,6 +1,7 @@
 //! Small helpers shared by renderfi crates, so no crate keeps its own copy.
 
 pub mod json;
+pub mod mem;
 mod material;
 pub mod time;
 mod mode;

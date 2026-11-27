@@ -92,8 +92,30 @@ pub fn create(kind: u32, json: &str) -> u32 {
     unsafe { rf_gpu_create(kind, json.as_ptr(), json.len()) }
 }
 
+/// GPU memory of the buffers and textures made with [`create_sized`].
+static BUFFERS: rf_util::mem::Counter = rf_util::mem::Counter::new("gpu/webgpu/buffers");
+static TEXTURES: rf_util::mem::Counter = rf_util::mem::Counter::new("gpu/webgpu/textures");
+/// The size and counter of each of them, by object number.
+type Sizes = std::collections::HashMap<u32, (usize, &'static rf_util::mem::Counter)>;
+static SIZES: std::sync::Mutex<Option<Sizes>> = std::sync::Mutex::new(None);
+
+/// [`create`] for a buffer or a texture of `bytes`: counted in the memory
+/// counters until it is destroyed.
+pub fn create_sized(kind: u32, json: &str, bytes: usize) -> u32 {
+    let id = create(kind, json);
+    let counter = if kind == KIND_BUFFER { &BUFFERS } else { &TEXTURES };
+    if id != 0 {
+        counter.add(bytes);
+        SIZES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(id, (bytes, counter));
+    }
+    id
+}
+
 pub fn destroy(id: u32) {
     if id != 0 {
+        if let Some((bytes, counter)) = SIZES.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.remove(&id)) {
+            counter.sub(bytes);
+        }
         unsafe { rf_gpu_destroy(id) }
     }
 }

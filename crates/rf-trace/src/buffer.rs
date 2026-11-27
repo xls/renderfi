@@ -28,6 +28,10 @@ pub(crate) const KIND_FRAME: u64 = 3;
 /// Ties the zone written just before it on the same lane to a frame:
 /// (the zone's start in ticks, the frame number).
 pub(crate) const KIND_WORK: u64 = 4;
+/// The allocations inside the zone written just before it on the same
+/// lane: (count, bytes). Only with the feature `alloc`.
+#[cfg_attr(not(feature = "alloc"), allow(dead_code))]
+pub(crate) const KIND_ALLOC: u64 = 5;
 
 /// Frame marks made so far (see [`frame_number`]).
 static FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -313,11 +317,19 @@ pub struct Zone {
     start: u64,
     /// 0: tracing was off when the zone began.
     id: u32,
+    /// The thread's allocations and bytes when the zone began (feature `alloc`).
+    #[cfg(feature = "alloc")]
+    allocs: (u64, u64),
 }
 
 impl Zone {
     /// A zone that records nothing.
-    pub const OFF: Zone = Zone { start: 0, id: 0 };
+    pub const OFF: Zone = Zone {
+        start: 0,
+        id: 0,
+        #[cfg(feature = "alloc")]
+        allocs: (0, 0),
+    };
 
     #[inline(always)]
     pub fn enter(site: &'static Site) -> Zone {
@@ -330,7 +342,12 @@ impl Zone {
     #[inline]
     fn start(id: u32) -> Zone {
         let _ = LOCAL.try_with(|l| l.depth.set(l.depth.get().wrapping_add(1)));
-        Zone { start: clock::ticks(), id }
+        Zone {
+            start: clock::ticks(),
+            id,
+            #[cfg(feature = "alloc")]
+            allocs: crate::alloc::thread_counts(),
+        }
     }
 
     #[inline]
@@ -340,6 +357,14 @@ impl Zone {
             let depth = l.depth.get().wrapping_sub(1);
             l.depth.set(depth);
             l.buf().push(self.start, end, meta(self.id, depth, KIND_ZONE));
+            #[cfg(feature = "alloc")]
+            {
+                let now = crate::alloc::thread_counts();
+                let (count, bytes) = (now.0.wrapping_sub(self.allocs.0), now.1.wrapping_sub(self.allocs.1));
+                if count > 0 {
+                    l.buf().push(count, bytes, meta(self.id, depth, KIND_ALLOC));
+                }
+            }
         });
     }
 }
@@ -407,6 +432,16 @@ pub fn frame_mark() {
     let number = FRAMES.fetch_add(1, Ordering::Relaxed);
     if crate::enabled() {
         record(KIND_FRAME, 0, number);
+        #[cfg(feature = "alloc")]
+        if let Some(heap) = crate::alloc::stats() {
+            static LAST: AtomicU64 = AtomicU64::new(0);
+            let now = crate::alloc::total_allocs();
+            let last = LAST.swap(now, Ordering::Relaxed);
+            crate::counter!("heap bytes", heap.live);
+            if last != 0 {
+                crate::counter!("allocs per frame", now - last);
+            }
+        }
     }
 }
 

@@ -115,6 +115,11 @@ impl TextCache {
         self.masks.len()
     }
 
+    /// For memory reports: (mask bytes, masks), (line image bytes, runs).
+    pub fn memory(&self) -> ((usize, usize), (usize, usize)) {
+        ((self.bytes, self.masks.len()), (self.run_bytes, self.runs.len()))
+    }
+
     pub fn clear(&mut self) {
         self.clear_masks();
         self.runs.clear();

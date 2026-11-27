@@ -5,6 +5,7 @@
 use crate::loader::Library;
 use crate::vk::*;
 use std::ffi::{CStr, c_char, c_void};
+use rf_util::mem::Counter;
 use std::ptr::{null, null_mut};
 
 #[derive(Debug)]
@@ -82,6 +83,11 @@ unsafe extern "system" fn debug_callback(
     0
 }
 
+/// GPU memory of this process's Vulkan buffers and images (swapchain
+/// images belong to the driver and are not in it).
+static BUFFERS: Counter = Counter::new("gpu/vulkan/buffers");
+static IMAGES: Counter = Counter::new("gpu/vulkan/images");
+
 /// A buffer in host-visible memory that stays mapped.
 pub struct HostBuffer {
     pub buffer: VkBuffer,
@@ -151,6 +157,9 @@ pub struct Gpu {
     debug_fns: Option<DebugUtilsFunctions>,
     messenger: VkDebugUtilsMessengerEXT,
     memory: VkPhysicalDeviceMemoryProperties,
+    /// The size and counter of every memory block made here, for the
+    /// memory counters (`gpu/vulkan/...`).
+    blocks: std::sync::Mutex<std::collections::HashMap<VkDeviceMemory, (usize, &'static Counter)>>,
     // closed last: every function pointer above points into it
     _library: Library,
 }
@@ -233,6 +242,7 @@ impl Gpu {
             debug_fns: validation.then(|| DebugUtilsFunctions::load(load_instance).ok()).flatten(),
             messenger: VK_NULL_HANDLE,
             memory: Default::default(),
+            blocks: Default::default(),
             _library: library,
         };
         if let Some(debug) = &gpu.debug_fns {
@@ -328,7 +338,7 @@ impl Gpu {
     }
 
     /// Allocate memory with `flags` (or, when no such type exists, with `fallback` flags).
-    fn allocate(&self, req: &VkMemoryRequirements, flags: VkFlags, fallback: VkFlags) -> Result<VkDeviceMemory, Error> {
+    fn allocate(&self, req: &VkMemoryRequirements, flags: VkFlags, fallback: VkFlags, counter: &'static Counter) -> Result<VkDeviceMemory, Error> {
         let index = self
             .memory_type(req.memoryTypeBits, flags)
             .or_else(|| self.memory_type(req.memoryTypeBits, fallback))
@@ -336,7 +346,20 @@ impl Gpu {
         let info = VkMemoryAllocateInfo { allocationSize: req.size, memoryTypeIndex: index, ..Default::default() };
         let mut memory = VK_NULL_HANDLE;
         check("vkAllocateMemory", unsafe { (self.fns.vkAllocateMemory)(self.device, &info, null(), &mut memory) })?;
+        counter.add(req.size as usize);
+        self.blocks.lock().unwrap_or_else(|e| e.into_inner()).insert(memory, (req.size as usize, counter));
         Ok(memory)
+    }
+
+    /// Free a block made by `allocate` (a null handle does nothing).
+    fn free(&self, memory: VkDeviceMemory) {
+        if memory == VK_NULL_HANDLE {
+            return;
+        }
+        if let Some((size, counter)) = self.blocks.lock().unwrap_or_else(|e| e.into_inner()).remove(&memory) {
+            counter.sub(size);
+        }
+        unsafe { (self.fns.vkFreeMemory)(self.device, memory, null()) };
     }
 
     /// A mapped buffer the CPU writes (uploads) or reads (`read_back`: prefers
@@ -351,7 +374,7 @@ impl Gpu {
             unsafe { (f.vkGetBufferMemoryRequirements)(self.device, b.buffer, &mut req) };
             let visible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             let cached = if read_back { VK_MEMORY_PROPERTY_HOST_CACHED_BIT } else { 0 };
-            b.memory = self.allocate(&req, visible | cached, visible)?;
+            b.memory = self.allocate(&req, visible | cached, visible, &BUFFERS)?;
             check("vkBindBufferMemory", unsafe { (f.vkBindBufferMemory)(self.device, b.buffer, b.memory, 0) })?;
             let mut ptr = null_mut();
             check("vkMapMemory", unsafe { (f.vkMapMemory)(self.device, b.memory, 0, size as u64, 0, &mut ptr) })?;
@@ -384,8 +407,8 @@ impl Gpu {
         // destroying a null handle is allowed and does nothing
         unsafe {
             (self.fns.vkDestroyBuffer)(self.device, b.buffer, null());
-            (self.fns.vkFreeMemory)(self.device, b.memory, null());
         }
+        self.free(b.memory);
         *b = HostBuffer::EMPTY;
     }
 
@@ -442,7 +465,7 @@ impl Gpu {
             check("vkCreateImage", unsafe { (f.vkCreateImage)(self.device, &info, null(), &mut img.image) })?;
             let mut req = VkMemoryRequirements::default();
             unsafe { (f.vkGetImageMemoryRequirements)(self.device, img.image, &mut req) };
-            img.memory = self.allocate(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)?;
+            img.memory = self.allocate(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, &IMAGES)?;
             check("vkBindImageMemory", unsafe { (f.vkBindImageMemory)(self.device, img.image, img.memory, 0) })?;
             img.view = self.create_view(img.image, format, VkImageSubresourceRange { aspectMask: aspect, ..COLOR_RANGE })?;
             Ok(())
@@ -460,8 +483,8 @@ impl Gpu {
         unsafe {
             (self.fns.vkDestroyImageView)(self.device, img.view, null());
             (self.fns.vkDestroyImage)(self.device, img.image, null());
-            (self.fns.vkFreeMemory)(self.device, img.memory, null());
         }
+        self.free(img.memory);
     }
 
     /// True when `format` can be a depth attachment.

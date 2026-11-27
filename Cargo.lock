@@ -211,6 +211,7 @@ dependencies = [
  "rf-text",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -330,6 +331,7 @@ dependencies = [
  "rf-text",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -456,6 +458,7 @@ dependencies = [
  "rf-text",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 

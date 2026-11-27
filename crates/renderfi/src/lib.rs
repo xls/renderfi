@@ -57,6 +57,7 @@ pub mod scrollbar;
 pub mod schema;
 mod targets;
 mod vectors;
+mod memory;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
@@ -85,6 +86,8 @@ pub use material::Material;
 pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState, Picked};
 /// The clock: `Instant` that also works in a browser.
 pub use rf_util::time;
+/// Memory accounting: counters, usage, snapshots and diffs (see `Ui::memory_usage`).
+pub use rf_util::mem;
 #[cfg(not(target_arch = "wasm32"))]
 pub use rf_render::FatmapRenderer;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
@@ -202,6 +205,8 @@ pub struct Ui {
     generated: generated::GeneratedNodes,
     /// Why some element types are not there, by tag (markup.rs).
     missing_elements: HashMap<Box<str>, Box<str>>,
+    /// `RF_MEMORY_LOG`: a memory summary now and then (memory.rs).
+    memory_log: Option<Box<memory::MemoryLog>>,
 }
 
 impl Ui {
@@ -251,6 +256,7 @@ impl Ui {
             html: None,
             generated: Default::default(),
             missing_elements: HashMap::new(),
+            memory_log: memory::MemoryLog::from_env(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -694,6 +700,9 @@ impl Ui {
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         rf_trace::zone!("ui.update");
         let _start = rf_trace::startup::span("ui update");
+        if self.memory_log.is_some() {
+            self.memory_log_tick();
+        }
         rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();

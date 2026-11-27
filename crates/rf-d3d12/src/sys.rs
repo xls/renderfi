@@ -876,6 +876,26 @@ com_interface!(IDXGIAdapter1(0x29038f61_3839_4626_91fd_086879011a05) {
     10 GetDesc1(desc: *mut DXGI_ADAPTER_DESC1) -> HRESULT;
 });
 
+com_interface!(
+    /// Windows 10 and later: the adapter's memory use by this process.
+    IDXGIAdapter3(0x645967a4_1392_4310_a798_8053ce3e93fd) {
+        14 QueryVideoMemoryInfo(node: u32, group: i32, info: *mut DXGI_QUERY_VIDEO_MEMORY_INFO) -> HRESULT;
+    }
+);
+
+/// `DXGI_MEMORY_SEGMENT_GROUP`: the GPU's own memory, or system memory it uses.
+pub const DXGI_MEMORY_SEGMENT_GROUP_LOCAL: i32 = 0;
+pub const DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL: i32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DXGI_QUERY_VIDEO_MEMORY_INFO {
+    pub Budget: u64,
+    pub CurrentUsage: u64,
+    pub AvailableForReservation: u64,
+    pub CurrentReservation: u64,
+}
+
 com_interface!(IDXGIFactory4(0x1bc6ea02_ef36_464f_bf0c_21ca39e5168a) {
     8 MakeWindowAssociation(window: HWND, flags: u32) -> HRESULT;
     12 EnumAdapters1(index: u32, adapter: *mut *mut c_void) -> HRESULT;
