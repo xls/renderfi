@@ -3467,6 +3467,48 @@ fn a_focus_ring_shadow_is_a_ring() {
         _ => None,
     });
     assert_eq!(ring, Some((rf_render::Rect::new(8.0, 8.0, 84.0, 24.0), 6.0, 2.0)));
-    // only the soft shadow is a shadow
-    assert_eq!(cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Shadow { .. })).count(), 1);
+    // only the soft shadow is a shadow (drawn on the four sides around its
+    // see-through box)
+    assert_eq!(cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Shadow { .. })).count(), 4);
+}
+
+/// A blurred or spread box-shadow of a box with no background still
+/// glows around the box (the game HUD's glows on see-through boxes), and
+/// not inside it: CSS clips an outer shadow to the outside of the box.
+#[test]
+fn a_shadow_of_a_box_with_no_background_glows_outside() {
+    for shadow in ["0 0 10px #ff0000", "0 0 6px 4px #ff0000", "0 4px 12px #ff0000"] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&format!(r##"<box style="padding: 40"><box style="width: 60; height: 40; box-shadow: {shadow}"/></box>"##)).unwrap();
+        ui.set_root(root).unwrap();
+        let s = ui.render(140, 120, 1.0);
+        let (px, stride) = s.pixels();
+        let red = |x: u32, y: u32| (px[(y * stride + x) as usize] >> 16) & 0xFF;
+        // just outside the bottom edge, in the middle
+        assert!(red(70, 83) > 20, "{shadow}: no glow outside the box ({:#x})", px[(83 * stride + 70) as usize]);
+        // the middle of the box shows what is behind it
+        assert!(red(70, 60) < 8, "{shadow}: the shadow fills the box ({:#x})", px[(60 * stride + 70) as usize]);
+    }
+}
+
+/// `background-gradient-to` with a fully transparent end is a gradient to
+/// transparent (it used to turn the gradient off: the box was all red),
+/// and the fade keeps the start's color (no gray in the middle).
+#[test]
+fn a_gradient_to_transparent_fades_out() {
+    for end in ["transparent", "#ff000000", "#00000000"] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&format!(r##"<box style="background-color: #000000; padding: 0"><box style="width: 40; height: 100; background-color: #ff0000; background-gradient-to: {end}"/></box>"##)).unwrap();
+        ui.set_root(root).unwrap();
+        let s = ui.render(40, 100, 1.0);
+        let (red, green) = (|y: u32| (s.pixel(20, y) >> 16) & 0xFF, |y: u32| (s.pixel(20, y) >> 8) & 0xFF);
+        assert!(red(2) > 240, "{end}: red at the top");
+        assert!(red(97) < 16, "{end}: clear at the bottom ({:#x})", s.pixel(20, 97));
+        assert!((100..160).contains(&red(50)) && green(50) == 0, "{end}: half red in the middle ({:#x})", s.pixel(20, 50));
+    }
+    // no gradient set: one color
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r##"<box style="width: 40; height: 100; background-color: #ff0000"/>"##).unwrap();
+    ui.set_root(root).unwrap();
+    assert_eq!(ui.render(40, 100, 1.0).pixel(20, 97), 0xFFFF_0000);
 }

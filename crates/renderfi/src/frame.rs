@@ -4096,12 +4096,36 @@ impl FrameState {
                             if sh.spread > 0.0 {
                                 dl.border(sr, radius, sh.spread, with_opacity(sh.color, op));
                             }
-                        } else {
+                        } else if ps.background >> 24 == 0xFF && (ps.gradient_to == 0 || ps.gradient_to >> 24 == 0xFF) {
+                            // the box hides what is under it
                             dl.shadow(sr, radius, sh.blur, with_opacity(sh.color, op));
+                        } else {
+                            // A see-through box: CSS shows an outer shadow only
+                            // outside the box. Drawn four times, clipped to the
+                            // four sides around the box. (The small corners of
+                            // a rounded box, between its curve and its bounding
+                            // box, get no shadow.)
+                            let m = 2.0 * sh.blur + sh.spread.abs() + sh.dx.abs() + sh.dy.abs() + 1.0;
+                            let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
+                            let sides = [
+                                Rect::new(x0 - m, y0 - m, r.width + 2.0 * m, m),
+                                Rect::new(x0 - m, y1, r.width + 2.0 * m, m),
+                                Rect::new(x0 - m, y0, m, r.height),
+                                Rect::new(x1, y0, m, r.height),
+                            ];
+                            for side in sides {
+                                dl.push_clip(side, 0.0);
+                                dl.shadow(sr, radius, sh.blur, with_opacity(sh.color, op));
+                                dl.pop_clip();
+                            }
                         }
                     }
-                    let fill = if ps.gradient_to >> 24 != 0 {
-                        Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))
+                    let fill = if ps.gradient_to != 0 {
+                        // a transparent end is the other end's color with no
+                        // alpha, so the fade does not pass through gray
+                        let clear = |c: u32, other: u32| if c >> 24 == 0 { other & 0x00FF_FFFF } else { c };
+                        let (top, bottom) = (clear(ps.background, ps.gradient_to), clear(ps.gradient_to, ps.background));
+                        Fill::VerticalGradient(with_opacity(top, op), with_opacity(bottom, op))
                     } else {
                         Fill::Solid(with_opacity(ps.background, op))
                     };

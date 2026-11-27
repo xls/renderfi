@@ -436,7 +436,9 @@ impl TransformOrigin {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaintStyle {
     pub background: u32,
-    /// Bottom color of a vertical gradient (0 alpha = none).
+    /// Bottom color of a vertical gradient. 0: none. A color with no
+    /// alpha (other than 0 itself, see [`GRADIENT_TO_CLEAR`]) is a
+    /// gradient to transparent.
     pub gradient_to: u32,
     pub border_width: f32,
     pub border_color: u32,
@@ -624,6 +626,10 @@ fn f(v: Value, d: f32) -> f32 {
 }
 
 /// A color value; `currentColor` is the text color `current`.
+/// `background-gradient-to` of a fully transparent color: a gradient to
+/// transparent (the value 0 means no gradient).
+pub const GRADIENT_TO_CLEAR: u32 = 1;
+
 fn color(v: &Value, current: u32) -> u32 {
     match v {
         Value::Color(c) => *c,
@@ -898,6 +904,9 @@ impl StyleBase {
                 // their defaults must not undo the shorthand of a type
                 a::MARGIN_TOP | a::MARGIN_RIGHT | a::MARGIN_BOTTOM | a::MARGIN_LEFT | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::ROW_GAP | a::COLUMN_GAP | a::OVERFLOW_X | a::OVERFLOW_Y => {}
                 a::TRANSFORM | a::TRANSFORM_ORIGIN if !declared => {}
+                // no gradient (the blank style has none): the default color,
+                // transparent, would be a gradient to transparent
+                a::BACKGROUND_GRADIENT_TO if !declared => {}
                 _ => apply(ctx, &mut style, &mut late, &LenEnv::default(), p.name, &p.default),
             }
         }
@@ -1135,7 +1144,13 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::TRANSFORM => late.transform = Some(value),
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
         a::BACKGROUND_COLOR => cs.paint.background = color(value, current),
-        a::BACKGROUND_GRADIENT_TO => cs.paint.gradient_to = color(value, current),
+        a::BACKGROUND_GRADIENT_TO => {
+            cs.paint.gradient_to = match color(value, current) {
+                // a transparent end is still a gradient (0 is none)
+                0 if matches!(value, Value::Color(_)) || matches!(value, Value::Atom(a::CURRENTCOLOR)) => GRADIENT_TO_CLEAR,
+                c => c,
+            }
+        }
         a::BORDER_COLOR => cs.paint.border_color = color(value, current),
         a::BORDER_RADIUS => cs.paint.border_radius = num(value, env).unwrap_or(0.0).max(0.0),
         a::OPACITY => cs.paint.opacity = num_or_percent(value, env, 1.0).unwrap_or(1.0).clamp(0.0, 1.0),
