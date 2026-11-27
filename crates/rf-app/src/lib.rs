@@ -967,23 +967,35 @@ impl Renderer {
                 for job in &jobs {
                     gpu.run_target_job(job, fonts).map_err(|e| e.to_string())?;
                 }
-                // A new size: on Wayland `will_present` acks the configure
-                // for it. The compositor may still hold the last frame until
-                // the GPU has drawn it, and would then show that frame as
-                // the answer to the new size (see rf-platform's
-                // wayland/acks.rs). So the GPU finishes it first; the new
-                // swapchain waits for that anyway.
-                #[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
-                if target.size() != (pw, ph) && matches!(window.raw_handle(), pf::RawHandle::Wayland { .. }) {
-                    gpu.wait_idle();
-                }
-                // the display is told that a frame comes (the frame clock)
-                window.will_present();
+                // A frame at a new size on Wayland: its commit answers the
+                // configure for that size (`will_present` acks it). The
+                // compositor holds a commit until the GPU has drawn its
+                // buffer, and meanwhile shows the old frame in the window
+                // of the new size. So the GPU finishes the frame before the
+                // ack and the commit, and both apply at once (see rf-platform's
+                // wayland/acks.rs). The old frame is done by then too: a new
+                // swapchain waits for the GPU anyway.
+                let wait = target.size() != (pw, ph) && matches!(window.raw_handle(), pf::RawHandle::Wayland { .. });
+                let overlay = overlay_list(overlays, w, h, scale);
                 let started = rf_util::time::Instant::now();
-                match overlay_list(overlays, w, h, scale) {
-                    None => gpu.present(target, list, fonts, pw, ph, scale, clear).map_err(|e| e.to_string()),
-                    Some((over, mut lane)) => present_with_overlay(gpu, target, list, &over, &mut lane, fonts, pw, ph, scale, clear),
-                }?;
+                // the display is told that a frame of this size comes (the
+                // frame clock; on Wayland the viewport and the ack), right
+                // before the swapchain commits it
+                let mut told = false;
+                let mut tell = |iw: u32, ih: u32| {
+                    window.will_present(iw, ih);
+                    told = true;
+                };
+                let presented = match overlay {
+                    None => present_gpu(gpu, target, list, None, fonts, (pw, ph), scale, clear, wait, &mut tell),
+                    Some((over, mut lane)) => present_gpu(gpu, target, list, Some((&over, &mut lane)), fonts, (pw, ph), scale, clear, wait, &mut tell),
+                };
+                if !told {
+                    // nothing was presented (no image in time): the clock
+                    // still hears of the try, as before
+                    window.will_present(pw, ph);
+                }
+                presented?;
                 if pf::log_enabled() {
                     log_present(window, started.elapsed());
                 }
@@ -1031,7 +1043,20 @@ impl Renderer {
                 } else {
                     late = overlays;
                 }
-                window.will_present();
+                if thread.is_gpu && std::mem::replace(&mut thread.size, (pw, ph)) != (pw, ph) {
+                    // A new size. What `will_present` tells the window goes
+                    // with the swapchain's next commit (Wayland: the
+                    // viewport and the ack of the configure). A frame that
+                    // is still on its way would commit first and take them:
+                    // the old frame would be shown at the new size. So that
+                    // frame is done first. (On Wayland the GPU still draws
+                    // the new frame after the ack: see `Renderer::Gpu` for
+                    // the way without a render thread.)
+                    for done in thread.wait() {
+                        finish_frame(done, true, cpu, skipped, Vec::new(), window, scale);
+                    }
+                }
+                window.will_present(pw, ph);
                 thread.submit(FramePacket { ops, list, fonts, width: pw, height: ph, scale, clear, transparent, surface });
                 if waits {
                     for done in thread.wait() {
@@ -1187,30 +1212,43 @@ pub fn follow_screen(ui: &mut Ui, window: &pf::Window) {
     ui.set_subpixel_order(subpixel_order(window.subpixel()));
 }
 
-/// Present the frame's list with the profiler's viewer on top. Vulkan
-/// draws the viewer's list after the app's and times it on the lane "GPU
-/// tools", so it does not count as the app's GPU time.
+/// The profiler's viewer over the app: its list and the lane its work is
+/// recorded on.
+type ToolOverlay<'a> = (&'a renderfi::DisplayList, &'a mut rf_trace::Lane);
+
+/// Present the frame's list on the window's swapchain, with the
+/// profiler's viewer on top when it is open. `size` is the window size in
+/// device pixels. `before(width, height)` runs right before the frame goes
+/// to the window system, with the size of the swapchain image (see
+/// `pf::Window::will_present`); `wait`: the GPU finishes the frame first.
+///
+/// Vulkan draws the viewer's list after the app's and times it on the lane
+/// "GPU tools", so it does not count as the app's GPU time.
 #[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
 #[allow(clippy::too_many_arguments)]
-fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32, clear: u32) -> Result<(), String> {
-    let overlay = rf_vulkan::Overlay { list: over, lane };
-    gpu.present_with_overlay(target, list, Some(overlay), fonts, pw, ph, scale, clear).map_err(|e| e.to_string())
+fn present_gpu(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, overlay: Option<ToolOverlay>, fonts: &renderfi::FontCollection, size: (u32, u32), scale: f32, clear: u32, wait: bool, before: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
+    let overlay = overlay.map(|(list, lane)| rf_vulkan::Overlay { list, lane });
+    let mut hook = rf_vulkan::PresentHook { wait, before: Some(before) };
+    gpu.present_frame(target, list, overlay, fonts, size, scale, clear, &mut hook).map_err(|e| e.to_string())
 }
 
-/// Present the frame's list with the profiler's viewer on top. Metal,
-/// Direct3D 12 and WebGPU draw one list: the app's is copied with the
-/// viewer's after it (on the profiler's lane), and the viewer's GPU time is
-/// not split from the app's yet.
+/// [`present_gpu`] for Metal, Direct3D 12 and WebGPU: `before` runs before
+/// the present (only Wayland needs it at the commit itself, and `wait`).
+/// The viewer is drawn in one list: the app's is copied with the viewer's
+/// after it (on the profiler's lane), and the viewer's GPU time is not
+/// split from the app's yet.
 #[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
-fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32, clear: u32) -> Result<(), String> {
-    let both = {
+fn present_gpu(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, overlay: Option<ToolOverlay>, fonts: &renderfi::FontCollection, size: (u32, u32), scale: f32, clear: u32, wait: bool, before: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
+    let _ = wait;
+    let both = overlay.map(|(over, lane)| {
         let _lane = lane.enter();
         let mut both = list.clone();
         both.list(std::sync::Arc::new(over.clone()), (0.0, 0.0));
         both
-    };
-    gpu.present(target, &both, fonts, pw, ph, scale, clear).map_err(|e| e.to_string())
+    });
+    before(size.0, size.1);
+    gpu.present(target, both.as_ref().unwrap_or(list), fonts, size.0, size.1, scale, clear).map_err(|e| e.to_string())
 }
 
 /// The platform's stripe layout as the UI wants it (`None`: gray text).
