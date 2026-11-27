@@ -183,9 +183,18 @@ How it works:
   the run loop (`CFRunLoopStop`). A posted event alone can stay in the
   queue until the next input event, and then the frame rate follows the
   mouse.
-- The link keeps running while the app takes a frame at each callback. It
-  pauses at the first callback that nobody waited for. An idle app has no
-  wake-ups.
+- While an animation runs, a frame that the app shows is also its request
+  for the next display frame (the request comes first). So the next
+  callback always finds a request, even when the app asks a little late.
+- A callback that finds no request does not make the app idle at once.
+  The link keeps running and the activity is held for a grace of three
+  callbacks (at least 50 ms). A request that comes in that time is
+  answered at once. Then the link pauses. An idle app has no wake-ups.
+- While the app waits for a frame, the wait also has a deadline just
+  after the link's next callback. The callback ends the wait by itself;
+  the deadline is for the case that its wake-up comes late (then the frame
+  event would wait for the callback after, and the app would draw at half
+  the display rate). The log counts these waits.
 - The link asks for the full rate of the screen: `preferredFrameRateRange`
   with the minimum 80 and the maximum and preferred rate the screen's
   `maximumFramesPerSecond` (120 on a ProMotion screen). On a 60 Hz screen
@@ -222,14 +231,18 @@ The lines and what they say:
 | `no -[NSView displayLinkWithTarget:selector:] (before macOS 14): a timer at 120.0 Hz drives the frame clock` | the timer path is used |
 | `window 1 is on a screen of 120 Hz` | the rate macOS gives for the screen |
 | `display link frame rate range: minimum 80, maximum 120, preferred 120` | what the link asks for |
-| `display link: 120.0 callbacks/s, 119.0 frame events/s; the link's interval 8.33 ms (120 Hz); ...` | once a second while the link runs: how often it really fires |
-| `waits ended per second: 119 by the wake event (...), 0 by input or AppKit events, 0 by a timer or a stopped run loop` | why the loop woke up |
+| `display link: 120.0 callbacks/s, 120.0 frames served/s (120 of 120 callbacks served a frame); 0 requests came after their callback; 0 frame events were not taken by the next callback; the link's interval 8.33 ms (120 Hz); ...` | once a second while the link runs: how often it really fires, how many of its callbacks gave the app a frame, how many requests came late (the grace answered them), and how many frame events still waited in the queue at the next callback (the app did not wake up in time) |
+| `waits ended per second: 119 by the wake event (...), 0 by input or AppKit events, 0 by a timer or a stopped run loop, 0 by the deadline after a display link callback with a frame event waiting (...)` | why the loop woke up; the last number counts the wake-ups that came late |
 | `activity begins` / `activity ends (idle)` | the App Nap activity around an animation |
 | `[rf-app] window 1: 120 GPU presents/s, 0 took longer than 4 ms (...)` | slow presents: `nextDrawable` waited |
 
-A good run shows about the screen's rate in callbacks/s and frame events/s
-while the mouse is still. If the callbacks are at the screen's rate but
-frame events and wake-ups are low, the loop does not wake up for the link.
+A good run shows about the screen's rate in callbacks/s and frames
+served/s while the mouse is still, and "120 of 120 callbacks served a
+frame". If the callbacks are at the screen's rate but half of them serve
+a frame, look at the two counts after it: requests that came late, or
+frame events that waited for the next callback (the loop did not wake up
+for the link). The `activity begins` and `activity ends` lines come once
+per animation, not once per frame.
 If the callbacks themselves are low (60 or less on a 120 Hz screen) until
 the mouse moves, macOS runs the link slowly: check the range line and Low
 Power Mode (it caps the screen at 60 Hz).

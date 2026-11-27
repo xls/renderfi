@@ -25,6 +25,7 @@ mod builder;
 mod component;
 mod custom;
 mod data;
+mod clipboard;
 mod edit;
 mod textfield;
 mod richtext;
@@ -61,6 +62,7 @@ pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
+pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
@@ -1072,6 +1074,8 @@ mod tests;
 mod rtl_tests;
 #[cfg(test)]
 mod component_tests;
+#[cfg(test)]
+mod clipboard_tests;
 
 /// How [`Ui`] renders a frame on the CPU.
 enum Draw<'a> {

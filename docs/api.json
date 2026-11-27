@@ -118,7 +118,8 @@
       {"name": "RF_KEY_END", "value": 12, "doc": ""},
       {"name": "RF_KEY_PAGE_UP", "value": 13, "doc": ""},
       {"name": "RF_KEY_PAGE_DOWN", "value": 14, "doc": ""},
-      {"name": "RF_KEY_FUNCTION", "value": 15, "doc": "A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1."}
+      {"name": "RF_KEY_FUNCTION", "value": 15, "doc": "A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1."},
+      {"name": "RF_KEY_INSERT", "value": 16, "doc": "Insert. Ctrl+Insert copies and Shift+Insert pastes in text fields (Windows, Linux)."}
     ]},
     {"kind": "flags", "name": "RfModifierFlags", "type": "uint32_t", "doc": "Modifier keys held during an input event.", "values": [
       {"name": "RF_MODIFIER_SHIFT_BIT", "value": 1, "doc": ""},
@@ -1256,6 +1257,10 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "contrast", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfSetClipboardKeys", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "enabled", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfFocus", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
@@ -1678,7 +1683,7 @@
       {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "fullscreen", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetClipboardText", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves.", "params": [
+    {"kind": "function", "name": "rfSetClipboardText", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys).", "params": [
       {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
       {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}

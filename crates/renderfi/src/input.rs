@@ -45,6 +45,8 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    /// Insert: with Ctrl it copies, with Shift it pastes (Windows, Linux).
+    Insert,
     /// A function key: `F(1)` is F1.
     F(u8),
     Other(u32),
@@ -188,6 +190,8 @@ pub(crate) struct InputState {
     pub history: HashMap<NodeId, crate::edit::History>,
     /// A selection of plain text (select.rs).
     pub text_sel: Option<crate::select::TextSelection>,
+    /// The edit keys and what the UI asks of the clipboard (clipboard.rs).
+    pub clip: crate::clipboard::ClipState,
     /// The last press on a field or on text: (node, click count, time,
     /// position), for double and triple clicks.
     pub text_clicks: Option<(NodeId, u32, f64, (f32, f32))>,
@@ -344,6 +348,9 @@ impl Ui {
                     self.edit_pointer_down(hit, x, y, mods);
                     self.split_start(hit, x, y);
                     self.input.press_pos = Some((x, y));
+                } else if button == PointerButton::Middle && self.input.clip.env.primary {
+                    // X11 and Wayland: a middle click pastes the primary selection
+                    self.paste_primary_at(hit, x, y);
                 }
                 if let Some(t) = hit.filter(|_| !bar_took) {
                     self.bubble(t, atoms::ON_PRESS, "press", (x, y), &mut actions);
@@ -406,6 +413,12 @@ impl Ui {
             Input::Key { key: Key::Tab, pressed: true, mods } if !mods.shift && !mods.ctrl && self.tab_inserts() => actions.extend(self.edit_key(&Key::Tab, mods)),
             Input::Key { key: Key::Tab, pressed: true, mods } => self.focus_step(!mods.shift),
             Input::Key { key, pressed: true, mods } if self.input.edit.is_some() => actions.extend(self.edit_key(&key, mods)),
+            // copy selected plain text (fields and native widgets copy their own)
+            Input::Key { key, pressed: true, mods }
+                if self.input.clip.env.clipboard && self.edit_command_of(&key, mods) == Some(crate::EditCommand::Copy) && !self.frame.selected.is_empty() =>
+            {
+                self.copy_plain_text();
+            }
             Input::Key { key, pressed: true, mods } => {
                 // keys never reach inert nodes; with no focus they go to the focus scope
                 let from = self.input.focused.filter(|&f| self.takes_input(f)).or(self.input.scope);

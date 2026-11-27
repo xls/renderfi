@@ -48,10 +48,18 @@
 //!
 //! What the user did arrives as actions named by the `on-*` properties
 //! (event "emit", the payload names what happened) and in detail from
-//! [`take_events`]. The editor never touches the clipboard: Ctrl+C gives
-//! the text ([`CodeEvent::Copy`]); Ctrl+V asks ([`CodeEvent::Paste`]) and
-//! the app answers with [`paste`] (or `Ui::insert_text`, which gives text
-//! to a focused editor).
+//! [`take_events`].
+//!
+//! **Copy and paste** work with no app code: the keys are the platform's
+//! (`renderfi::EditKeys`: Cmd+C on macOS; Ctrl+C, Ctrl+Insert, Shift+Insert
+//! and Shift+Delete on Windows and Linux), copy and cut put the text on the
+//! clipboard through the host (rf-app, the C API), and pasted text comes
+//! back to all carets (one line per caret when the counts match). On Linux
+//! the selection is the primary selection, and a middle click pastes it.
+//! [`CodeEvent::Copy`], [`CodeEvent::Cut`] and [`CodeEvent::Paste`] still
+//! tell the app. An app that wants the clipboard for itself calls
+//! `Ui::set_clipboard_keys(false)`: then it answers [`CodeEvent::Paste`]
+//! with [`paste`].
 
 mod aids;
 mod find;
@@ -82,11 +90,14 @@ pub enum CodeEvent {
     Cursor,
     /// Ctrl+S. Action: `on-save`, payload "save".
     Save,
-    /// Ctrl+C: put this text on the clipboard. Action: `on-clipboard`, payload "copy".
+    /// Ctrl+C (Cmd+C): this text was copied (the host put it on the
+    /// clipboard). Action: `on-clipboard`, payload "copy".
     Copy(String),
     /// Ctrl+X: the same, and the text was removed. Payload "cut".
     Cut(String),
-    /// Ctrl+V: read the clipboard and call [`paste`]. Payload "paste".
+    /// Ctrl+V: a paste was asked for; the host reads the clipboard and the
+    /// text comes in by itself. (With `Ui::set_clipboard_keys(false)` the
+    /// app reads it and calls [`paste`].) Payload "paste".
     Paste,
     /// Ctrl+F (or Ctrl+H with `replace`): show a find bar. Action:
     /// `on-find`, payload "find" or "replace".
@@ -338,10 +349,7 @@ pub fn replace_all(ui: &mut Ui, node: NodeId, with_text: &str) -> usize {
 
 /// Paste text at every caret (one line per caret when the counts match).
 pub fn paste(ui: &mut Ui, node: NodeId, text: &str) {
-    with(ui, node, |e, cx| {
-        e.doc.paste(text);
-        e.reveal_caret(cx);
-    });
+    with(ui, node, |e, cx| e.paste_text(cx, text));
 }
 
 /// The selected text, as Ctrl+C gives it.

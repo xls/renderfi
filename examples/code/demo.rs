@@ -27,15 +27,6 @@ use std::sync::mpsc::Receiver;
 /// The folder of the files shown in the tree.
 pub const PROJECT: &str = "project";
 
-/// Something only the window can do.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Effect {
-    /// Put this text on the clipboard.
-    Copy(String),
-    /// Read the clipboard and give it to the focused editor (`Ui::insert_text`).
-    Paste,
-}
-
 struct Tab {
     path: String,
     tab: NodeId,
@@ -524,24 +515,23 @@ impl Demo {
         ui.find("replace").and_then(|r| ui.get(r, "text").ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
     }
 
-    /// App logic. Call it with every action `Ui::input` returns; it says
-    /// what the window must do with the clipboard.
-    pub fn handle(&mut self, ui: &mut Ui, a: &Action) -> Vec<Effect> {
-        let mut out = Vec::new();
+    /// App logic. Call it with every action `Ui::input` returns. (Copy and
+    /// paste need nothing here: the window serves the clipboard.)
+    pub fn handle(&mut self, ui: &mut Ui, a: &Action) {
         let name = &*a.name;
         if let Some(path) = name.strip_prefix("open:").filter(|_| a.event == "click") {
             self.open(ui, path);
-            return out;
+            return;
         }
         if let Some(path) = name.strip_prefix("tab:").filter(|_| a.event == "click") {
             if let Some(i) = self.tabs.iter().position(|t| t.path == path) {
                 self.show(ui, i);
             }
-            return out;
+            return;
         }
         if let Some(path) = name.strip_prefix("close:").filter(|_| a.event == "click") {
             self.close(ui, path);
-            return out;
+            return;
         }
         match (name, a.event) {
             ("view.theme", "click") => {
@@ -620,7 +610,7 @@ impl Demo {
                     // the rest
                     let took = self.lsp.as_mut().is_some_and(|l| l.handle(ui, ed, &ev));
                     if !took {
-                        self.editor_event(ui, ed, ev, &mut out);
+                        self.editor_event(ui, ed, ev);
                     }
                 }
                 self.status(ui);
@@ -687,7 +677,6 @@ impl Demo {
             }
             _ => {}
         }
-        out
     }
 
     fn open_find(&mut self, ui: &mut Ui) {
@@ -706,10 +695,8 @@ impl Demo {
         }
     }
 
-    fn editor_event(&mut self, ui: &mut Ui, ed: NodeId, ev: CodeEvent, out: &mut Vec<Effect>) {
+    fn editor_event(&mut self, ui: &mut Ui, ed: NodeId, ev: CodeEvent) {
         match ev {
-            CodeEvent::Copy(text) | CodeEvent::Cut(text) => out.push(Effect::Copy(text)),
-            CodeEvent::Paste => out.push(Effect::Paste),
             CodeEvent::Save => {
                 if !self.served(ed) {
                     lint(ui, ed);

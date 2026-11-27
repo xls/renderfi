@@ -190,6 +190,8 @@ impl Widgets {
             self.composite_call(ui, i, owner, |w, cx| w.picked(cx, src)).unwrap_or(Ok(()))
         } else if let Some(r) = self.pack_choose(ui, owner, src) {
             r
+        } else if self.is_edit_menu(owner) {
+            self.edit_menu_choose(ui, src)
         } else {
             self.emit(ui, src, atoms::ON_CLICK, "click");
             Ok(())

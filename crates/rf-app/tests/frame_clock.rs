@@ -168,6 +168,50 @@ fn an_idle_window_gets_no_frame_events() {
     assert!(app.win.clock.stats().latency.is_some(), "the frame had an input to count from");
 }
 
+/// The bug "animations at half the display rate" (seen on macOS): the
+/// display ticks on its own, at a steady pace, while the loop sleeps with
+/// no timer, and the app's work is a small part of a display frame. Every
+/// display frame must give a frame (not every other one), and an idle
+/// window must get none.
+#[test]
+fn a_display_that_ticks_by_itself_gets_a_frame_at_every_tick() {
+    let mut app = App::open(options(false), true);
+    let ticker = app.platform.display_ticker().expect("the headless display");
+    let (tick, ticks) = std::sync::mpsc::channel::<()>();
+    let display = std::thread::spawn(move || {
+        while ticks.recv().is_ok() {
+            std::thread::sleep(Duration::from_millis(1)); // (the loop sleeps by now)
+            ticker.tick(FRAME);
+        }
+    });
+    // one turn of a real loop: sleep until an event (no timer while frames run)
+    let turn = |app: &mut App| {
+        tick.send(()).unwrap();
+        let limit = Duration::from_millis(200); // (a tick that serves nothing must not hang the test)
+        let events = app.platform.wait_events(Some(app.win.timeout().unwrap_or(limit).min(limit)));
+        let frames = events.iter().filter(|e| matches!(e, pf::Event::Frame { .. })).count();
+        for e in &events {
+            app.win.event(e);
+        }
+        (frames, app.win.draw())
+    };
+    app.set_wide(true);
+    // the transition starts at once (nothing was on its way to the screen)
+    assert_eq!(turn(&mut app), (0, true));
+    for k in 0..60 {
+        assert_eq!(turn(&mut app), (1, true), "display frame {k}: one frame event, one frame");
+    }
+    assert_eq!(app.win.clock.stats().missed, 0);
+    // to the end of the transition, then idle: no frames, however long
+    while turn(&mut app).1 {}
+    assert_eq!(app.bar_width(), 300.0);
+    for k in 0..5 {
+        assert_eq!(turn(&mut app), (0, false), "idle display frame {k}");
+    }
+    drop(tick);
+    display.join().unwrap();
+}
+
 /// The steps both ways of drawing go through.
 fn steps(app: &mut App, shots: &mut Vec<(Vec<u32>, u32, u32)>) {
     shots.push(app.pixels());

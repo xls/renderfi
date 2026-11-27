@@ -467,8 +467,9 @@ UI.
   handle them like input. A new value is an action with the event
   `set-value` for the node's `on-key` handler (rf-widgets sets sliders and
   number fields and sends `on-change`). Copy, cut and paste select the
-  text and give the app an `rf_access::CLIPBOARD` action: the app owns
-  the clipboard (`rf_app::clipboard_action` does it like the keys).
+  text and give the app an `rf_access::CLIPBOARD` action, which
+  `AppWindow::access_actions` (or `rf_app::clipboard_actions`) runs as an
+  edit command through the window's clipboard, like the keys.
 - **Coordinates.** On X11 the app tells the bridge where each window is
   (`Window::set_geometry` with rf-platform's `Window::screen_position`;
   `rf_app::update_access` does it), so screen coordinates are real, in
@@ -1919,8 +1920,8 @@ Nothing is done twice:
   idle C app uses no CPU, like a Rust one;
 - the renderer choice (`Renderer::new`, one GPU device shared by all
   windows), the screen reader bridge, the desktop services, the clipboard
-  (`rf_app::clipboard_key` for Ctrl+C, X, V in text fields,
-  `rf_app::clipboard_action` for screen readers) and the profiler
+  (`rf_app::ClipboardHost` in each `AppWindow`: the UI's copy, cut and
+  paste requests from the keys, the edit menu and screen readers) and the profiler
   (`AppWindow::draw_profiled`) are rf-app's.
 
 What the C API adds: window and app events become `RfAppEvent`s (close

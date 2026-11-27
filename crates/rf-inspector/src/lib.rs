@@ -690,6 +690,9 @@ impl rf_tool::Tool for Inspector {
     fn insert_text(&mut self, app: &mut Ui, text: &str) {
         Inspector::insert_text(self, app, text)
     }
+    fn take_clipboard_requests(&mut self) -> Vec<renderfi::ClipboardRequest> {
+        self.own.as_mut().map(Ui::take_clipboard_requests).unwrap_or_default()
+    }
     fn event(&mut self, app: &mut Ui, input: &Input) -> bool {
         Inspector::event(self, app, input)
     }

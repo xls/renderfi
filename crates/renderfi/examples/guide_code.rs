@@ -41,18 +41,19 @@ pub fn open(ui: &mut Ui, src: NodeId) {
 // endregion
 
 // region: code-events
-/// The app's part: the clipboard, saving and breakpoints. Call it with
-/// every action of the editor (event "emit").
+/// The app's part: saving, breakpoints and language services. Call it
+/// with every action of the editor (event "emit"). Copy and paste work by
+/// themselves in a window (rf-app serves the clipboard); this app keeps
+/// the clipboard itself, a `String`, so it turned that off with
+/// `ui.set_clipboard_keys(false)`.
 pub fn on_action(ui: &mut Ui, src: NodeId, a: &Action, clipboard: &mut String) {
     if !a.name.starts_with("src.") {
         return;
     }
     for event in code::take_events(ui, src) {
         match event {
-            // a real app calls window.set_clipboard(&text) ...
+            // (only for an app that keeps the clipboard itself)
             CodeEvent::Copy(text) | CodeEvent::Cut(text) => *clipboard = text,
-            // ... and window.request_clipboard(); the text comes back and
-            // goes to the editor (rf-app does this through Ui::insert_text)
             CodeEvent::Paste => code::paste(ui, src, clipboard),
             CodeEvent::Save => {
                 let text = code::text(ui, src).unwrap_or_default();
@@ -206,6 +207,8 @@ fn editor() {
     let src = h.ui.find("src").unwrap();
     open(&mut h.ui, src);
     h.frame();
+    // this example keeps the clipboard itself (see on_action)
+    h.ui.set_clipboard_keys(false);
     let mut clipboard = String::new();
     let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
     let run = |h: &mut Harness, actions: Vec<Action>, clipboard: &mut String| {

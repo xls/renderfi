@@ -150,9 +150,15 @@ impl Doc {
     /// else every caret gets the whole text.
     pub fn paste(&mut self, text: &str) {
         let text = super::model::normalize(text).into_owned();
-        let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(&text).split('\n').collect();
         let n = self.sels.len();
-        let per = n > 1 && lines.len() == n;
+        if n == 1 {
+            // (one caret: a big paste is not split into lines)
+            let s = self.sels[0];
+            self.apply(vec![TextEdit::new(s.start(), s.end(), text)], None, EditKind::Other);
+            return;
+        }
+        let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(&text).split('\n').collect();
+        let per = lines.len() == n;
         let edits: Vec<TextEdit> = self.sels.iter().enumerate().map(|(i, s)| TextEdit::new(s.start(), s.end(), if per { lines[i].to_string() } else { text.clone() })).collect();
         self.apply(edits, None, EditKind::Other);
     }

@@ -38,13 +38,10 @@ pub const SIZE: (f32, f32) = (1280.0, 820.0);
 /// The size a demo is checked at, in its own UI (see [`check_demo`]).
 const CHECK_SIZE: (f32, f32) = (900.0, 500.0);
 
-/// Something only the window can do.
+/// Something only the window can do. (Copy and paste in the editors need
+/// nothing here: the window's `AppWindow` serves the clipboard.)
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
-    /// Put this text on the clipboard.
-    Copy(String),
-    /// Read the clipboard and give it to the focused editor (`Ui::insert_text`).
-    Paste,
     /// Show or hide the profiler.
     Profiler,
 }
@@ -83,7 +80,18 @@ struct Nodes {
 struct Perf {
     frames: VecDeque<Instant>,
     shown_at: Option<Instant>,
+    /// The line says [`IDLE_LINE`].
+    idle: bool,
+    /// The next frame only shows that frames stopped: it is not counted.
+    refresh: bool,
 }
+
+/// After this long without a frame, the frame rate line says [`IDLE_LINE`].
+pub const IDLE: Duration = Duration::from_millis(500);
+
+/// The frame rate line while no frames are drawn: renderfi draws nothing
+/// when nothing changes.
+pub const IDLE_LINE: &str = "idle (no frames needed)";
 
 /// The UI clock at another speed: it runs `speed` seconds per second.
 struct Clock {
@@ -483,9 +491,19 @@ impl Showcase {
     }
 
     /// The window drew a frame at `now`: the frame rate line at the top,
-    /// brought up to date four times a second.
+    /// brought up to date four times a second. The rate is measured over
+    /// the frames that come one after the other, never over a time
+    /// without frames.
     pub fn frame_drawn(&mut self, ui: &mut Ui, now: Instant) {
         let p = &mut self.perf;
+        if std::mem::take(&mut p.refresh) {
+            return; // (the frame that shows the idle line)
+        }
+        // after a pause, the rate starts again
+        if p.frames.back().is_some_and(|t| now.duration_since(*t) >= IDLE) {
+            p.frames.clear();
+            p.shown_at = None;
+        }
         p.frames.push_back(now);
         while p.frames.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(1)) {
             p.frames.pop_front();
@@ -493,16 +511,37 @@ impl Showcase {
         if p.shown_at.is_some_and(|t| now.duration_since(t) < Duration::from_millis(250)) {
             return;
         }
-        p.shown_at = Some(now);
         let n = p.frames.len();
-        let line = if n >= 2 {
-            let span = (p.frames[n - 1] - p.frames[0]).as_secs_f64().max(1e-6);
-            let last = (p.frames[n - 1] - p.frames[n - 2]).as_secs_f64() * 1e3;
-            format!("{:.0} fps  {last:.1} ms  {}  {} nodes", (n - 1) as f64 / span, plural(self.count, "copy", "copies"), self.count * self.nodes_per_copy)
-        } else {
-            "- fps".to_string()
-        };
+        if n < 2 {
+            return; // no rate yet (the idle line stays)
+        }
+        p.shown_at = Some(now);
+        p.idle = false;
+        let span = (p.frames[n - 1] - p.frames[0]).as_secs_f64().max(1e-6);
+        let last = (p.frames[n - 1] - p.frames[n - 2]).as_secs_f64() * 1e3;
+        let line = format!("{:.0} fps  {last:.1} ms  {}  {} nodes", (n - 1) as f64 / span, plural(self.count, "copy", "copies"), self.count * self.nodes_per_copy);
         ui.set_data("perf.line", line);
+    }
+
+    /// When the frame rate line is due to say [`IDLE_LINE`]: [`IDLE`]
+    /// after the last frame (add it to the loop's timeout). `None`: it
+    /// says so already.
+    pub fn idle_in(&self, now: Instant) -> Option<Duration> {
+        let last = *self.perf.frames.back()?;
+        (!self.perf.idle).then(|| (last + IDLE).saturating_duration_since(now))
+    }
+
+    /// No frame was drawn for [`IDLE`]: the line says [`IDLE_LINE`]. True
+    /// when it changed (the window draws one frame for it, not counted).
+    fn show_idle(&mut self, ui: &mut Ui) -> bool {
+        if self.idle_in(Instant::now()).is_none_or(|d| !d.is_zero()) {
+            return false;
+        }
+        let p = &mut self.perf;
+        (p.idle, p.refresh) = (true, true);
+        p.frames.clear();
+        ui.set_data("perf.line", IDLE_LINE.to_string());
+        true
     }
 
     /// When the loop must run without input: a waiting edit, a tooltip.
@@ -529,6 +568,7 @@ impl Showcase {
     /// time has come. True: something changed, update again.
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
         let mut changed = self.widgets.frame(ui);
+        changed |= self.show_idle(ui);
         let made = self.widgets.take_actions();
         let made: Vec<Action> = made.into_iter().chain(ui.take_actions()).collect();
         if !made.is_empty() {
@@ -623,9 +663,9 @@ impl Showcase {
         true
     }
 
-    /// An editor's events: the clipboard goes to the window; a change
-    /// waits for [`DEBOUNCE`] seconds of quiet (on the clock at the
-    /// current speed), then applies.
+    /// An editor's events: a change waits for [`DEBOUNCE`] seconds of
+    /// quiet (on the clock at the current speed), then applies. (Copy and
+    /// paste go through the window's clipboard by themselves.)
     fn edited(&mut self, ui: &mut Ui, source: Source) {
         let node = match source {
             Source::Css => self.nodes.css,
@@ -634,8 +674,6 @@ impl Showcase {
         let mut changed = false;
         for event in code::take_events(ui, node) {
             match event {
-                CodeEvent::Copy(text) | CodeEvent::Cut(text) => self.effects.push(Effect::Copy(text)),
-                CodeEvent::Paste => self.effects.push(Effect::Paste),
                 CodeEvent::Change(_) | CodeEvent::Resync => changed = true,
                 _ => {}
             }
