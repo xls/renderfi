@@ -411,7 +411,7 @@ fn color_at(stops: &[(f32, u32)], t: f32) -> u32 {
 /// Cut the contours at the dashes of `style`.
 fn dashed(contours: Vec<Contour>, style: &StrokeStyle) -> Vec<Contour> {
     let total: f32 = style.dash.iter().sum();
-    if style.dash.is_empty() || !(total > 0.0) || style.dash.iter().any(|d| !(*d >= 0.0)) {
+    if style.dash.is_empty() || total <= 0.0 || total.is_nan() || style.dash.iter().any(|d| *d < 0.0 || d.is_nan()) {
         return contours;
     }
     // an odd list is used twice, so "on" and "off" alternate
@@ -467,11 +467,11 @@ fn dashed(contours: Vec<Contour>, style: &StrokeStyle) -> Vec<Contour> {
 fn stroke_shapes(contours: &[Contour], style: &StrokeStyle, tol: f32) -> Vec<Vec<Pt>> {
     let hw = style.width / 2.0;
     let mut out: Vec<Vec<Pt>> = Vec::new();
-    if !(hw > 0.0) {
+    if hw <= 0.0 || hw.is_nan() {
         return out;
     }
     // a circle as a shape (round joins and caps)
-    let sides = (((std::f32::consts::PI / (1.0 - (tol / hw).min(0.5)).acos()).ceil() as usize).max(8)).min(64);
+    let sides = ((std::f32::consts::PI / (1.0 - (tol / hw).min(0.5)).acos()).ceil() as usize).clamp(8, 64);
     let circle = |c: Pt, out: &mut Vec<Vec<Pt>>| {
         out.push(
             (0..sides)

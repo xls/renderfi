@@ -2,7 +2,7 @@
 //! are here, so the test reference (`examples/reference.rs`) builds the
 //! same UI as the app.
 
-use renderfi::{Action, Ui};
+use renderfi::{Action, AssetEvent, Ui};
 
 /// The size the tests give the window (logical pixels).
 pub const TEST_SIZE: (u32, u32) = (640, 400);
@@ -23,6 +23,10 @@ const HELLO: &str = r##"
   <box class="card"><text>This page is drawn with WebGPU.</text></box>
 </box>"##;
 
+/// The font file the app loads when the fonts are not in the program
+/// (the `bundled-fonts` feature is off): a path in the asset source.
+pub const FONT_FILE: &str = "fonts/NotoSans-Regular.ttf";
+
 /// The app's state: how often the button was clicked.
 #[derive(Default)]
 pub struct Hello {
@@ -36,6 +40,39 @@ impl Hello {
         let root = ui.load_markup(HELLO).expect("markup");
         ui.set_root(root).expect("root");
         ui
+    }
+
+    /// Use the bytes of a font file for all text: the app's one font when
+    /// the fonts are not in the program.
+    pub fn use_font(ui: &mut Ui, bytes: &[u8]) -> Result<(), String> {
+        let font = renderfi::Font::from_bytes(bytes.to_vec()).map_err(|e| format!("{e:?}"))?;
+        let id = ui.fonts_mut().add(font);
+        ui.fonts_mut().set_fallbacks(vec![id]);
+        ui.set_font_set(renderfi::FontSet::new(id, id, id));
+        Ok(())
+    }
+
+    /// Ask for the font file (`FONT_FILE`) from the asset source. It
+    /// arrives later: `take_files` then puts it to use.
+    pub fn load_font(ui: &mut Ui) {
+        if let Err(e) = ui.load_file(FONT_FILE) {
+            eprintln!("web-hello: {e}");
+        }
+    }
+
+    /// Put the files to use that arrived since the last call (the font).
+    /// True when one did: the UI has to be drawn again.
+    pub fn take_files(ui: &mut Ui) -> bool {
+        let mut changed = false;
+        for event in ui.asset_events() {
+            if let AssetEvent::File { path, data } = event {
+                match data.and_then(|bytes| Hello::use_font(ui, &bytes)) {
+                    Ok(()) => changed = true,
+                    Err(e) => eprintln!("web-hello: {path}: {e}"),
+                }
+            }
+        }
+        changed
     }
 
     /// Handle the actions of an input.

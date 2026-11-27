@@ -99,8 +99,16 @@ fn main() {
             None
         }
     });
+    #[cfg_attr(feature = "bundled-fonts", allow(unused_mut))]
+    let mut ui = Hello::ui();
+    // without the fonts in the program the app uses one font file
+    #[cfg(not(feature = "bundled-fonts"))]
+    {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/", "fonts/NotoSans-Regular.ttf");
+        Hello::use_font(&mut ui, &std::fs::read(path).expect("the font file")).expect("the font");
+    }
     let mut r = Reference {
-        ui: Hello::ui(),
+        ui,
         hello: Hello::default(),
         builder: Builder::new(BuilderOptions::default()),
         pixels,

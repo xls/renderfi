@@ -1,0 +1,4 @@
+# Files that scripts/build_web.sh puts next to the page: "<place in the page's
+# folder> <file, from this folder>". The build without `bundled-fonts`
+# fetches its font from here.
+fonts/NotoSans-Regular.ttf ../../assets/fonts/NotoSans-Regular.ttf

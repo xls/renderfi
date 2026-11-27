@@ -6,6 +6,8 @@
 #
 # What runs (see web/tests/):
 # 1. The apps are built for wasm32-unknown-unknown (scripts/build_web.sh).
+#    The hello app is built twice: with its fonts in the program, and
+#    without (web-hello-slim), where it fetches its font from the page.
 # 2. Node (or Deno) runs each app with a host of the test in the place of
 #    the page and a GPU that only records: the app starts, takes pointer,
 #    wheel and key input through the exported functions, and draws frames.
@@ -41,7 +43,7 @@ run() {
     fi
 }
 
-apps=${*:-web-hello showcase game-hud}
+apps=${*:-web-hello web-hello-slim showcase game-hud}
 shots=out/web/test
 mkdir -p "$shots"
 # The native reference needs a native build; the system's cargo does it.
@@ -52,14 +54,23 @@ echo "== the WGSL shaders"
 run web/tests/shaders.mjs || status=1
 for app in $apps; do
     echo "== $app"
-    scripts/build_web.sh "$app" > "$shots/$app.build.log" 2>&1 || { cat "$shots/$app.build.log"; exit 1; }
+    # web-hello-slim: the hello app without the fonts in the program; it
+    # fetches its font from the page (here: from the test's host)
+    slim=
+    package=$app
+    if [ "$app" = web-hello-slim ]; then
+        slim=--no-default-features
+        package=web-hello
+    fi
+    RF_WEB_NAME=$app scripts/build_web.sh "$package" "$package" $slim > "$shots/$app.build.log" 2>&1 || { cat "$shots/$app.build.log"; exit 1; }
     tail -n 2 "$shots/$app.build.log" | head -n 1
     wasm=out/web/$app/app.wasm
     case $app in
-    web-hello)
+    web-hello | web-hello-slim)
+        mkdir -p "$shots/$app"
         # (the native build must not see the web toolchain's RUSTC)
-        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-hello --example reference -- --pixels "$shots" > "$shots/reference.txt"
-        run web/tests/hello.mjs "$wasm" "$shots/reference.txt" --pixels "$shots" || status=1
+        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-hello --example reference $slim -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
+        run web/tests/hello.mjs "$wasm" "$shots/$app/reference.txt" --pixels "$shots/$app" || status=1
         ;;
     showcase)
         run web/tests/smoke.mjs "$wasm" 1280 820 --pixels "$shots" || status=1

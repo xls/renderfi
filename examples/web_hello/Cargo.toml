@@ -6,11 +6,18 @@ license.workspace = true
 description = "Hello world for the web: the smallest renderfi app that runs in a browser (and in a native window), and the app the web tests drive"
 publish = false
 
-# The slim web preset of docs/platforms/web.md: the core with the bundled
-# font, PNG images only, a window and the GPU renderer through rf-app, and
-# nothing else.
+# The slim web preset of docs/platforms/web.md: the core, PNG images only, a
+# window and the GPU renderer through rf-app, and nothing else.
+[features]
+default = ["bundled-fonts"]
+# The three Noto fonts inside the program (about 1.85 MB of it). Without
+# this feature the program is that much smaller, and the app loads the one
+# font it uses from the page (`fonts/NotoSans-Regular.ttf`, see web.files):
+# the browser keeps that file in its cache, apart from the program.
+bundled-fonts = ["renderfi/default-fonts"]
+
 [dependencies]
-renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts"] }
+renderfi = { path = "../../crates/renderfi", default-features = false }
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
 

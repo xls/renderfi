@@ -17,6 +17,7 @@
 // scripts/test_web.sh runs both.
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { instantiate } from "../renderfi.js";
 import { frameLine, mockGpu, offscreenGpu, testHost } from "./host.mjs";
 
@@ -30,13 +31,21 @@ if (!wasmPath || !referencePath) {
   process.exit(2);
 }
 const wasm = readFileSync(wasmPath);
+// The build without the fonts in the program fetches its font from the
+// page: here the test's host gives the file that build_web.sh put there.
+const files = {};
+try {
+  files["fonts/NotoSans-Regular.ttf"] = new Uint8Array(readFileSync(`${dirname(wasmPath)}/fonts/NotoSans-Regular.ttf`));
+} catch {
+  // no such file: the fonts are in the program
+}
 const reference = readFileSync(referencePath, "utf8")
   .split("\n")
   .filter((l) => l.startsWith("step "));
 
 /** Run the app through the steps of the reference. `after(name)` is called when a step has settled. */
 async function play(gpu, after) {
-  const host = testHost(gpu);
+  const host = testHost(gpu, files);
   const runtime = await instantiate(wasm, host);
   const x = runtime.exports;
   x.rf_web_resize(WIDTH, HEIGHT, 1);
