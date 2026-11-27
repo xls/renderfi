@@ -77,6 +77,23 @@ fn shown(t: &Test, node: NodeId) -> bool {
 }
 
 #[test]
+fn a_second_widgets_in_the_ui_does_not_leave_stale_nodes() {
+    let (mut t, grid) = open();
+    assert!(t.app.property_grid_mut(grid).unwrap().built_rows() > 0);
+    // takes the grid over: its old rows (with their number fields) are
+    // destroyed while the new `Widgets` syncs; this once hit a stale handle
+    let other = rf_widgets::Widgets::new(&mut t.ui).expect("second widgets");
+    drop(other);
+    // a `Syncer` takes nothing over
+    let syncer = rf_widgets::Syncer::new(&mut t.ui).expect("syncer");
+    let ty = t.ui.context().registry().find(t.ui.context().intern("number-field")).unwrap();
+    let field = t.ui.context().tree().iter().find(|n| n.ty == ty).map(|n| n.id);
+    if let Some(field) = field {
+        syncer.sync(&mut t.ui, field).unwrap();
+    }
+}
+
+#[test]
 fn editors_follow_the_schema_and_the_values() {
     let (t, grid) = open();
     let g = t.app.property_grid(grid).unwrap();

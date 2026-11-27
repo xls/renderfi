@@ -65,7 +65,7 @@ pub mod widgets;
 
 #[cfg(feature = "basic")]
 pub use widgets::{
-    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, TOOLTIP_DELAY, Widgets, accordion, breadcrumbs, check, combo, dialog, menu, number,
+    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, Syncer, TOOLTIP_DELAY, Widgets, accordion, breadcrumbs, check, combo, dialog, menu, number,
     password, progress, radio, ruler, search, select, shortcut, slider, snap, tabs, toast, toolbar,
 };
 #[cfg(feature = "pickers")]

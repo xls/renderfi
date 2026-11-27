@@ -521,6 +521,30 @@ impl Names {
 
 }
 
+/// Brings the parts of built-in widgets in line with their properties
+/// (see [`Widgets::sync`]) and does nothing else. Unlike a second
+/// [`Widgets`] in the same UI, it takes over no tree-view or
+/// property-grid and so never touches the first one's nodes. Use it in a
+/// crate that only needs to sync a few nodes (a ruler's ticks).
+pub struct Syncer {
+    n: Names,
+}
+
+impl Syncer {
+    /// A syncer for the widget types registered in `ui`.
+    pub fn new(ui: &mut Ui) -> Result<Syncer, Error> {
+        Ok(Syncer { n: Names::new(ui)? })
+    }
+
+    /// Sync one widget now. Nodes of other types are left alone.
+    pub fn sync(&self, ui: &mut Ui, node: NodeId) -> Result<(), Error> {
+        match crate::tree::type_of(ui, node).and_then(|ty| self.n.kind(ty)) {
+            Some(kind) => parts::sync(ui, &self.n, node, kind),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Where a popup goes.
 #[derive(Clone, Copy, Debug)]
 pub enum Anchor {
@@ -1087,6 +1111,11 @@ impl Widgets {
         let grids: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Grid).map(|w| w.0).collect();
         self.find_prop_grids(ui, &grids);
         for (node, kind) in widgets {
+            // taking over a tree-view or property-grid that another
+            // `Widgets` built drops its old parts, and the widgets in them
+            if ui.context().node(node).is_none() {
+                continue;
+            }
             let r = self.sync_kind(ui, node, kind);
             debug_assert!(r.is_ok(), "sync {kind:?}: {r:?}");
         }
