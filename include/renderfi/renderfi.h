@@ -31,8 +31,8 @@ extern "C" {
 #define RF_VERSION_MAJOR(version) ((uint32_t)(version) >> 22U)
 #define RF_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)
 #define RF_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)
-#define RF_API_VERSION_0_2 RF_MAKE_VERSION(0, 2, 0)
-#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 11)
+#define RF_API_VERSION_0_1 RF_MAKE_VERSION(0, 1, 0)
+#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 1, 0)
 
 /* Enum values from RF_EXTENSION_ENUM_BASE up are reserved for extensions: extension n uses
  * RF_EXTENSION_ENUM_BASE + (n - 1) * 1000 + i. Code that reads an enum or an sType from the

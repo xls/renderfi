@@ -165,6 +165,75 @@ platform layer to know about when you ship a sandboxed app:
 - `vterm --install-terminfo` writes to `~/.terminfo` (inside the container
   when sandboxed), and Ctrl+click on a link runs `/usr/bin/open`.
 
+### Frame pacing
+
+The frame clock (`Window::request_frame`, see
+[The frame clock](../guide/app-loop.md#the-frame-clock)) follows the
+display with a `CADisplayLink` of the window's view
+(`-[NSView displayLinkWithTarget:selector:]`, macOS 14 and later). Before
+macOS 14, and with `RF_FRAME_CLOCK=timer`, a timer at the screen's
+refresh rate stands in.
+
+How it works:
+
+- The link is added to the main run loop in `NSRunLoopCommonModes`: it
+  fires while the loop waits in `wait_events` and while AppKit runs its own
+  loops.
+- Each callback ends the wait at once. It posts the wake event and stops
+  the run loop (`CFRunLoopStop`). A posted event alone can stay in the
+  queue until the next input event, and then the frame rate follows the
+  mouse.
+- The link keeps running while the app takes a frame at each callback. It
+  pauses at the first callback that nobody waited for. An idle app has no
+  wake-ups.
+- The link asks for the full rate of the screen: `preferredFrameRateRange`
+  with the minimum 80 and the maximum and preferred rate the screen's
+  `maximumFramesPerSecond` (120 on a ProMotion screen). On a 60 Hz screen
+  all three are 60. Without this, a ProMotion screen can run the app at a
+  lower rate and only go up while the mouse moves.
+- While frames run, the app holds an activity
+  (`-[NSProcessInfo beginActivityWithOptions:reason:]`, user initiated and
+  latency critical, idle sleep still allowed). macOS then does not put it
+  into App Nap or coalesce its timers. The activity ends when the app is
+  idle.
+- The Metal layer has the default three drawables and
+  `displaySyncEnabled` on (off only with `RF_PRESENT_MODE=immediate`). The
+  clock gives one frame per display frame, so `nextDrawable` does not wait.
+
+`RF_MAX_FPS=n` caps the rate: the display link asks for at most `n`
+frames per second, and the timer runs at most `n` times per second. Use it
+to save power or to test a slower screen.
+
+#### Logs for a frame rate problem
+
+Run the app where you saw the problem (here `showcase`) with the log
+on. Let an animation run for five seconds without touching the mouse,
+then move the mouse for five seconds:
+
+```sh
+RF_PLATFORM_LOG=1 RF_SHOW_FPS=1 cargo run --release -p showcase 2>&1 | grep -E "display link|waits ended|activity|screen of|GPU presents|timer at"
+```
+
+The lines and what they say:
+
+| line | what it says |
+|---|---|
+| `display link made (...), on the main run loop in NSRunLoopCommonModes` | the link exists (macOS 14 or later) |
+| `no -[NSView displayLinkWithTarget:selector:] (before macOS 14): a timer at 120.0 Hz drives the frame clock` | the timer path is used |
+| `window 1 is on a screen of 120 Hz` | the rate macOS gives for the screen |
+| `display link frame rate range: minimum 80, maximum 120, preferred 120` | what the link asks for |
+| `display link: 120.0 callbacks/s, 119.0 frame events/s; the link's interval 8.33 ms (120 Hz); ...` | once a second while the link runs: how often it really fires |
+| `waits ended per second: 119 by the wake event (...), 0 by input or AppKit events, 0 by a timer or a stopped run loop` | why the loop woke up |
+| `activity begins` / `activity ends (idle)` | the App Nap activity around an animation |
+| `[rf-app] window 1: 120 GPU presents/s, 0 took longer than 4 ms (...)` | slow presents: `nextDrawable` waited |
+
+A good run shows about the screen's rate in callbacks/s and frame events/s
+while the mouse is still. If the callbacks are at the screen's rate but
+frame events and wake-ups are low, the loop does not wake up for the link.
+If the callbacks themselves are low (60 or less on a 120 Hz screen) until
+the mouse moves, macOS runs the link slowly: check the range line and Low
+Power Mode (it caps the screen at 60 Hz).
+
 ### Known limits
 
 - **Live resize.** renderfi apps own their loop (`wait_events`). While the

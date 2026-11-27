@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 11
+RF_HEADER_VERSION = (0 << 22) | (1 << 12) | 0
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch

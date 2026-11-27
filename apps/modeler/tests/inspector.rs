@@ -253,7 +253,7 @@ fn an_edit_in_the_panel_shows_in_the_app_without_more_input() {
     assert_ne!(before, app.app_pixels(), "the new text is not in the app's picture");
     assert!(app.texts("ins-flash").is_empty(), "{:?}", app.texts("ins-flash"));
     // "edit only this node": the key goes, the node keeps the text as its own
-    app.click_part("ins-own", None);
+    app.click_part("ins-only-node", None);
     assert_eq!(app.ui.language_key_of(keyed, "text"), None);
     assert_eq!(app.ui.shown_text(keyed), "Pick");
     app.edit_value("text", "Mine");

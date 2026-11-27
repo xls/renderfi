@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, c_void};
 
-pub const RF_HEADER_VERSION: u32 = 0x0000200B; // 0.2.11
+pub const RF_HEADER_VERSION: u32 = 0x00001000; // 0.1.0
 
 /// 0 = false, 1 = true
 pub type RfBool32 = u32;

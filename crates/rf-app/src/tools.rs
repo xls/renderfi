@@ -236,7 +236,26 @@ impl ToolWindow {
         if let Err(e) = self.renderer.draw_frame(ui, Vec::new(), &mut self.window, pw, ph, scale) {
             eprintln!("tool window: render failed: {e}");
         }
+        if pf::log_enabled() {
+            self.log_draw(ui, pw, ph, scale);
+        }
         follow_ui(ui, &mut self.window, &mut self.last_cursor);
+    }
+}
+
+impl ToolWindow {
+    /// `RF_PLATFORM_LOG=1`: one line per picture of the window, to find
+    /// out why it shows only a part: the window's size, the frame's size,
+    /// the size the tool's UI was laid out at, and the boxes that were
+    /// presented (CPU) or the renderer.
+    fn log_draw(&self, ui: &Ui, pw: u32, ph: u32, scale: f32) {
+        let (w, h, _) = self.window.size();
+        let root = ui.context().root().and_then(|r| ui.screen_rect(r)).map_or("none".to_string(), |r| format!("{}x{} at {},{}", r.width, r.height, r.x, r.y));
+        let presented = match self.renderer.damage() {
+            Some(boxes) => format!("boxes {:?}", boxes.iter().map(|b| (b.x0, b.y0, b.width(), b.height())).collect::<Vec<_>>()),
+            None => self.renderer.name(),
+        };
+        eprintln!("[rf-app] tool window {}: {w}x{h} logical, scale {scale}, frame {pw}x{ph}, ui root {root}, presented: {presented}", self.window.id().0);
     }
 }
 

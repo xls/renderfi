@@ -1,6 +1,6 @@
 {
   "api": "renderfi",
-  "version": "0.2.11",
+  "version": "0.1.0",
   "items": [
     {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
     {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
