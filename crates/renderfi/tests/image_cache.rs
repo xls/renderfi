@@ -57,7 +57,7 @@ impl DecoderProvider for Fake {
         let v = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
         let (w, h, n) = (v(4), v(8), v(12));
         self.0.lock().unwrap().push((n, std::thread::current().id()));
-        ImageBuf::new(w, h, vec![0xFF00_0000 | (n * 0x0010_2030 & 0xFF_FFFF); (w * h) as usize])
+        ImageBuf::new(w, h, vec![0xFF00_0000 | ((n * 0x0010_2030) & 0xFF_FFFF); (w * h) as usize])
     }
 }
 
@@ -210,7 +210,7 @@ fn picture(w: u32, h: u32) -> ImageBuf {
             let r = (x * 200 / w + ring).min(255);
             let g = (y * 180 / h + 40).min(255);
             let b = if (x / 50 + y / 50) % 2 == 0 { 200 } else { 90 };
-            0xFF00_0000 | r << 16 | g << 8 | b
+            0xFF00_0000 | (r << 16) | (g << 8) | b
         })
         .collect();
     ImageBuf::new(w, h, px).unwrap()

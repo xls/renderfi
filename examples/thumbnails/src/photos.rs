@@ -79,7 +79,7 @@ pub fn landscape(seed: u32, w: u32, h: u32) -> ImageBuf {
             // grain: the fine detail of a real photo (and its file size)
             let g = (hash(x.wrapping_mul(7919) ^ y.wrapping_mul(104_729) ^ seed) & 31) as f32 / 31.0 - 0.5;
             let ch = |v: f32| ((v + g * 0.06).clamp(0.0, 1.0) * 255.0) as u32;
-            px.push(0xFF00_0000 | ch(c[0]) << 16 | ch(c[1]) << 8 | ch(c[2]));
+            px.push(0xFF00_0000 | (ch(c[0]) << 16) | (ch(c[1]) << 8) | ch(c[2]));
         }
     }
     ImageBuf::new(w, h, px).expect("a valid size")

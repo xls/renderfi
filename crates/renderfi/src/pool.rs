@@ -9,12 +9,15 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 
 type Task = Box<dyn FnOnce() + Send>;
 
+// (the web uses it only for HTTP, which it does not have)
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Pool {
     name: &'static str,
     threads: usize,
     jobs: Mutex<Option<mpsc::Sender<Task>>>,
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl Pool {
     /// `threads`: how many workers at most (at least 1).
     pub const fn new(name: &'static str, threads: usize) -> Pool {
@@ -34,6 +37,7 @@ impl Pool {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn spawn(name: &str, n: usize) -> mpsc::Sender<Task> {
     let (tx, rx) = mpsc::channel::<Task>();
     let rx = Arc::new(Mutex::new(rx));

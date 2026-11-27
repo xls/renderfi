@@ -337,7 +337,7 @@ mod tests {
             })
             .collect();
         let img = ImageBuf::new(61, 43, px).unwrap();
-        let gray = ImageBuf::new(20, 9, (0..180).map(|i| 0xFF00_0000 | (i as u32 % 200) * 0x10101).collect()).unwrap();
+        let gray = ImageBuf::new(20, 9, (0..180).map(|i| 0xFF00_0000 | ((i as u32 % 200) * 0x10101)).collect()).unwrap();
         for (img, quality) in [(&img, 75), (&img, 95), (&gray, 85)] {
             let file = encode(img, quality).unwrap();
             let back = crate::decode(&file).unwrap();

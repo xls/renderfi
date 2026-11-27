@@ -131,7 +131,7 @@ fn area(src: &ImageBuf, width: u32, height: u32) -> ImageBuf {
             let q = |v: f32| (v + 0.5).clamp(0.0, 255.0) as u32;
             let a = q(acc[0]);
             // premultiplied: no channel above alpha
-            out.push(a << 24 | q(acc[1]).min(a) << 16 | q(acc[2]).min(a) << 8 | q(acc[3]).min(a));
+            out.push((a << 24) | (q(acc[1]).min(a) << 16) | (q(acc[2]).min(a) << 8) | q(acc[3]).min(a));
         }
     }
     ImageBuf::new(width, height, out).expect("a smaller valid size is valid")

@@ -2,7 +2,7 @@
 //! the size is the cover size, JPEG scales in the inverse DCT and comes
 //! close to a full decode scaled down, other formats are scaled after.
 //!
-//! The sizes and pixel hashes are kept in `tests/data/decode_at_size.txt`
+//! The sizes and pixel hashes are kept in `tests/golden/decode_at_size.txt`
 //! (a golden: on a change the new text goes to `out/`; `RF_BLESS=1`
 //! stores it).
 
@@ -24,7 +24,7 @@ fn picture(w: u32, h: u32) -> ImageBuf {
             let r = (255.0 * (0.2 + 0.6 * x + 0.2 * ring)) as u32;
             let g = (255.0 * (0.3 + 0.5 * y * ring)) as u32;
             let b = if x > 0.7 && y < 0.3 { 230 } else { (255.0 * (0.6 - 0.4 * y)) as u32 };
-            0xFF00_0000 | r.min(255) << 16 | g.min(255) << 8 | b.min(255)
+            0xFF00_0000 | (r.min(255) << 16) | (g.min(255) << 8) | b.min(255)
         })
         .collect();
     ImageBuf::new(w, h, px).unwrap()
@@ -88,7 +88,7 @@ fn decode_at_size_matches_full_decode_scaled_down() {
             golden += &format!("{name} {}x{} -> {}x{} {:016x}\n", target.0, target.1, want.0, want.1, hash(&img));
         }
     }
-    let path = format!("{}/tests/data/decode_at_size.txt", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/tests/golden/decode_at_size.txt", env!("CARGO_MANIFEST_DIR"));
     if std::env::var_os("RF_BLESS").is_some() {
         std::fs::write(&path, &golden).unwrap();
         return;

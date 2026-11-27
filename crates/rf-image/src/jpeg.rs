@@ -1120,6 +1120,7 @@ fn split_groups<'a>(d: &[u8], pos: usize, restart: usize, units: usize, rows: Ve
 }
 
 /// Decode a one-scan sequential image in the pipeline.
+#[allow(clippy::too_many_arguments)]
 fn decode_stream<'a, 'c, E: Entropy<'a>, P: Pixel>(
     st: &'a State,
     f: &Frame,
