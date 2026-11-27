@@ -2558,9 +2558,9 @@ its own window (`Options::mode`).
   workload and writes pictures of the viewer, a Chrome JSON and a capture
   to `out/profiler/`.
 
-### 8.2 Modes, inspecting and automation (rf-inspect, rf-inspector, rf-tool)
+### 8.2 Modes, inspecting, automation and the layout editor (rf-inspect, rf-inspector, rf-tool, rf-editor)
 
-Guide: docs/guide/inspecting.md. The rule for all of it: **an app that
+Guides: docs/guide/inspecting.md, docs/guide/editing-layouts.md. The rule for all of it: **an app that
 does not use it pays nothing**.
 
 **Modes.** An app runs in release, debug or editor mode (`Ui::mode`,
@@ -2584,7 +2584,7 @@ debug and editor mode (or `set_source_positions`); in release mode the
 parsers store nothing and the structs are one pointer bigger. A node
 remembers its markup node as (document, index), 16 bytes, in a map that
 is empty in release mode. The inspector shows `theme.css:42` from this,
-and the layout editor will write changes back into exactly these spans.
+and the layout editor writes changes back into the files with them.
 
 **Tool questions to the engine** (`renderfi/src/inspect.rs`):
 `matched_styles` (own values, rules in cascade order, inherited; each
@@ -2601,7 +2601,7 @@ written out as a diff, and it survives a hot reload: a rule is named by
 its sheet, selector text, `@media` text and occurrence, not by an index.
 After an edit only the nodes the rule's selectors match are restyled
 (`invalidate_style_of`), and layout does the rest incrementally. Nothing
-is written to files; that is the layout editor's job, with the spans.
+is written to files here; the layout editor's save does that.
 
 **The protocol** (`rf-inspect`) is the one access path of all tools. It
 is JSON, one message per line, over a Unix socket (TCP on 127.0.0.1 on
@@ -2641,8 +2641,74 @@ app's fonts and theme, the input routing over the app (`Router`), the
 lane scope for the tool's own work, and the `Tool` trait.
 `rf_app::ToolHost` hosts any `Tool`: events, frames, own windows on the
 app's GPU device, overlays drawn after the app's list on the tool's lane.
-The profiler's own placement fields predate `Placement` and still mirror
-it; moving them over is open work.
+The profiler and the inspector both keep their place in a `Placement`:
+there is one such state machine.
+
+**The layout editor** (`rf-editor`; the user's rule: "like Godot, there is
+always an isEditor query") edits an app in editor mode while it runs and
+writes the changes into its `.rfml` and `.css` files.
+
+- **Two things change together, and the tree is never built again.** An
+  operation (set an attribute, move, insert, delete, wrap, unwrap, save
+  as component) makes text edits in the file's text (`source.rs`), parses
+  the new text, and checks that the parse has exactly the nodes the
+  operation expects. Only then it changes the live nodes: `Ui::set`,
+  `insert_child`, a detach. The app keeps its node ids and its state,
+  which an app like the modeler needs (it holds node ids everywhere). The
+  other way, to write the file and load it again, was not taken: it
+  replaces the tree, and most apps cannot take a new tree.
+- **Only the bytes of the change.** Each edit is a byte range and its new
+  text. An attribute's value changes inside its quotes; a declaration
+  changes inside the `style` attribute; an element that moves takes its
+  lines with it and gets the indentation of its new siblings. Comments,
+  blank lines and attribute order stay.
+- **Which node is which element.** `Ui::node_source` gives the byte span
+  in the text that was loaded. After the first edit those offsets are
+  old, so the editor keeps, per parse the engine made (`NodeSource::doc`),
+  a table from that parse's node indices to the indices in the text of
+  now, and brings the tables up to date with each edit from the node
+  list the operation built. Nodes the editor made (an insert, a copy, a
+  node that moved to another file) are in a table of their own. An
+  included file is a file of its own with its own tables, so an edit of
+  an included node lands in the included file.
+- **Undo** is `rf_app_kit::undo::UndoStack`. A step holds the text of
+  each touched file before and after (shared between neighbour steps),
+  its tables, and the live changes with their reverse: a property's old
+  and new value, a node's old and new place. A deleted node is detached,
+  not destroyed, so undo puts the same node back; it is destroyed when no
+  step holds it any more. Quick changes of one value (typing, a handle
+  drag) merge into one step.
+- **CSS.** A node's own style is its `style` attribute: markup, written
+  at once. A rule edit stays the engine's live edit until the save: then
+  `css.rs` finds the rule again in the file's text (its place among the
+  file's rules, `StyleRule::file_rule`, and its selector text) and
+  changes the declarations in place. The save writes the files, lets the
+  hot reload bring the stylesheets back, and ends those live edits. New
+  rules ("extract to class") go to the end of a stylesheet file.
+- **What cannot be written** (a bundle, a URL, markup given as text in
+  code: `AssetSource::file_path` is `None`) is still edited live and
+  shown as a diff; the save skips it with the reason, and an export
+  writes the text to any path. `Ui::load_markup_as` gives text that the
+  app read itself its file name without watching the file. In debug and
+  editor mode the engine keeps the text of markup that has no file
+  (equal texts once), so that there is something to export.
+- **The pointer** (`Canvas`): a click selects, handles resize (`width`
+  and `height`, or `flex-basis` / `flex-grow` along a flex parent's
+  direction), padding, margin and gap handles, a drag moves with a drop
+  mark, Ctrl copies. The canvas draws nothing itself: it gives the
+  engine a list of shapes (`Ui::set_marks`: fills, outlines, labels),
+  drawn after the frame, and the same geometry is what gets hit
+  (`handles`, `handle_at`). The engine knows nothing about editing.
+- **One access path.** Every operation is a protocol method (`Editor.*`,
+  `DOM.moveTo`, `DOM.copyTo`, `DOM.removeNode`, `DOM.insertMarkup`,
+  `DOM.wrapNodes`, `DOM.unwrapNode`, `CSS.extractClass`); the inspector's
+  editor panels (palette from reflection, typed attribute fields,
+  classes, the file diff with Save) and `rf-inspect edit ...` only call
+  those. In editor mode the old methods that set an attribute or a
+  node's own style write to the markup too.
+- **Cost.** Off: the editor is not made, and the host has one more
+  branch per event. On: an attribute edit of the modeler's page 0.3 ms
+  (parse of the file's text and the layout), the marks 0.06 ms per turn.
 
 Numbers (release, 2026-11-27, the modeler with 906 nodes, a busy
 machine): an idle protocol server 2 ns per loop turn; a disabled
@@ -2721,8 +2787,9 @@ node: attributes, box and source position; ask for a depth instead).
    opened from any app). **Done** (section 8.2): modes, source positions,
    the protocol with `rf-inspect`, and the inspector with elements,
    styles with live edits, computed values, box model, accessibility and
-   properties. Open: the layout editor on top (drag and drop, write-back
-   into files), animation and data-binding panels, a console. Real time: the panels follow the running app
+   properties; the layout editor on top (selection and handles, drag and
+   drop, a palette, write-back into files with a diff and undo, save as
+   component). Open: animation and data-binding panels, a console. Real time: the panels follow the running app
    live — tree changes, property and style changes, animations and
    :hover/:active states show as they happen, and edits apply at once.
    They subscribe to the engine's change tracking (node dirty bits,

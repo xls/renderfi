@@ -6,6 +6,8 @@ renderfi apps can be looked into while they run, like a web page in a browser's 
 - the **inspection protocol**, JSON over a local socket: every tool uses it;
 - **`rf-inspect`**, a command-line client of the protocol: for scripts, tests and AI agents.
 
+The **layout editor** is built on these: it moves, resizes and inserts elements in the running app and writes the changes into your `.rfml` and `.css` files. It has its own page: [Editing layouts at run time](editing-layouts.md).
+
 All three are **off in a release build**. They are on in debug and editor mode (see [modes](markup.md#modes-debug-only-and-editor-only)), or when you ask for them.
 
 | You want | Do this |
@@ -48,6 +50,7 @@ What it costs when it is off: no socket, no thread, no file; `tools.event` and `
 |---|---|
 | **Ctrl+Shift+C** | Pick: move the mouse over the app, click an element. The click does not reach the app. Escape ends it. |
 | **Ctrl+Shift+I** | Show or hide the inspector where it is. |
+| **Ctrl+Shift+E** | Start or end the layout editor ([editing-layouts.md](editing-layouts.md)). |
 
 While you pick, the element under the pointer is marked like in a browser: the content area blue, the padding green, the border yellow, the margin orange, and a label with the type, the classes and the size. For a flex or grid container the items are outlined and the free room between them is tinted.
 
@@ -64,7 +67,7 @@ The panel has the element tree at the top and tabs below it:
 - **Props**: the properties of the node's type (not the styles), also those of a native widget. Type a value and press Enter to set it.
 - **Changes**: every live edit with a Revert button, the edits as a CSS diff, and Revert all.
 
-Edits are **live edits**: the stylesheets keep what was loaded, and the edits lie over them (`ui.style_edits()`), also after a hot reload of the file. Nothing is written to your files. The diff shows what to change in them:
+Edits are **live edits**: the stylesheets keep what was loaded, and the edits lie over them (`ui.style_edits()`), also after a hot reload of the file. Nothing is written to your files (the [layout editor](editing-layouts.md) writes them: its Save puts the rule edits into the stylesheet files). The diff shows what to change in them:
 
 ```text
 /* themes/dark.css:14 */
@@ -95,6 +98,9 @@ rf-inspect type 'Buy milk' role=textbox name=Note
 rf-inspect press Enter
 rf-inspect wait text='Buy milk' visible 3000 # wait up to 3 seconds
 rf-inspect screenshot shot.png               # the UI as a PNG
+rf-inspect edit on                           # the layout editor: see editing-layouts.md
+rf-inspect edit move '#two' into '#bar' before '#one'
+rf-inspect edit diff                         # what 'edit save' would write
 rf-inspect call DOM.getBoxModel '{"nodeId": 4294967338}'    # any method
 ```
 
@@ -234,6 +240,35 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.scroll` | &lt;locator&gt; or x, y; deltaX?, deltaY? | Turn the wheel over an element. |
 | `Renderfi.waitFor` | &lt;locator&gt;, state?, timeout? | Wait until an element is `visible` (default), `hidden`, `attached` or `detached`. Timeout in milliseconds (default 5000). |
 
+The layout editor ([editing-layouts.md](editing-layouts.md)). These methods need editor mode: call `Editor.enable` first, or start the app with `RF_MODE=editor`. Each change is made in the running UI and in the text of the element's markup file, as one undo step. While the editor is on, `DOM.setAttributeValue`, `DOM.removeAttribute`, `Renderfi.setProperty`, and `CSS.setProperty`, `CSS.toggleProperty` and `CSS.setStyleText` of a node's own style (`node:<nodeId>`) write to the markup too, and changes of rules are undo steps.
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Editor.enable` | | Start the editor: the app goes into editor mode, and the pointer in its window selects, resizes and moves elements. Returns the state. |
+| `Editor.disable` | | End editing with the pointer. The app has the mode it had before. Changes and undo steps stay. |
+| `Editor.getState` | | `enabled`, `mode`, `selection`, `undo` and `redo` (the names of the next steps), `dirty`, `notes`, `inserting`. |
+| `Editor.select` | nodeIds | Select these nodes. |
+| `Editor.getPalette` | | What can be inserted, from the type registry: `name`, `group`, `doc`, `markup`, and the type's own `properties` (kind, values, default, doc). |
+| `Editor.getSource` | nodeId | The element as its file has it now: `file`, `path`, `writable`, `markup`, `attributes`. `editable` false: the node was made in code. |
+| `Editor.getHandles` | nodeId? | The handles of a node (default: the selected one): `kind`, `side`, `rect`, and the point `x`, `y` to press. |
+| `Editor.setStyle` | nodeId, name, value? | One property of the element's `style` attribute (no value: take it away). |
+| `Editor.beginInsert` | markup | The next click in the app puts this markup there. |
+| `Editor.cancel` | | End `Editor.beginInsert` without inserting. |
+| `Editor.duplicate` | | A copy of each selected element right after it. |
+| `Editor.diff` | | What a save would write: `files` (`file`, `path`, `writable`, `new`, `diff`), `notes` (changes with no file to go to), `text`. |
+| `Editor.save` | file? | Write every changed file that can be written. `file`: the CSS file for new rules. Returns `saved` and `skipped` (file, reason). |
+| `Editor.export` | file, path | Write one file as the editor has it to a path on disk. |
+| `Editor.revert` | | Take back every change since the last save. |
+| `Editor.undo`, `Editor.redo` | | One step back, or forward. `done` false: there was none. |
+| `Editor.saveAsComponent` | nodeId, name, props?, file? | Make a markup component from an element: a new file, a `<link>` in the page, an instance in its place. Returns `nodeId` and `file`. |
+| `DOM.moveTo` | nodeId or nodeIds, targetNodeId, insertBeforeNodeId? | Move elements into the target, before one of its children or to the end. The node ids stay. |
+| `DOM.copyTo` | nodeId or nodeIds, targetNodeId, insertBeforeNodeId? | Like `DOM.moveTo`, but copies go there. Returns the copies. |
+| `DOM.removeNode` | nodeId or nodeIds | Delete elements. |
+| `DOM.insertMarkup` | targetNodeId, insertBeforeNodeId?, markup | Add one new element, indented like the elements beside it. Returns `nodeId`. |
+| `DOM.wrapNodes` | nodeId or nodeIds, container? | Put elements that follow each other into a new container: `row`, `column` (default), `grid`, or an element type. |
+| `DOM.unwrapNode` | nodeId | Put what is inside an element in its place and take the element away. |
+| `CSS.extractClass` | nodeId, className | Make the rule `.className` from the element's `style` attribute. |
+
 ### Events
 
 | Event | When |
@@ -255,6 +290,7 @@ The same things are methods of `Ui`, and the protocol's agent can be called in t
 - `ui.edit_style(&target, "color", EditChange::Set { .. })`, `ui.style_edits()`, `ui.revert_style_edit(id)`, `ui.style_edits_diff()`;
 - `ui.set_highlight(Some(Highlight::new(node)))`;
 - `rf_inspect::Agent::new("app").call(&mut ui, "DOM.getDocument", &params)`: any protocol method. The inspector itself works only through this.
+- `ui.load_markup_as(text, "page.rfml")`: markup the app read itself, with its file for source positions; `ui.markup_text(node)`, `ui.asset_file_path(path)`, `ui.set_marks(marks)`: what the layout editor (`rf-editor`) builds on.
 
 ## Problems
 

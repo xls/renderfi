@@ -252,3 +252,27 @@ fn a_save_writes_only_what_changed_and_the_files_load_again() {
     assert_eq!(fresh.layout(fresh_toolbar).unwrap().rect, app.ui.layout(toolbar).unwrap().rect);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What an operation of the editor costs over the modeler (printed, with
+/// loose limits).
+#[test]
+fn an_operation_takes_well_under_a_frame() {
+    let mut app = editing(App::new());
+    let button = app.ui.select(".toolbar button").unwrap()[0];
+    let rounds = 200u32;
+    let t = std::time::Instant::now();
+    for i in 0..rounds {
+        call(&mut app, "Editor.setStyle", &[("nodeId", button.0.into()), ("name", "flex-basis".into()), ("value", format!("{}", 60 + i % 7).into())]);
+    }
+    let edit = t.elapsed() / rounds;
+    // the handles and the box model of one selected element, every turn
+    call(&mut app, "Editor.select", &[("nodeIds", Json::arr([Json::from(button.0)]))]);
+    assert!(!app.ui.marks().is_empty());
+    let t = std::time::Instant::now();
+    for _ in 0..rounds {
+        app.inspector.agent.edit_frame(&mut app.ui);
+    }
+    let marks = t.elapsed() / rounds;
+    println!("layout editor over the modeler: an attribute edit (the text of modeler.rfml parsed again, the layout brought up to date) {edit:?}, the marks of a turn {marks:?}");
+    assert!(edit < std::time::Duration::from_millis(8) && marks < std::time::Duration::from_micros(500), "{edit:?} {marks:?}");
+}

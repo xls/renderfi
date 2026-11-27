@@ -80,8 +80,8 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Source positions in markup and CSS (file, line, byte spans; debug and editor mode only) | done |
 | Inspection and automation protocol (`rf-inspect`: JSON over a local socket, CDP-like names, events) and the `rf-inspect` command-line tool | done (profile start/stop over the protocol: later) |
 | Real-time inspector (pick, elements, styles with live edits and a CSS diff, computed, box model, flex/grid overlay, accessibility, reflection; over the window, docked, own window) | done |
-| Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`) | done (the profiler's own placement state still to move onto `rf_tool::Placement`) |
-| Layout editor on the inspector: drag and drop, resize, palette, write-back into .rfml and .css through the spans | planned (next) |
+| Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`; one placement state machine, `rf_tool::Placement`) | done |
+| Layout editor at run time (`rf-editor`, Ctrl+Shift+E, `ToolHost::set_editing`): selection and handles (size, padding, margin, gap), drag and drop in the app and in the element tree, a palette from reflection, typed attribute fields, classes and "extract to class", write-back into `.rfml` and `.css` (only the changed bytes), a diff, save and export, undo and redo, save as component, every operation a protocol method and an `rf-inspect edit` command | done (DESIGN.md §8.2, guide: editing-layouts.md). Later: handles on the left and top edges, grid track handles that write `grid-template-*`, editing a component's template through its instances, a `<style>` block for new rules when the app has no CSS file, rulers and snapping |
 | Inspector: animation and transition panel, data bindings, console; remote inspector window over the socket | later |
 | Test kit for other languages on the protocol; a CDP shim for Playwright | later |
 | UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | planned |
