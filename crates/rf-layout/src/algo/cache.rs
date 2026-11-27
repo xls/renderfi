@@ -302,6 +302,11 @@ impl<N: Copy> LayoutCache<N> {
     pub fn propagate<T: LayoutTree<NodeId = N>>(&mut self, tree: &T, node: N) {
         let mut child = node;
         while let Some(parent) = tree.parent(child) {
+            // (walked already in this round: so is everything above it; a
+            // box with `display: contents` is never marked so)
+            if self.slots.get(tree.index(parent)).is_some_and(|s| s.flags & WALKED != 0) {
+                return;
+            }
             // a box with `display: contents` keeps no results (its parent
             // lays out its children), but may be hidden with its subtree
             if tree.style(parent).display == Display::Contents && tree.child_count(parent) > 0 {
