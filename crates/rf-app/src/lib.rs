@@ -90,7 +90,7 @@ pub use run::{App, Flow, run, run_on};
 #[cfg(feature = "tools")]
 pub use rf_inspect;
 pub use rf_render::gpu::PresentMode;
-use render_thread::{Backend, FramePacket, GpuPass, RenderThread, TargetQueue};
+use render_thread::{Backend, FramePacket, RenderThread, TargetQueue};
 use rf_render::gpu::{RenderTargets, TargetRenderer};
 #[cfg(feature = "tools")]
 pub use rf_inspector;
@@ -133,6 +133,102 @@ pub const GPU_KIND: RendererKind = if cfg!(target_vendor = "apple") {
 } else {
     RendererKind::Vulkan
 };
+
+/// The pass that app code gets to fill a render target
+/// ([`RenderTargets::set_target_renderer`]) on this system's GPU backend.
+pub use render_thread::GpuPass;
+
+/// The native handles of a [`GpuPass`] with the same fields on every
+/// backend, for bindings that cannot name the backend's own type (the C
+/// API). A field the backend does not have is 0. Pointers are numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativePass {
+    /// Vulkan: `VkInstance` and `VkPhysicalDevice`; the queue family.
+    pub instance: usize,
+    pub physical_device: usize,
+    pub queue_family: u32,
+    /// `VkDevice`, `ID3D12Device*` or `id<MTLDevice>`.
+    pub device: usize,
+    /// Direct3D 12: the `ID3D12CommandQueue*`.
+    pub queue: usize,
+    /// `VkCommandBuffer` (recording), `ID3D12GraphicsCommandList*` or `id<MTLCommandBuffer>`.
+    pub command_buffer: usize,
+    /// `VkImage`, `ID3D12Resource*`, `id<MTLTexture>`, or the WebGPU texture's handle.
+    pub image: u64,
+    /// `VkImageView` of the first mip level, the render target view (a CPU
+    /// descriptor handle) on Direct3D 12, or the WebGPU view's handle.
+    pub view: u64,
+    /// `VkFormat`, `DXGI_FORMAT` or `MTLPixelFormat`.
+    pub format: i64,
+    pub width: u32,
+    pub height: u32,
+    pub frame_index: u32,
+    pub frames_in_flight: u32,
+}
+
+#[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
+impl From<&GpuPass> for NativePass {
+    fn from(p: &GpuPass) -> NativePass {
+        NativePass {
+            instance: p.instance as usize,
+            physical_device: p.physical_device as usize,
+            queue_family: p.queue_family,
+            device: p.device as usize,
+            command_buffer: p.command_buffer as usize,
+            image: p.image,
+            view: p.view,
+            format: p.format as i64,
+            width: p.width,
+            height: p.height,
+            frame_index: p.frame_index,
+            frames_in_flight: p.frames_in_flight,
+            ..NativePass::default()
+        }
+    }
+}
+
+#[cfg(windows)]
+impl From<&GpuPass> for NativePass {
+    fn from(p: &GpuPass) -> NativePass {
+        NativePass {
+            device: p.device as usize,
+            queue: p.queue as usize,
+            command_buffer: p.command_list as usize,
+            image: p.resource as u64,
+            view: p.render_target_view as u64,
+            format: p.format as i64,
+            width: p.width,
+            height: p.height,
+            frame_index: p.frame_index,
+            frames_in_flight: p.frames_in_flight,
+            ..NativePass::default()
+        }
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+impl From<&GpuPass> for NativePass {
+    fn from(p: &GpuPass) -> NativePass {
+        NativePass {
+            device: p.device as usize,
+            command_buffer: p.command_buffer as usize,
+            image: p.texture as u64,
+            format: p.pixel_format as i64,
+            width: p.width,
+            height: p.height,
+            frame_index: p.frame_index,
+            frames_in_flight: p.frames_in_flight,
+            ..NativePass::default()
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl From<&GpuPass> for NativePass {
+    fn from(p: &GpuPass) -> NativePass {
+        NativePass { image: p.texture as u64, view: p.view as u64, width: p.width, height: p.height, frames_in_flight: 1, ..NativePass::default() }
+    }
+}
 
 /// What an [`AppWindow`] shows: a [`Ui`] by itself, or a `Ui` with more
 /// around it (widgets that see the input first, a host that keeps the `Ui`

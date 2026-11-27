@@ -90,6 +90,31 @@ use std::collections::HashMap;
 /// Shown for a value that differs between the edited objects.
 pub const MIXED: &str = "—";
 
+/// A field value for the `value` property of an editor of the app's own
+/// type (`Field::editor`): vectors become edges.
+fn custom_value(v: &PropValue) -> Value {
+    match v {
+        PropValue::Vec2(_) | PropValue::Vec3(_) => {
+            let mut e = [0.0f32; 4];
+            v.components().iter().zip(&mut e).for_each(|(c, out)| *out = *c as f32);
+            Value::Edges(e)
+        }
+        v => to_value(v),
+    }
+}
+
+/// What an editor of the app's own type holds now, as a value of `kind`.
+pub(crate) fn custom_read(ui: &Ui, kind: FieldKind, editor: NodeId) -> Option<PropValue> {
+    let n = kind.components();
+    let v = from_value(ui.context(), &ui.get(editor, "value").ok()?)?;
+    Some(match (kind, v) {
+        (FieldKind::Int, v) => PropValue::Int(v.as_f64()?.round() as i64),
+        (FieldKind::Number | FieldKind::Angle, v) => PropValue::Number(v.as_f64()?),
+        (FieldKind::Vec2 | FieldKind::Vec3 | FieldKind::Vec4, v) => PropValue::from_components(v.components().get(..n)?)?,
+        (_, v) => v,
+    })
+}
+
 /// An app object the grid can read values from (see [`PropertyGrid::show`]).
 pub trait PropertyObject {
     /// The value of the field `id`, or None if the object has no such property.
@@ -668,6 +693,15 @@ impl PropertyGrid {
                 Ok(e)
             };
             match f.kind {
+                // the app's own editor type: it needs `value` and `on-change`
+                _ if !f.editor.is_empty() => {
+                    let e = ui.add(Some(holder), &f.editor, "")?;
+                    ui.set(e, atoms::ON_CHANGE, action::PROP)?;
+                    if f.read_only {
+                        ui.set(e, atoms::DISABLED, true)?;
+                    }
+                    cells.push(e);
+                }
                 FieldKind::Number | FieldKind::Int | FieldKind::Angle | FieldKind::Vec2 | FieldKind::Vec3 | FieldKind::Vec4 => {
                     for i in 0..f.kind.components() {
                         let e = add(ui, if f.slider { "slider" } else { "number-field" })?;
@@ -765,6 +799,11 @@ impl PropertyGrid {
         for (i, &e) in row.cells.iter().enumerate() {
             let mixed = row.mixed & if f.kind.components() > 1 { 1 << i } else { 0xFF } != 0;
             match (f.kind, &row.value) {
+                // an editor of the app's own type gets the whole value (a vector as edges)
+                (_, v) if !f.editor.is_empty() => {
+                    let value = v.as_ref().map_or(Value::Null, custom_value);
+                    ui.set(e, n.value, value)?;
+                }
                 (k, v) if k.is_numeric() => {
                     let x = v.as_ref().and_then(|v| v.as_f64().or_else(|| v.components().get(i).copied())).unwrap_or(0.0);
                     ui.set(e, n.value, x)?;
