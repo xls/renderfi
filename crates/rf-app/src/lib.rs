@@ -295,6 +295,8 @@ impl<U: WindowUi> AppWindow<U> {
         if let Some((platform, p)) = profiler.as_mut() {
             self.force |= p.frame(platform, &self.renderer, self.ui.ui_mut());
         }
+        // the frame rate overlay says "idle" once frames stopped (one frame)
+        self.force |= fps::idle_due(self.id());
         if !self.clock.begin(&mut self.window, &mut self.renderer, self.ui.ui_mut()) {
             return false; // the display (or the render thread) is not ready for a frame
         }
@@ -331,7 +333,7 @@ impl<U: WindowUi> AppWindow<U> {
     /// events wake the loop ([`FrameClock`]).
     pub fn timeout(&self) -> Option<std::time::Duration> {
         let ui = self.ui.ui();
-        [self.clock.timeout(), ui.next_frame_in().map(std::time::Duration::from_secs_f64), self.ui.timeout()].into_iter().flatten().min()
+        [self.clock.timeout(), self.clock.ui_timeout(ui.next_frame_in()), self.ui.timeout(), fps::wake_in(self.id())].into_iter().flatten().min()
     }
 
     /// This window's key in the app's screen reader bridge.

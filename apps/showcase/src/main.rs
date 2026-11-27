@@ -41,7 +41,9 @@ impl WindowUi for App {
         self.show.frame(&mut self.ui)
     }
     fn timeout(&self) -> Option<Duration> {
-        self.show.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)))
+        let wake = self.show.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)));
+        // the frame rate line says "idle" once frames stopped
+        [wake, self.show.idle_in(Instant::now())].into_iter().flatten().min()
     }
 }
 

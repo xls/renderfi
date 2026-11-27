@@ -239,9 +239,12 @@ impl FrameClock {
     }
 
     /// After [`FrameClock::begin`] gave true: the frame is done. `drew`:
-    /// it was drawn and shown. While the UI animates, the next frame is
-    /// asked of the display here; otherwise nothing is asked and the loop
-    /// sleeps until an event.
+    /// it was drawn and shown. While the UI animates, the next display
+    /// frame is asked for here, right after the frame (the request comes
+    /// first: never from a timer). A UI whose next frame is due within one
+    /// display frame (`Ui::next_frame_in`: an animated image, a scroll
+    /// snap) counts as animating. Otherwise nothing is asked and the loop
+    /// sleeps until an event or [`FrameClock::timeout`].
     pub fn end(&mut self, window: &mut pf::Window, renderer: &mut Renderer, ui: &Ui, drew: bool) {
         let Some(time) = self.tick.take() else { return };
         let now = Instant::now();
@@ -253,7 +256,7 @@ impl FrameClock {
         // a frame that the render thread already finished (it runs in
         // step with the caller in tests) is shown now
         renderer.finish(window);
-        let animating = ui.is_animating();
+        let animating = ui.is_animating() || within_a_frame(ui.next_frame_in(), time.interval);
         self.animating_from = (animating && drew).then_some(time.present);
         if !animating {
             return;
@@ -281,6 +284,19 @@ impl FrameClock {
     /// [`FrameClock::end`]). Add it to the loop's other timeouts.
     pub fn timeout(&self) -> Option<Duration> {
         self.retry_at.map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
+    /// A timeout of the UI (`Ui::next_frame_in`, in seconds) as a timeout
+    /// of the loop. While the display paces the frames, a frame that is
+    /// due within one display frame needs no timer: [`FrameClock::end`]
+    /// asked for the next display frame, and its frame event wakes the
+    /// loop in time. (A timer for it would be one more wake-up, out of
+    /// step with the display.)
+    pub fn ui_timeout(&self, next_frame_in: Option<f64>) -> Option<Duration> {
+        let wait = Duration::from_secs_f64(next_frame_in?.max(0.0));
+        let paced = self.waiting && !self.off;
+        let interval = if self.stats.interval.is_zero() { Duration::from_micros(16_667) } else { self.stats.interval };
+        (!(paced && wait <= interval)).then_some(wait)
     }
 
     /// The numbers so far.
@@ -364,6 +380,13 @@ impl FrameClock {
             rf_trace::counter!("input to screen ms", latency.as_secs_f64() * 1e3);
         }
     }
+}
+
+/// True when a frame that is due in `next` seconds (`Ui::next_frame_in`)
+/// is due within the display frame of `interval`: the next display frame
+/// is in time for it.
+fn within_a_frame(next: Option<f64>, interval: Duration) -> bool {
+    next.is_some_and(|s| s <= interval.as_secs_f64())
 }
 
 /// How many frames of the display lie between two frames of the app that
