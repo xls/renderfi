@@ -61,7 +61,8 @@ pub fn palette(ui: &Ui) -> Vec<PaletteEntry> {
     let mut out = Vec::new();
     for t in reg.ids().filter_map(|id| reg.get(id)) {
         let type_name = name(t.name);
-        if type_name.is_empty() || HIDDEN.contains(&type_name.as_str()) || type_name.starts_with('_') {
+        // (the parts that a widget makes for itself say so in their doc)
+        if type_name.is_empty() || HIDDEN.contains(&type_name.as_str()) || t.doc.contains("Made by the widget") {
             continue;
         }
         let group = if t.component {

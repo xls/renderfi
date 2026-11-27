@@ -44,6 +44,18 @@
 //! again, and layout does the rest incrementally. The stylesheets keep
 //! what was loaded (`Ui::edit_style`). Nothing is written to files.
 //!
+//! # The layout editor
+//!
+//! **Edit** (Ctrl+Shift+E, or the toolbar button) puts the app into
+//! editor mode: the pointer in the app selects elements, drags their
+//! handles and moves them (rf-editor), and the panel gets what an editor
+//! needs: a **Palette** to insert elements from (click an entry, then
+//! click in the app, or drag it there), typed fields for attributes,
+//! classes, wrap and delete in **Props**, drag and drop in the element
+//! tree, and in **Changes** the diff of the files with Save, Revert, Undo
+//! and Redo. Changes go to the markup and CSS files the elements came
+//! from.
+//!
 //! # One access path
 //!
 //! The inspector never reaches into the `Ui`. Everything it shows and
@@ -101,6 +113,8 @@ pub struct Options {
     pub pick_hotkey: Option<Hotkey>,
     /// Shows and hides the inspector where it is. Default: Ctrl+Shift+I.
     pub hotkey: Option<Hotkey>,
+    /// Starts and ends the layout editor. Default: Ctrl+Shift+E.
+    pub edit_hotkey: Option<Hotkey>,
     /// Open at the first [`Inspector::frame`]. Default: when
     /// `RF_INSPECTOR` is `open`, `window` or `panel`.
     pub open_at_start: bool,
@@ -118,6 +132,7 @@ impl Options {
             enabled: env != "0" && (ui.is_debug() || asked("RF_INSPECT") || asked("RF_INSPECTOR")),
             pick_hotkey: Some(Hotkey::ctrl_shift('c')),
             hotkey: Some(Hotkey::ctrl_shift('i')),
+            edit_hotkey: Some(Hotkey::ctrl_shift('e')),
             open_at_start: matches!(&*env, "open" | "window" | "panel"),
             mode: Mode::from_env_value(&env),
         }
@@ -204,6 +219,28 @@ impl Inspector {
     /// True while the next click in the app picks a node.
     pub fn is_picking(&self) -> bool {
         self.agent.pick_mode()
+    }
+
+    /// True while the layout editor is on: the pointer in the app edits.
+    pub fn is_editing(&self) -> bool {
+        self.agent.editing()
+    }
+
+    /// Start or end the layout editor (`Editor.enable`, `Editor.disable`):
+    /// the app goes into editor mode and the pointer in it selects,
+    /// resizes and moves elements; ending puts the app back into the mode
+    /// it had. Starting opens the inspector's panel. Unsaved changes and
+    /// the undo steps stay when it ends.
+    pub fn set_editing(&mut self, app: &mut Ui, on: bool) {
+        if !self.options.enabled || on == self.agent.editing() {
+            return;
+        }
+        self.agent.set_editing(app, on);
+        if on && !self.place.open {
+            let _ = self.open(app);
+        }
+        self.view.dirty = true;
+        self.place.app_redraw = true;
     }
 
     /// The trace lane of the inspector's work, made when first needed.
@@ -345,6 +382,11 @@ impl Inspector {
             debug_assert!(toggled.is_ok(), "inspector: {toggled:?}");
             return true;
         }
+        if self.options.edit_hotkey.as_ref().is_some_and(|h| h.is_pressed(input)) {
+            let on = !self.agent.editing();
+            self.set_editing(app, on);
+            return true;
+        }
         let lane = self.lane.clone();
         // over the app: input over the panel is the panel's, also while picking
         if self.place.open && self.place.mode() == Mode::Overlay
@@ -352,7 +394,11 @@ impl Inspector {
         {
             tool_scope!(lane, "inspector.input");
             if self.router.wants(false, own, app, input) {
-                if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && own.editing().is_none() {
+                // (the pointer is over the panel: nothing is under it in the app)
+                if matches!(input, Input::PointerMove { .. }) {
+                    self.agent.edit_event(app, &Input::PointerLeave);
+                }
+                if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && own.editing().is_none() && !self.agent.editing() {
                     self.close(app);
                     return true;
                 }
@@ -369,6 +415,12 @@ impl Inspector {
         {
             return false;
         }
+        // the layout editor: the pointer and the keys edit the app
+        if self.agent.editing() {
+            let used = self.agent.edit_event(app, input);
+            self.place.app_redraw |= used;
+            return used;
+        }
         // (a pick of the app's own nodes: what is marked and what is selected)
         self.agent.pick_event(app, input)
     }
@@ -376,6 +428,8 @@ impl Inspector {
     /// After input went to the UI the panel is in: do what its actions ask
     /// for, and mark the node of the tree row under the pointer.
     fn after_input(&mut self, app: &mut Ui, commands: Vec<view::Command>, hovered: Option<u64>) {
+        // (what the panel did to the app shows in the app's next frame)
+        self.place.app_redraw |= self.agent.editing() && !commands.is_empty();
         if self.view.run(&mut self.agent, &mut self.place, app, commands) {
             self.close(app);
         } else {
@@ -448,8 +502,14 @@ impl Inspector {
     /// to date with the app. Returns true when the app's window must be
     /// drawn again. One branch while the inspector is off or closed.
     pub fn frame(&mut self, app: &mut Ui) -> bool {
-        if !self.options.enabled || (!self.place.open && !self.options.open_at_start && !self.agent.pick_mode() && self.view.pick_seen == self.agent.versions(app).pick) {
+        if !self.options.enabled || (!self.place.open && !self.options.open_at_start && !self.agent.pick_mode() && !self.agent.editing() && self.view.pick_seen == self.agent.versions(app).pick) {
             return std::mem::take(&mut self.place.app_redraw);
+        }
+        if self.agent.editing() {
+            // the handles follow the layout; the docked panel is not edited
+            let skip = self.outer().filter(|_| self.is_docked() && self.place.open);
+            self.agent.set_edit_skip(skip);
+            self.agent.edit_frame(app);
         }
         if std::mem::take(&mut self.options.open_at_start) {
             let opened = self.open(app);

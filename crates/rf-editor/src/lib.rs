@@ -24,7 +24,7 @@
 //! ```
 //! use renderfi::{Mode, Ui};
 //! let mut ui = Ui::new();
-//! ui.set_mode(Mode::Editor); // keeps source positions and the text of markup
+//! ui.set_mode(Mode::Editor); // (debug mode too) keeps source positions and the text of markup
 //! let root = ui.load_markup("<box id=\"page\">\n  <text>One</text>\n</box>").unwrap();
 //! ui.set_root(root).unwrap();
 //! let mut editor = rf_editor::Editor::new();

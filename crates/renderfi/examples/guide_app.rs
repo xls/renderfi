@@ -145,6 +145,11 @@ impl App {
                 if pressed && mods.command() && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
                     return false;
                 }
+                // F2: the layout editor on or off (Ctrl+Shift+E does the same in every app with the tools).
+                if pressed && key == pf::Key::F(2) {
+                    self.tools.set_editing(ui, !self.tools.is_editing());
+                    return true;
+                }
                 match map_key(&key) {
                     Some(k) => self.widgets.input(ui, Input::Key { key: k, pressed, mods: map_mods(mods) }),
                     None => Vec::new(),

@@ -80,7 +80,7 @@ pub fn handles(ui: &Ui, node: NodeId) -> Vec<Handle> {
     add(HandleKind::Height, square(r.x + r.width / 2.0, bottom, SIZE));
     // padding on the content box's edges at a third, margin on the margin
     // box's edges at two thirds: they do not cover the size handles
-    if r.width >= 3.0 * SIZE && r.height >= 3.0 * SIZE {
+    if r.width >= 6.0 * SIZE && r.height >= 4.0 * SIZE {
         let on = |r: Rect, part: f32| [(r.x + r.width * part, r.y), (r.x + r.width, r.y + r.height * part), (r.x + r.width * part, r.y + r.height), (r.x, r.y + r.height * part)];
         for (side, (x, y)) in on(b.content, 1.0 / 3.0).into_iter().enumerate() {
             add(HandleKind::Padding(side), square(x, y, SIZE - 2.0));

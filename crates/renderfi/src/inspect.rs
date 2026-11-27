@@ -31,9 +31,11 @@ pub(crate) struct ToolState {
     positions: Option<bool>,
     /// The markup node each UI node was built from: (document, node index).
     sources: FastMap<NodeId, (Arc<Document>, u32)>,
-    /// Editor mode: the text of markup that has no file, by document, so
-    /// that an editor can change it and write it out.
+    /// With source positions: the text of markup that has no file, by
+    /// document, so that an editor can change it and write it out. Equal
+    /// texts (the parts of a widget, built many times) are kept once.
     texts: FastMap<u64, Arc<str>>,
+    text_pool: FastMap<u64, Arc<str>>,
     edits: Vec<StyleEdit>,
     next_edit: u32,
     /// Grows whenever the style index is made again (sheets or edits changed).
@@ -246,7 +248,7 @@ impl Ui {
         self.tools.positions = Some(on);
         if !on {
             self.tools.sources = FastMap::default();
-            self.tools.texts = FastMap::default();
+            (self.tools.texts, self.tools.text_pool) = Default::default();
         }
     }
 
@@ -270,6 +272,7 @@ impl Ui {
             if !self.tools.texts.is_empty() {
                 let live: rf_util::FastSet<u64> = sources.values().map(|(d, _)| Arc::as_ptr(d) as u64).collect();
                 self.tools.texts.retain(|d, _| live.contains(d));
+                self.tools.text_pool.retain(|_, t| Arc::strong_count(t) > 1);
             }
         }
     }
@@ -290,16 +293,22 @@ impl Ui {
         Some(NodeSource { file: doc.file_of(i).map(str::to_string), line: m.pos.line, column: m.pos.col, span: spans.nodes.get(i).copied(), attrs, doc: Arc::as_ptr(doc) as u64 })
     }
 
-    /// Editor mode: keep the text of markup that has no file.
+    /// With source positions: keep the text of markup that has no file.
     pub(crate) fn note_markup_text(&mut self, doc: &Arc<Document>, src: &str, file: Option<&str>) {
-        if file.is_none() && doc.spans.is_some() && self.ctx.mode().is_editor() {
-            self.tools.texts.insert(Arc::as_ptr(doc) as u64, Arc::from(src));
+        if file.is_none() && doc.spans.is_some() {
+            use std::hash::{Hash, Hasher};
+            let mut h = rf_util::FastHasher::default();
+            src.hash(&mut h);
+            let text = self.tools.text_pool.entry(h.finish()).or_insert_with(|| Arc::from(src));
+            // (two texts with one hash: the newer one is kept on its own)
+            let text = if **text == *src { text.clone() } else { Arc::from(src) };
+            self.tools.texts.insert(Arc::as_ptr(doc) as u64, text);
         }
     }
 
     /// The text of the markup `node` came from, when the markup was given
-    /// as text in code (no file) while the app was in editor mode. The
-    /// spans of [`Ui::node_source`] count in it.
+    /// as text in code (no file) while source positions were kept (debug
+    /// and editor mode). The spans of [`Ui::node_source`] count in it.
     pub fn markup_text(&self, node: NodeId) -> Option<Arc<str>> {
         let (doc, _) = self.tools.sources.get(&node)?;
         self.tools.texts.get(&(Arc::as_ptr(doc) as u64)).cloned()

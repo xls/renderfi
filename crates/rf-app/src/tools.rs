@@ -16,8 +16,9 @@ const WINDOW_FRAME: Duration = Duration::from_micros(16_667);
 
 /// The developer tools of an app's main window: the profiler
 /// (Ctrl+Shift+P), the inspector (Ctrl+Shift+C picks an element,
-/// Ctrl+Shift+I shows and hides it) and the inspection protocol for
-/// outside tools such as `rf-inspect`. Each tool is shown over the
+/// Ctrl+Shift+I shows and hides it), the layout editor (Ctrl+Shift+E,
+/// [`ToolHost::set_editing`]) and the inspection protocol for outside
+/// tools such as `rf-inspect`. Each tool is shown over the
 /// window, in a panel of the app, or in a top-level window of its own
 /// ([`Mode`]); the own windows share the app's GPU device and fonts and
 /// are made and dropped here as a tool moves. In the app's loop:
@@ -280,6 +281,20 @@ impl ToolHost {
         self.inspector.agent.app = name.to_string();
     }
 
+    /// Start or end the layout editor (an app's "Edit Layout" menu item;
+    /// Ctrl+Shift+E does the same). The app goes into editor mode: the
+    /// pointer in its window selects, resizes and moves elements, and the
+    /// inspector's panel has the palette, the properties and the diff with
+    /// Save. Ending it puts the app back into the mode it had.
+    pub fn set_editing(&mut self, ui: &mut Ui, on: bool) {
+        self.inspector.set_editing(ui, on);
+    }
+
+    /// True while the layout editor is on.
+    pub fn is_editing(&self) -> bool {
+        self.inspector.is_editing()
+    }
+
     /// The profiler's own window, while it is open.
     pub fn window(&self) -> Option<&pf::Window> {
         self.windows[0].as_ref().map(|w| &w.window)
@@ -368,7 +383,7 @@ impl ToolHost {
             // an app that does not pass its events through `events`: the input goes to the UI directly
             if !self.injects {
                 for input in agent.take_inputs() {
-                    if !agent.pick_event(ui, &input) {
+                    if !agent.pick_event(ui, &input) && !agent.edit_event(ui, &input) {
                         drop(ui.input(input));
                     }
                 }
