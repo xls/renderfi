@@ -281,3 +281,30 @@ fn without_a_virtual_clock_headless_windows_are_not_paced() {
     assert!(app.win.timeout().is_some_and(|t| t <= Duration::from_millis(17)));
     assert_eq!(app.turn(), (0, true), "and a draw is never refused");
 }
+
+#[test]
+fn the_profiler_gets_the_frames_and_their_numbers() {
+    rf_trace::set_enabled(true);
+    let mut collector = rf_trace::Collector::new(60.0);
+    collector.skip();
+    let mut app = App::open(options(false), true);
+    app.set_wide(true);
+    for _ in 0..10 {
+        app.frame();
+    }
+    app.platform.advance_clock(FRAME * 3); // two display frames are missed
+    app.turn();
+    collector.collect();
+    let c = collector.capture();
+    // (other tests of this file record too: this test's lane is one of them)
+    let lanes: Vec<_> = c.threads.iter().filter(|t| t.name == "frame clock").collect();
+    assert!(!lanes.is_empty(), "the lane of the frame clock");
+    assert!(lanes.iter().all(|l| l.kind == rf_trace::LaneKind::Tool), "not the app's work");
+    let names: Vec<&str> = lanes.iter().flat_map(|l| l.rows[0].iter()).map(|z| c.name(z.name)).collect();
+    assert!(names.iter().filter(|n| **n == "frame").count() >= 11, "{names:?}");
+    assert!(names.contains(&"to screen"));
+    for counter in ["frame interval ms", "frame work ms", "frame slack ms", "frames missed (total)"] {
+        assert!(c.counters.iter().any(|t| c.name(t.name) == counter && !t.samples.is_empty()), "the counter {counter}");
+    }
+    assert!(c.events.iter().any(|e| c.name(e.name) == "frames missed" && e.value == 2.0), "the missed frames are an event");
+}

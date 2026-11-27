@@ -44,6 +44,20 @@
 //! - Numbers for the profiler and the `RF_SHOW_FPS` overlay
 //!   ([`FrameStats`]).
 //!
+//! # In the profiler
+//!
+//! While the profiler records, each drawn frame is on the lane "frame
+//! clock": a zone `frame` from the frame event to the present, and after
+//! it a zone `to screen` from there to the predicted time on the screen
+//! (or to the next frame's start, when that comes first), so a frame that
+//! waits long for the display is easy to see. The
+//! counters draw as graphs: `frame interval ms`, `frame work ms`, `frame
+//! slack ms` (how long before its display frame the frame was done),
+//! `input latency ms` (input to the predicted time), and where the window
+//! system reports shown frames `present error ms` (shown minus predicted)
+//! and `input to screen ms`. `frames missed` is an event with the count,
+//! and `frames missed (total)` a counter.
+//!
 //! [`AppWindow`](crate::AppWindow) has a clock inside; apps with their own
 //! loop keep one per window.
 //!
@@ -117,6 +131,10 @@ pub struct FrameClock {
     /// When the display said the last frame was shown (`Event::Presented`).
     /// While it tells, missed frames are counted from its times.
     last_shown: Option<Instant>,
+    /// The profiler lane "frame clock", once the profiler recorded a frame.
+    lane: Option<rf_trace::Lane>,
+    /// The last frame's present and its predicted time, for its zone.
+    last_way: Option<(Instant, Instant)>,
     stats: FrameStats,
 }
 
@@ -293,6 +311,17 @@ impl FrameClock {
         }
         self.drawn.push_back(Drawn { frame, predicted: time.present, input_at, follows });
         if rf_trace::enabled() {
+            // the frame on its lane: its work, then its way to the screen
+            let lane = self.lane.get_or_insert_with(|| rf_trace::Lane::new("frame clock", rf_trace::LaneKind::Tool));
+            let (trace_now, started) = (rf_trace::now_ns(), self.started.unwrap_or(now));
+            let at = |t: Instant| if t >= now { trace_now + (t - now).as_nanos() as u64 } else { trace_now.saturating_sub((now - t).as_nanos() as u64) };
+            // (the way of the frame before ends where this frame starts:
+            // zones of a lane do not overlap)
+            if let Some((done, predicted)) = self.last_way.take().filter(|(done, _)| *done < started) {
+                lane.zone(rf_trace::site!("to screen"), at(done), at(predicted.min(started)), 0);
+            }
+            lane.zone(rf_trace::site!("frame"), at(started), trace_now, 0);
+            self.last_way = Some((now, time.present));
             let ms = |d: Duration| d.as_secs_f64() * 1e3;
             rf_trace::counter!("frame interval ms", ms(time.interval));
             rf_trace::counter!("frames missed (total)", s.missed);
