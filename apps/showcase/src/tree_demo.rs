@@ -28,7 +28,8 @@ const FILES: &[(&str, &str, u32, f64)] = &[
 
 fn add_file(m: &mut TreeModel, parent: ItemId, (name, kind, size, up): (&str, &str, u32, f64)) {
     let id = m.add_kind(Some(parent), name, kind);
-    m.item_mut(id).icon = if kind == "image" { "rf-eye" } else { "rf-right" }.into();
+    // (a file icon: an arrow would look like the button that opens a folder)
+    m.item_mut(id).icon = if kind == "image" { "rf-image" } else { "rf-file" }.into();
     m.set_field(id, "size", format!("{size} kB"));
     m.set_field(id, "upload", up);
 }

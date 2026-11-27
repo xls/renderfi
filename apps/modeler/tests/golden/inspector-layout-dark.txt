@@ -14,7 +14,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text .ins-detach-text [1315 10.5 40x15] text="Detach"
       box .ins-btn .ins-close [1369 7 22x22] label="Close the inspector" on-click="rf-inspector:close" role=button
         text [1375 8 10x20] text="×"
-    box .ins-tree [981 35 418x334.8] label="Elements" role=tree
+    box .ins-tree [981 35 418x326.4] label="Elements" role=tree
       box #ins-r0 .ins-row [981 39 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 4 role=treeitem
         box #ins-r1 .ins-arrow [985 39 14x18] on-click="rf-inspector:do"
           svg [988 44 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0.5 2h7l-3.5 4.5z\" fill=\"#9aa0aa\"/></svg>"
@@ -138,95 +138,99 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           svg [1000 458 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
         text .ins-tag [1011 455 20x14] text="box"
         text .ins-class [1031 455 66x14] text=".statusbar"
-    box .ins-rule-line [981 369.8 418x1]
-    box .ins-tabs [981 370.8 418x26] role=tablist
-      box #ins-r48 .ins-tab [985 373.8 41x20] on-click="rf-inspector:do" role=tab
-        text [989 376.3 33x15] text="Styles"
-      box #ins-r49 .ins-tab [1027 373.8 68x20] on-click="rf-inspector:do" role=tab
-        text [1031 376.3 60x15] text="Computed"
-      box #ins-r50 .ins-tab .on [1096 373.8 47x20] on-click="rf-inspector:do" role=tab
-        text [1100 376.3 39x15] text="Layout"
-      box #ins-r51 .ins-tab [1144 373.8 46x20] on-click="rf-inspector:do" role=tab
-        text [1148 376.3 38x15] text="Access"
-      box #ins-r52 .ins-tab [1191 373.8 41x20] on-click="rf-inspector:do" role=tab
-        text [1195 376.3 33x15] text="Props"
-      box #ins-r53 .ins-tab [1233 373.8 36x20] on-click="rf-inspector:do" role=tab
-        text [1237 376.3 28x15] text="Lang"
-      box #ins-r54 .ins-tab [1270 373.8 58x20] on-click="rf-inspector:do" role=tab
-        text [1274 376.3 50x15] text="Changes"
-    box .ins-panel [981 396.8 418x502.2]
-      box .ins-box .margin [991 408.8 398x165]
-        text .ins-box-name [1000 411.8 33x12] text="margin"
-        text .ins-box-num [1182 423.8 16x14] text="0"
-        box .ins-box-row [1070 437.8 240x119]
-          text .ins-box-num [1070 490.3 16x14] text="0"
-          box .ins-box .border [1092 437.8 196x119]
-            text .ins-box-name [1101 440.8 33x12] text="border"
-            text .ins-box-num [1182 452.8 16x14] text="1"
-            box .ins-box-row [1101 466.8 178x73]
-              text .ins-box-num [1101 496.3 16x14] text="1"
-              box .ins-box .padding [1123 466.8 134x73]
-                text .ins-box-name [1132 469.8 38x12] text="padding"
-                text .ins-box-num [1182 481.8 16x14] text="4"
-                box .ins-box-row [1132 495.8 116x27]
-                  text .ins-box-num [1132 502.3 16x14] text="10"
-                  box .ins-box .content [1154 495.8 72x27]
-                    text [1169 502.8 42x13] text="34 x 15"
-                  text .ins-box-num [1232 502.3 16x14] text="10"
-                text .ins-box-num [1182 522.8 16x14] text="4"
-              text .ins-box-num [1263 496.3 16x14] text="1"
-            text .ins-box-num [1182 539.8 16x14] text="1"
-          text .ins-box-num [1294 490.3 16x14] text="0"
-        text .ins-box-num [1182 556.8 16x14] text="0"
-      box .ins-actions [981 579.8 418x34]
-        box #ins-r55 .ins-btn [991 585.8 128x22] on-click="rf-inspector:do" role=button
-          text [999 589.3 112x15] text="Keep the overlay on"
-      text .ins-head [981 613.8 418x22] text="Flex and grid"
-      box .ins-kv [981 635.8 418x20]
-        text .ins-key [991 638.8 150x14] text="display"
-        text .ins-val [1149 638.8 240x14] text="flex"
-      box .ins-kv [981 655.8 418x20]
-        text .ins-key [991 658.8 150x14] text="position"
-        text .ins-val [1149 658.8 240x14] text="relative"
-      box .ins-kv [981 675.8 418x20]
-        text .ins-key [991 678.8 150x14] text="flex-direction"
-        text .ins-val [1149 678.8 240x14] text="row"
-      box .ins-kv [981 695.8 418x20]
-        text .ins-key [991 698.8 150x14] text="flex-wrap"
-        text .ins-val [1149 698.8 240x14] text="nowrap"
-      box .ins-kv [981 715.8 418x20]
-        text .ins-key [991 718.8 150x14] text="justify-content"
-        text .ins-val [1149 718.8 240x14] text="center"
-      box .ins-kv [981 735.8 418x20]
-        text .ins-key [991 738.8 150x14] text="align-items"
-        text .ins-val [1149 738.8 240x14] text="center"
-      box .ins-kv [981 755.8 418x20]
-        text .ins-key [991 758.8 150x14] text="align-self"
-        text .ins-val [1149 758.8 240x14] text="auto"
-      box .ins-kv [981 775.8 418x20]
-        text .ins-key [991 778.8 150x14] text="flex-grow"
-        text .ins-val [1149 778.8 240x14] text="0"
-      box .ins-kv [981 795.8 418x20]
-        text .ins-key [991 798.8 150x14] text="flex-shrink"
-        text .ins-val [1149 798.8 240x14] text="0"
-      box .ins-kv [981 815.8 418x20]
-        text .ins-key [991 818.8 150x14] text="flex-basis"
-        text .ins-val [1149 818.8 240x14] text="auto"
-      box .ins-kv [981 835.8 418x20]
-        text .ins-key [991 838.8 150x14] text="gap"
-        text .ins-val [1149 838.8 240x14] text="4"
-      box .ins-kv [981 855.8 418x20]
-        text .ins-key [991 858.8 150x14] text="grid-template-columns"
-        text .ins-val [1149 858.8 240x14] text=""
-      box .ins-kv [981 875.8 418x20]
-        text .ins-key [991 878.8 150x14] text="grid-template-rows"
-        text .ins-val [1149 878.8 240x14] text=""
-      box .ins-kv [981 895.8 418x20]
-        text .ins-key [991 898.8 150x14] text="grid-column"
-        text .ins-val [1149 898.8 240x14] text="auto"
-      box .ins-kv [981 915.8 418x20]
-        text .ins-key [991 918.8 150x14] text="grid-row"
-        text .ins-val [1149 918.8 240x14] text="auto"
-      box .ins-kv [981 935.8 418x20]
-        text .ins-key [991 938.8 150x14] text="overflow"
-        text .ins-val [1149 938.8 240x14] text="visible"
+    box .ins-rule-line [981 361.4 418x1]
+    box .ins-tabs [981 362.4 418x47] role=tablist
+      box #ins-r48 .ins-tab [985 365.4 41x20] on-click="rf-inspector:do" role=tab
+        text [989 367.9 33x15] text="Styles"
+      box #ins-r49 .ins-tab [1027 365.4 68x20] on-click="rf-inspector:do" role=tab
+        text [1031 367.9 60x15] text="Computed"
+      box #ins-r50 .ins-tab .on [1096 365.4 47x20] on-click="rf-inspector:do" role=tab
+        text [1100 367.9 39x15] text="Layout"
+      box #ins-r51 .ins-tab [1144 365.4 46x20] on-click="rf-inspector:do" role=tab
+        text [1148 367.9 38x15] text="Access"
+      box #ins-r52 .ins-tab [1191 365.4 41x20] on-click="rf-inspector:do" role=tab
+        text [1195 367.9 33x15] text="Props"
+      box #ins-r53 .ins-tab [1233 365.4 36x20] on-click="rf-inspector:do" role=tab
+        text [1237 367.9 28x15] text="Lang"
+      box #ins-r54 .ins-tab [1270 365.4 58x20] on-click="rf-inspector:do" role=tab
+        text [1274 367.9 50x15] text="Changes"
+      box #ins-r55 .ins-tab [985 386.4 72x20] on-click="rf-inspector:do" role=tab
+        text [989 388.9 64x15] text="Animations"
+      box #ins-r56 .ins-tab [1058 386.4 54x20] on-click="rf-inspector:do" role=tab
+        text [1062 388.9 46x15] text="Console"
+    box .ins-panel [981 409.4 418x489.6]
+      box .ins-box .margin [991 421.4 398x165]
+        text .ins-box-name [1000 424.4 33x12] text="margin"
+        text .ins-box-num [1182 436.4 16x14] text="0"
+        box .ins-box-row [1070 450.4 240x119]
+          text .ins-box-num [1070 502.9 16x14] text="0"
+          box .ins-box .border [1092 450.4 196x119]
+            text .ins-box-name [1101 453.4 33x12] text="border"
+            text .ins-box-num [1182 465.4 16x14] text="1"
+            box .ins-box-row [1101 479.4 178x73]
+              text .ins-box-num [1101 508.9 16x14] text="1"
+              box .ins-box .padding [1123 479.4 134x73]
+                text .ins-box-name [1132 482.4 38x12] text="padding"
+                text .ins-box-num [1182 494.4 16x14] text="4"
+                box .ins-box-row [1132 508.4 116x27]
+                  text .ins-box-num [1132 514.9 16x14] text="10"
+                  box .ins-box .content [1154 508.4 72x27]
+                    text [1169 515.4 42x13] text="34 x 15"
+                  text .ins-box-num [1232 514.9 16x14] text="10"
+                text .ins-box-num [1182 535.4 16x14] text="4"
+              text .ins-box-num [1263 508.9 16x14] text="1"
+            text .ins-box-num [1182 552.4 16x14] text="1"
+          text .ins-box-num [1294 502.9 16x14] text="0"
+        text .ins-box-num [1182 569.4 16x14] text="0"
+      box .ins-actions [981 592.4 418x34]
+        box #ins-r57 .ins-btn [991 598.4 128x22] on-click="rf-inspector:do" role=button
+          text [999 601.9 112x15] text="Keep the overlay on"
+      text .ins-head [981 626.4 418x22] text="Flex and grid"
+      box .ins-kv [981 648.4 418x20]
+        text .ins-key [991 651.4 150x14] text="display"
+        text .ins-val [1149 651.4 240x14] text="flex"
+      box .ins-kv [981 668.4 418x20]
+        text .ins-key [991 671.4 150x14] text="position"
+        text .ins-val [1149 671.4 240x14] text="relative"
+      box .ins-kv [981 688.4 418x20]
+        text .ins-key [991 691.4 150x14] text="flex-direction"
+        text .ins-val [1149 691.4 240x14] text="row"
+      box .ins-kv [981 708.4 418x20]
+        text .ins-key [991 711.4 150x14] text="flex-wrap"
+        text .ins-val [1149 711.4 240x14] text="nowrap"
+      box .ins-kv [981 728.4 418x20]
+        text .ins-key [991 731.4 150x14] text="justify-content"
+        text .ins-val [1149 731.4 240x14] text="center"
+      box .ins-kv [981 748.4 418x20]
+        text .ins-key [991 751.4 150x14] text="align-items"
+        text .ins-val [1149 751.4 240x14] text="center"
+      box .ins-kv [981 768.4 418x20]
+        text .ins-key [991 771.4 150x14] text="align-self"
+        text .ins-val [1149 771.4 240x14] text="auto"
+      box .ins-kv [981 788.4 418x20]
+        text .ins-key [991 791.4 150x14] text="flex-grow"
+        text .ins-val [1149 791.4 240x14] text="0"
+      box .ins-kv [981 808.4 418x20]
+        text .ins-key [991 811.4 150x14] text="flex-shrink"
+        text .ins-val [1149 811.4 240x14] text="0"
+      box .ins-kv [981 828.4 418x20]
+        text .ins-key [991 831.4 150x14] text="flex-basis"
+        text .ins-val [1149 831.4 240x14] text="auto"
+      box .ins-kv [981 848.4 418x20]
+        text .ins-key [991 851.4 150x14] text="gap"
+        text .ins-val [1149 851.4 240x14] text="4"
+      box .ins-kv [981 868.4 418x20]
+        text .ins-key [991 871.4 150x14] text="grid-template-columns"
+        text .ins-val [1149 871.4 240x14] text=""
+      box .ins-kv [981 888.4 418x20]
+        text .ins-key [991 891.4 150x14] text="grid-template-rows"
+        text .ins-val [1149 891.4 240x14] text=""
+      box .ins-kv [981 908.4 418x20]
+        text .ins-key [991 911.4 150x14] text="grid-column"
+        text .ins-val [1149 911.4 240x14] text="auto"
+      box .ins-kv [981 928.4 418x20]
+        text .ins-key [991 931.4 150x14] text="grid-row"
+        text .ins-val [1149 931.4 240x14] text="auto"
+      box .ins-kv [981 948.4 418x20]
+        text .ins-key [991 951.4 150x14] text="overflow"
+        text .ins-val [1149 951.4 240x14] text="visible"

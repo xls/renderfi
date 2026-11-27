@@ -60,7 +60,7 @@ mod vectors;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
-pub use animate::Easing;
+pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
@@ -85,6 +85,8 @@ pub use material::Material;
 pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState, Picked};
 /// The clock: `Instant` that also works in a browser.
 pub use rf_util::time;
+/// The log hook: tools listen, the app and the library write lines (`log_info!` ...).
+pub use rf_util::{log, log_debug, log_error, log_info, log_warn};
 #[cfg(not(target_arch = "wasm32"))]
 pub use rf_render::FatmapRenderer;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
@@ -182,6 +184,9 @@ pub struct Ui {
     started: rf_util::time::Instant,
     /// The time of the frame being made, on the UI clock (`set_present_time`).
     present_time: f64,
+    /// The animation clock once a tool slowed it down, paused or moved it
+    /// (animate.rs); `None`: animations run on the UI clock.
+    anim_clock: Option<animate::TimeScale>,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
@@ -241,6 +246,7 @@ impl Ui {
             fixed_time: None,
             started: rf_util::time::Instant::now(),
             present_time: 0.0,
+            anim_clock: None,
             rendered: None,
             native: Default::default(),
             schemas: Default::default(),
@@ -718,7 +724,7 @@ impl Ui {
             language: self.languages.active_table(),
             vectors: &self.vectors,
             images: &self.images,
-            now: self.now(),
+            now: self.animation_time(),
             keyframes: &self.keyframes,
             ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),
             native: self.native.get_mut().active().then_some(&self.native),
@@ -802,7 +808,8 @@ impl Ui {
     /// True while a transition runs, a scroll container moves by itself
     /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
+        // (a clock a tool paused moves nothing: the loop may sleep)
+        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
     }
 
     /// Layout of a node from the last update (absolute border box, not

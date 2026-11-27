@@ -19,7 +19,8 @@ use renderfi::style::{FontFamily, TextStyle};
 use renderfi::{Atom, PointerButton, TypeId, Ui, Value};
 use std::ffi::{c_char, c_void};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 const WIDGET_MAGIC: u64 = 0x7266_7769_6467_3031; // "rfwidg01"
 const PAINTER_MAGIC: u64 = 0x7266_7061_696e_3031; // "rfpain01"
@@ -45,6 +46,8 @@ struct WidgetHandle {
     layouts: Vec<Box<TextHandle>>,
     /// What rfWidgetSetPartError said (the setPart callback).
     error: Option<String>,
+    /// What rfWidgetFail said.
+    failed: Option<String>,
 }
 
 /// What an `RfTextLayout` handle points at.
@@ -93,9 +96,39 @@ struct Table(RfNativeWidgetInfo, RfNativeWidgetInspectInfo);
 unsafe impl Send for Table {}
 unsafe impl Sync for Table {}
 
+/// The callbacks of one C native widget type, shared by its instances.
+/// Registering the type again replaces the table for every instance
+/// (hot reload); a removed owner retires it. Instances look at the
+/// generation (one atomic load per callback) and copy the table when it moved.
+pub(crate) struct TypeCell {
+    table: std::sync::Mutex<Table>,
+    generation: AtomicU32,
+    retired: AtomicBool,
+    budget_us: AtomicU32,
+    owner: AtomicU64,
+    name: String,
+}
+
+impl TypeCell {
+    pub(crate) fn retire(&self) {
+        self.retired.store(true, Ordering::Relaxed);
+    }
+    pub(crate) fn owner(&self) -> RfOwner {
+        self.owner.load(Ordering::Relaxed)
+    }
+    pub(crate) fn set_budget(&self, microseconds: u32) {
+        self.budget_us.store(microseconds, Ordering::Relaxed);
+    }
+}
+
 /// One C widget instance.
 struct CWidget {
-    table: Table,
+    /// A copy of the type's table, as of generation `seen`.
+    table: Cell<Table>,
+    cell: Arc<TypeCell>,
+    seen: Cell<u32>,
+    /// rfWidgetFail was called: no more callbacks until the type is registered again.
+    failed: Cell<bool>,
     instance: *mut c_void,
     /// Counts running callbacks of the context (see `CContext::busy`).
     busy: Arc<AtomicU32>,
@@ -128,16 +161,48 @@ impl Drop for Busy<'_> {
 }
 
 impl CWidget {
-    /// Run `f` with an `RfWidget` handle for `cx`.
-    fn with_handle<R>(&self, cx: &WidgetCx, writable: bool, f: impl FnOnce(RfWidget) -> R) -> R {
-        self.with_handle_error(cx, writable, f).0
+    /// The callbacks to call, or None when the widget failed or its type
+    /// was retired (then it gets no callbacks).
+    fn table(&self) -> Option<Table> {
+        let generation = self.cell.generation.load(Ordering::Acquire);
+        if generation != self.seen.get() {
+            self.table.set(*self.cell.table.lock().unwrap_or_else(|e| e.into_inner()));
+            self.seen.set(generation);
+            self.failed.set(false); // registered again: another try
+        }
+        (!self.failed.get() && !self.cell.retired.load(Ordering::Relaxed)).then(|| self.table.get())
+    }
+
+    /// Run `f` with an `RfWidget` handle for `cx`. `what` names the callback in diagnostics.
+    fn with_handle<R>(&self, cx: &WidgetCx, writable: bool, what: &str, f: impl FnOnce(RfWidget) -> R) -> R {
+        self.with_handle_error(cx, writable, what, f).0
     }
 
     /// Like `with_handle`, and what the callback gave rfWidgetSetPartError.
-    fn with_handle_error<R>(&self, cx: &WidgetCx, writable: bool, f: impl FnOnce(RfWidget) -> R) -> (R, Option<String>) {
-        let _busy = Busy::enter(&self.busy);
-        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new(), layouts: Vec::new(), error: None };
-        let r = f(&mut h as *mut WidgetHandle as RfWidget);
+    /// A failure (rfWidgetFail) and a callback over its owner's time budget
+    /// become diagnostics.
+    fn with_handle_error<R>(&self, cx: &WidgetCx, writable: bool, what: &str, f: impl FnOnce(RfWidget) -> R) -> (R, Option<String>) {
+        let budget = self.cell.budget_us.load(Ordering::Relaxed);
+        let start = (budget != 0).then(std::time::Instant::now);
+        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new(), layouts: Vec::new(), error: None, failed: None };
+        let r = {
+            let _busy = Busy::enter(&self.busy);
+            f(&mut h as *mut WidgetHandle as RfWidget)
+        };
+        let late = start.map(|s| s.elapsed()).filter(|t| t.as_micros() > budget as u128);
+        if h.failed.is_some() || late.is_some() {
+            let c = unsafe { crate::ctx_ref(self.context as RfContext) }.expect("the context outlives its widgets");
+            let p = crate::owner::plugins(c);
+            let (owner, node) = (self.cell.owner(), cx.node().0);
+            let ty = cx.context().node(cx.node()).map_or(0, |n| n.ty.0);
+            if let Some(why) = h.failed.take() {
+                self.failed.set(true);
+                p.report(RF_SEVERITY_ERROR, owner, node, ty, format!("{} {what} failed: {why}", self.cell.name));
+            }
+            if let Some(t) = late {
+                p.report(RF_SEVERITY_WARNING, owner, node, ty, format!("{} {what} took {} us (budget {budget} us)", self.cell.name, t.as_micros()));
+            }
+        }
         (r, h.error.take())
     }
 }
@@ -166,20 +231,20 @@ fn button_to_c(b: PointerButton) -> u32 {
 
 impl NativeWidget for CWidget {
     fn measure(&mut self, cx: &mut WidgetCx, available: Size) -> Option<Size> {
-        let f = self.table.0.measure?;
+        let f = self.table()?.0.measure?;
         let (mut w, mut h) = (0.0f32, 0.0f32);
-        let has = self.with_handle(cx, true, |handle| unsafe { f(self.instance, handle, available.width, available.height, &mut w, &mut h) });
+        let has = self.with_handle(cx, true, "measure", |handle| unsafe { f(self.instance, handle, available.width, available.height, &mut w, &mut h) });
         (has != 0).then_some(Size::new(w, h))
     }
 
     fn paint(&mut self, cx: &mut WidgetCx, painter: &mut Painter) {
-        let Some(f) = self.table.0.paint else { return };
+        let Some(f) = self.table().and_then(|t| t.0.paint) else { return };
         let mut p = PainterHandle { magic: PAINTER_MAGIC, painter: std::ptr::from_mut(painter).cast::<Painter<'static>>(), text: cx.text_style() };
-        self.with_handle(cx, true, |handle| unsafe { f(self.instance, handle, &mut p as *mut PainterHandle as RfPainter) });
+        self.with_handle(cx, true, "paint", |handle| unsafe { f(self.instance, handle, &mut p as *mut PainterHandle as RfPainter) });
     }
 
     fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
-        let Some(f) = self.table.0.event else { return Handled::No };
+        let Some(f) = self.table().and_then(|t| t.0.event) else { return Handled::No };
         let text = |ty, t: &str| RfWidgetEvent { text: t.as_ptr() as *const c_char, textLength: t.len(), ..empty_event(ty) };
         let e = match event {
             Event::PointerDown { x, y, button, mods } => RfWidgetEvent { x: *x, y: *y, button: button_to_c(*button), modifiers: mods_to_c(mods), ..empty_event(RF_WIDGET_EVENT_POINTER_DOWN) },
@@ -207,12 +272,12 @@ impl NativeWidget for CWidget {
             // (C widgets cannot describe parts with a number yet: no part has one)
             Event::AccessSetValue { .. } => return Handled::No,
         };
-        let used = self.with_handle(cx, true, |handle| unsafe { f(self.instance, handle, &e) });
+        let used = self.with_handle(cx, true, "event", |handle| unsafe { f(self.instance, handle, &e) });
         if used != 0 { Handled::Yes } else { Handled::No }
     }
 
     fn cursor(&self, x: f32, y: f32) -> Option<&str> {
-        let f = self.table.0.cursor?;
+        let f = self.table()?.0.cursor?;
         let _busy = Busy::enter(&self.busy);
         let atom = unsafe { f(self.instance, x, y) };
         let mut known = self.cursors.borrow_mut();
@@ -230,13 +295,13 @@ impl NativeWidget for CWidget {
     }
 
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {
-        let Some(f) = self.table.0.propsChanged else { return };
+        let Some(f) = self.table().and_then(|t| t.0.propsChanged) else { return };
         let atoms: Vec<RfAtom> = changed.iter().map(|a| a.0).collect();
-        self.with_handle(cx, true, |handle| unsafe { f(self.instance, handle, atoms.as_ptr(), atoms.len() as u32) });
+        self.with_handle(cx, true, "propsChanged", |handle| unsafe { f(self.instance, handle, atoms.as_ptr(), atoms.len() as u32) });
     }
 
     fn places_children(&self) -> bool {
-        self.table.0.layout.is_some()
+        self.table.get().0.layout.is_some()
     }
 
     fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
@@ -244,42 +309,45 @@ impl NativeWidget for CWidget {
     }
 
     fn access(&self, cx: &WidgetCx, builder: &mut AccessBuilder) {
-        let Some(f) = self.table.0.access else { return };
+        let Some(f) = self.table().and_then(|t| t.0.access) else { return };
         let mut b = AccessHandle { magic: ACCESS_MAGIC, builder };
-        self.with_handle(cx, false, |handle| unsafe { f(self.instance, handle, &mut b as *mut AccessHandle as RfAccessBuilder) });
+        self.with_handle(cx, false, "access", |handle| unsafe { f(self.instance, handle, &mut b as *mut AccessHandle as RfAccessBuilder) });
     }
 
     fn inspect(&self, cx: &WidgetCx, builder: &mut InspectBuilder) {
-        let Some(f) = self.table.1.inspect else {
+        let Some(table) = self.table() else { return };
+        let Some(f) = table.1.inspect else {
             // renderfi's default: the parts the access callback describes
             return renderfi::native::access_parts(self, cx, builder);
         };
         let mut b = InspectHandle { magic: INSPECT_MAGIC, builder: std::ptr::from_mut(builder).cast::<InspectBuilder<'static>>() };
-        self.with_handle(cx, false, |handle| unsafe { f(self.instance, handle, &mut b as *mut InspectHandle as RfInspectBuilder) });
+        self.with_handle(cx, false, "inspect", |handle| unsafe { f(self.instance, handle, &mut b as *mut InspectHandle as RfInspectBuilder) });
     }
 
     fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
-        let Some(f) = self.table.1.setPart else { return Err(format!("the widget has no setPart callback: it does not change '{name}' of '{part}'")) };
+        let Some(table) = self.table() else { return Err(format!("the widget failed: it does not change '{name}' of '{part}'")) };
+        let Some(f) = table.1.setPart else { return Err(format!("the widget has no setPart callback: it does not change '{name}' of '{part}'")) };
         let path = part.to_string();
         let v = value_to_c(value);
-        let (r, error) = self.with_handle_error(cx, true, |handle| unsafe { f(self.instance, handle, path.as_ptr() as *const c_char, path.len(), name.as_ptr() as *const c_char, name.len(), &v) });
+        let (r, error) = self.with_handle_error(cx, true, "setPart", |handle| unsafe { f(self.instance, handle, path.as_ptr() as *const c_char, path.len(), name.as_ptr() as *const c_char, name.len(), &v) });
         if r >= 0 { Ok(()) } else { Err(error.unwrap_or_else(|| format!("setPart of '{name}' of '{part}' returned {r}"))) }
     }
 }
 
 impl CWidget {
     fn layout_children(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
-        let Some(f) = self.table.0.layout else { return };
+        let Some(f) = self.table().and_then(|t| t.0.layout) else { return };
         let mut c = ChildrenHandle { magic: CHILDREN_MAGIC, children: std::ptr::from_mut(children).cast::<Children<'static>>() };
-        self.with_handle(cx, true, |handle| unsafe { f(self.instance, handle, size.width, size.height, &mut c as *mut ChildrenHandle as RfChildren) });
+        self.with_handle(cx, true, "layout", |handle| unsafe { f(self.instance, handle, size.width, size.height, &mut c as *mut ChildrenHandle as RfChildren) });
     }
 }
 
 impl Drop for CWidget {
     fn drop(&mut self) {
-        if let Some(f) = self.table.0.destroy {
+        let table = self.table.get();
+        if let Some(f) = table.0.destroy {
             let _busy = Busy::enter(&self.busy);
-            unsafe { f(self.table.0.userData, self.instance) };
+            unsafe { f(table.0.userData, self.instance) };
         }
     }
 }
@@ -303,24 +371,68 @@ pub(crate) unsafe fn find_in_chain<T: Copy>(mut next: *const c_void, ty: RfStruc
     None
 }
 
-/// Make the registered type `ty` a native widget driven by `info`'s callbacks.
-pub(crate) fn make_native(ui: &mut Ui, ty: TypeId, info: RfNativeWidgetInfo, busy: Arc<AtomicU32>, context: RfContext) -> RfResult {
+/// Make the registered type `ty` a native widget driven by `info`'s
+/// callbacks. A type that is a C native widget already gets the new table
+/// for its existing nodes too (their instances stay): hot reload.
+pub(crate) fn make_native(c: &crate::CContext, ui: &mut Ui, ty: TypeId, name: &str, info: RfNativeWidgetInfo) -> RfResult {
     if info.paint.is_none() {
         return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfNativeWidgetInfo needs a paint callback");
     }
     let none = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: None, setPart: None };
     let tools = unsafe { find_in_chain::<RfNativeWidgetInspectInfo>(info.pNext, RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO) }.unwrap_or(none);
     let table = Table(info, tools);
-    let remote = ui.remote();
-    let context = context as usize;
+    let plugins = crate::owner::plugins(c);
+    let owner = plugins.current();
+    let budget = plugins.budget(owner);
+    if let Some(cell) = plugins.natives.get(&ty.0) {
+        *cell.table.lock().unwrap_or_else(|e| e.into_inner()) = table;
+        cell.owner.store(owner, Ordering::Relaxed);
+        cell.budget_us.store(budget, Ordering::Relaxed);
+        cell.retired.store(false, Ordering::Relaxed);
+        cell.generation.fetch_add(1, Ordering::Release);
+        return RF_SUCCESS;
+    }
+    let cell = Arc::new(TypeCell {
+        table: std::sync::Mutex::new(table),
+        generation: AtomicU32::new(0),
+        retired: AtomicBool::new(false),
+        budget_us: AtomicU32::new(budget),
+        owner: AtomicU64::new(owner),
+        name: format!("<{name}>"),
+    });
+    plugins.natives.insert(ty.0, cell.clone());
+    let (remote, busy, context) = (ui.remote(), c.busy.clone(), c as *const crate::CContext as usize);
     ui.make_native(ty, move |cx| {
-        let table = table; // the whole table, not its fields (it is Send as a whole)
-        let mut w = CWidget { table, instance: table.0.userData, busy: busy.clone(), cursors: Default::default(), remote: remote.clone(), context };
-        if let Some(create) = table.0.create {
-            w.instance = w.with_handle(cx, true, |handle| unsafe { create(table.0.userData, handle) });
+        let generation = cell.generation.load(Ordering::Acquire);
+        let table = *cell.table.lock().unwrap_or_else(|e| e.into_inner());
+        let w = CWidget {
+            table: Cell::new(table),
+            cell: cell.clone(),
+            seen: Cell::new(generation),
+            failed: Cell::new(false),
+            instance: table.0.userData,
+            busy: busy.clone(),
+            cursors: Default::default(),
+            remote: remote.clone(),
+            context,
+        };
+        let mut w = w;
+        if let Some(create) = w.table().and_then(|t| t.0.create) {
+            w.instance = w.with_handle(cx, true, "create", |handle| unsafe { create(table.0.userData, handle) });
         }
         Box::new(w)
     });
+    RF_SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetFail(widget_: RfWidget, message: *const c_char, messageLength: usize) -> RfResult {
+    let h = match unsafe { widget(widget_, false) } {
+        Ok((h, _)) => h,
+        Err(r) => return r,
+    };
+    let Some(message) = (unsafe { str_arg(message, messageLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    h.failed = Some(message.to_string());
     RF_SUCCESS
 }
 

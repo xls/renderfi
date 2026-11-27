@@ -69,6 +69,8 @@ The panel has the element tree at the top and tabs below it:
 - **Props**: the properties of the node's type (not the styles), also those of a native widget. Type a value and press Enter to set it. A text property that comes from a language key (`text` with `text-key`, `label` with `label-key`, `title`, `tooltip`, `placeholder`) shows the text of the language on show, and the line under it says `editing translation 'menu.file' (en)`. A change sets the key's text in that language, and every node with the key shows it. **Edit only this node** takes the key away from this node and gives it the text as its own. Placeholders such as `{count}` are marked, and a text that drops one that the markup passes gets a warning.
 - **Lang**: the key of the selected node in every loaded language side by side, each one editable (a language without the key is marked); a list of all keys with a search, a switch for the keys of the selected subtree, and a mark on keys that some language does not have; and a button to switch the app's language.
 - **Changes**: every live edit with a Revert button, the edits as a CSS diff, and Revert all.
+- **Animations**: the transitions and keyframe animations that run, and buttons for their clock ([below](#the-animations-tab)).
+- **Console**: the app's log lines, and a line to type protocol calls and selectors into ([below](#the-console-tab)).
 
 Edits are **live edits**: the stylesheets keep what was loaded, and the edits lie over them (`ui.style_edits()`), also after a hot reload of the file. Nothing is written to your files (the [layout editor](editing-layouts.md) writes them: its Save puts the rule edits into the stylesheet files). The diff shows what to change in them:
 
@@ -82,6 +84,51 @@ Edits are **live edits**: the stylesheets keep what was loaded, and the edits li
 ```
 
 The inspector has three places, like the profiler. **Detach** puts it into its own window, **Attach** brings it back; **Dock** asks the app for a panel (the modeler docks it beside the properties). Its own work is recorded on the profiler lane "inspector", so the profiler's numbers for your app stay your app's.
+
+### The Animations tab
+
+Every transition and keyframe animation that runs now, grouped by node. Finished ones show too while they keep their end value (`fill: forwards`). For each:
+
+- what it is: `transition opacity  1 -> 0`, or `animation spin` with the first and the last keyframe;
+- the easing curve, drawn, and the timing: `2s ease-in-out, delay 500ms, infinite x alternate, iteration 3`;
+- a progress bar for the iteration it is in, and its state: running, paused (`animation-play-state`) or finished;
+- the rule it comes from, `.spinner { }  theme.css:12`, and the line of the `@keyframes`. A click on it selects the node and shows the rule in **Styles**.
+
+A click on a node's name selects it; **Replay** starts its animations again.
+
+The buttons work on the **animation clock**: the time all transitions and animations of the app see.
+
+| Button | What it does |
+|---|---|
+| **Pause** / **Resume** | Stop the clock: everything stands where it is. Again: it runs on. |
+| **0.1x**, **0.25x**, **1x** | Run the clock ten times slower, four times slower, or at real time. |
+| the scrubber | A click or a drag moves the clock to that time and stops it. Each line on it is one animation, from its start to its end (an infinite one counts three iterations). |
+| **Replay all** | Start every animation again from its beginning. |
+
+The clock is the app's (`Ui::set_animation_clock`, `Ui::seek_animations`, `Ui::replay_animations`): an app without a tool has none, and its animations run on the UI clock. While the clock is paused, the app's loop sleeps: a paused animation asks for no frames.
+
+### The Console tab
+
+The app's log lines, newest at the bottom:
+
+- what the app writes with `renderfi::log_info!("notes", "loaded {} notes", n)` (also `log_error!`, `log_warn!`, `log_debug!`);
+- the warnings of the UI: CSS and markup problems, images that are missing, components that do not load. A warning that names a place shows it on the right: `theme.css:14:3`;
+- changes that failed (`Ui::take_errors`), as errors.
+
+The buttons filter by level (**Errors** shows only errors, **Warnings** errors and warnings, and so on), the field by text. **Clear** forgets the lines.
+
+The line at the bottom runs what you type. There is no script language: a line is a protocol call or a selector.
+
+| Type | What happens |
+|---|---|
+| `$('button.primary')` | The nodes the selector finds are listed; the first one is selected. A click on one selects it. |
+| `$('timeline >> key[time=12]')` | The same for parts of native widgets. |
+| `DOM.getBoxModel {"nodeId": $0}` | A protocol method with JSON parameters. `$0` is the node selected in the inspector. The answer is printed. |
+| `Animation.pause` | A method with no parameters. |
+| `help` | What can be typed. |
+| `clear` | Empty the console. |
+
+**What the log hook costs.** The hook is in the core (`rf_util::log`, re-exported as `renderfi::log`). While no tool listens, a log line costs one atomic load: its text is not even made. The protocol's socket listens once it is on, the inspector once it is opened. Then the newest 2000 lines are kept.
 
 ## rf-inspect
 
@@ -110,6 +157,10 @@ rf-inspect edit on                           # the layout editor: see editing-la
 rf-inspect edit move '#two' into '#bar' before '#one'
 rf-inspect edit diff                         # what 'edit save' would write
 rf-inspect call DOM.getBoxModel '{"nodeId": 4294967338}'    # any method
+rf-inspect anim                              # the transitions and animations, and the clock
+rf-inspect anim rate 0.25                    # four times slower (pause, resume, seek 12.5, replay '#dot')
+rf-inspect log --level warn                  # the app's warnings and errors (log follow: as they come)
+rf-inspect eval "\$('button.primary')"       # a line as the console reads it
 ```
 
 - A **target** is a CSS selector (`'#save'`), `key=value` pairs (`role=button name=Save`, `text='Open file'`, `id=save`, `nth=1`, `visible=true`), a node id (the number that `tree`, `find` and `snapshot` print), or for `click` and `hover` a point (`120,48`).
@@ -117,6 +168,27 @@ rf-inspect call DOM.getBoxModel '{"nodeId": 4294967338}'    # any method
 - `--json` prints the protocol's answer as JSON.
 - The exit code is 0 when the command worked. An error goes to stderr and says what to do.
 - `click` aims at the middle of what shows of the element. It scrolls the element into view first, and it **fails** when a user could not click there: hidden, disabled, or covered by something else. The error names what covers it.
+
+## The inspector in its own program
+
+`rf-inspect-ui` is the inspector in a window of its own, for an app in another process. It talks to the app over the app's inspection socket, so the app needs nothing new: any app that serves the protocol can be inspected.
+
+```sh
+RF_MODE=debug cargo run -p modeler &           # an app that serves the protocol
+cargo run -p rf-inspect-ui                      # the only app that runs
+cargo run -p rf-inspect-ui -- --connect 48213   # by pid, TCP port or app name
+cargo run -p rf-inspect-ui -- --list            # the apps that can be inspected
+```
+
+The window has the app's picture on the left and the inspector's panel on the right: the same panel, with every tab. The panel reaches the app only through the protocol, here over the socket.
+
+- **The picture** comes on request (`Page.captureFrame`), at most 20 times a second and only when something changed. It is scaled to fit the window, and only the box of pixels that changed since the last frame is sent, as runs of pixels. When nothing changed, the app does not even draw. The picture is drawn by the CPU renderer: GPU render targets (3D views) are empty in it.
+- **The pointer** over the picture goes to the app: hover, click, scroll. With **Pick** on, a click selects the element under the pointer, and the app does not get the click.
+- **Keys** go to the panel's fields, not to the app.
+
+What protects the app is what protects the socket (see [Who may connect](#the-protocol)): it is local only, it needs the token of the endpoint file, and a release build serves it only when the app says so in code (`tools.allow_inspection(true)`). The tool itself is a client: it opens no socket.
+
+From Rust, `rf_inspector::RemoteInspector::connect(&endpoint)` gives the same as a UI to draw in your own window: pass it the window's input (`event`), call `frame(width, height)` once per turn, and draw `ui_mut()`.
 
 ## Parts of native widgets
 
@@ -312,6 +384,28 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.press` | key | A key with modifiers: `Ctrl+S`. |
 | `Renderfi.scroll` | &lt;locator&gt; or x, y; deltaX?, deltaY? | Turn the wheel over an element. |
 | `Renderfi.waitFor` | &lt;locator&gt;, state?, timeout? | Wait until an element is `visible` (default), `hidden`, `attached` or `detached`. Timeout in milliseconds (default 5000). |
+| `Renderfi.getAncestors` | nodeId | The node and the nodes above it up to the root: `nodes` (`nodeId`, and `partId` when a part of a native widget holds the node), `attached`. |
+| `Inspector.getVersions` | | Numbers that grow when something changes (`tree`, `props`, `style`, `pick`, `edit`, `parts`, `log`), with `root`, `picked`, `pickedPart`, `pickMode`, `editing`. A remote inspector asks this to know when to ask again. |
+| `Page.captureFrame` | scale?, since? | The UI as pixels for a remote tool: the box that changed since the frame `since`, or `unchanged: true` (then nothing is drawn). See [The inspector in its own program](#the-inspector-in-its-own-program). |
+
+The animations ([The Animations tab](#the-animations-tab)). Times are seconds on the animation clock.
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Animation.getAnimations` | nodeId?, subtree?, finished? | The transitions and keyframe animations: `id`, `nodeId`, `description`, `kind` (`transition` or `animation`), `name`, `properties`, `from`, `to`, `startTime`, `delay`, `duration`, `easing`, `curve`, `iterations` (null: infinite), `iteration`, `progress`, `currentTime`, `direction`, `fill`, `playState` (`running`, `paused`, `finished`), `source` (the rule that gives it: `styleId`, `selector`, `sourceURL`, `line`), `keyframesLine`; and the clock: `time`, `playbackRate`, `paused`. |
+| `Animation.getPlaybackState` | | The clock: `time`, `playbackRate`, `paused`. |
+| `Animation.pause` | paused? | Stop the clock (`paused` true, the default), or let it run again (false). |
+| `Animation.setPlaybackRate` | playbackRate | How fast the clock runs: 1 is real time, 0.25 four times slower (0.01 to 16). |
+| `Animation.seek` | time | Move the clock to a time (as `startTime`): every animation shows where it is then. |
+| `Animation.replay` | nodeId? | Start the animations of a node (default: all) again from their beginning. |
+
+The log ([The Console tab](#the-console-tab)).
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Log.enable`, `Log.disable` | | Send `Log.entryAdded` events to this connection, or stop them. |
+| `Log.getEntries` | since?, level?, text?, limit? | The kept lines after the line number `since`: `seq`, `level` (`error`, `warn`, `info`, `debug`), `source`, `text`, `time`, and `file`, `line`, `column` when the text names a place. `level`: that one and more serious. `text`: in the text or the source. `limit`: the newest ones. `next`: the newest line's number. |
+| `Log.clear` | | Forget the kept lines. |
 
 The languages ([themes-and-languages.md](themes-and-languages.md#change-a-text-while-the-app-runs)). In editor mode a change is a step of the layout editor, and `Editor.save` writes it to the language file. Outside editor mode only the running app changes.
 
@@ -360,6 +454,7 @@ The layout editor ([editing-layouts.md](editing-layouts.md)). These methods need
 | `DOM.attributesChanged` | A property of some node changed (after `DOM.enable`). |
 | `CSS.styleSheetChanged` | A stylesheet or a live edit changed (after `CSS.enable`). |
 | `Overlay.inspectNodeRequested` | The user picked a node in inspect mode: `nodeId`, and `partId` when the pick was on a part. |
+| `Log.entryAdded` | A log line (after `Log.enable`): the same fields as in `Log.getEntries`. |
 
 Events say that something changed, not what: ask again for what you show.
 
@@ -373,6 +468,8 @@ The same things are methods of `Ui`, and the protocol's agent can be called in t
 - `ui.edit_style(&target, "color", EditChange::Set { .. })`, `ui.style_edits()`, `ui.revert_style_edit(id)`, `ui.style_edits_diff()`;
 - `ui.set_highlight(Some(Highlight::new(node)))`;
 - `ui.languages()`, `ui.set_translation(code, key, text)`, `ui.key_usage(key)`, `ui.language_key_of(node, "text")`;
+- `ui.animations()`, `ui.animation_clock()`, `ui.set_animation_clock(rate, paused)`, `ui.seek_animations(time)`, `ui.replay_animations(node)`: the Animations tab;
+- `renderfi::log::listen(|record| ...)` and `log_info!` ...: the log hook (`rf_inspect::logs::capture()` keeps the lines for the `Log` domain);
 - `rf_inspect::Agent::new("app").call(&mut ui, "DOM.getDocument", &params)`: any protocol method. The inspector itself works only through this.
 - `ui.load_markup_as(text, "page.rfml")`: markup the app read itself, with its file for source positions; `ui.markup_text(node)`, `ui.asset_file_path(path)`, `ui.set_marks(marks)`: what the layout editor (`rf-editor`) builds on.
 

@@ -10,7 +10,7 @@
         <tree-column width="96">Size</tree-column>
       </tree-columns>
       <tree-template kind="folder">
-        <tree-cell><tree-indent/><tree-twirl/><svg class="folder-icon" src="rf-right"/><tree-label/></tree-cell>
+        <tree-cell><tree-indent/><tree-twirl/><svg class="folder-icon" src="rf-folder"/><tree-label/></tree-cell>
         <tree-cell><checkbox checked={item.synced}/></tree-cell>
         <tree-cell><text class="count">folder</text></tree-cell>
       </tree-template>

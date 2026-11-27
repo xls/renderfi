@@ -43,6 +43,7 @@ members = [
     "crates/rf-syslib",
     "crates/rf-http",
     "tools/rf-inspect",
+    "tools/rf-inspect-ui",
     "apps/modeler",
     "apps/modeler/crates/mesh",
     "apps/vterm",
