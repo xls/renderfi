@@ -246,6 +246,62 @@ impl AssetSource for MyFetcher {
 }
 ```
 
+## Many pictures: photo grids and thumbnails
+
+A photo grid needs no special widget. Put plain `image` nodes in any layout (a `flex-wrap` box, a [virtual list](markup.md), a [data grid](data-grid.md) cell, a tree row) and give them a size in CSS. The **image cache** makes this fast for pictures from asset files (`src` is a path or a URL):
+
+- **Decode at the shown size.** After each layout the cache looks at where each `image` node is on screen and asks for its picture at the node's size in device pixels (rounded up in steps of about 1/8, so a small change of size does not decode again). JPEG files decode at 1/2, 1/4 or 1/8 of their size directly in the inverse DCT, which is much faster and takes less memory. Other formats decode in full on the worker and are then scaled down there with a good filter. The picture keeps its natural size for layout (`ui.image_size`), so a smaller copy never changes the layout; `ui.image_pixel_size` tells the size of the pixels kept. A node that grows asks for a larger copy. A node with only one side set (`width: 96`, the height from the picture) gets the size that side asks for; a node with no size at all gets the full picture.
+- **Visible first.** Decodes run on worker threads in priority order: pictures on screen first (top rows first), then pictures near the view (one view size around it, `ui.set_image_prefetch(screens)`), then the rest. "The rest" waits while the cache is half full. When pictures scroll away before their decode starts, their decodes go to the back of the queue; when their nodes are gone (a virtual list removed the row, the `src` changed), the decodes are cancelled. The UI thread never decodes.
+- **A memory budget.** The decoded pixels count against a budget (128 MiB by default, `ui.set_image_budget(bytes)`). Over it, the pictures that were off screen the longest are dropped first. Pictures on screen or near it are never dropped. A dropped picture leaves a tiny preview (8 pixels on its longest side, `ui.set_image_preview_size`), drawn blurred at the node's size, and decodes again when it comes back. GPU backends keep copies only of what they draw: pictures may use half of the atlas budget, and a new picture reuses the atlas page drawn least recently.
+- **Loading state in CSS.** A node waiting for its picture matches `:loading`, also while it shows the preview of a dropped picture. A picture that could not be loaded gives `:broken` (and the node's `on-error` action).
+
+```css
+.thumb { width: 150; height: 112; border-radius: 6 }
+.thumb:loading { background-color: #2a2d33 }
+.thumb:broken { background-color: #5a2a2a }
+```
+
+```html
+<box style="flex-direction: row; flex-wrap: wrap; gap: 8; overflow: scroll; height: 400">
+  <image class="thumb" fit="cover" src="photos/1.jpg"/>
+  <image class="thumb" fit="cover" src="photos/2.jpg"/>
+</box>
+```
+
+Settings and counters:
+
+```rust
+// from: examples/thumbnails/src/main.rs#setup
+    let mut ui = Ui::new();
+    // `<image src="photos/7.jpg"/>` reads its file from the asset source
+    ui.set_assets(photos);
+    // decoded pixels the cache keeps (128 MiB by default)
+    ui.set_image_budget(o.budget);
+    // decode threads (by default the cores, at most 4)
+    if let Some(t) = o.threads {
+        ui.set_image_threads(t);
+    }
+```
+
+| Call | What it does |
+|---|---|
+| `ui.set_image_budget(bytes)` | the most bytes of decoded pixels kept (128 MiB) |
+| `ui.set_image_prefetch(screens)` | how far around the view counts as near, in view sizes (1.0; 0 = only what shows) |
+| `ui.set_image_preview_size(px)` | the longest side of the preview a dropped picture leaves (8; 1 = one colour, 0 = none) |
+| `ui.set_image_threads(n)` | decode threads (the cores, at most 4). 0: decodes run in `update`, a slice of time per frame |
+| `ui.set_image_time_slice(d)` | the time per `update` for decodes without threads (6 ms) |
+| `ui.image_stats()` | bytes now and at most, pictures decoded, decodes and their time, evictions, cancelled, queued and held decodes. Plain numbers, cheap to read each frame (for the profiler or a status bar). C: `rfGetImageStats`, `rfSetImageBudget` |
+
+`ui.assets_pending()` and `ui.images_loading()` do not count the held pictures far from the screen, so "wait until everything is loaded" ends when the screen is complete.
+
+On the web there are no threads: the decodes run in `update`, the best first, for a few milliseconds per frame (`next_frame_in` asks for the next frame while decodes wait), so scrolling stays smooth while pictures come in.
+
+Pictures the app sets itself (`set_image`, `load_image`, `load_image_async`) are not managed by the cache: they are kept as they are, at full size.
+
+Decoding at a size also works on its own, without a UI: set `DecodeOptions::target` in rf-image (`Registry::decode` gives the picture at the smallest size that covers the target), or scale a decoded image with `rf_image::resize::downscale`. rf-image also has a baseline JPEG encoder (`rf_image::jpeg::encode`).
+
+The example `examples/thumbnails` is a grid of 10,000 photos made at run time (`cargo run --release -p thumbnails`; `-- --bench` measures it without a window, `-- --bench --list` with a virtual list of rows).
+
 ## Loading remote UI safely
 
 Markup that your app ships is trusted: it is part of the app. Markup that comes from a server, from a user or from a plugin is not. Somebody who can change it could draw a fake login over your window, send your app's actions, or point `<include>` and `<image>` at files and servers they should not reach.

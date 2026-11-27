@@ -221,6 +221,10 @@ pub struct Field {
     pub doc: String,
     /// The fields of a group, or the items of an array.
     pub children: Vec<Field>,
+    /// A node type to edit the value with instead of the editor of the
+    /// kind (a gradient editor, a curve, a script's own widget). Empty: the
+    /// kind's editor. The type needs a `value` and an `on-change` property.
+    pub editor: String,
 }
 
 impl Field {
@@ -245,6 +249,7 @@ impl Field {
             visible_when: None,
             doc: String::new(),
             children: Vec::new(),
+            editor: String::new(),
         }
     }
 
@@ -376,6 +381,12 @@ impl Field {
 
     pub fn doc(mut self, doc: &str) -> Field {
         self.doc = doc.into();
+        self
+    }
+
+    /// Edit the value with a node of this type (see [`Field::editor`]).
+    pub fn editor(mut self, node_type: &str) -> Field {
+        self.editor = node_type.into();
         self
     }
 

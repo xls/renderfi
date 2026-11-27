@@ -1,0 +1,4 @@
+big.jpg: natural (800, 600), pixels (224, 168)
+big.bmp: natural (400, 300), pixels (128, 96)
+node n: 60 x 45
+cache: 2 pictures, 199680 bytes

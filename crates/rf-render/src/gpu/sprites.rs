@@ -12,7 +12,7 @@
 //! A very large path is not cached. It is cut to the visible area, split into
 //! tiles and put in pages that are reused every frame.
 
-use super::atlas::{Atlas, PageFormat, Region};
+use super::atlas::{Atlas, PageFormat, Pool, Region};
 use super::{KIND_JOIN_BOTTOM, KIND_JOIN_LEFT, KIND_JOIN_RIGHT, KIND_JOIN_TOP};
 use crate::mip;
 use crate::color_glyph::{self, ColorGlyphKey};
@@ -169,6 +169,13 @@ pub struct Sprites {
     /// not change since then is stored for good; one that changes every
     /// frame (a live 3D view) goes to pages that are reused each frame.
     image_versions: FastMap<u64, u64>,
+    /// The images with a tile on each page of `Pool::Images`.
+    page_images: FastMap<u32, Vec<ImageKey>>,
+    /// Bytes the image pages may take before the least recently drawn
+    /// page is cleared for new pictures.
+    image_budget: usize,
+    /// Frames begun (`begin_frame`).
+    frame: u64,
 }
 
 impl Sprites {
@@ -184,6 +191,9 @@ impl Sprites {
             glyphs_drawn: (0, std::time::Duration::ZERO),
             images: FastMap::default(),
             image_versions: FastMap::default(),
+            page_images: FastMap::default(),
+            image_budget: usize::MAX,
+            frame: 0,
         }
     }
 
@@ -196,6 +206,14 @@ impl Sprites {
         let other = self.paths.len() + self.images.len() + self.shapes.len();
         let other_bytes = map_bytes(&self.paths) + map_bytes(&self.images) + map_bytes(&self.shapes) + map_bytes(&self.image_versions);
         ((glyph_bytes, glyphs), (other_bytes, other))
+    }
+
+    /// The bytes of atlas pages pictures may use. Over it, a new picture
+    /// goes into the page drawn least recently (not in this frame), whose
+    /// pictures are forgotten (drawn again from their pixels if they show
+    /// again). A grid of thousands of photos scrolls through a few pages.
+    pub fn set_image_budget(&mut self, bytes: usize) {
+        self.image_budget = bytes;
     }
 
     pub fn atlas(&self) -> &Atlas {
@@ -218,6 +236,7 @@ impl Sprites {
 
     /// Start a frame: the pages for uncached sprites are free again.
     pub fn begin_frame(&mut self) {
+        self.frame += 1;
         self.atlas.recycle_transient();
         if self.shapes.len() > 256 {
             self.shapes.clear();
@@ -231,6 +250,7 @@ impl Sprites {
         self.color_glyphs.clear();
         self.paths.clear();
         self.images.clear();
+        self.page_images.clear();
         self.atlas.reset();
     }
 
@@ -250,6 +270,9 @@ impl Sprites {
         }
         let key = (image.id(), image.version(), width, height);
         if let Some(tiles) = self.images.get(&key) {
+            for t in tiles {
+                self.atlas.touch(t.region.page, self.frame);
+            }
             out.extend_from_slice(tiles);
             return;
         }
@@ -281,7 +304,8 @@ impl Sprites {
             for tx in (0..width).step_by(step_x as usize) {
                 let (tw, th) = ((width - tx).min(step_x), (height - ty).min(step_y));
                 let (left, top, right, bottom) = ((tx > 0) as u32, (ty > 0) as u32, (tx + tw < width) as u32, (ty + th < height) as u32);
-                let outer = self.atlas.alloc(PageFormat::Bgra8, tw + left + right, th + top + bottom, !steady);
+                let (ow, oh) = (tw + left + right, th + top + bottom);
+                let outer = if steady { self.alloc_image(ow, oh) } else { self.atlas.alloc(PageFormat::Bgra8, ow, oh, true) };
                 let start = ((ty - top) * width + tx - left) as usize;
                 self.atlas.write(outer, &pixels[start..], width as usize);
                 let region = Region { x: outer.x + left, y: outer.y + top, width: tw, height: th, ..outer };
@@ -292,8 +316,37 @@ impl Sprites {
         self.drawn += 1;
         out.extend_from_slice(&tiles);
         if steady {
+            for t in &tiles {
+                self.atlas.touch(t.region.page, self.frame);
+                let on_page = self.page_images.entry(t.region.page).or_default();
+                if on_page.last() != Some(&key) {
+                    on_page.push(key);
+                }
+            }
             self.images.insert(key, tiles);
         }
+    }
+
+    /// A region for a kept picture: in an image page with room; over the
+    /// budget, in the page drawn least recently (its pictures are dropped);
+    /// else in a new page.
+    fn alloc_image(&mut self, width: u32, height: u32) -> Region {
+        if let Some(r) = self.atlas.try_alloc(PageFormat::Bgra8, width, height, Pool::Images) {
+            return r;
+        }
+        let page_bytes = self.atlas.page_size() as usize * self.atlas.page_size() as usize * 4;
+        if self.atlas.pool_bytes(Pool::Images) + page_bytes > self.image_budget
+            && let Some(page) = self.atlas.least_used(Pool::Images, self.frame)
+        {
+            for key in self.page_images.remove(&page).unwrap_or_default() {
+                self.images.remove(&key);
+            }
+            self.atlas.clear_page(page);
+            if let Some(r) = self.atlas.try_alloc(PageFormat::Bgra8, width, height, Pool::Images) {
+                return r;
+            }
+        }
+        self.atlas.alloc_in(PageFormat::Bgra8, width, height, Pool::Images)
     }
 
     /// The sprite of a glyph. The origin is the pen position, snapped.

@@ -57,6 +57,7 @@ pub unsafe extern "C" fn rfApplyCommands(context: RfContext, pCommands: *const R
                 _ => tx.push(Op::Set { node, prop: Atom(cmd.name), value: values.next().unwrap_or(Value::Null) }),
             }
         }
+        made.iter().filter(|&&m| m != 0).for_each(|&m| crate::owner::track(c, || crate::owner::Reg::Node(NodeId(m))));
         if !pNodes.is_null() {
             unsafe { std::ptr::copy_nonoverlapping(made.as_ptr(), pNodes, made.len()) };
         }
