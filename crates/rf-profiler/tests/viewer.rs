@@ -1022,3 +1022,82 @@ fn the_viewer_moves_between_its_three_places_and_keeps_what_it_shows() {
     rf_trace::set_enabled(false);
     drop(turn);
 }
+
+/// The memory pane: the app's memory sampled twice a second, a snapshot
+/// and a diff from the buttons, and a leak hint for memory that grows
+/// while the app is idle.
+#[test]
+fn the_memory_pane_samples_the_app_and_diffs_snapshots() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ui = Ui::new();
+    ui.set_time(1.0);
+    let root = ui.load_markup(r#"<box id="list" style="flex-direction: column"><text>first</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(W, H);
+    let mut profiler = Profiler::with_options(&mut ui, Options { background: false, open_at_start: false, modal: true, ..Options::default() }).unwrap();
+    profiler.open(&mut ui).unwrap();
+    profiler.frame(&mut ui);
+    let samples = |p: &Profiler| p.memory().memory.monitor.history().len();
+    assert_eq!(samples(&profiler), 1, "a sample when it opens");
+    assert!(profiler.memory().memory.rows().iter().any(|r| r.category == "nodes/tree" && r.count == 2));
+    // twice a second
+    ui.set_time(1.2);
+    profiler.frame(&mut ui);
+    assert_eq!(samples(&profiler), 1);
+    ui.set_time(1.6);
+    profiler.frame(&mut ui);
+    assert_eq!(samples(&profiler), 2);
+
+    // the Memory tab shows the pane and its buttons
+    profiler.show_memory(true);
+    profiler.frame(&mut ui);
+    // the buttons: Snapshot, new nodes in the app, Diff
+    let button = |p: &Profiler, class: &str| {
+        let own = p.ui().unwrap();
+        let node = rf_widgets::tree::find_class(own, p.node("window").unwrap(), class).unwrap();
+        let r = own.layout(node).unwrap().rect;
+        (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    };
+    let at = button(&profiler, "pf-mem-snapshot");
+    click(&mut ui, &mut profiler, at);
+    assert!(profiler.memory().memory.snapshot.is_some());
+    for i in 0..30 {
+        let row = ui.add(Some(root), "box", "height: 10").unwrap();
+        ui.set(row, "id", format!("row-{i}")).unwrap();
+    }
+    ui.update(W, H);
+    let at = button(&profiler, "pf-mem-diff");
+    click(&mut ui, &mut profiler, at);
+    {
+        let m = profiler.memory();
+        assert_eq!(m.memory.view, rf_profiler::memory::MemoryView::Diff);
+        let changes = &m.memory.diff.as_ref().unwrap().2;
+        assert!(changes.iter().any(|c| c.category == "nodes/tree" && c.key == "box" && c.count() == 30), "{changes:?}");
+    }
+    // the Diff tab stands out, and the pane paints
+    let own = profiler.ui().unwrap();
+    let diff_tab = rf_widgets::tree::find_class(own, profiler.node("window").unwrap(), "pf-mem-diff").unwrap();
+    assert!(own.has_class(diff_tab, "primary"));
+    let pane = own.layout(profiler.node("memory").unwrap()).unwrap().rect;
+    assert!(pane.width > 200.0 && pane.height > 80.0, "{pane:?}");
+    draw(&mut ui, &mut profiler);
+
+    // memory that grows while the app does nothing: a leak hint
+    profiler.set_memory_view(rf_profiler::memory::MemoryView::Table);
+    for i in 0..8 {
+        ui.set_image(&format!("cache-{i}"), 8, 8, vec![0; 64]);
+        ui.set_time(2.0 + i as f64 * 0.5);
+        profiler.frame(&mut ui);
+    }
+    assert!(profiler.memory().memory.hints.iter().any(|h| h.category == "images/decoded"), "{:?}", profiler.memory().memory.hints);
+    assert!(profiler.memory().memory.hinted("images/decoded"));
+    draw(&mut ui, &mut profiler);
+    // paused: no more samples
+    profiler.set_paused(true);
+    let before = samples(&profiler);
+    ui.set_time(10.0);
+    profiler.frame(&mut ui);
+    assert_eq!(samples(&profiler), before);
+    profiler.close(&mut ui);
+    rf_trace::set_enabled(false);
+}

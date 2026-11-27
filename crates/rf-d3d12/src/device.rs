@@ -151,7 +151,14 @@ pub struct Gpu {
     fence_value: AtomicU64,
     /// Errors the debug layer reported so far.
     debug_errors: AtomicU64,
+    /// The adapter, to ask for its memory use (Windows 10 and later).
+    adapter: Option<Com<IDXGIAdapter3>>,
 }
+
+/// What the adapter says this process uses (`QueryVideoMemoryInfo`).
+static LOCAL: rf_util::mem::Counter = rf_util::mem::Counter::new("gpu/d3d12/local");
+static NON_LOCAL: rf_util::mem::Counter = rf_util::mem::Counter::new("gpu/d3d12/shared");
+static USAGE: std::sync::Mutex<Option<[rf_util::mem::Gauge; 2]>> = std::sync::Mutex::new(None);
 
 /// Messages of the debug layer we do not print: a target is cleared to a
 /// color that is not the one it was made with. Our clear color is the
@@ -179,7 +186,7 @@ impl Gpu {
             }
         }
         let factory = Self::factory(dxgi, debug_on).or_else(|_| Self::factory(dxgi, false))?;
-        let (device, device_name) = Self::device(d3d, &factory)?;
+        let (device, device_name, adapter) = Self::device(d3d, &factory)?;
 
         let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() };
         let mut ptr = null_mut();
@@ -199,7 +206,23 @@ impl Gpu {
             fence,
             fence_value: AtomicU64::new(0),
             debug_errors: AtomicU64::new(0),
+            adapter,
         })
+    }
+
+    /// Set the memory counters from the adapter (once someone looks at memory).
+    pub fn report_memory(&self) {
+        let Some(adapter) = &self.adapter else { return };
+        let read = |group| {
+            let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            let hr = unsafe { adapter.QueryVideoMemoryInfo(0, group, &mut info) };
+            if succeeded(hr) { info.CurrentUsage as usize } else { 0 }
+        };
+        let (local, shared) = (read(DXGI_MEMORY_SEGMENT_GROUP_LOCAL), read(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL));
+        let mut usage = USAGE.lock().unwrap_or_else(|e| e.into_inner());
+        let [l, s] = usage.get_or_insert_with(|| [rf_util::mem::Gauge::new(&LOCAL), rf_util::mem::Gauge::new(&NON_LOCAL)]);
+        l.set(local, 1);
+        s.set(shared, 1);
     }
 
     fn factory(dxgi: &DxgiDll, debug: bool) -> Result<Com<IDXGIFactory4>, Error> {
@@ -212,8 +235,9 @@ impl Gpu {
     /// The device of the best adapter: the fastest GPU first, the software
     /// adapter (WARP) last. `RF_D3D12_WARP=1` picks WARP at once (for tests
     /// on machines without a GPU, and to tell driver bugs from ours).
-    fn device(d3d: &D3d12Dll, factory: &Com<IDXGIFactory4>) -> Result<(Com<ID3D12Device>, String), Error> {
-        let try_adapter = |adapter: &Com<IDXGIAdapter1>| -> Option<(Com<ID3D12Device>, String, bool)> {
+    #[allow(clippy::type_complexity)]
+    fn device(d3d: &D3d12Dll, factory: &Com<IDXGIFactory4>) -> Result<(Com<ID3D12Device>, String, Option<Com<IDXGIAdapter3>>), Error> {
+        let try_adapter = |adapter: &Com<IDXGIAdapter1>| -> Option<(Com<ID3D12Device>, String, bool, Option<Com<IDXGIAdapter3>>)> {
             // SAFETY: all zeros is a valid value of this plain struct.
             let mut desc: DXGI_ADAPTER_DESC1 = unsafe { std::mem::zeroed() };
             unsafe { adapter.GetDesc1(&mut desc) };
@@ -222,7 +246,7 @@ impl Gpu {
             let mut ptr = null_mut();
             let hr = unsafe { (d3d.D3D12CreateDevice)(adapter.as_raw(), D3D_FEATURE_LEVEL_11_0, &ID3D12Device::IID, &mut ptr) };
             let device = unsafe { created::<ID3D12Device>("D3D12CreateDevice", hr, ptr) }.ok()?;
-            Some((device, name, desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE != 0))
+            Some((device, name, desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE != 0, adapter.cast::<IDXGIAdapter3>()))
         };
         let warp = || {
             let mut ptr = null_mut();
@@ -231,9 +255,9 @@ impl Gpu {
             try_adapter(&adapter)
         };
         if std::env::var("RF_D3D12_WARP").is_ok_and(|v| v == "1")
-            && let Some((device, name, _)) = warp()
+            && let Some((device, name, _, adapter)) = warp()
         {
-            return Ok((device, name));
+            return Ok((device, name, adapter));
         }
         // By GPU preference where Windows knows it (1803 and later).
         let by_preference = factory.cast::<IDXGIFactory6>();
@@ -248,13 +272,13 @@ impl Gpu {
             };
             let Ok(adapter) = (unsafe { created::<IDXGIAdapter1>("EnumAdapters", hr, ptr) }) else { break };
             match try_adapter(&adapter) {
-                Some((device, name, false)) => return Ok((device, name)),
-                Some((_, name, true)) => seen.push(format!("{name} (software)")),
+                Some((device, name, false, adapter)) => return Ok((device, name, adapter)),
+                Some((_, name, true, _)) => seen.push(format!("{name} (software)")),
                 None => seen.push("an adapter without Direct3D 12".to_string()),
             }
         }
         match warp() {
-            Some((device, name, _)) => Ok((device, name)),
+            Some((device, name, _, adapter)) => Ok((device, name, adapter)),
             None => Err(Error::NoDevice(format!("no adapter with Direct3D 12 (found: {seen:?})"))),
         }
     }

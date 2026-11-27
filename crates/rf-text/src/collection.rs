@@ -150,6 +150,21 @@ impl FontCollection {
         if cfg!(feature = "system-fonts") { self.system.as_ref() } else { None }
     }
 
+    /// For memory reports: (heap bytes, mapped bytes, fonts) of the added
+    /// fonts and of the system fonts opened so far.
+    pub fn memory(&self) -> (usize, usize, usize) {
+        let mut out = (0, 0, 0);
+        let mut add = |f: &Font| {
+            let (heap, mapped) = f.memory();
+            out = (out.0 + heap, out.1 + mapped, out.2 + 1);
+        };
+        self.fonts.iter().for_each(&mut add);
+        if let Some(fonts) = self.system().and_then(|s| s.fonts.get()) {
+            fonts.iter().filter_map(|f| f.get()?.as_ref()).for_each(&mut add);
+        }
+        out
+    }
+
     /// True after [`FontCollection::enable_system_fonts`].
     pub fn has_system_fonts(&self) -> bool {
         self.system().is_some()

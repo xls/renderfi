@@ -70,7 +70,7 @@ impl Buffer {
         if grown {
             js::destroy(self.id);
             self.size = need.next_power_of_two().max(4096);
-            self.id = js::create(js::KIND_BUFFER, &format!(r#"{{"size":{},"usage":{}}}"#, self.size, self.usage | js::BUFFER_COPY_DST));
+            self.id = js::create_sized(js::KIND_BUFFER, &format!(r#"{{"size":{},"usage":{}}}"#, self.size, self.usage | js::BUFFER_COPY_DST), self.size);
         }
         js::write_buffer(self.id, 0, data);
         grown
@@ -271,11 +271,12 @@ impl WebGpuRenderer {
 
     /// A texture of an atlas page's format with its view and bind group.
     fn page_texture(&self, format: PageFormat, size: u32, usage: u32) -> PageTexture {
-        let name = match format {
-            PageFormat::A8 => "r8unorm",
-            PageFormat::Bgra8 => "bgra8unorm",
+        let (name, texel) = match format {
+            PageFormat::A8 => ("r8unorm", 1),
+            PageFormat::Bgra8 => ("bgra8unorm", 4),
         };
-        let texture = js::create(js::KIND_TEXTURE, &format!(r#"{{"size":[{size},{size}],"format":"{name}","usage":{usage}}}"#));
+        let json = format!(r#"{{"size":[{size},{size}],"format":"{name}","usage":{usage}}}"#);
+        let texture = js::create_sized(js::KIND_TEXTURE, &json, size as usize * size as usize * texel);
         let view = js::create(js::KIND_TEXTURE_VIEW, &format!(r#"{{"texture":{{"$":{texture}}}}}"#));
         let group = match format {
             PageFormat::A8 => self.mask_group(view),

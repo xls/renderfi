@@ -1,7 +1,7 @@
 //! The collector: reads the ring buffers and keeps the last N seconds as a
 //! [`Capture`].
 
-use crate::buffer::{self, Buf, KIND_COUNTER, KIND_EVENT, KIND_FRAME, KIND_WORK, KIND_ZONE, LaneKind};
+use crate::buffer::{self, Buf, KIND_ALLOC, KIND_COUNTER, KIND_EVENT, KIND_FRAME, KIND_WORK, KIND_ZONE, LaneKind};
 use crate::clock;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -90,6 +90,19 @@ pub struct Event {
     pub value: f64,
 }
 
+/// The allocations made inside one zone (rf-trace's feature `alloc`, with
+/// its counting allocator installed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZoneAlloc {
+    /// Index into [`Capture::threads`].
+    pub thread: u32,
+    pub name: u32,
+    /// When the zone ended.
+    pub time: u64,
+    pub count: u64,
+    pub bytes: u64,
+}
+
 /// A piece of trace as plain data: what the viewer shows, what is saved and
 /// exported. Build one by hand with [`Capture::add_thread`],
 /// [`Capture::name_id`] and [`Capture::push_zone`] (tests, importers).
@@ -107,6 +120,9 @@ pub struct Capture {
     pub work: VecDeque<FrameWork>,
     /// Records that were overwritten before the collector read them.
     pub lost: u64,
+    /// Allocations per zone, in the order they were read. Empty without
+    /// the feature `alloc`. Not saved in capture files.
+    pub allocs: VecDeque<ZoneAlloc>,
 }
 
 impl Capture {
@@ -217,6 +233,21 @@ impl Capture {
             self.events.pop_front();
         }
         self.work.retain(|w| w.end >= cutoff);
+        self.allocs.retain(|a| a.time >= cutoff);
+    }
+
+    /// Allocations and bytes per zone name of the zones that ended in
+    /// `from..to`, the most allocations first.
+    pub fn allocs_by_zone(&self, from: u64, to: u64) -> Vec<(u32, u64, u64)> {
+        let mut out: Vec<(u32, u64, u64)> = Vec::new();
+        for a in self.allocs.iter().filter(|a| a.time >= from && a.time < to) {
+            match out.iter_mut().find(|o| o.0 == a.name) {
+                Some(o) => (o.1, o.2) = (o.1 + a.count, o.2 + a.bytes),
+                None => out.push((a.name, a.count, a.bytes)),
+            }
+        }
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        out
     }
 }
 
@@ -228,6 +259,8 @@ struct Cursor {
     /// The last zone of depth 0 read: (start ticks, start ns, end ns). A
     /// work record that follows it ties it to a frame.
     last_top: (u64, u64, u64),
+    /// The end (ns) of the last zone read: an alloc record that follows belongs to it.
+    last_end: u64,
 }
 
 /// Frame numbers (`frame_number`) kept to find the frame of work records.
@@ -291,7 +324,7 @@ impl Collector {
     pub fn clear(&mut self) {
         let c = &mut self.capture;
         c.threads.iter_mut().for_each(|t| t.rows.clear());
-        (c.frames, c.counters, c.events, c.work, c.lost) = Default::default();
+        (c.frames, c.counters, c.events, c.work, c.lost, c.allocs) = Default::default();
         self.mark = None;
         self.numbers.clear();
         self.pending.clear();
@@ -323,7 +356,7 @@ impl Collector {
             if buf.id > self.newest_buf {
                 self.newest_buf = buf.id;
                 capture.threads.push(Thread { name: String::new(), kind: buf.kind, rows: Vec::new() });
-                self.cursors.push(Cursor { buf: buf.clone(), tail: 0, thread: capture.threads.len() as u32 - 1, last_top: (u64::MAX, 0, 0) });
+                self.cursors.push(Cursor { buf: buf.clone(), tail: 0, thread: capture.threads.len() as u32 - 1, last_top: (u64::MAX, 0, 0), last_end: 0 });
             }
         }
     }
@@ -357,6 +390,7 @@ impl Collector {
                         if depth == 0 {
                             cursor.last_top = (a, time, end);
                         }
+                        cursor.last_end = end;
                         capture.push_zone(cursor.thread, name, time, end, depth);
                     }
                     KIND_COUNTER => capture.push_counter(name, time, f64::from_bits(b)),
@@ -372,6 +406,7 @@ impl Collector {
                             self.frames += 1;
                         }
                     }
+                    KIND_ALLOC => capture.allocs.push_back(ZoneAlloc { thread: cursor.thread, name, time: cursor.last_end, count: a, bytes: b }),
                     KIND_WORK if cursor.last_top.0 == a => {
                         let (_, start, end) = cursor.last_top;
                         self.pending.push((b, FrameWork { frame: 0, thread: cursor.thread, start, end }));
@@ -436,6 +471,8 @@ impl Collector {
         capture.events.iter_mut().for_each(|e| e.thread = new_index(e.thread));
         capture.work.retain(|w| !left.contains(&w.thread));
         capture.work.iter_mut().for_each(|w| w.thread = new_index(w.thread));
+        capture.allocs.retain(|a| !left.contains(&a.thread));
+        capture.allocs.iter_mut().for_each(|a| a.thread = new_index(a.thread));
         self.pending.retain(|(_, w)| !left.contains(&w.thread));
         self.pending.iter_mut().for_each(|(_, w)| w.thread = new_index(w.thread));
         capture.frame_thread = capture.frame_thread.map(new_index);

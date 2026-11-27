@@ -87,6 +87,9 @@ mod guide_skins;
 #[path = "../examples/guide_trouble.rs"]
 mod guide_trouble;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_memory.rs"]
+mod guide_memory;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_widgets.rs"]
 mod guide_widgets;
 #[allow(dead_code, unused)]
@@ -182,6 +185,10 @@ fn example_skins() {
 #[test]
 fn example_trouble() {
     guide_trouble::main();
+}
+#[test]
+fn example_memory() {
+    guide_memory::main();
 }
 #[test]
 fn example_view3d() {

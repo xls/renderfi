@@ -467,6 +467,24 @@ impl DisplayList {
     pub fn new() -> Self {
         Self::default()
     }
+    /// The bytes the list holds: its commands, their glyph runs and boxed
+    /// parts, and the nested lists whose address is not in `seen` yet
+    /// (they are added to it, so a shared list counts once). Images and
+    /// paths are not counted: they belong to their own stores.
+    pub fn heap_bytes(&self, seen: &mut rf_util::FastSet<usize>) -> usize {
+        let mut bytes = self.cmds.capacity() * size_of::<Cmd>();
+        for c in &self.cmds {
+            bytes += match c {
+                Cmd::Glyphs { glyphs, .. } => glyphs.capacity() * size_of::<GlyphInstance>(),
+                Cmd::List { list, .. } if seen.insert(Arc::as_ptr(list) as usize) => size_of::<DisplayList>() + list.heap_bytes(seen),
+                Cmd::PushLayer(_) => size_of::<Layer>(),
+                Cmd::StyledBox(_) => size_of::<StyledBox>(),
+                Cmd::BoxShadow(_) => size_of::<BoxShadow>(),
+                _ => 0,
+            };
+        }
+        bytes
+    }
     pub fn clear(&mut self) {
         self.cmds.clear();
     }

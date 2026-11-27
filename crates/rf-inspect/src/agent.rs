@@ -107,6 +107,10 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Language.setTranslation", "key, text, code?", "Give a key a text in a language (default: the active one). Every node with the key shows it at once. In editor mode it is an undo step of the layout editor and Editor.save writes it to the language file (only that line; a new key goes beside the keys like it). Returns code, key, file, writable, writeBack, and warning when the text drops a {placeholder} that the markup passes."),
     ("Language.getKeyUsage", "key", "The nodes that use a key: nodeId, property (text-key, label-key...) and description."),
     ("Language.setLanguage", "code", "Show another loaded language (null: none, every node shows its own text). Returns what Language.getLanguages returns."),
+    ("Memory.getUsage", "text?", "Where the app's memory goes now: total, entries (category such as nodes/tree or gpu/vulkan/images, bytes, count), heap (live, blocks, allocs) when the app counts its allocations, rows with the peak of each category and its change since the first call, and leakHints (categories that only grew in the last idle samples: samples, bytes, count). text true adds a summary as text."),
+    ("Memory.snapshot", "details?", "Take a snapshot: the usage with details (nodes by type, images by name, widgets by type). Returns snapshotId, time, total and the number of details; details true adds the whole snapshot. The latest 16 are kept."),
+    ("Memory.getSnapshots", "", "The snapshots kept: snapshotId, time, total, details."),
+    ("Memory.diff", "from?, to?, limit?", "What changed from snapshot from (default: the latest) to snapshot to (default: now): changes (category, key, bytesBefore, bytesAfter, bytes, countBefore, countAfter, count), the largest growth first, at most limit (default 100); total is the change of all categories."),
     ("Inspector.getVersions", "", "What changed, as numbers that grow (tree, props, style, pick, edit, parts, log), with root, picked (nodeId, 0 for none), pickedPart, pickMode and editing: a remote tool asks this to know when to ask again."),
     ("Renderfi.getAncestors", "nodeId", "The node and the nodes above it up to the root: nodes (nodeId, and partId when a part of a native widget holds the node), attached (false: the node is out of the tree)."),
     ("Page.captureFrame", "scale?, since?", "The UI as pixels for a remote tool: the box that changed since the frame 'since' (the frame number of an earlier answer), or unchanged true (then nothing is drawn). Returns frame, width, height, x, y, w, h, full, encoding (runs) and data (base64). scale: 0.05 to 4 (default 1)."),
@@ -242,6 +246,8 @@ pub struct Agent {
     pub(crate) reuse_parts: bool,
     /// The real nodes the parts of each node with parts hold, for one call (parts.rs).
     pub(crate) held: rf_util::FastMap<NodeId, std::sync::Arc<rf_util::FastSet<NodeId>>>,
+    /// Snapshots and the monitor of the `Memory` domain (memory.rs).
+    pub(crate) memory: crate::memory::MemoryState,
     /// The picture last sent to a remote tool (`Page.captureFrame`, frames.rs).
     pub(crate) sent: crate::frames::Sent,
 }
@@ -535,7 +541,7 @@ fn snapshot(a: &AccessNode, depth: usize, all: bool, out: &mut String) {
 
 impl Agent {
     pub fn new(app: &str) -> Agent {
-        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0), edit: Default::default(), picked_part: None, hover_part: None, asked: Vec::new(), reuse_parts: false, held: Default::default(), sent: Default::default() }
+        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0), edit: Default::default(), picked_part: None, hover_part: None, asked: Vec::new(), reuse_parts: false, held: Default::default(), sent: Default::default(), memory: Default::default() }
     }
 
     /// What tools watch for changes (four numbers to compare).
@@ -674,6 +680,10 @@ impl Agent {
         }
         // the languages, and text properties that come from a language key (lang.rs)
         if let Some(done) = self.lang_call(ui, method, params) {
+            return done;
+        }
+        // memory usage, snapshots and diffs (memory.rs)
+        if let Some(done) = self.memory_call(ui, method, params) {
             return done;
         }
         // the animations and their clock (anim.rs), the log (logs.rs)

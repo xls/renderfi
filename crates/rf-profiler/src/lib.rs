@@ -69,6 +69,15 @@
 //!   row makes its zones stand out in the flame chart.
 //! - **Counters**: one small graph per counter; hover shows the value and
 //!   the time.
+//! - **Memory**: the app's memory by category (`Ui::memory_usage`) with
+//!   bytes, peak, change since the viewer opened and count, a graph of the
+//!   total (and of the heap, when counted) over time, and leak hints:
+//!   categories that only grew while the app was idle. **Snapshot** keeps
+//!   the memory with details (nodes by type, images by name); **Diff**
+//!   shows what grew since. **Allocs** lists the allocations per zone in
+//!   the frames on show (rf-trace's feature `alloc`, with its counting
+//!   allocator installed). The memory is sampled twice a second while the
+//!   viewer is open and not paused; nothing is counted while it is closed.
 //! - **Pause**, **Capture** (freeze the last seconds), **Save** and
 //!   **Load** (binary captures), **Export JSON** (Chrome trace events, for
 //!   Perfetto). Records the collector could not read in time are counted
@@ -92,6 +101,7 @@
 //!   `profiler-table`, `profiler-counters`).
 
 pub mod flame;
+pub mod memory;
 pub mod model;
 mod widgets;
 
@@ -110,7 +120,7 @@ use rf_trace::{Capture, Lane, LaneKind};
 use rf_widgets::Syncer;
 use rf_widgets::tree::{find_class, show};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use widgets::{Shared, tool_scope};
 
@@ -164,8 +174,20 @@ const MARKUP: &str = r##"
       </box>
       <box class="pf-divider"/>
       <box class="pf-pane pf-graphs">
-        <box class="pf-label"><text class="pf-name">Counters</text><text>over the frames above; hover for a value</text></box>
+        <box class="pf-label">
+          <button class="pf-btn pf-tab pf-show-counters primary" on-click="rf-profiler:show-counters"><text>Counters</text></button>
+          <button class="pf-btn pf-tab pf-show-memory" on-click="rf-profiler:show-memory"><text>Memory</text></button>
+          <text class="pf-counters-note">over the frames above; hover for a value</text>
+          <box class="pf-grow"/>
+          <box class="pf-mem-buttons">
+            <button class="pf-btn pf-tab pf-mem-table" on-click="rf-profiler:mem-table"><text>Table</text></button>
+            <button class="pf-btn pf-tab pf-mem-allocs" on-click="rf-profiler:mem-allocs"><text>Allocs</text></button>
+            <button class="pf-btn pf-tab pf-mem-snapshot" on-click="rf-profiler:mem-snapshot"><text>Snapshot</text></button>
+            <button class="pf-btn pf-tab pf-mem-diff" on-click="rf-profiler:mem-diff"><text>Diff</text></button>
+          </box>
+        </box>
         <profiler-counters class="pf-counters"/>
+        <profiler-memory class="pf-memory"/>
       </box>
     </box>
   </box>
@@ -264,6 +286,19 @@ struct Nodes {
     status: NodeId,
     path: NodeId,
     filter: NodeId,
+    memory: NodeId,
+    mem_tabs: [NodeId; 3],
+    /// The Counters and Memory tabs, the note of the counters and the memory buttons.
+    pane_tabs: [NodeId; 2],
+    counters_note: NodeId,
+    mem_buttons: NodeId,
+}
+
+/// A memory button that needs the app's `Ui`: done at the next `Profiler::frame`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemoryRequest {
+    Snapshot,
+    Diff,
 }
 
 /// The profiler of one `Ui`. See the crate text.
@@ -301,6 +336,9 @@ struct View {
     /// The app's theme values given to the viewer's own UI.
     theme: rf_tool::Theme,
     file_request: Option<FileRequest>,
+    memory_request: Option<MemoryRequest>,
+    /// The right pane shows the memory instead of the counters.
+    memory_shown: bool,
 }
 
 impl Profiler {
@@ -331,6 +369,8 @@ impl Profiler {
             router: rf_tool::Router::default(),
             theme: rf_tool::Theme::default(),
             file_request: None,
+            memory_request: None,
+            memory_shown: false,
         };
         Ok(Profiler { own: None, view })
     }
@@ -633,6 +673,7 @@ impl Profiler {
         if !self.view.place.open {
             return app_redraw;
         }
+        self.view.memory(app, now);
         let (viewport, mode) = (app.viewport(), self.mode());
         if mode != Mode::Panel
             && let Some(own) = &mut self.own
@@ -780,6 +821,48 @@ impl Profiler {
         m.highlight.map(|id| m.capture().name(id).to_string())
     }
 
+    /// The memory pane's state: the latest sample, the rows, the history,
+    /// the snapshot and the last diff.
+    pub fn memory(&self) -> MutexGuard<'_, model::Model> {
+        self.view.shared.model()
+    }
+
+    /// Show the memory (`true`) or the counters in the right pane (the
+    /// Memory and Counters tabs).
+    pub fn show_memory(&mut self, on: bool) {
+        self.view.memory_shown = on;
+        self.view.shared.model().touch();
+    }
+
+    /// Show a view of the memory pane.
+    pub fn set_memory_view(&mut self, view: memory::MemoryView) {
+        let mut m = self.view.shared.model();
+        m.memory.view = view;
+        m.touch();
+    }
+
+    /// Sample the app's memory now (the viewer does it twice a second).
+    pub fn sample_memory(&mut self, app: &Ui) {
+        let mut m = self.view.shared.model();
+        m.memory.sample(app);
+        m.touch();
+    }
+
+    /// Take the snapshot the next diff compares with (the Snapshot button).
+    pub fn take_memory_snapshot(&mut self, app: &Ui) {
+        let mut m = self.view.shared.model();
+        m.memory.take_snapshot(app);
+        m.touch();
+    }
+
+    /// What grew since the snapshot, shown in the memory pane (the Diff button).
+    pub fn diff_memory(&mut self, app: &Ui) -> Vec<renderfi::mem::Change> {
+        let mut m = self.view.shared.model();
+        m.memory.diff_now(app);
+        m.touch();
+        m.memory.diff.as_ref().map(|d| d.2.clone()).unwrap_or_default()
+    }
+
     /// The text of the toolbar's state and lost-record labels.
     pub fn state_text(&self, ui: &Ui) -> (String, String) {
         let ui = self.ui().unwrap_or(ui);
@@ -800,6 +883,7 @@ impl Profiler {
             "counters" => n.counters,
             "ruler" => n.ruler,
             "path" => n.path,
+            "memory" => n.memory,
             "window" => n.outer,
             "panel" => n.panel,
             _ => return None,
@@ -852,12 +936,21 @@ impl View {
             status: part("pf-status")?,
             path: part("pf-path")?,
             filter: part("pf-filter")?,
+            memory: part("pf-memory")?,
+            mem_tabs: [part("pf-mem-table")?, part("pf-mem-diff")?, part("pf-mem-allocs")?],
+            pane_tabs: [part("pf-show-counters")?, part("pf-show-memory")?],
+            counters_note: part("pf-counters-note")?,
+            mem_buttons: part("pf-mem-buttons")?,
         };
         ui.set(nodes.path, atoms::TEXT, self.options.path.as_str())?;
         // made again in another UI (out of a panel and back): the filter stays
         let filter = self.shared.model().filter.clone();
         ui.set(nodes.filter, atoms::TEXT, filter)?;
         show(ui, nodes.path, !self.options.ask_for_files)?;
+        // the counters or the memory (made again in another UI: what was on show stays)
+        for (node, on) in [(nodes.counters, !self.memory_shown), (nodes.counters_note, !self.memory_shown), (nodes.memory, self.memory_shown), (nodes.mem_buttons, self.memory_shown)] {
+            show(ui, node, on)?;
+        }
         let ruler_sync = Syncer::new(ui)?;
         ruler_sync.sync(ui, nodes.ruler)?;
         self.ruler_sync = Some(ruler_sync);
@@ -888,6 +981,30 @@ impl View {
     /// True when `input` is the press of [`Options::hotkey`].
     fn is_hotkey(&self, input: &Input) -> bool {
         self.options.hotkey.as_ref().is_some_and(|h| h.is_pressed(input))
+    }
+
+    /// Sample the app's memory (twice a second), and do the memory
+    /// buttons that need the app.
+    fn memory(&mut self, app: &Ui, now: f64) {
+        let request = self.memory_request.take();
+        let mut m = self.shared.model();
+        let due = !self.paused && (now - m.memory.sampled >= memory::SAMPLE_EVERY || now < m.memory.sampled);
+        if !due && request.is_none() {
+            return;
+        }
+        rf_trace::zone!("profiler.memory");
+        match request {
+            Some(MemoryRequest::Snapshot) => {
+                m.memory.take_snapshot(app);
+                self.status = "memory snapshot taken: Diff shows what grows from here".into();
+            }
+            Some(MemoryRequest::Diff) => m.memory.diff_now(app),
+            None => {}
+        }
+        if !self.paused {
+            m.memory.sample(app);
+        }
+        m.touch();
     }
 
     /// Look for new records and refresh the live view (at most ten times a second).
@@ -940,6 +1057,12 @@ impl View {
             }
             ("filter", _) => self.shared.model().set_filter(&text(ui, a.node)),
             ("close", "click") => self.close(ui),
+            ("show-counters", "click") => self.memory_shown = false,
+            ("show-memory", "click") => self.memory_shown = true,
+            ("mem-table", "click") => self.shared.model().memory.view = memory::MemoryView::Table,
+            ("mem-allocs", "click") => self.shared.model().memory.view = memory::MemoryView::Allocs,
+            ("mem-snapshot", "click") => self.memory_request = Some(MemoryRequest::Snapshot),
+            ("mem-diff", "click") => self.memory_request = Some(MemoryRequest::Diff),
             // into its own window, or back where it came from
             ("detach", "click") => self.place.detach(),
             _ => {}
@@ -995,6 +1118,7 @@ impl View {
         self.lost = lost;
         let (start, end) = m.axis.view();
         let origin = m.origin;
+        let memory_view = m.memory.view;
         let state = if !self.paused {
             "live".to_string()
         } else {
@@ -1020,6 +1144,16 @@ impl View {
             ui.set(n.pause_text, atoms::TEXT, if self.paused { "Resume" } else { "Pause" })?;
             ui.set(n.detach_text, atoms::TEXT, if self.place.window { "Attach" } else { "Detach" })?;
             show(ui, n.path, !self.options.ask_for_files)?;
+            for (tab, view) in n.mem_tabs.iter().zip([memory::MemoryView::Table, memory::MemoryView::Diff, memory::MemoryView::Allocs]) {
+                ui.set_class(*tab, "primary", view == memory_view)?;
+            }
+            let mem = self.memory_shown;
+            ui.set_class(n.pane_tabs[0], "primary", !mem)?;
+            ui.set_class(n.pane_tabs[1], "primary", mem)?;
+            show(ui, n.counters_note, !mem)?;
+            show(ui, n.counters, !mem)?;
+            show(ui, n.mem_buttons, mem)?;
+            show(ui, n.memory, mem)?;
             ui.set(n.status, atoms::TEXT, self.status.as_str())
         })();
         debug_assert!(set.is_ok(), "profiler: {set:?}");
@@ -1031,6 +1165,7 @@ impl View {
         ui.with_native::<widgets::Flame, _>(n.flame, |_, cx| cx.request_repaint());
         ui.with_native::<widgets::Table, _>(n.table, |_, cx| cx.request_repaint());
         ui.with_native::<widgets::Counters, _>(n.counters, |_, cx| cx.request_repaint());
+        ui.with_native::<widgets::Memory, _>(n.memory, |_, cx| cx.request_repaint());
         true
     }
 

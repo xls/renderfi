@@ -422,6 +422,13 @@ pub struct Picture {
     has_text: bool,
 }
 
+impl Picture {
+    /// About the bytes the picture holds (its top-level nodes), for memory reports.
+    pub fn heap_bytes(&self) -> usize {
+        self.nodes.capacity() * size_of::<Node>()
+    }
+}
+
 fn any_text(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
         Node::Text(..) => true,
