@@ -645,6 +645,8 @@ impl Context {
         let mut first_err = None;
         for (index, op) in ops.into_iter().enumerate() {
             if let Err(error) = self.apply_op(&op) {
+                // (tools that listen see it: the inspector's console)
+                rf_util::log_error!("ui", "a change failed: {error} ({op:?})");
                 let e = OpError { op, error, index };
                 if !continue_on_error {
                     return Err(e);

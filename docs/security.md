@@ -182,6 +182,8 @@ A signature says who made the bundle. It does not make the content safe: sign on
 
 Whoever has the token can do what the user can do in the app's UI. Do not turn the protocol on where other programs of the same user are not trusted.
 
+The inspector in its own program (`rf-inspect-ui`) is one more client of the same socket: it finds the endpoint file, shows the token, and asks for the app's picture (`Page.captureFrame`) and log lines (`Log.getEntries`). It opens no socket of its own, so it changes none of the rules above. The log lines can hold what the app writes into them: the app's own log text goes only to clients that have the token.
+
 ## What to do in your app
 
 1. **Decide what is trusted.** Markup you ship is. Markup from a server, a user or a plugin is not: load it with `load_document`.

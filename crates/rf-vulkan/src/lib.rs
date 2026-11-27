@@ -370,6 +370,11 @@ impl VulkanRenderer {
         self.timing.collect(&self.gpu);
     }
 
+    /// Wait until the GPU has drawn every frame given to it so far.
+    pub fn wait_idle(&self) {
+        self.gpu.wait_idle();
+    }
+
     /// Drop sprites made from fonts (call after fonts were unloaded).
     pub fn clear_fonts(&mut self) {
         self.builder.clear_fonts();

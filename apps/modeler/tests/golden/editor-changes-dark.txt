@@ -14,7 +14,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text .ins-detach-text [1315 10.5 40x15] text="Detach"
       box .ins-btn .ins-close [1369 7 22x22] label="Close the inspector" on-click="rf-inspector:close" role=button
         text [1375 8 10x20] text="×"
-    box .ins-tree [981 35 418x334.8] label="Elements" role=tree
+    box .ins-tree [981 35 418x326.4] label="Elements" role=tree
       box #ins-r0 .ins-row [981 39 418x18] on-click="rf-inspector:do" on-drag="rf-inspector:do" padding=0 8 0 4 role=treeitem
         box #ins-r1 .ins-arrow [985 39 14x18] on-click="rf-inspector:do"
           svg [988 44 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0.5 2h7l-3.5 4.5z\" fill=\"#9aa0aa\"/></svg>"
@@ -138,39 +138,43 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           svg [1000 458 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
         text .ins-tag [1011 455 20x14] text="box"
         text .ins-class [1031 455 66x14] text=".statusbar"
-    box .ins-rule-line [981 369.8 418x1]
-    box .ins-tabs [981 370.8 418x26] role=tablist
-      box #ins-r48 .ins-tab [985 373.8 41x20] on-click="rf-inspector:do" role=tab
-        text [989 376.3 33x15] text="Styles"
-      box #ins-r49 .ins-tab [1027 373.8 68x20] on-click="rf-inspector:do" role=tab
-        text [1031 376.3 60x15] text="Computed"
-      box #ins-r50 .ins-tab [1096 373.8 47x20] on-click="rf-inspector:do" role=tab
-        text [1100 376.3 39x15] text="Layout"
-      box #ins-r51 .ins-tab [1144 373.8 46x20] on-click="rf-inspector:do" role=tab
-        text [1148 376.3 38x15] text="Access"
-      box #ins-r52 .ins-tab [1191 373.8 41x20] on-click="rf-inspector:do" role=tab
-        text [1195 376.3 33x15] text="Props"
-      box #ins-r53 .ins-tab [1233 373.8 36x20] on-click="rf-inspector:do" role=tab
-        text [1237 376.3 28x15] text="Lang"
-      box #ins-r54 .ins-tab [1270 373.8 48x20] on-click="rf-inspector:do" role=tab
-        text [1274 376.3 40x15] text="Palette"
-      box #ins-r55 .ins-tab .on [1319 373.8 67x20] on-click="rf-inspector:do" role=tab
-        text [1323 376.3 59x15] text="Changes *"
-    box .ins-panel [981 396.8 418x502.2]
-      box .ins-actions [981 402.8 418x34]
-        box #ins-r56 .ins-btn [991 408.8 59x22] label="Save all" on-click="rf-inspector:do" role=button
-          text [999 412.3 43x15] text="Save all"
-        box #ins-r57 .ins-btn [1056 408.8 53x22] label="Revert" on-click="rf-inspector:do" role=button
-          text [1064 412.3 37x15] text="Revert"
-        box #ins-r58 .ins-btn [1115 408.8 102x22] label="Undo: Set class" on-click="rf-inspector:do" role=button
-          text [1123 412.3 86x15] text="Undo: Set class"
-        box #ins-r59 .ins-btn [1223 408.8 125x22] label="Redo: Set flex-basis" on-click="rf-inspector:do" role=button
-          text [1231 412.3 109x15] text="Redo: Set flex-basis"
-      text .ins-head [981 436.8 418x22] text="modeler.rfml"
-      text .ins-diff .note [981 458.8 418x14] text="@@ -87,5 +87,5 @@"
-      text .ins-diff [981 472.8 418x14] text="   <toolbar class=\"toolbar\" label=\"Tools\" label-key=\"panel.tools\" on-change=\"tool\">"
-      text .ins-diff [981 486.8 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.select\" tooltip=\"Select (W)\" tooltip-key=\"tip.select\"><text text-key=\"tool.select\">Select</text></button>"
-      text .ins-diff .del [981 500.8 418x14] text="-    <button class=\"button\" group=\"tool\" checked on-click=\"tool.move\" tooltip=\"Move (G)\" tooltip-key=\"tip.move\"><text text-key=\"tool.move\">Move</text></button>"
-      text .ins-diff .add [981 514.8 418x14] text="+    <button class=\"button wide\" group=\"tool\" checked on-click=\"tool.move\" tooltip=\"Move (G)\" tooltip-key=\"tip.move\"><text text-key=\"tool.move\">Move</text></button>"
-      text .ins-diff [981 528.8 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.rotate\" tooltip=\"Rotate (R)\" tooltip-key=\"tip.rotate\"><text text-key=\"tool.rotate\">Rotate</text></button>"
-      text .ins-diff [981 542.8 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.scale\" tooltip=\"Scale (S)\" tooltip-key=\"tip.scale\"><text text-key=\"tool.scale\">Scale</text></button>"
+    box .ins-rule-line [981 361.4 418x1]
+    box .ins-tabs [981 362.4 418x47] role=tablist
+      box #ins-r48 .ins-tab [985 365.4 41x20] on-click="rf-inspector:do" role=tab
+        text [989 367.9 33x15] text="Styles"
+      box #ins-r49 .ins-tab [1027 365.4 68x20] on-click="rf-inspector:do" role=tab
+        text [1031 367.9 60x15] text="Computed"
+      box #ins-r50 .ins-tab [1096 365.4 47x20] on-click="rf-inspector:do" role=tab
+        text [1100 367.9 39x15] text="Layout"
+      box #ins-r51 .ins-tab [1144 365.4 46x20] on-click="rf-inspector:do" role=tab
+        text [1148 367.9 38x15] text="Access"
+      box #ins-r52 .ins-tab [1191 365.4 41x20] on-click="rf-inspector:do" role=tab
+        text [1195 367.9 33x15] text="Props"
+      box #ins-r53 .ins-tab [1233 365.4 36x20] on-click="rf-inspector:do" role=tab
+        text [1237 367.9 28x15] text="Lang"
+      box #ins-r54 .ins-tab [1270 365.4 48x20] on-click="rf-inspector:do" role=tab
+        text [1274 367.9 40x15] text="Palette"
+      box #ins-r55 .ins-tab .on [1319 365.4 67x20] on-click="rf-inspector:do" role=tab
+        text [1323 367.9 59x15] text="Changes *"
+      box #ins-r56 .ins-tab [985 386.4 72x20] on-click="rf-inspector:do" role=tab
+        text [989 388.9 64x15] text="Animations"
+      box #ins-r57 .ins-tab [1058 386.4 54x20] on-click="rf-inspector:do" role=tab
+        text [1062 388.9 46x15] text="Console"
+    box .ins-panel [981 409.4 418x489.6]
+      box .ins-actions [981 415.4 418x34]
+        box #ins-r58 .ins-btn [991 421.4 59x22] label="Save all" on-click="rf-inspector:do" role=button
+          text [999 424.9 43x15] text="Save all"
+        box #ins-r59 .ins-btn [1056 421.4 53x22] label="Revert" on-click="rf-inspector:do" role=button
+          text [1064 424.9 37x15] text="Revert"
+        box #ins-r60 .ins-btn [1115 421.4 102x22] label="Undo: Set class" on-click="rf-inspector:do" role=button
+          text [1123 424.9 86x15] text="Undo: Set class"
+        box #ins-r61 .ins-btn [1223 421.4 125x22] label="Redo: Set flex-basis" on-click="rf-inspector:do" role=button
+          text [1231 424.9 109x15] text="Redo: Set flex-basis"
+      text .ins-head [981 449.4 418x22] text="modeler.rfml"
+      text .ins-diff .note [981 471.4 418x14] text="@@ -87,5 +87,5 @@"
+      text .ins-diff [981 485.4 418x14] text="   <toolbar class=\"toolbar\" label=\"Tools\" label-key=\"panel.tools\" on-change=\"tool\">"
+      text .ins-diff [981 499.4 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.select\" tooltip=\"Select (W)\" tooltip-key=\"tip.select\"><text text-key=\"tool.select\">Select</text></button>"
+      text .ins-diff .del [981 513.4 418x14] text="-    <button class=\"button\" group=\"tool\" checked on-click=\"tool.move\" tooltip=\"Move (G)\" tooltip-key=\"tip.move\"><text text-key=\"tool.move\">Move</text></button>"
+      text .ins-diff .add [981 527.4 418x14] text="+    <button class=\"button wide\" group=\"tool\" checked on-click=\"tool.move\" tooltip=\"Move (G)\" tooltip-key=\"tip.move\"><text text-key=\"tool.move\">Move</text></button>"
+      text .ins-diff [981 541.4 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.rotate\" tooltip=\"Rotate (R)\" tooltip-key=\"tip.rotate\"><text text-key=\"tool.rotate\">Rotate</text></button>"
+      text .ins-diff [981 555.4 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.scale\" tooltip=\"Scale (S)\" tooltip-key=\"tip.scale\"><text text-key=\"tool.scale\">Scale</text></button>"
