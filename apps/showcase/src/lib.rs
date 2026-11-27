@@ -25,7 +25,8 @@ use rf_widgets::code::{self, CodeEvent, Diagnostic, Pos, Severity};
 use rf_widgets::skin::{self, Scheme, Skin};
 use rf_widgets::{Widgets, check, radio, slider};
 use std::collections::{HashMap, VecDeque};
-use std::time::{Duration, Instant};
+use renderfi::time::Instant;
+use std::time::Duration;
 
 // The app's files (assets/), embedded by build.rs (rf-bundle).
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));

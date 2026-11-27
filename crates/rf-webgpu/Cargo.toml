@@ -1,0 +1,14 @@
+[package]
+name = "rf-webgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "renderfi WebGPU backend: draws rf-render::gpu frames in a browser (WebAssembly, the WebGPU JavaScript API through hand-written glue, no crates)"
+
+# The renderer is only built for the web; the shader sources (src/shaders.rs)
+# are built everywhere, so their tests run on every system.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rf-render = { path = "../rf-render" }
+rf-text = { path = "../rf-text", default-features = false }
+rf-trace = { path = "../rf-trace" }
+rf-util = { path = "../rf-util" }

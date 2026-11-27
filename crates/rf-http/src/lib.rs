@@ -5,6 +5,9 @@
 //!   features), NSURLConnection on Apple, WinHTTP on Windows. Android has
 //!   none yet.
 //!
+//! - The web (WebAssembly): no sockets and no waiting. [`web::fetch`] asks
+//!   the page's `fetch` and gives the answer later; [`get`] fails.
+//!
 //! Only GET. Redirects are followed. A status that is not 2xx after the
 //! redirects is [`Error::Status`].
 //!
@@ -22,12 +25,15 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 mod builtin;
 mod net;
 mod system;
 mod url;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
 
 pub use net::{is_private_address, is_private_host};
 pub use url::{Url, join, origin, parse_url};

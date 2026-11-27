@@ -2,6 +2,7 @@
 
 pub mod json;
 mod material;
+pub mod time;
 mod mode;
 pub mod paths;
 pub mod uri;

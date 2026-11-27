@@ -1,7 +1,9 @@
-//! Keys from characters and from Apple virtual key codes. Shared by the
-//! backends; it has no OS code, so its tests run everywhere.
+//! Keys from characters, from Apple virtual key codes and from the names of
+//! DOM keyboard events. Shared by the backends; it has no OS code, so its
+//! tests run everywhere.
 
-// The macOS table is only used by the macOS backend and the tests.
+// The macOS table is only used by the macOS backend and the tests, the DOM
+// table by the web backend and the tests.
 #![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 
 use crate::Key;
@@ -88,6 +90,84 @@ pub fn mac_numpad_key(code: u16, typed: Option<char>) -> Option<Key> {
     }))
 }
 
+/// The [`Key`] of a DOM keyboard event, from its `key` and `code` (the
+/// web backend). `key` is what the key types or its name (`"a"`, `"A"`,
+/// `"Enter"`, `"ArrowLeft"`); `code` names the physical key (`"KeyA"`,
+/// `"Numpad1"`) and is used for the number pad and for keys whose `key`
+/// says nothing (`"Dead"`, `"Unidentified"`).
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn web_key(key: &str, code: &str) -> Key {
+    let named = match key {
+        "Enter" => Key::Enter,
+        "Tab" => Key::Tab,
+        "Backspace" => Key::Backspace,
+        "Delete" => Key::Delete,
+        "Escape" | "Esc" => Key::Escape,
+        "ArrowLeft" => Key::Left,
+        "ArrowRight" => Key::Right,
+        "ArrowUp" => Key::Up,
+        "ArrowDown" => Key::Down,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "PageUp" => Key::PageUp,
+        "PageDown" => Key::PageDown,
+        "Insert" => Key::Insert,
+        "Shift" => Key::Shift,
+        "Control" => Key::Control,
+        "Alt" | "AltGraph" => Key::Alt,
+        "Meta" | "OS" => Key::Logo,
+        _ => Key::Unknown(0),
+    };
+    if named != Key::Unknown(0) {
+        return named;
+    }
+    if let Some(n) = key.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()).filter(|n| (1..=24).contains(n)) {
+        return Key::F(n);
+    }
+    let mut chars = key.chars();
+    let typed = match (chars.next(), chars.next()) {
+        (Some(c), None) => Some(c),
+        _ => None,
+    };
+    // the number pad with NumLock on: digits and the decimal key
+    if code.starts_with("Numpad")
+        && let Some(c) = typed.filter(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
+    {
+        return Key::Numpad(c);
+    }
+    if let Some(key) = typed.and_then(char_key) {
+        return key;
+    }
+    // no character: the physical key on a US keyboard
+    let from_code = code.strip_prefix("Key").or_else(|| code.strip_prefix("Digit")).and_then(|c| c.chars().next());
+    match (from_code, code) {
+        (Some(c), _) => Key::Char(c.to_ascii_lowercase()),
+        (None, "Space") => Key::Space,
+        _ => Key::Unknown(0),
+    }
+}
+
+/// True when the browser must keep its own handling of a key press (the web
+/// backend does not call `preventDefault`):
+/// - keys that type text, so the text reaches the hidden text field (and
+///   the IME);
+/// - paste (Ctrl or Command + V), so the page gets the `paste` event with
+///   the clipboard's text and no permission question;
+/// - the browser's own keys: reload, the developer tools, full screen.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn web_key_stays(key: &Key, ctrl: bool, shift: bool, alt: bool, logo: bool) -> bool {
+    let command = ctrl || logo;
+    match key {
+        Key::Char('v') if command && !alt => true,
+        Key::Char('r') | Key::Char('l') | Key::Char('t') | Key::Char('w') | Key::Char('n') if command => true,
+        Key::Char('i') | Key::Char('j') | Key::Char('c') if command && shift => true,
+        Key::Char(_) | Key::Numpad(_) | Key::Space => !command,
+        Key::F(5) | Key::F(11) | Key::F(12) => true,
+        Key::Unknown(_) => true,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +217,39 @@ mod tests {
         assert_eq!(mac_numpad_key(0x12, Some('1')), None);
         assert_eq!(mac_numpad_key(0x45, Some('+')), None); // keypad plus
         assert_eq!(mac_numpad_key(0x4c, None), None); // keypad Enter
+    }
+
+    #[test]
+    fn web_keys() {
+        assert_eq!(web_key("a", "KeyA"), Key::Char('a'));
+        assert_eq!(web_key("A", "KeyA"), Key::Char('a'));
+        assert_eq!(web_key(" ", "Space"), Key::Space);
+        assert_eq!(web_key("Enter", "Enter"), Key::Enter);
+        assert_eq!(web_key("Enter", "NumpadEnter"), Key::Enter);
+        assert_eq!(web_key("ArrowLeft", "ArrowLeft"), Key::Left);
+        assert_eq!(web_key("F12", "F12"), Key::F(12));
+        assert_eq!(web_key("Meta", "MetaLeft"), Key::Logo);
+        assert_eq!(web_key("1", "Numpad1"), Key::Numpad('1'));
+        assert_eq!(web_key(",", "NumpadDecimal"), Key::Numpad(','));
+        // NumLock off: the number pad keys are named keys
+        assert_eq!(web_key("End", "Numpad1"), Key::End);
+        assert_eq!(web_key("+", "NumpadAdd"), Key::Char('+'));
+        // a dead key: the physical key
+        assert_eq!(web_key("Dead", "KeyE"), Key::Char('e'));
+        assert_eq!(web_key("Unidentified", ""), Key::Unknown(0));
+    }
+
+    #[test]
+    fn web_keys_the_browser_keeps() {
+        let stays = |key: Key, ctrl: bool, shift: bool| web_key_stays(&key, ctrl, shift, false, false);
+        assert!(stays(Key::Char('a'), false, false), "text goes to the text field");
+        assert!(stays(Key::Space, false, false));
+        assert!(!stays(Key::Char('a'), true, false), "Ctrl+A is the app's");
+        assert!(stays(Key::Char('v'), true, false), "paste");
+        assert!(!stays(Key::Char('c'), true, false), "copy is the app's");
+        assert!(!stays(Key::Tab, false, false));
+        assert!(!stays(Key::Enter, false, false));
+        assert!(stays(Key::F(12), false, false));
+        assert!(web_key_stays(&Key::Char('v'), false, false, false, true), "Command+V");
     }
 }

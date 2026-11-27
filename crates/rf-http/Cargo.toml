@@ -18,6 +18,7 @@ no-curl = []
 
 [dependencies]
 rf-syslib = { path = "../rf-syslib" }
+rf-util = { path = "../rf-util" }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 rf-objc = { path = "../rf-objc" }

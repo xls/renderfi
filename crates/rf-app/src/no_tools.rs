@@ -38,6 +38,18 @@ pub(crate) mod fps {
 
     #[inline]
     pub fn put(_window: pf::WindowId, _overlay: FpsOverlay) {}
+
+    /// No overlay: nothing is ever due.
+    #[inline]
+    pub fn wake_in(_window: pf::WindowId) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// No overlay: no frame is drawn for it.
+    #[inline]
+    pub fn idle_due(_window: pf::WindowId) -> bool {
+        false
+    }
 }
 
 /// The developer tools, left out of this build (rf-app's `tools` feature

@@ -18,8 +18,12 @@ impl Pool {
         Pool { name, threads, jobs: Mutex::new(None) }
     }
 
-    /// Run `f` on a worker thread.
+    /// Run `f` on a worker thread. The web has no threads: there `f` runs
+    /// now, on the calling thread.
     pub fn run(&self, f: impl FnOnce() + Send + 'static) {
+        if cfg!(target_arch = "wasm32") {
+            return f();
+        }
         let Ok(mut jobs) = self.jobs.lock() else { return };
         let tx = jobs.get_or_insert_with(|| spawn(self.name, self.threads.max(1)));
         // Workers live as long as the sender, so this cannot fail.
@@ -47,4 +51,14 @@ fn spawn(name: &str, n: usize) -> mpsc::Sender<Task> {
         }
     }
     tx
+}
+
+/// Run `f` on a thread of its own (on the web, which has no threads: now,
+/// on the calling thread).
+pub fn detached(f: impl FnOnce() + Send + 'static) {
+    if cfg!(target_arch = "wasm32") {
+        f();
+    } else {
+        std::thread::spawn(f);
+    }
 }

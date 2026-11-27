@@ -47,6 +47,7 @@
 use crate::{GpuRenderer, GpuTarget};
 use renderfi::{DisplayList, FontCollection, PixelRect, Surface};
 use rf_platform as pf;
+#[cfg(not(target_arch = "wasm32"))]
 use rf_render::FatmapRenderer;
 use rf_render::gpu::{RenderTargets, TargetRenderer};
 use rf_render::scene3d::Scene3d;
@@ -101,7 +102,7 @@ pub struct FrameDone {
     pub surface: Option<Surface>,
     pub damage: Vec<PixelRect>,
     /// When the frame was done (a GPU frame: when its present returned).
-    pub at: std::time::Instant,
+    pub at: rf_util::time::Instant,
     /// Windows: the swapchain's frame latency waitable object (a `HANDLE`
     /// as a number), for the window's frame clock.
     pub waitable: Option<usize>,
@@ -124,6 +125,8 @@ pub fn frame_waitable(target: &GpuTarget) -> Option<usize> {
 /// CPU renderer.
 pub enum Backend {
     Gpu { gpu: Box<GpuRenderer>, target: GpuTarget },
+    /// (Not in the web build: it has no CPU renderer.)
+    #[cfg(not(target_arch = "wasm32"))]
     Cpu(Box<FatmapRenderer>),
 }
 
@@ -148,12 +151,13 @@ impl Backend {
                 if let Err(e) = gpu.present(target, &p.list, &p.fonts, p.width, p.height, p.scale, p.clear) {
                     error = Some(e.to_string());
                 }
-                FrameDone { error, skipped: target.skipped(), surface: None, damage: Vec::new(), at: std::time::Instant::now(), waitable: frame_waitable(target) }
+                FrameDone { error, skipped: target.skipped(), surface: None, damage: Vec::new(), at: rf_util::time::Instant::now(), waitable: frame_waitable(target) }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Backend::Cpu(renderer) => {
                 let mut surface = p.surface.take().unwrap_or_else(|| Surface::new(p.width.max(1), p.height.max(1)));
                 let damage = renderer.render_changes(&p.list, &p.fonts, &mut surface, p.scale, p.clear).to_vec();
-                FrameDone { error: None, skipped: false, surface: Some(surface), damage, at: std::time::Instant::now(), waitable: None }
+                FrameDone { error: None, skipped: false, surface: Some(surface), damage, at: rf_util::time::Instant::now(), waitable: None }
             }
         }
     }

@@ -255,7 +255,7 @@ The same `App` runs on the headless backend in the tests (`guide_app::headless_d
 | `window.set_cursor(CursorIcon)`, `set_title`, `request_redraw` | |
 | `window.set_pointer_lock(bool)`, `pointer_locked()` | hide and hold the pointer and get the raw motion of the mouse (`PointerDelta`): see [Pointer lock](#pointer-lock) |
 | `window.screen_position()` | the window's top left corner on the screen in device pixels: X11 only (Wayland does not tell; `None`). Screen readers use it |
-| `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, `Win32`, `AppKit`, `UiKit` or `Headless`) |
+| `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, `Win32`, `AppKit`, `UiKit`, `Web` or `Headless`) |
 | `window.is_ready()`, `frame_presented()` | false while a Wayland popup waits for its parent's first frame (do not draw yet); tell the window that a GPU swapchain showed a frame (`rf_app::Renderer` does both for you) |
 | `window.set_clipboard_data`, `request_clipboard_data`, `accept_drop`, `start_drag` | other clipboard formats, the primary selection, and drag and drop: see [Clipboard](#clipboard) and [Drag and drop](#drag-and-drop) |
 
@@ -307,6 +307,85 @@ Limits:
 - A compositor may ignore the alpha of a window, for example with its own opacity rules.
 
 Try it with `cargo run --release -p rf-app --example glass`. Pass `mica`, `acrylic`, `vibrancy`, `clear` or `opaque` to see the other cases. The example prints what the window system gave. `RF_RENDER_LOG=1` also prints how the Vulkan swapchain handles alpha.
+
+## One loop for native windows and the web: `rf_app::run`
+
+A loop that you write yourself (`loop { platform.wait_events(..) ... }`)
+works on every native system. A browser never lets a program wait, so
+such a loop cannot run there. `rf_app::run` takes the parts of one turn
+of the loop and runs them on both:
+
+```rust
+// from: examples/web_hello/src/main.rs#app
+struct App {
+    hello: Hello,
+    window: Option<AppWindow>,
+}
+
+impl rf_app::App for App {
+    fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
+        let desc = pf::WindowDesc { title: "Hello renderfi".into(), width: 640, height: 400, app_id: "renderfi.web-hello".into(), ..Default::default() };
+        #[cfg_attr(feature = "bundled-fonts", allow(unused_mut))]
+        let mut ui = Hello::ui();
+        #[cfg(not(feature = "bundled-fonts"))]
+        {
+            // the font comes from the page (the web) or from the assets
+            // folder of the repository (native); the loop wakes when it is there
+            #[cfg(target_arch = "wasm32")]
+            ui.set_assets(renderfi::HttpAssets::new());
+            #[cfg(not(target_arch = "wasm32"))]
+            ui.set_assets(renderfi::DirAssets::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets")));
+            rf_app::wake_on_assets(&mut ui, platform);
+            Hello::load_font(&mut ui);
+        }
+        self.window = Some(AppWindow::open(platform, &desc, ui, None)?);
+        Ok(())
+    }
+
+    fn event(&mut self, _platform: &mut pf::Platform, event: pf::Event) -> Flow {
+        let Some(window) = &mut self.window else { return Flow::Exit };
+        if matches!(event, pf::Event::CloseRequested { .. }) {
+            return Flow::Exit;
+        }
+        let actions = window.event(&event);
+        self.hello.take(&mut window.ui, actions);
+        Flow::Continue
+    }
+
+    fn frame(&mut self, _platform: &mut pf::Platform) -> Flow {
+        if let Some(window) = &mut self.window {
+            window.draw();
+            // (a file that arrived shows in `asset_events` after the update of a draw)
+            #[cfg(not(feature = "bundled-fonts"))]
+            if Hello::take_files(&mut window.ui) {
+                window.draw();
+            }
+        }
+        Flow::Continue
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        self.window.as_ref()?.timeout()
+    }
+}
+
+fn main() {
+    if let Err(e) = rf_app::run(App { hello: Hello::default(), window: None }) {
+        eprintln!("cannot open a window: {e}");
+        std::process::exit(1);
+    }
+}
+```
+
+(This is the hello app of `examples/web_hello`; the lines under
+`bundled-fonts` are for its build that loads its font from the page.)
+`Flow::Exit` from `event` or `frame` ends the app (`exit` is called).
+`begin` gets the events of a turn first and can take some away or add
+some (`ToolHost::events`). Natively `run` is the loop and returns at the
+end. On the web it returns at once and the page calls the turns: see
+[the web](../platforms/web.md). `examples/web_hello`, the showcase and
+the game HUD are written this way. Use `renderfi::time::Instant` for the
+clock in such an app: `std::time::Instant` does not work in a browser.
 
 ## Input mapping
 

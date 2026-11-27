@@ -33,7 +33,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 use super::clipboard::{Want, answer_from};
 use super::frame_clock::DisplayClock;
@@ -691,7 +692,8 @@ impl Drop for HeadlessWindow {
 #[cfg(test)]
 mod tests {
     use crate::*;
-    use std::time::{Duration, Instant};
+    use rf_util::time::Instant;
+    use std::time::Duration;
 
     fn open(p: &mut Platform, w: u32, h: u32) -> Window {
         p.create_window(&WindowDesc { width: w, height: h, ..WindowDesc::default() }).unwrap()

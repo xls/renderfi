@@ -418,7 +418,7 @@ fn bench_grid_100x100() {
     let mut total = 0.0;
     for _ in 0..iters {
         t.measure_calls.set(0);
-        let start = std::time::Instant::now();
+        let start = rf_util::time::Instant::now();
         compute_layout(&mut t, root, Size { width: Definite(1280.0), height: MaxContent });
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         best = best.min(ms);

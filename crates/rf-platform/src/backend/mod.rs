@@ -50,6 +50,8 @@ mod windows;
 mod x11;
 #[cfg(target_os = "macos")]
 mod macos; // AppKit through the Objective-C runtime (rf-objc)
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web; // a canvas in a browser, through web/renderfi.js
 
 // Future backends plug in here, one gated module each:
 //
@@ -60,7 +62,7 @@ mod macos; // AppKit through the Objective-C runtime (rf-objc)
 
 /// One notch of a mouse wheel, in logical pixels (`Event::Wheel`). The
 /// same on every backend.
-#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows", target_arch = "wasm32")), allow(dead_code))]
 pub(crate) const WHEEL_NOTCH_PX: f32 = 48.0;
 
 /// Prints a debug line to stderr when `RF_PLATFORM_LOG` is set. The example
@@ -107,7 +109,7 @@ pub(crate) fn max_fps() -> Option<u32> {
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub(crate) struct Tally<const N: usize> {
-    since: Option<std::time::Instant>,
+    since: Option<rf_util::time::Instant>,
     counts: [u32; N],
 }
 
@@ -119,7 +121,7 @@ impl<const N: usize> Tally<N> {
 
     /// Counts one of kind `kind`. Once a second has passed since the
     /// first count, gives the seconds and the counts, and starts again.
-    pub fn add(&mut self, kind: usize, now: std::time::Instant) -> Option<(f64, [u32; N])> {
+    pub fn add(&mut self, kind: usize, now: rf_util::time::Instant) -> Option<(f64, [u32; N])> {
         let since = *self.since.get_or_insert(now);
         self.counts[kind] += 1;
         let secs = now.saturating_duration_since(since).as_secs_f64();
@@ -273,7 +275,7 @@ pub trait WindowImpl {
     /// (a GPU swapchain): tell the window's frame clock
     /// (`DisplayClock::presented`), and open popups that wait for the
     /// window's first frame (Wayland). `at`: when the present returned.
-    fn presented(&mut self, at: std::time::Instant);
+    fn presented(&mut self, at: rf_util::time::Instant);
     /// See `Window::export_handle`. `None` by default (no handle).
     fn export_handle(&self) -> Option<String> {
         None
@@ -370,6 +372,14 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    {
+        match forced {
+            None | Some("web") => Ok(Box::new(web::WebBackend::connect()?)),
+            Some(other) => Err(unknown(other, "web, headless")),
+        }
+    }
+
     // Future backends: one block per OS, each is the function's value like
     // the ones above.
     //
@@ -377,7 +387,7 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
     // #[cfg(target_os = "android")] { ... android::AndroidBackend::connect() ... }
 
     // Add each new OS to this list when its block above exists.
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
     {
         match forced {
             Some(other) => Err(unknown(other, "headless")),

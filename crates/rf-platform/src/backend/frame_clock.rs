@@ -51,7 +51,12 @@
 //!   request that comes then is answered at once, for the display frame
 //!   that just started (it is counted: `FrameCounts::late_requests`).
 
-use std::time::{Duration, Instant};
+// The web backend uses a part of the clock: a browser tells no refresh rate.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
+use rf_util::time::Instant;
+
+use std::time::Duration;
 
 use crate::{FrameSource, FrameTime};
 

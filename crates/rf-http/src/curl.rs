@@ -5,7 +5,7 @@
 use crate::{Error, Hop, Request, Response, push_body, remaining};
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
 use std::sync::OnceLock;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 rf_syslib::syslib! {
     /// The few libcurl functions we use.

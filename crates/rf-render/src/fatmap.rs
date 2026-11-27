@@ -110,14 +110,7 @@ impl Surface {
 
     /// FNV-1a over the pixels: a cheap fingerprint for golden tests.
     pub fn hash(&self) -> u64 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for row in self.rows() {
-            for &p in row {
-                h ^= p as u64;
-                h = h.wrapping_mul(0x0000_0100_0000_01B3);
-            }
-        }
-        h
+        crate::hash_rows(self.rows())
     }
     pub fn write_png(&self, path: &Path) -> std::io::Result<()> {
         let c = CString::new(path.to_string_lossy().as_bytes())
@@ -409,7 +402,7 @@ impl FatmapRenderer {
 
     /// Render `list` into `target`. `scale` = device pixels per logical pixel.
     pub fn render(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: u32) {
-        let t0 = std::time::Instant::now();
+        let t0 = rf_util::time::Instant::now();
         rf_trace::zone!("cpu.render");
         self.begin_frame();
         // whatever `render_changes` drew into this surface is gone
@@ -423,7 +416,7 @@ impl FatmapRenderer {
     /// Render `list` on top of what `target` shows (an overlay): nothing is
     /// cleared. Text is drawn gray, the target may not be opaque.
     pub fn render_over(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32) {
-        let t0 = std::time::Instant::now();
+        let t0 = rf_util::time::Instant::now();
         rf_trace::zone!("cpu.render");
         self.begin_frame();
         if self.shown == Some(target.id()) {
@@ -456,7 +449,7 @@ impl FatmapRenderer {
     /// Call [`FatmapRenderer::forget_target`] when something else drew into
     /// `target` since the last frame.
     pub fn render_changes(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: u32) -> &[PixelRect] {
-        let t0 = std::time::Instant::now();
+        let t0 = rf_util::time::Instant::now();
         rf_trace::zone!("cpu.render");
         self.begin_frame();
         let view = View { size: (target.width(), target.height()), scale, clear };
@@ -510,7 +503,7 @@ impl FatmapRenderer {
         self.text.begin_frame();
     }
 
-    fn end_frame(&mut self, t0: std::time::Instant) {
+    fn end_frame(&mut self, t0: rf_util::time::Instant) {
         // forget paths not drawn for a while (their owners were dropped or hidden)
         let keep_after = self.frame.saturating_sub(120);
         if self.paths.len() > 256 {

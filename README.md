@@ -27,6 +27,7 @@ cargo run --release -p rf-charts --example charts       # every chart kind, dark
 cargo run --release -p rf-markdown --example markdown   # the guide's README as Markdown, and a 5,000-line edit timing
 cargo run --release -p rf-platform --example window     # raw window + input test
 cargo run --release -p showcase                         # every CSS animation, transition and effect, with its CSS to edit live
+scripts/build_web.sh showcase && python3 scripts/serve_web.py out/web/showcase  # the same in a browser (WebGPU): docs/platforms/web.md
 cargo run --release -p vterm                            # a terminal emulator running your shell
 cargo run --release -p vterm --example headless         # PNGs of canned terminal output -> out/vterm.png
 cargo run --release -p vterm --example bench            # frame cost of 200x60 full-screen updates
@@ -115,7 +116,9 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-render` | display list, fatmap backend, shared GPU batching and atlases (`gpu/`), CPU 3D views (`soft3d`) |
 | `crates/rf-vulkan` | Vulkan backend (Linux, Android; loaded at run time) |
 | `crates/rf-d3d12` | Direct3D 12 backend (Windows; written, not yet run: see `docs/platforms/windows.md`) |
-| `crates/rf-platform` | windows and input: Wayland, X11, macOS (AppKit), headless |
+| `crates/rf-platform` | windows and input: Wayland, X11, macOS (AppKit), the web (a canvas), headless |
+| `crates/rf-webgpu` | WebGPU backend (the web: WebAssembly in a browser, see `docs/platforms/web.md`) |
+| `web/` | the loader of a web app (`renderfi.js`), its page and the tests without a browser |
 | `crates/rf-objc` | the Objective-C runtime by hand (macOS code only) |
 | `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
 | `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore), select, menus, checkbox, toggle, slider, number field, colour picker, time ruler, tooltip |

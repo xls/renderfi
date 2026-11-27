@@ -172,7 +172,7 @@ impl Date {
 
     /// Today in UTC, from the system clock.
     pub fn today() -> Date {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let secs = rf_util::time::unix_time().as_secs() as i64;
         Date::from_days(secs.div_euclid(86_400))
     }
 }

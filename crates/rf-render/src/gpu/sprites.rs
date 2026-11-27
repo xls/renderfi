@@ -16,7 +16,7 @@ use super::atlas::{Atlas, PageFormat, Region};
 use super::{KIND_JOIN_BOTTOM, KIND_JOIN_LEFT, KIND_JOIN_RIGHT, KIND_JOIN_TOP};
 use crate::mip;
 use crate::color_glyph::{self, ColorGlyphKey};
-use crate::fatmap::{Path2D, build_path, rasterize_path};
+use crate::cpu::{Path2D, build_path, rasterize_path};
 use crate::glyph::{self, GlyphKey, NO_BOUNDS, Smoothing, device_bounds, grow, split_subpixel, subpixel_offset};
 use crate::{FillRule, Image, Paint, Path, PathVerb, StrokeStyle, Transform};
 use rf_text::{FontCollection, FontId, GlyphId};
@@ -291,7 +291,7 @@ impl Sprites {
         if let Some(s) = self.glyphs.get(&key) {
             return *s;
         }
-        let t0 = std::time::Instant::now();
+        let t0 = rf_util::time::Instant::now();
         let mask = glyph::rasterize(fonts, &key, self.atlas.page_size());
         let format = if matches!(key.mode.smoothing(), Smoothing::Lcd(_)) { PageFormat::Bgra8 } else { PageFormat::A8 };
         let sprite = self.store_glyph(mask, format);
@@ -307,7 +307,7 @@ impl Sprites {
         if let Some(s) = self.color_glyphs.get(&key) {
             return *s;
         }
-        let t0 = std::time::Instant::now();
+        let t0 = rf_util::time::Instant::now();
         let mask = color_glyph::rasterize(fonts, &key, self.atlas.page_size());
         let sprite = self.store_glyph(mask, PageFormat::Bgra8);
         self.glyphs_drawn.0 += 1;

@@ -33,7 +33,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime};
+use rf_util::time::Instant;
+use std::time::SystemTime;
 
 pub(crate) use refs::SheetSource;
 pub(crate) use watch::Use;
@@ -652,7 +653,7 @@ impl Assets {
             None if remote => src.request(path, sink),
             None => {
                 let path = path.to_string();
-                std::thread::spawn(move || {
+                crate::pool::detached(move || {
                     let r = src.read(&path).map(Cow::into_owned).ok_or_else(|| "not found".to_string());
                     sink.finish(r);
                 });

@@ -6,12 +6,16 @@
 //! - both define the same constants with the same values;
 //! - the table at the top of the HLSL file lists every function;
 //! - the vertex stage of the 3D pipeline has the same functions and
-//!   constants in MSL and in Rust too (the CPU renderer runs it).
+//!   constants in MSL and in Rust too (the CPU renderer runs it);
+//! - the WGSL shaders of the UI (shaders/wgsl, for rf-webgpu) define the
+//!   same functions and constants as the GLSL ones, and cut their variants
+//!   at the same places.
 //!
 //! It does not compare what the functions do. For that,
 //! `scripts/check_hlsl_on_vulkan.sh --run` draws the rf-vulkan test pictures
 //! with the HLSL shaders, and `cargo test -p rf-d3d12` on Windows draws them
-//! with Direct3D.
+//! with Direct3D. `scripts/test_web.sh` compiles the WGSL shaders with a
+//! real WebGPU (Deno's) and compares the pictures with rf-vulkan's.
 
 use std::path::PathBuf;
 
@@ -114,5 +118,52 @@ fn the_variants_of_the_ui_pixel_shader_are_the_ones_the_scripts_build() {
     }
     for name in ["ui.vs", "ui.ps", "ui.transforms.ps", "ui.effects.ps", "ui.lcd.ps", "mesh3d.vs", "mesh3d.ps"] {
         assert!(script.contains(&format!("\"{name}\"")), "compile_shaders_hlsl.ps1 does not build {name}.cso");
+    }
+}
+
+/// Names of the functions a WGSL shader defines: lines like `fn name(...) -> f32 {`.
+fn wgsl_functions(source: &str) -> Vec<String> {
+    top_level(source).filter_map(|l| l.strip_prefix("fn ")).filter_map(|l| l.split('(').next().map(|name| name.trim().to_string())).collect()
+}
+
+/// The constants a WGSL shader defines, as (GLSL type, name, value): lines
+/// like `const KIND_RECT: u32 = 0u;`.
+fn wgsl_constants(source: &str) -> Vec<(String, String, String)> {
+    top_level(source)
+        .filter_map(|l| l.strip_prefix("const "))
+        .filter_map(|l| {
+            let (declaration, value) = l.split_once('=')?;
+            let (name, kind) = declaration.split_once(':')?;
+            let kind = match kind.trim() {
+                "u32" => "uint",
+                "f32" => "float",
+                "i32" => "int",
+                other => other,
+            };
+            Some((kind.to_string(), name.trim().to_string(), value.split(';').next()?.trim().to_string()))
+        })
+        .collect()
+}
+
+/// The UI shaders exist in WGSL too (rf-webgpu). WGSL has no LCD text (it
+/// needs dual-source blending, which WebGPU only has as an option), and no
+/// preprocessor: the lines of the TRANSFORMS variant are between the
+/// comment lines `// #ifdef TRANSFORMS` and `// #endif`.
+#[test]
+fn glsl_and_wgsl_have_the_same_functions_and_constants() {
+    // functions of the GLSL that the WGSL leaves out, with the reason above
+    let not_in_wgsl = ["lcd_text"];
+    for (glsl_name, wgsl_name) in [("ui.vert", "wgsl/ui.vert.wgsl"), ("ui.frag", "wgsl/ui.frag.wgsl")] {
+        let (glsl, wgsl) = (read(glsl_name), read(wgsl_name));
+        let glsl_functions: Vec<String> = functions(&glsl).into_iter().filter(|f| !not_in_wgsl.contains(&f.as_str())).collect();
+        assert!(glsl_functions.contains(&"main".to_string()), "{glsl_name}: no functions found; did the code style change?");
+        assert_eq!(glsl_functions, wgsl_functions(&wgsl), "{glsl_name} and {wgsl_name} define different functions");
+        assert_eq!(constants(&glsl), wgsl_constants(&wgsl), "{glsl_name} and {wgsl_name} define different constants");
+        // the variants are cut at the same number of places, and every cut ends
+        let glsl_cuts = glsl.lines().filter(|l| l.trim() == "#ifdef TRANSFORMS").count();
+        let wgsl_cuts = wgsl.lines().filter(|l| l.trim() == "// #ifdef TRANSFORMS").count();
+        let wgsl_ends = wgsl.lines().filter(|l| l.trim() == "// #endif").count();
+        assert_eq!(glsl_cuts, wgsl_cuts, "{glsl_name} and {wgsl_name} have different TRANSFORMS parts");
+        assert_eq!(wgsl_cuts, wgsl_ends, "{wgsl_name}: a `// #ifdef TRANSFORMS` without its `// #endif`");
     }
 }

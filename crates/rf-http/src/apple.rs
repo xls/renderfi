@@ -13,7 +13,7 @@
 
 use crate::{Error, Request, Response, push_body, remaining};
 use rf_objc::{Id, NIL, Pool, class, error_text, msg, nsstring, string_from};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 // NSURLError codes.
 const NS_URL_ERROR_TIMED_OUT: isize = -1001;

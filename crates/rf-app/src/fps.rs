@@ -22,7 +22,8 @@ use rf_platform as pf;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 /// True when `RF_SHOW_FPS` asks for the overlay.
 pub fn enabled() -> bool {

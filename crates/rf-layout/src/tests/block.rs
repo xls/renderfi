@@ -284,7 +284,7 @@ fn bench_block_10k_nodes() {
     let mut best = f64::MAX;
     let mut total = 0.0;
     for _ in 0..iters {
-        let start = std::time::Instant::now();
+        let start = rf_util::time::Instant::now();
         compute_layout(&mut t, root, Size { width: Definite(1280.0), height: MaxContent });
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         best = best.min(ms);

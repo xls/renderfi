@@ -552,7 +552,7 @@ mod tests {
         ui.load_image_async("photo", qoi(10));
         ui.load_image_async("photo", qoi(20)); // replaces the first
         ui.load_image_async("bad", b"garbage".to_vec());
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         while ui.images_loading() > 0 {
             assert!(t.elapsed().as_secs() < 10, "decode did not finish");
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -579,7 +579,7 @@ mod tests {
     /// decode on the worker threads (at most a second).
     fn frame_at(ui: &mut Ui, t: f64, want: usize) -> usize {
         ui.set_time(t);
-        let start = std::time::Instant::now();
+        let start = rf_util::time::Instant::now();
         loop {
             ui.update(100.0, 100.0);
             let shown = ui.animation_frame("gif").map_or(usize::MAX, |f| f.0);

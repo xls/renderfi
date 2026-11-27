@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- The page of a renderfi app (scripts/build_web.sh copies it next to
+     app.wasm and renderfi.js, with the app's name as the title). The app
+     fills the window; a page of your own can give the canvas any size. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>renderfi</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #16181d;
+      }
+      #app {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        outline: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="app"></canvas>
+    <script type="module">
+      import { start } from "./renderfi.js";
+      start({ wasm: "app.wasm", canvas: "app" }).catch((error) => console.error(error));
+    </script>
+  </body>
+</html>

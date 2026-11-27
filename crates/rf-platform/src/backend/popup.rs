@@ -3,6 +3,9 @@
 //! compositor), and which popups a press closes. Pure
 //! code without OS calls, so it can be tested.
 
+// The web backend has no popups.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
 use crate::WindowId;
 
 /// A rectangle: x, y, width, height (device pixels, screen coordinates).

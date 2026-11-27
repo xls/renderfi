@@ -133,6 +133,20 @@ mod sys {
     }
 }
 
+/// Systems with no libraries to load at run time (the web): every open fails.
+#[cfg(not(any(unix, windows)))]
+mod sys {
+    use std::ffi::{CStr, c_void};
+
+    pub fn open(_name: &str) -> Result<*mut c_void, String> {
+        Err("this system has no libraries to load".into())
+    }
+
+    pub fn sym(_handle: *mut c_void, _name: &CStr) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+}
+
 #[cfg(windows)]
 mod sys {
     use std::ffi::{CStr, c_char, c_void};

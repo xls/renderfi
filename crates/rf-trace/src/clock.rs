@@ -10,7 +10,7 @@
 
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::sync::{Once, OnceLock};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 const INSTANT: u8 = 0;
 const TSC: u8 = 1;

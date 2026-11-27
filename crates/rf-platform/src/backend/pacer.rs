@@ -7,7 +7,9 @@
 // its own code and should move here.
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+
+use std::time::Duration;
 
 /// What to do about a window's redraw now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,0 +1,40 @@
+[package]
+name = "web-hello"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Hello world for the web: the smallest renderfi app that runs in a browser (and in a native window), and the app the web tests drive"
+publish = false
+
+# The slim web preset of docs/platforms/web.md: the core, PNG images only, a
+# window and the GPU renderer through rf-app, and nothing else.
+[features]
+default = ["bundled-fonts"]
+# The three Noto fonts inside the program (about 1.85 MB of it). Without
+# this feature the program is that much smaller, and the app loads the one
+# font it uses from the page (`fonts/NotoSans-Regular.ttf`, see web.files):
+# the browser keeps that file in its cache, apart from the program.
+bundled-fonts = ["renderfi/default-fonts"]
+
+[[bin]]
+name = "web-hello"
+path = "src/main.rs"
+
+# A probe for the window backend: it writes the events it gets. The web
+# tests send it what a page would send (web/tests/events.mjs).
+[[bin]]
+name = "web-events"
+path = "src/events.rs"
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi", default-features = false }
+rf-app = { path = "../../crates/rf-app", default-features = false }
+rf-platform = { path = "../../crates/rf-platform" }
+
+# The reference of the web tests reads the GPU builder's frames.
+[dev-dependencies]
+rf-render = { path = "../../crates/rf-render" }
+
+# ... and draws them with Vulkan for the pictures the WebGPU test compares.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rf-vulkan = { path = "../../crates/rf-vulkan" }

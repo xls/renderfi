@@ -14,6 +14,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Linux: Wayland, X11, headless; Vulkan; CPU (fatmap) | done |
 | Windows: Win32 platform layer, D3D12 backend | done; runs on the user's PC (modeler, multiwindow, vterm on ConPTY). Open: the CPU renderer is slower than on Linux (docs/platforms/windows.md, "CPU renderer: open work") |
 | macOS: AppKit platform layer, Metal backend | done; runs on the user's Mac (modeler, multiwindow, Swift demo) |
+| The web: WebAssembly (`wasm32-unknown-unknown`, no crates), a canvas as the window (`rf-platform` web backend), WebGPU (`rf-webgpu`, WGSL shaders), `fetch` for assets, `rf_app::run` for apps that cannot own a loop, a hand-written loader (`web/renderfi.js`) | done without a browser: the hello app, the showcase and the game HUD build, start and draw with a real WebGPU (Deno) in `scripts/test_web.sh`, and the hello app's pictures match rf-vulkan's. Not yet opened in Chrome, Firefox or Safari (docs/platforms/web.md, "First run in a browser"). Open: 3D scenes and mipmaps of render targets, vector colour glyphs (COLR, SVG), LCD text, a DOM mirror for screen readers, threads (decoding off the page's thread), the developer tools, the C API, popups as layers of the page |
 | iOS: UIKit platform layer on the Metal backend | later |
 | Android: NativeActivity/GameActivity, Vulkan (GLES fallback) | later |
 | Static and dynamic linking of every system library (`rf-syslib`) | done |

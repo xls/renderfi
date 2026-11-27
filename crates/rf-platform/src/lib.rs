@@ -93,6 +93,13 @@ mod vkey;
 pub use rf_util::Material;
 pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
 
+/// The web backend's own calls: the driver of an app's loop (a browser
+/// never lets a program wait, see `backend/web/mod.rs`) and the console.
+#[cfg(target_arch = "wasm32")]
+pub mod web {
+    pub use crate::backend::web::{log, set_driver, set_timeout};
+}
+
 use backend::clipboard::Want;
 use backend::{BackendImpl, WakeImpl, WindowImpl};
 
@@ -452,7 +459,7 @@ pub enum Event {
     /// little ahead). `frame` says which frame: the value that
     /// [`Window::frame_count`] had right after the frame was shown. For
     /// measuring; window systems that do not tell send nothing.
-    Presented { window: WindowId, time: std::time::Instant, frame: u64 },
+    Presented { window: WindowId, time: rf_util::time::Instant, frame: u64 },
 }
 
 /// What drives a window's frame events.
@@ -484,7 +491,7 @@ pub enum FrameSource {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameTime {
     /// When the frame will be on the screen (predicted).
-    pub present: std::time::Instant,
+    pub present: rf_util::time::Instant,
     /// The time between two frames of the display (1 / refresh rate).
     pub interval: std::time::Duration,
     /// The number of the display frame that `present` is. An app that
@@ -497,7 +504,7 @@ pub struct FrameTime {
 impl FrameTime {
     /// A frame time for "now" that nothing paces.
     pub fn unpaced() -> FrameTime {
-        FrameTime { present: std::time::Instant::now(), interval: backend::frame_clock::DEFAULT_FRAME_INTERVAL, seq: 0, source: FrameSource::Unpaced }
+        FrameTime { present: rf_util::time::Instant::now(), interval: backend::frame_clock::DEFAULT_FRAME_INTERVAL, seq: 0, source: FrameSource::Unpaced }
     }
 }
 
@@ -574,6 +581,9 @@ pub enum RawHandle {
     AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
     /// iOS: the `UIView*` the app draws into.
     UiKit { ui_view: *mut std::ffi::c_void },
+    /// The canvas of the page (the web backend). There is one per page,
+    /// and the loader `renderfi.js` holds it: nothing to point at.
+    Web,
     Headless,
 }
 
@@ -585,6 +595,8 @@ pub enum Backend {
     Windows,
     /// macOS (AppKit).
     Macos,
+    /// A canvas in a browser (WebAssembly).
+    Web,
     Headless,
 }
 
@@ -1034,12 +1046,12 @@ impl Window {
     /// the display before the next frame, and popups of this window that
     /// wait for its first frame open. Cheap.
     pub fn frame_presented(&mut self) {
-        self.imp.presented(std::time::Instant::now());
+        self.imp.presented(rf_util::time::Instant::now());
     }
     /// [`Window::frame_presented`] for a present that returned at `at`
     /// (on a render thread: the UI thread hears of it later). The frame
     /// clock learns from the true time how late a frame can start.
-    pub fn frame_presented_at(&mut self, at: std::time::Instant) {
+    pub fn frame_presented_at(&mut self, at: rf_util::time::Instant) {
         self.imp.presented(at);
     }
     /// The window's name for other processes, in the form the

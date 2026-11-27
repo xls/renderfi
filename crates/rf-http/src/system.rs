@@ -24,7 +24,7 @@ pub use imp::{get, name};
 #[cfg(not(any(rf_curl, target_vendor = "apple", windows)))]
 mod imp {
     use crate::{Error, Request, Response};
-    use std::time::Instant;
+    use rf_util::time::Instant;
 
     #[cfg(target_os = "android")]
     const WHY: &str = "https on Android: use an app fetcher for now (JNI HttpURLConnection later)";

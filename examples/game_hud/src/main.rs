@@ -22,6 +22,10 @@
 //! cooldown dial (dial.rs). The C version of the same loop is
 //! examples/c/game_hud.c.
 //!
+//! The turns of the loop are the parts of an `rf_app::App`, so the same
+//! game runs in a browser, where a program cannot own a loop
+//! (`scripts/build_web.sh game-hud`, docs/platforms/web.md).
+//!
 //! # Where "bring your own GPU device" would help
 //!
 //! Today rf-app makes the GPU device and the swapchain, and the game gives
@@ -48,8 +52,12 @@ mod scene;
 
 use game::Game;
 use hud::Hud;
+use renderfi::time::Instant;
+use rf_app::Flow;
 use rf_platform as pf;
-use std::time::{Duration, Instant};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
 
 pub type Error = Box<dyn std::error::Error>;
 
@@ -58,72 +66,127 @@ const TICK: f64 = 1.0 / 60.0;
 /// The shortest time between two frames.
 const FRAME: Duration = Duration::from_micros(16_667);
 
-fn main() -> Result<(), Error> {
-    let args: Vec<String> = std::env::args().collect();
-    if let [_, flag, dir] = &args[..]
-        && flag == "--shots"
-    {
-        return shots(dir.as_ref());
+/// The window, its renderer and the HUD, made in `init`.
+struct Running {
+    window: pf::Window,
+    renderer: rf_app::Renderer,
+    hud: Hud,
+    close_at: Option<Instant>,
+    start: Instant,
+    simulated: f64,
+    next_frame: Instant,
+}
+
+/// The game for `rf_app::run`. The game still owns its loop: `run` only
+/// calls its parts, one turn at a time (in a browser the page does).
+struct App {
+    game: Game,
+    running: Option<Running>,
+    /// Why the loop ended, when it ended with an error.
+    failed: Rc<RefCell<Option<Error>>>,
+}
+
+impl App {
+    /// One frame: steps 2 to 5 of the loop (see the top of this file).
+    fn draw(&mut self) -> Result<(), Error> {
+        let (game, Some(r)) = (&mut self.game, &mut self.running) else { return Ok(()) };
+        // 2. fixed ticks: the world moves the same at any frame rate
+        let elapsed = r.start.elapsed().as_secs_f64();
+        while r.simulated + TICK <= elapsed {
+            game.tick(TICK);
+            r.simulated += TICK;
+        }
+        // 3. the game's scene, into the render target under the HUD
+        let (pw, ph) = r.window.physical_size();
+        let scale = r.window.scale();
+        let (w, h) = (pw as f32 / scale, ph as f32 / scale);
+        draw_scene(&mut r.hud, game, w, h, scale)?;
+        // 4. the HUD follows the game
+        r.hud.update(game)?;
+        // 5. the frame: scene, then HUD
+        if let Err(e) = r.renderer.draw(&mut r.hud.ui, &mut r.window, pw, ph, scale) {
+            eprintln!("game-hud: render failed: {e}");
+        }
+        Ok(())
     }
-    let mut platform = pf::Platform::new()?;
-    let desc = pf::WindowDesc { title: "Game HUD".into(), width: 1280, height: 720, app_id: "renderfi.game-hud".into(), ..Default::default() };
-    let mut window = platform.create_window(&desc)?;
-    let mut renderer = rf_app::Renderer::new(&window);
-    eprintln!("game-hud: {}", renderer.name());
-    let mut hud = Hud::new()?;
-    hud.set_reduced_motion(platform.appearance().reduced_motion)?;
-    let mut game = Game::new();
-    let close_at = rf_app::auto_close().map(|d| Instant::now() + d);
-    let start = Instant::now();
-    let (mut simulated, mut next_frame) = (0.0f64, Instant::now());
-    'game: loop {
-        // 1. events: the game's keys first, the pointer to the HUD
-        let wait = next_frame.saturating_duration_since(Instant::now());
-        for event in platform.wait_events(Some(wait)) {
-            match &event {
-                pf::Event::CloseRequested { .. } => break 'game,
-                pf::Event::Key { key, pressed: true, .. } => {
-                    if !game.key(key) {
-                        break 'game;
-                    }
+}
+
+impl rf_app::App for App {
+    fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
+        let desc = pf::WindowDesc { title: "Game HUD".into(), width: 1280, height: 720, app_id: "renderfi.game-hud".into(), ..Default::default() };
+        let window = platform.create_window(&desc)?;
+        let renderer = rf_app::Renderer::new(&window);
+        eprintln!("game-hud: {}", renderer.name());
+        let failed = |e: Error| pf::Error(e.to_string());
+        let mut hud = Hud::new().map_err(failed)?;
+        hud.set_reduced_motion(platform.appearance().reduced_motion).map_err(failed)?;
+        let now = Instant::now();
+        let close_at = rf_app::auto_close().map(|d| now + d);
+        self.running = Some(Running { window, renderer, hud, close_at, start: now, simulated: 0.0, next_frame: now });
+        Ok(())
+    }
+
+    // 1. events: the game's keys first, the pointer to the HUD
+    fn event(&mut self, _platform: &mut pf::Platform, event: pf::Event) -> Flow {
+        let (game, Some(r)) = (&mut self.game, &mut self.running) else { return Flow::Exit };
+        match &event {
+            pf::Event::CloseRequested { .. } => return Flow::Exit,
+            pf::Event::Key { key, pressed: true, .. } => {
+                if !game.key(key) {
+                    return Flow::Exit;
                 }
-                _ => {
-                    if let Some(input) = rf_app::map_event(&event) {
-                        for action in hud.ui.input(input) {
-                            if !pointer(&hud, &action, &mut game) {
-                                break 'game;
-                            }
+            }
+            _ => {
+                if let Some(input) = rf_app::map_event(&event) {
+                    for action in r.hud.ui.input(input) {
+                        if !pointer(&r.hud, &action, game) {
+                            return Flow::Exit;
                         }
                     }
                 }
             }
         }
-        if close_at.is_some_and(|t| Instant::now() >= t) {
-            break;
+        Flow::Continue
+    }
+
+    fn frame(&mut self, _platform: &mut pf::Platform) -> Flow {
+        let Some(r) = &mut self.running else { return Flow::Exit };
+        let now = Instant::now();
+        if r.close_at.is_some_and(|t| now >= t) {
+            return Flow::Exit;
         }
-        if Instant::now() < next_frame {
-            continue;
+        if now < r.next_frame {
+            return Flow::Continue;
         }
-        next_frame = Instant::now() + FRAME;
-        // 2. fixed ticks: the world moves the same at any frame rate
-        let elapsed = start.elapsed().as_secs_f64();
-        while simulated + TICK <= elapsed {
-            game.tick(TICK);
-            simulated += TICK;
-        }
-        // 3. the game's scene, into the render target under the HUD
-        let (pw, ph) = window.physical_size();
-        let scale = window.scale();
-        let (w, h) = (pw as f32 / scale, ph as f32 / scale);
-        draw_scene(&mut hud, &game, w, h, scale)?;
-        // 4. the HUD follows the game
-        hud.update(&mut game)?;
-        // 5. the frame: scene, then HUD
-        if let Err(e) = renderer.draw(&mut hud.ui, &mut window, pw, ph, scale) {
-            eprintln!("game-hud: render failed: {e}");
+        r.next_frame = Instant::now() + FRAME;
+        match self.draw() {
+            Ok(()) => Flow::Continue,
+            Err(e) => {
+                *self.failed.borrow_mut() = Some(e);
+                Flow::Exit
+            }
         }
     }
-    Ok(())
+
+    /// The loop sleeps until the next frame is due.
+    fn timeout(&self) -> Option<Duration> {
+        self.running.as_ref().map(|r| r.next_frame.saturating_duration_since(Instant::now()))
+    }
+}
+
+fn main() -> Result<(), Error> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let [_, flag, dir] = &args[..]
+            && flag == "--shots"
+        {
+            return shots(dir.as_ref());
+        }
+    }
+    let failed = Rc::new(RefCell::new(None));
+    rf_app::run(App { game: Game::new(), running: None, failed: failed.clone() })?;
+    failed.take().map_or(Ok(()), Err)
 }
 
 /// Draw the game's scene into the render target, at the window's size.
@@ -146,6 +209,8 @@ fn pointer(hud: &Hud, action: &renderfi::Action, game: &mut Game) -> bool {
     true
 }
 
+// (the CPU renderer: not in the web build)
+#[cfg(not(target_arch = "wasm32"))]
 /// What happens in a screenshot run, at a time in seconds.
 enum Step {
     Shoot(bool),
@@ -154,9 +219,13 @@ enum Step {
     Key(pf::Key),
 }
 
+// (the CPU renderer: not in the web build)
+#[cfg(not(target_arch = "wasm32"))]
 /// A screenshot run: steps at times in seconds.
 type Script<'a> = &'a [(f64, Step)];
 
+// (the CPU renderer: not in the web build)
+#[cfg(not(target_arch = "wasm32"))]
 /// `--shots DIR`: play short scripted scenes on a fixed clock and save the
 /// last frame of each as a PNG (CPU renderer, no window), at 1280 x 720
 /// and 1920 x 1080. For looking at the HUD without running the game.

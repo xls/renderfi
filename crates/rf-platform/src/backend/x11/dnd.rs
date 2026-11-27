@@ -26,7 +26,7 @@
 //! SHAPE it keeps out from under the pointer.
 
 use std::ffi::{c_int, c_long, c_uint, c_ulong};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 use super::ffi::*;
 use super::selection::{DND, DropDone};

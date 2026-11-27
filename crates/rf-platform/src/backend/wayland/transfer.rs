@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 use crate::backend::clipboard::{Answer, PASTE_TIMEOUT};
 use crate::backend::linux_sys::{POLLIN, POLLOUT, PollFd, set_nonblocking};
