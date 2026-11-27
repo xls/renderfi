@@ -982,8 +982,10 @@ impl Window {
     /// Call right before a GPU frame is shown on [`Window::raw_handle`]
     /// (`rf_app::Renderer` does): the window asks the display to report
     /// that frame (Wayland: the frame callback and the presentation time
-    /// go with the swapchain's commit). [`Window::present`] does this by
-    /// itself.
+    /// go with the swapchain's commit). The frame must have the window's
+    /// size now ([`Window::physical_size`]): on Wayland its commit answers
+    /// the last configure, and the viewport shows its buffer at the
+    /// window's logical size. [`Window::present`] does this by itself.
     pub fn will_present(&mut self) {
         self.imp.will_present();
     }
