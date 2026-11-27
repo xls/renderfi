@@ -319,7 +319,6 @@ fn scroll_of(scroll: &std::collections::HashMap<NodeId, (f32, f32)>, id: NodeId)
 
 /// Paint the text of a text node whose content box starts at (cx, cy) on
 /// screen; for the edited field also the selection, composition and caret.
-#[allow(clippy::too_many_arguments)]
 /// `moving`: the text is drawn off the pixel grid (see `FrameState::text_render`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, edit: Option<EditView>, scroll: &std::collections::HashMap<NodeId, (f32, f32)>, (cx, cy): (f32, f32), op: f32, moving: bool) {
@@ -495,7 +494,6 @@ fn paint_underlines(dl: &mut DisplayList, b: &TextBlock, doc: &TextBuffer, band:
 /// Glyphs at (x, y). Rich text takes each span's current color; `base` is
 /// the byte offset of the glyphs' layout in the whole text. With `colored`
 /// the glyphs carry their colours (0: the node's colour).
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], (x, y): (f32, f32), base: usize, colored: bool, op: f32, moving: bool) {
     let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: x + g.x, y: y + g.y, size: g.size };
