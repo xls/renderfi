@@ -69,6 +69,8 @@ mod edit;
 #[cfg(feature = "agent")]
 mod lang;
 #[cfg(feature = "agent")]
+mod memory;
+#[cfg(feature = "agent")]
 mod parts;
 #[cfg(feature = "agent")]
 mod server;
@@ -76,6 +78,8 @@ mod server;
 pub use client::Client;
 pub use endpoint::{Address, Endpoint, Stream, dir, list};
 pub use rf_util::Json;
+/// Memory usage, snapshots and diffs as plain data (the `Memory` domain's answers).
+pub use rf_util::mem;
 pub use rf_util::json::{base64, base64_decode};
 
 #[cfg(feature = "agent")]

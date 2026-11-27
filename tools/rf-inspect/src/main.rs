@@ -58,6 +58,11 @@ usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
                                 in editor mode 'edit save' writes it to the language file
   lang keys [search]            every key in every language; missing ones are marked
   lang use <code> | lang off    show another language, or none
+  memory                        where the app's memory goes: bytes, peak and change per
+                                category, the heap when counted, leak hints
+  memory snapshot               take a snapshot (the app keeps the latest 16)
+  memory diff [from] [to]       what grew from a snapshot (default: the latest) to another
+                                (default: now), nodes by type and images by name too
   methods                       every protocol method with its parameters
   call <Method> [json]          any method, with JSON parameters
 
@@ -369,6 +374,68 @@ impl Cli {
     }
 
     /// `lang <what> ...`: the languages of the app.
+    fn memory(&mut self, args: &[String]) -> Out {
+        use rf_inspect::mem::{Usage, bytes_text, change_text};
+        let number = |i: usize| -> Result<Option<u64>, String> { args.get(i).map(|a| a.parse::<u64>().map_err(|_| format!("memory: '{a}' is not a snapshot id"))).transpose() };
+        match args.first().map(String::as_str) {
+            None | Some("usage") => {
+                let result = self.call("Memory.getUsage", Json::Null)?;
+                if self.json {
+                    return Ok(result.pretty());
+                }
+                let usage = Usage::from_json(&result);
+                let mut out = format!("{} in all", bytes_text(usage.total()));
+                if let Some(h) = usage.heap {
+                    out += &format!(", heap {} in {} blocks ({} allocations so far)", bytes_text(h.live), h.blocks, h.allocs);
+                }
+                out += &format!("\n{:<32} {:>11} {:>11} {:>11} {:>8}", "category", "bytes", "peak", "change", "count");
+                let mut rows: Vec<&Json> = result.get("rows").items().iter().collect();
+                rows.sort_by_key(|r| std::cmp::Reverse(r.get("bytes").as_u64().unwrap_or(0)));
+                for r in rows.iter().filter(|r| r.get("bytes").as_u64() > Some(0)) {
+                    let n = |k: &str| r.get(k).as_u64().unwrap_or(0);
+                    out += &format!("\n{:<32} {:>11} {:>11} {:>11} {:>8}", text_of(r.get("category")), bytes_text(n("bytes")), bytes_text(n("peak")), change_text(r.get("change").as_f64().unwrap_or(0.0) as i64), n("count"));
+                }
+                for h in result.get("leakHints").items() {
+                    out += &format!("\nleak? {} grew {} in {} idle samples", text_of(h.get("category")), change_text(h.get("bytes").as_f64().unwrap_or(0.0) as i64), h.get("samples").as_u64().unwrap_or(0));
+                }
+                Ok(out)
+            }
+            Some("snapshot") => {
+                let result = self.call("Memory.snapshot", Json::Null)?;
+                if self.json {
+                    return Ok(result.pretty());
+                }
+                Ok(format!("snapshot {}: {} in all, {} details", result.get("snapshotId").as_u64().unwrap_or(0), bytes_text(result.get("total").as_u64().unwrap_or(0)), result.get("details").as_u64().unwrap_or(0)))
+            }
+            Some("diff") => {
+                let mut p = Json::obj::<&str>([]);
+                if let Some(from) = number(1)? {
+                    p.set("from", from);
+                }
+                if let Some(to) = number(2)? {
+                    p.set("to", to);
+                }
+                let result = self.call("Memory.diff", p)?;
+                if self.json {
+                    return Ok(result.pretty());
+                }
+                let mut out = format!("from snapshot {}: {} in all", result.get("from").as_u64().unwrap_or(0), change_text(result.get("total").as_f64().unwrap_or(0.0) as i64));
+                for c in result.get("changes").items() {
+                    let what = match c.get("key").as_str() {
+                        Some("") | None => text_of(c.get("category")),
+                        Some(key) => format!("  {} {key}", text_of(c.get("category"))),
+                    };
+                    out += &format!("\n{what:<40} {:>11} {:>+8}", change_text(c.get("bytes").as_f64().unwrap_or(0.0) as i64), c.get("count").as_f64().unwrap_or(0.0) as i64);
+                }
+                if let Some(more) = result.get("more").as_u64().filter(|m| *m > 0) {
+                    out += &format!("\n... and {more} more");
+                }
+                Ok(out)
+            }
+            Some(other) => Err(format!("no 'memory {other}' (see rf-inspect --help)")),
+        }
+    }
+
     fn lang(&mut self, args: &[String]) -> Out {
         let what = args.first().map(String::as_str).ok_or("lang: say what to do: list, get, set, keys, use, off")?;
         let rest = &args[1..];
@@ -454,6 +521,9 @@ impl Cli {
         }
         if command == "lang" {
             return self.lang(args);
+        }
+        if command == "memory" {
+            return self.memory(args);
         }
         let none = Json::Null;
         let arg = |i: usize, what: &str| args.get(i).map(String::as_str).ok_or_else(|| format!("{command}: {what} is missing (see rf-inspect --help)"));
