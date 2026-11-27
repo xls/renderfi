@@ -59,7 +59,16 @@ fn name_of(chars: &[c_char]) -> &CStr {
     unsafe { CStr::from_ptr(chars.as_ptr()) }
 }
 
-/// Prints validation messages to stderr.
+/// Counts the messages of the validation layer (all devices of the process).
+static VALIDATION_MESSAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many messages (warnings and errors) the validation layer gave so
+/// far in this process. Tests check that a run left it unchanged.
+pub fn validation_message_count() -> u64 {
+    VALIDATION_MESSAGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Prints validation messages to stderr, and counts them.
 unsafe extern "system" fn debug_callback(
     severity: VkFlags,
     _types: VkFlags,
@@ -68,6 +77,7 @@ unsafe extern "system" fn debug_callback(
 ) -> VkBool32 {
     let level = if severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT != 0 { "error" } else { "warning" };
     let message = unsafe { CStr::from_ptr((*data).pMessage) };
+    VALIDATION_MESSAGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     eprintln!("[vulkan {level}] {}", message.to_string_lossy());
     0
 }

@@ -30,3 +30,6 @@ rf-vulkan = { path = "../rf-vulkan" }
 
 [dev-dependencies]
 rf-testkit = { path = "../rf-testkit" }
+
+[target.'cfg(not(any(target_vendor = "apple", windows)))'.dev-dependencies]
+rf-vulkan = { path = "../rf-vulkan" }
