@@ -68,6 +68,13 @@
 //!
 //! - `RF_PLATFORM_LOG=1`: print backend activity (configure, present, frame
 //!   callbacks) to stderr.
+//!
+//! # Pointer lock
+//!
+//! [`Window::set_pointer_lock`] hides the cursor, holds it in place and
+//! sends the raw motion of the mouse as [`Event::PointerDelta`]: for a
+//! camera that turns as far as the hand moves, and for drags without an
+//! end. [`Event::PointerLockChanged`] tells when the system ends the lock.
 
 use std::fmt;
 use std::sync::Arc;
@@ -244,6 +251,13 @@ pub struct Appearance {
 pub enum Key {
     /// The key's character on the current layout (lowercase for letters).
     Char(char),
+    /// A key of the number pad that types this character while NumLock is
+    /// on: a digit `0`..`9`, or the decimal key (`.`, or `,` on layouts
+    /// that have a comma there). The typed character still arrives as
+    /// [`Event::Text`]. With NumLock off these keys are `Home`, `End`, the
+    /// arrows and so on. The other keys of the number pad (`+`, `-`, `*`,
+    /// `/`, Enter) are the same as on the main block.
+    Numpad(char),
     Enter,
     Tab,
     Backspace,
@@ -388,6 +402,33 @@ pub enum Event {
     /// is the change in zoom since the last event: multiply your zoom by
     /// `1.0 + delta`.
     Pinch { window: WindowId, x: f32, y: f32, delta: f32, phase: GesturePhase },
+    /// The mouse moved while the pointer is locked
+    /// ([`Window::set_pointer_lock`]). `dx` and `dy` are how far, positive
+    /// to the right and down. There is no position and no limit: the
+    /// values keep coming when the cursor would be at the screen edge.
+    ///
+    /// The unit is the system's, and is not scaled by the window scale:
+    ///
+    /// - Wayland: the mouse's own counts, without pointer acceleration
+    ///   (`dx_unaccel` of `zwp_relative_pointer_v1`).
+    /// - X11: the mouse's own counts, without acceleration (XInput2 raw
+    ///   motion). Without XInput2: logical pixels, with acceleration.
+    /// - Windows: the mouse's own counts, without acceleration (raw
+    ///   input). Device pixels for devices that report positions (a
+    ///   tablet, a remote desktop).
+    /// - macOS: points, with the system's acceleration (`NSEvent` deltas).
+    ///
+    /// A mouse sends about 400 to 1600 counts per inch of hand motion, so
+    /// multiply by a sensitivity the user can set.
+    PointerDelta { window: WindowId, dx: f32, dy: f32 },
+    /// The pointer lock of the window changed without a call of
+    /// [`Window::set_pointer_lock`]. `locked: false`: the system ended
+    /// the lock (the window lost the focus, or the compositor took the
+    /// pointer back): stop the tool that used it. `locked: true` comes on
+    /// Wayland only, when the compositor has confirmed a lock: deltas
+    /// come from then on. The other backends lock at once and send
+    /// nothing for it.
+    PointerLockChanged { window: WindowId, locked: bool },
     /// The display takes a new frame: draw now, for `time`. Comes once
     /// after [`Window::request_frame`] gave `None`. See [`FrameTime`].
     Frame { window: WindowId, time: FrameTime },
@@ -469,6 +510,8 @@ impl Event {
             | Event::DragEnded { window, .. }
             | Event::ScrollPhase { window, .. }
             | Event::Pinch { window, .. }
+            | Event::PointerDelta { window, .. }
+            | Event::PointerLockChanged { window, .. }
             | Event::Frame { window, .. }
             | Event::Presented { window, .. } => *window,
         }
@@ -615,8 +658,12 @@ impl Platform {
     /// Headless only: queue an event as if the system produced it.
     ///
     /// The headless backend also applies `Resized` to the window, so
-    /// [`Window::size`] follows. Real backends accept the call too and return
-    /// the event from the next `wait_events`.
+    /// [`Window::size`] follows. It follows the rules of the pointer lock
+    /// too: `PointerDelta` is dropped for a window that is not locked,
+    /// `PointerMoved` for one that is, and `Focused { focused: false }` or
+    /// `PointerLockChanged { locked: false }` ends the lock (the first
+    /// adds the `PointerLockChanged` event). Real backends accept the
+    /// call too and return the event from the next `wait_events`.
     pub fn inject(&mut self, event: Event) {
         self.backend.inject(event);
     }
@@ -771,6 +818,36 @@ impl Window {
     }
     pub fn set_cursor(&mut self, cursor: CursorIcon) {
         self.imp.set_cursor(cursor);
+    }
+    /// Locks the pointer to the window (`true`) or frees it (`false`).
+    /// For a camera that looks around with the mouse, and for drags that
+    /// must not stop at the screen edge.
+    ///
+    /// While locked, the cursor is hidden and stays in its place, no
+    /// [`Event::PointerMoved`] comes, and every move of the mouse comes as
+    /// [`Event::PointerDelta`]. Buttons, the wheel and keys work as
+    /// before. Unlocking shows the cursor again where it was when the
+    /// lock started.
+    ///
+    /// Returns true when the pointer is locked now, or will be: Wayland
+    /// locks when the compositor agrees (at once when the window has the
+    /// focus and the pointer is over it; [`Event::PointerLockChanged`]
+    /// with `locked: true` says when). False when the system cannot lock
+    /// (no such protocol, the window is not the active one on Windows and
+    /// macOS, a failed grab on X11). Unlocking always returns false.
+    ///
+    /// The lock ends by itself when the window loses the focus or the
+    /// system takes the pointer back; the window then gets
+    /// `PointerLockChanged { locked: false }`. Lock again after the next
+    /// click or key press if the tool should go on. Call it from a click
+    /// or a key press in the window.
+    pub fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        self.imp.set_pointer_lock(lock)
+    }
+    /// True from a [`Window::set_pointer_lock`] that returned true until
+    /// the app or the system ends the lock.
+    pub fn pointer_locked(&self) -> bool {
+        self.imp.pointer_locked()
     }
     /// Ask for a `RedrawRequested` event (coalesced; at most one per frame).
     pub fn request_redraw(&mut self) {

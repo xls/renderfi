@@ -72,6 +72,22 @@ pub fn mac_named_key(code: u16) -> Option<Key> {
     })
 }
 
+/// The number pad keys that are [`Key::Numpad`], by Apple virtual key code
+/// (`kVK_ANSI_Keypad0`..`9` and `kVK_ANSI_KeypadDecimal`). `typed` is the
+/// character the key types on the current layout: it decides between `.`
+/// and `,` for the decimal key. Apple keyboards have no NumLock: these
+/// keys always type their character.
+pub fn mac_numpad_key(code: u16, typed: Option<char>) -> Option<Key> {
+    Some(Key::Numpad(match code {
+        0x52..=0x59 => char::from(b'0' + (code - 0x52) as u8), // 0..7
+        0x5b => '8',
+        0x5c => '9', // 0x5a between them is F20
+        0x41 if typed == Some(',') => ',',
+        0x41 => '.',
+        _ => return None,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +118,24 @@ mod tests {
         let mut f: Vec<u8> = (0..0x80).filter_map(|c| if let Some(Key::F(n)) = mac_named_key(c) { Some(n) } else { None }).collect();
         f.sort();
         assert_eq!(f, (1..=20).collect::<Vec<u8>>());
+    }
+
+    #[test]
+    fn mac_numpad() {
+        let codes = [0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5b, 0x5c];
+        for (d, code) in codes.into_iter().enumerate() {
+            let c = char::from_digit(d as u32, 10).unwrap();
+            assert_eq!(mac_numpad_key(code, Some(c)), Some(Key::Numpad(c)));
+            assert_eq!(mac_named_key(code), None);
+        }
+        assert_eq!(mac_numpad_key(0x41, Some('.')), Some(Key::Numpad('.')));
+        assert_eq!(mac_numpad_key(0x41, Some(',')), Some(Key::Numpad(',')));
+        assert_eq!(mac_numpad_key(0x41, None), Some(Key::Numpad('.')));
+        // F20 sits between keypad 7 and 8; the 1 key of the digit row and
+        // the other keypad keys are not number pad digits
+        assert_eq!(mac_numpad_key(0x5a, None), None);
+        assert_eq!(mac_numpad_key(0x12, Some('1')), None);
+        assert_eq!(mac_numpad_key(0x45, Some('+')), None); // keypad plus
+        assert_eq!(mac_numpad_key(0x4c, None), None); // keypad Enter
     }
 }

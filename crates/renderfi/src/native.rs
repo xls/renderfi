@@ -1583,7 +1583,7 @@ impl Ui {
                 node,
                 ctx: &self.ctx,
                 text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
-                style: l.map(|l| &l.style),
+                style: l.map(|l| &*l.style),
                 vars: self.frame.vars_of(node),
                 size: l.map_or(Size::default(), |l| Size::new(l.content.width, l.content.height)),
                 scale: self.frame.pixel_scale,

@@ -261,6 +261,7 @@ The same `App` runs on the headless backend in the tests (`guide_app::headless_d
 | `platform.appearance()` | the desktop settings: `dark`, `accent`, `reduced_motion`, `high_contrast`. Cheap. When the user changes one, every window gets `RedrawRequested`: ask again when drawing |
 | `window.present(pixels, w, h, stride)` | show a frame of premultiplied `0xAARRGGBB` pixels (the CPU path) |
 | `window.set_cursor(CursorIcon)`, `set_title`, `request_redraw` | |
+| `window.set_pointer_lock(bool)`, `pointer_locked()` | hide and hold the pointer and get the raw motion of the mouse (`PointerDelta`): see [Pointer lock](#pointer-lock) |
 | `window.screen_position()` | the window's top left corner on the screen in device pixels: X11 only (Wayland does not tell; `None`). Screen readers use it |
 | `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, `Win32`, `AppKit`, `UiKit` or `Headless`) |
 | `window.is_ready()`, `frame_presented()` | false while a Wayland popup waits for its parent's first frame (do not draw yet); tell the window that a GPU swapchain showed a frame (`rf_app::Renderer` does both for you) |
@@ -286,6 +287,7 @@ Window events become `Input` values. The `Ui` hit-tests against the last layout,
 | `ImePreedit { text }` | `ImePreedit(text)` |
 | `DragEnter`, `DragMove`, `DragLeave`, `Drop` | `DropEnter`, `DropMove`, `DropLeave`, `Drop` (then `rf_app::answer_drag`: see [Drag and drop](#drag-and-drop)) |
 | `Clipboard { text: Some(t) }` | `ui.insert_text(&t)` |
+| `PointerDelta`, `PointerLockChanged` | no input: for your own view (a camera): see [Pointer lock](#pointer-lock) |
 | `Resized`, `RedrawRequested` | no input: draw a frame even if nothing changed |
 | `CloseRequested` | quit |
 
@@ -296,7 +298,7 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 | `Renderer::new(&window)` | the GPU renderer of the system on the window's surface (Vulkan on Linux; on Windows D3D12 when it exists, else Vulkan; Metal on macOS), else the CPU renderer. `RF_RENDERER=cpu` forces the CPU one; `vulkan`, `d3d12` or `metal` asks for one GPU renderer. `RendererKind::order` is the rule |
 | `renderer.draw(&mut ui, &mut window, pw, ph, scale)` | draw one frame with whichever renderer runs |
 | `renderer.name()`, `renderer.gpu()` | a name for logs, and the GPU renderer (for [render targets](drawing.md#render-targets)) when Vulkan runs |
-| `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know |
+| `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know. A digit or the decimal key of the number pad is `pf::Key::Numpad(c)` (NumLock on); `map_key` makes it `Key::Char(c)`, so an app that wants the number pad for its own shortcuts looks at the window event first |
 | `cursor_icon(&Ui) -> pf::CursorIcon` | the `cursor` of the hovered node as a window cursor |
 | `auto_close()` | `RF_AUTOCLOSE_MS`: close the app after that long, to check a window without a person |
 | `AppWindow::open(&mut platform, &desc, ui, share)`, `event`, `draw` | a window with its own `Ui` and renderer, for apps with [several windows](#several-windows-and-popups) |
@@ -613,6 +615,86 @@ A popup is a window with `WindowDesc { popup: Some(Popup { parent, anchor, grab 
 - **Closing.** A press in another of your windows sends `CloseRequested` for the popup (before the press): drop the window then. A press in a sub-menu keeps the menus it came from open. With `grab` the popup takes the keyboard and pointer, and presses in other apps close it too; sub-menus of a grabbing menu grab as well.
 - **When to open.** Open a grabbing popup right after the click or key press that asked for it: Wayland refuses a grab later (the popup then works without one). You may open a popup before its parent has drawn: on Wayland it waits for the parent's first frame (`window.is_ready()` is false and `AppWindow::draw` skips it), then `Resized` comes and it draws.
 - **Order.** Drop popups before their parent, the newest first (Wayland requires it).
+
+## Pointer lock
+
+A camera that looks around with the mouse, and a drag that must not stop at the screen edge, need how far the mouse moved, not where the pointer is. `window.set_pointer_lock(true)` gives that: the cursor is hidden and held in its place, `PointerMoved` stops, and every move of the mouse comes as `PointerDelta { dx, dy }` (positive to the right and down). `set_pointer_lock(false)` shows the cursor again where it was.
+
+```rust
+// from: crates/rf-platform/tests/pointer_lock.rs#fly-camera
+/// A camera that looks around while the right mouse button is held.
+#[derive(Default)]
+struct FlyCamera {
+    yaw: f32,
+    pitch: f32,
+    /// The pointer is locked and turns the camera.
+    looking: bool,
+}
+
+impl FlyCamera {
+    /// Radians per unit of `PointerDelta`. The unit is the system's (mouse
+    /// counts on Linux and Windows, points on macOS): let the user set it.
+    const SENSITIVITY: f32 = 0.002;
+
+    /// Takes every event of the window. True when the view changed.
+    fn event(&mut self, window: &mut Window, event: &Event) -> bool {
+        if event.window() != window.id() {
+            return false;
+        }
+        match *event {
+            // Lock at the press, free at the release. False from a press:
+            // this system cannot lock, so the camera stays as it is.
+            Event::PointerButton { button: MouseButton::Right, pressed, .. } => {
+                self.looking = window.set_pointer_lock(pressed);
+            }
+            // No position and no screen edge: only how far the mouse moved.
+            Event::PointerDelta { dx, dy, .. } if self.looking => {
+                self.yaw += dx * Self::SENSITIVITY;
+                self.pitch = (self.pitch - dy * Self::SENSITIVITY).clamp(-1.5, 1.5);
+                return true;
+            }
+            // The window lost the focus, or the system took the pointer
+            // back. The release of the button may never come.
+            Event::PointerLockChanged { locked: false, .. } => self.looking = false,
+            _ => {}
+        }
+        false
+    }
+}
+```
+
+The same code runs on the headless backend in the tests of `rf-platform` (`tests/pointer_lock.rs`). Try it by hand with `cargo run --release -p rf-platform --example window`: L locks and frees the pointer.
+
+| item | what it does |
+|---|---|
+| `window.set_pointer_lock(lock) -> bool` | lock or free the pointer. True: locked now (on Wayland: asked for; the compositor confirms). False: this system cannot lock, or the pointer is free |
+| `window.pointer_locked()` | true from a lock that returned true until the app or the system ends it |
+| `Event::PointerDelta { window, dx, dy }` | the mouse moved while locked. No position, no limit |
+| `Event::PointerLockChanged { window, locked }` | the lock changed without a call of yours. `false`: the system ended it (the window lost the focus, the compositor took the pointer back): stop the tool. `true`: Wayland only, the compositor confirmed the lock |
+
+Rules:
+
+- **Lock from a click or a key press in the window.** Windows and macOS only lock the active window; Wayland locks when the window has the focus.
+- **A lost focus ends the lock** on every system, with `PointerLockChanged { locked: false }`. The lock does not come back by itself: lock again at the next press.
+- **Buttons, the wheel and keys still come** while locked. The `x`, `y` of a button event are the place where the pointer is held.
+- **The UI does not see deltas.** `rf_app::map_event` gives no `Input` for them: they are for your own view. If a drag of the UI was running when you lock, end it (`Input::PointerCancel`).
+- **The unit of `dx`, `dy` is the system's**, and it is not scaled by the window scale. Multiply by a sensitivity that the user can set.
+
+| system | how | unit of `dx`, `dy` |
+|---|---|---|
+| Wayland | `zwp_pointer_constraints_v1` (a lock for one focus: `oneshot`) and `zwp_relative_pointer_v1` | counts of the mouse, no pointer acceleration |
+| X11 | a pointer grab that holds the pointer in the window, the pointer put back to the middle; XInput2 raw motion | counts of the mouse, no acceleration. Without XInput2: logical pixels, with acceleration |
+| Windows | `ClipCursor` on one pixel, raw input (`WM_INPUT`) | counts of the mouse, no acceleration. Device pixels for a tablet or a remote desktop |
+| macOS | `CGAssociateMouseAndMouseCursorPosition`, the deltas of the mouse events | points, with the system's acceleration |
+| headless | always locks; inject `PointerDelta` | what the test injects |
+
+Limits:
+
+- Wayland: `false` when the compositor lacks one of the two protocols. The lock waits until the window has the focus and the pointer; no deltas come before `PointerLockChanged { locked: true }`. Without `wp_cursor_shape_v1` the cursor stays visible (it still does not move).
+- X11: `false` while a menu popup with a grab is open or a drag out runs (they hold the pointer). Tablets that report positions give no useful deltas.
+- macOS: `false` unless the window is the key window and the pointer is over it (or a button is held from a press in it). The deltas have the system's acceleration.
+- Windows: `false` unless the window has the keyboard focus.
+- The headless backend drops an injected `PointerDelta` for a window that is not locked, and an injected `PointerMoved` for one that is. In a test, inject the press first, let the app handle it, then inject the deltas.
 
 ## Input methods (IME)
 

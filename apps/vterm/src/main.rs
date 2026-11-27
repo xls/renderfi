@@ -413,7 +413,7 @@ fn map_button(b: pf::MouseButton) -> Option<MouseButton> {
 
 fn map_key(k: &pf::Key) -> Option<Key> {
     Some(match k {
-        pf::Key::Char(c) => Key::Char(*c),
+        pf::Key::Char(c) | pf::Key::Numpad(c) => Key::Char(*c),
         pf::Key::Space => Key::Char(' '),
         pf::Key::Enter => Key::Enter,
         pf::Key::Tab => Key::Tab,

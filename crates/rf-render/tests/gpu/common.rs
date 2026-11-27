@@ -2,7 +2,10 @@
 //! a GPU image with fatmap's image of the same display list.
 #![allow(dead_code)]
 
-use rf_render::{DisplayList, FatmapRenderer, Surface};
+use rf_render::scene3d::Scene3d;
+use rf_render::soft3d::Soft3d;
+use rf_render::{DisplayList, FatmapRenderer, Image, Surface};
+use std::sync::Arc;
 use rf_text::FontCollection;
 use crate::backend::{FILE, Gpu, NAME, Options};
 use std::path::PathBuf;
@@ -88,6 +91,25 @@ pub fn compare_on(
 
 /// The background of the pictures `compare` makes.
 pub const CLEAR: u32 = 0xFF20_2428;
+
+/// 3D edges: the GPU and fatmap place their 4 samples differently, so some
+/// pixels on edges (and on the thin grid lines) differ. Flat areas match.
+pub const EDGES_3D: Limits = Limits { exact: 3, edge_fraction: 0.015, worst: 90 };
+
+/// A 3D scene drawn by the CPU with 4x MSAA.
+pub fn soft(scene: &Scene3d, width: u32, height: u32) -> Arc<Image> {
+    let mut r = Soft3d::new(width, height);
+    r.set_msaa(4);
+    r.render(scene);
+    Arc::new(Image::new(width, height, r.pixels()))
+}
+
+/// A display list without text drawn by the CPU.
+pub fn cpu(list: &DisplayList, width: u32, height: u32) -> Surface {
+    let mut s = Surface::new(width, height);
+    FatmapRenderer::new(0).render(list, &FontCollection::new(), &mut s, 1.0, CLEAR);
+    s
+}
 
 /// Check that `got` (the GPU's picture) agrees with `want` (the CPU's)
 /// within `limits`. Images are written as described at `compare`.

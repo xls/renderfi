@@ -104,20 +104,38 @@ input:user-invalid { border-color: #e5534b }
 
 ### What selectors cost
 
-After a change, only the nodes it can reach get a new style: the changed node, and its subtree when the change is one that selectors or inheritance can see (a class, an id, an attribute a selector names, a state such as `:hover`).
-A node added, moved or removed restyles the subtree of its parent, so `:first-child`, `:nth-child()`, `:empty` and the sibling combinators stay right.
+After a change, only the nodes that a rule can see the change from get a new style. The style index notes where the rules use each class, id, attribute and state (as Blink and WebKit do). A change then restyles:
 
-Some selectors look past a node's own subtree. They cost nothing until a sheet uses one; then they widen the restyle:
-
-| the sheets use | a change of a node's classes, id, attributes or state also restyles |
+| the class, id, attribute or state is | a change restyles |
 |---|---|
-| `+` or `~` | the siblings after the node, with their subtrees (for a state: only when a rule has that state left of a `+` or `~`, as in `.tab:hover + .tab`) |
-| `:nth-child(... of S)` | all siblings of the node, with their subtrees |
-| `:has()` | every node above the changed one that fits the compound the `:has()` is written on (its `:has()` and states left out), with its subtree. With `+` or `~` inside the `:has()`: also such nodes among the siblings before the changed node and before each node above it |
+| in the last compound of a rule (`.on`, `.btn:hover`) | the node itself |
+| left of a space or `>` (`.on .label`, `.list > .row`) | the nodes below it that can match: only those with the rule's last id, class, tag or attribute (`.label`, `.row`), and only as deep as the `>` reach |
+| left of `+` or `~` (`.on + .row`) | the siblings after it that can match |
+| inside `:is()`, `:where()`, `:not()` | as if it were in the compound around it |
+| inside `:has()` | the nodes above it (and before it, with `+` or `~` inside the `:has()`) that fit the compound the `:has()` is written on |
+| inside `:nth-child(... of S)` | all siblings |
+| in a rule with `::before`, `::after` or `::part()` | the node, its subtree and the siblings after it |
 
-So for `:has()`, write the compound it stands on as narrow as you can: `.card:has(.error)` restyles a card (and what is in it) when something inside that card changes; `:has(.error)` alone, or `box:has(...)`, restyles from the outermost box down on every such change.
-Each change with `:has()` in the sheets also walks from the changed node up to the root to look for such nodes (a few comparisons per level).
-Matching `:has()` itself searches the subtree of the node, so a `:has()` on a node with thousands of nodes below costs that search each time the node is restyled.
+For a state (`:hover`, `:focus`, `:checked`), the rest of the compound must fit the node too. For example, `.btn:hover` restyles nothing for a box that is not a `.btn`.
+
+A new, moved or removed child restyles its own subtree and its parent. Rules that look at positions also restyle other children:
+
+- `:first-child`, `:last-child`: the children that became or stopped being first or last.
+- `:nth-child()` and the `-of-type` forms: all children.
+- `:empty`: the parent.
+- `:has()`: the nodes above.
+
+A node whose inherited values (`color`, `font-*`, variables) stay the same stops the restyle. Its children keep their styles.
+
+What this means for big UIs (`cargo run --release -p renderfi --example selector_bench`: 51,026 nodes, 2,003 rules):
+
+- A class that no rule uses costs nothing. A class in the last compound of a rule restyles one node.
+- A class that rules use left of a space restyles the nodes below that have the last class, id or tag of those rules. On the root of 50,000 nodes, `.hot .label` restyles the 10,000 labels. A rule like `.hot text` (a tag at the end) restyles every `text` below. End such rules with a class.
+- `>` costs less than a space: `.list > .row` reaches only the children.
+- Positions (`:first-child`, `:nth-child()`), `+` and `~` make child list changes and sibling changes cost more.
+- `:has()` costs a walk up the tree for every change below. Each restyle of the node also searches below it. Write `:has()` on a narrow compound (`.card:has(.error)`, not `:has(.error)`).
+- An ancestor filter (a bloom filter of the tags, ids and classes above the node) rejects descendant rules fast. For a label with no `.panel` above it, `.panel .label` is rejected at once, without a walk up the tree.
+- Nodes of one type that match the same rules share their matched values and their computed style. The rows of a list keep one copy.
 
 ### ::before and ::after
 

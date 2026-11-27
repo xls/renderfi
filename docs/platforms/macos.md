@@ -92,6 +92,7 @@ so no Apple compiler or SDK is needed. This checks types only.
 | Scale | `backingScaleFactor` as the scale of `Resized`; a new `Resized` when the window moves to a screen with another scale |
 | Event loop | Blocks in `nextEventMatchingMask:untilDate:` (no work while idle); `Waker` from any thread; redraws paced by the screen's refresh rate |
 | Mouse | All buttons, drag, enter and leave, cursors |
+| Pointer lock | `Window::set_pointer_lock`: `CGAssociateMouseAndMouseCursorPosition` holds the cursor, `NSCursor hide` hides it, and the `deltaX`/`deltaY` of the mouse events come as `PointerDelta` (points, with the system's acceleration); ends when the window is no longer the key window |
 | Scroll | Precise deltas from trackpads, line steps from wheels, `ScrollPhase` events for the start and end of a scroll and of its momentum, `Pinch` events |
 | Keys | Key down, up and repeat; modifier keys; named keys by key code (the same on every layout); characters from the current layout; F1 to F20; Command is `logo` |
 | Text | Through `NSTextInputClient`: dead keys, Option combinations, the emoji picker, input methods with pre-edit text and the candidate window at the caret |
@@ -181,6 +182,11 @@ platform layer to know about when you ship a sandboxed app:
 - **Text fields in the modeler show boxes for Chinese, Japanese and
   Korean**: the bundled fonts have no such glyphs. vterm adds a system CJK
   font and shows them.
+- **Pointer lock** only starts while the window is the key window and the
+  pointer is over it (or a button is held from a press in it): the mouse
+  events that carry the deltas come to the view only then. The deltas have
+  the system's pointer acceleration; motion without it needs IOKit HID,
+  which is not used.
 - `Popup::grab` popups do not become the key window (the parent keeps its
   active look); they get the keys through the event loop.
 
@@ -278,6 +284,15 @@ order tells a platform bug from a renderer bug.
 - [ ] A mouse wheel scrolls by steps, in the right direction.
 - [ ] Horizontal scroll works (two fingers sideways, or Shift+wheel).
 - [ ] Pinch prints `Pinch` events.
+- [ ] Pointer lock (the `window` example, key L, pointer over the window):
+      the cursor goes away, `PointerDelta` events come and no
+      `PointerMoved`, the gradient follows the mouse without end, also
+      while a button is held. L again: the cursor is back at the same
+      place and moves again.
+- [ ] While locked, Cmd+Tab away: `PointerLockChanged { locked: false }`
+      is printed, and the cursor is visible and free in the other app (one
+      `unhide` for one `hide`: it must not stay hidden, and must not need
+      two moves to show).
 - [ ] Cursors change in the modeler: the I-beam over text fields, resize
       cursors on dock splitters, the hand over buttons that have it.
 - [ ] Dragging in the modeler (a dock tab, a number field, the timeline)
