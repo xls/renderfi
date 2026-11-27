@@ -2234,7 +2234,7 @@ one frame for the next display frame, never a burst.
 | Wayland | `wl_surface.frame` callbacks; `wp_presentation` feedback per frame | the compositor's report: exact time, interval, count |
 | X11 | Present extension, `PresentNotifyMSC` (XCB special events next to Xlib, loaded through rf-syslib). Under XWayland a timer at the RandR refresh rate: XWayland answers at once or after 250 ms, not with the display | the server's UST and MSC (the timer: one interval ahead) |
 | Windows | the swapchain's frame latency waitable object, waited on with the window messages; without a swapchain a precise timer in step with DWM (`DwmGetCompositionTimingInfo`) | the DWM frame time and period |
-| macOS | `CADisplayLink` of the view (macOS 14), paused while nobody waits; a timer before | the link's target time |
+| macOS | `CADisplayLink` of the view (macOS 14) in the common run loop modes, at the screen's full rate (`preferredFrameRateRange`; `RF_MAX_FPS` caps it), running while the app takes a frame at each callback and paused at the first callback nobody waits for; its callback stops the run loop so the wait ends at once; an `NSProcessInfo` activity while frames run; a timer before macOS 14 | the link's target time |
 | headless | a virtual clock that tests move (`Platform::advance_clock`) | exact |
 | any | `RF_FRAME_CLOCK=timer`: a timer at the refresh rate; a display that says nothing for 250 ms (a hidden window) gives slow frames | one interval ahead |
 

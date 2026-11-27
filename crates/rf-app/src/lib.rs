@@ -888,10 +888,14 @@ impl Renderer {
                 }
                 // the display is told that a frame comes (the frame clock)
                 window.will_present();
+                let started = std::time::Instant::now();
                 match overlay_list(overlays, w, h, scale) {
                     None => gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string()),
                     Some((over, mut lane)) => present_with_overlay(gpu, target, list, &over, &mut lane, fonts, pw, ph, scale),
                 }?;
+                if pf::log_enabled() {
+                    log_present(window, started.elapsed());
+                }
                 if !target.skipped() {
                     // the swapchain committed a frame: popups waiting for it open
                     window.frame_presented();
@@ -1001,6 +1005,39 @@ fn wait_on_swapchain(window: &mut pf::Window, waitable: Option<usize>) {
 
 /// What the render thread finished comes home (see [`Renderer::finish`]).
 /// `overlays`: tools to draw over a CPU frame.
+/// `RF_PLATFORM_LOG=1`: how long the GPU presents of the UI thread took,
+/// once a second. A present that waits (for a free image of the
+/// swapchain, `nextDrawable` on macOS) blocks the loop, and then no input
+/// or display frame is handled meanwhile: many slow presents point there,
+/// not at the frame clock.
+fn log_present(window: &pf::Window, took: std::time::Duration) {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    /// Since when, presents, slow ones, the longest.
+    type Counts = (Option<Instant>, u32, u32, Duration);
+    thread_local!(static COUNTS: Cell<Counts> = const { Cell::new((None, 0, 0, Duration::ZERO)) });
+    const SLOW: Duration = Duration::from_millis(4);
+    let now = Instant::now();
+    COUNTS.with(|cell| {
+        let (since, n, slow, longest) = cell.get();
+        let since = since.unwrap_or(now);
+        let (n, slow, longest) = (n + 1, slow + (took > SLOW) as u32, longest.max(took));
+        let secs = now.saturating_duration_since(since).as_secs_f64();
+        if secs < 1.0 {
+            cell.set((Some(since), n, slow, longest));
+            return;
+        }
+        eprintln!(
+            "[rf-app] window {}: {:.0} GPU presents/s, {slow} took longer than {} ms (the longest {:.2} ms)",
+            window.id().0,
+            n as f64 / secs,
+            SLOW.as_millis(),
+            longest.as_secs_f64() * 1e3
+        );
+        cell.set((None, 0, 0, Duration::ZERO));
+    });
+}
+
 fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, skipped: &mut bool, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) {
     if let Some(e) = &done.error {
         eprintln!("render failed: {e}");
