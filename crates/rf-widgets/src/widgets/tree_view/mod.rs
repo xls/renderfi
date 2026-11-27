@@ -398,6 +398,10 @@ struct Slot {
     shown: Option<Shown>,
     /// Not in the window now: `display: none`.
     hidden: bool,
+    /// The row has `pointer-events: none` (it showed a closing row). Kept
+    /// here, not in `shown`: `shown` is cleared when a slide ends or the
+    /// row is hidden, but the property stays on the node.
+    deaf: bool,
     /// The slide of an expand or collapse: (offset down in pixels, opacity).
     moved: (f32, f32),
 }
@@ -540,6 +544,11 @@ pub(crate) struct TreeView {
     toggled: Option<Toggled>,
     /// The slide of the last expand or collapse, while it runs.
     expand: Option<Expand>,
+    /// A slide placed the rows (any row in any slot, not row `i` in slot
+    /// `i % slots`): they are all filled again when it ends. A flag, not
+    /// a look at the rows: in its last frames a slide may have every row
+    /// in place and still hold rows in other slots.
+    slid: bool,
 }
 
 impl TreeView {
@@ -597,6 +606,7 @@ impl TreeView {
             hint: std::cell::Cell::new(0),
             toggled: None,
             expand: None,
+            slid: false,
         })
     }
 
@@ -788,8 +798,9 @@ impl TreeView {
             self.draw_drop(ui, tn, rh)?;
             return Ok(changed || columns_changed);
         }
-        if self.slots.iter().any(|s| s.moved != (0.0, 1.0) || s.shown.as_ref().is_some_and(|sh| sh.ghost)) {
+        if self.slid {
             // a slide ended: every row back in place, filled the usual way
+            self.slid = false;
             for s in &mut self.slots {
                 set_move(ui, s, 0.0, 1.0)?;
                 s.shown = None;
@@ -944,6 +955,7 @@ impl TreeView {
         }
         // the window is not the usual one: fill it again once the slide ends
         self.stale = true;
+        self.slid = true;
         Ok(Some(changed))
     }
 
@@ -989,9 +1001,10 @@ impl TreeView {
         }
         let old = slot.shown.take();
         let row = slot.row;
-        if old.as_ref().is_some_and(|o| o.ghost) != ghost {
+        if slot.deaf != ghost {
             // a closing row cannot be pointed at
             ui.set(row, atoms::POINTER_EVENTS, if ghost { Value::Atom(atoms::NONE) } else { Value::Null })?;
+            slot.deaf = ghost;
         }
         if slot.hidden {
             ui.set(row, atoms::DISPLAY, Value::Null)?;
@@ -1302,7 +1315,7 @@ fn new_slot(ui: &mut Ui, body: NodeId, toggles: usize) -> Result<Slot, Error> {
     let icon = parts::add(ui, row, 2, "tree-icon", "")?;
     let label = parts::add(ui, row, 3, "tree-label", "")?;
     let toggles = (0..toggles).map(|k| parts::add(ui, row, 4 + k, "tree-toggle", "")).collect::<Result<Vec<_>, _>>()?;
-    Ok(Slot { row, indent: Some(indent), twirl: Some(twirl), icon: Some(icon), label: Some(label), toggles, sources: Vec::new(), bound: Bound::default(), cells: Vec::new(), shown: None, hidden: true, moved: (0.0, 1.0) })
+    Ok(Slot { row, indent: Some(indent), twirl: Some(twirl), icon: Some(icon), label: Some(label), toggles, sources: Vec::new(), bound: Bound::default(), cells: Vec::new(), shown: None, hidden: true, deaf: false, moved: (0.0, 1.0) })
 }
 
 /// A new pooled row built from the template node `template`. Slot `k` of
@@ -1315,7 +1328,7 @@ fn template_slot(ui: &mut Ui, tn: &TreeNames, tree: NodeId, body: NodeId, templa
     for n in ui.instantiate_template(template, &scope) {
         ui.append_child(row, n)?;
     }
-    let mut slot = Slot { row, indent: None, twirl: None, icon: None, label: None, toggles: Vec::new(), sources: Vec::new(), bound: Bound::default(), cells: Vec::new(), shown: None, hidden: true, moved: (0.0, 1.0) };
+    let mut slot = Slot { row, indent: None, twirl: None, icon: None, label: None, toggles: Vec::new(), sources: Vec::new(), bound: Bound::default(), cells: Vec::new(), shown: None, hidden: true, deaf: false, moved: (0.0, 1.0) };
     // the parts the view fills itself, by type, in tree order
     let mut stack: Vec<NodeId> = children(ui, row).iter().rev().copied().collect();
     while let Some(n) = stack.pop() {
