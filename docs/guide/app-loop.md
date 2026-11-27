@@ -328,16 +328,59 @@ Notes:
 | `ui.set_subpixel_order(order)` | the color stripes of the screen (`window.subpixel()` knows them), for LCD text: see [Crisp text](css.md#crisp-text). `rf_app::Renderer::draw` sets it |
 | `ui.set_text_contrast(c)` | 0 to 1: how much light text and small strokes are strengthened (default 0.5) |
 | `ui.now()`, `ui.set_time(secs)`, `ui.use_real_time()` | the clock of transitions, animations and tooltips. A fixed clock makes tests and recordings repeatable |
+| `ui.set_present_time(instant)` | the frame made next will be on the screen at this time: the clock shows it until the real time gets there. `rf_app::FrameClock` calls it |
 
 Hover, press and focus changes only restyle. Paint-only changes (colors, opacity, shadows, theme variables) keep the layout. An unchanged frame costs about nothing.
 
 The sleep rule of the loop:
 
 ```text
-timeout = 8 ms           if ui.is_animating()
-        = until tooltip  if widgets.wake_at() is set
-        = None (forever) otherwise
+timeout = clock.timeout()  a timer only when nothing paces the window (see below)
+        = until tooltip    if widgets.wake_at() is set
+        = None (forever)   otherwise
 ```
+
+There is no timer for animations. The display wakes the loop: see the next section.
+
+## The frame clock
+
+A window draws in step with its display. `rf_app::FrameClock` does it (one per window; `AppWindow` has one inside, and `rfRun` and `rfRenderWindow` of the C API use that):
+
+```text
+let mut clock = rf_app::FrameClock::new();
+loop {
+    for event in platform.wait_events(clock.timeout()) {
+        if clock.event(window.id(), &event) { continue; }   // Event::Frame, Event::Presented
+        // ... input ...
+    }
+    if clock.begin(&mut window, &mut renderer, &mut ui) {   // may the window draw now?
+        let drew = ui.needs_render(w, h);
+        if drew { renderer.draw(&mut ui, &mut window, pw, ph, scale)?; }
+        clock.end(&mut window, &mut renderer, &ui, drew);   // asks for the next frame while something animates
+    }
+}
+```
+
+| rule | what it means |
+|---|---|
+| one frame per display frame | at 60, 120, 144 or 240 Hz alike. The window system says when the display takes a frame: Wayland frame callbacks, the X11 Present extension, the swapchain's waitable object on Windows, a display link on macOS (a timer at the refresh rate where there is none) |
+| the first frame after a pause starts at once | `begin` is true right away when no frame is on its way to the screen |
+| `begin` is false while a frame is on its way | nothing is updated then. Input that comes meanwhile is handled first, and the frame that the display's next frame event starts has all of it |
+| animations show the time of their frame | `begin` sets the UI clock to the time the frame will be on the screen (`FrameTime::present`), so motion moves by the same amount every frame |
+| a late app does not catch up | after a stall there is one frame, for the next display frame. The animation is where the time is |
+| idle is idle | nothing animates: no frame events, no timer, no wake-ups |
+| frames start late | where the window system reports shown frames (Wayland), a frame starts as late as it still gets into its display frame, so its input is as new as it can be |
+
+`clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.
+
+| variable | effect |
+|---|---|
+| `RF_PRESENT_MODE` | `low-latency` (the default: the newest frame goes out at once; Vulkan mailbox), `vsync` (FIFO: least power for a loop that draws without the clock), `immediate` |
+| `RF_FRAME_CLOCK` | `timer`: a timer at the refresh rate instead of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing, a timer of 8 ms while something animates (the loop before the frame clock) |
+| `RF_RENDER_THREAD` | `1`: record and present on a render thread (`AppOptions::render_thread`); see [Threads](#threads) |
+| `RF_SHOW_FPS` | `1`: the frame rate line |
+
+A loop of your own without rf-app asks the window itself: `window.request_frame()` gives a `FrameTime` at once or `None`, and then one `Event::Frame` comes (the hello window in the [README](README.md) does that). In tests the headless backend has a virtual clock: `platform.set_virtual_clock(interval)` and `platform.advance_clock(by)`; nothing sleeps, and every run is the same ([`crates/rf-app/tests/frame_clock.rs`](../../crates/rf-app/tests/frame_clock.rs)).
 
 If you call `ui.set_data` or `ui.set` from an event, no extra call is needed: the next `needs_render` sees it.
 If a change comes from another thread, wake the loop with `waker.wake()` (see [Threads](#threads)).
@@ -392,7 +435,8 @@ renderer.draw(&mut ui, &mut window, pw, ph, scale)?;
 
 - The GPU path calls `ui.prepare_frame` and hands the display list to `gpu.present`. The CPU path calls `ui.render_into` and `window.present`.
 - Declare the renderer **after** the window, so it is dropped (and its GPU surface freed) first.
-- Do not render on every loop turn. Ask `needs_render`.
+- Do not render on every loop turn. Ask `needs_render`, inside `clock.begin` and `clock.end` (see [The frame clock](#the-frame-clock)).
+- For 3D views and custom renderers use `renderer.targets()` (it is `RenderTargets`), not `renderer.gpu()`: it also works when the renderer runs on a render thread.
 - `Ui::new()` uses one render worker per core for the CPU renderer. `Ui::with_threads(1)` renders on the calling thread.
 
 ## Clipboard
@@ -706,6 +750,13 @@ The modeler uses it: File > Open… and File > Save show the system's dialogs, a
 
 ## Threads
 
+- **The render thread** (optional: `AppOptions { render_thread: true, .. }` for `AppWindow::open_with`, `Renderer::with_options` for a loop of your own, or `RF_RENDER_THREAD=1`). The UI thread makes the display list and hands the frame over as one owned packet; the GPU work and the present (or the CPU rasterizer) run on the other thread. The rules, in full in [`rf_app::render_thread`](../../crates/rf-app/src/render_thread.rs):
+  - the UI thread may be one frame ahead, not more (`renderer.busy()`; the frame clock waits);
+  - render targets and custom renderers run on the render thread: ask through `renderer.targets()`. A custom renderer is a `Send` closure; it gets the backend's pass and what it captured, and must not touch the `Ui`;
+  - the window stays on the UI thread; CPU pixels come back and are shown there;
+  - another window of the app gets a GPU device of its own;
+  - on the headless backend the same packets run on the calling thread, so tests are the same every time.
+  It is off by default: on the machines measured so far it changes the latency by nothing (the UI thread's part of a GPU frame is small). Turn it on when the renderer's part of a frame is large (a big CPU-rendered window, heavy custom renderers).
 - **The owner thread** is the thread that made the `Ui`. Keep the `Ui`, the platform and the renderer there. Reads (`get`, `layout`, `find`) are on this thread only.
 - **Other threads** change the UI through queues. Changes are applied in order, at the next `ui.update` (a frame boundary).
   - `ui.remote()` gives a `Remote` (`Clone + Send + Sync`). `remote.transaction()` makes a `Transaction`: `create`, `set`, `append_child`, `insert_child`, `detach`, `destroy`, `set_root`. `commit()` queues all of it as one unit, so no frame shows half a panel. A node's handle is valid as soon as `create` returns, even before it exists. A `Remote` sees every type registered so far, also those registered at runtime (`remote.find_type(name)`, `remote.registry()`); registering is for the owner thread.
