@@ -290,6 +290,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `scroll-snap-type` | `none`, or `x`, `y`, `both`, then `mandatory` or `proximity` | `none` |
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
+| `scroll-drag` | `none`, `mouse` (a mouse drag scrolls the container, and it flings on) | `none` |
 
 They are explained in [Scrolling](scrolling.md).
 

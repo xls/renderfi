@@ -12,6 +12,10 @@
 //! - **Rubber band**: with [`ScrollConfig::rubber_band`] a touchpad can pull
 //!   the view past its edge (with growing resistance); it springs back when
 //!   the fingers leave. A fling that hits an edge bounces the same way.
+//! - **Mouse drags**: in a scroll container with `scroll-drag: mouse` the
+//!   content follows a pressed mouse once it has moved [`DRAG_THRESHOLD`]
+//!   pixels, and flings on when the button goes up, like a touchpad. A press
+//!   that moves less stays a click.
 //! - **Snapping**: a scroll container with `scroll-snap-type` comes to rest
 //!   where an item (`scroll-snap-align`) lines up, after a fling, a burst of
 //!   wheel notches or a key.
@@ -21,6 +25,7 @@
 //! ([`Ui::now`]), so the result does not depend on the frame rate, and tests
 //! set the time ([`Ui::set_time`]) instead of sleeping.
 
+use crate::input::DRAG_THRESHOLD;
 use crate::{Key, Modifiers, NodeId, Ui};
 use rf_core::style::{Overscroll, ScrollStyle, SnapAlign};
 use std::collections::VecDeque;
@@ -240,6 +245,19 @@ impl Motion {
     }
 }
 
+/// A primary button press in a scroll container with `scroll-drag: mouse`.
+#[derive(Clone, Copy, Debug)]
+struct MouseDrag {
+    /// The node under the press: the walk up to the container starts here.
+    start: NodeId,
+    /// Where the button went down.
+    press: (f32, f32),
+    /// The pointer at the last move.
+    last: (f32, f32),
+    /// The container that follows the pointer, once the drag has started.
+    node: Option<NodeId>,
+}
+
 /// The scroll physics state of a UI.
 #[derive(Default)]
 pub(crate) struct Physics {
@@ -253,12 +271,24 @@ pub(crate) struct Physics {
     bounced: bool,
     /// The container the fingers (and the momentum after them) scroll.
     latched: Option<NodeId>,
-    /// Touchpad moves of the last `SAMPLE_TIME`: (time, dx, dy).
+    /// A press that may drag a container (`scroll-drag: mouse`).
+    mouse: Option<MouseDrag>,
+    /// Touchpad (or mouse drag) moves of the last `SAMPLE_TIME`: (time, dx, dy).
     samples: VecDeque<(f64, f32, f32)>,
     /// The last wheel notch: its time and direction (signs of dx, dy).
     last_notch: Option<(f64, (i8, i8))>,
     /// How many quick notches came in a row.
     boost: u32,
+}
+
+impl Physics {
+    /// Keep a direct move for the fling speed ([`velocity`]).
+    fn sample(&mut self, now: f64, dx: f32, dy: f32) {
+        self.samples.push_back((now, dx, dy));
+        while self.samples.front().is_some_and(|s| now - s.0 > SAMPLE_TIME * 2.0) {
+            self.samples.pop_front();
+        }
+    }
 }
 
 /// What a scroll found walking up from the node under the pointer.
@@ -494,22 +524,16 @@ impl Ui {
         if gesture {
             self.input.physics.latched = Some(n);
         }
-        let l = self.scroller(n).unwrap();
-        let (view, style) = ((l.rect.width, l.rect.height), l.style.scroll);
+        let style = self.scroller(n).unwrap().style.scroll;
         let rubber = gesture && rubber_on && style.overscroll != Overscroll::None;
         let (mx, my) = self.frame.max_scroll(n);
         let (px, py) = self.scroll_offset(n);
         let origin = self.input.physics.motions.iter().find(|m| m.node == n).map_or([px, py], |m| m.origin);
         self.input.physics.motions.retain(|m| m.node != n);
-        let nx = pull(px, dx, mx, (rubber && mx > 0.0).then_some(view.0));
-        let ny = pull(py, dy, my, (rubber && my > 0.0).then_some(view.1));
-        self.place(n, (nx, ny));
+        let (nx, ny) = self.follow(n, dx, dy, rubber);
         let p = &mut self.input.physics;
         if p.touching {
-            p.samples.push_back((now, dx, dy));
-            while p.samples.front().is_some_and(|s| now - s.0 > SAMPLE_TIME * 2.0) {
-                p.samples.pop_front();
-            }
+            p.sample(now, dx, dy);
         } else if p.momentum {
             // the system's momentum went past the edge: bounce back from here
             let speed = |d: f32| d / (1.0 / 60.0);
@@ -627,6 +651,122 @@ impl Ui {
         true
     }
 
+    /// The primary button went down on `hit`. When a container with
+    /// `scroll-drag: mouse` is above it, remember the press: a move past
+    /// [`DRAG_THRESHOLD`] drags that container. A press on such a container
+    /// that still moves (a fling, a snap) catches it at once.
+    pub(crate) fn drag_scroll_press(&mut self, hit: Option<NodeId>, x: f32, y: f32) {
+        self.input.physics.mouse = None;
+        let Some(start) = hit else { return };
+        let mut found = false;
+        let mut moving = None;
+        for n in self.drag_scrollers(start) {
+            found = true;
+            if self.input.physics.motions.iter().any(|m| m.node == n) {
+                moving = Some(n);
+                break;
+            }
+        }
+        if found {
+            self.input.physics.mouse = Some(MouseDrag { start, press: (x, y), last: (x, y), node: None });
+        }
+        if let Some(n) = moving {
+            self.drag_scroll_begin(n);
+        }
+    }
+
+    /// True after a press that may become a drag scroll: plain text under
+    /// it is then not selected.
+    pub(crate) fn drag_scroll_armed(&self) -> bool {
+        self.input.physics.mouse.is_some()
+    }
+
+    /// True while a mouse drag moves a container.
+    pub(crate) fn drag_scrolling(&self) -> bool {
+        self.input.physics.mouse.is_some_and(|d| d.node.is_some())
+    }
+
+    /// The pointer moved with the button down. True when a drag scroll
+    /// runs: the content follows the pointer.
+    pub(crate) fn drag_scroll_move(&mut self, x: f32, y: f32) -> bool {
+        let Some(mut d) = self.input.physics.mouse else { return false };
+        let n = match d.node {
+            Some(n) => n,
+            None => {
+                let (dx, dy) = (x - d.press.0, y - d.press.1);
+                if dx.hypot(dy) < DRAG_THRESHOLD {
+                    return false;
+                }
+                // the innermost container that can scroll along the move, else the innermost one
+                let axis = usize::from(dy.abs() > dx.abs());
+                let can = |n: &NodeId| {
+                    let (mx, my) = self.frame.max_scroll(*n);
+                    [mx, my][axis] > 0.0
+                };
+                let Some(n) = self.drag_scrollers(d.start).find(can).or_else(|| self.drag_scrollers(d.start).next()) else {
+                    self.input.physics.mouse = None;
+                    return false;
+                };
+                self.drag_scroll_begin(n);
+                n
+            }
+        };
+        let Some(style) = self.scroller(n).map(|l| l.style.scroll) else {
+            self.input.physics.mouse = None;
+            return false;
+        };
+        let config = self.input.physics.config;
+        let rubber = config.rubber_band && !config.reduced_motion && style.overscroll != Overscroll::None;
+        // the content moves with the pointer: the view moves the other way
+        let (dx, dy) = (d.last.0 - x, d.last.1 - y);
+        self.follow(n, dx, dy, rubber);
+        d.last = (x, y);
+        d.node = Some(n);
+        let now = self.now();
+        let p = &mut self.input.physics;
+        p.mouse = Some(d);
+        p.sample(now, dx, dy);
+        true
+    }
+
+    /// The button went up (`fling`) or the press was cancelled. True when
+    /// a drag scroll ran: then the release is not a click. The container
+    /// flings on with the speed of the last moves, springs back from a
+    /// rubber band, or snaps.
+    pub(crate) fn drag_scroll_release(&mut self, fling: bool) -> bool {
+        let Some(n) = self.input.physics.mouse.take().and_then(|d| d.node) else { return false };
+        let now = self.now();
+        let p = &mut self.input.physics;
+        let speed = if fling { velocity(&p.samples, now) } else { (0.0, 0.0) };
+        p.samples.clear();
+        self.release(n, speed, true);
+        true
+    }
+
+    /// A mouse drag takes `node`: what moved it by itself stops.
+    fn drag_scroll_begin(&mut self, node: NodeId) {
+        let p = &mut self.input.physics;
+        p.motions.retain(|m| m.node != node);
+        p.samples.clear();
+        if let Some(d) = p.mouse.as_mut() {
+            d.node = Some(node);
+        }
+    }
+
+    /// The containers with `scroll-drag: mouse` at or above `start`,
+    /// innermost first. The walk stops at a node that takes the drag itself.
+    fn drag_scrollers(&self, start: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        std::iter::successors(Some(start), |&n| self.ctx.node(n).and_then(|x| x.parent))
+            .take_while(|&n| !self.takes_drag(n))
+            .filter(|&n| self.scroller(n).is_some_and(|l| l.style.scroll.mouse_drag))
+    }
+
+    /// `node` takes a pointer drag itself: a text field, a splitter, an
+    /// `on-drag` handler (a slider) or a native widget.
+    fn takes_drag(&self, node: NodeId) -> bool {
+        self.is_input(node) || self.is_splitter(node) || self.handler_of(node, crate::atoms::ON_DRAG).is_some() || self.native.borrow().has(node)
+    }
+
     // ---- frames -----------------------------------------------------------
 
     /// Move what moves to where it is at `now`. Called at the start of each update.
@@ -730,6 +870,18 @@ impl Ui {
             // only a new display list: no style, no layout
             self.frame.repaint();
         }
+    }
+
+    /// A direct move (touchpad, touch, mouse drag) of `node` by (dx, dy):
+    /// clamped to the content, or with `rubber` pulled past the edge.
+    /// Returns the new offset.
+    fn follow(&mut self, node: NodeId, dx: f32, dy: f32, rubber: bool) -> (f32, f32) {
+        let view = self.scroller(node).map_or((0.0, 0.0), |l| (l.rect.width, l.rect.height));
+        let (mx, my) = self.frame.max_scroll(node);
+        let (px, py) = self.scroll_offset(node);
+        let to = (pull(px, dx, mx, (rubber && mx > 0.0).then_some(view.0)), pull(py, dy, my, (rubber && my > 0.0).then_some(view.1)));
+        self.place(node, to);
+        to
     }
 
     /// The pointer may be over another node after a scroll.
@@ -937,7 +1089,7 @@ fn align_to(align: ScrollAlign, start: f32, len: f32, view: f32, pad_start: f32,
     }
 }
 
-/// The speed (px/s) of the touchpad moves of the last [`SAMPLE_TIME`] before `now`.
+/// The speed (px/s) of the touchpad (or mouse drag) moves of the last [`SAMPLE_TIME`] before `now`.
 fn velocity(samples: &VecDeque<(f64, f32, f32)>, now: f64) -> (f32, f32) {
     let recent: Vec<_> = samples.iter().filter(|s| now - s.0 <= SAMPLE_TIME).collect();
     let (Some(first), Some(last)) = (recent.first(), recent.last()) else { return (0.0, 0.0) };
