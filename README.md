@@ -134,8 +134,8 @@ Linux), undo and redo, form validation, translations, and a sandbox for
 markup that is not trusted.
 
 <p>
-  <img src="docs/images/skins-slate-dark.png" width="49%" alt="The skins gallery in the Slate skin, dark, with a dialog, a menu and toasts">
-  <img src="docs/images/skins-slate-light.png" width="49%" alt="The skins gallery in the Slate skin, light">
+  <img src="docs/images/skins-slate-dark.webp" width="49%" alt="The skins gallery in the Slate skin, dark, with a dialog, a menu and toasts">
+  <img src="docs/images/skins-slate-light.webp" width="49%" alt="The skins gallery in the Slate skin, light">
 </p>
 
 ### Tools for developers and AI agents
@@ -308,7 +308,7 @@ cargo run -p rf-gen                                                    # regener
 To use renderfi in your own app, add path dependencies; the
 [quick start](docs/guide/README.md#quick-start) lists them.
 
-![The modeler: four 3D views, an outliner, properties and a timeline, in docking panels](docs/images/modeler.png)
+![The modeler: four 3D views, an outliner, properties and a timeline, in docking panels](docs/images/modeler.webp)
 
 ## Benchmarks
 
