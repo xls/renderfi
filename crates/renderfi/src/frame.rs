@@ -216,6 +216,10 @@ pub(crate) struct FrameState {
     pub(crate) debug: Option<DebugOverlay>,
     /// The inspector's highlight (`Ui::set_highlight`): drawn the same way.
     pub(crate) highlight: Option<DebugOverlay>,
+    /// Shapes a tool draws over the frame (`Ui::set_marks`), and the fonts
+    /// for their labels.
+    pub(crate) marks: Vec<Mark>,
+    pub(crate) marks_fonts: Option<(FontSet, FontCollection)>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
     pub(crate) pixel_scale: f32,
     /// The screen's color stripes (`None`: unknown or none) and the text
@@ -404,6 +408,17 @@ impl Highlight {
     pub fn new(node: NodeId) -> Highlight {
         Highlight { node, box_model: true, label: true, layout: true }
     }
+}
+
+/// A shape that a tool draws over the frame ([`crate::Ui::set_marks`]):
+/// the handles, guides and drop marks of the layout editor. Colors are
+/// `0xAARRGGBB`; places are window points in logical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mark {
+    Fill { rect: Rect, color: u32, radius: f32 },
+    Outline { rect: Rect, color: u32, width: f32 },
+    /// A short text on a dark plate, its top left corner at `x`, `y`.
+    Label { x: f32, y: f32, text: String },
 }
 
 /// The boxes of a node on screen (after scrolling and transforms), in
@@ -2321,17 +2336,38 @@ impl FrameState {
             }
         }
         label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
-        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::MONO, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
-        let piece = [Piece { text: Cow::Owned(label), style, node }];
-        let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
         // above the node (and its margin), or below it when there is no room
-        let (w, h) = (t.width + 8.0, t.height + 4.0);
         let r = if look.is_some() { bm.margin } else { r };
-        let y = if r.y >= h { r.y - h } else { r.y + r.height };
-        let bg = Rect::new(r.x.max(0.0), y, w, h);
+        self.plate(dl, label, node, set, fonts, |_, h| (r.x.max(0.0), if r.y >= h { r.y - h } else { r.y + r.height }));
+    }
+
+    /// A small text on a dark plate. `place` gets the plate's size and
+    /// says where its top left corner is.
+    fn plate(&self, dl: &mut DisplayList, text: String, node: NodeId, set: FontSet, fonts: &FontCollection, place: impl FnOnce(f32, f32) -> (f32, f32)) {
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::MONO, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
+        let piece = [Piece { text: Cow::Owned(text), style, node }];
+        let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
+        let (w, h) = (t.width + 8.0, t.height + 4.0);
+        let (x, y) = place(w, h);
+        let bg = Rect::new(x, y, w, h);
         dl.rect(bg, 3.0, Fill::Solid(0xE01B_2A44));
         let glyphs = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: bg.x + 4.0 + g.x, y: bg.y + 2.0 + g.y, size: g.size }).collect();
         dl.glyphs(0xFFFF_FFFF, glyphs);
+    }
+
+    /// The shapes of `Ui::set_marks`, over everything else.
+    fn draw_marks(&self, dl: &mut DisplayList, root: Option<NodeId>) {
+        for m in &self.marks {
+            match m {
+                Mark::Fill { rect, color, radius } => dl.rect(*rect, *radius, Fill::Solid(*color)),
+                Mark::Outline { rect, color, width } => dl.border(*rect, 0.0, *width, *color),
+                Mark::Label { x, y, text } => {
+                    if let (Some((set, fonts)), Some(root)) = (&self.marks_fonts, root) {
+                        self.plate(dl, text.clone(), root, *set, fonts, |_, _| (*x, *y));
+                    }
+                }
+            }
+        }
     }
 
     /// Largest scroll offset of a scroll container (0 when content fits).
@@ -2531,6 +2567,9 @@ impl FrameState {
             if let Some((node, look, font_set, fonts)) = overlay.as_ref().and_then(|d| Some((d.node?, d.look, d.font_set?, d.fonts.clone()?))) {
                 self.debug_outline(&mut dl, ctx, node, look, font_set, &fonts, scroll);
             }
+        }
+        if !self.marks.is_empty() {
+            self.draw_marks(&mut dl, ctx.root());
         }
         self.stats.commands = dl.len();
         self.stats.display_list_micros = t0.elapsed().as_micros();

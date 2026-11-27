@@ -13,7 +13,7 @@
 //! - the highlight, the box model and picking ([`Ui::set_highlight`],
 //!   [`Ui::box_model`], [`Ui::node_at`]).
 
-use crate::frame::{BoxModel, DebugOverlay, El, Highlight, fmt_value, type_names};
+use crate::frame::{BoxModel, DebugOverlay, El, Highlight, Mark, fmt_value, type_names};
 use crate::{Diagnostic, Error, Mode, NodeId, Ui, Value, flags};
 use rf_markup::{AttrSpan, DeclSpan, Declaration, Document, NodeKind, NodeSpan, ParseOptions, Pos, Rule, RuleSpan, Stylesheet};
 use rf_util::FastMap;
@@ -31,6 +31,9 @@ pub(crate) struct ToolState {
     positions: Option<bool>,
     /// The markup node each UI node was built from: (document, node index).
     sources: FastMap<NodeId, (Arc<Document>, u32)>,
+    /// Editor mode: the text of markup that has no file, by document, so
+    /// that an editor can change it and write it out.
+    texts: FastMap<u64, Arc<str>>,
     edits: Vec<StyleEdit>,
     next_edit: u32,
     /// Grows whenever the style index is made again (sheets or edits changed).
@@ -48,6 +51,10 @@ pub struct NodeSource {
     pub span: Option<NodeSpan>,
     /// The attributes as written: name, position, bytes.
     pub attrs: Vec<(String, Pos, Option<AttrSpan>)>,
+    /// A number for the parse the node came from. Nodes of one load share
+    /// it; a file that was loaded again has a new one, so a tool knows
+    /// which text the spans count in.
+    pub doc: u64,
 }
 
 /// What a style edit changes: a rule of a stylesheet, or the node itself
@@ -129,6 +136,9 @@ pub struct StyleRule {
     pub media: Option<String>,
     /// The file the rule came from, when source positions are kept.
     pub file: Option<String>,
+    /// Which of the rules of its file it is (0 = the first), for tools
+    /// that find the rule again in the file's text.
+    pub file_rule: Option<u32>,
     pub line: u32,
     pub column: u32,
     pub span: Option<RuleSpan>,
@@ -152,6 +162,20 @@ pub struct MatchedStyles {
 fn rule_key(rule: &Rule) -> (String, Option<String>) {
     let selectors: Vec<String> = rule.selectors.iter().map(|s| s.to_string()).collect();
     (selectors.join(", "), rule.media.map(|m| m.to_string()))
+}
+
+/// Which rule of its own file rule `index` of a sheet is: the rules of
+/// the same file that come before it in the sheet are counted.
+fn file_rule(spans: &rf_markup::SheetSpans, index: usize) -> Option<u32> {
+    let file = spans.file_of(index)?;
+    let mut before = 0;
+    for (k, (start, name)) in spans.files.iter().enumerate() {
+        let end = spans.files.get(k + 1).map_or(usize::MAX, |f| f.0 as usize);
+        if name == file {
+            before += index.min(end).saturating_sub(*start as usize);
+        }
+    }
+    Some(before as u32)
 }
 
 /// The index of the rule a target names.
@@ -222,6 +246,7 @@ impl Ui {
         self.tools.positions = Some(on);
         if !on {
             self.tools.sources = FastMap::default();
+            self.tools.texts = FastMap::default();
         }
     }
 
@@ -242,6 +267,10 @@ impl Ui {
         let sources = &mut self.tools.sources;
         if sources.len() > 2 * self.ctx.tree().len() + 256 {
             sources.retain(|n, _| self.ctx.node(*n).is_some());
+            if !self.tools.texts.is_empty() {
+                let live: rf_util::FastSet<u64> = sources.values().map(|(d, _)| Arc::as_ptr(d) as u64).collect();
+                self.tools.texts.retain(|d, _| live.contains(d));
+            }
         }
     }
 
@@ -258,7 +287,22 @@ impl Ui {
             NodeKind::Element { attrs, .. } => attrs.iter().enumerate().map(|(k, a)| (a.name.clone(), a.pos, attr_spans.get(k).copied())).collect(),
             NodeKind::Text(_) => Vec::new(),
         };
-        Some(NodeSource { file: doc.file_of(i).map(str::to_string), line: m.pos.line, column: m.pos.col, span: spans.nodes.get(i).copied(), attrs })
+        Some(NodeSource { file: doc.file_of(i).map(str::to_string), line: m.pos.line, column: m.pos.col, span: spans.nodes.get(i).copied(), attrs, doc: Arc::as_ptr(doc) as u64 })
+    }
+
+    /// Editor mode: keep the text of markup that has no file.
+    pub(crate) fn note_markup_text(&mut self, doc: &Arc<Document>, src: &str, file: Option<&str>) {
+        if file.is_none() && doc.spans.is_some() && self.ctx.mode().is_editor() {
+            self.tools.texts.insert(Arc::as_ptr(doc) as u64, Arc::from(src));
+        }
+    }
+
+    /// The text of the markup `node` came from, when the markup was given
+    /// as text in code (no file) while the app was in editor mode. The
+    /// spans of [`Ui::node_source`] count in it.
+    pub fn markup_text(&self, node: NodeId) -> Option<Arc<str>> {
+        let (doc, _) = self.tools.sources.get(&node)?;
+        self.tools.texts.get(&(Arc::as_ptr(doc) as u64)).cloned()
     }
 
     // ---- matched styles ------------------------------------------------------------
@@ -284,6 +328,20 @@ impl Ui {
     /// ([`Ui::computed`]), in the type's order.
     pub fn computed_style(&self, node: NodeId) -> Vec<(Arc<str>, String)> {
         self.style_properties(node).into_iter().filter_map(|name| Some((name.clone(), css_text(self, &self.computed(node, &name)?)))).collect()
+    }
+
+    /// The files the stylesheets were put together from, in cascade
+    /// order, each once. Needs source positions.
+    pub fn stylesheet_files(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (_, sheet) in &self.sheets {
+            for (_, file) in sheet.spans.as_ref().map_or(&[][..], |sp| &sp.files) {
+                if !file.is_empty() && !out.contains(file) {
+                    out.push(file.clone());
+                }
+            }
+        }
+        out
     }
 
     /// The rule at `index` of stylesheet `sheet` as a target for style edits.
@@ -318,6 +376,7 @@ impl Ui {
             selectors,
             media,
             file: spans.and_then(|sp| sp.file_of(index)).map(str::to_string),
+            file_rule: spans.and_then(|sp| file_rule(sp, index)),
             line: rule.pos.line,
             column: rule.pos.col,
             span: spans.and_then(|sp| sp.rules.get(index)).copied().filter(|r| !r.rule.is_empty()),
@@ -375,7 +434,7 @@ impl Ui {
         declarations.retain(|d| keep(&d.name));
         let source = self.node_source(node);
         let (line, column) = source.as_ref().map_or((0, 0), |s| (s.line, s.column));
-        Some(StyleRule { target, sheet: String::new(), index: 0, selectors: "element.style".into(), media: None, file: source.and_then(|s| s.file), line, column, span: None, declarations })
+        Some(StyleRule { target, sheet: String::new(), index: 0, selectors: "element.style".into(), media: None, file: source.and_then(|s| s.file), file_rule: None, line, column, span: None, declarations })
     }
 
     /// The rules that match `node`, weakest first, with only the
@@ -696,6 +755,24 @@ impl Ui {
         }
     }
 
+    /// Shapes over the app's picture, for a tool that draws its own
+    /// handles and guides (the layout editor). They are part of the frame
+    /// and of screenshots; an empty list costs nothing.
+    pub fn set_marks(&mut self, marks: Vec<Mark>) {
+        if self.frame.marks != marks {
+            if self.frame.marks_fonts.is_none() && !marks.is_empty() {
+                self.frame.marks_fonts = self.font_set.map(|set| (set, self.fonts.clone()));
+            }
+            self.frame.marks = marks;
+            self.frame.invalidate_paint();
+        }
+    }
+
+    /// The shapes set with [`Ui::set_marks`].
+    pub fn marks(&self) -> &[Mark] {
+        &self.frame.marks
+    }
+
     /// Draw the next frame even if nothing changed. For tools that drew
     /// the UI somewhere else (a screenshot through the CPU renderer): the
     /// window's picture may be older than the UI thinks.
@@ -733,6 +810,6 @@ fn value_has_var(change: &EditChange) -> bool {
 impl Ui {
     /// Nothing is kept for tools: no node sources, no spans in the sheets.
     pub(crate) fn tools_are_empty(&self) -> bool {
-        self.tools.sources.is_empty() && self.tools.edits.is_empty() && self.sheets.iter().all(|(_, s)| s.spans.is_none())
+        self.tools.sources.is_empty() && self.tools.texts.is_empty() && self.tools.edits.is_empty() && self.sheets.iter().all(|(_, s)| s.spans.is_none())
     }
 }

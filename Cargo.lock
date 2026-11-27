@@ -179,6 +179,16 @@ name = "rf-dbus"
 version = "0.1.0"
 
 [[package]]
+name = "rf-editor"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app-kit",
+ "rf-bundle",
+ "rf-markup",
+]
+
+[[package]]
 name = "rf-gen"
 version = "0.1.0"
 

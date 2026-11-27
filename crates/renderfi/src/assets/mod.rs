@@ -86,6 +86,13 @@ pub trait AssetSource: Send + Sync + 'static {
     fn watch_dir(&self) -> Option<PathBuf> {
         None
     }
+
+    /// The file on disk behind `path`, for sources that read from a folder
+    /// (also when the file is not there yet). Tools that write changes
+    /// back (the layout editor) save there. `None`: a bundle, the network.
+    fn file_path(&self, _path: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Where an async source delivers a file. Dropping it without `finish`
@@ -187,6 +194,10 @@ impl AssetSource for DirAssets {
     fn watch_dir(&self) -> Option<PathBuf> {
         Some(self.root.clone())
     }
+
+    fn file_path(&self, path: &str) -> Option<PathBuf> {
+        Some(self.file(path))
+    }
 }
 
 fn list_dir(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -274,6 +285,10 @@ impl AssetSource for ChainAssets {
     fn watch_dir(&self) -> Option<PathBuf> {
         self.sources.iter().find_map(|s| s.watch_dir())
     }
+
+    fn file_path(&self, path: &str) -> Option<PathBuf> {
+        self.owner(path)?.file_path(path)
+    }
 }
 
 /// `RF_ASSETS_DIR`: when set to a folder, files come from it first (with
@@ -307,6 +322,9 @@ impl AssetSource for Box<dyn AssetSource> {
     }
     fn watch_dir(&self) -> Option<PathBuf> {
         (**self).watch_dir()
+    }
+    fn file_path(&self, path: &str) -> Option<PathBuf> {
+        (**self).file_path(path)
     }
 }
 
@@ -650,6 +668,17 @@ impl Ui {
         let path = normalize_path(path)?;
         match self.assets.route(&path) {
             Ok((src, false)) => src.read(&path).map(Cow::into_owned),
+            _ => None,
+        }
+    }
+
+    /// The file on disk behind a local asset path, when the assets come
+    /// from a folder ([`AssetSource::file_path`]). `None` for a file of a
+    /// bundle or a URL: it cannot be written.
+    pub fn asset_file_path(&self, path: &str) -> Option<PathBuf> {
+        let path = normalize_path(path)?;
+        match self.assets.route(&path) {
+            Ok((src, false)) => src.file_path(&path),
             _ => None,
         }
     }

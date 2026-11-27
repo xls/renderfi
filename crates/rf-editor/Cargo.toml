@@ -1,0 +1,14 @@
+[package]
+name = "rf-editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The renderfi layout editor's engine: it changes a running UI and its markup and CSS files together, with undo, a diff and a save. No UI of its own: the inspection protocol and the inspector use it."
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+rf-markup = { path = "../rf-markup" }
+rf-app-kit = { path = "../rf-app-kit" }
+
+[dev-dependencies]
+rf-bundle = { path = "../rf-bundle" }

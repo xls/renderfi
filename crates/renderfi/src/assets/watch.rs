@@ -91,6 +91,16 @@ impl Ui {
         }
     }
 
+    /// The app wrote the watched file `path` itself and its UI shows the
+    /// new content already: the change on disk is not applied again (no
+    /// reload of markup that would replace the tree).
+    pub fn asset_written(&mut self, path: &str) {
+        let Some(src) = self.assets.local().cloned() else { return };
+        if let Some(entry) = self.assets.watch.files.get_mut(path) {
+            entry.0 = src.modified(path);
+        }
+    }
+
     /// Apply watched files that changed on disk now. `update` does this by
     /// itself when the watcher saw a change; call it to check right away.
     pub fn check_assets(&mut self) {
