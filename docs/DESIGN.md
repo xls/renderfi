@@ -1112,10 +1112,15 @@ loading, so differences below about 5% are noise):
 | Tree view: wheel step | 0.26 ms | 0.28 ms |
 | Tree view: click to select | 0.22 ms | 0.21 ms |
 
-The full restyle is the one row that is really slower, by about 5%: the
-computed style of a node grew (columns, containment, order, text extras)
-and each node pays a few more checks in the cascade. Partial updates,
-which are what a running app does, did not get slower.
+The machine was under load from other builds when these were measured, so
+differences under about 5% are noise. What looks really slower: the full
+restyle, by about 5 to 7% (the computed style of a node grew: columns,
+containment, order, text extras; and each node pays a few more checks in
+the cascade); the hover and click steps of `style_bench` (13.0 to about
+14.3 us, 104 to about 114 us); and the tree view's wheel step and plain
+click, by about 6%. Layout-only steps (a resize, the timeline, typing in
+the terminal) are equal or faster. These numbers must be taken again on
+a quiet machine, and the hover, click and tree view rows looked into.
 
 ### 2.7 The timeline (rf-timeline)
 
