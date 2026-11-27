@@ -61,7 +61,7 @@ impl LenEnv {
                     _ => w.max(h) / 100.0,
                 }
             }
-            LengthUnit::Percent | LengthUnit::Auto | LengthUnit::Calc | LengthUnit::Expr => 0.0,
+            LengthUnit::Percent | LengthUnit::Auto | LengthUnit::Calc | LengthUnit::Expr | LengthUnit::MinContent | LengthUnit::MaxContent | LengthUnit::FitContent => 0.0,
         }
     }
 }
@@ -74,9 +74,15 @@ impl Default for LenEnv {
 }
 
 impl Length {
-    /// True for px, percent, `calc()` of those, and auto: what layout takes as is.
+    /// True for px, percent, `calc()` of those, auto and the content sizes:
+    /// what layout takes as is.
     pub fn is_absolute(&self) -> bool {
-        matches!(self.unit, LengthUnit::Px | LengthUnit::Percent | LengthUnit::Calc | LengthUnit::Auto)
+        matches!(self.unit, LengthUnit::Px | LengthUnit::Percent | LengthUnit::Calc | LengthUnit::Auto | LengthUnit::MinContent | LengthUnit::MaxContent | LengthUnit::FitContent)
+    }
+
+    /// A number with a unit, or math: not `auto` and not a content size.
+    pub fn is_number(&self) -> bool {
+        !matches!(self.unit, LengthUnit::Auto | LengthUnit::MinContent | LengthUnit::MaxContent | LengthUnit::FitContent)
     }
 
     /// The length for layout: relative units become px.
@@ -86,6 +92,9 @@ impl Length {
             LengthUnit::Percent => Dimension::Percent(self.value),
             LengthUnit::Calc => Dimension::Calc(self.value, self.offset),
             LengthUnit::Auto => Dimension::Auto,
+            LengthUnit::MinContent => Dimension::MinContent,
+            LengthUnit::MaxContent => Dimension::MaxContent,
+            LengthUnit::FitContent => Dimension::FitContent,
             LengthUnit::Expr => match expr(self.value as u32) {
                 Some(e) => e.math.lower(env).dimension(),
                 None => Dimension::Auto,

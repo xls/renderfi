@@ -109,7 +109,7 @@ pub(super) fn key(inp: &Inputs) -> Key {
         k_avail(inp.avail.height),
         k_opt(inp.parent.width),
         k_opt(inp.parent.height),
-        inp.ignore_size as u32 | (inp.indefinite as u32) << 4 | (inp.collapse as u32) << 8,
+        inp.ignore_size as u32 | (inp.indefinite as u32) << 4 | (inp.collapse as u32) << 8 | (inp.baseline as u32) << 9,
     ]
 }
 

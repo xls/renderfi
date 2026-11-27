@@ -134,14 +134,17 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex` | `flex` |
 | `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
 | `left`, `top`, `right`, `bottom` | length | `auto` |
-| `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length | `auto` |
+| `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length; `width`, `height` and `flex-basis` also `min-content`, `max-content`, `fit-content` (see [Sizes](#sizes)) | `auto` |
+| `box-sizing` | `border-box`, `content-box` | `border-box` |
+| `aspect-ratio` | `auto`, a number, `16 / 9` | `auto` |
 | `margin`, `padding` | edges: 1 to 4 numbers (top right bottom left) | `0` |
 | `margin-inline-start`, `margin-inline-end`, `padding-inline-start`, `padding-inline-end` | length. One side of `margin` or `padding`: the side where text starts (left, or right with `direction: rtl`) or ends. `auto` means not set. See [Right to left](#right-to-left) | `auto` |
 | `flex-direction` | `row`, `column`, `row-reverse`, `column-reverse` | `row` |
-| `flex-wrap` | `nowrap`, `wrap` | `nowrap` |
+| `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` | `nowrap` |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
-| `align-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
-| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
+| `align-items` | `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `stretch` |
+| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `auto` |
+| `order` | whole number | `0` |
 | `align-content` | `stretch`, `flex-start`, `flex-end`, `center`, `space-between`, `space-around` | `stretch` |
 | `flex-grow`, `flex-shrink` | number | `0`, `1` |
 | `flex-basis` | length | `auto` |
@@ -243,7 +246,8 @@ A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` makes a window resize restyl
 `currentColor` is the node's text color (for `color` itself: the parent's). `color-mix()` mixes in sRGB only.
 `line-height: 1.4` is a multiple of the font size; `line-height: 20px` is 20 pixels.
 
-Sizes are **border-box** everywhere: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
+Sizes are **border-box** by default: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
+This is not the web's default (`content-box`), but it is what nearly every web page sets; the HTML preset keeps it too. See [Sizes](#sizes) for `box-sizing: content-box`.
 The root fills the window unless it is sized.
 
 ```css
@@ -351,6 +355,47 @@ Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
 .wide { grid-column: 1 / 4 }
 .tall { grid-row: span 2 }
 .repeat { display: grid; grid-template-columns: repeat(3, 1fr) }
+```
+
+### Sizes
+
+`box-sizing: content-box` makes `width`, `height`, their `min-` and `max-` forms and `flex-basis` the size of the content box: padding and border come on top. The default is `border-box` (see [Value forms](#value-forms)).
+
+`aspect-ratio: 16 / 9` (or one number, width divided by height) gives the other size of a box that has one size set and the other `auto`. It works in flex, block and grid layout and for absolute boxes, and stays inside `min-` and `max-` sizes. The ratio is that of the border box, also with `content-box`. An `image` or `svg` keeps the ratio of its picture unless the property is set.
+
+`width` and `height` take three sizes that come from the content:
+
+| value | the box is |
+|---|---|
+| `min-content` | as narrow as its content can get (the longest word) |
+| `max-content` | as wide as its content on one line |
+| `fit-content` | as wide as its content, but not wider than the room it has, and not narrower than `min-content` |
+
+For a `height` the three mean the same: the height of the content. A box with such a size is not stretched by `align-items: stretch` and does not fill a block parent.
+As a `flex-basis` they are the content size (`fit-content` counts as `max-content`).
+In `min-width`, `max-width`, `min-height` and `max-height` they are read but do nothing (they count as `auto`). `fit-content(length)` is not supported.
+A box sized by its content is laid out again when its content changes, like any box with an `auto` size.
+
+```css
+.thumb { width: 160px; aspect-ratio: 16 / 9 }
+.tag { width: fit-content; padding: 2px 8px }
+.legacy { box-sizing: content-box; width: 200px; padding: 12px }
+```
+
+### Flex extras
+
+`order` changes where a flex or grid item is laid out: items go by rising `order`, then in tree order. Only the layout follows it. Painting, hit tests, the Tab order and screen readers stay in tree order (on the web, painting follows `order` too).
+With no `order` in a container nothing is sorted.
+
+`align-items: baseline` and `align-self: baseline` put the items of a flex row with their first lines of text on one line. The baseline of a box is that of its first item (in a flex or block box); a box without text, a grid and an image use their bottom edge. In a flex column and in a grid, `baseline` means `flex-start`.
+A text change inside a baseline item lays the row out again, also when the item has a fixed size.
+
+`flex-wrap: wrap-reverse` wraps like `wrap` and stacks the lines from the other side: in a row the first line is at the bottom, and `flex-start` in a line is its bottom.
+
+```css
+.toolbar { display: flex; align-items: baseline; gap: 8px }
+.toolbar .title { font-size: 20px; order: -1 }
+.shelf { display: flex; flex-wrap: wrap-reverse }
 ```
 
 ### Position and stacking
@@ -654,9 +699,8 @@ A stylesheet that uses none of their longhands pays nothing for the split.
 | `font-weight: 600` | error | `normal` or `bold` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
 | `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | not supported |
-| `align-items: baseline`, `order`, `wrap-reverse` | error / unknown | not supported |
 | `transform: matrix(...)`, `skew(...)`, 3D functions | warning, no transform | `translate`, `rotate`, `scale` |
-| `filter`, `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
+| `filter`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
 
 ```css bad
 .card { border: 1px solid #3a3d44; grid-row-start: 2; font-weight: heavy }

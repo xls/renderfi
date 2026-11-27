@@ -59,6 +59,11 @@ impl LayoutTree for Tree {
         let lines = if w > 0.0 { (maxc / w).ceil().max(1.0) } else { 1.0 };
         Some(Size { width: w, height: known.height.unwrap_or(lines * 15.5) })
     }
+    /// The baseline follows the content, also in a box of a fixed size.
+    fn baseline(&self, node: usize, _size: Size<f32>) -> Option<f32> {
+        let chars = self.nodes[node].chars;
+        (chars > 0).then_some(3.5 + (chars % 7) as f32 * 1.25)
+    }
     fn set_layout(&mut self, node: usize, layout: Layout) {
         self.set += 1;
         self.nodes[node].layout = Some(layout);
@@ -69,7 +74,8 @@ impl LayoutTree for Tree {
 }
 
 fn dim(r: &mut Rng) -> Dimension {
-    match r.below(10) {
+    match r.below(11) {
+        10 => *r.pick(&[Dimension::MinContent, Dimension::MaxContent, Dimension::FitContent]),
         0..=4 => Auto,
         5..=7 => Px(r.below(200) as f32 + *r.pick(&[0.0, 0.5, 0.25])),
         8 => Percent(*r.pick(&[10.0, 33.3, 50.0, 100.0, 120.0])),
@@ -118,10 +124,10 @@ fn style(r: &mut Rng) -> Style {
         display: *r.pick(&[Display::Flex, Display::Flex, Display::Flex, Display::Block, Display::Block, Display::Grid, Display::None]),
         position: *r.pick(&[Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Absolute, Position::Absolute, Position::Fixed]),
         flex_direction: *r.pick(&[FlexDirection::Row, FlexDirection::Column, FlexDirection::Row, FlexDirection::Column, FlexDirection::RowReverse, FlexDirection::ColumnReverse]),
-        flex_wrap: if r.one_in(4) { FlexWrap::Wrap } else { FlexWrap::NoWrap },
+        flex_wrap: *r.pick(&[FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::Wrap, FlexWrap::Wrap, FlexWrap::WrapReverse]),
         justify_content: *r.pick(&[JustifyContent::FlexStart, JustifyContent::FlexStart, JustifyContent::Center, JustifyContent::FlexEnd, JustifyContent::SpaceBetween, JustifyContent::SpaceAround, JustifyContent::SpaceEvenly]),
-        align_items: *r.pick(&[AlignItems::Stretch, AlignItems::Stretch, AlignItems::FlexStart, AlignItems::Center, AlignItems::FlexEnd]),
-        align_self: *r.pick(&[AlignSelf::Auto, AlignSelf::Auto, AlignSelf::Auto, AlignSelf::Center, AlignSelf::Stretch, AlignSelf::FlexEnd]),
+        align_items: *r.pick(&[AlignItems::Stretch, AlignItems::Stretch, AlignItems::FlexStart, AlignItems::Center, AlignItems::FlexEnd, AlignItems::Baseline, AlignItems::Baseline]),
+        align_self: *r.pick(&[AlignSelf::Auto, AlignSelf::Auto, AlignSelf::Auto, AlignSelf::Center, AlignSelf::Stretch, AlignSelf::FlexEnd, AlignSelf::Baseline]),
         align_content: *r.pick(&[AlignContent::Stretch, AlignContent::FlexStart, AlignContent::Center, AlignContent::SpaceBetween]),
         flex_grow: *r.pick(&[0.0, 0.0, 1.0, 2.0, 0.5]),
         flex_shrink: *r.pick(&[1.0, 1.0, 0.0, 3.0]),
@@ -147,6 +153,10 @@ fn style(r: &mut Rng) -> Style {
     if r.one_in(10) {
         s.aspect_ratio = Some(*r.pick(&[1.0, 1.5, 0.5]));
     }
+    if r.one_in(8) {
+        s.order = *r.pick(&[-1, 1, 2]);
+    }
+    s.content_box = r.one_in(6);
     if s.position.out_of_flow() {
         s.inset = Edges { top: dim(r), right: dim(r), bottom: dim(r), left: dim(r) };
     }
@@ -383,6 +393,44 @@ fn a_change_under_a_boundary_stays_there() {
     compute_layout_cached(&mut t, root, space, &mut cache);
     assert_same_as_full(&t, root, space, "auto row");
     assert!(t.set - set <= 125, "{} layouts written", t.set - set);
+}
+
+/// A box of a fixed size is no boundary when a row lines it up by its
+/// baseline, or when its size comes from its content: a change inside
+/// must reach the row.
+#[test]
+fn baselines_and_content_sizes_reach_through_fixed_boxes() {
+    let mut t = Tree::default();
+    let px = |w: f32, h: f32| Style { size: Size { width: Px(w), height: Px(h) }, ..Style::default() };
+    let add = Tree::push;
+    let root = add(&mut t, Style { flex_direction: FlexDirection::Column, ..Style::default() }, None, 0);
+    let row = add(&mut t, Style { align_items: AlignItems::Baseline, ..px(600.0, 100.0) }, Some(root), 0);
+    let label = add(&mut t, Style::default(), Some(row), 4);
+    // a fixed box, with a fixed box inside, with the text inside
+    let outer = add(&mut t, Style { padding: Edges::all(Px(3.0)), ..px(100.0, 60.0) }, Some(row), 0);
+    let inner = add(&mut t, Style { display: Display::Block, ..px(80.0, 40.0) }, Some(outer), 0);
+    let text = add(&mut t, px(50.0, 20.0), Some(inner), 5);
+    add(&mut t, Style::default(), Some(inner), 5);
+    // a box as wide as its content, in a parent of a fixed size
+    let holder = add(&mut t, Style { flex_direction: FlexDirection::Column, ..px(300.0, 50.0) }, Some(root), 0);
+    let fit = add(&mut t, Style { size: Size { width: Dimension::MaxContent, height: Px(20.0) }, ..Style::default() }, Some(holder), 0);
+    let word = add(&mut t, Style::default(), Some(fit), 4);
+    let after = add(&mut t, px(10.0, 10.0), Some(fit), 0);
+
+    let space = Size { width: Definite(800.0), height: Definite(600.0) };
+    let mut cache = LayoutCache::new();
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert_same_as_full(&t, root, space, "first");
+    let before = (t.nodes[label].layout.unwrap().rect.y, t.nodes[after].layout.unwrap().rect.x);
+    for (node, chars) in [(text, 6), (word, 9), (text, 2), (word, 1)] {
+        t.nodes[node].chars = chars;
+        cache.mark(node);
+        cache.propagate(&t, node);
+        compute_layout_cached(&mut t, root, space, &mut cache);
+        assert_same_as_full(&t, root, space, "a text changed");
+    }
+    let now = (t.nodes[label].layout.unwrap().rect.y, t.nodes[after].layout.unwrap().rect.x);
+    assert!(before.0 != now.0 && before.1 != now.1, "the changes moved the label and the box after the word: {before:?} {now:?}");
 }
 
 /// An absolutely positioned node that moves makes its parent place it

@@ -65,14 +65,31 @@ const CSS: &str = "
     input:focus-visible { border-width: 2 }
     input:placeholder-shown { min-width: 31px }
     box:enabled:focus { opacity: 0.8 }
+    .base { flex-direction: row; align-items: baseline; width: 260px; height: 70px; gap: 3px }
+    .base > box { width: 60px; height: 30px; padding-top: 4px }
+    .base > text:last-child { align-self: baseline; font-size: 19px; order: -1 }
+    .revwrap { flex-flow: row wrap-reverse; width: 150px; align-content: flex-start }
+    .revwrap > * { order: 2; min-width: 40px }
+    .revwrap > :first-child { order: 3; aspect-ratio: 2 / 1; width: 50px }
+    .cbox { box-sizing: content-box; width: 80px; height: 24px; padding: 5px; border-width: 2; flex-basis: 30px }
+    .fit { width: fit-content; height: max-content; max-width: 200px }
+    .fit > text { width: min-content }
+    .col > .fit { width: max-content; flex-basis: min-content }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped"];
+const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
-    ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)"]),
-    ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)"]),
+    ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)", "min-content", "max-content", "fit-content"]),
+    ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)", "max-content"]),
+    ("align-items", &["stretch", "baseline", "center", "flex-start"]),
+    ("align-self", &["auto", "baseline", "flex-end"]),
+    ("flex-wrap", &["nowrap", "wrap", "wrap-reverse"]),
+    ("order", &["0", "1", "-2"]),
+    ("aspect-ratio", &["auto", "2", "3 / 4"]),
+    ("box-sizing", &["border-box", "content-box"]),
+    ("flex-basis", &["auto", "40px", "max-content"]),
     ("min-width", &["auto", "40"]),
     ("max-height", &["auto", "50"]),
     ("margin", &["0", "3", "5 1 0 8", "0 auto", "1em 2%"]),

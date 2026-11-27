@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, c_void};
 
-pub const RF_HEADER_VERSION: u32 = 0x00002007; // 0.2.7
+pub const RF_HEADER_VERSION: u32 = 0x00002008; // 0.2.8
 
 /// 0 = false, 1 = true
 pub type RfBool32 = u32;
@@ -328,6 +328,12 @@ pub const RF_LENGTH_UNIT_CH: RfLengthUnit = 10;
 pub const RF_LENGTH_UNIT_EX: RfLengthUnit = 11;
 /// A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value.
 pub const RF_LENGTH_UNIT_EXPR: RfLengthUnit = 12;
+/// min-content: the smallest size the content can take (number ignored).
+pub const RF_LENGTH_UNIT_MIN_CONTENT: RfLengthUnit = 13;
+/// max-content: the size of the content without wrapping (number ignored).
+pub const RF_LENGTH_UNIT_MAX_CONTENT: RfLengthUnit = 14;
+/// fit-content: the content's size, within the space offered (number ignored).
+pub const RF_LENGTH_UNIT_FIT_CONTENT: RfLengthUnit = 15;
 
 /// How the color stripes of the screen's pixels are laid out (for LCD text).
 pub type RfSubpixelOrder = i32;

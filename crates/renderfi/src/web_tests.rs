@@ -598,3 +598,93 @@ fn overflow_auto_and_clip() {
     let w = ui.take_warnings();
     assert!(w.is_empty(), "{w:?}");
 }
+
+#[test]
+fn baseline_alignment_follows_the_text() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "main",
+        ".row { flex-direction: row; align-items: baseline; width: 400px; height: 100px }
+         .big { font-size: 30px } .small { font-size: 10px }
+         .card { width: 80px; height: 60px; padding-top: 12px; flex-direction: column }
+         .end { align-self: flex-end }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "class: row").unwrap();
+    let big = ui.add_text(root, "Big", "class: big").unwrap();
+    let small = ui.add_text(root, "small", "class: small").unwrap();
+    let card = ui.add(Some(root), "box", "class: card").unwrap();
+    let inside = ui.add_text(card, "in a card", "class: small").unwrap();
+    let end = ui.add_text(root, "end", "class: small end").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 100.0);
+    // the first baselines are on one line (the card's is that of its text)
+    let baseline = |ui: &Ui, n: NodeId| {
+        let l = ui.layout(n).unwrap();
+        l.content.y + l.text.as_ref().unwrap().lines[0].baseline
+    };
+    let line = baseline(&ui, big);
+    assert_eq!(ui.layout(big).unwrap().rect.y, 0.0, "the tallest text is at the top");
+    assert!((baseline(&ui, small) - line).abs() < 0.01 && (baseline(&ui, inside) - line).abs() < 0.01, "{line} {} {}", baseline(&ui, small), baseline(&ui, inside));
+    assert!(ui.layout(small).unwrap().rect.y > 5.0);
+    let r = ui.layout(end).unwrap().rect;
+    assert_eq!(r.y + r.height, 100.0, "align-self wins");
+    // the text inside the card of a fixed size gets bigger: the card moves up
+    let before = ui.layout(card).unwrap().rect.y;
+    ui.set_style(inside, "font-size: 40px").unwrap();
+    ui.update(400.0, 100.0);
+    assert!(ui.layout(card).unwrap().rect.y < before, "a new baseline inside a fixed box reaches the row");
+    assert!((baseline(&ui, small) - baseline(&ui, inside)).abs() < 0.01);
+    assert_eq!(ui.layout(card).unwrap().rect.y, 0.0);
+}
+
+#[test]
+fn order_wrap_reverse_aspect_ratio_and_box_sizing() {
+    let (mut ui, _, k) = page(
+        ".a { width: 50px; height: 10px; order: 2 } .b { width: 60px; height: 10px } .c { width: 70px; height: 10px; order: -1 }
+         .ratio { width: 80px; aspect-ratio: 16 / 9; align-self: flex-start }
+         .cb { box-sizing: content-box; width: 100px; height: 20px; padding: 10px; border-width: 1; align-self: flex-start }",
+        "width: 500px; height: 200px; align-items: flex-start",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c"), ("box", "class: ratio"), ("box", "class: cb")],
+    );
+    ui.update(500.0, 200.0);
+    assert_eq!((rect(&ui, k[2]).0, rect(&ui, k[1]).0, rect(&ui, k[0]).0), (0.0, 70.0, 332.0), "c (-1), b, the two others (0), a (2)");
+    assert_eq!(rect(&ui, k[3]), (130.0, 0.0, 80.0, 45.0));
+    assert_eq!(rect(&ui, k[4]), (210.0, 0.0, 122.0, 42.0));
+    // the hit test and the tree stay in tree order; wrap-reverse puts the first line at the bottom
+    let root = ui.context().root().unwrap();
+    ui.set_style(root, "flex-wrap: wrap-reverse; width: 150px; align-content: flex-start").unwrap();
+    ui.update(500.0, 200.0);
+    assert_eq!(rect(&ui, k[2]).1, 190.0, "{:?}", rect(&ui, k[2]));
+    assert!(rect(&ui, k[0]).1 < 100.0);
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn sizes_from_the_content() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", ".min { width: min-content } .max { width: max-content } .fit { width: fit-content; padding: 0 5px } .col { flex-direction: column; width: 100px }").unwrap();
+    let root = ui.add(None, "box", "class: col").unwrap();
+    let text = "several words in a narrow column";
+    let min = ui.add_text(root, text, "class: min").unwrap();
+    let max = ui.add_text(root, text, "class: max").unwrap();
+    let fit = ui.add(Some(root), "box", "class: fit").unwrap();
+    let short = ui.add_text(fit, "hi", "").unwrap();
+    let plain = ui.add_text(root, text, "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 400.0);
+    let w = |ui: &Ui, n| ui.layout(n).unwrap().rect.width;
+    assert_eq!(w(&ui, plain), 100.0, "an auto width is stretched");
+    assert!(w(&ui, min) < 60.0 && w(&ui, min) > 20.0, "the longest word: {}", w(&ui, min));
+    assert!(w(&ui, max) > 150.0, "one line: {}", w(&ui, max));
+    assert_eq!(w(&ui, fit), w(&ui, short) + 10.0, "as wide as its content");
+    // more text: the box with a content width grows (it is no relayout boundary)
+    ui.set(short, "text", "hi there").unwrap();
+    ui.update(100.0, 400.0);
+    assert_eq!(w(&ui, fit), w(&ui, short) + 10.0);
+    assert!(w(&ui, fit) > 40.0);
+    assert_eq!(rf_core::Length::parse("Fit-Content").unwrap().to_string(), "fit-content");
+    let warnings = ui.take_warnings();
+    assert!(warnings.is_empty(), "{warnings:?}");
+}

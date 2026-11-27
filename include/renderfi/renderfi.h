@@ -32,7 +32,7 @@ extern "C" {
 #define RF_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)
 #define RF_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)
 #define RF_API_VERSION_0_2 RF_MAKE_VERSION(0, 2, 0)
-#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 7)
+#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 8)
 
 /* Enum values from RF_EXTENSION_ENUM_BASE up are reserved for extensions: extension n uses
  * RF_EXTENSION_ENUM_BASE + (n - 1) * 1000 + i. Code that reads an enum or an sType from the
@@ -261,6 +261,9 @@ typedef enum RfLengthUnit {
     RF_LENGTH_UNIT_CH = 10, /* The width of a '0' (taken as half an em). */
     RF_LENGTH_UNIT_EX = 11, /* The height of an 'x' (taken as half an em). */
     RF_LENGTH_UNIT_EXPR = 12, /* A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value. */
+    RF_LENGTH_UNIT_MIN_CONTENT = 13, /* min-content: the smallest size the content can take (number ignored). */
+    RF_LENGTH_UNIT_MAX_CONTENT = 14, /* max-content: the size of the content without wrapping (number ignored). */
+    RF_LENGTH_UNIT_FIT_CONTENT = 15, /* fit-content: the content's size, within the space offered (number ignored). */
     RF_LENGTH_UNIT_MAX_ENUM = 0x7FFFFFFF
 } RfLengthUnit;
 

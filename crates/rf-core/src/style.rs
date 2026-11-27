@@ -796,6 +796,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         x if x == a::FLEX_START => L::AlignItems::FlexStart,
         x if x == a::FLEX_END => L::AlignItems::FlexEnd,
         x if x == a::CENTER => L::AlignItems::Center,
+        x if x == a::BASELINE => L::AlignItems::Baseline,
         _ => L::AlignItems::Stretch,
     };
     let own = |x: Atom| match x {
@@ -803,6 +804,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         x if x == a::FLEX_END => L::AlignSelf::FlexEnd,
         x if x == a::CENTER => L::AlignSelf::Center,
         x if x == a::STRETCH => L::AlignSelf::Stretch,
+        x if x == a::BASELINE => L::AlignSelf::Baseline,
         _ => L::AlignSelf::Auto,
     };
     match name {
@@ -883,7 +885,16 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 _ => L::FlexDirection::Row,
             }
         }
-        a::FLEX_WRAP => s.flex_wrap = if atom(v()) == a::WRAP { L::FlexWrap::Wrap } else { L::FlexWrap::NoWrap },
+        a::FLEX_WRAP => {
+            s.flex_wrap = match atom(v()) {
+                a::WRAP => L::FlexWrap::Wrap,
+                a::WRAP_REVERSE => L::FlexWrap::WrapReverse,
+                _ => L::FlexWrap::NoWrap,
+            }
+        }
+        a::ORDER => s.order = if let Value::Int(n) = value { (*n).clamp(i32::MIN as i64, i32::MAX as i64) as i32 } else { 0 },
+        a::BOX_SIZING => s.content_box = atom(v()) == a::CONTENT_BOX,
+        a::ASPECT_RATIO => s.aspect_ratio = value.as_f32().filter(|r| r.is_finite() && *r > 0.0),
         a::JUSTIFY_CONTENT => {
             s.justify_content = match atom(v()) {
                 x if x == a::FLEX_END => L::JustifyContent::FlexEnd,

@@ -1589,6 +1589,24 @@ impl L::LayoutTree for &Adapter<'_> {
         let (w, h) = (tl.width.ceil(), tl.height.ceil());
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
     }
+    /// The baseline of the first text line of a text node (or the one a
+    /// native widget names), for `align-items: baseline`.
+    fn baseline(&self, node: NodeId, size: L::Size<f32>) -> Option<f32> {
+        if let Some(n) = &self.native
+            && let Some(b) = n.store.borrow().baseline(node)
+        {
+            return Some(b);
+        }
+        if !is_kind(self.ctx, node, self.types.text) || is_kind(self.ctx, node, self.types.textarea) {
+            return None;
+        }
+        let set = self.font_set?;
+        let ts = &self.computed(node)?.text;
+        let p = self.pieces(node);
+        let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
+        let tl = self.paragraph(&set, &p, ts, Widths::wrap((!one_line).then_some(size.width)));
+        Some(tl.lines.first()?.baseline)
+    }
     fn set_layout(&mut self, node: NodeId, layout: L::Layout) {
         let i = node.index().unwrap();
         let mut out = self.out.borrow_mut();

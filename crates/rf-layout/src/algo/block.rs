@@ -69,13 +69,24 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let mut open = open_top; // still at our top edge: margins escape through it
         let mut escaped_top = Collapse::ZERO;
         let mut ext = Extent::new(bx);
-        for &c in &kids {
+        // the baseline of the first child, when it is wanted
+        let mut baseline = None;
+        for (i, &c) in kids.iter().enumerate() {
+            let first = inp.baseline && i == 0;
             let cs = self.tree.style(c);
             let m = margins(cs, cb.width);
             let pb = box_edges(cs, cb.width).pb;
             let s = node_sizes(cs, NONE, cb, pb, 0);
             let room = inner_w - m.v.left - m.v.right;
-            let w = s.size.width.unwrap_or_else(|| clamp(room, s.min.width, s.max.width).max(pb.width));
+            let w = match s.size.width {
+                Some(w) => w,
+                // a width taken from the content
+                None if cs.size.width.is_intrinsic() => {
+                    let avail = Size { width: Definite(room.max(0.0)), height: MaxContent };
+                    self.compute(c, Inputs::measure(NONE, cb, avail)).size.width
+                }
+                None => clamp(room, s.min.width, s.max.width).max(pb.width),
+            };
             let (_, mut extra_l, mut extra_r) = align_box(room - w, AlignItems::FlexStart, m.auto.left, m.auto.right);
             if style.rtl && !m.auto.left && !m.auto.right {
                 // right to left: a box that does not fill the width sits at the right
@@ -85,6 +96,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 c,
                 Inputs {
                     collapse: true,
+                    baseline: first,
                     mode: inp.mode,
                     ..Inputs::measure(
                         Size { width: Some(w), height: None },
@@ -95,6 +107,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             );
             pending = pending.join(Collapse::of(m.v.top)).join(out.top);
             let cy = if open { y } else { y + pending.value() };
+            if first {
+                baseline = Some(cy + out.baseline);
+            }
             if out.through {
                 // Empty box: its bottom margin joins the same collapsed margin.
                 pending = pending.join(Collapse::of(m.v.bottom));
@@ -131,6 +146,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let auto_h = clamp(content_h + bx.pb.height, f.s.min.height, f.s.max.height).max(bx.pb.height);
         out.size =
             Size { width: f.s.size.width.unwrap_or(inner_w + bx.pb.width), height: f.s.size.height.unwrap_or(auto_h) };
+        if inp.baseline {
+            out.baseline = baseline.unwrap_or(out.size.height);
+        }
         if inp.mode == Mode::Layout {
             out.content = self.finish(ext, abs, hidden, out.size, bx);
         }

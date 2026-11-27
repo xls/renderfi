@@ -31,6 +31,12 @@ pub enum LengthUnit {
     /// A math expression (`calc()` with other units, `min()`, `max()`,
     /// `clamp()`): `value` is its number in the expression table.
     Expr,
+    /// `min-content`: the smallest size the content can take.
+    MinContent,
+    /// `max-content`: the size of the content without wrapping.
+    MaxContent,
+    /// `fit-content`: the content's size, within the space offered.
+    FitContent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,7 +80,13 @@ impl Length {
         if let Ok(v) = n.parse::<f32>() {
             return v.is_finite().then(|| Length::px(v));
         }
-        crate::math::parse(s)
+        let keyword = |unit| Some(Length { value: 0.0, unit, offset: 0.0 });
+        match s.to_ascii_lowercase().as_str() {
+            "min-content" => keyword(LengthUnit::MinContent),
+            "max-content" => keyword(LengthUnit::MaxContent),
+            "fit-content" => keyword(LengthUnit::FitContent),
+            _ => crate::math::parse(s),
+        }
     }
 }
 
@@ -94,6 +106,9 @@ impl fmt::Display for Length {
             LengthUnit::Vmax => write!(f, "{}vmax", self.value),
             LengthUnit::Ch => write!(f, "{}ch", self.value),
             LengthUnit::Ex => write!(f, "{}ex", self.value),
+            LengthUnit::MinContent => write!(f, "min-content"),
+            LengthUnit::MaxContent => write!(f, "max-content"),
+            LengthUnit::FitContent => write!(f, "fit-content"),
             LengthUnit::Expr => match crate::math::expr(self.value as u32) {
                 Some(e) => f.write_str(&e.text),
                 None => write!(f, "auto"),

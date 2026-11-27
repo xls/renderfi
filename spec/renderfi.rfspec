@@ -45,7 +45,7 @@
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
 
-api renderfi 0.2.7
+api renderfi 0.2.8
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
@@ -226,6 +226,9 @@ enum RfLengthUnit int32_t "Unit of a RF_VALUE_TYPE_LENGTH value."
   RF_LENGTH_UNIT_CH 10 "The width of a '0' (taken as half an em)."
   RF_LENGTH_UNIT_EX 11 "The height of an 'x' (taken as half an em)."
   RF_LENGTH_UNIT_EXPR 12 "A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value."
+  RF_LENGTH_UNIT_MIN_CONTENT 13 "min-content: the smallest size the content can take (number ignored)."
+  RF_LENGTH_UNIT_MAX_CONTENT 14 "max-content: the size of the content without wrapping (number ignored)."
+  RF_LENGTH_UNIT_FIT_CONTENT 15 "fit-content: the content's size, within the space offered (number ignored)."
 end
 
 enum RfSubpixelOrder int32_t "How the color stripes of the screen's pixels are laid out (for LCD text)."
@@ -2127,6 +2130,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop bottom length auto flags=layout,animatable ""
   prop width length auto flags=layout,animatable ""
   prop height length auto flags=layout,animatable ""
+  prop box-sizing enum(border-box|content-box) border-box flags=layout "What width, height, their min and max and flex-basis measure: the border box (the default, unlike the web's) or the content box (padding and border come on top)."
+  prop aspect-ratio float 0 flags=layout "width / height of the box, used when one of the two is auto: '16 / 9', '1.5'. 0 or 'auto': none."
   prop min-width length auto flags=layout,animatable ""
   prop min-height length auto flags=layout,animatable ""
   prop max-width length auto flags=layout,animatable ""
@@ -2147,15 +2152,16 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop padding-left length 0 flags=layout,animatable ""
   category Flex
   prop flex-direction enum(row|column|row-reverse|column-reverse) row flags=layout ""
-  prop flex-wrap enum(nowrap|wrap) nowrap flags=layout ""
+  prop flex-wrap enum(nowrap|wrap|wrap-reverse) nowrap flags=layout "wrap-reverse: the lines stack from the cross end (the bottom of a row)."
   prop justify-content enum(flex-start|flex-end|center|space-between|space-around|space-evenly) flex-start flags=layout ""
-  prop align-items enum(stretch|flex-start|flex-end|center) stretch flags=layout ""
-  prop align-self enum(auto|stretch|flex-start|flex-end|center) auto flags=layout ""
+  prop align-items enum(stretch|flex-start|flex-end|center|baseline) stretch flags=layout "baseline: the items of a flex row sit with their first lines of text on one line (in a column and in a grid it is flex-start)."
+  prop align-self enum(auto|stretch|flex-start|flex-end|center|baseline) auto flags=layout ""
   prop align-content enum(stretch|flex-start|flex-end|center|space-between|space-around) stretch flags=layout ""
   prop flex-grow float 0 flags=layout,animatable ""
   prop flex-shrink float 1 flags=layout,animatable ""
   prop flex-basis length auto flags=layout,animatable ""
   prop gap float 0 flags=layout,animatable "Space between children (flex items, grid tracks)."
+  prop order int 0 flags=layout "Flex and grid items are laid out by rising order, then in tree order. Only the layout follows it: painting, hit tests and the Tab order stay in tree order."
   prop row-gap float 0 flags=layout,animatable "Space between rows (flex lines, grid rows). Wins over gap when both are set on the node. In CSS, gap is the shorthand of row-gap and column-gap."
   prop column-gap float 0 flags=layout,animatable "Space between columns."
   category Grid

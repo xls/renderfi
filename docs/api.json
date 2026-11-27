@@ -1,6 +1,6 @@
 {
   "api": "renderfi",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "items": [
     {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
     {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
@@ -170,7 +170,10 @@
       {"name": "RF_LENGTH_UNIT_VMAX", "value": 9, "doc": "Percent of the larger side of the window."},
       {"name": "RF_LENGTH_UNIT_CH", "value": 10, "doc": "The width of a '0' (taken as half an em)."},
       {"name": "RF_LENGTH_UNIT_EX", "value": 11, "doc": "The height of an 'x' (taken as half an em)."},
-      {"name": "RF_LENGTH_UNIT_EXPR", "value": 12, "doc": "A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value."}
+      {"name": "RF_LENGTH_UNIT_EXPR", "value": 12, "doc": "A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value."},
+      {"name": "RF_LENGTH_UNIT_MIN_CONTENT", "value": 13, "doc": "min-content: the smallest size the content can take (number ignored)."},
+      {"name": "RF_LENGTH_UNIT_MAX_CONTENT", "value": 14, "doc": "max-content: the size of the content without wrapping (number ignored)."},
+      {"name": "RF_LENGTH_UNIT_FIT_CONTENT", "value": 15, "doc": "fit-content: the content's size, within the space offered (number ignored)."}
     ]},
     {"kind": "enum", "name": "RfSubpixelOrder", "type": "int32_t", "doc": "How the color stripes of the screen's pixels are laid out (for LCD text).", "values": [
       {"name": "RF_SUBPIXEL_ORDER_UNKNOWN", "value": 0, "doc": "Not known: text uses gray smoothing."},
@@ -1771,6 +1774,8 @@
       {"name": "bottom", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
       {"name": "width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
       {"name": "height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "box-sizing", "kind": "enum", "values": ["border-box", "content-box"], "default": "border-box", "flags": ["layout"], "category": "Layout", "doc": "What width, height, their min and max and flex-basis measure: the border box (the default, unlike the web's) or the content box (padding and border come on top)."},
+      {"name": "aspect-ratio", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "Layout", "doc": "width / height of the box, used when one of the two is auto: '16 / 9', '1.5'. 0 or 'auto': none."},
       {"name": "min-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
       {"name": "min-height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
       {"name": "max-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
@@ -1790,15 +1795,16 @@
       {"name": "padding-bottom", "kind": "length", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
       {"name": "padding-left", "kind": "length", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
       {"name": "flex-direction", "kind": "enum", "values": ["row", "column", "row-reverse", "column-reverse"], "default": "row", "flags": ["layout"], "category": "Flex", "doc": ""},
-      {"name": "flex-wrap", "kind": "enum", "values": ["nowrap", "wrap"], "default": "nowrap", "flags": ["layout"], "category": "Flex", "doc": ""},
+      {"name": "flex-wrap", "kind": "enum", "values": ["nowrap", "wrap", "wrap-reverse"], "default": "nowrap", "flags": ["layout"], "category": "Flex", "doc": "wrap-reverse: the lines stack from the cross end (the bottom of a row)."},
       {"name": "justify-content", "kind": "enum", "values": ["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"], "default": "flex-start", "flags": ["layout"], "category": "Flex", "doc": ""},
-      {"name": "align-items", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center"], "default": "stretch", "flags": ["layout"], "category": "Flex", "doc": ""},
-      {"name": "align-self", "kind": "enum", "values": ["auto", "stretch", "flex-start", "flex-end", "center"], "default": "auto", "flags": ["layout"], "category": "Flex", "doc": ""},
+      {"name": "align-items", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center", "baseline"], "default": "stretch", "flags": ["layout"], "category": "Flex", "doc": "baseline: the items of a flex row sit with their first lines of text on one line (in a column and in a grid it is flex-start)."},
+      {"name": "align-self", "kind": "enum", "values": ["auto", "stretch", "flex-start", "flex-end", "center", "baseline"], "default": "auto", "flags": ["layout"], "category": "Flex", "doc": ""},
       {"name": "align-content", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center", "space-between", "space-around"], "default": "stretch", "flags": ["layout"], "category": "Flex", "doc": ""},
       {"name": "flex-grow", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Flex", "doc": ""},
       {"name": "flex-shrink", "kind": "float", "values": [], "default": "1", "flags": ["layout", "animatable"], "category": "Flex", "doc": ""},
       {"name": "flex-basis", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Flex", "doc": ""},
       {"name": "gap", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Flex", "doc": "Space between children (flex items, grid tracks)."},
+      {"name": "order", "kind": "int", "values": [], "default": "0", "flags": ["layout"], "category": "Flex", "doc": "Flex and grid items are laid out by rising order, then in tree order. Only the layout follows it: painting, hit tests and the Tab order stay in tree order."},
       {"name": "row-gap", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Flex", "doc": "Space between rows (flex lines, grid rows). Wins over gap when both are set on the node. In CSS, gap is the shorthand of row-gap and column-gap."},
       {"name": "column-gap", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Flex", "doc": "Space between columns."},
       {"name": "grid-template-columns", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'."},

@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002007 // 0.2.7
+public let headerVersion: UInt32 = 0x00002008 // 0.2.8
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -303,6 +303,12 @@ public enum LengthUnit: Int32 {
     case ex = 11
     /// A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value.
     case expr = 12
+    /// min-content: the smallest size the content can take (number ignored).
+    case minContent = 13
+    /// max-content: the size of the content without wrapping (number ignored).
+    case maxContent = 14
+    /// fit-content: the content's size, within the space offered (number ignored).
+    case fitContent = 15
     /// The C value, for the C functions.
     public var c: RfLengthUnit { RfLengthUnit(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.

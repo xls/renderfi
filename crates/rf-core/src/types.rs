@@ -389,8 +389,27 @@ pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) 
             let l = Length::parse(&s.trim().to_ascii_lowercase()).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
             Ok(Value::Length(l))
         }
+        // `aspect-ratio: 16 / 9` is the number 16 / 9; `auto` is 0 (none)
+        (crate::builtin::atoms::ASPECT_RATIO, Value::String(s)) => {
+            let ratio = aspect_ratio(s).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            Ok(Value::Float(ratio))
+        }
         _ => coerce(v, kind, interner),
     }
+}
+
+/// `auto`, `1.5`, `16 / 9` or `auto 16 / 9` as width / height; 0 for `auto`.
+fn aspect_ratio(s: &str) -> Option<f64> {
+    let s = s.trim().to_ascii_lowercase();
+    let s = s.strip_prefix("auto").map_or(s.as_str(), str::trim_start);
+    if s.is_empty() {
+        return Some(0.0);
+    }
+    let (w, h) = match s.split_once('/') {
+        Some((w, h)) => (w.trim().parse::<f64>().ok()?, h.trim().parse::<f64>().ok()?),
+        None => (s.parse::<f64>().ok()?, 1.0),
+    };
+    (w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0).then(|| if h > 0.0 { w / h } else { 0.0 })
 }
 
 /// Convert `v` to a property of `kind`, the way CSS and scripts expect:
@@ -418,11 +437,11 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
             // a number with another unit, a percentage or math: it becomes
             // a number when the style is computed (`2em`, `50%`, `calc()`)
             Err(_) => match Length::parse(s) {
-                Some(l) if l.unit != crate::value::LengthUnit::Auto => Value::Length(l),
+                Some(l) if l.is_number() => Value::Length(l),
                 _ => return Err(mismatch()),
             },
         },
-        (Kind::Float, Value::Length(l)) if l.value.is_finite() && l.unit != crate::value::LengthUnit::Auto => Value::Length(*l),
+        (Kind::Float, Value::Length(l)) if l.value.is_finite() && l.is_number() => Value::Length(*l),
         (Kind::String, Value::String(s)) => Value::String(s.clone()),
         (Kind::Color, Value::Color(c)) => Value::Color(*c),
         (Kind::Color, Value::Int(i)) => Value::Color(*i as u32),
