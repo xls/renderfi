@@ -3436,4 +3436,37 @@ fn focus_visible_matches_keyboard_focus_and_text_fields() {
     let a = ui.find("a");
     ui.focus(a);
     assert_eq!(ring(&mut ui, "a"), 2.0);
+    // focus given again to the focused node (a widget does that after a
+    // click) keeps how it shows
+    click(&mut ui, 10.0, 30.0);
+    assert_eq!(ring(&mut ui, "b"), 0.0);
+    let b = ui.find("b");
+    ui.focus(b);
+    assert_eq!(ring(&mut ui, "b"), 0.0);
+}
+
+/// A sharp box-shadow right under a see-through box (a focus ring) is
+/// drawn only around the box, as in CSS: a ring, not a filled box under
+/// the text.
+#[test]
+fn a_focus_ring_shadow_is_a_ring() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r##"<box style="padding: 10">
+                 <box id="ring" style="width: 80; height: 20; border-radius: 4; box-shadow: 0 0 0 2px #ffffff"/>
+                 <box id="soft" style="width: 80; height: 20; box-shadow: 0 4px 8px #00000080"/>
+               </box>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    let cmds = ui.display_list().flatten().cmds;
+    let ring = cmds.iter().find_map(|c| match c {
+        rf_render::Cmd::Border { rect, radius, width, color } if *color == 0xFFFF_FFFF => Some((*rect, *radius, *width)),
+        _ => None,
+    });
+    assert_eq!(ring, Some((rf_render::Rect::new(8.0, 8.0, 84.0, 24.0), 6.0, 2.0)));
+    // only the soft shadow is a shadow
+    assert_eq!(cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Shadow { .. })).count(), 1);
 }

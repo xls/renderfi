@@ -49,6 +49,7 @@ members = [
     "apps/multiwindow",
     "apps/code",
     "apps/skins",
+    "apps/showcase",
     "examples/game_hud",
     "examples/slim",
     "bench/renderfi",

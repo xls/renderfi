@@ -1,0 +1,26 @@
+box.copies 220 81 1060x434 o1.00
+  box.copy 220 81 1060x434 o1.00
+    box.copy-in 220 81 1060x434 o1.00
+      box.demo k-spinner 220 81 1060x434 o1.00
+        text.hint 238 99 1024x15 o1.00
+        box.row 238 128 1024x120 o1.00
+          box.cell 238 128 140x120 o1.00
+            box.wheel 278 145 60x60 o1.00
+              box.dot 318 179 11x11 o1.00
+              box.dot b 294 185 11x11 o0.70
+              box.dot c 287 161 11x11 o0.45
+              box.dot d 312 154 11x11 o0.20
+            text.label 292 209 32x14 o1.00
+          box.cell 390 128 140x120 o1.00
+            box.dots 439 170 42x10 o1.00
+              box. 439 170 10x10 o0.60
+              box. 455 170 10x10 o0.24
+              box. 471 170 10x10 o1.00
+            text.label 422 192 76x14 o1.00
+          box.cell 542 128 140x120 o1.00
+            box.bars 594 157 36x36 o1.00
+              box. 594 180 6x13 o1.00
+              box. 604 184 6x9 o1.00
+              box. 614 185 6x8 o1.00
+              box. 624 185 6x8 o1.00
+            text.label 568 205 87x14 o1.00

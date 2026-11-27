@@ -1,0 +1,62 @@
+<box class="demo s-sticky">
+  <text class="hint">Scroll the list: the letters stick to the top. The button glides to the end.</text>
+  <button class="try" on-click="scroll:.try-end"><text>To the end</text></button>
+  <box class="list">
+    <box class="section">
+      <box class="letter"><text>A</text></box>
+      <box class="person"><text>Ada</text></box>
+      <box class="person"><text>Alan</text></box>
+      <box class="person"><text>Alonzo</text></box>
+      <box class="person"><text>Anita</text></box>
+    </box>
+    <box class="section">
+      <box class="letter"><text>B</text></box>
+      <box class="person"><text>Barbara</text></box>
+      <box class="person"><text>Bjarne</text></box>
+      <box class="person"><text>Brian</text></box>
+    </box>
+    <box class="section">
+      <box class="letter"><text>D</text></box>
+      <box class="person"><text>Dennis</text></box>
+      <box class="person"><text>Donald</text></box>
+      <box class="person"><text>Douglas</text></box>
+      <box class="person"><text>Dorothy</text></box>
+    </box>
+    <box class="section">
+      <box class="letter"><text>E</text></box>
+      <box class="person"><text>Edsger</text></box>
+      <box class="person"><text>Erich</text></box>
+    </box>
+    <box class="section">
+      <box class="letter"><text>G</text></box>
+      <box class="person"><text>Grace</text></box>
+      <box class="person"><text>Guido</text></box>
+      <box class="person"><text>Gerald</text></box>
+    </box>
+    <box class="section">
+      <box class="letter"><text>J</text></box>
+      <box class="person"><text>John</text></box>
+      <box class="person"><text>Joan</text></box>
+      <box class="person"><text>Jean</text></box>
+      <box class="person"><text>Judea</text></box>
+    </box>
+    <box class="section">
+      <box class="letter"><text>K</text></box>
+      <box class="person"><text>Ken</text></box>
+      <box class="person"><text>Kristen</text></box>
+      <box class="person"><text>Konrad</text></box>
+    </box>
+    <box class="section">
+      <box class="letter"><text>L</text></box>
+      <box class="person"><text>Leslie</text></box>
+      <box class="person"><text>Linus</text></box>
+      <box class="person"><text>Lynn</text></box>
+    </box>
+    <box class="section try-end">
+      <box class="letter"><text>M</text></box>
+      <box class="person"><text>Margaret</text></box>
+      <box class="person"><text>Marvin</text></box>
+      <box class="person"><text>Mary</text></box>
+    </box>
+  </box>
+</box>

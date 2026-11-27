@@ -1,0 +1,10 @@
+<box class="demo t-origin">
+  <text class="hint">The same rotate(60deg) around four different points. Press the button or hover a cell.</text>
+  <button class="switch try" on-click="toggle"><text>Rotate</text></button>
+  <box class="row">
+    <box class="cell"><box class="shape tl"/><text class="label">top left</text></box>
+    <box class="cell"><box class="shape c"/><text class="label">center</text></box>
+    <box class="cell"><box class="shape br"/><text class="label">bottom right</text></box>
+    <box class="cell"><box class="shape px"/><text class="label">10px 30px</text></box>
+  </box>
+</box>

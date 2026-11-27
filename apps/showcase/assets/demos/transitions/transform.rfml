@@ -1,0 +1,10 @@
+<box class="demo t-transform">
+  <text class="hint">Press the button: translate, rotate, scale, and all three. The springy curve is a cubic-bezier with y above 1.</text>
+  <button class="switch try" on-click="toggle"><text>Transform</text></button>
+  <box class="row">
+    <box class="cell"><box class="shape move"/><text class="label">translate</text></box>
+    <box class="cell"><box class="shape turn"/><text class="label">rotate</text></box>
+    <box class="cell"><box class="shape grow"/><text class="label">scale</text></box>
+    <box class="cell"><box class="shape all"/><text class="label">all three</text></box>
+  </box>
+</box>

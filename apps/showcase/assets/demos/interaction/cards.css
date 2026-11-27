@@ -1,0 +1,17 @@
+/* Cards that answer the pointer: they lift and tilt, the image zooms,
+   and the others step back (:has() on the grid). */
+.i-cards .grid { flex-direction: row; gap: 16; padding: 12 }
+.i-cards .card {
+  flex-direction: column; width: 170; border-radius: 10; overflow: hidden; background-color: var(--panel);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); transform: translateY(0px) rotate(0deg);
+  transition: transform 250ms ease-out, opacity 250ms ease-out;
+}
+.i-cards .art { height: 100; overflow: hidden }
+.i-cards .art box { flex-grow: 1; transform: scale(1); transition: transform 400ms ease-out }
+.i-cards .a .art box { background-color: #4a8cff; background-gradient-to: #8a5cff }
+.i-cards .b .art box { background-color: #3fb950; background-gradient-to: #1f6f8b }
+.i-cards .c .art box { background-color: #f0b429; background-gradient-to: #e5534b }
+.i-cards .card text { padding: 10 12 }
+.i-cards .card:hover { transform: translateY(-8px) rotate(-1.5deg); box-shadow: 0 14px 28px rgba(0, 0, 0, 0.4) }
+.i-cards .card:hover .art box { transform: scale(1.15) }
+.i-cards .grid:has(.card:hover) .card:not(:hover) { opacity: 0.55 }

@@ -1,0 +1,23 @@
+<box class="demo l-filter">
+  <text class="hint">Pick a colour: the other cards fold away and the rest slide over.</text>
+  <box class="chips">
+    <button class="chip on" on-click="pick"><text>All</text></button>
+    <button class="chip r try" on-click="pick"><text>Red</text></button>
+    <button class="chip b" on-click="pick"><text>Blue</text></button>
+    <button class="chip g" on-click="pick"><text>Green</text></button>
+  </box>
+  <box class="cards">
+    <box class="card red"><text>Rose</text></box>
+    <box class="card blue"><text>Sky</text></box>
+    <box class="card red"><text>Ruby</text></box>
+    <box class="card green"><text>Moss</text></box>
+    <box class="card blue"><text>Navy</text></box>
+    <box class="card green"><text>Mint</text></box>
+    <box class="card red"><text>Brick</text></box>
+    <box class="card blue"><text>Ice</text></box>
+    <box class="card green"><text>Fern</text></box>
+    <box class="card red"><text>Coral</text></box>
+    <box class="card blue"><text>Ink</text></box>
+    <box class="card green"><text>Lime</text></box>
+  </box>
+</box>

@@ -356,6 +356,13 @@ fn text_targets(ui: &Ui, below: renderfi::NodeId) -> Vec<renderfi::NodeId> {
     out
 }
 
+/// The tab button with the title `title`.
+fn tab_button(ui: &Ui, title: &str) -> renderfi::NodeId {
+    let ctx = ui.context();
+    let ty = ctx.registry().find(ctx.intern("tab-button")).expect("the type tab-button");
+    ctx.tree().iter().find(|n| n.ty == ty && ui.text_content(n.id).contains(title)).map(|n| n.id).unwrap_or_else(|| panic!("no tab {title}"))
+}
+
 fn hover(ui: &mut Ui, g: &mut Gallery, n: renderfi::NodeId) -> bool {
     let Some(r) = ui.screen_rect(n) else { return false };
     g.input(ui, Input::PointerMove { x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 });
@@ -370,7 +377,9 @@ fn hover(ui: &mut Ui, g: &mut Gallery, n: renderfi::NodeId) -> bool {
 /// contrast with what is behind it: as it loads, with the pointer on each
 /// control, with the keyboard focus on each control, after a click on each
 /// control (chosen, checked, open: the rows of the popups with the pointer
-/// on them too), and with the dialog and toasts open.
+/// on them too), with another tab chosen by a click and by the keys, and
+/// with the dialog and toasts open. The window has the size of the
+/// gallery app's window (`SIZE`).
 #[test]
 fn every_text_is_readable_in_every_skin_and_state() {
     let mut bad = Vec::new();
@@ -425,6 +434,19 @@ fn every_text_is_readable_in_every_skin_and_state() {
                 escape(&mut ui, &mut g);
                 escape(&mut ui, &mut g);
             }
+            // a tab other than the first chosen with a click, then with the
+            // keys (the focus ring shows on the chosen tab)
+            let render = tab_button(&ui, "Render");
+            g.click(&mut ui, render);
+            contrast(&mut ui, &format!("{what}, the Render tab chosen with a click"), &mut bad);
+            for key in [Key::Right, Key::Left] {
+                for pressed in [true, false] {
+                    g.input(&mut ui, Input::Key { key: key.clone(), pressed, mods: Modifiers::default() });
+                }
+            }
+            g.settle(&mut ui);
+            assert_eq!(ui.focused(), Some(render), "{what}: the arrow keys come back to the Render tab");
+            contrast(&mut ui, &format!("{what}, the Render tab chosen with the keys"), &mut bad);
             g.show_overlays(&mut ui);
             contrast(&mut ui, &format!("{what}, overlays"), &mut bad);
         }

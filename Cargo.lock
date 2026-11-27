@@ -456,6 +456,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "showcase"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-bundle",
+ "rf-platform",
+ "rf-testkit",
+ "rf-widgets",
+]
+
+[[package]]
 name = "skins"
 version = "0.1.0"
 dependencies = [

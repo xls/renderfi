@@ -1,0 +1,11 @@
+<box class="demo x-columns">
+  <box class="article">
+    <text class="headline">Columns that flow</text>
+    <text>Columns flow from one to the next as on the web: the children of the box go into the first column until it is full, then into the next.</text>
+    <text>Each child stays whole in one column, as if every child had break-inside: avoid. Put each paragraph in its own node.</text>
+    <text>The columns are balanced: they get the same height, as small as the content allows.</text>
+    <text>The width of this article animates, so the number of columns changes as it goes: column-width asks for at least 12em per column.</text>
+    <text>A rule runs down the middle of each gap between two columns that have content. It takes no space.</text>
+    <text>Changes in one child balance the whole box again; the cost is one pass over its children.</text>
+  </box>
+</box>

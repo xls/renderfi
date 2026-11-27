@@ -1,0 +1,13 @@
+<box class="demo x-deco">
+  <text class="hint">Each line has its own decoration. Hover one.</text>
+  <box class="samples">
+    <text class="under try">underline</text>
+    <text class="over">overline in green</text>
+    <text class="strike">line-through, 2 px, red</text>
+    <text class="dotted">dotted underline</text>
+    <text class="dashed">dashed underline</text>
+    <text class="double">double underline</text>
+    <text class="wavy">wavy underline (drawn solid for now)</text>
+    <text class="both">underline and overline</text>
+  </box>
+</box>

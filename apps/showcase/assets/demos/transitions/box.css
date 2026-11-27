@@ -1,0 +1,13 @@
+/* Padding, border-radius, border-width and opacity. Hover a tile, or
+   press the button for all of them at once. */
+.t-box .tile {
+  width: 130; height: 110; flex-shrink: 0; padding: 6; border-radius: 4; border-width: 1;
+  border-color: var(--accent); background-color: var(--panel);
+  transition: padding 400ms ease, border-radius 400ms ease, border-width 400ms ease, opacity 400ms ease;
+}
+.t-box .inner { flex-grow: 1; border-radius: 3; background-color: var(--accent); align-items: center; justify-content: center }
+.t-box .inner text { color: var(--accent-fg) }
+.t-box .pad:hover, .t-box:has(.switch.on) .pad { padding: 28 }
+.t-box .round:hover, .t-box:has(.switch.on) .round { border-radius: 55 }
+.t-box .thick:hover, .t-box:has(.switch.on) .thick { border-width: 12 }
+.t-box .fade:hover, .t-box:has(.switch.on) .fade { opacity: 0.2 }
