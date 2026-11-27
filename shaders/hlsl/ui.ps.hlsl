@@ -22,7 +22,18 @@
 //   local_slab              local_slab            (only with TRANSFORMS)
 //   local_round_coverage    local_round_coverage  (only with TRANSFORMS)
 //   filtered                filtered              (only with TRANSFORMS)
+//   perspective_to_local    perspective_to_local  (only with TRANSFORMS)
+//   to_local                to_local              (only with TRANSFORMS)
+//   transformed_clip        transformed_clip      (only with TRANSFORMS)
 //   transformed             transformed           (only with TRANSFORMS)
+//   pool_texel              pool_texel            (only with EFFECTS)
+//   pool_color              pool_color            (only with EFFECTS)
+//   blur_pass               blur_pass             (only with EFFECTS)
+//   color_matrix            color_matrix          (only with EFFECTS)
+//   hard_light              hard_light            (only with EFFECTS)
+//   blend_function          blend_function        (only with EFFECTS)
+//   blend_onto              blend_onto            (only with EFFECTS)
+//   effect                  effect                (only with EFFECTS)
 //   main                    main
 //
 // Variants (defines):
@@ -30,6 +41,8 @@
 //   TRANSFORMS   batches with an instance inside a transform. The transform
 //                code is never run for other instances, but its mere
 //                presence makes every pixel slower.
+//   EFFECTS      batches of effect instances (layers, filters:
+//                rf-render/src/gpu/layers.rs). It includes TRANSFORMS.
 //   LCD          batches with LCD text: a second output for dual-source
 //                blending. The GLSL shader always has that output and the
 //                plain pipelines ignore it; here the plain shader has no
@@ -46,6 +59,8 @@
 //   - `step` (a variable)      is `row_step` (step is an HLSL function)
 //   - `Clip.round`             is `round_rect` (round is an HLSL function)
 //   - the global `inverse`     is `static` (else it would be a constant)
+//   - mix(a, b, step(..))      lerp(a, b, step(..))
+//   - comparing vectors        `any(a != b)` (GLSL compares whole vectors)
 
 // The lines inside `#ifdef VULKAN_CHECK` are for
 // scripts/check_hlsl_on_vulkan.sh only (see ui.vs.hlsl).
@@ -91,6 +106,9 @@ static float v_clip_radius;
 static uint v_kind;
 static int2 v_texel;
 
+#ifdef EFFECTS
+#define TRANSFORMS
+#endif
 #ifdef TRANSFORMS
 // The clip table (see ui.vs.hlsl). Only read for instances with a transform.
 struct Clip {
@@ -98,9 +116,9 @@ struct Clip {
     float4 round_rect;
     float4 local;
     float4 transform;
-    float4 rest;
+    float4 rest;        // w: i of the transform (1 in 2D)
     float4 round_space;
-    float4 round_rest;
+    float4 round_rest;  // z w: g h of the transform (perspective, 0 in 2D)
 };
 #ifdef VULKAN_CHECK
 [[vk::binding(0, 0)]]
@@ -124,6 +142,8 @@ static const uint KIND_COLOR = 2u;
 static const uint KIND_SHADOW = 3u;
 static const uint KIND_TARGET = 4u; // a render target: u_color is its texture
 static const uint KIND_LCD = 5u;    // LCD text: u_color holds a coverage per channel
+static const uint KIND_LAYER = 6u;  // the picture of a layer: u_color is a pool texture (EFFECTS only)
+static const uint KIND_BLUR = 7u;   // one pass of a Gaussian blur over a pool texture (EFFECTS only)
 static const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 static const uint KIND_TRANSFORMED = 0x200u; // the group has a transform
 static const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
@@ -243,7 +263,8 @@ float4 target_color(float2 at, float2 dx, float2 dy) {
 // mapped back to local pixels, and each edge of the shape is seen from the
 // pixel as a half plane, so edges are as sharp as without a transform.
 
-// Device to local pixels (a b c d), set by `transformed`.
+// Device to local pixels at this pixel (a b c d): how the local position
+// changes from one pixel to the next. Set by `to_local`.
 static float4 inverse;
 
 // Part of the pixel inside a half plane given in local pixels: `n` is its
@@ -305,14 +326,66 @@ float4 filtered(Texture2D page, float2 q) {
     return sum;
 }
 
-float4 transformed(float2 p) {
-    uint kind = v_kind & 0xFFu;
-    Clip clip = clips[v_kind >> CLIP_SHIFT];
+// The same for a transform with perspective (a 3D transform). The matrix is
+//   x' = a x + c y + e,  y' = b x + d y + f,  w = g x + h y + i
+// and the pixel is (x', y') / w. Its inverse (the rows `r0 r1 r2`, up to a
+// factor that the division removes) gives the local position. `inverse` is
+// how that position changes around this pixel, so edges are as sharp here
+// as anywhere, and textures are read with correct perspective.
+float2 perspective_to_local(float2 p, Clip clip) {
+    float3 c0 = float3(clip.transform.xy, clip.round_rest.z);
+    float3 c1 = float3(clip.transform.zw, clip.round_rest.w);
+    float3 c2 = float3(clip.rest.xy, clip.rest.w);
+    float3 r0 = cross(c1, c2);
+    float3 r1 = cross(c2, c0);
+    float3 r2 = cross(c0, c1);
+    float3 at = float3(p, 1.0);
+    float w = dot(r2, at);
+    float2 q = float2(dot(r0, at), dot(r1, at)) / w;
+    inverse = float4(r0.x - q.x * r2.x, r1.x - q.y * r2.x, r0.y - q.x * r2.y, r1.y - q.y * r2.y) / w;
+    return q;
+}
+
+// The pixel center `p` in the local pixels of the group `clip`. Sets `inverse`.
+float2 to_local(float2 p, Clip clip) {
+    if (any(clip.round_rest.zw != float2(0.0, 0.0))) {
+        return perspective_to_local(p, clip);
+    }
     float2 ax = clip.transform.xy; // where the local x and y axes go
     float2 ay = clip.transform.zw;
     inverse = float4(ay.y, -ax.y, -ay.x, ax.x) / (ax.x * ay.y - ax.y * ay.x);
     float2 d = p - clip.rest.xy;
-    float2 q = inverse.xy * d.x + inverse.zw * d.y; // the pixel center in local pixels
+    return inverse.xy * d.x + inverse.zw * d.y;
+}
+
+// The part of the pixel that the clips of a group with a transform leave.
+// `q` is the pixel center in local pixels (`to_local`). Changes `inverse`.
+float transformed_clip(float2 p, float2 q, Clip clip) {
+    float inside = local_round_coverage(q, clip.local, 0.0);
+    // The rounded clip is in the pixels it was pushed in. A transform pushed
+    // after it does not change them: look at the clip from there, so its
+    // corners stay round at any angle.
+    float4 space = clip.round_space;
+    float2 from = p;
+    float radius = v_clip_radius;
+    if (radius < 0.0) {
+        // The clip was pushed inside a transform with perspective: its
+        // pixels are reached from the local ones (see `Clip::radius`).
+        from = q;
+        radius = -radius;
+        inverse = float4(space.xy * inverse.x + space.zw * inverse.y, space.xy * inverse.z + space.zw * inverse.w);
+    } else {
+        inverse = space;
+    }
+    float2 in_round = space.xy * from.x + space.zw * from.y + clip.round_rest.xy;
+    inside = min(inside, local_round_coverage(in_round, v_clip_round, radius));
+    return min(inside, box_coverage(p, v_clip_bounds));
+}
+
+float4 transformed(float2 p) {
+    uint kind = v_kind & 0xFFu;
+    Clip clip = clips[v_kind >> CLIP_SHIFT];
+    float2 q = to_local(p, clip); // the pixel center in local pixels
     float4 color;
     if ((v_kind & KIND_LOCAL) == 0u) {
         // a sprite drawn for this transform: device pixels, as without one
@@ -347,16 +420,161 @@ float4 transformed(float2 p) {
     } else {
         color = filtered(u_color, q) * v_color0;
     }
-    float inside = local_round_coverage(q, clip.local, 0.0);
-    // The rounded clip is in the pixels it was pushed in. A transform pushed
-    // after it does not change them: look at the clip from there, so its
-    // corners stay round at any angle.
-    inverse = clip.round_space;
-    float2 in_round = inverse.xy * p.x + inverse.zw * p.y + clip.round_rest.xy;
-    inside = min(inside, local_round_coverage(in_round, v_clip_round, v_clip_radius));
-    return color * min(inside, box_coverage(p, v_clip_bounds));
+    return color * transformed_clip(p, q, clip);
 }
 
+#endif
+
+#ifdef EFFECTS
+// ---- effect instances ---------------------------------------------------------
+// The steps of rf-render/src/effect_cpu.rs, one pass each. A pool texture is
+// read texel by texel (Load), so the sampler does not matter.
+
+static const uint FLAG_BLEND_MASK = 0xFu; // the blend mode (with FLAG_BACKDROP)
+static const uint FLAG_MATRIX = 0x10u;    // the next clip table entry is a colour matrix
+static const uint FLAG_MASK = 0x20u;      // the alpha of u_mask multiplies the result
+static const uint FLAG_BACKDROP = 0x40u;  // u_mask is a copy of what is below: blend onto it
+static const uint FLAG_REPLACE = 0x80u;   // u_mask is a copy of what is below: replace it under the shape
+static const uint FLAG_CLAMP = 0x100u;    // outside the texels that count: the nearest one (else transparent)
+static const uint FLAG_DEVICE = 0x200u;   // read u_color by device pixel, also inside a transform
+static const uint FLAG_DOWN = 1u;         // KIND_BLUR: down (else across)
+
+// The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
+float4 pool_texel(Texture2D page, int2 t, int4 texels, bool clamp_edge) {
+    int2 inside = clamp(t, texels.xy, texels.zw - 1);
+    if (!clamp_edge && any(inside != t)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    return page.Load(int3(inside, 0));
+}
+
+// A pool texture at `at` (texels; whole numbers are texel corners) with
+// bilinear filtering.
+float4 pool_color(Texture2D page, float2 at, float4 texels, bool clamp_edge) {
+    float2 f = at - 0.5;
+    int2 base = int2(floor(f));
+    float2 w = f - floor(f);
+    int4 count = int4(texels);
+    float4 top = lerp(pool_texel(page, base, count, clamp_edge), pool_texel(page, base + int2(1, 0), count, clamp_edge), w.x);
+    float4 bottom = lerp(pool_texel(page, base + int2(0, 1), count, clamp_edge), pool_texel(page, base + int2(1, 1), count, clamp_edge), w.x);
+    return lerp(top, bottom, w.y);
+}
+
+// One pass of the Gaussian: taps at whole texels, weights that sum to 1.
+float4 blur_pass(int2 texel, uint flags) {
+    float sigma = v_shape.x;
+    int reach = int(ceil(3.0 * sigma));
+    int2 dir = (flags & FLAG_DOWN) != 0u ? int2(0, 1) : int2(1, 0);
+    int4 texels = int4(v_rect);
+    bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float total = 0.0;
+    for (int i = -reach; i <= reach; i++) {
+        float weight = exp(-float(i * i) / (2.0 * sigma * sigma));
+        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge) * weight;
+        total += weight;
+    }
+    return sum / total;
+}
+
+// A colour matrix on a premultiplied color: `m` holds four rows of factors
+// (bounds, round, local, transform) and the four constants (rest).
+float4 color_matrix(float4 c, Clip m) {
+    float4 s = float4(c.a > 0.0 ? min(c.rgb / c.a, 1.0) : float3(0.0, 0.0, 0.0), c.a);
+    float4 o = clamp(float4(dot(m.bounds, s), dot(m.round_rect, s), dot(m.local, s), dot(m.transform, s)) + m.rest, 0.0, 1.0);
+    return float4(o.rgb * o.a, o.a);
+}
+
+// The blend function B(cb, cs) of the separable blend modes (W3C
+// Compositing and Blending). `cb` is the color below.
+float3 hard_light(float3 cb, float3 cs) {
+    float3 screen = cb + (2.0 * cs - 1.0) - cb * (2.0 * cs - 1.0);
+    return lerp(screen, cb * 2.0 * cs, step(cs, float3(0.5, 0.5, 0.5)));
+}
+float3 blend_function(uint mode, float3 cb, float3 cs) {
+    float3 zero = float3(0.0, 0.0, 0.0);
+    float3 one = float3(1.0, 1.0, 1.0);
+    if (mode == 1u) { // multiply
+        return cb * cs;
+    } else if (mode == 2u) { // screen
+        return cb + cs - cb * cs;
+    } else if (mode == 3u) { // overlay
+        return hard_light(cs, cb);
+    } else if (mode == 4u) { // darken
+        return min(cb, cs);
+    } else if (mode == 5u) { // lighten
+        return max(cb, cs);
+    } else if (mode == 6u) { // color-dodge
+        float3 dodge = min(cb / max(1.0 - cs, 1e-6), 1.0);
+        return lerp(lerp(dodge, one, step(one, cs)), zero, step(cb, zero));
+    } else if (mode == 7u) { // color-burn
+        float3 burn = 1.0 - min((1.0 - cb) / max(cs, 1e-6), 1.0);
+        return lerp(lerp(burn, zero, step(cs, zero)), one, step(one, cb));
+    } else if (mode == 8u) { // hard-light
+        return hard_light(cb, cs);
+    } else if (mode == 9u) { // soft-light
+        float3 d = lerp(sqrt(cb), ((16.0 * cb - 12.0) * cb + 4.0) * cb, step(cb, float3(0.25, 0.25, 0.25)));
+        return lerp(cb + (2.0 * cs - 1.0) * (d - cb), cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb), step(cs, float3(0.5, 0.5, 0.5)));
+    } else if (mode == 10u) { // difference
+        return abs(cb - cs);
+    } else if (mode == 11u) { // exclusion
+        return cb + cs - 2.0 * cb * cs;
+    }
+    return cs;
+}
+
+// Premultiplied `src` blended onto premultiplied `dst`:
+// co = cs (1 - ab) + cb (1 - as) + as ab B(Cb, Cs), ao = as + ab - as ab.
+float4 blend_onto(uint mode, float4 src, float4 dst) {
+    float3 cs = src.a > 0.0 ? min(src.rgb / src.a, 1.0) : float3(0.0, 0.0, 0.0);
+    float3 cb = dst.a > 0.0 ? min(dst.rgb / dst.a, 1.0) : float3(0.0, 0.0, 0.0);
+    float3 color = src.rgb * (1.0 - dst.a) + dst.rgb * (1.0 - src.a) + src.a * dst.a * blend_function(mode, cb, cs);
+    return float4(color, src.a + dst.a - src.a * dst.a);
+}
+
+// An effect instance: v_texel.x is the index of its parameters in the clip
+// table, v_texel.y its flags.
+float4 effect(float2 p) {
+    uint flags = uint(v_texel.y);
+    if ((v_kind & 0xFFu) == KIND_BLUR) {
+        return blur_pass(int2(p), flags);
+    }
+    // where the textures are read, and how much of the pixel the shape and the clip cover
+    float2 at = p;
+    float cover;
+    if ((v_kind & KIND_LOCAL) != 0u) {
+        Clip clip = clips[v_kind >> CLIP_SHIFT];
+        float2 q = to_local(p, clip);
+        cover = local_round_coverage(q, v_rect, v_shape.x);
+        cover *= transformed_clip(p, q, clip);
+        at = (flags & FLAG_DEVICE) != 0u ? p : q;
+    } else {
+        cover = round_coverage(p, v_rect, v_shape.x) * min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+    }
+    uint index = uint(v_texel.x);
+    Clip e = clips[index];
+    float4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, (flags & FLAG_CLAMP) != 0u);
+    if ((flags & FLAG_MATRIX) != 0u) {
+        color = color_matrix(color, clips[index + 1u]);
+    }
+    color *= v_color0; // white with the opacity
+    if ((flags & (FLAG_MASK | FLAG_BACKDROP | FLAG_REPLACE)) == 0u) {
+        return color * cover;
+    }
+    if ((flags & FLAG_MASK) != 0u) {
+        return color * (cover * pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, false).a);
+    }
+    // The blend is off for these: the pixel written is the final one. The
+    // copy of what is below has texels only where the shape can be.
+    if (cover <= 0.0) {
+        discard;
+    }
+    float4 below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true);
+    if ((flags & FLAG_REPLACE) != 0u) {
+        return lerp(below, color, cover);
+    }
+    return blend_onto(flags & FLAG_BLEND_MASK, color * cover, below);
+}
 #endif
 
 PsOut main(PsIn input) {
@@ -372,6 +590,15 @@ PsOut main(PsIn input) {
     v_texel = input.v_texel;
     PsOut output;
     float2 p = input.position.xy; // the pixel center
+#ifdef EFFECTS
+    if ((v_kind & 0xFFu) >= KIND_LAYER) {
+        output.out_color = effect(p);
+#ifdef LCD
+        output.out_blend = output.out_color.aaaa;
+#endif
+        return output;
+    }
+#endif
 #ifdef TRANSFORMS
     if (v_kind >= KIND_LOCAL) {
         output.out_color = transformed(p);

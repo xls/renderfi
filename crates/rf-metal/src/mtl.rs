@@ -34,6 +34,7 @@ const TEXTURE_2D_MULTISAMPLE: usize = 4;
 // MTLResourceOptions: shared storage, write-combined CPU cache
 const BUFFER_SHARED_WRITE_COMBINED: usize = 1;
 // MTLLoadAction, MTLStoreAction
+pub const LOAD_LOAD: usize = 1;
 pub const LOAD_CLEAR: usize = 2;
 pub const STORE_DONT_CARE: usize = 0;
 pub const STORE_STORE: usize = 1;
@@ -222,20 +223,45 @@ impl Gpu {
     }
 }
 
-/// A render pass descriptor with one color attachment that is cleared.
+/// `MTLViewport`: the part of the target a pass draws into.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Viewport {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub near: f64,
+    pub far: f64,
+}
+
+impl Viewport {
+    /// The top left `width x height` pixels of a target.
+    pub fn new(width: u32, height: u32) -> Viewport {
+        Viewport { x: 0.0, y: 0.0, width: width as f64, height: height as f64, near: 0.0, far: 1.0 }
+    }
+}
+
+/// A render pass descriptor with one color attachment. `clear`: the color
+/// it is cleared to; `None` keeps what the texture holds.
 /// `resolve`: the texture the samples of a multisampled `texture` are
 /// averaged into (then the samples themselves are not kept).
 ///
 /// # Safety
 /// The ids are textures. The result lives until the autorelease pool ends.
-pub unsafe fn color_pass(texture: Id, clear: ClearColor, resolve: Option<Id>) -> Id {
+pub unsafe fn color_pass(texture: Id, clear: Option<ClearColor>, resolve: Option<Id>) -> Id {
     unsafe {
         let pass = msg![Id: class!("MTLRenderPassDescriptor"), "renderPassDescriptor"];
         let attachments = msg![Id: pass, "colorAttachments"];
         let color = msg![Id: attachments, "objectAtIndexedSubscript:", 0 => usize];
         msg![(): color, "setTexture:", texture => Id];
-        msg![(): color, "setLoadAction:", LOAD_CLEAR => usize];
-        msg![(): color, "setClearColor:", clear => ClearColor];
+        match clear {
+            Some(clear) => {
+                msg![(): color, "setLoadAction:", LOAD_CLEAR => usize];
+                msg![(): color, "setClearColor:", clear => ClearColor];
+            }
+            None => msg![(): color, "setLoadAction:", LOAD_LOAD => usize],
+        }
         match resolve {
             Some(resolve) => {
                 msg![(): color, "setResolveTexture:", resolve => Id];

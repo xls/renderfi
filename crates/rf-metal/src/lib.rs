@@ -54,6 +54,7 @@
 #![cfg(target_vendor = "apple")]
 
 mod layer;
+mod layers;
 mod mesh3d;
 mod mtl;
 mod shaders;
@@ -68,8 +69,8 @@ pub use targets::{TargetPass, TargetRenderer};
 use mtl::{Buffer, FORMAT_BGRA8, FORMAT_R8, Gpu, Region, STATUS_COMPLETED, STORAGE_MANAGED, TRIANGLE_STRIP, USAGE_RENDER_TARGET, USAGE_SHADER_READ};
 use rf_objc::{Id, NIL, Obj, Pool, msg};
 use rf_render::gpu::{
-    BuildStats, Builder, BuilderOptions, Clip, FRAMES_IN_FLIGHT, FrameRing, Instance, PageFormat, PageRef, PageUpload, PipelineKind, as_bytes, draws, plan_uploads,
-    premultiplied_rgba,
+    BuildStats, Builder, BuilderOptions, Clip, FRAMES_IN_FLIGHT, FrameRing, Instance, PageFormat, PageRef, PageUpload, PipelineKind, Step, as_bytes, clear_color, draws,
+    pipelines_needed, plan_uploads,
 };
 use rf_render::{DisplayList, Surface};
 use rf_text::FontCollection;
@@ -161,6 +162,8 @@ pub struct MetalRenderer {
     dummies: Vec<Obj>,
     offscreen: Option<Offscreen>,
     targets: targets::Targets,
+    /// The pool textures of effect layers.
+    layers: layers::Layers,
     /// GPU times for the profiler (nothing happens unless tracing is on).
     timing: timing::Timing,
     /// `BuildStats::atlas_resets` when the atlas was last uploaded.
@@ -208,6 +211,7 @@ impl MetalRenderer {
             dummies,
             offscreen: None,
             targets: targets::Targets::default(),
+            layers: layers::Layers::default(),
             timing: timing::Timing::default(),
             atlas_resets: 0,
             stats: FrameStats::default(),
@@ -389,17 +393,22 @@ impl MetalRenderer {
         self.builder.set_lcd(self.lcd && clear >> 24 == 0xFF);
         self.builder.build(list, fonts, target.width, target.height, scale);
         let build = self.builder.stats();
-        // The plain pipeline, and the ones for batches with a transform or
-        // with LCD text. Those are only made when a frame first needs them.
-        let mut pipelines = [NIL; PipelineKind::COUNT];
-        pipelines[PipelineKind::Plain as usize] = self.pipeline(target.format, PipelineKind::Plain)?;
-        // M3: effect layers (`Frame::steps`, `PipelineKind::Effects` and
-        // `Replace`, `PageRef::Layer`) are not drawn by this backend yet:
-        // every plain batch goes into the frame's target, effect batches are left out.
-        for kind in [PipelineKind::Transforms, PipelineKind::Lcd] {
-            if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
-                pipelines[kind as usize] = self.pipeline(target.format, kind)?;
+        // The plain pipeline, and the ones for batches with a transform,
+        // with LCD text or of effect instances. Those are only made when a
+        // frame first needs them. `[0]`: for the frame's target, `[1]`: for
+        // the pool textures of effect layers.
+        let needed = pipelines_needed(&self.builder.frame());
+        let mut pipelines = [[NIL; PipelineKind::COUNT]; 2];
+        for kind in PipelineKind::ALL {
+            if needed[0][kind as usize] {
+                pipelines[0][kind as usize] = self.pipeline(target.format, kind)?;
             }
+            if needed[1][kind as usize] {
+                pipelines[1][kind as usize] = self.pipeline(TARGET_FORMAT, kind)?;
+            }
+        }
+        if self.builder.frame().steps.len() > 1 || !self.layers.textures.is_empty() {
+            self.prepare_layers()?;
         }
         let t0 = Instant::now();
         let shows_targets = !self.builder.targets().is_empty();
@@ -421,36 +430,57 @@ impl MetalRenderer {
         s.instances.write(0, instances);
         s.clips.write(0, clips);
 
-        let (texture, drawable) = match target.to {
-            Destination::Texture(texture) => (texture, NIL),
-            Destination::Layer(layer) => unsafe {
-                // as late as possible: the system has few drawables
-                rf_trace::zone!("mtl.acquire");
-                let drawable = msg![Id: layer, "nextDrawable"];
-                (msg![Id: drawable, "texture"], drawable) // nil gives nil
-            },
+        let page = |page: PageRef, dummy: usize| match page {
+            PageRef::None => self.dummies[dummy].id(),
+            PageRef::Target(index) => self.targets.frame_textures[index],
+            PageRef::Page(index) => self.pages[index].texture.id(),
+            PageRef::Layer(index) => self.layers.textures.get(index).map_or(self.dummies[dummy].id(), Obj::id),
         };
-        if !texture.is_null() {
-            let size = [target.width as f32, target.height as f32];
-            let page = |page: PageRef, dummy: usize| match page {
-                // M3: pool textures of effect layers
-                PageRef::None | PageRef::Layer(_) => self.dummies[dummy].id(),
-                PageRef::Target(index) => self.targets.frame_textures[index],
-                PageRef::Page(index) => self.pages[index].texture.id(),
+        // The steps of the frame, in order. Without effect layers there is
+        // one: all batches into the target.
+        let mut drawable = NIL;
+        for step in frame.steps {
+            let (to, first, count, clear_to, size) = match *step {
+                Step::Copy { from, to, rect, at } => {
+                    // SAFETY: every encoder of this command buffer was ended
+                    unsafe { layers::copy(command_buffer.id(), &self.layers.textures, from, to, rect, at) };
+                    continue;
+                }
+                Step::Draw { target, first, count, clear, size } => (target, first, count, clear, size),
             };
+            // where the step draws, and its pipelines
+            let (texture, pipelines) = match (to, target.to) {
+                (Some(pool_slot), _) => match self.layers.textures.get(pool_slot as usize) {
+                    Some(texture) => (texture.id(), &pipelines[1]),
+                    None => continue,
+                },
+                (None, Destination::Texture(texture)) => (texture, &pipelines[0]),
+                (None, Destination::Layer(layer)) => unsafe {
+                    // as late as possible: the system has few drawables
+                    rf_trace::zone!("mtl.acquire");
+                    drawable = msg![Id: layer, "nextDrawable"];
+                    (msg![Id: drawable, "texture"], &pipelines[0]) // nil gives nil
+                },
+            };
+            if texture.is_null() {
+                continue;
+            }
+            let viewport = mtl::Viewport::new(size[0], size[1]);
+            let size = [size[0] as f32, size[1] as f32];
             unsafe {
-                let pass = mtl::color_pass(texture, premultiplied_rgba(clear).into(), None);
+                let pass = mtl::color_pass(texture, clear_color(clear_to, clear).map(Into::into), None);
                 let encoder = msg![Id: command_buffer.id(), "renderCommandEncoderWithDescriptor:", pass => Id];
                 if encoder.is_null() {
                     return Err(Error::Metal { call: "renderCommandEncoderWithDescriptor", message: String::new() });
                 }
+                msg![(): encoder, "setViewport:", viewport => mtl::Viewport];
                 // buffer 0: instances, 1: clips, 2: the viewport size (see shaders/msl/ui.metal)
                 msg![(): encoder, "setVertexBuffer:offset:atIndex:", s.instances.id() => Id, 0 => usize, 0 => usize];
                 msg![(): encoder, "setVertexBuffer:offset:atIndex:", s.clips.id() => Id, 0 => usize, 1 => usize];
                 msg![(): encoder, "setFragmentBuffer:offset:atIndex:", s.clips.id() => Id, 0 => usize, 1 => usize];
                 msg![(): encoder, "setVertexBytes:length:atIndex:", size.as_ptr().cast() => *const c_void, 8 => usize, 2 => usize];
                 let mut bound_pages = [NIL; 2];
-                for draw in draws(frame.batches).filter(|d| !matches!(d.pipeline, PipelineKind::Effects | PipelineKind::Replace)) {
+                for draw in draws(&frame.batches[first as usize..(first + count) as usize]) {
                     if draw.bind_pipeline {
                         msg![(): encoder, "setRenderPipelineState:", pipelines[draw.pipeline as usize] => Id];
                     }
@@ -539,13 +569,10 @@ impl MetalRenderer {
             return Ok(p.id());
         }
         let which = match kind {
-            // M3b: the shaders of this backend do not know perspective yet
-            // (`Clip::perspective`, a negative `Clip::radius`): what is inside a
-            // `PushTransform3d` with perspective is drawn with its 2D part only.
-            // M3: the effect shaders
-            PipelineKind::Plain | PipelineKind::Effects | PipelineKind::Replace => Library::Ui,
+            PipelineKind::Plain => Library::Ui,
             PipelineKind::Transforms => Library::UiTransforms,
             PipelineKind::Lcd => Library::UiLcd,
+            PipelineKind::Effects | PipelineKind::Replace => Library::UiEffects,
         };
         let library = shaders::library(&self.gpu, which)?;
         let info = PipelineInfo {
@@ -554,6 +581,7 @@ impl MetalRenderer {
             fragment: "ui_fragment",
             format,
             lcd: kind == PipelineKind::Lcd,
+            blend: kind != PipelineKind::Replace,
             samples: 1,
             depth_format: None,
         };

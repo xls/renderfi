@@ -36,6 +36,7 @@
 #![cfg(windows)]
 
 mod device;
+mod layers;
 mod loader;
 mod mesh3d;
 mod renderer;

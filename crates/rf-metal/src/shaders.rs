@@ -17,12 +17,13 @@ use crate::mtl::{Error, Gpu, made};
 use rf_objc::{Id, NIL, Obj, class, msg, nsstring};
 use std::sync::Mutex;
 
-/// The shader libraries. The three UI ones are variants of one source
+/// The shader libraries. The four UI ones are variants of one source
 /// (see the head of shaders/msl/ui.metal).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Library {
     Ui,
     UiTransforms,
+    UiEffects,
     UiLcd,
     Mesh3d,
 }
@@ -36,6 +37,7 @@ impl Library {
         match self {
             Library::Ui => ("", UI),
             Library::UiTransforms => ("#define TRANSFORMS 1\n", UI),
+            Library::UiEffects => ("#define EFFECTS 1\n", UI),
             Library::UiLcd => ("#define LCD 1\n", UI),
             Library::Mesh3d => ("", MESH3D),
         }
@@ -67,6 +69,7 @@ impl Library {
         match self {
             Library::Ui => include_bytes!("../../../shaders/msl/ui.metallib"),
             Library::UiTransforms => include_bytes!("../../../shaders/msl/ui.transform.metallib"),
+            Library::UiEffects => include_bytes!("../../../shaders/msl/ui.effects.metallib"),
             Library::UiLcd => include_bytes!("../../../shaders/msl/ui.lcd.metallib"),
             Library::Mesh3d => include_bytes!("../../../shaders/msl/mesh3d.metallib"),
         }
@@ -128,6 +131,9 @@ pub struct PipelineInfo<'a> {
     pub format: usize,
     /// The blend per color channel (dual-source), for LCD text.
     pub lcd: bool,
+    /// False: no blending, the shader writes the final pixel
+    /// (`PipelineKind::Replace`).
+    pub blend: bool,
     /// Samples per pixel.
     pub samples: usize,
     /// `MTLPixelFormat` of the depth attachment, if there is one.
@@ -157,7 +163,7 @@ pub fn pipeline(gpu: &Gpu, info: &PipelineInfo) -> Result<Obj, Error> {
         let attachments = msg![Id: d.id(), "colorAttachments"];
         let color = msg![Id: attachments, "objectAtIndexedSubscript:", 0 => usize];
         msg![(): color, "setPixelFormat:", info.format => usize];
-        msg![(): color, "setBlendingEnabled:", true => bool];
+        msg![(): color, "setBlendingEnabled:", info.blend => bool];
         msg![(): color, "setSourceRGBBlendFactor:", ONE => usize];
         msg![(): color, "setDestinationRGBBlendFactor:", color_factor => usize];
         msg![(): color, "setSourceAlphaBlendFactor:", ONE => usize];

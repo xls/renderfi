@@ -42,8 +42,8 @@ pub use targets::{TargetPass, TargetRenderer};
 
 use gpu::{COLOR_LAYERS, Gpu, HostBuffer, Image, check};
 use rf_render::gpu::{
-    BuildStats, Builder, BuilderOptions, Clear, Clip, FRAMES_IN_FLIGHT, FrameRing, Instance, MAX_LAYER_TEXTURES, MAX_PAGE_TEXTURES, MAX_TARGETS, PageFormat,
-    PageRef, PageUpload, PipelineKind, Step, as_bytes, draws, plan_uploads, premultiplied_rgba, read_back,
+    BuildStats, Builder, BuilderOptions, Clip, FRAMES_IN_FLIGHT, FrameRing, Instance, MAX_LAYER_TEXTURES, MAX_PAGE_TEXTURES, MAX_TARGETS, PageFormat,
+    PageRef, PageUpload, PipelineKind, Step, as_bytes, clear_color, draws, pipelines_needed, plan_uploads, read_back,
 };
 pub use rf_render::Overlay;
 use rf_render::{DisplayList, Surface};
@@ -523,34 +523,19 @@ impl VulkanRenderer {
         // with LCD text. Those are only made when a frame first needs them.
         // (A frame with effect layers also draws into pool textures: see below.)
         let mut pipelines = [VK_NULL_HANDLE; PipelineKind::COUNT];
-        pipelines[PipelineKind::Plain as usize] = self.pipeline(target.format, PipelineKind::Plain)?;
         let effects = self.builder.frame().steps.len() > 1;
+        // which kinds the steps into the frame's target need, and the ones into pool textures
+        let needed = pipelines_needed(&self.builder.frame());
         let mut pool_pipelines = [VK_NULL_HANDLE; PipelineKind::COUNT];
-        if !effects {
-            for kind in PipelineKind::LAZY {
-                if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
-                    pipelines[kind as usize] = self.pipeline(target.format, kind)?;
-                }
+        for kind in PipelineKind::ALL {
+            if needed[0][kind as usize] {
+                pipelines[kind as usize] = self.pipeline(target.format, kind)?;
             }
-        } else {
-            // which kinds the steps into the frame's target need, and the ones into pool textures
-            let mut needed = [[false; PipelineKind::COUNT]; 2];
-            let frame = self.builder.frame();
-            for step in frame.steps {
-                if let Step::Draw { target, first, count, .. } = *step {
-                    for batch in &frame.batches[first as usize..(first + count) as usize] {
-                        needed[target.is_some() as usize][PipelineKind::of(batch) as usize] |= batch.count > 0;
-                    }
-                }
+            if needed[1][kind as usize] {
+                pool_pipelines[kind as usize] = self.pipeline(OFFSCREEN_FORMAT, kind)?;
             }
-            for kind in [PipelineKind::Plain].into_iter().chain(PipelineKind::LAZY) {
-                if needed[0][kind as usize] {
-                    pipelines[kind as usize] = self.pipeline(target.format, kind)?;
-                }
-                if needed[1][kind as usize] {
-                    pool_pipelines[kind as usize] = self.pipeline(OFFSCREEN_FORMAT, kind)?;
-                }
-            }
+        }
+        if effects || !self.layers.textures.is_empty() {
             let mut wanted = std::mem::take(&mut self.layer_sizes);
             wanted.clear();
             wanted.extend_from_slice(self.builder.frame().layers);
@@ -627,13 +612,14 @@ impl VulkanRenderer {
                     (texture.image.image, texture.image.view, before, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, &pool_pipelines)
                 }
             };
+            let clear_color = clear_color(clear_to, clear);
             let area = VkRect2D { offset: VkOffset2D::default(), extent: VkExtent2D { width: size[0], height: size[1] } };
             let attachment = VkRenderingAttachmentInfo {
                 imageView: view,
                 imageLayout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                loadOp: if clear_to == Clear::Load { VK_ATTACHMENT_LOAD_OP_LOAD } else { VK_ATTACHMENT_LOAD_OP_CLEAR },
+                loadOp: if clear_color.is_none() { VK_ATTACHMENT_LOAD_OP_LOAD } else { VK_ATTACHMENT_LOAD_OP_CLEAR },
                 storeOp: VK_ATTACHMENT_STORE_OP_STORE,
-                clearValue: VkClearValue { color: if clear_to == Clear::Frame { premultiplied_rgba(clear) } else { [0.0; 4] } },
+                clearValue: VkClearValue { color: clear_color.unwrap_or_default() },
                 ..Default::default()
             };
             let rendering =

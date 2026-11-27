@@ -66,49 +66,15 @@ fn listed(hlsl: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// M3: the effect layers (the `EFFECTS` variant of ui.frag) are in GLSL
-/// only so far. These functions and constants are not in the HLSL files
-/// yet. Empty this list when they are.
-/// M3b: the same for 3D transforms with perspective (`perspective_corner`
-/// in ui.vert, `perspective_to_local` in ui.frag, and the changes in
-/// `to_local` and `transformed_clip`).
-const PENDING: [&str; 22] = [
-    "perspective_corner",
-    "perspective_to_local",
-    "KIND_LAYER",
-    "KIND_BLUR",
-    "to_local",
-    "transformed_clip",
-    "FLAG_BLEND_MASK",
-    "FLAG_MATRIX",
-    "FLAG_MASK",
-    "FLAG_BACKDROP",
-    "FLAG_REPLACE",
-    "FLAG_CLAMP",
-    "FLAG_DEVICE",
-    "FLAG_DOWN",
-    "pool_texel",
-    "pool_color",
-    "blur_pass",
-    "color_matrix",
-    "hard_light",
-    "blend_function",
-    "blend_onto",
-    "effect",
-];
-
 #[test]
 fn glsl_and_hlsl_have_the_same_functions_and_constants() {
     for (glsl_name, hlsl_name) in [("ui.vert", "hlsl/ui.vs.hlsl"), ("ui.frag", "hlsl/ui.ps.hlsl"), ("mesh3d.vert", "hlsl/mesh3d.vs.hlsl"), ("mesh3d.frag", "hlsl/mesh3d.ps.hlsl")] {
         let (glsl, hlsl) = (read(glsl_name), read(hlsl_name));
-        let (mut glsl_functions, hlsl_functions) = (functions(&glsl), functions(&hlsl));
-        glsl_functions.retain(|f| !PENDING.contains(&f.as_str()));
+        let (glsl_functions, hlsl_functions) = (functions(&glsl), functions(&hlsl));
         assert!(glsl_functions.contains(&"main".to_string()), "{glsl_name}: no functions found; did the code style change?");
         assert_eq!(glsl_functions, hlsl_functions, "{glsl_name} and {hlsl_name} define different functions");
         let float_types = |list: Vec<(String, String, String)>| list;
-        let mut glsl_constants = constants(&glsl);
-        glsl_constants.retain(|c| !PENDING.contains(&c.1.as_str()));
-        assert_eq!(float_types(glsl_constants), float_types(constants(&hlsl)), "{glsl_name} and {hlsl_name} define different constants");
+        assert_eq!(float_types(constants(&glsl)), float_types(constants(&hlsl)), "{glsl_name} and {hlsl_name} define different constants");
         let table = listed(&hlsl);
         let pairs: Vec<(String, String)> = hlsl_functions.iter().map(|f| (f.clone(), f.clone())).collect();
         assert_eq!(table, pairs, "the table at the top of {hlsl_name} does not list its functions");
@@ -120,11 +86,11 @@ fn the_variants_of_the_ui_pixel_shader_are_the_ones_the_scripts_build() {
     // the defines the HLSL source knows, and the ones the script compiles
     let hlsl = read("hlsl/ui.ps.hlsl");
     let script = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/compile_shaders_hlsl.ps1")).expect("the script");
-    for define in ["TRANSFORMS", "LCD"] {
+    for define in ["TRANSFORMS", "EFFECTS", "LCD"] {
         assert!(hlsl.contains(&format!("#ifdef {define}")), "ui.ps.hlsl has no variant {define}");
         assert!(script.contains(define), "compile_shaders_hlsl.ps1 does not build the variant {define}");
     }
-    for name in ["ui.vs", "ui.ps", "ui.transforms.ps", "ui.lcd.ps", "mesh3d.vs", "mesh3d.ps"] {
+    for name in ["ui.vs", "ui.ps", "ui.transforms.ps", "ui.effects.ps", "ui.lcd.ps", "mesh3d.vs", "mesh3d.ps"] {
         assert!(script.contains(&format!("\"{name}\"")), "compile_shaders_hlsl.ps1 does not build {name}.cso");
     }
 }

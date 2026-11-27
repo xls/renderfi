@@ -270,7 +270,7 @@ mod tests {
                 // an app's engine would draw here; this one only clears to orange
                 unsafe {
                     let clear = mtl::ClearColor { red: 1.0, green: 128.0 / 255.0, blue: 0.0, alpha: 1.0 };
-                    let encoder = msg![Id: pass.command_buffer, "renderCommandEncoderWithDescriptor:", color_pass(pass.texture, clear, None) => Id];
+                    let encoder = msg![Id: pass.command_buffer, "renderCommandEncoderWithDescriptor:", color_pass(pass.texture, Some(clear), None) => Id];
                     msg![(): encoder, "endEncoding"];
                 }
             })),

@@ -128,7 +128,7 @@ mod target;
 pub use atlas::{Atlas, Page, PageFormat, Region};
 pub use backend::{
     Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, draw_count, draws, mipmap_quads,
-    plan_uploads, read_back,
+    clear_color, pipelines_needed, plan_uploads, read_back,
 };
 pub use backend::{
     CachedMesh, FrameStats, LayerTextures, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, mesh_vertices,

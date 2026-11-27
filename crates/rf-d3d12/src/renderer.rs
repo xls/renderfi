@@ -4,10 +4,10 @@
 use crate::device::{DescriptorHeap, Error, Gpu, HostBuffer, blend_state, check, created, full_area, rasterizer_state, root_constants};
 use crate::shaders::{self, Shader};
 use crate::sys::*;
-use crate::{targets, timing};
+use crate::{layers, targets, timing};
 use rf_render::gpu::{
-    BuildStats, Builder, BuilderOptions, Clip, FRAMES_IN_FLIGHT, FrameRing, FrameStats, Instance, MAX_PAGE_TEXTURES, MAX_TARGETS, PageFormat, PageRef,
-    PageUpload, PipelineKind, as_bytes, draws, plan_uploads, premultiplied_rgba, read_back,
+    BuildStats, Builder, BuilderOptions, Clip, FRAMES_IN_FLIGHT, FrameRing, FrameStats, Instance, MAX_LAYER_TEXTURES, MAX_PAGE_TEXTURES, MAX_TARGETS, PageFormat,
+    PageRef, PageUpload, PipelineKind, Step, as_bytes, clear_color, draws, pipelines_needed, plan_uploads, read_back,
 };
 use rf_render::{DisplayList, Surface};
 use rf_text::FontCollection;
@@ -114,6 +114,8 @@ pub struct D3d12Renderer {
     pages: Vec<PageTexture>,
     offscreen: Option<Offscreen>,
     pub(crate) targets: targets::Targets,
+    /// The pool textures of effect layers.
+    pub(crate) layers: layers::Layers,
     /// GPU timestamps for the profiler (off unless tracing is on).
     pub(crate) timing: timing::Timing,
     lcd: bool,
@@ -156,11 +158,13 @@ impl D3d12Renderer {
         // a new list is open; every frame starts with a closed one
         check("ID3D12GraphicsCommandList::Close", unsafe { cmd.Close() })?;
 
-        // pages, the two empty views, render targets (with a view of each mip level)
+        // pages, the two empty views, render targets (with a view of each
+        // mip level), the pool textures of effect layers
         let per_target = 1 + targets::MOST_MIP_VIEWS;
-        let mut texture_views = gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, MAX_PAGE_TEXTURES + 2 + MAX_TARGETS * per_target, true)?;
-        // the offscreen image and render targets (with a view of each mip level)
-        let target_views = gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1 + MAX_TARGETS * per_target, false)?;
+        let most_views = MAX_PAGE_TEXTURES + 2 + MAX_TARGETS * per_target + MAX_LAYER_TEXTURES;
+        let mut texture_views = gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, most_views, true)?;
+        // the offscreen image, render targets (with a view of each mip level), pool textures
+        let target_views = gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1 + MAX_TARGETS * per_target + MAX_LAYER_TEXTURES, false)?;
         let mut empty_views = [0; 2];
         for (view, format) in empty_views.iter_mut().zip([DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM]) {
             *view = texture_views.allocate()?;
@@ -184,6 +188,7 @@ impl D3d12Renderer {
             pages: Vec::new(),
             offscreen: None,
             targets: targets::Targets::default(),
+            layers: layers::Layers::default(),
             timing,
             lcd: options.lcd_text.unwrap_or(true),
             stats: FrameStats::default(),
@@ -348,17 +353,22 @@ impl D3d12Renderer {
         self.builder.set_lcd(self.lcd && clear >> 24 == 0xFF);
         self.builder.build(list, fonts, target.width, target.height, scale);
         let build = self.builder.stats();
-        // The plain pipeline, and the ones for batches with a transform or
-        // with LCD text. Those are only made when a frame first needs them.
-        let mut pipelines = [null(); PipelineKind::COUNT];
-        pipelines[PipelineKind::Plain as usize] = self.pipeline(target.format, PipelineKind::Plain)?;
-        // M3: effect layers (`Frame::steps`, `PipelineKind::Effects` and
-        // `Replace`, `PageRef::Layer`) are not drawn by this backend yet:
-        // every plain batch goes into the frame's target, effect batches are left out.
-        for kind in [PipelineKind::Transforms, PipelineKind::Lcd] {
-            if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
-                pipelines[kind as usize] = self.pipeline(target.format, kind)?;
+        // The plain pipeline, and the ones for batches with a transform,
+        // with LCD text or of effect instances. Those are only made when a
+        // frame first needs them. `[0]`: for the frame's target, `[1]`: for
+        // the pool textures of effect layers.
+        let needed = pipelines_needed(&self.builder.frame());
+        let mut pipelines = [[null(); PipelineKind::COUNT]; 2];
+        for kind in PipelineKind::ALL {
+            if needed[0][kind as usize] {
+                pipelines[0][kind as usize] = self.pipeline(target.format, kind)?;
             }
+            if needed[1][kind as usize] {
+                pipelines[1][kind as usize] = self.pipeline(TARGET_FORMAT, kind)?;
+            }
+        }
+        if self.builder.frame().steps.len() > 1 || !self.layers.textures.is_empty() {
+            self.prepare_layers()?;
         }
         let t0 = Instant::now();
         let shows_targets = !self.builder.targets().is_empty();
@@ -387,7 +397,7 @@ impl D3d12Renderer {
 
     /// The commands of a frame. Returns the atlas bytes uploaded and the
     /// number of render targets filled.
-    fn record_commands(&mut self, slot: usize, target: &Attachment, clear: u32, pipelines: &[*const ID3D12PipelineState; PipelineKind::COUNT]) -> Result<(usize, usize), Error> {
+    fn record_commands(&mut self, slot: usize, target: &Attachment, clear: u32, pipelines: &[[*const ID3D12PipelineState; PipelineKind::COUNT]; 2]) -> Result<(usize, usize), Error> {
         let gpu = self.gpu.clone();
         let cmd = self.cmd.clone();
         self.timing.begin_frame(&gpu, slot, &cmd, rf_trace::site!("gpu.frame"));
@@ -405,48 +415,82 @@ impl D3d12Renderer {
         s.instances.write(0, instances);
         s.clips.write(0, clips);
 
-        let (viewport, area) = full_area(target.width, target.height);
-        let size = [target.width as f32, target.height as f32];
         // One instance is one "vertex": the buffer is stepped per instance.
         let vertices =
             D3D12_VERTEX_BUFFER_VIEW { BufferLocation: s.instances.address, SizeInBytes: instances.len() as u32, StrideInBytes: size_of::<Instance>() as u32 };
         let views = &self.texture_views;
         let view_of = |page: PageRef, empty: usize| match page {
-            // M3: pool textures of effect layers
-            PageRef::None | PageRef::Layer(_) => views.gpu(self.empty_views[empty]),
+            PageRef::None => views.gpu(self.empty_views[empty]),
+            PageRef::Layer(index) => self.layers.textures.get(index).map_or(views.gpu(self.empty_views[empty]), |t| views.gpu(t.shader_view)),
             PageRef::Target(index) => self.targets.frame_views[index],
             PageRef::Page(index) => views.gpu(self.pages[index].view),
         };
-        self.timing.begin(slot, &cmd, rf_trace::site!("gpu.ui_pass"));
         unsafe {
-            gpu.transition(&cmd, target.texture, target.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-            cmd.OMSetRenderTargets(1, &target.view, 0, null());
-            cmd.ClearRenderTargetView(target.view, &premultiplied_rgba(clear), 0, null());
-            cmd.RSSetViewports(1, &viewport);
-            cmd.RSSetScissorRects(1, &area);
             // a render target's own renderer may have set other heaps
             cmd.SetDescriptorHeaps(1, &views.raw());
             cmd.SetGraphicsRootSignature(self.root_signature.as_ptr());
             cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             cmd.IASetVertexBuffers(0, 1, &vertices);
-            cmd.SetGraphicsRoot32BitConstants(ROOT_CONSTANTS, 2, size.as_ptr() as *const c_void, 0);
             cmd.SetGraphicsRootShaderResourceView(ROOT_CLIPS, s.clips.address);
-            // what is bound now: the mask and the color texture
-            let mut bound = [D3D12_GPU_DESCRIPTOR_HANDLE { ptr: u64::MAX }; 2];
-            for draw in draws(frame.batches).filter(|d| !matches!(d.pipeline, PipelineKind::Effects | PipelineKind::Replace)) {
-                if draw.bind_pipeline {
-                    cmd.SetPipelineState(pipelines[draw.pipeline as usize]);
+        }
+        // The steps of the frame, in order. Without effect layers there is
+        // one: all batches into the target.
+        let effects = frame.steps.len() > 1;
+        if effects {
+            self.timing.begin(slot, &cmd, rf_trace::site!("gpu.layers"));
+        }
+        for step in frame.steps {
+            let (to, first, count, clear_to, size) = match *step {
+                Step::Copy { from, to, rect, at } => {
+                    layers::copy(&gpu, &cmd, &self.layers.textures, from, to, rect, at);
+                    continue;
                 }
-                for (i, (page, root)) in [(draw.mask, ROOT_MASK), (draw.color, ROOT_COLOR)].into_iter().enumerate() {
-                    let view = view_of(page, i);
-                    if bound[i] != view {
-                        cmd.SetGraphicsRootDescriptorTable(root, view);
-                        bound[i] = view;
+                Step::Draw { target, first, count, clear, size } => (target, first, count, clear, size),
+            };
+            // where the step draws: the texture, its view, the state it is in before and after, its pipelines
+            let (texture, view, state, pipelines) = match to {
+                None => {
+                    if effects {
+                        self.timing.end(slot, &cmd);
                     }
+                    self.timing.begin(slot, &cmd, rf_trace::site!("gpu.ui_pass"));
+                    (target.texture, target.view, target.state, &pipelines[0])
                 }
-                cmd.DrawInstanced(4, draw.count, 0, draw.first);
+                Some(pool_slot) => {
+                    let Some(pool) = self.layers.textures.get(pool_slot as usize) else { continue };
+                    (pool.texture.as_ptr(), self.target_views.cpu(pool.target_view), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &pipelines[1])
+                }
+            };
+            let (viewport, area) = full_area(size[0], size[1]);
+            let size = [size[0] as f32, size[1] as f32];
+            unsafe {
+                gpu.transition(&cmd, texture, state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                cmd.OMSetRenderTargets(1, &view, 0, null());
+                if let Some(color) = clear_color(clear_to, clear) {
+                    cmd.ClearRenderTargetView(view, &color, 0, null());
+                }
+                cmd.RSSetViewports(1, &viewport);
+                cmd.RSSetScissorRects(1, &area);
+                cmd.SetGraphicsRoot32BitConstants(ROOT_CONSTANTS, 2, size.as_ptr() as *const c_void, 0);
+                // what is bound now: the mask and the color texture. A
+                // texture cannot be bound while it is drawn into, so each
+                // step binds its textures anew.
+                let mut bound = [D3D12_GPU_DESCRIPTOR_HANDLE { ptr: u64::MAX }; 2];
+                for draw in draws(&frame.batches[first as usize..(first + count) as usize]) {
+                    if draw.bind_pipeline {
+                        cmd.SetPipelineState(pipelines[draw.pipeline as usize]);
+                    }
+                    for (i, (page, root)) in [(draw.mask, ROOT_MASK), (draw.color, ROOT_COLOR)].into_iter().enumerate() {
+                        let view = view_of(page, i);
+                        if bound[i] != view {
+                            cmd.SetGraphicsRootDescriptorTable(root, view);
+                            bound[i] = view;
+                        }
+                    }
+                    cmd.DrawInstanced(4, draw.count, 0, draw.first);
+                }
+                gpu.transition(&cmd, texture, D3D12_RESOURCE_STATE_RENDER_TARGET, state);
             }
-            gpu.transition(&cmd, target.texture, D3D12_RESOURCE_STATE_RENDER_TARGET, target.state);
         }
         self.timing.end(slot, &cmd);
         Ok((atlas_bytes, target_fills))
@@ -542,13 +586,10 @@ impl D3d12Renderer {
             return Ok(p.as_ptr());
         }
         let source: &Shader = match kind {
-            // M3b: the shaders of this backend do not know perspective yet
-            // (`Clip::perspective`, a negative `Clip::radius`): what is inside a
-            // `PushTransform3d` with perspective is drawn with its 2D part only.
-            // M3: the effect shaders
-            PipelineKind::Plain | PipelineKind::Effects | PipelineKind::Replace => &shaders::UI_PIXEL,
+            PipelineKind::Plain => &shaders::UI_PIXEL,
             PipelineKind::Transforms => &shaders::UI_PIXEL_TRANSFORMS,
             PipelineKind::Lcd => &shaders::UI_PIXEL_LCD,
+            PipelineKind::Effects | PipelineKind::Replace => &shaders::UI_PIXEL_EFFECTS,
         };
         if self.pixel_shaders[kind as usize].is_none() {
             self.pixel_shaders[kind as usize] = Some(source.bytecode(self.gpu.debug)?);
@@ -573,11 +614,16 @@ impl D3d12Renderer {
             element(c"CLIPKIND", 0, DXGI_FORMAT_R32G32_UINT, offset_of!(Instance, clip)), // clip, kind
             element(c"UV", 0, DXGI_FORMAT_R16G16_UINT, offset_of!(Instance, uv)),
         ];
+        let mut blend = blend_state(kind == PipelineKind::Lcd);
+        if kind == PipelineKind::Replace {
+            // the instance writes the final pixel
+            blend.RenderTarget[0].BlendEnable = 0;
+        }
         let mut desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
             pRootSignature: self.root_signature.as_ptr(),
             VS: bytecode(&self.vertex_shader),
             PS: bytecode(pixel_shader),
-            BlendState: blend_state(kind == PipelineKind::Lcd),
+            BlendState: blend,
             SampleMask: u32::MAX,
             RasterizerState: rasterizer_state(false),
             InputLayout: D3D12_INPUT_LAYOUT_DESC { pInputElementDescs: elements.as_ptr(), NumElements: elements.len() as u32 },

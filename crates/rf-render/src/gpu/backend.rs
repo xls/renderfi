@@ -8,7 +8,7 @@
 //!
 //! A backend (rf-vulkan, rf-metal, rf-d3d12) keeps only the calls into its API.
 
-use super::{Atlas, Batch, BuildStats, Clip, EVERYTHING, Effect, Frame, Instance, LAYER_PAGE, LayerTexture, NO_PAGE, Page, TARGET_PAGE, TargetRenderer};
+use super::{Atlas, Batch, BuildStats, Clear, Clip, EVERYTHING, Effect, Frame, Instance, LAYER_PAGE, LayerTexture, NO_PAGE, Page, Step, TARGET_PAGE, TargetRenderer};
 use crate::Surface;
 use rf_trace::{Lane, LaneKind, Site};
 use std::time::Instant;
@@ -116,6 +116,8 @@ impl PipelineKind {
     pub const LAZY: [PipelineKind; 4] = [PipelineKind::Transforms, PipelineKind::Lcd, PipelineKind::Effects, PipelineKind::Replace];
     /// How many kinds there are (`kind as usize` is below this).
     pub const COUNT: usize = 5;
+    /// Every kind, in the order of `kind as usize`.
+    pub const ALL: [PipelineKind; PipelineKind::COUNT] = [PipelineKind::Plain, PipelineKind::Transforms, PipelineKind::Lcd, PipelineKind::Effects, PipelineKind::Replace];
 
     /// The builder never sets `lcd` and `transformed` on one batch.
     pub fn of(batch: &Batch) -> PipelineKind {
@@ -126,6 +128,34 @@ impl PipelineKind {
             (_, false, true) => PipelineKind::Transforms,
             (_, false, false) => PipelineKind::Plain,
         }
+    }
+}
+
+/// The pipelines the steps of `frame` need, by `kind as usize`: `[0]` for
+/// the steps into the frame's target, `[1]` for the steps into pool
+/// textures (which have the offscreen format). The plain pipeline for the
+/// frame's target is always among them.
+pub fn pipelines_needed(frame: &Frame) -> [[bool; PipelineKind::COUNT]; 2] {
+    let mut needed = [[false; PipelineKind::COUNT]; 2];
+    needed[0][PipelineKind::Plain as usize] = true;
+    for step in frame.steps {
+        if let Step::Draw { target, first, count, .. } = *step {
+            for batch in &frame.batches[first as usize..(first + count) as usize] {
+                needed[target.is_some() as usize][PipelineKind::of(batch) as usize] |= batch.count > 0;
+            }
+        }
+    }
+    needed
+}
+
+/// The color a step's target is cleared to, premultiplied r g b a.
+/// `None`: keep what the target holds. `frame_clear` is the frame's clear
+/// color, straight alpha 0xAARRGGBB.
+pub fn clear_color(clear: Clear, frame_clear: u32) -> Option<[f32; 4]> {
+    match clear {
+        Clear::Load => None,
+        Clear::Transparent => Some([0.0; 4]),
+        Clear::Frame => Some(premultiplied_rgba(frame_clear)),
     }
 }
 
@@ -526,6 +556,11 @@ impl<T> LayerTextures<T> {
             }
         }
         Ok(())
+    }
+
+    /// True when no slot has a texture.
+    pub fn is_empty(&self) -> bool {
+        self.textures.iter().all(|t| t.is_none())
     }
 
     /// The texture of `slot`.

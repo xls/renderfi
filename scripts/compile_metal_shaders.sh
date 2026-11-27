@@ -4,7 +4,7 @@
 # file in shaders/msl/.
 #
 # This step is optional. Without the .metallib files rf-metal compiles the
-# MSL sources when the renderer starts. With all four files present the next
+# MSL sources when the renderer starts. With all five files present the next
 # `cargo build` puts them into the program instead (crates/rf-metal/build.rs)
 # and nothing is compiled at run time. Delete them to go back.
 #
@@ -24,6 +24,7 @@ compile() {
 compile ui.metal ui.metallib ""
 # the variants of the UI shaders (see the head of ui.metal)
 compile ui.metal ui.transform.metallib -DTRANSFORMS
+compile ui.metal ui.effects.metallib -DEFFECTS
 compile ui.metal ui.lcd.metallib -DLCD
 compile mesh3d.metal mesh3d.metallib ""
 ls -l ./*.metallib

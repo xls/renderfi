@@ -36,7 +36,7 @@ pub struct Shader {
     pub source: &'static str,
     /// The compiler's target profile.
     pub target: &'static CStr,
-    /// The variant: names that are defined (`TRANSFORMS`, `LCD`).
+    /// The variant: names that are defined (`TRANSFORMS`, `EFFECTS`, `LCD`).
     pub defines: &'static [&'static CStr],
     #[cfg(feature = "precompiled-shaders")]
     bytecode: &'static [u8],
@@ -64,6 +64,8 @@ pub static UI_VERTEX: Shader = shader!("ui.vs", "ui.vs.hlsl", c"vs_5_0", []);
 pub static UI_PIXEL: Shader = shader!("ui.ps", "ui.ps.hlsl", c"ps_5_0", []);
 /// For batches with a transform (`PipelineKind::Transforms`).
 pub static UI_PIXEL_TRANSFORMS: Shader = shader!("ui.transforms.ps", "ui.ps.hlsl", c"ps_5_0", [c"TRANSFORMS"]);
+/// For batches of effect instances (`PipelineKind::Effects` and `Replace`).
+pub static UI_PIXEL_EFFECTS: Shader = shader!("ui.effects.ps", "ui.ps.hlsl", c"ps_5_0", [c"EFFECTS"]);
 /// For batches with LCD text (`PipelineKind::Lcd`).
 pub static UI_PIXEL_LCD: Shader = shader!("ui.lcd.ps", "ui.ps.hlsl", c"ps_5_0", [c"LCD"]);
 pub static MESH_VERTEX: Shader = shader!("mesh3d.vs", "mesh3d.vs.hlsl", c"vs_5_0", []);

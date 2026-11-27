@@ -65,6 +65,7 @@ impl Mesh3d {
             fragment: "mesh3d_fragment",
             format: TARGET_FORMAT,
             lcd: false,
+            blend: true,
             samples: SAMPLES,
             depth_format: Some(FORMAT_DEPTH32),
         };
@@ -118,7 +119,7 @@ impl Mesh3d {
         unsafe {
             // The samples are averaged into the target's texture at the end
             // of the pass; the multisampled images themselves are not kept.
-            let descriptor = mtl::color_pass(color, premultiplied_rgba(scene.clear).into(), Some(pass.texture));
+            let descriptor = mtl::color_pass(color, Some(premultiplied_rgba(scene.clear).into()), Some(pass.texture));
             let depth_attachment = msg![Id: descriptor, "depthAttachment"];
             msg![(): depth_attachment, "setTexture:", depth => Id];
             msg![(): depth_attachment, "setLoadAction:", LOAD_CLEAR => usize];

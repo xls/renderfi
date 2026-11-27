@@ -25,7 +25,7 @@ compile() {
     fi
 }
 # as Direct3D sees them: no VULKAN_CHECK
-for variant in "" -DTRANSFORMS -DLCD; do
+for variant in "" -DTRANSFORMS -DEFFECTS -DLCD; do
     glslangValidator -D -V --quiet -S frag -e main $variant hlsl/ui.ps.hlsl -o "$out/d3d.spv"
 done
 glslangValidator -D -V --quiet -S vert -e main hlsl/ui.vs.hlsl -o "$out/d3d.spv"
@@ -37,6 +37,7 @@ compile vert ui.vs.hlsl ui.vert.spv ""
 compile frag ui.ps.hlsl ui.frag.spv -DLCD
 compile frag ui.ps.hlsl ui.plain.frag.spv ""
 compile frag ui.ps.hlsl ui.transform.frag.spv -DTRANSFORMS
+compile frag ui.ps.hlsl ui.effects.frag.spv -DEFFECTS
 compile vert mesh3d.vs.hlsl mesh3d.vert.spv ""
 compile frag mesh3d.ps.hlsl mesh3d.frag.spv ""
 echo "HLSL: all variants compile"
@@ -46,7 +47,7 @@ if [ "${1:-}" = "--run" ]; then
     mkdir "$keep"
     cp ./*.spv "$keep/"
     trap 'cp "$keep"/*.spv . ; rm -rf "$out"' EXIT
-    for f in ui.vert.spv ui.frag.spv ui.transform.frag.spv mesh3d.vert.spv mesh3d.frag.spv; do
+    for f in ui.vert.spv ui.frag.spv ui.transform.frag.spv ui.effects.frag.spv mesh3d.vert.spv mesh3d.frag.spv; do
         cp "$out/$f" "$f"
     done
     (cd .. && cargo test --release -p rf-vulkan)
