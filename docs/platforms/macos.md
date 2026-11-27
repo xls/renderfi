@@ -25,7 +25,7 @@ You need:
 - Rust 1.90 or later (`rustup`).
 
 ```sh
-git submodule update --init          # fatmap, the CPU rasterizer (C)
+sh scripts/bootstrap.sh              # fatmap, the CPU rasterizer (C)
 cargo build --release                # everything
 
 cargo run --release -p rf-platform --example window   # raw window, prints every event
@@ -423,7 +423,7 @@ and there is no vsync switch. It is **not tested and not even type-checked**
 ### Test checklist (on a Mac)
 
 Needs: Rust, Xcode's command line tools (the C compiler for fatmap), and
-`git submodule update --init`.
+`sh scripts/bootstrap.sh` (once, to clone fatmap).
 
 1. **It builds and links.**
    `cargo build --release -p rf-metal --all-targets`
