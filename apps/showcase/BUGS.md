@@ -12,9 +12,9 @@ Status: **fixed** (the commit), or **open** (why).
 
 | # | bug | status |
 |---|---|---|
-| 1 | Accordion: the first item opens too far, then shrinks back | **open**. Not seen headless: the heights only grow and land on the measured end (test `the_accordion_opens_without_overshoot`, also with the system fonts). Needs a look in the window (GPU, frame clock). |
+| 1 | Accordion: the first item opens too far, then shrinks back | **open**. The arrow is now an `svg` node whose picture comes from the CSS `icon` property (skinnable; the skinning guide says so). Not seen headless: the heights only grow and land on the measured end (test `the_accordion_opens_without_overshoot`, also with the system fonts). Needs a look in the window (GPU, frame clock). |
 | 2 | Box properties: the radius tile shows a round ring around a square box | **fixed** (c82b0dc5). Not the shadow ring: the tile's own 1px border, with radius 55, around an inner box that was not clipped. Browsers draw the same; the tile now clips its inside (`overflow: hidden`). |
-| 3 | Font size: the text aliases while its size animates | **open**. Plan: draw text unhinted on a subpixel grid while its layout animates, sharp at rest. |
+| 3 | Font size: the text aliases while its size animates | **fixed** (the commit 'Text that moves or grows is drawn off the pixel grid'): while a node's layout animates (font-size, width, ...), it and what is in it are drawn off the pixel grid: boxes are not snapped, text is unhinted and placed on quarter pixels in both directions. At rest, sharp and hinted again. The glyph cache keys gain a vertical quarter pixel (at most 4 more variants of a glyph while it moves). |
 | 4 | Every easing: mark the back curves as overshooting on purpose | **fixed** (c82b0dc5) |
 | 5 | Reduced motion stops all CSS animations (the spinners) | **fixed** (merge of the reduced-motion branch). The stop came from the showcase's own rule. Now `@media (prefers-reduced-motion: reduce \| no-preference)` follows `Ui::set_reduced_motion`, and each demo says what it does with less motion. |
 | 6 | Pulse: the ring is not centred on the dot | **fixed** (rf-layout: an absolute child with no insets sits where its flex parent aligns it, CSS Flexbox 4.1) |
@@ -22,7 +22,7 @@ Status: **fixed** (the commit), or **open** (why).
 | 8 | Filtered grid: cards fly around | **fixed** (merge of the layout glide branch): `transition: layout 250ms` glides a node to its new place (paint only); the demo fades cards out in place, then the rest glide. |
 | 9 | Snapping carousel: no mouse drag | **fixed** (merge of the scroll-drag branch): `scroll-drag: mouse` on any scroll container, with fling and snapping, and a 4 px threshold so clicks still work. |
 | 10 | Sticky headers draw over the scroll bar | **fixed** (92af8209): a sticky node without a z-index is drawn in its scroll container, before the bar. |
-| 11 | aspect-ratio: centred text jitters while the box animates | **open**. Same plan as 3: subpixel text while the layout animates. |
+| 11 | aspect-ratio: centred text jitters while the box animates | **fixed** (same commit as 3): this holds for every alignment, since the whole subtree of a node whose layout animates is drawn off the grid. |
 | 12 | Card component: the text is blurry when scaled up | **open**. Headless, the transform is marked still at rest (test `a_transform_at_rest_is_drawn_sharp`), so text goes through the sharp path. Text at scale(1.02) is unhinted, which may be what looks soft. |
 
 ## Found by the game HUD

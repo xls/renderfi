@@ -240,7 +240,8 @@ pub fn check_demo(css: &str, markup: &str) -> Check {
 /// The declarations of a stylesheet that a box can take by itself: the
 /// innermost `{ ... }` blocks, without custom properties, values with
 /// `var()`, and the properties that only some nodes have (`content`) or
-/// that the styling pass checks (`transition`, `animation`).
+/// that the styling pass checks (`transition`, `animation`), and `icon`
+/// (an `svg` node takes it, a box does not).
 fn declarations(css: &str) -> Vec<(String, String)> {
     let mut text = String::new();
     let mut rest = css;
@@ -249,7 +250,7 @@ fn declarations(css: &str) -> Vec<(String, String)> {
         rest = rest[start..].find("*/").map_or("", |end| &rest[start + end + 2..]);
     }
     text.push_str(rest);
-    let skip = ["content", "transition", "animation"];
+    let skip = ["content", "transition", "animation", "icon"];
     let mut out = Vec::new();
     for block in text.split('{').skip(1) {
         let Some(end) = block.find('}') else { continue };
