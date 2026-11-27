@@ -4001,11 +4001,11 @@ impl FrameState {
         let frags = self.local.borrow();
         let frags = frags.frags.get(&id)?;
         // (pieces from a parent it has left, or that has no columns now, are
-        // old; so are they in a text, which lays out what is inside it
-        // itself, also when it has columns)
+        // old; so are they in a text or a widget that places its children,
+        // which lay out what is inside them themselves, columns or not)
         let parent = ctx.node(id)?.parent?;
         let ps = &self.layout_style(parent)?.layout;
-        if ps.display != L::Display::Block || !ps.columns.any() || is_kind(ctx, parent, types.text) {
+        if ps.display != L::Display::Block || !ps.columns.any() || is_kind(ctx, parent, types.text) || self.placing.contains(&parent) {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())

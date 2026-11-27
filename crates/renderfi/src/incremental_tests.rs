@@ -947,10 +947,11 @@ fn a_password_field_gets_a_new_text_while_focused() {
 }
 
 /// A text broken across the columns of a box, then moved into another
-/// text (which has columns too): it is in one piece there. Its old pieces
+/// text or a widget that places its children (both with columns in their
+/// style): it is in one piece there. Its old pieces
 /// could also point past its lines (a panic in `fragmented`).
 #[test]
-fn a_text_moved_into_a_text_leaves_its_column_pieces() {
+fn a_moved_text_leaves_its_column_pieces() {
     same_as_full(&[
         Step::Op(Op::Add { parent: node(1), at: 0, kind: "text", class: "col", word: WORDS[5], made: node(2) }),
         Step::Op(Op::Add { parent: node(1), at: 1, kind: "text", class: "var", word: "two words", made: node(3) }),
@@ -958,6 +959,16 @@ fn a_text_moved_into_a_text_leaves_its_column_pieces() {
         Step::Update,
         Step::Op(Op::Move { n: node(2), to: node(3), at: 0 }),
         Step::Op(Op::Toggle(node(3), "cols3")),
+        Step::Update,
+    ]);
+    // the same into a widget that places its children (with columns in
+    // its style, which it does not use)
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "pile", class: "cols3", word: "", made: node(2) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "box", class: "cols", word: "", made: node(3) }),
+        Step::Op(Op::Add { parent: node(3), at: 0, kind: "text", class: "wide", word: WORDS[4], made: node(4) }),
+        Step::Update,
+        Step::Op(Op::Move { n: node(4), to: node(2), at: 4 }),
         Step::Update,
     ]);
 }
