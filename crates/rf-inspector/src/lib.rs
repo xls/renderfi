@@ -75,7 +75,10 @@
 //! mode (or with `RF_INSPECT` / `RF_INSPECTOR`); off, an event costs one
 //! branch and a frame costs one branch.
 
+mod link;
 mod view;
+
+pub use link::{Ancestor, Link, Local};
 
 pub use rf_inspect::Agent;
 pub use rf_tool::{Hotkey, Mode, OverlayFrame};
@@ -223,7 +226,7 @@ impl Inspector {
 
     /// Show `node` in the inspector: select it, and open the tree down to it.
     pub fn select(&mut self, app: &Ui, node: Option<NodeId>) {
-        self.view.select(app, node);
+        self.view.select_path(node, node.and_then(|n| link::path_in(app, n)));
     }
 
     /// True while the next click in the app picks a node.
@@ -332,7 +335,7 @@ impl Inspector {
             self.place.open = true;
             if self.view.selected.is_none() {
                 let root = app.context().root();
-                self.view.select(app, root);
+                self.view.select_path(root, root.and_then(|n| link::path_in(app, n)));
             }
         }
         self.view.dirty = true;
@@ -348,7 +351,7 @@ impl Inspector {
         self.place.app_redraw |= self.place.mode() == Mode::Overlay;
         self.router.reset();
         self.agent.set_pick_mode(app, false);
-        self.view.end(&mut self.agent, app);
+        self.view.end(&mut Local { agent: &mut self.agent, ui: app });
         let ui = match (self.place.parent, &mut self.own) {
             (None, Some(own)) => own,
             _ => app,
@@ -440,10 +443,10 @@ impl Inspector {
     fn after_input(&mut self, app: &mut Ui, commands: Vec<view::Command>, hovered: Option<String>) {
         // (what the panel did to the app shows in the app's next frame)
         self.place.app_redraw |= self.agent.editing() && !commands.is_empty();
-        if self.view.run(&mut self.agent, &mut self.place, app, commands) {
+        if self.view.run(&mut Local { agent: &mut self.agent, ui: app }, &mut self.place, commands) {
             self.close(app);
         } else {
-            self.view.set_hover(&mut self.agent, app, hovered);
+            self.view.set_hover(&mut Local { agent: &mut self.agent, ui: app }, hovered);
         }
     }
 
@@ -534,9 +537,9 @@ impl Inspector {
             self.view.pick_seen = pick;
             let picked = self.agent.picked();
             // a pick on a part of a native widget selects the part
-            match (picked, self.agent.picked_part()) {
-                (Some(owner), Some(part)) => self.view.select_part(app, owner, part),
-                _ => self.view.select(app, picked),
+            match (picked, self.agent.picked_part().map(str::to_string)) {
+                (Some(owner), Some(part)) => self.view.select_part(&mut Local { agent: &mut self.agent, ui: app }, owner, &part),
+                _ => self.view.select(&mut Local { agent: &mut self.agent, ui: app }, picked),
             }
             self.view.picked(picked, self.agent.picked_part());
             if !self.place.open {
@@ -551,7 +554,7 @@ impl Inspector {
         // the panel's node is gone (a new dock layout): closed, and over the app next time
         if self.place.parent.is_some() && self.outer().is_none_or(|n| app.context().node(n).is_none()) {
             self.place.open = false;
-            self.view.end(&mut self.agent, app);
+            self.view.end(&mut Local { agent: &mut self.agent, ui: app });
             self.view.forget(app);
             self.place.parent = None;
             return app_redraw;
@@ -567,12 +570,12 @@ impl Inspector {
         let due = now - self.refreshed >= REFRESH || now < self.refreshed;
         if self.view.dirty || (versions != self.view.seen && due) {
             self.refreshed = now;
-            self.view.gather(&mut self.agent, app, self.place.parent.is_some());
+            self.view.gather(&mut Local { agent: &mut self.agent, ui: app }, self.place.parent.is_some());
         }
         // a panel of the app: the row under the app's pointer marks its node
         if self.place.parent.is_some() {
             let hovered = self.view.hover_target(app);
-            self.view.set_hover(&mut self.agent, app, hovered);
+            self.view.set_hover(&mut Local { agent: &mut self.agent, ui: app }, hovered);
         }
         let ui = match (self.place.parent, &mut self.own) {
             (None, Some(own)) => {

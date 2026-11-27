@@ -3,7 +3,8 @@
 
 use crate::{ACTION_PREFIX, STYLE};
 use renderfi::{Action, Builder, Error, Input, Modifiers, NodeId, PointerButton, STYLE_CATEGORIES, Ui, atoms};
-use rf_inspect::{Agent, Json, Versions};
+use crate::link::{Ancestor, Link};
+use rf_inspect::{Json, Versions};
 use rf_tool::Placement;
 use std::collections::HashSet;
 
@@ -349,21 +350,28 @@ impl View {
     }
 
     /// Select a node and open the tree down to it.
-    pub fn select(&mut self, app: &Ui, node: Option<NodeId>) {
-        let node = node.filter(|n| app.context().node(*n).is_some());
-        self.selected = node;
+    pub fn select(&mut self, link: &mut dyn Link, node: Option<NodeId>) {
+        let path = node.and_then(|n| link.ancestors(n));
+        self.select_path(node, path);
+    }
+
+    /// Select a node whose path to the root is known ([`Link::ancestors`]):
+    /// `None` when the node is gone.
+    pub fn select_path(&mut self, node: Option<NodeId>, path: Option<Vec<Ancestor>>) {
+        let path = path.unwrap_or_default();
+        self.selected = node.filter(|_| !path.is_empty());
         self.part = None;
-        let mut cur = node;
-        while let Some(n) = cur {
-            if Some(n) != node {
+        for (n, held) in &path {
+            if Some(*n) != node {
                 self.expanded.insert(n.0);
             }
             // a node a part holds shows under the part: the part opens too
-            if let Some((owner, path)) = app.part_holding(n) {
-                self.expanded.insert(owner.0);
-                self.open_part(&format!("{}/{path}", owner.0));
+            if let Some(part) = held {
+                if let Some(owner) = part.split_once('/').and_then(|(o, _)| o.parse::<u64>().ok()) {
+                    self.expanded.insert(owner);
+                }
+                self.open_part(part);
             }
-            cur = app.context().node(n).and_then(|n| n.parent);
         }
         (self.dirty, self.reveal) = (true, true);
     }
@@ -378,14 +386,14 @@ impl View {
     }
 
     /// The panel closes: nothing stays marked in the app.
-    pub fn end(&mut self, agent: &mut Agent, app: &mut Ui) {
+    pub fn end(&mut self, link: &mut dyn Link) {
         (self.hover, self.keep, self.marked) = (None, false, None);
-        let _ = agent.call(app, "Overlay.hideHighlight", &Json::Null);
+        let _ = link.call("Overlay.hideHighlight", &Json::Null);
     }
 
     /// Select a part of `owner` (a part id), and open the tree down to it.
-    pub fn select_part(&mut self, app: &Ui, owner: NodeId, part: &str) {
-        self.select(app, Some(owner));
+    pub fn select_part(&mut self, link: &mut dyn Link, owner: NodeId, part: &str) {
+        self.select(link, Some(owner));
         self.expanded.insert(owner.0);
         // the parts above it in the tree open too
         if let Some(k) = part.rfind('/') {
@@ -449,49 +457,49 @@ impl View {
     }
 
     /// The row under the pointer marks its node in the app.
-    pub fn set_hover(&mut self, agent: &mut Agent, app: &mut Ui, hover: Option<String>) {
+    pub fn set_hover(&mut self, link: &mut dyn Link, hover: Option<String>) {
         self.hover = hover;
-        self.mark(agent, app);
+        self.mark(link);
     }
 
     /// Mark in the app what the panel points at: the hovered row's node,
     /// else the selected node while the overlay is kept on. (While picking,
     /// the pick marks the node under the pointer itself.)
-    fn mark(&mut self, agent: &mut Agent, app: &mut Ui) {
-        if agent.pick_mode() {
+    fn mark(&mut self, link: &mut dyn Link) {
+        if link.pick_mode() {
             self.marked = None;
             return;
         }
         // (while editing, the editor draws the selection itself)
         let chosen = self.part.clone().or(self.selected.map(|n| n.0.to_string()));
-        let want = self.hover.clone().or(chosen.filter(|_| self.keep && !agent.editing()));
+        let want = self.hover.clone().or(chosen.filter(|_| self.keep && !link.editing()));
         if want != self.marked {
             self.marked = want.clone();
             let _ = match want {
                 // a node id is a number, a part id is text
-                Some(id) => agent.call(app, "Overlay.highlightNode", &obj(&[("nodeId", id.parse::<u64>().map_or_else(|_| Json::from(id.as_str()), Json::from))])),
-                None => agent.call(app, "Overlay.hideHighlight", &Json::Null),
+                Some(id) => link.call("Overlay.highlightNode", &obj(&[("nodeId", id.parse::<u64>().map_or_else(|_| Json::from(id.as_str()), Json::from))])),
+                None => link.call("Overlay.hideHighlight", &Json::Null),
             };
         }
     }
 
     /// Do what the user asked for. Everything that touches the app is a
     /// call of the protocol. Returns true when the panel should close.
-    pub fn run(&mut self, agent: &mut Agent, place: &mut Placement, app: &mut Ui, commands: Vec<Command>) -> bool {
+    pub fn run(&mut self, link: &mut dyn Link, place: &mut Placement, commands: Vec<Command>) -> bool {
         let mut close = false;
         for c in commands {
             self.dirty = true;
             if c.event != "drag" {
                 self.flash = None;
             }
-            if agent.editing() && self.run_edit(agent, place, app, &c) {
+            if link.editing() && self.run_edit(link, place, &c) {
                 continue;
             }
             match (c.name.as_str(), c.target, c.event) {
                 ("close", _, "click") => close = true,
                 ("edit", _, "click") => {
-                    let on = !agent.editing();
-                    let _ = agent.call(app, if on { "Editor.enable" } else { "Editor.disable" }, &Json::Null);
+                    let on = !link.editing();
+                    let _ = link.call(if on { "Editor.enable" } else { "Editor.disable" }, &Json::Null);
                     if !on && self.tab == Tab::Palette {
                         self.tab = Tab::Styles;
                     }
@@ -499,11 +507,11 @@ impl View {
                 ("detach", _, "click") => place.detach(),
                 ("dock", _, "click") => place.ask_panel(),
                 ("pick", _, "click") => {
-                    let on = !agent.pick_mode();
-                    agent.set_pick_mode(app, on);
+                    let on = !link.pick_mode();
+                    link.set_pick_mode(on);
                     self.marked = None;
                 }
-                ("do", Some(Ref::Select(node)), "click") => self.select(app, Some(NodeId(node))),
+                ("do", Some(Ref::Select(node)), "click") => self.select(link, Some(NodeId(node))),
                 ("do", Some(Ref::Toggle(node)), "click") => {
                     if !self.expanded.remove(&node) {
                         self.expanded.insert(node);
@@ -511,7 +519,7 @@ impl View {
                 }
                 ("do", Some(Ref::SelectPart(id)), "click") => {
                     if let Some(owner) = id.split_once('/').and_then(|(n, _)| n.parse().ok()) {
-                        self.select_part(app, NodeId(owner), &id);
+                        self.select_part(link, NodeId(owner), &id);
                     }
                 }
                 ("do", Some(Ref::TogglePart(id)), "click") => {
@@ -525,7 +533,7 @@ impl View {
                         self.typing = Some((field, c.text));
                         continue;
                     }
-                    let set = agent.call(app, "Renderfi.setPartProperty", &obj(&[("partId", part.as_str().into()), ("name", name.as_str().into()), ("value", c.text.trim().into())]));
+                    let set = link.call("Renderfi.setPartProperty", &obj(&[("partId", part.as_str().into()), ("name", name.as_str().into()), ("value", c.text.trim().into())]));
                     (self.typing, self.bad) = match set {
                         Ok(_) => (None, None),
                         Err(e) => {
@@ -536,11 +544,11 @@ impl View {
                 }
                 ("do", Some(Ref::Tab(tab)), "click") => self.tab = tab,
                 ("do", Some(Ref::Check { style, name, disabled }), "click") => {
-                    let _ = agent.call(app, "CSS.toggleProperty", &obj(&[("styleId", style.into()), ("name", name.into()), ("disabled", (!disabled).into())]));
+                    let _ = link.call("CSS.toggleProperty", &obj(&[("styleId", style.into()), ("name", name.into()), ("disabled", (!disabled).into())]));
                 }
                 ("do", Some(field @ Ref::Value { .. }), "change") => {
                     let Ref::Value { style, name, important } = &field else { unreachable!() };
-                    let set = agent.call(app, "CSS.setProperty", &obj(&[("styleId", style.as_str().into()), ("name", name.as_str().into()), ("value", c.text.trim().into()), ("important", (*important).into())]));
+                    let set = link.call("CSS.setProperty", &obj(&[("styleId", style.as_str().into()), ("name", name.as_str().into()), ("value", c.text.trim().into()), ("important", (*important).into())]));
                     self.bad = set.is_err().then(|| field.clone());
                     self.typing = Some((field, c.text));
                 }
@@ -552,7 +560,7 @@ impl View {
                     }
                     // "name: value" (a ';' at the end is fine)
                     let set = match c.text.trim().trim_end_matches(';').split_once(':') {
-                        Some((name, value)) => agent.call(app, "CSS.setProperty", &obj(&[("styleId", style.as_str().into()), ("name", name.trim().into()), ("value", value.trim().into())])).map(drop).map_err(|e| e.message),
+                        Some((name, value)) => link.call("CSS.setProperty", &obj(&[("styleId", style.as_str().into()), ("name", name.trim().into()), ("value", value.trim().into())])).map(drop).map_err(|e| e.message),
                         None => Err("write a name, a colon and a value".into()),
                     };
                     (self.typing, self.bad) = match set {
@@ -566,7 +574,7 @@ impl View {
                         self.typing = Some((field, c.text));
                         continue;
                     }
-                    let set = agent.call(app, "Renderfi.setProperty", &obj(&[("nodeId", (*node).into()), ("name", name.as_str().into()), ("value", c.text.as_str().into())]));
+                    let set = link.call("Renderfi.setProperty", &obj(&[("nodeId", (*node).into()), ("name", name.as_str().into()), ("value", c.text.as_str().into())]));
                     (self.typing, self.bad) = match set {
                         Ok(done) => {
                             self.flash = done.get("warning").as_str().map(str::to_string);
@@ -576,14 +584,14 @@ impl View {
                     };
                 }
                 ("do", Some(Ref::Revert(edit)), "click") => {
-                    let _ = agent.call(app, "CSS.revertEdit", &obj(&[("editId", edit.into())]));
+                    let _ = link.call("CSS.revertEdit", &obj(&[("editId", edit.into())]));
                 }
                 ("do", Some(Ref::RevertAll), "click") => {
-                    let _ = agent.call(app, "CSS.revertAll", &Json::Null);
+                    let _ = link.call("CSS.revertAll", &Json::Null);
                 }
                 ("do", Some(Ref::KeepOverlay), "click") => {
                     self.keep = !self.keep;
-                    self.mark(agent, app);
+                    self.mark(link);
                 }
                 // ---- translations ----
                 ("do", Some(Ref::OwnText { node, name }), "click") => {
@@ -593,7 +601,7 @@ impl View {
                         _ => self.data.get("properties").items().iter().find(|p| p.get("name").as_str() == Some(name.as_str())).map(|p| text_of(p.get("keyed").get("template")).to_string()).unwrap_or_default(),
                     };
                     let params = obj(&[("nodeId", node.into()), ("name", name.as_str().into()), ("value", text.into()), ("thisNode", true.into())]);
-                    if let Err(e) = agent.call(app, "DOM.setAttributeValue", &params) {
+                    if let Err(e) = link.call("DOM.setAttributeValue", &params) {
                         self.flash = Some(e.message);
                     }
                     self.typing = None;
@@ -601,7 +609,7 @@ impl View {
                 ("do", Some(Ref::LangMenu), "click") => self.lang_open = !self.lang_open,
                 ("do", Some(Ref::UseLang(code)), "click") => {
                     let code = if code.is_empty() { Json::Null } else { code.into() };
-                    if let Err(e) = agent.call(app, "Language.setLanguage", &obj(&[("code", code)])) {
+                    if let Err(e) = link.call("Language.setLanguage", &obj(&[("code", code)])) {
                         self.flash = Some(e.message);
                     }
                     self.lang_open = false;
@@ -613,7 +621,7 @@ impl View {
                         self.typing = Some((field, c.text));
                         continue;
                     }
-                    let set = agent.call(app, "Language.setTranslation", &obj(&[("key", key.as_str().into()), ("text", c.text.as_str().into()), ("code", code.as_str().into())]));
+                    let set = link.call("Language.setTranslation", &obj(&[("key", key.as_str().into()), ("text", c.text.as_str().into()), ("code", code.as_str().into())]));
                     (self.typing, self.bad) = match set {
                         Ok(done) => {
                             self.flash = done.get("warning").as_str().map(str::to_string);
@@ -638,8 +646,8 @@ impl View {
     }
 
     /// An editor call: what it answers, or `None` with the reason on show.
-    fn edit_call(&mut self, agent: &mut Agent, app: &mut Ui, method: &str, params: &[(&str, Json)]) -> Option<Json> {
-        match agent.call(app, method, &obj(params)) {
+    fn edit_call(&mut self, link: &mut dyn Link, method: &str, params: &[(&str, Json)]) -> Option<Json> {
+        match link.call(method, &obj(params)) {
             Ok(j) => {
                 // (the change was made, but something may be lost: a placeholder)
                 if let Some(warning) = j.get("warning").as_str() {
@@ -673,7 +681,7 @@ impl View {
 
     /// What the user did in the panel while the layout editor is on.
     /// False: the command is not the editor's.
-    fn run_edit(&mut self, agent: &mut Agent, place: &Placement, app: &mut Ui, c: &Command) -> bool {
+    fn run_edit(&mut self, link: &mut dyn Link, place: &Placement, c: &Command) -> bool {
         let text = c.text.trim();
         match (c.name.as_str(), c.target.clone(), c.event) {
             // the tree: a click selects in the editor (Shift and Ctrl add), a drag moves
@@ -683,8 +691,8 @@ impl View {
                     Some(k) => drop(nodes.remove(k)),
                     None => nodes.push(node.into()),
                 }
-                self.edit_call(agent, app, "Editor.select", &[("nodeIds", Json::Arr(nodes))]);
-                self.select(app, Some(NodeId(node)));
+                self.edit_call(link, "Editor.select", &[("nodeIds", Json::Arr(nodes))]);
+                self.select(link, Some(NodeId(node)));
             }
             ("do", Some(Ref::Select(_)), "drag-start" | "drag") => {
                 let now = c.over_row.map(|(row, part)| (row, drop_part(part)));
@@ -705,18 +713,18 @@ impl View {
                     _ => (row, None),
                 };
                 let method = if c.mods.ctrl { "DOM.copyTo" } else { "DOM.moveTo" };
-                self.edit_call(agent, app, method, &[("nodeIds", Json::Arr(nodes)), ("targetNodeId", target.into()), ("insertBeforeNodeId", before.unwrap_or(0).into())]);
+                self.edit_call(link, method, &[("nodeIds", Json::Arr(nodes)), ("targetNodeId", target.into()), ("insertBeforeNodeId", before.unwrap_or(0).into())]);
                 self.expanded.insert(target);
             }
             ("do", Some(Ref::Op(op)), "click") => {
                 let nodes = Json::Arr(self.edit_selection());
                 match op {
-                    "delete" => self.edit_call(agent, app, "DOM.removeNode", &[("nodeIds", nodes)]),
-                    "duplicate" => self.edit_call(agent, app, "Editor.duplicate", &[]),
-                    "unwrap" => self.edit_call(agent, app, "DOM.unwrapNode", &[("nodeId", nodes.items().first().cloned().unwrap_or_default())]),
-                    "wrap-row" | "wrap-column" | "wrap-grid" => self.edit_call(agent, app, "DOM.wrapNodes", &[("nodeIds", nodes), ("container", op.trim_start_matches("wrap-").into())]),
+                    "delete" => self.edit_call(link, "DOM.removeNode", &[("nodeIds", nodes)]),
+                    "duplicate" => self.edit_call(link, "Editor.duplicate", &[]),
+                    "unwrap" => self.edit_call(link, "DOM.unwrapNode", &[("nodeId", nodes.items().first().cloned().unwrap_or_default())]),
+                    "wrap-row" | "wrap-column" | "wrap-grid" => self.edit_call(link, "DOM.wrapNodes", &[("nodeIds", nodes), ("container", op.trim_start_matches("wrap-").into())]),
                     "save" => {
-                        let saved = self.edit_call(agent, app, "Editor.save", &[]);
+                        let saved = self.edit_call(link, "Editor.save", &[]);
                         // what could not be written, and why
                         let skipped: Vec<String> = saved.iter().flat_map(|j| j.get("skipped").items()).map(|k| format!("{} {}", text_of(k.get("file")), text_of(k.get("reason")))).collect();
                         if !skipped.is_empty() {
@@ -724,9 +732,9 @@ impl View {
                         }
                         saved
                     }
-                    "revert" => self.edit_call(agent, app, "Editor.revert", &[]),
-                    "undo" => self.edit_call(agent, app, "Editor.undo", &[]),
-                    "redo" => self.edit_call(agent, app, "Editor.redo", &[]),
+                    "revert" => self.edit_call(link, "Editor.revert", &[]),
+                    "undo" => self.edit_call(link, "Editor.undo", &[]),
+                    "redo" => self.edit_call(link, "Editor.redo", &[]),
                     _ => None,
                 };
             }
@@ -736,7 +744,7 @@ impl View {
                     self.typing = Some((field, c.text.clone()));
                     return true;
                 }
-                let set = if text.is_empty() { self.edit_call(agent, app, "DOM.removeAttribute", &[("nodeId", (*node).into()), ("name", name.as_str().into())]) } else { self.edit_call(agent, app, "DOM.setAttributeValue", &[("nodeId", (*node).into()), ("name", name.as_str().into()), ("value", text.into())]) };
+                let set = if text.is_empty() { self.edit_call(link, "DOM.removeAttribute", &[("nodeId", (*node).into()), ("name", name.as_str().into())]) } else { self.edit_call(link, "DOM.setAttributeValue", &[("nodeId", (*node).into()), ("name", name.as_str().into()), ("value", text.into())]) };
                 (self.typing, self.bad) = match set {
                     Some(_) => (None, None),
                     None => (Some((field.clone(), c.text.clone())), Some(field)),
@@ -744,15 +752,15 @@ impl View {
             }
             ("do", Some(Ref::AttrSet { node, name, value }), "click") => {
                 match value {
-                    Some(v) => self.edit_call(agent, app, "DOM.setAttributeValue", &[("nodeId", node.into()), ("name", name.into()), ("value", v.into())]),
-                    None => self.edit_call(agent, app, "DOM.removeAttribute", &[("nodeId", node.into()), ("name", name.into())]),
+                    Some(v) => self.edit_call(link, "DOM.setAttributeValue", &[("nodeId", node.into()), ("name", name.into()), ("value", v.into())]),
+                    None => self.edit_call(link, "DOM.removeAttribute", &[("nodeId", node.into()), ("name", name.into())]),
                 };
             }
             ("do", Some(Ref::Classes { node, classes }), "click") => {
                 if classes.is_empty() {
-                    self.edit_call(agent, app, "DOM.removeAttribute", &[("nodeId", node.into()), ("name", "class".into())]);
+                    self.edit_call(link, "DOM.removeAttribute", &[("nodeId", node.into()), ("name", "class".into())]);
                 } else {
-                    self.edit_call(agent, app, "DOM.setAttributeValue", &[("nodeId", node.into()), ("name", "class".into()), ("value", classes.into())]);
+                    self.edit_call(link, "DOM.setAttributeValue", &[("nodeId", node.into()), ("name", "class".into()), ("value", classes.into())]);
                 }
             }
             ("do", Some(field @ (Ref::ClassAdd { .. } | Ref::Extract { .. } | Ref::Component { .. } | Ref::Export { .. })), event @ ("change" | "submit")) => {
@@ -761,19 +769,19 @@ impl View {
                     return true;
                 }
                 let done = match &field {
-                    Ref::ClassAdd { node, classes } => self.edit_call(agent, app, "DOM.setAttributeValue", &[("nodeId", (*node).into()), ("name", "class".into()), ("value", format!("{classes} {text}").trim().into())]),
-                    Ref::Extract { node } => self.edit_call(agent, app, "CSS.extractClass", &[("nodeId", (*node).into()), ("className", text.trim_start_matches('.').into())]),
+                    Ref::ClassAdd { node, classes } => self.edit_call(link, "DOM.setAttributeValue", &[("nodeId", (*node).into()), ("name", "class".into()), ("value", format!("{classes} {text}").trim().into())]),
+                    Ref::Extract { node } => self.edit_call(link, "CSS.extractClass", &[("nodeId", (*node).into()), ("className", text.trim_start_matches('.').into())]),
                     Ref::Component { node } => {
                         // "name", then the attributes that stay settable per instance
                         let mut words = text.split_whitespace();
                         let name = words.next().unwrap_or_default();
-                        let made = self.edit_call(agent, app, "Editor.saveAsComponent", &[("nodeId", (*node).into()), ("name", name.into()), ("props", Json::arr(words))]);
+                        let made = self.edit_call(link, "Editor.saveAsComponent", &[("nodeId", (*node).into()), ("name", name.into()), ("props", Json::arr(words))]);
                         if let Some(n) = made.as_ref().and_then(|j| j.get("nodeId").as_u64()) {
-                            self.select(app, Some(NodeId(n)));
+                            self.select(link, Some(NodeId(n)));
                         }
                         made
                     }
-                    Ref::Export { file } => self.edit_call(agent, app, "Editor.export", &[("file", file.as_str().into()), ("path", text.into())]),
+                    Ref::Export { file } => self.edit_call(link, "Editor.export", &[("file", file.as_str().into()), ("path", text.into())]),
                     _ => None,
                 };
                 (self.typing, self.bad) = match done {
@@ -784,29 +792,29 @@ impl View {
             // the palette: a click arms an entry (the next click in the app places it); a drag carries it into the app
             ("do", Some(Ref::Palette(markup)), "click") => {
                 if self.state.get("inserting").as_str() == Some(markup.as_str()) {
-                    self.edit_call(agent, app, "Editor.cancel", &[]);
+                    self.edit_call(link, "Editor.cancel", &[]);
                 } else {
-                    self.edit_call(agent, app, "Editor.beginInsert", &[("markup", markup.into())]);
+                    self.edit_call(link, "Editor.beginInsert", &[("markup", markup.into())]);
                 }
             }
-            ("do", Some(Ref::Palette(markup)), "drag-start") => drop(self.edit_call(agent, app, "Editor.beginInsert", &[("markup", markup.into())])),
+            ("do", Some(Ref::Palette(markup)), "drag-start") => drop(self.edit_call(link, "Editor.beginInsert", &[("markup", markup.into())])),
             ("do", Some(Ref::Palette(_)), event @ ("drag" | "drag-end")) => {
                 // (its own window has its own coordinates: there only the click works)
                 let (x, y) = c.at;
                 if c.over_panel || place.mode() == rf_tool::Mode::Window {
                     if event == "drag-end" {
-                        self.edit_call(agent, app, "Editor.cancel", &[]);
+                        self.edit_call(link, "Editor.cancel", &[]);
                     }
                 } else {
-                    agent.edit_event(app, &Input::PointerMove { x, y });
+                    link.edit_event(&Input::PointerMove { x, y });
                     if event == "drag-end" {
-                        agent.edit_event(app, &Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
-                        agent.edit_event(app, &Input::PointerUp { x, y, button: PointerButton::Primary });
+                        link.edit_event(&Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+                        link.edit_event(&Input::PointerUp { x, y, button: PointerButton::Primary });
                     }
                 }
                 self.dirty = event == "drag-end";
             }
-            ("do", Some(Ref::Palette(_)), "drag-cancel") => drop(self.edit_call(agent, app, "Editor.cancel", &[])),
+            ("do", Some(Ref::Palette(_)), "drag-cancel") => drop(self.edit_call(link, "Editor.cancel", &[])),
             ("do", Some(field @ Ref::PaletteFilter), "change") => {
                 self.filter = c.text.clone();
                 self.typing = Some((field, c.text.clone()));
@@ -819,35 +827,36 @@ impl View {
     // ---- what the app shows --------------------------------------------------------------
 
     /// Ask the agent for everything the panel shows now.
-    pub fn gather(&mut self, agent: &mut Agent, app: &mut Ui, docked: bool) {
-        self.seen = agent.versions(app);
+    pub fn gather(&mut self, link: &mut dyn Link, docked: bool) {
+        self.seen = link.versions();
         self.dirty = false;
         self.changed = true;
         // the layout editor: the panel shows the node the editor has selected
-        self.editing = agent.editing();
-        self.state = if self.editing { agent.call(app, "Editor.getState", &Json::Null).unwrap_or_default() } else { Json::Null };
+        self.editing = link.editing();
+        self.state = if self.editing { link.call("Editor.getState", &Json::Null).unwrap_or_default() } else { Json::Null };
         if let Some(first) = self.state.get("selection").items().first().and_then(Json::as_u64)
             && !self.state.get("selection").items().iter().any(|n| n.as_u64() == self.selected.map(|s| s.0))
         {
-            self.select(app, Some(NodeId(first)));
+            self.select(link, Some(NodeId(first)));
             self.dirty = false;
         }
         if !self.editing && self.tab == Tab::Palette {
             self.tab = Tab::Styles;
         }
         // the selected node may be gone (or out of the tree, kept for an undo)
-        let gone = |n: NodeId| app.context().node(n).is_none_or(|x| x.parent.is_none() && app.context().root() != Some(n));
-        if self.selected.is_none_or(gone) {
-            self.selected = app.context().root();
+        let root = link.root();
+        let gone = self.selected.is_none_or(|n| link.ancestors(n).is_none_or(|p| p.last().map(|a| a.0) != root));
+        if gone {
+            self.selected = root;
         }
         // a panel of the app leaves its own nodes out of the tree
         let skip = self.nodes.map(|n| n.outer.0).filter(|_| docked);
         self.rows.clear();
-        if let Some(root) = app.context().root()
-            && let Ok(j) = agent.call(app, "DOM.describeNode", &obj(&[("nodeId", root.0.into())]))
+        if let Some(root) = root
+            && let Ok(j) = link.call("DOM.describeNode", &obj(&[("nodeId", root.0.into())]))
         {
             self.expanded.insert(root.0);
-            self.add_rows(agent, app, j.get("node"), 0, skip);
+            self.add_rows(link, j.get("node"), 0, skip);
         }
         let Some(node) = self.selected else {
             (self.crumb, self.data, self.error) = (String::new(), Json::Null, Some("nothing is selected".into()));
@@ -857,12 +866,12 @@ impl View {
         // a part of the node: what it is now (it may be gone: parts follow what is in view)
         self.part_data = Json::Null;
         if let Some(part) = self.part.clone() {
-            match agent.call(app, "DOM.describeNode", &obj(&[("nodeId", part.as_str().into())])) {
+            match link.call("DOM.describeNode", &obj(&[("nodeId", part.as_str().into())])) {
                 Ok(j) => self.part_data = j.get("node").clone(),
                 Err(_) => self.part = None,
             }
         }
-        let mut call = |method: &str, params: &Json| agent.call(app, method, params).map_err(|e| e.message);
+        let mut call = |method: &str, params: &Json| link.call(method, params).map_err(|e| e.message);
         self.crumb = match call("DOM.describeNode", &id) {
             Ok(j) => {
                 let n = j.get("node");
@@ -933,12 +942,12 @@ impl View {
             Ok(j) => (j, None),
             Err(e) => (Json::Null, Some(e)),
         };
-        self.mark(agent, app);
+        self.mark(link);
     }
 
     /// The row of `node` (as `DOM.describeNode` gives it) and, when it is
     /// open, the rows of what is inside it.
-    fn add_rows(&mut self, agent: &mut Agent, app: &mut Ui, node: &Json, depth: usize, skip: Option<u64>) {
+    fn add_rows(&mut self, link: &mut dyn Link, node: &Json, depth: usize, skip: Option<u64>) {
         if self.rows.len() >= MAX_ROWS {
             return;
         }
@@ -951,9 +960,9 @@ impl View {
             if children == 0 || !self.expanded_parts.contains(part) {
                 return;
             }
-            let Ok(inside) = agent.call(app, "DOM.requestChildNodes", &obj(&[("nodeId", part.into())])) else { return };
+            let Ok(inside) = link.call("DOM.requestChildNodes", &obj(&[("nodeId", part.into())])) else { return };
             for child in inside.get("nodes").items() {
-                self.add_rows(agent, app, child, depth + 1, skip);
+                self.add_rows(link, child, depth + 1, skip);
             }
             return;
         }
@@ -962,9 +971,9 @@ impl View {
         if children == 0 || !self.expanded.contains(&id) {
             return;
         }
-        let Ok(inside) = agent.call(app, "DOM.requestChildNodes", &obj(&[("nodeId", id.into())])) else { return };
+        let Ok(inside) = link.call("DOM.requestChildNodes", &obj(&[("nodeId", id.into())])) else { return };
         for child in inside.get("nodes").items() {
-            self.add_rows(agent, app, child, depth + 1, skip);
+            self.add_rows(link, child, depth + 1, skip);
         }
     }
 
