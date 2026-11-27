@@ -51,6 +51,7 @@ rf_syslib::syslib! {
         fn pw_stream_destroy(s: *mut c_void);
         fn pw_stream_dequeue_buffer(s: *mut c_void) -> *mut PwBuffer;
         fn pw_stream_queue_buffer(s: *mut c_void, b: *mut PwBuffer) -> c_int;
+        fn pw_stream_get_node_id(s: *mut c_void) -> u32;
     }
 }
 
@@ -64,7 +65,13 @@ const FLAG_MAP_BUFFERS: u32 = 4;
 const FLAG_RT_PROCESS: u32 = 16;
 const STATE_ERROR: c_int = -1;
 const STATE_UNCONNECTED: c_int = 0;
+const STATE_PAUSED: c_int = 2;
 const STATE_STREAMING: c_int = 3;
+/// `SPA_PARAM_Format`: the format the stream agreed on.
+const PARAM_FORMAT: u32 = 4;
+/// `SPA_AUDIO_FORMAT_F32_LE`, `SPA_AUDIO_FORMAT_S16_LE`.
+const AUDIO_F32: u32 = 283;
+const AUDIO_S16: u32 = 259;
 const VERSION_STREAM_EVENTS: u32 = 2;
 const VERSION_REGISTRY: u32 = 3;
 const VERSION_METADATA: u32 = 3;
@@ -78,7 +85,7 @@ pub struct StreamEvents {
     state_changed: Option<unsafe extern "C" fn(data: *mut c_void, old: c_int, state: c_int, error: *const c_char)>,
     control_info: Cb,
     io_changed: Cb,
-    param_changed: Cb,
+    param_changed: Option<unsafe extern "C" fn(data: *mut c_void, id: u32, param: *const u8)>,
     add_buffer: Cb,
     remove_buffer: Cb,
     process: Option<unsafe extern "C" fn(data: *mut c_void)>,
@@ -154,7 +161,7 @@ struct CoreEvents {
     info: Cb,
     done: Option<unsafe extern "C" fn(data: *mut c_void, id: u32, seq: c_int)>,
     ping: Cb,
-    error: Cb,
+    error: Option<unsafe extern "C" fn(data: *mut c_void, id: u32, seq: c_int, res: c_int, message: *const c_char)>,
     remove_id: Cb,
     bound_id: Cb,
     add_mem: Cb,
@@ -213,6 +220,54 @@ fn format_pod(rate: u32, channels: u32) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_ne_bytes()).collect()
 }
 
+/// What a Format POD says (see [`parse_format`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AudioFormat {
+    format: u32,
+    rate: u32,
+    channels: u32,
+}
+
+fn format_name(f: u32) -> String {
+    match f {
+        AUDIO_F32 => "F32 (little endian)".into(),
+        AUDIO_S16 => "S16 (little endian)".into(),
+        other => format!("SPA audio format {other}"),
+    }
+}
+
+/// Reads the audio format, rate and channels of a Format POD (an Object
+/// of type `SPA_TYPE_OBJECT_Format`). A Choice takes its first value.
+fn parse_format(pod: &[u8]) -> Option<AudioFormat> {
+    let word = |at: usize| pod.get(at..at + 4).map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]));
+    let size = word(0)? as usize;
+    if word(4)? != 15 || word(8)? != 0x40003 {
+        return None;
+    }
+    let end = (size + 8).min(pod.len());
+    let mut f = AudioFormat { format: 0, rate: 0, channels: 0 };
+    let mut at = 16; // object header and body (type, id)
+    while at + 16 <= end {
+        let (key, vsize, vtype) = (word(at)?, word(at + 8)? as usize, word(at + 12)?);
+        let body = at + 16;
+        // Id (3) and Int (4) hold a u32; a Choice (19) holds a child header
+        // (type, flags, child size, child type) then values
+        let value = match vtype {
+            3 | 4 => word(body),
+            19 => word(body + 16),
+            _ => None,
+        };
+        match (key, value) {
+            (0x10001, Some(v)) => f.format = v,
+            (0x10003, Some(v)) => f.rate = v,
+            (0x10004, Some(v)) => f.channels = v,
+            _ => {}
+        }
+        at = body + vsize.div_ceil(8) * 8;
+    }
+    (f.rate > 0 || f.format > 0).then_some(f)
+}
+
 fn cstr(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap_or_default()
 }
@@ -229,12 +284,84 @@ fn pw() -> Result<&'static Pw, Error> {
 
 #[derive(Default)]
 struct Nodes {
-    /// (registry id, device)
-    list: Vec<(u32, DeviceInfo)>,
+    /// (registry id, device, `priority.session`)
+    list: Vec<(u32, DeviceInfo, i32)>,
+    /// The node names in the "default" metadata: `default.audio.sink`
+    /// and `default.audio.source` (what the session manager uses now),
+    /// and the `default.configured.*` keys (what the user picked last).
     default_sink: String,
     default_source: String,
+    configured_sink: String,
+    configured_source: String,
+    /// The "default" metadata object was found.
+    has_metadata: bool,
     /// The registry's first listing is done.
     synced: bool,
+}
+
+impl Nodes {
+    /// The default device of a direction and how it was found. See
+    /// [`choose_default`].
+    fn default_of(&self, dir: Direction) -> (Option<String>, String) {
+        let (now, configured) = if dir == Direction::Output { (&self.default_sink, &self.configured_sink) } else { (&self.default_source, &self.configured_source) };
+        choose_default(&self.list, dir, now, configured, self.has_metadata)
+    }
+}
+
+/// The default device the way PipeWire's session manager (WirePlumber)
+/// has it: the node named by `default.audio.sink` (or `.source`) in the
+/// "default" metadata. When that key is missing or names no node we
+/// know, the `default.configured.*` key, then the node with the highest
+/// `priority.session` (what the session manager picks when the user has
+/// not picked). Never simply the first node of the list.
+///
+/// Returns the node name and a sentence that says how it was found.
+fn choose_default(list: &[(u32, DeviceInfo, i32)], dir: Direction, now: &str, configured: &str, has_metadata: bool) -> (Option<String>, String) {
+    let (key, conf_key) = if dir == Direction::Output { ("default.audio.sink", "default.configured.audio.sink") } else { ("default.audio.source", "default.configured.audio.source") };
+    let known = |name: &str| list.iter().any(|(_, d, _)| d.direction == dir && d.id.0 == name);
+    if !now.is_empty() && known(now) {
+        return (Some(now.to_string()), format!("{now} (PipeWire \"default\" metadata, key {key})"));
+    }
+    let mut why = if !has_metadata {
+        "no \"default\" metadata object (is a session manager such as WirePlumber running?)".to_string()
+    } else if now.is_empty() {
+        format!("{key} is not set")
+    } else {
+        format!("{key} names {now:?}, which is not an audio node we see")
+    };
+    if !configured.is_empty() && known(configured) {
+        return (Some(configured.to_string()), format!("{configured} ({why}; using {conf_key})"));
+    }
+    if !configured.is_empty() {
+        why = format!("{why}; {conf_key} names {configured:?}, which is not there");
+    }
+    let best = list.iter().filter(|(_, d, _)| d.direction == dir).max_by_key(|(_, _, p)| *p);
+    match best {
+        Some((_, d, p)) => (Some(d.id.0.clone()), format!("{} ({why}; using the node with the highest priority.session, {p})", d.id.0)),
+        None => (None, format!("no {dir:?} device ({why})")),
+    }
+}
+
+/// Which nodes are our streams and which links PipeWire made from them,
+/// to print where a stream plays (`RF_AUDIO_LOG`). Shared by the monitor
+/// and the streams.
+#[derive(Default)]
+struct LinkLog {
+    /// node id -> node name, for every node
+    names: Vec<(u32, String)>,
+    /// (link id, output node, input node), for every link
+    links: Vec<(u32, u32, u32)>,
+    /// Our streams' node ids.
+    ours: Vec<u32>,
+}
+
+impl LinkLog {
+    fn name(&self, id: u32) -> String {
+        self.names.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into())
+    }
+    fn print_link(&self, out: u32, input: u32) {
+        audio_log!("pipewire: our stream node {out} ({}) is linked to node {input} ({}): the sound goes there", self.name(out), self.name(input));
+    }
 }
 
 /// What the monitor's callbacks reach (lives in a Box that does not move).
@@ -248,6 +375,7 @@ struct MonitorData {
     sync_seq: Mutex<c_int>,
     /// The last round trip came back.
     done: std::sync::atomic::AtomicBool,
+    links: Arc<Mutex<LinkLog>>,
 }
 
 struct Monitor {
@@ -285,7 +413,7 @@ fn dict_get(d: *const SpaDict, key: &str) -> Option<String> {
 }
 
 static REGISTRY_EVENTS: RegistryEvents = RegistryEvents { version: 0, global: Some(on_global), global_remove: Some(on_global_remove) };
-static CORE_EVENTS: CoreEvents = CoreEvents { version: 0, info: None, done: Some(on_done), ping: None, error: None, remove_id: None, bound_id: None, add_mem: None, remove_mem: None, bound_props: None };
+static CORE_EVENTS: CoreEvents = CoreEvents { version: 0, info: None, done: Some(on_done), ping: None, error: Some(on_core_error), remove_id: None, bound_id: None, add_mem: None, remove_mem: None, bound_props: None };
 static METADATA_EVENTS: MetadataEvents = MetadataEvents { version: 0, property: Some(on_property) };
 
 fn push_event(d: &MonitorData, e: DeviceEvent) {
@@ -306,8 +434,24 @@ unsafe extern "C" fn on_global(data: *mut c_void, id: u32, _perms: u32, kind: *c
         }
         return;
     }
+    if kind == b"PipeWire:Interface:Link" {
+        let node = |k| dict_get(props, k).and_then(|v| v.parse::<u32>().ok());
+        if let (Some(out), Some(input)) = (node("link.output.node"), node("link.input.node"))
+            && let Ok(mut l) = d.links.lock()
+        {
+            l.links.push((id, out, input));
+            if l.ours.contains(&out) {
+                l.print_link(out, input);
+            }
+        }
+        return;
+    }
     if kind != b"PipeWire:Interface:Node" {
         return;
+    }
+    if let (Some(name), Ok(mut l)) = (dict_get(props, "node.name"), d.links.lock()) {
+        l.names.retain(|(i, _)| *i != id);
+        l.names.push((id, name));
     }
     let class = dict_get(props, "media.class").unwrap_or_default();
     let dirs: &[Direction] = match class.as_str() {
@@ -320,11 +464,15 @@ unsafe extern "C" fn on_global(data: *mut c_void, id: u32, _perms: u32, kind: *c
     let desc = dict_get(props, "node.description").or_else(|| dict_get(props, "node.nick")).unwrap_or_else(|| name.clone());
     let channels = dict_get(props, "audio.channels").and_then(|v| v.parse().ok()).unwrap_or(0);
     let rate = dict_get(props, "audio.rate").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let priority = dict_get(props, "priority.session").and_then(|v| v.parse().ok()).unwrap_or(0);
     if let Ok(mut n) = d.nodes.lock() {
-        n.list.retain(|(i, _)| *i != id);
+        n.list.retain(|(i, _, _)| *i != id);
         for &dir in dirs {
-            let is_default = if dir == Direction::Output { n.default_sink == name } else { n.default_source == name };
-            n.list.push((id, DeviceInfo { id: DeviceId(name.clone()), name: desc.clone(), direction: dir, is_default, channels, sample_rates: Vec::new(), default_rate: rate, buffer_range: None, exclusive: false }));
+            // is_default is set when the list is read (Nodes::default_of)
+            n.list.push((id, DeviceInfo { id: DeviceId(name.clone()), name: desc.clone(), direction: dir, is_default: false, channels, sample_rates: Vec::new(), default_rate: rate, buffer_range: None, exclusive: false }, priority));
+        }
+        if n.synced {
+            audio_log!("pipewire: device added: node {id} {name:?} ({class})");
         }
     }
     push_event(d, DeviceEvent::DevicesChanged);
@@ -335,9 +483,21 @@ unsafe extern "C" fn on_global_remove(data: *mut c_void, id: u32) {
     let d = unsafe { &*(data as *const MonitorData) };
     let removed = d.nodes.lock().map(|mut n| {
         let before = n.list.len();
-        n.list.retain(|(i, _)| *i != id);
+        n.list.retain(|(i, _, _)| *i != id);
         before != n.list.len()
     });
+    if let Ok(mut l) = d.links.lock() {
+        if let Some(&(_, out, input)) = l.links.iter().find(|(i, _, _)| *i == id)
+            && l.ours.contains(&out)
+        {
+            audio_log!("pipewire: the link from our stream node {out} to node {input} ({}) was removed", l.name(input));
+        }
+        l.links.retain(|(i, _, _)| *i != id);
+        l.names.retain(|(i, _)| *i != id);
+    }
+    if removed.as_ref().is_ok_and(|r| *r) {
+        audio_log!("pipewire: device removed: node {id}");
+    }
     if removed.unwrap_or(false) {
         push_event(d, DeviceEvent::DevicesChanged);
     }
@@ -351,6 +511,12 @@ unsafe extern "C" fn on_done(data: *mut c_void, _id: u32, seq: c_int) {
         // SAFETY: called on the loop's thread.
         unsafe { (d.pw.pw_thread_loop_signal)(d.lp, false) };
     }
+}
+
+unsafe extern "C" fn on_core_error(_data: *mut c_void, id: u32, _seq: c_int, res: c_int, message: *const c_char) {
+    // SAFETY: a C string or null.
+    let m = if message.is_null() { String::new() } else { unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned() };
+    audio_log!("pipewire: error from the daemon (object {id}, code {res}): {m}");
 }
 
 /// The node name in a metadata value: `{ "name": "alsa_output..." }`.
@@ -370,23 +536,27 @@ unsafe extern "C" fn on_property(data: *mut c_void, _subject: u32, key: *const c
     }
     let key = unsafe { CStr::from_ptr(key) }.to_bytes();
     let value = if value.is_null() { String::new() } else { unsafe { CStr::from_ptr(value) }.to_string_lossy().into_owned() };
-    let dir = match key {
-        b"default.audio.sink" => Direction::Output,
-        b"default.audio.source" => Direction::Input,
+    let (dir, configured) = match key {
+        b"default.audio.sink" => (Direction::Output, false),
+        b"default.audio.source" => (Direction::Input, false),
+        b"default.configured.audio.sink" => (Direction::Output, true),
+        b"default.configured.audio.source" => (Direction::Input, true),
         _ => return 0,
     };
     let name = json_name(&value).unwrap_or_default();
+    audio_log!("pipewire: metadata {} = {:?}", String::from_utf8_lossy(key), value);
     if let Ok(mut n) = d.nodes.lock() {
-        if dir == Direction::Output {
-            n.default_sink = name.clone();
-        } else {
-            n.default_source = name.clone();
-        }
-        for (_, dev) in n.list.iter_mut().filter(|(_, x)| x.direction == dir) {
-            dev.is_default = dev.id.0 == name;
-        }
+        let slot = match (dir, configured) {
+            (Direction::Output, false) => &mut n.default_sink,
+            (Direction::Input, false) => &mut n.default_source,
+            (Direction::Output, true) => &mut n.configured_sink,
+            (Direction::Input, true) => &mut n.configured_source,
+        };
+        *slot = name;
     }
-    push_event(d, DeviceEvent::DefaultChanged(dir));
+    if !configured {
+        push_event(d, DeviceEvent::DefaultChanged(dir));
+    }
     0
 }
 
@@ -394,6 +564,9 @@ fn bind_metadata(d: &MonitorData, id: u32) {
     let Ok(mut slot) = d.metadata.lock() else { return };
     if slot.is_some() {
         return;
+    }
+    if let Ok(mut n) = d.nodes.lock() {
+        n.has_metadata = true;
     }
     let ty = c"PipeWire:Interface:Metadata";
     // SAFETY: on the loop's thread; pw_registry_methods.bind is at offset 16:
@@ -403,6 +576,7 @@ fn bind_metadata(d: &MonitorData, id: u32) {
         let bind: unsafe extern "C" fn(*mut c_void, u32, *const c_char, u32, usize) -> *mut c_void = std::mem::transmute(f);
         let proxy = bind(obj, id, ty.as_ptr(), VERSION_METADATA, 0);
         if proxy.is_null() {
+            audio_log!("pipewire: cannot bind the \"default\" metadata (object {id})");
             return;
         }
         let hook = Box::new(Hook([0; 6]));
@@ -415,7 +589,7 @@ fn bind_metadata(d: &MonitorData, id: u32) {
 }
 
 impl Monitor {
-    fn start(events: &Arc<EventQueue>) -> Result<Monitor, Error> {
+    fn start(events: &Arc<EventQueue>, links: Arc<Mutex<LinkLog>>) -> Result<Monitor, Error> {
         let pw = pw()?;
         // SAFETY: plain PipeWire calls; every pointer is checked.
         unsafe {
@@ -446,7 +620,7 @@ impl Monitor {
             let (f, obj) = method(core, 48);
             let get_registry: unsafe extern "C" fn(*mut c_void, u32, usize) -> *mut c_void = std::mem::transmute(f);
             let registry = get_registry(obj, VERSION_REGISTRY, 0);
-            let data = Box::new(MonitorData { pw, lp, registry, nodes: Mutex::new(Nodes::default()), events: Arc::downgrade(events), metadata: Mutex::new(None), sync_seq: Mutex::new(-1), done: std::sync::atomic::AtomicBool::new(false) });
+            let data = Box::new(MonitorData { pw, lp, registry, nodes: Mutex::new(Nodes::default()), events: Arc::downgrade(events), metadata: Mutex::new(None), sync_seq: Mutex::new(-1), done: std::sync::atomic::AtomicBool::new(false), links });
             let dp = &*data as *const MonitorData as *mut c_void;
             let reg_hook = Box::new(Hook([0; 6]));
             let core_hook = Box::new(Hook([0; 6]));
@@ -463,7 +637,7 @@ impl Monitor {
             // defaults). At most 2 seconds each.
             let (f, obj) = method(core, 24);
             let sync: unsafe extern "C" fn(*mut c_void, u32, c_int) -> c_int = std::mem::transmute(f);
-            for _ in 0..2 {
+            for round in 0..2 {
                 data.done.store(false, Ordering::Release);
                 let seq = sync(obj, 0, 0);
                 if let Ok(mut s) = data.sync_seq.lock() {
@@ -474,6 +648,9 @@ impl Monitor {
                         break;
                     }
                     (pw.pw_thread_loop_timed_wait)(lp, 1);
+                }
+                if !data.done.load(Ordering::Acquire) {
+                    audio_log!("pipewire: round trip {} with the daemon took more than 2 s; the device list may be short", round + 1);
                 }
             }
             if let Ok(mut n) = data.nodes.lock() {
@@ -510,11 +687,13 @@ impl Drop for Monitor {
 struct PipeWireHost {
     monitor: Monitor,
     events: Arc<EventQueue>,
+    links: Arc<Mutex<LinkLog>>,
 }
 
 pub(crate) fn host(events: Arc<EventQueue>) -> Result<Box<dyn HostImpl>, Error> {
-    let monitor = Monitor::start(&events)?;
-    Ok(Box::new(PipeWireHost { monitor, events }))
+    let links = Arc::new(Mutex::new(LinkLog::default()));
+    let monitor = Monitor::start(&events, links.clone())?;
+    Ok(Box::new(PipeWireHost { monitor, events, links }))
 }
 
 impl HostImpl for PipeWireHost {
@@ -524,7 +703,16 @@ impl HostImpl for PipeWireHost {
 
     fn devices(&self) -> Result<Vec<DeviceInfo>, Error> {
         let n = self.monitor.data.nodes.lock().map_err(|_| Error::system("monitor lock"))?;
-        let mut v: Vec<DeviceInfo> = n.list.iter().map(|(_, d)| d.clone()).collect();
+        let (out, _) = n.default_of(Direction::Output);
+        let (inp, _) = n.default_of(Direction::Input);
+        let mut v: Vec<DeviceInfo> = n
+            .list
+            .iter()
+            .map(|(_, d, _)| {
+                let def = if d.direction == Direction::Output { &out } else { &inp };
+                DeviceInfo { is_default: def.as_deref() == Some(d.id.0.as_str()), ..d.clone() }
+            })
+            .collect();
         v.sort_by(|a, b| (a.direction as u8, &a.name).cmp(&(b.direction as u8, &b.name)));
         Ok(v)
     }
@@ -535,6 +723,13 @@ impl HostImpl for PipeWireHost {
 
     fn open_input(&self, config: &StreamConfig, make: MakeInput<'_>) -> Result<Box<dyn StreamImpl>, Error> {
         open(self, config, Direction::Input, Make::Input(make))
+    }
+
+    fn default_reason(&self, direction: Direction) -> String {
+        match self.monitor.data.nodes.lock() {
+            Ok(n) => n.default_of(direction).1,
+            Err(_) => "unknown (monitor lock)".into(),
+        }
     }
 }
 
@@ -563,6 +758,9 @@ struct StreamData {
     events: Weak<EventQueue>,
     device: DeviceId,
     streaming: std::sync::atomic::AtomicBool,
+    links: Arc<Mutex<LinkLog>>,
+    /// Our node id is in `links.ours`.
+    node_known: std::sync::atomic::AtomicBool,
 }
 
 static STREAM_EVENTS: StreamEvents = StreamEvents {
@@ -571,7 +769,7 @@ static STREAM_EVENTS: StreamEvents = StreamEvents {
     state_changed: Some(on_state),
     control_info: None,
     io_changed: None,
-    param_changed: None,
+    param_changed: Some(on_param),
     add_buffer: None,
     remove_buffer: None,
     process: Some(on_process),
@@ -580,13 +778,40 @@ static STREAM_EVENTS: StreamEvents = StreamEvents {
     trigger_done: None,
 };
 
+fn state_name(state: c_int) -> &'static str {
+    match state {
+        STATE_ERROR => "error",
+        STATE_UNCONNECTED => "unconnected",
+        1 => "connecting",
+        STATE_PAUSED => "paused",
+        STATE_STREAMING => "streaming",
+        _ => "unknown",
+    }
+}
+
 /// On the loop's thread (not the real-time one): locking is fine here.
-unsafe extern "C" fn on_state(data: *mut c_void, _old: c_int, state: c_int, error: *const c_char) {
+unsafe extern "C" fn on_state(data: *mut c_void, old: c_int, state: c_int, error: *const c_char) {
     // SAFETY: `data` is our StreamData. This thread only reads the fields
     // the real-time thread does not write (it writes `cb` and `position`).
     let d = unsafe { &*(data as *const StreamData) };
+    let msg = if error.is_null() { String::new() } else { format!(": {}", unsafe { CStr::from_ptr(error) }.to_string_lossy()) };
+    audio_log!("pipewire: stream state {} -> {}{msg}", state_name(old), state_name(state));
+    if state == STATE_PAUSED && old != STATE_STREAMING {
+        audio_log!("pipewire: paused: the stream waits for the session manager to link it to a device");
+    }
     if state == STATE_STREAMING {
         d.streaming.store(true, Ordering::Relaxed);
+    }
+    if (state == STATE_PAUSED || state == STATE_STREAMING) && !d.node_known.swap(true, Ordering::Relaxed) {
+        // SAFETY: on the loop's thread, the stream is live.
+        let id = unsafe { (d.pw.pw_stream_get_node_id)(d.stream) };
+        audio_log!("pipewire: our stream is node {id}");
+        if let Ok(mut l) = d.links.lock() {
+            l.ours.push(id);
+            for &(_, out, input) in l.links.iter().filter(|(_, o, _)| *o == id) {
+                l.print_link(out, input);
+            }
+        }
     }
     let lost = state == STATE_ERROR || (state == STATE_UNCONNECTED && d.streaming.load(Ordering::Relaxed));
     if lost {
@@ -595,6 +820,22 @@ unsafe extern "C" fn on_state(data: *mut c_void, _old: c_int, state: c_int, erro
         if let Some(q) = d.events.upgrade() {
             q.push(DeviceEvent::StreamLost { device: d.device.clone(), reason });
         }
+    }
+}
+
+/// The format PipeWire agreed on (on the loop's thread).
+unsafe extern "C" fn on_param(_data: *mut c_void, id: u32, param: *const u8) {
+    if id != PARAM_FORMAT || param.is_null() || !log::enabled() {
+        return;
+    }
+    // SAFETY: a valid POD: an 8-byte header, then `size` bytes.
+    let pod = unsafe {
+        let size = u32::from_ne_bytes([*param, *param.add(1), *param.add(2), *param.add(3)]) as usize;
+        std::slice::from_raw_parts(param, size + 8)
+    };
+    match parse_format(pod) {
+        Some(f) => audio_log!("pipewire: agreed format: {}, {} Hz, {} channels (PipeWire converts to the device)", format_name(f.format), f.rate, f.channels),
+        None => audio_log!("pipewire: agreed format: a POD we cannot read ({} bytes)", pod.len()),
     }
 }
 
@@ -611,19 +852,32 @@ unsafe extern "C" fn on_process(data: *mut c_void) {
         d.status.xrun();
         return;
     }
-    // SAFETY: a dequeued buffer with mapped data (MAP_BUFFERS).
+    // SAFETY: a dequeued buffer with mapped data (MAP_BUFFERS), given back
+    // right after.
     unsafe {
-        let sb = &*(*b).buffer;
-        if sb.n_datas == 0 || sb.datas.is_null() {
-            (d.pw.pw_stream_queue_buffer)(d.stream, b);
-            return;
+        run_buffer(b, cb, position, d.channels, d.max_frames, &d.status);
+        (d.pw.pw_stream_queue_buffer)(d.stream, b);
+    }
+}
+
+/// Runs the callback on one dequeued buffer: output fills `datas[0]`
+/// (at most `maxsize` bytes, and `requested` frames when PipeWire says)
+/// and sets its chunk; input reads the chunk. Returns the frames moved.
+///
+/// # Safety
+/// `b` must be a valid `pw_buffer` whose first data, when there is one,
+/// is mapped memory of `maxsize` bytes with a valid chunk.
+unsafe fn run_buffer(b: *mut PwBuffer, cb: &mut Cbk, position: &mut u64, ch: usize, max_frames: usize, status: &StreamStatus) -> usize {
+    // SAFETY: see the function's contract.
+    unsafe {
+        let sb = (*b).buffer;
+        if sb.is_null() || (*sb).n_datas == 0 || (*sb).datas.is_null() {
+            return 0;
         }
-        let sd = &mut *sb.datas;
-        let ch = d.channels;
+        let sd = &mut *(*sb).datas;
         let stride = 4 * ch;
         if sd.data.is_null() || sd.chunk.is_null() {
-            (d.pw.pw_stream_queue_buffer)(d.stream, b);
-            return;
+            return 0;
         }
         match cb {
             Cbk::Output(cb) => {
@@ -634,7 +888,7 @@ unsafe extern "C" fn on_process(data: *mut c_void) {
                 let buf = std::slice::from_raw_parts_mut(sd.data as *mut f32, frames * ch);
                 let mut done = 0;
                 while done < frames {
-                    let n = (frames - done).min(d.max_frames);
+                    let n = (frames - done).min(max_frames);
                     let info = CallbackInfo { position: *position, host_time_ns: 0 };
                     let part = &mut buf[done * ch..(done + n) * ch];
                     part.fill(0.0);
@@ -642,10 +896,9 @@ unsafe extern "C" fn on_process(data: *mut c_void) {
                     *position += n as u64;
                     done += n;
                 }
-                let chunk = &mut *sd.chunk;
-                chunk.offset = 0;
-                chunk.stride = stride as i32;
-                chunk.size = (frames * stride) as u32;
+                set_chunk(&mut *sd.chunk, frames, stride);
+                status.record(frames, buf);
+                frames
             }
             Cbk::Input(cb) => {
                 let chunk = &*sd.chunk;
@@ -656,17 +909,26 @@ unsafe extern "C" fn on_process(data: *mut c_void) {
                 let buf = std::slice::from_raw_parts(base, frames * ch);
                 let mut done = 0;
                 while done < frames {
-                    let n = (frames - done).min(d.max_frames);
+                    let n = (frames - done).min(max_frames);
                     let info = CallbackInfo { position: *position, host_time_ns: 0 };
                     cb.capture(&buf[done * ch..(done + n) * ch], ch, &info);
                     *position += n as u64;
                     done += n;
                 }
+                status.record(frames, buf);
+                frames
             }
         }
-        d.status.tick();
-        (d.pw.pw_stream_queue_buffer)(d.stream, b);
     }
+}
+
+/// Says what a playback buffer holds: `frames` frames from the start.
+/// PipeWire plays nothing of a buffer whose chunk size is 0.
+fn set_chunk(chunk: &mut SpaChunk, frames: usize, stride: usize) {
+    chunk.offset = 0;
+    chunk.stride = stride as i32;
+    chunk.size = (frames * stride) as u32;
+    chunk.flags = 0;
 }
 
 struct PwStream {
@@ -722,10 +984,17 @@ fn open(host: &PipeWireHost, config: &StreamConfig, dir: Direction, make: Make<'
     });
     let channels = config.channel_count() as u32;
     let buffer = config.buffer_frames.unwrap_or(256).clamp(16, MAX_FRAMES);
-    let device = config.device.clone().unwrap_or_else(|| {
-        let n = host.monitor.data.nodes.lock();
-        DeviceId(n.map(|n| if dir == Direction::Output { n.default_sink.clone() } else { n.default_source.clone() }).unwrap_or_default())
-    });
+    // A device asked for must be a node of this direction: PipeWire
+    // would quietly play to the default (or nowhere) otherwise.
+    if let Some(id) = &config.device {
+        let devs = host.devices()?;
+        if !devs.iter().any(|d| d.direction == dir && d.id == *id) {
+            let names: Vec<&str> = devs.iter().filter(|d| d.direction == dir).map(|d| d.id.0.as_str()).collect();
+            return Err(Error::new(ErrorKind::NoDevice, format!("PipeWire has no {dir:?} node named {:?} (there are: {})", id.0, names.join(", "))));
+        }
+    }
+    let (default, reason) = host.monitor.data.nodes.lock().map(|n| n.default_of(dir)).unwrap_or((None, String::new()));
+    let device = config.device.clone().unwrap_or_else(|| DeviceId(default.unwrap_or_default()));
     let info = StreamInfo {
         host: HostKind::PipeWire,
         direction: dir,
@@ -755,6 +1024,8 @@ fn open(host: &PipeWireHost, config: &StreamConfig, dir: Direction, make: Make<'
         events: Arc::downgrade(&host.events),
         device,
         streaming: std::sync::atomic::AtomicBool::new(false),
+        links: host.links.clone(),
+        node_known: std::sync::atomic::AtomicBool::new(false),
     }));
     // SAFETY: plain PipeWire calls; on failure everything made is freed.
     unsafe {
@@ -774,12 +1045,18 @@ fn open(host: &PipeWireHost, config: &StreamConfig, dir: Direction, make: Make<'
         set(c"node.name", config.stream_name());
         set(c"node.latency", &format!("{buffer}/{rate}"));
         set(c"node.rate", &format!("1/{rate}"));
-        if let Some(id) = &config.device {
-            set(c"target.object", &id.0);
+        match &config.device {
+            Some(id) => {
+                set(c"target.object", &id.0);
+                audio_log!("pipewire: target.object = {:?} (the device asked for)", id.0);
+            }
+            None => audio_log!("pipewire: no target: the session manager links the stream to the default device and moves it when the default changes; the default now: {reason}"),
         }
+        audio_log!("pipewire: asking for F32 interleaved, {rate} Hz, {channels} channels, node.latency {buffer}/{rate}, node.rate 1/{rate}, role Production");
         let name = cstr(config.stream_name());
         let stream = (pw.pw_stream_new_simple)((pw.pw_thread_loop_get_loop)(lp), name.as_ptr(), props, &STREAM_EVENTS, data as *mut c_void);
         if stream.is_null() {
+            audio_log!("pipewire: pw_stream_new_simple failed");
             (pw.pw_thread_loop_destroy)(lp);
             drop(Box::from_raw(data));
             return Err(Error::system("pw_stream_new_simple failed"));
@@ -790,12 +1067,14 @@ fn open(host: &PipeWireHost, config: &StreamConfig, dir: Direction, make: Make<'
         let direction = if dir == Direction::Output { PW_DIRECTION_OUTPUT } else { PW_DIRECTION_INPUT };
         let r = (pw.pw_stream_connect)(stream, direction, PW_ID_ANY, FLAG_AUTOCONNECT | FLAG_MAP_BUFFERS | FLAG_RT_PROCESS, params.as_mut_ptr(), 1);
         if r < 0 {
+            audio_log!("pipewire: pw_stream_connect failed ({r})");
             (pw.pw_stream_destroy)(stream);
             (pw.pw_thread_loop_destroy)(lp);
             drop(Box::from_raw(data));
             return Err(Error::system(format!("pw_stream_connect failed ({r})")));
         }
         if (pw.pw_thread_loop_start)(lp) < 0 {
+            audio_log!("pipewire: pw_thread_loop_start failed");
             (pw.pw_stream_destroy)(stream);
             (pw.pw_thread_loop_destroy)(lp);
             drop(Box::from_raw(data));
@@ -844,6 +1123,134 @@ mod tests {
         assert_eq!(size_of::<CoreEvents>(), 80);
         assert_eq!(offset_of!(CoreEvents, done), 16);
         assert_eq!(size_of::<RegistryEvents>(), 24);
+        // more offsets, printed from the PipeWire 1.6 headers with offsetof
+        assert_eq!(offset_of!(StreamEvents, param_changed), 40);
+        assert_eq!(offset_of!(PwBuffer, requested), 24);
+        assert_eq!(offset_of!(SpaData, maxsize), 20);
+        assert_eq!(offset_of!(SpaChunk, stride), 8);
+        assert_eq!(offset_of!(CoreEvents, error), 32);
+        assert_eq!(size_of::<MetadataEvents>(), 16);
+        // flags and versions from the headers
+        assert_eq!((FLAG_AUTOCONNECT, FLAG_MAP_BUFFERS, FLAG_RT_PROCESS), (1, 4, 16));
+        assert_eq!(VERSION_STREAM_EVENTS, 2);
+    }
+
+    /// More PODs from `spa_format_audio_raw_build` (PipeWire 1.6 headers):
+    /// mono (an odd array, padded), 3 and 6 channels (FL FR AUX0...).
+    #[test]
+    fn more_format_pods_match_the_c_builder() {
+        if !cfg!(target_endian = "little") {
+            return;
+        }
+        // the common part: object header, mediaType, mediaSubtype, format, rate
+        let head = |size: u8| -> Vec<u8> {
+            let mut v = vec![size, 0, 0, 0, 15, 0, 0, 0, 3, 0, 4, 0, 3, 0, 0, 0];
+            v.extend([1, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+            v.extend([2, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+            v.extend([1, 0, 1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 27, 1, 0, 0, 0, 0, 0, 0]);
+            v.extend([3, 0, 1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 128, 187, 0, 0, 0, 0, 0, 0]);
+            v
+        };
+        let mut mono = head(160);
+        mono.extend([4, 0, 1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        mono.extend([5, 0, 1, 0, 0, 0, 0, 0, 12, 0, 0, 0, 13, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(format_pod(48_000, 1), mono);
+        let mut three = head(168);
+        three.extend([4, 0, 1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
+        three.extend([5, 0, 1, 0, 0, 0, 0, 0, 20, 0, 0, 0, 13, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(format_pod(48_000, 3), three);
+        let mut six = head(176);
+        six.extend([4, 0, 1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+        six.extend([5, 0, 1, 0, 0, 0, 0, 0, 32, 0, 0, 0, 13, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0]);
+        six.extend([3, 0, 0, 0, 4, 0, 0, 0, 0, 16, 0, 0, 1, 16, 0, 0, 2, 16, 0, 0, 3, 16, 0, 0]);
+        assert_eq!(format_pod(48_000, 6), six);
+    }
+
+    #[test]
+    fn format_pods_are_read_back() {
+        for (rate, ch) in [(48_000, 2), (44_100, 1), (96_000, 6)] {
+            assert_eq!(parse_format(&format_pod(rate, ch)), Some(AudioFormat { format: AUDIO_F32, rate, channels: ch }));
+        }
+        assert_eq!(parse_format(&[0; 8]), None);
+        assert_eq!(parse_format(&[]), None);
+        // a Choice value (Enum of Int) takes its first value
+        let mut w: Vec<u32> = vec![0, 15, 0x40003, 4];
+        w.extend([0x10003, 0, 16 + 8, 19, 1, 0, 4, 4, 44_100, 48_000]);
+        w[0] = (w.len() as u32 - 2) * 4;
+        let bytes: Vec<u8> = w.iter().flat_map(|x| x.to_ne_bytes()).collect();
+        assert_eq!(parse_format(&bytes).map(|f| f.rate), Some(44_100));
+    }
+
+    /// A fake PipeWire buffer through the process code: the samples land
+    /// in `datas[0]`, and the chunk says how many (offset 0, stride one
+    /// frame, size frames times stride). A chunk size of 0 plays nothing.
+    #[test]
+    fn a_fake_process_callback_fills_the_chunk() {
+        let mut memory = vec![9.0f32; 1024 * 2];
+        let mut chunk = SpaChunk { offset: 77, size: 0, stride: 0, flags: 5 };
+        let mut data = SpaData { kind: 1, flags: 0, fd: -1, mapoffset: 0, maxsize: (memory.len() * 4) as u32, data: memory.as_mut_ptr().cast(), chunk: &mut chunk };
+        let mut sb = SpaBuffer { n_metas: 0, n_datas: 1, metas: ptr::null_mut(), datas: &mut data };
+        let mut pb = PwBuffer { buffer: &mut sb, user_data: ptr::null_mut(), size: 0, requested: 300, time: 0 };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let mut cb = Cbk::Output(Box::new(move |out: &mut [f32], ch: usize, _: &CallbackInfo| {
+            // a lock is fine in a test
+            seen.lock().unwrap().push(out.len() / ch);
+            out.fill(0.5);
+        }));
+        let status = StreamStatus::new_measured(true);
+        let mut position = 0;
+        // SAFETY: every pointer points into this test's stack and vector.
+        let frames = unsafe { run_buffer(&mut pb, &mut cb, &mut position, 2, 128, &status) };
+        assert_eq!(frames, 300, "the requested frames, not the whole buffer");
+        assert_eq!(*calls.lock().unwrap(), vec![128, 128, 44], "cut into pieces of at most max_frames");
+        assert_eq!(position, 300);
+        assert_eq!((chunk.offset, chunk.stride, chunk.size, chunk.flags), (0, 8, 300 * 8, 0));
+        assert!(memory[..600].iter().all(|&x| x == 0.5));
+        assert!(memory[600..].iter().all(|&x| x == 9.0), "nothing past the frames is written");
+        assert_eq!((status.callbacks(), status.frames(), status.take_peak()), (1, 300, 0.5));
+
+        // no `requested`: the whole buffer, limited by maxsize
+        pb.requested = 0;
+        let frames = unsafe { run_buffer(&mut pb, &mut cb, &mut position, 2, 2048, &status) };
+        assert_eq!(frames, 1024);
+        assert_eq!(chunk.size, 1024 * 8);
+
+        // a buffer with no data is left alone
+        // SAFETY: `pb.buffer` points to `sb`.
+        unsafe { (*pb.buffer).n_datas = 0 };
+        assert_eq!(unsafe { run_buffer(&mut pb, &mut cb, &mut position, 2, 2048, &status) }, 0);
+    }
+
+    fn node(name: &str, dir: Direction, priority: i32) -> (u32, DeviceInfo, i32) {
+        (0, DeviceInfo { id: DeviceId(name.into()), name: name.into(), direction: dir, is_default: false, channels: 2, sample_rates: Vec::new(), default_rate: 48_000, buffer_range: None, exclusive: false }, priority)
+    }
+
+    /// The nodes of the machine this was checked on: an HDMI sink comes
+    /// first by name, but the default is what the metadata says.
+    #[test]
+    fn the_default_comes_from_the_metadata_not_the_list_order() {
+        let list = [
+            node("alsa_output.pci-0000_c5_00.1.hdmi-stereo-extra1", Direction::Output, 632),
+            node("alsa_output.pci-0000_c5_00.6.analog-stereo", Direction::Output, 1009),
+            node("alsa_output.usb-Razer.analog-stereo", Direction::Output, 1109),
+            node("alsa_input.pci-0000_c5_00.6.analog-stereo", Direction::Input, 2009),
+        ];
+        let out = Direction::Output;
+        let (d, why) = choose_default(&list, out, "alsa_output.pci-0000_c5_00.6.analog-stereo", "", true);
+        assert_eq!(d.as_deref(), Some("alsa_output.pci-0000_c5_00.6.analog-stereo"));
+        assert!(why.contains("default.audio.sink"), "{why}");
+        // the metadata names a node that is gone: the configured key
+        let (d, why) = choose_default(&list, out, "gone", "alsa_output.usb-Razer.analog-stereo", true);
+        assert_eq!(d.as_deref(), Some("alsa_output.usb-Razer.analog-stereo"));
+        assert!(why.contains("default.configured.audio.sink"), "{why}");
+        // no metadata at all: the highest priority.session, never the first
+        let (d, why) = choose_default(&list, out, "", "", false);
+        assert_eq!(d.as_deref(), Some("alsa_output.usb-Razer.analog-stereo"));
+        assert!(why.contains("priority.session"), "{why}");
+        let (d, _) = choose_default(&list, Direction::Input, "", "", true);
+        assert_eq!(d.as_deref(), Some("alsa_input.pci-0000_c5_00.6.analog-stereo"));
+        assert_eq!(choose_default(&[], out, "x", "", true).0, None);
     }
 
     #[test]

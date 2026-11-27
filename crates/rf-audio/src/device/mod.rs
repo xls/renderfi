@@ -17,6 +17,7 @@
 //! from the device's format (see [`convert`]).
 
 pub mod convert;
+pub mod log;
 pub mod null;
 pub mod priority;
 
@@ -28,6 +29,7 @@ mod macos;
 mod windows;
 
 use std::fmt;
+use log::audio_log;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -61,6 +63,19 @@ impl HostKind {
         }
         v.push(HostKind::Null);
         v
+    }
+
+    /// The host for a name, any case: `pipewire` (or `pw`), `alsa`,
+    /// `wasapi`, `coreaudio`, `null`.
+    pub fn from_name(name: &str) -> Option<HostKind> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "pipewire" | "pw" => HostKind::PipeWire,
+            "alsa" => HostKind::Alsa,
+            "wasapi" => HostKind::Wasapi,
+            "coreaudio" => HostKind::CoreAudio,
+            "null" => HostKind::Null,
+            _ => return None,
+        })
     }
 }
 
@@ -294,6 +309,12 @@ pub(crate) trait HostImpl: Send + Sync {
     fn devices(&self) -> Result<Vec<DeviceInfo>, Error>;
     fn open_output(&self, config: &StreamConfig, make: MakeOutput<'_>) -> Result<Box<dyn StreamImpl>, Error>;
     fn open_input(&self, config: &StreamConfig, make: MakeInput<'_>) -> Result<Box<dyn StreamImpl>, Error>;
+    /// How the host found the default device of a direction, for people
+    /// (`--list`, `RF_AUDIO_LOG`).
+    fn default_reason(&self, direction: Direction) -> String {
+        let _ = direction;
+        "the device the host marks as the default".into()
+    }
 }
 
 /// An open stream of a host. Dropping it stops the audio thread and closes
@@ -314,22 +335,48 @@ pub struct StreamStatus {
     xruns: AtomicU32,
     alive: AtomicBool,
     callbacks: AtomicU64,
+    frames: AtomicU64,
+    /// The peak since the last [`StreamStatus::take_peak`], as f32 bits
+    /// (for values >= 0 the bits grow with the value).
+    peak: AtomicU32,
+    /// Measure the peak (only when `RF_AUDIO_LOG` is on).
+    measure: bool,
     error: Mutex<Option<String>>,
 }
 
 impl StreamStatus {
     pub(crate) fn new() -> Arc<StreamStatus> {
-        let s = StreamStatus::default();
+        StreamStatus::new_measured(log::enabled())
+    }
+    pub(crate) fn new_measured(measure: bool) -> Arc<StreamStatus> {
+        let s = StreamStatus { measure, ..Default::default() };
         s.alive.store(true, Ordering::Relaxed);
         Arc::new(s)
+    }
+    /// One callback of `frames` frames ran with these samples (what went
+    /// to the device, or came from it). Audio thread safe: atomics only,
+    /// and the peak only when the log is on.
+    pub(crate) fn record(&self, frames: usize, samples: &[f32]) {
+        self.callbacks.fetch_add(1, Ordering::Relaxed);
+        self.frames.fetch_add(frames as u64, Ordering::Relaxed);
+        if self.measure {
+            let p = samples.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+            if p.is_finite() {
+                self.peak.fetch_max(p.to_bits(), Ordering::Relaxed);
+            }
+        }
+    }
+    /// Frames moved so far (by hosts that report them).
+    pub fn frames(&self) -> u64 {
+        self.frames.load(Ordering::Relaxed)
+    }
+    /// The peak since the last call (0 when not measured), and reset.
+    pub fn take_peak(&self) -> f32 {
+        f32::from_bits(self.peak.swap(0, Ordering::Relaxed))
     }
     /// The device ran dry (output) or overflowed (input). Audio thread safe.
     pub(crate) fn xrun(&self) {
         self.xruns.fetch_add(1, Ordering::Relaxed);
-    }
-    /// One callback ran. Audio thread safe.
-    pub(crate) fn tick(&self) {
-        self.callbacks.fetch_add(1, Ordering::Relaxed);
     }
     /// The stream stopped by itself. Not for the audio thread's hot path
     /// (it locks); call it once, when the stream ends.
@@ -402,7 +449,10 @@ impl Host {
             }
             match Host::with_kind(kind) {
                 Ok(h) => return Ok(h),
-                Err(e) => last = e,
+                Err(e) => {
+                    audio_log!("host {kind:?} cannot be used: {e}");
+                    last = e
+                }
             }
         }
         Err(last)
@@ -425,7 +475,9 @@ impl Host {
             #[allow(unreachable_patterns)]
             other => return Err(Error::unavailable(format!("{other:?} is not on this OS"))),
         };
-        Ok(Host { imp, events, null_devices })
+        let host = Host { imp, events, null_devices };
+        log::host_opened(&host);
+        Ok(host)
     }
 
     /// The null host: devices that run on a clock in the program, with no
@@ -455,17 +507,33 @@ impl Host {
         })
     }
 
+    /// How the host found the default device of a direction, for people:
+    /// for PipeWire, the `default.audio.sink` metadata and its value.
+    pub fn default_reason(&self, direction: Direction) -> String {
+        self.imp.default_reason(direction)
+    }
+
+    /// Finds a device of a direction by what a person typed: its id, then
+    /// its name (any case), then a part of the id or name that only one
+    /// device has.
+    pub fn find_device(&self, direction: Direction, query: &str) -> Result<DeviceInfo, Error> {
+        let all: Vec<DeviceInfo> = self.devices()?.into_iter().filter(|d| d.direction == direction).collect();
+        pick_device(&all, query)
+    }
+
     /// Opens an output stream. `make` is called once with the agreed format,
     /// on this thread, before the audio thread starts; what it returns runs
     /// on the audio thread.
     pub fn open_output(&self, config: &StreamConfig, make: impl FnOnce(&StreamInfo) -> Box<dyn OutputCallback>) -> Result<Stream, Error> {
-        let imp = self.imp.open_output(config, Box::new(make))?;
+        let imp = self.imp.open_output(config, Box::new(make)).inspect_err(|e| audio_log!("cannot open the output: {e}"))?;
+        log::stream_opened(imp.info(), &imp.status());
         Ok(Stream { imp })
     }
 
     /// Opens an input stream (see [`Host::open_output`]).
     pub fn open_input(&self, config: &StreamConfig, make: impl FnOnce(&StreamInfo) -> Box<dyn InputCallback>) -> Result<Stream, Error> {
-        let imp = self.imp.open_input(config, Box::new(make))?;
+        let imp = self.imp.open_input(config, Box::new(make)).inspect_err(|e| audio_log!("cannot open the input: {e}"))?;
+        log::stream_opened(imp.info(), &imp.status());
         Ok(Stream { imp })
     }
 
@@ -511,5 +579,50 @@ impl Stream {
     /// `None` for other hosts and for null streams that run on a thread.
     pub fn null_clock(&mut self) -> Option<&mut null::NullClock> {
         self.imp.null_clock()
+    }
+}
+
+/// See [`Host::find_device`]. `devices` are of one direction.
+fn pick_device(devices: &[DeviceInfo], query: &str) -> Result<DeviceInfo, Error> {
+    if let Some(d) = devices.iter().find(|d| d.id.0 == query) {
+        return Ok(d.clone());
+    }
+    if let Some(d) = devices.iter().find(|d| d.name.eq_ignore_ascii_case(query)) {
+        return Ok(d.clone());
+    }
+    let q = query.to_lowercase();
+    let hits: Vec<&DeviceInfo> = devices.iter().filter(|d| d.id.0.to_lowercase().contains(&q) || d.name.to_lowercase().contains(&q)).collect();
+    match hits.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err(Error::new(ErrorKind::NoDevice, format!("no device matches {query:?}"))),
+        many => Err(Error::new(ErrorKind::NoDevice, format!("{} devices match {query:?}: {}", many.len(), many.iter().map(|d| d.id.0.as_str()).collect::<Vec<_>>().join(", ")))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dev(id: &str, name: &str) -> DeviceInfo {
+        DeviceInfo { id: DeviceId(id.into()), name: name.into(), direction: Direction::Output, is_default: false, channels: 2, sample_rates: Vec::new(), default_rate: 48_000, buffer_range: None, exclusive: false }
+    }
+
+    #[test]
+    fn devices_are_found_by_id_name_or_a_unique_part() {
+        let list = [dev("alsa_output.pci.hdmi-stereo", "HDMI 2"), dev("alsa_output.usb-Razer.analog-stereo", "Razer Leviathan"), dev("alsa_output.pci.analog-stereo", "Analog Stereo")];
+        assert_eq!(pick_device(&list, "alsa_output.pci.hdmi-stereo").unwrap().name, "HDMI 2");
+        assert_eq!(pick_device(&list, "razer leviathan").unwrap().id.0, "alsa_output.usb-Razer.analog-stereo");
+        assert_eq!(pick_device(&list, "usb").unwrap().name, "Razer Leviathan");
+        let e = pick_device(&list, "analog").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NoDevice);
+        assert!(e.message.contains("2 devices"), "{}", e.message);
+        assert!(pick_device(&list, "bluetooth").is_err());
+    }
+
+    #[test]
+    fn host_names() {
+        assert_eq!(HostKind::from_name("PipeWire"), Some(HostKind::PipeWire));
+        assert_eq!(HostKind::from_name("alsa"), Some(HostKind::Alsa));
+        assert_eq!(HostKind::from_name("jack"), None);
     }
 }

@@ -676,7 +676,7 @@ unsafe extern "C" fn render(refcon: *mut c_void, _flags: *mut u32, ts: *const Au
     // SAFETY: CoreAudio passes a valid time stamp or null.
     let base_ns = unsafe { host_ns(ts, st.timebase) }.map_or(0, |t| t.saturating_add(st.latency_ns));
     if io.is_null() {
-        st.status.tick();
+        st.status.record(frames as usize, &[]);
         return 0;
     }
     // SAFETY: `io` is a valid list of `mNumberBuffers` buffers; the slice
@@ -691,6 +691,7 @@ unsafe extern "C" fn render(refcon: *mut c_void, _flags: *mut u32, ts: *const Au
         // set), checked above.
         let out = unsafe { slice::from_raw_parts_mut(bufs[0].mData.cast::<f32>(), samples) };
         st.run(out, base_ns);
+        st.status.record(frames, out);
     } else {
         // Not our layout: render into the scratch, then copy each buffer's
         // channels. `take` leaves an empty Vec (no allocation).
@@ -716,8 +717,8 @@ unsafe extern "C" fn render(refcon: *mut c_void, _flags: *mut u32, ts: *const Au
             done += k;
         }
         st.scratch = scratch;
+        st.status.record(frames, &[]);
     }
-    st.status.tick();
     0
 }
 
@@ -745,7 +746,7 @@ unsafe extern "C" fn capture(refcon: *mut c_void, flags: *mut u32, ts: *const Au
     let st = unsafe { &mut *refcon.cast::<InState>() };
     let n = frames as usize;
     let ch = st.channels;
-    st.status.tick();
+    st.status.record(n, &[]);
     if n > st.max_frames {
         st.status.xrun();
         return 0;

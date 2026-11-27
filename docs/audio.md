@@ -34,8 +34,8 @@ lives in one module per OS behind one `cfg`, as in `rf-platform`
 
 | Host | OS | How | Status |
 |---|---|---|---|
-| PipeWire | Linux | `libpipewire-0.3` with `dlopen`; feature `pipewire-linked` links it instead | Unit-tested on Linux: the struct layouts and the format POD are compared with the C headers. The device list, the default device and the monitor were checked by hand against a real PipeWire 1.x daemon (`cargo run -p mixer -- --list`; no stream opened). Streams are not run by the tests. |
-| ALSA | Linux | `libasound` with `dlopen`; feature `alsa-linked` links it instead | Type-checked. Not run by the tests. |
+| PipeWire | Linux | `libpipewire-0.3` with `dlopen`; feature `pipewire-linked` links it instead | Unit-tested on Linux: the struct layouts, the format POD (1, 2, 3 and 6 channels) and the process code (with a fake buffer) are compared with the PipeWire 1.6 C headers. The device list and the default device were checked against `wpctl status` and `pw-metadata` on a real PipeWire 1.6 daemon. The mixer plays through it. Streams are not run by the tests. |
+| ALSA | Linux | `libasound` with `dlopen`; feature `alsa-linked` links it instead | Type-checked. Not run by the tests. On a PipeWire system, its `default` PCM goes to PipeWire (the pipewire-alsa plugin): `mixer --backend alsa`. |
 | WASAPI | Windows | COM by hand; shared mode and exclusive mode | Type-checked and linted for `x86_64-pc-windows-msvc`. Not run on Windows yet. |
 | CoreAudio | macOS | AUHAL (the HAL output unit) and the default output unit; public APIs only, safe in the App Store sandbox | Type-checked and linted for both Apple targets. Not run on a Mac yet. |
 | Null | every OS | A clock in the program | Tested. All tests use it. |
@@ -73,6 +73,46 @@ host calls after it adds an event, so the app's loop can wake up.
   device.
 - ALSA has no device monitor (that needs udev). A stream whose device
   goes away ends with `StreamLost`.
+
+### The default device
+
+- **PipeWire**: the node named by the `default.audio.sink` key (or
+  `default.audio.source`) of the "default" metadata object. The session
+  manager (WirePlumber) writes it; `wpctl status` marks the same device
+  with `*`. When the key is missing or names a node that is not there:
+  the `default.configured.audio.sink` key, then the node with the highest
+  `priority.session`. Never the first node of the list.
+- A stream opened with no device has no `target.object`: the session
+  manager links it to the default device, and moves it when the default
+  changes (for example when a USB device is plugged in). A stream opened
+  with a device sets `target.object` to its node name; a name PipeWire
+  does not have is an error (`NoDevice`), not a silent fallback.
+- **ALSA**: the PCM named `default`.
+- `Host::default_reason(direction)` says, in words, which device is the
+  default and how the host found it. `Host::find_device(direction, text)`
+  finds a device by id, by name, or by a part only one device has.
+
+### Diagnostics: `RF_AUDIO_LOG=1`
+
+With `RF_AUDIO_LOG=1` (any value but empty, `0`, `false`, `off`, `no`),
+every host prints lines that start with `rf-audio:` to stderr:
+
+- the host picked, and why the hosts before it failed;
+- the devices (id, name, default flag) and how the default was found;
+- for each stream: the format asked for and the format agreed (rate,
+  channels, sample format, buffer and latency);
+- PipeWire: the metadata values, `target.object` (or "no target"), each
+  stream state change (connecting, paused, streaming, error with its
+  message), the stream's node id, and the device node it is linked to;
+  errors from the daemon and from `pw_*` calls;
+- ALSA: the PCM opened and the hardware parameters it got;
+- once a second: callbacks per second, frames per callback, the peak
+  level given to the device (or "silence"), and xruns. When there are no
+  callbacks at all, it says so.
+
+Nothing is printed on the audio thread. The audio thread only adds to
+counters in `StreamStatus` (the peak is measured only when the log is
+on), and a small thread prints them.
 
 ### Real-time priority
 
