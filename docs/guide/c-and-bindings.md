@@ -50,12 +50,29 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | widgets | `rfEnableWidgets`: rf-widgets (button, select, slider, menus, tree-view, property-grid, dialogs, code-editor...) in a context |
 | tree-view | `rfTreeClear`, `rfTreeAddItem`, `rfTreeRemoveItem`, `rfTreeSetItem` (label, icon, kind, expanded, lazy, selected, active, data, toggleN, or a field for `{item.x}`), `rfTreeGetEvent` (`RfTreeEvent`: what the last tree action was about), `rfTreeGetSelection`, `rfTreeGetMovedItems`, `rfTreeApplyMove` |
 | services | `rfSetClipboardText`, `rfRequestClipboardText`, `rfSetClipboardKeys`, `rfShowFileDialog`, `rfOpenUrl` |
+| docking | `rfDockAttach` (a `<dock>` from markup becomes live), `rfDockSaveLayout`, `rfDockRestoreLayout`, `rfDockMovePanel` (also adds a new panel), `rfDockRemovePanel`, `rfDockActivatePanel`, `rfDockToggleMaximize` |
+| property grid | `rfPropertyGridSetValues`, `rfPropertyGridNextEvent` (`RfPropertyEvent`), `rfPropertyGridPaste`; `RfPropertyField.editor` makes any node type the editor of a field |
+| data grid | `rfDataGridSetData`, `rfDataGridSetCell`, `rfDataGridGetCell`, `rfDataGridGetDataRow`, `rfDataGridNextEvent`, `rfDataGridGetSelection`, `rfDataGridPaste` |
+| menus, toasts | `rfOpenContextMenu`, `rfShowToast`, `rfDismissToast`; menu items with `shortcut` are the keyboard shortcuts |
+| undo | `rfUndoPush` (a callback that makes and takes back a change), `rfUndo`, `rfRedo`, `rfUndoSeal`, `rfUndoBeginGroup`, `rfUndoEndGroup`, `rfUndoSetClean`, `rfUndoClear`, `rfUndoGetState` |
+| 3D in targets | `rfCreateMesh`, `rfDestroyMesh`, `rfSetTargetScene` (the built-in 3D pipeline, on the GPU or the CPU), `rfSetTargetRenderer` (your own GPU code gets `RfTargetPass` with the native handles), `rfMarkTargetDirty` |
+| plugins | `rfCreateOwner`, `rfSetCurrentOwner`, `rfDestroyOwner`, `rfBeginOwnerReload`, `rfEndOwnerReload`, `rfSetOwnerBudget`, `rfWidgetFail`, `rfReportDiagnostic`, `rfNextDiagnostic` ([below](#plugins-owners-diagnostics-and-hot-reload)) |
+| timers, languages | `rfSetTimer`, `rfCancelTimer` (`RF_ACTION_TIMER` actions), `rfUseLanguage` |
 
-What it does **not** have yet:
+What it does **not** have yet (docs/reviews/2026-11-28-c-api-audit.md has the full list):
 
-- Docking (`dock`), the timeline and the node graph are Rust crates without C functions yet. The form and editor widgets are there (`rfEnableWidgets`), and you can register **your own** widget types with `rfRegisterType`.
-- GPU render targets that app code fills (3D views) are Rust only: `rf_render::gpu::RenderTargets`.
+- The timeline (rf-timeline) has no C functions yet. The node graph is there as markup (`<node-graph src=...>`), without typed model functions.
+- Reading render target pixels back (GPU picking), textures in 3D scenes, dragging out to other apps, and the inspector switch for C apps.
 - Classes have no function of their own: `rfSetProperty(ctx, node, atom("class"), "a b")`.
+
+### Plugins: owners, diagnostics and hot reload
+
+For hosts that run code they cannot trust to be right, such as the script plugins of an editor. Each costs nothing while it is not used.
+
+- **Owners.** `rfCreateOwner` makes one per plugin. While it is current (`rfSetCurrentOwner`, allowed inside callbacks), what the plugin registers belongs to it: nodes and everything inside them (dock panels, menu items with their shortcuts), types, components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. `rfDestroyOwner` removes it all.
+- **Hot reload.** `rfBeginOwnerReload`, run the new code, `rfEndOwnerReload`: what the new code registers again under the same name stays in place (a type keeps its id, and its nodes keep their instances and get the new callbacks); the rest is removed. Nodes are kept: find them again with `rfGetNodeById`.
+- **Errors.** In a callback, `rfWidgetFail` stops a failed widget (it draws nothing until its type is registered again) and adds an error diagnostic. `rfReportDiagnostic` adds a host's own (a script error with file and line). Read them with `rfNextDiagnostic`.
+- **Time budget.** `rfSetOwnerBudget`: a callback into the owner's widget types that takes longer adds a warning diagnostic.
 
 Everything else is generic. Any node type and property in [markup](markup.md) and [CSS](css.md) works from C.
 
@@ -114,7 +131,7 @@ A string value is converted like CSS text. So the easy way to set any property i
 
 **Input and actions.** `rfInput` takes an `RfInputEvent` (`sType`, `type`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`, `text`, `data`). Call `rfUpdate` first, so there is a layout to hit. The fields `pointerKind` (mouse, pen, touch), `pointerId`, `pressure`, `tiltX`, `tiltY` and `timestampNs` (nanoseconds on a monotonic clock) are there for touch, pen and latency work; fill them when you know them, the engine does not use them yet.
 Drags from other apps are input too: `RF_INPUT_DROP_ENTER` (`text`: the offered MIME types, one per line), `RF_INPUT_DROP_MOVE`, `RF_INPUT_DROP_LEAVE` and `RF_INPUT_DROP` (`text`: the MIME type, `data` + `dataLength`: the bytes). After each enter and move, `rfAcceptDrop` gives the MIME type the node under the pointer takes: accept the window's drag in it, or refuse on `RF_EMPTY`. `RF_INPUT_POINTER_CANCEL` tells the UI that the system took the pointer (a drag out of the window started).
-Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfAction`: `event`, `name` + `nameLength`, `node`, `target`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`, `payload` (what a native widget sent, or for `RF_ACTION_DROP` the file paths, the text or a dropped image's name). See [the actions model](markup.md#events-and-actions).
+Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfAction`: `event`, `name` + `nameLength`, `node`, `target`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`, `payload` (what a native widget sent, or for `RF_ACTION_DROP` the file paths, the text or a dropped image's name), `eventName` + `eventNameLength` (the event as text: it tells apart widget events that come as `RF_ACTION_EMIT`, like `preview` or `close`). See [the actions model](markup.md#events-and-actions).
 
 **Lifetimes of returned pointers.**
 
