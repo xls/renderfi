@@ -17,7 +17,8 @@
 //!   and constants. Change them together.
 //! - [`MeshState`]: the culling and depth states of a draw.
 
-use crate::scene3d::{AMBIENT, Cull, Draw3d, DrawStyle, Primitive, Scene3d, Shade};
+use crate::scene3d::{AMBIENT, Cull, Draw3d, DrawStyle, Primitive, Scene3d, Shade, Texture3d};
+use std::sync::Arc;
 use crate::soft3d::{Mat4, Mesh, dot, mat_mul, normal_matrix, unit_light};
 use std::borrow::Cow;
 
@@ -31,9 +32,9 @@ pub struct MeshVertex {
     pub position: [f32; 3],
     /// Triangles: the normal. Lines: the position of the other end.
     pub normal: [f32; 3],
-    /// Triangles: texture coordinates (not used yet). Lines: x is the side
-    /// of the line this corner is on, 1 or -1. Points: the corner of the
-    /// dot, 1 or -1 each.
+    /// Triangles: texture coordinates. Lines: x is the side of the line
+    /// this corner is on, 1 or -1. Points: the corner of the dot, 1 or -1
+    /// each.
     pub uv: [f32; 2],
     /// Straight alpha r g b a, 0..255.
     pub color: [u8; 4],
@@ -74,6 +75,20 @@ impl Draw3d {
     /// How many indices the pipeline draws for this draw call (0: nothing).
     pub fn index_count(&self) -> usize {
         self.style.primitive.kind().index_count(self.mesh.indices.len())
+    }
+
+    /// The texture this draw call is drawn with, if any.
+    pub fn base_texture(&self) -> Option<&Arc<Texture3d>> {
+        self.style.base_texture(self.texture.as_ref())
+    }
+}
+
+impl DrawStyle {
+    /// `texture` if a draw with this style uses a texture: triangles that
+    /// are not inflated. Lines and points have other things where the
+    /// texture coordinates are. A texture without texels is no texture.
+    pub fn base_texture<'a>(&self, texture: Option<&'a Arc<Texture3d>>) -> Option<&'a Arc<Texture3d>> {
+        texture.filter(|t| self.primitive == Primitive::Triangles && self.inflate == 0.0 && t.is_valid())
     }
 }
 
@@ -316,7 +331,7 @@ fn clamp01(v: f32) -> f32 {
 pub struct ClipVertex {
     /// Clip space: y up, depth 0..1.
     pub position: Vec4,
-    /// Not used yet (textures).
+    /// Texture coordinates (they mean something for triangles only).
     pub uv: [f32; 2],
     /// Straight alpha r g b a, 0..1.
     pub color: Vec4,
@@ -460,7 +475,7 @@ pub fn vertex_stage(push: &MeshPush, v: &MeshVertex) -> ClipVertex {
         rgb = shade_vertex(push, rgb, v.normal);
     }
     position[2] -= push.depth_bias * position[3];
-    ClipVertex { position, uv: [0.0; 2], color: [rgb[0], rgb[1], rgb[2], base[3]] }
+    ClipVertex { position, uv: v.uv, color: [rgb[0], rgb[1], rgb[2], base[3]] }
 }
 
 #[cfg(test)]
@@ -540,7 +555,7 @@ mod tests {
         for (i, state) in MeshState::all().into_iter().enumerate() {
             assert_eq!(state.index(), i);
         }
-        let draw = Draw3d { mesh: m, model: IDENTITY4, color: 0, style: DrawStyle::lines(1.0) };
+        let draw = Draw3d { mesh: m, model: IDENTITY4, color: 0, style: DrawStyle::lines(1.0), texture: None };
         assert_eq!(draw.index_count(), 6);
     }
 }

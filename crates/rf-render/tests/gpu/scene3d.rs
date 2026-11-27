@@ -13,11 +13,15 @@
 
 mod common;
 
-use crate::backend::Gpu;
+use crate::backend::{Gpu, NAME};
 use common::{CLEAR, EDGES_3D, Limits, compare_surfaces, cpu, renderer, soft};
-use rf_render::scene3d::{Cull, DrawStyle, Scene3d, Shade};
-use rf_render::soft3d::{IDENTITY4, Mat4, Mesh, look_at, mat_mul, orthographic, perspective, rotate_yx};
-use rf_render::{DisplayList, Image, Rect, Surface};
+use rf_render::gpu::TargetPixels;
+// a backend that cannot read targets back has these calls only in the trait
+#[allow(unused_imports)]
+use rf_render::gpu::RenderTargets;
+use rf_render::scene3d::{Cull, DrawStyle, Scene3d, Shade, Texture3d};
+use rf_render::soft3d::{IDENTITY4, Mat4, Mesh, Soft3d, look_at, mat_mul, orthographic, perspective, rotate_yx};
+use rf_render::{DisplayList, Fill, Image, Rect, Surface};
 use rf_text::FontCollection;
 use std::sync::Arc;
 use std::time::Instant;
@@ -283,4 +287,274 @@ fn many_points_and_lines_are_two_draw_calls() {
         times.len(),
         times[times.len() / 2],
     );
+}
+
+// ---- base color textures ----------------------------------------------------------
+
+/// A texture of `width x height` texels: a checker of two colors with a
+/// few texels of other colors, and the alpha going down along the rows
+/// when `fade` is set.
+fn checker(width: u32, height: u32, a: u32, b: u32, fade: bool) -> Arc<Texture3d> {
+    let texel = |x: u32, y: u32| {
+        let color = if (x * 7 + y * 3).is_multiple_of(11) { 0x00E0_4030 } else if (x + y).is_multiple_of(2) { a & 0x00FF_FFFF } else { b & 0x00FF_FFFF };
+        let alpha = if fade { 255 - y * 200 / height.max(1) } else { 255 };
+        alpha << 24 | color
+    };
+    Arc::new(Texture3d { width, height, pixels: (0..height).flat_map(|y| (0..width).map(move |x| texel(x, y))).collect() })
+}
+
+#[test]
+fn textures_match_the_cpu() {
+    let Some(mut gpu) = renderer() else { return };
+    if crate::backend::NAME != "Vulkan" {
+        eprintln!("SKIPPED: {NAME} draws meshes without their textures for now");
+        return;
+    }
+    let cube = Arc::new(Mesh::cube(1.0));
+    let ball = Arc::new(Mesh::sphere(1.0, 24));
+    // a square on the ground; the texture is on it three times each way,
+    // from -1 to 2: it repeats also below 0
+    let ground = Arc::new(Mesh {
+        positions: vec![[-1.5, 0.0, -1.5], [-1.5, 0.0, 1.5], [1.5, 0.0, 1.5], [1.5, 0.0, -1.5]],
+        normals: vec![[0.0, 1.0, 0.0]; 4],
+        uvs: vec![[-1.0, -1.0], [-1.0, 2.0], [2.0, 2.0], [2.0, -1.0]],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        ..Mesh::default()
+    });
+    let (wood, tiles, glass) = (checker(4, 4, 0xC09060, 0x805030, false), checker(8, 4, 0xE0E0E0, 0x4060A0, false), checker(4, 4, 0xFFFFFF, 0x80C0FF, true));
+    for (name, ortho, samples) in [("style-textures", false, 4), ("style-textures-ortho", true, 4), ("style-textures-exact", false, 1)] {
+        let mut scene = camera(ortho);
+        scene.samples = samples;
+        scene.ambient = 0x0030_3030;
+        // lit, and the color of the draw tints the texture
+        scene.draw_textured(&cube, mat_mul(&translate(-1.9, 1.0, 0.0), &rotate_yx(0.5, 0.2)), 0xFFFF_FFFF, DrawStyle::default(), &wood);
+        scene.draw_textured(&ball, translate(1.9, 1.0, 0.0), 0xFFFF_E0C0, DrawStyle { shade: Shade::Studio, specular: 0.5, ..DrawStyle::default() }, &tiles);
+        // flat, both sides, repeated
+        scene.draw_textured(&ground, translate(0.0, -0.2, 1.0), 0xFFFF_FFFF, DrawStyle::flat(), &tiles);
+        // the same mesh with another texture, and without one
+        scene.draw_textured(&cube, mat_mul(&translate(0.0, 0.5, -2.5), &rotate_yx(-0.4, 0.0)), 0xFFFF_FFFF, DrawStyle { shade: Shade::Matcap, ..DrawStyle::default() }, &tiles);
+        scene.lit(&cube, mat_mul(&translate(2.2, 0.5, -2.8), &rotate_yx(0.3, 0.0)), 0xFF70_9050);
+        // texels with alpha: what is behind shows through
+        scene.draw_textured(&cube, mat_mul(&translate(0.0, 0.7, 1.2), &rotate_yx(0.8, 0.0)), 0xFFFF_FFFF, DrawStyle { cull: Cull::None, depth_write: false, ..DrawStyle::flat() }, &glass);
+        // lines do not use a texture
+        scene.draw_textured(&Arc::new(cube_edges(1.0)), mat_mul(&translate(-1.9, 1.0, 0.0), &rotate_yx(0.5, 0.2)), 0xFF20_2020, DrawStyle { depth_bias: 0.002, ..DrawStyle::lines(2.0) }, &wood);
+        if samples == 1 {
+            // without anti-aliasing a pixel on an edge is of one side or the
+            // other, and the two rasterizers do not always agree which
+            let got = gpu_picture(&mut gpu, &scene, WIDTH, HEIGHT);
+            let want = cpu(&only(soft(&scene, WIDTH, HEIGHT), WIDTH, HEIGHT), WIDTH, HEIGHT);
+            compare_surfaces(name, &want, &got, Limits { exact: 3, edge_fraction: 0.002, worst: 255 });
+        } else {
+            check(&mut gpu, name, &scene);
+        }
+    }
+    // A texture the app dropped is freed some frames later; one it still
+    // holds is used again without a new upload. (The validation layer
+    // checks that nothing is freed while a frame uses it.)
+    let held = Arc::downgrade(&wood);
+    drop(wood);
+    let mut scene = camera(false);
+    scene.draw_textured(&cube, IDENTITY4, 0xFFFF_FFFF, DrawStyle::default(), &tiles);
+    for _ in 0..6 {
+        gpu_picture(&mut gpu, &scene, WIDTH, HEIGHT);
+    }
+    assert!(held.upgrade().is_none(), "the renderer let go of the texture the app dropped");
+    check(&mut gpu, "style-textures-again", &scene);
+}
+
+// ---- exact colors and reading a target back (picking) -----------------------------
+
+const ID_WIDTH: u32 = 96;
+const ID_HEIGHT: u32 = 64;
+
+/// Objects drawn in flat colors that are their ids, without anti-aliasing:
+/// what an app draws to find the object under the pointer.
+fn id_scene() -> Scene3d {
+    let view = look_at([0.0, 1.5, 6.0], [0.0; 3], [0.0, 1.0, 0.0]);
+    let mut scene = Scene3d::new(0xFF00_0000, view, perspective(0.8, ID_WIDTH as f32 / ID_HEIGHT as f32, 0.1, 100.0));
+    scene.samples = 1;
+    let id = |n: u32| 0xFF00_0000 | n;
+    // ids with bits in every channel; lit styles would change them, flat ones do not
+    scene.draw(&Arc::new(Mesh::cube(1.0)), rotate_yx(0.5, 0.3), id(0x01_02_03), DrawStyle { cull: Cull::Back, ..DrawStyle::flat() });
+    scene.draw(&Arc::new(Mesh::sphere(0.8, 12)), translate(-2.2, 0.0, 0.0), id(0xFE_80_7F), DrawStyle::flat());
+    scene.draw(&Arc::new(cube_edges(0.7)), translate(2.2, 0.0, 0.0), id(0x00_00_01), DrawStyle::lines(3.0));
+    let mut dots = Mesh::sphere(1.6, 6);
+    dots.indices = (0..dots.positions.len() as u32).collect();
+    scene.draw(&Arc::new(dots), IDENTITY4, id(0x12_34_56), DrawStyle::points(3.0));
+    scene
+}
+
+/// Draw a frame that shows no target and does not wait for the GPU.
+fn frame(gpu: &mut Gpu) {
+    gpu.create_target("frame", 8, 8).unwrap();
+    gpu.render_to_target("frame", &DisplayList::new(), &FontCollection::new(), 1.0, 0xFF00_0000).unwrap();
+}
+
+/// Draw frames until the answer for `ticket` is there. Returns it, how
+/// many frames were drawn, and what else arrived.
+fn wait_for(gpu: &mut Gpu, ticket: u64) -> (TargetPixels, usize, Vec<TargetPixels>) {
+    let mut others = Vec::new();
+    for frames in 1..=20 {
+        frame(gpu);
+        // an app asks once per frame; here a moment later, as its next frame would
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        for answer in gpu.take_target_pixels() {
+            if answer.ticket == ticket {
+                return (answer, frames, others);
+            }
+            others.push(answer);
+        }
+    }
+    panic!("the pixels of ticket {ticket} did not arrive");
+}
+
+#[test]
+fn ids_drawn_as_colors_are_read_back_exactly() {
+    let Some(mut gpu) = renderer() else { return };
+    let scene = id_scene();
+    gpu.create_target("ids", ID_WIDTH, ID_HEIGHT).unwrap();
+    gpu.set_target_scene("ids", scene.clone());
+    let Some(all) = gpu.request_target_pixels("ids", [0, 0, ID_WIDTH, ID_HEIGHT]) else {
+        eprintln!("SKIPPED: {NAME} cannot read targets back");
+        return;
+    };
+    // a part, and a part that hangs over the edge
+    let part = gpu.request_target_pixels("ids", [40, 28, 5, 5]).unwrap();
+    let over = gpu.request_target_pixels("ids", [ID_WIDTH - 3, ID_HEIGHT - 2, 10, 10]).unwrap();
+    assert!(all < part && part < over, "tickets count up");
+    assert_eq!(gpu.request_target_pixels("no such target", [0, 0, 1, 1]), None);
+    assert!(gpu.take_target_pixels().is_empty(), "nothing before a frame was drawn");
+
+    // No frame shows the target: the read alone makes the scene draw.
+    let (over, frames, others) = wait_for(&mut gpu, over);
+    assert_eq!(frames, 1, "the answer is there after one frame");
+    let [all, part] = <[TargetPixels; 2]>::try_from(others).expect("the three reads of one frame arrive together, in order");
+    assert_eq!((all.name.as_str(), all.rect, all.pixels.len()), ("ids", [0, 0, ID_WIDTH, ID_HEIGHT], (ID_WIDTH * ID_HEIGHT) as usize));
+    assert_eq!((part.rect, over.rect), ([40, 28, 5, 5], [ID_WIDTH - 3, ID_HEIGHT - 2, 3, 2]));
+
+    // The CPU draws the same ids, pixel for pixel. (4x MSAA is asked for,
+    // but a scene with one sample is never smoothed.)
+    let mut cpu = Soft3d::new(ID_WIDTH, ID_HEIGHT);
+    cpu.set_msaa(4);
+    cpu.render(&scene);
+    let want = cpu.pixels();
+    let at = |x: u32, y: u32| all.pixels[(y * ID_WIDTH + x) as usize];
+    // The same picture. The two rasterizers place vertices on grids of
+    // different fineness, so a pixel whose middle is on an edge can go to
+    // either side: a few pixels may have the id of the pixel next to them.
+    let differ: Vec<(u32, u32)> = (0..ID_HEIGHT).flat_map(|y| (0..ID_WIDTH).map(move |x| (x, y))).filter(|&(x, y)| at(x, y) != want[(y * ID_WIDTH + x) as usize]).collect();
+    eprintln!("ids: {} of {} pixels differ between the GPU and the CPU (pixels on edges)", differ.len(), want.len());
+    assert!(differ.len() <= want.len() / 100, "{} pixels of the GPU differ from the CPU's", differ.len());
+    for &(x, y) in &differ {
+        let near = (y.saturating_sub(1)..=(y + 1).min(ID_HEIGHT - 1)).flat_map(|ny| (x.saturating_sub(1)..=(x + 1).min(ID_WIDTH - 1)).map(move |nx| (ny * ID_WIDTH + nx) as usize));
+        assert!(near.into_iter().any(|i| want[i] == at(x, y)), "pixel {x},{y}: {:#x} is not next to it in the CPU's picture", at(x, y));
+    }
+    // every pixel is the background or one of the ids, and each id is there
+    let ids = [0xFF00_0000, 0xFF01_0203, 0xFFFE_807F, 0xFF00_0001, 0xFF12_3456];
+    assert!(all.pixels.iter().all(|p| ids.contains(p)), "a color that is no id: something was blended");
+    for id in ids {
+        assert!(all.pixels.iter().filter(|&&p| p == id).count() >= 9, "{id:#x} is missing");
+    }
+    // known places: the corner, the cube in the middle, the ball on the left
+    assert_eq!((at(0, 0), at(48, 32), at(21, 32)), (0xFF00_0000, 0xFF01_0203, 0xFFFE_807F));
+    // the parts are cut from the same picture
+    let cut = |rect: [u32; 4]| -> Vec<u32> { (rect[1]..rect[1] + rect[3]).flat_map(|y| (rect[0]..rect[0] + rect[2]).map(move |x| (x, y))).map(|(x, y)| at(x, y)).collect() };
+    assert_eq!((part.pixels, over.pixels), (cut(part.rect), cut(over.rect)));
+
+    // A frame that shows the target: the picture on the screen has the ids too.
+    let shown = gpu.render_to_surface(&only(Arc::new(Image::target("ids", ID_WIDTH, ID_HEIGHT)), ID_WIDTH, ID_HEIGHT), &FontCollection::new(), ID_WIDTH, ID_HEIGHT, 1.0, CLEAR).unwrap();
+    assert_eq!(gpu.stats().target_fills, 0, "the read filled the target already");
+    assert!(shown.rows().flat_map(|row| &row[..ID_WIDTH as usize]).eq(all.pixels.iter()));
+    // a new scene and a read in a frame that also shows the target: one fill
+    let mut moved = scene.clone();
+    moved.view = look_at([1.0, 1.5, 6.0], [0.0; 3], [0.0, 1.0, 0.0]);
+    gpu.set_target_scene("ids", moved.clone());
+    let ticket = gpu.request_target_pixels("ids", [0, 0, ID_WIDTH, ID_HEIGHT]).unwrap();
+    gpu.render_to_surface(&only(Arc::new(Image::target("ids", ID_WIDTH, ID_HEIGHT)), ID_WIDTH, ID_HEIGHT), &FontCollection::new(), ID_WIDTH, ID_HEIGHT, 1.0, CLEAR).unwrap();
+    assert_eq!(gpu.stats().target_fills, 1);
+    let answers = gpu.take_target_pixels();
+    assert_eq!(answers.len(), 1, "the frame was waited for: its read is done");
+    cpu.render(&moved);
+    let differ = answers[0].pixels.iter().zip(&cpu.pixels()).filter(|(a, b)| a != b).count();
+    assert!(answers[0].ticket == ticket && differ <= want.len() / 100, "{differ} pixels differ");
+    assert!(answers[0].pixels != all.pixels, "the new scene was drawn");
+}
+
+#[test]
+fn a_read_does_not_wait_and_a_destroyed_target_is_safe() {
+    let Some(mut gpu) = renderer() else { return };
+    let fonts = FontCollection::new();
+    // a target filled by a display list: opaque colors come back as they are
+    let mut list = DisplayList::new();
+    list.rect(Rect::new(0.0, 0.0, 64.0, 64.0), 0.0, Fill::Solid(0xFF11_2233));
+    list.rect(Rect::new(8.0, 8.0, 16.0, 16.0), 0.0, Fill::Solid(0xFFFE_0180));
+    gpu.create_target("panel", 64, 64).unwrap();
+    gpu.render_to_target("panel", &list, &fonts, 1.0, 0xFF00_0000).unwrap();
+    let t0 = Instant::now();
+    let Some(ticket) = gpu.request_target_pixels("panel", [6, 6, 4, 4]) else {
+        eprintln!("SKIPPED: {NAME} cannot read targets back");
+        return;
+    };
+    let request = t0.elapsed();
+    // the request only queues: no frame was drawn for it, so there is no answer
+    assert!(gpu.take_target_pixels().is_empty());
+    assert!(request.as_micros() < 1000, "the request took {request:?}");
+    let (answer, frames, _) = wait_for(&mut gpu, ticket);
+    let (a, b) = (0xFF11_2233, 0xFFFE_0180);
+    assert_eq!((frames, answer.rect, answer.pixels), (1, [6, 6, 4, 4], vec![a, a, a, a, a, a, a, a, a, a, b, b, a, a, b, b]));
+
+    // a target that was never filled has no pixels to give
+    gpu.create_target("empty", 16, 16).unwrap();
+    let never = gpu.request_target_pixels("empty", [0, 0, 4, 4]).unwrap();
+    // the target is destroyed before a frame could copy: an answer without pixels
+    let gone = gpu.request_target_pixels("panel", [0, 0, 64, 64]).unwrap();
+    gpu.destroy_target("panel");
+    assert_eq!(gpu.target_size("panel"), None);
+    let (answer, _, others) = wait_for(&mut gpu, gone);
+    assert_eq!((answer.rect, answer.pixels.len(), answer.name.as_str()), ([0; 4], 0, "panel"));
+    assert_eq!(others.iter().map(|o| (o.ticket, o.rect, o.pixels.len())).collect::<Vec<_>>(), [(never, [0; 4], 0)]);
+
+    // the target is destroyed while the copy is on its way: the pixels still arrive
+    gpu.create_target("panel", 64, 64).unwrap();
+    gpu.render_to_target("panel", &list, &fonts, 1.0, 0xFF00_0000).unwrap();
+    let flying = gpu.request_target_pixels("panel", [0, 0, 64, 64]).unwrap();
+    frame(&mut gpu);
+    gpu.destroy_target("panel");
+    let answers = gpu.take_target_pixels();
+    assert_eq!(answers.len(), 1);
+    assert!(answers[0].ticket == flying && answers[0].pixels.len() == 64 * 64 && answers[0].pixels[8 * 64 + 8] == b && answers[0].pixels[0] == a);
+
+    // How long an answer takes: from the request to the pixels, with a
+    // frame that is not waited for, asking again and again.
+    gpu.create_target("ids", ID_WIDTH, ID_HEIGHT).unwrap();
+    gpu.set_target_scene("ids", id_scene());
+    frame(&mut gpu);
+    for (name, rect) in [("5x5", [40, 28, 5, 5]), ("64x64", [16, 0, 64, 64])] {
+        let (mut total, mut submit) = (Vec::new(), Vec::new());
+        for _ in 0..50 {
+            gpu.mark_target_dirty("ids");
+            let t0 = Instant::now();
+            let ticket = gpu.request_target_pixels("ids", rect).unwrap();
+            frame(&mut gpu);
+            submit.push(t0.elapsed().as_micros());
+            let answer = loop {
+                if let Some(answer) = gpu.take_target_pixels().pop() {
+                    break answer;
+                }
+                std::hint::spin_loop();
+            };
+            total.push(t0.elapsed().as_micros());
+            assert_eq!((answer.ticket, answer.pixels.len()), (ticket, (rect[2] * rect[3]) as usize));
+        }
+        total.sort_unstable();
+        submit.sort_unstable();
+        eprintln!(
+            "reading {name} pixels of a {ID_WIDTH}x{ID_HEIGHT} id target that is drawn again: the frame is recorded and given to the GPU after {} us, the pixels are there after {} us (medians of 50; 1 frame)",
+            submit[25], total[25]
+        );
+    }
+    // reads that nobody takes are freed with the renderer
+    gpu.request_target_pixels("ids", [0, 0, 8, 8]).unwrap();
+    frame(&mut gpu);
+    gpu.request_target_pixels("ids", [0, 0, 8, 8]).unwrap();
 }

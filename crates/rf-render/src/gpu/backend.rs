@@ -8,12 +8,12 @@
 //!
 //! A backend (rf-vulkan, rf-metal, rf-d3d12) keeps only the calls into its API.
 
-use super::{Atlas, Batch, BuildStats, Clip, EVERYTHING, Frame, Instance, NO_PAGE, Page, TARGET_PAGE, TargetRenderer};
+use super::{Atlas, Batch, BuildStats, Clip, EVERYTHING, Frame, Instance, NO_PAGE, Page, TARGET_PAGE, TargetPixels, TargetRenderer};
 use crate::Surface;
 use rf_trace::{Lane, LaneKind, Site};
 use std::time::Instant;
 use crate::mesh3d::{MeshVertex, PrimitiveKind, expand_indices, expand_vertices};
-use crate::scene3d::Scene3d;
+use crate::scene3d::{Scene3d, Texture3d};
 use crate::soft3d::Mesh;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -396,6 +396,32 @@ impl<T, P> TargetTable<T, P> {
         Ok(filled)
     }
 
+    /// Inside a frame, after `fill_shown`: get the target `name` ready to
+    /// be read back. A dirty target that the frame does not show is filled
+    /// now with `work` (as in `fill_shown`; `filled` is counted up).
+    /// `usable(texture)` is false for the texture the frame itself draws into.
+    pub fn fill_for_read<E>(
+        &mut self,
+        name: &str,
+        usable: impl Fn(&T) -> bool,
+        filled: &mut usize,
+        work: impl FnOnce(FillJob<T, P>) -> Result<(), E>,
+    ) -> Result<ReadSource<'_, T>, E> {
+        let Some(target) = self.map.get_mut(name) else { return Ok(ReadSource::Gone) };
+        let Some(texture) = target.texture.as_ref() else { return Ok(ReadSource::Gone) };
+        if !usable(texture) {
+            return Ok(ReadSource::Later);
+        }
+        let (width, height) = (target.width, target.height);
+        if target.needs_fill() {
+            let drawn = work(FillJob { texture, width, height, ready: target.ready, work: TargetWork::Fill(&mut target.fill) });
+            (target.ready, target.dirty, target.mipmapped) = (true, false, false);
+            drawn?;
+            *filled += 1;
+        }
+        Ok(if target.ready { ReadSource::Ready { texture, width, height } } else { ReadSource::Gone })
+    }
+
     /// The target `name`, made empty when it is new.
     pub fn entry(&mut self, name: &str) -> &mut TargetState<T, P> {
         if !self.map.contains_key(name) {
@@ -432,9 +458,15 @@ impl<T, P> TargetTable<T, P> {
     /// The size the shared 3D images need for this frame: the largest of
     /// the dirty scene targets among `shown`, if there is one.
     pub fn scene_size<'a>(&self, shown: impl Iterator<Item = &'a str>) -> Option<(u32, u32)> {
+        self.scene_size_where(shown, |_| true)
+    }
+
+    /// [`TargetTable::scene_size`] for the scenes that `wanted` picks (for
+    /// a backend with other images for scenes without anti-aliasing).
+    pub fn scene_size_where<'a>(&self, shown: impl Iterator<Item = &'a str>, wanted: impl Fn(&Scene3d) -> bool) -> Option<(u32, u32)> {
         let mut size = None::<(u32, u32)>;
         for target in shown.filter_map(|name| self.map.get(name)) {
-            if target.dirty && matches!(target.fill, TargetFill::Scene(_)) {
+            if target.dirty && matches!(&target.fill, TargetFill::Scene(scene) if wanted(scene)) {
                 let (w, h) = size.unwrap_or((0, 0));
                 size = Some((w.max(target.width), h.max(target.height)));
             }
@@ -442,6 +474,179 @@ impl<T, P> TargetTable<T, P> {
         size
     }
 }
+
+/// What [`TargetTable::fill_for_read`] found.
+pub enum ReadSource<'a, T> {
+    /// No such target, or it never had content: the read gets no pixels.
+    Gone,
+    /// The frame draws into this target: read it in the next frame.
+    Later,
+    /// The first mip level of `texture` has the content to copy.
+    Ready { texture: &'a T, width: u32, height: u32 },
+}
+
+// ---- reading targets back ---------------------------------------------------------
+
+/// A request for pixels of a target (`RenderTargets::request_target_pixels`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TargetRead {
+    pub ticket: u64,
+    pub name: String,
+    /// x, y, width, height.
+    pub rect: [u32; 4],
+}
+
+impl TargetRead {
+    /// The rectangle cut to a target of `width x height` pixels.
+    pub fn clamped(&self, width: u32, height: u32) -> [u32; 4] {
+        let [x, y, w, h] = self.rect;
+        let (x, y) = (x.min(width), y.min(height));
+        [x, y, w.min(width - x), h.min(height - y)]
+    }
+}
+
+/// A read whose copy commands are in the frame of `slot`.
+struct FlyingRead<B> {
+    read: TargetRead,
+    /// The read's rectangle, cut to the target: what is copied.
+    rect: [u32; 4],
+    /// Gets the pixels: BGRA bytes, premultiplied, rows without gaps.
+    buffer: B,
+    slot: usize,
+    /// The frame was given to the GPU.
+    submitted: bool,
+}
+
+/// The reads of a backend, from the request to the answer. The rules are
+/// the same for every API, so they are here. `B` is the backend's buffer
+/// that the GPU copies the pixels into.
+///
+/// 1. `request` queues a read.
+/// 2. The next frame takes the queue (`take_waiting`), records a copy for
+///    each read and says so (`recorded`), or puts it back (`wait_more`),
+///    or answers it without pixels (`answer_empty`).
+/// 3. `submitted` when the frame was given to the GPU.
+/// 4. The read is done when the GPU finished that frame: `collect` asks
+///    the backend (a poll), and `slot_free` knows it (the backend waited
+///    for the slot's frame to use the slot again).
+/// 5. `take` hands out the answers.
+pub struct TargetReads<B> {
+    next_ticket: u64,
+    waiting: Vec<TargetRead>,
+    flying: Vec<FlyingRead<B>>,
+    done: Vec<TargetPixels>,
+}
+
+impl<B> Default for TargetReads<B> {
+    fn default() -> Self {
+        TargetReads { next_ticket: 1, waiting: Vec::new(), flying: Vec::new(), done: Vec::new() }
+    }
+}
+
+impl<B> TargetReads<B> {
+    pub fn request(&mut self, name: &str, rect: [u32; 4]) -> u64 {
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.waiting.push(TargetRead { ticket, name: name.to_string(), rect });
+        ticket
+    }
+
+    /// A frame has reads to record.
+    pub fn has_waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// The names of the targets with a waiting read.
+    pub fn waiting_names(&self) -> impl Iterator<Item = &str> {
+        self.waiting.iter().map(|r| &*r.name)
+    }
+
+    pub fn take_waiting(&mut self) -> Vec<TargetRead> {
+        std::mem::take(&mut self.waiting)
+    }
+
+    /// The read cannot be recorded in this frame: the next one tries again.
+    pub fn wait_more(&mut self, read: TargetRead) {
+        self.waiting.push(read);
+    }
+
+    /// The target is gone or never had content: answer without pixels.
+    pub fn answer_empty(&mut self, read: TargetRead) {
+        self.done.push(TargetPixels { ticket: read.ticket, name: read.name, rect: [0; 4], pixels: Vec::new() });
+    }
+
+    /// The frame of `slot` copies the pixels of `rect` (the read's
+    /// rectangle, cut to the target) into `buffer`.
+    pub fn recorded(&mut self, read: TargetRead, rect: [u32; 4], buffer: B, slot: usize) {
+        self.flying.push(FlyingRead { read, rect, buffer, slot, submitted: false });
+    }
+
+    /// The frame of `slot` was given to the GPU.
+    pub fn submitted(&mut self, slot: usize) {
+        self.flying.iter_mut().filter(|f| f.slot == slot).for_each(|f| f.submitted = true);
+    }
+
+    /// The GPU finished the last frame of `slot`, and the slot starts a new
+    /// frame: its reads are done. `finish(buffer)` gives the bytes of a
+    /// buffer and takes the buffer back. A frame that was recorded but
+    /// never given to the GPU copied nothing: its reads wait again.
+    pub fn slot_free(&mut self, slot: usize, finish: impl FnMut(B, usize) -> Vec<u32>) {
+        self.finish_where(|f| f.slot == slot, finish);
+    }
+
+    /// Without waiting: `finished(slot)` says if the GPU finished the frame
+    /// of `slot`. See `slot_free` for `finish`.
+    pub fn collect(&mut self, finished: impl Fn(usize) -> bool, finish: impl FnMut(B, usize) -> Vec<u32>) {
+        self.finish_where(|f| f.submitted && finished(f.slot), finish);
+    }
+
+    fn finish_where(&mut self, pick: impl Fn(&FlyingRead<B>) -> bool, mut finish: impl FnMut(B, usize) -> Vec<u32>) {
+        let mut i = 0;
+        while i < self.flying.len() {
+            if !pick(&self.flying[i]) {
+                i += 1;
+                continue;
+            }
+            // in the order of the requests
+            let f = self.flying.remove(i);
+            let colors = finish(f.buffer, f.rect[2] as usize * f.rect[3] as usize);
+            if f.submitted {
+                self.done.push(TargetPixels { ticket: f.read.ticket, name: f.read.name, rect: f.rect, pixels: colors });
+            } else {
+                self.waiting.push(f.read);
+            }
+        }
+    }
+
+    /// The answers that are ready, oldest first.
+    pub fn take(&mut self) -> Vec<TargetPixels> {
+        let mut done = std::mem::take(&mut self.done);
+        done.sort_by_key(|d| d.ticket);
+        done
+    }
+
+    /// Take every buffer out, for the backend to free. The GPU must be idle.
+    pub fn drain(&mut self) -> impl Iterator<Item = B> + '_ {
+        self.flying.drain(..).map(|f| f.buffer)
+    }
+}
+
+/// The pixels of a target as the GPU copied them (B G R A bytes,
+/// premultiplied alpha) as straight alpha 0xAARRGGBB. A color with alpha
+/// 255 comes out as it is.
+pub fn straight_pixels(bytes: &[u8]) -> Vec<u32> {
+    let straight = |c: u8, a: u8| ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255);
+    let pixel = |p: &[u8; 4]| {
+        let [b, g, r, a] = *p;
+        match a {
+            255 => u32::from_le_bytes(*p),
+            0 => 0,
+            _ => (a as u32) << 24 | straight(r, a) << 16 | straight(g, a) << 8 | straight(b, a),
+        }
+    };
+    bytes.as_chunks::<4>().0.iter().map(pixel).collect()
+}
+
 
 /// For a backend without a command that scales one mip level into the next
 /// (Direct3D 12): the frame data to draw a target's mipmaps with the UI
@@ -477,17 +682,93 @@ pub fn mipmap_quads(width: u32, height: u32) -> (Vec<Instance>, Clip) {
 // The vertex format, the data of a draw call and the states are in
 // `crate::mesh3d`, shared with the CPU renderer. Here: the meshes on the GPU.
 
+/// What a renderer made from things the app shares by `Arc` (meshes,
+/// textures): made once, found again by the `Arc` pointer (and a kind
+/// `K`), and freed some frames after the app dropped the `Arc`.
+pub struct ArcCache<T, K, B> {
+    entries: Vec<ArcEntry<T, K, B>>,
+    /// Counts the frames that draw scenes.
+    frame: u64,
+}
+
+struct ArcEntry<T, K, B> {
+    owner: Arc<T>,
+    kind: K,
+    value: B,
+    /// The frame (of the cache) that used it last.
+    last_used: u64,
+}
+
+impl<T, K, B> Default for ArcCache<T, K, B> {
+    fn default() -> Self {
+        ArcCache { entries: Vec::new(), frame: 0 }
+    }
+}
+
+impl<T, K: PartialEq, B> ArcCache<T, K, B> {
+    /// Call once per frame that draws scenes. Frees (with `free`) every
+    /// entry that only this cache holds and that was not used for more
+    /// than `in_flight + 1` frames: the GPU is done with it.
+    pub fn begin_frame(&mut self, in_flight: usize, mut free: impl FnMut(&mut B)) {
+        self.frame += 1;
+        let frame = self.frame;
+        let stale = |e: &ArcEntry<T, K, B>| frame - e.last_used > in_flight as u64 + 1;
+        if !self.entries.iter().any(stale) {
+            return;
+        }
+        // Only the cache holds an `Arc` when all its owners are entries
+        // here: there is one per kind.
+        let own = |e: &ArcEntry<T, K, B>| self.entries.iter().filter(|o| Arc::ptr_eq(&o.owner, &e.owner)).count();
+        let mut gone = self.entries.iter().map(|e| stale(e) && Arc::strong_count(&e.owner) <= own(e)).collect::<Vec<bool>>().into_iter();
+        self.entries.retain_mut(|e| {
+            let keep = !gone.next().unwrap_or(false);
+            if !keep {
+                free(&mut e.value);
+            }
+            keep
+        });
+    }
+
+    /// The frame count of the cache (it goes up in `begin_frame`).
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// Index of the entry for `owner` and `kind`. A new one is made with `make`.
+    pub fn get<E>(&mut self, owner: &Arc<T>, kind: K, make: impl FnOnce() -> Result<B, E>) -> Result<usize, E> {
+        if let Some(i) = self.entries.iter().position(|e| e.kind == kind && Arc::ptr_eq(&e.owner, owner)) {
+            self.entries[i].last_used = self.frame;
+            return Ok(i);
+        }
+        let value = make()?;
+        self.entries.push(ArcEntry { owner: owner.clone(), kind, value, last_used: self.frame });
+        Ok(self.entries.len() - 1)
+    }
+
+    pub fn value(&self, index: usize) -> &B {
+        &self.entries[index].value
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut B> {
+        self.entries.iter_mut().map(|e| &mut e.value)
+    }
+
+    /// Take every entry out, for the owner of the cache to free.
+    pub fn drain(&mut self) -> impl Iterator<Item = B> + '_ {
+        self.entries.drain(..).map(|e| e.value)
+    }
+}
+
+/// The textures of 3D draws a renderer has made, by `Arc` pointer.
+pub type TextureCache<B> = ArcCache<Texture3d, (), B>;
+
 /// A mesh on the GPU: `buffer` holds the vertices, then the indices.
 pub struct CachedMesh<B> {
-    mesh: Arc<Mesh>,
-    kind: PrimitiveKind,
     pub buffer: B,
     /// Where the indices start in the buffer, in bytes.
     pub index_offset: usize,
     /// How many indices to draw (lines and points are uploaded as quads).
     pub index_count: u32,
-    /// The frame (of the cache) that drew it last.
-    last_used: u64,
 }
 
 /// The meshes a backend has uploaded. A mesh is uploaded once for each
@@ -495,14 +776,12 @@ pub struct CachedMesh<B> {
 /// again by its `Arc` pointer; it is freed some frames after the app
 /// dropped it.
 pub struct MeshCache<B> {
-    meshes: Vec<CachedMesh<B>>,
-    /// Counts the frames that draw scenes.
-    frame: u64,
+    meshes: ArcCache<Mesh, PrimitiveKind, CachedMesh<B>>,
 }
 
 impl<B> Default for MeshCache<B> {
     fn default() -> Self {
-        MeshCache { meshes: Vec::new(), frame: 0 }
+        MeshCache { meshes: ArcCache::default() }
     }
 }
 
@@ -511,49 +790,29 @@ impl<B> MeshCache<B> {
     /// that only this cache holds and that was not drawn for more than
     /// `in_flight + 1` frames: the GPU is done with it.
     pub fn begin_frame(&mut self, in_flight: usize, mut free: impl FnMut(&mut B)) {
-        self.frame += 1;
-        let frame = self.frame;
-        let stale = |m: &CachedMesh<B>| frame - m.last_used > in_flight as u64 + 1;
-        if !self.meshes.iter().any(stale) {
-            return;
-        }
-        // Only the cache holds a mesh when all its owners are entries here:
-        // there is one per kind it was drawn as.
-        let own = |m: &CachedMesh<B>| self.meshes.iter().filter(|o| Arc::ptr_eq(&o.mesh, &m.mesh)).count();
-        let mut gone = self.meshes.iter().map(|m| stale(m) && Arc::strong_count(&m.mesh) <= own(m)).collect::<Vec<bool>>().into_iter();
-        self.meshes.retain_mut(|m| {
-            let keep = !gone.next().unwrap_or(false);
-            if !keep {
-                free(&mut m.buffer);
-            }
-            keep
-        });
+        self.meshes.begin_frame(in_flight, |m| free(&mut m.buffer));
     }
 
     /// Index of the GPU copy of `mesh` drawn as `kind`. A new mesh is
     /// uploaded with `upload(vertices, indices)`, which makes one buffer
     /// with both.
     pub fn get<E>(&mut self, mesh: &Arc<Mesh>, kind: PrimitiveKind, upload: impl FnOnce(&[u8], &[u8]) -> Result<B, E>) -> Result<usize, E> {
-        if let Some(i) = self.meshes.iter().position(|m| m.kind == kind && Arc::ptr_eq(&m.mesh, mesh)) {
-            self.meshes[i].last_used = self.frame;
-            return Ok(i);
-        }
-        let mut vertices: Vec<MeshVertex> = Vec::new();
-        expand_vertices(mesh, kind, |v| vertices.push(v));
-        let indices = expand_indices(mesh, kind);
-        let (vertex_bytes, index_bytes) = (super::as_bytes(&vertices), super::as_bytes(&indices));
-        let buffer = upload(vertex_bytes, index_bytes)?;
-        self.meshes.push(CachedMesh { mesh: mesh.clone(), kind, buffer, index_offset: vertex_bytes.len(), index_count: indices.len() as u32, last_used: self.frame });
-        Ok(self.meshes.len() - 1)
+        self.meshes.get(mesh, kind, || {
+            let mut vertices: Vec<MeshVertex> = Vec::new();
+            expand_vertices(mesh, kind, |v| vertices.push(v));
+            let indices = expand_indices(mesh, kind);
+            let (vertex_bytes, index_bytes) = (super::as_bytes(&vertices), super::as_bytes(&indices));
+            Ok(CachedMesh { buffer: upload(vertex_bytes, index_bytes)?, index_offset: vertex_bytes.len(), index_count: indices.len() as u32 })
+        })
     }
 
     pub fn mesh(&self, index: usize) -> &CachedMesh<B> {
-        &self.meshes[index]
+        self.meshes.value(index)
     }
 
     /// Take every mesh out, for the backend to free.
     pub fn drain(&mut self) -> impl Iterator<Item = B> + '_ {
-        self.meshes.drain(..).map(|m| m.buffer)
+        self.meshes.drain().map(|m| m.buffer)
     }
 }
 
@@ -1112,5 +1371,47 @@ mod tests {
         cache.begin_frame(2, |b| freed.push(*b));
         assert_eq!(freed, [1, 2, 3]);
         assert_eq!(cache.drain().count(), 0);
+    }
+
+    #[test]
+    fn target_reads_go_from_the_request_to_the_answer() {
+        // a "buffer" is the bytes the GPU would write
+        let mut reads: TargetReads<Vec<u8>> = TargetReads::default();
+        let finish = |buffer: Vec<u8>, pixels: usize| straight_pixels(&buffer[..pixels * 4]);
+        let (a, b, c) = (reads.request("ids", [1, 1, 2, 1]), reads.request("ids", [90, 60, 20, 20]), reads.request("gone", [0, 0, 1, 1]));
+        assert!(a < b && b < c && reads.has_waiting());
+        assert_eq!(reads.waiting_names().collect::<Vec<_>>(), ["ids", "ids", "gone"]);
+        // the frame of slot 1 records them
+        let mut waiting = reads.take_waiting();
+        assert_eq!(waiting[1].clamped(96, 64), [90, 60, 6, 4]);
+        assert_eq!(TargetRead { ticket: 0, name: String::new(), rect: [200, 100, 5, 5] }.clamped(96, 64), [96, 64, 0, 0]);
+        reads.answer_empty(waiting.pop().unwrap());
+        reads.wait_more(waiting.pop().unwrap());
+        // B G R A bytes: opaque as it is; half transparent is made straight
+        reads.recorded(waiting.pop().unwrap(), [1, 1, 2, 1], vec![3, 2, 1, 255, 64, 0, 128, 128, 9, 9, 9, 9], 1);
+        // not given to the GPU yet: a poll finds nothing but the empty answer
+        reads.collect(|_| true, finish);
+        assert_eq!(reads.take(), [TargetPixels { ticket: c, name: "gone".into(), rect: [0; 4], pixels: vec![] }]);
+        reads.submitted(1);
+        reads.collect(|slot| slot != 1, finish);
+        assert!(reads.take().is_empty(), "the GPU is not done");
+        reads.collect(|slot| slot == 1, finish);
+        assert_eq!(reads.take(), [TargetPixels { ticket: a, name: "ids".into(), rect: [1, 1, 2, 1], pixels: vec![0xFF01_0203, 0x80FF_0080] }]);
+        // the second read: recorded in slot 0, but the frame is never given
+        // to the GPU. When the slot starts its next frame the read waits again.
+        let again = reads.take_waiting();
+        assert_eq!(again.len(), 1);
+        reads.recorded(again.into_iter().next().unwrap(), [90, 60, 6, 4], vec![0; 96], 0);
+        reads.slot_free(0, finish);
+        assert!(reads.take().is_empty() && reads.has_waiting());
+        // recorded and submitted: done when the slot is free, without a poll
+        let again = reads.take_waiting().remove(0);
+        assert_eq!((again.ticket, again.rect), (b, [90, 60, 20, 20]), "the rectangle that was asked for");
+        reads.recorded(again, [90, 60, 6, 4], vec![255; 96], 0);
+        reads.submitted(0);
+        reads.slot_free(0, finish);
+        let done = reads.take();
+        assert_eq!((done.len(), done[0].ticket, done[0].rect, &done[0].pixels), (1, b, [90, 60, 6, 4], &vec![0xFFFF_FFFF; 24]));
+        assert_eq!(reads.drain().count(), 0);
     }
 }

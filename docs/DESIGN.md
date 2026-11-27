@@ -1306,7 +1306,7 @@ so the UI does not care where the pixels come from.
      `run_target_job` for each.
   2. *A 3D scene* with the built-in pipeline: `set_target_scene(name,
      Scene3d)`. `Scene3d` (`rf_render::scene3d`) is a camera, the lights
-     and a list of draw calls (mesh, model matrix, color, draw style). The
+     and a list of draw calls (mesh, model matrix, color, style, texture). The
      CPU (`Soft3d::render`) and the GPU (`rf-vulkan/src/mesh3d.rs`: 4x
      MSAA, depth) draw the same scene to the same picture, so an app
      writes its view code once (`apps/modeler/src/views.rs`). See "3D draw
@@ -1389,6 +1389,44 @@ so the UI does not care where the pixels come from.
   in 1.3), up to 12 pipeline states made on first use on Direct3D 12, and
   a cull mode plus four depth-stencil states on Metal. A draw without the
   depth test compares with "always", so it can still write depth.
+- **Exact colors and picking.** `Scene3d::samples` is 4 or 1. With 1
+  nothing is smoothed, so a flat draw with alpha 255 puts its exact 8-bit
+  color into the target (the target is BGRA8 UNORM, not sRGB; source-over
+  with alpha 1 writes the color as it is). An app draws object ids as
+  colors into a target that no frame needs to show and reads the pixel
+  under the pointer. On Vulkan such a scene is drawn straight into the
+  target with a one-sample pipeline and depth image. Direct3D 12 and Metal
+  still draw every scene with 4 samples. The CPU and the GPU agree on all
+  pixels but a few on edges (the rasterizers place vertices on grids of
+  different fineness); the colors themselves are the ids.
+- **Reading a target back.** `RenderTargets::request_target_pixels(name,
+  rect)` gives a ticket and returns at once. The next frame of any kind
+  fills the target if it is dirty (also when it does not show it), then
+  copies the rectangle into a host-visible buffer. `take_target_pixels`
+  hands out the pixels (straight 0xAARRGGBB) once the fence of that frame
+  has signaled; it asks the fence and does not wait. Nothing stalls: an
+  answer comes one frame later (about 0.05 to 0.5 ms after the request in
+  the test, for 5 x 5 and for 64 x 64 pixels). A target that was destroyed
+  or never filled answers with no pixels. The rules (tickets, which frame
+  holds which read, a frame that was never submitted) are shared code
+  (`TargetReads`); only Vulkan implements the two calls so far. The trait's
+  defaults say "not supported", and an app then picks on the CPU with
+  `Soft3d` and the same scene.
+- **Base color textures.** `Draw3d::texture` is an `Arc<Texture3d>`
+  (straight 0xAARRGGBB texels). The pixel color is the shaded vertex color
+  times the texel. Texels are stored premultiplied, read with bilinear
+  smoothing and repeat outside 0..1; there are no mipmaps (the CPU and the
+  GPU would pick levels differently). Triangles only. A renderer uploads a
+  texture once per `Arc` pointer and frees it some frames after the app
+  dropped it (`ArcCache`, the same code as for meshes). The CPU uses an
+  fm3d texture. Vulkan has a second fragment shader (`mesh3d.frag` with
+  `TEXTURED`), pipeline and layout with one set for the texture, all made
+  when a scene first has a texture: a draw without a texture uses the
+  pipeline it always used and binds nothing. **Direct3D 12 and Metal do
+  not draw textures yet**: they draw the mesh in its plain color. Their
+  shaders have the textured variant (the HLSL one is tested through
+  Vulkan), but the code that uploads and binds a texture is not written,
+  because nobody could run it.
 - **The end of a target.** `Ui::destroy_target` queues a job like a
   drawing does; `run_target_job` frees the backend's texture. The app
   calls nothing else.

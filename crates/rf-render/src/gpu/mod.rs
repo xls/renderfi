@@ -112,9 +112,12 @@ pub use backend::{
     Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, draw_count, draws, mipmap_quads,
     plan_uploads, read_back,
 };
-pub use backend::{CachedMesh, FrameStats, MeshCache, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, premultiplied_rgba, straight_rgba};
+pub use backend::{
+    ArcCache, CachedMesh, TextureCache, FrameStats, MeshCache, PipelineKind, ReadSource, TargetFill, TargetRead, TargetReads, TargetState, TargetTable, TargetWork, premultiplied_rgba, straight_pixels,
+    straight_rgba,
+};
 pub use crate::mesh3d::{MESH_VERTEX_SIZE, MeshPush, MeshState};
-pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
+pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer};
 
 use crate::fatmap::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};

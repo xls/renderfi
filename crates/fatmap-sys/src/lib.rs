@@ -81,6 +81,29 @@ pub struct fm3d_ctx {
     _private: [u8; 0],
 }
 
+/// A texture of fm3d: a copy of an image, shared by reference count.
+#[repr(C)]
+pub struct fm3d_texture {
+    _private: [u8; 0],
+}
+
+pub const FM3D_FILTER_NEAREST: c_int = 0;
+pub const FM3D_FILTER_BILINEAR: c_int = 1;
+pub const FM_WRAP_REPEAT: c_int = 0;
+pub const FM_WRAP_CLAMP: c_int = 1;
+
+/// How a texture is read (fm3d.h).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct fm3d_sampler {
+    pub filter: c_int,
+    pub wrap_u: c_int,
+    pub wrap_v: c_int,
+    pub lod_bias: f32,
+    pub wrap_w: c_int,
+    pub max_aniso: f32,
+}
+
 /// What a vertex shader gets (fm3d.h): `count` vertices of `stride` bytes.
 /// It writes the clip space position of vertex i to `pos[i * out_stride..]`
 /// (4 floats) and its varyings to `varyings[i * out_stride..]`.
@@ -196,6 +219,13 @@ unsafe extern "C" {
     /// Finish drawing; resolves MSAA samples into the color target.
     pub fn fm3d_flush(ctx: *mut fm3d_ctx);
     pub fn fm3d_draw_indexed(ctx: *mut fm3d_ctx, v: *const fm3d_vertex, vertex_count: c_int, indices: *const u32, index_count: c_int);
+    /// Copies the ARGB32 image (premultiplied alpha). `mipmaps` != 0 also
+    /// makes the smaller levels.
+    pub fn fm3d_texture_create(image: *const fm_surface, mipmaps: c_int) -> *mut fm3d_texture;
+    pub fn fm3d_texture_release(t: *mut fm3d_texture);
+    /// The texture of the fixed fragment stage: its color is the texel
+    /// times the vertex color. `NULL`: none.
+    pub fn fm3d_set_texture(ctx: *mut fm3d_ctx, tex: *mut fm3d_texture, sampler: *const fm3d_sampler);
     /// `NULL`: the fixed function pipeline. The program is copied.
     pub fn fm3d_set_program(ctx: *mut fm3d_ctx, program: *const fm3d_program);
     /// Draw vertices of any layout through the program's vertex shader.

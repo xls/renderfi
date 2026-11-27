@@ -7,7 +7,10 @@
 //   mesh3d.vert:  unpack_color, push_w, normal_rows, shade_vertex,
 //                 expand_line, expand_point, inflate_vertex,
 //                 main (here: mesh3d_vertex)
-//   mesh3d.frag:  main (here: mesh3d_fragment)
+//   mesh3d.frag:  main (here: mesh3d_fragment, and mesh3d_fragment_textured
+//                 for the TEXTURED variant: draws with a base color texture.
+//                 rf-metal does not use it yet: it draws such a mesh
+//                 without its texture.)
 //
 // What differs from the GLSL:
 // - No vertex attributes: the vertex shader reads the vertex buffer itself.
@@ -27,7 +30,7 @@ using namespace metal;
 struct MeshVertex {
     packed_float3 position;
     packed_float3 normal; // lines: the other end
-    packed_float2 uv;     // lines: x is the side; points: the corner
+    packed_float2 uv;     // texture coordinates; lines: x is the side; points: the corner
     uint color;           // straight alpha, r in the lowest byte, then g, b, a
 };
 
@@ -51,6 +54,7 @@ struct Push {
 struct MeshVaryings {
     float4 position [[position]];
     float4 color; // straight alpha
+    float2 uv;    // for the base color texture (triangles)
 };
 
 // The bits of `mode` (rf_render::mesh3d).
@@ -208,6 +212,7 @@ vertex MeshVaryings mesh3d_vertex(uint vertex_id [[vertex_id]],
     position.z -= push.depth_bias * position.w;
     MeshVaryings out;
     out.color = float4(rgb, base.a);
+    out.uv = in_uv;
     out.position = position;
     return out;
 }
@@ -215,4 +220,12 @@ vertex MeshVaryings mesh3d_vertex(uint vertex_id [[vertex_id]],
 // premultiplied
 fragment float4 mesh3d_fragment(MeshVaryings in [[stage_in]]) {
     return float4(in.color.rgb * in.color.a, in.color.a);
+}
+
+// With a base color texture: premultiplied texels, smoothed between texels,
+// repeated outside 0..1 (the sampler state says so).
+fragment float4 mesh3d_fragment_textured(MeshVaryings in [[stage_in]],
+                                         texture2d<float> base_color [[texture(0)]],
+                                         sampler base_sampler [[sampler(0)]]) {
+    return float4(in.color.rgb * in.color.a, in.color.a) * base_color.sample(base_sampler, in.uv);
 }

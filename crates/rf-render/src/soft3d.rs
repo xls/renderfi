@@ -10,7 +10,9 @@
 
 use crate::fatmap::Surface;
 use crate::mesh3d::{ClipVertex, MeshPush, expand_indices, expand_vertices, vertex_stage};
-use crate::scene3d::{AMBIENT, Cull, DrawStyle, Scene3d};
+use crate::gpu::TextureCache;
+use crate::scene3d::{AMBIENT, Cull, DrawStyle, Scene3d, Texture3d};
+use std::sync::Arc;
 use fatmap_sys as fm;
 
 /// Column-major 4x4 matrix (the glm layout).
@@ -132,7 +134,8 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    /// A cube from -s to s with flat faces.
+    /// A cube from -s to s with flat faces. Each face has the texture
+    /// coordinates 0..1.
     pub fn cube(s: f32) -> Mesh {
         let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
             ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
@@ -148,6 +151,7 @@ impl Mesh {
             for (i, j) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                 m.positions.push([(n[0] + a[0] * i + b[0] * j) * s, (n[1] + a[1] * i + b[1] * j) * s, (n[2] + a[2] * i + b[2] * j) * s]);
                 m.normals.push(n);
+                m.uvs.push([(i + 1.0) * 0.5, (1.0 - j) * 0.5]);
             }
             // counter-clockwise seen from outside
             let ccw = dot(cross(a, b), n) > 0.0;
@@ -158,7 +162,8 @@ impl Mesh {
     }
 
     /// A sphere around the origin with smooth normals: `rings` bands from
-    /// pole to pole, twice as many around.
+    /// pole to pole, twice as many around. The texture coordinates go once
+    /// around (u) and from the top to the bottom (v).
     pub fn sphere(radius: f32, rings: u32) -> Mesh {
         let (rings, around) = (rings.max(2), rings.max(2) * 2);
         let mut m = Mesh::default();
@@ -169,6 +174,7 @@ impl Mesh {
                 let n = [sin_v * cos_u, cos_v, sin_v * sin_u];
                 m.positions.push([n[0] * radius, n[1] * radius, n[2] * radius]);
                 m.normals.push(n);
+                m.uvs.push([j as f32 / around as f32, i as f32 / rings as f32]);
             }
         }
         for i in 0..rings {
@@ -221,10 +227,15 @@ pub struct Soft3d {
     ctx: *mut fm::fm3d_ctx,
     color: Surface,
     depth: *mut fm::fm_surface,
+    /// Samples per pixel (`set_msaa`).
+    msaa: u32,
     /// The camera and the lights of the draws (it has no draws itself).
     camera: Scene3d,
     /// The vertices of the draw call at work, after the vertex stage.
     vertices: Vec<ClipVertex>,
+    /// fatmap's copies of the textures of the draws. One is freed when the
+    /// app dropped the texture and a later `render` did not use it.
+    textures: TextureCache<*mut fm::fm3d_texture>,
 }
 
 // The context and buffers are owned and used from one thread at a time.
@@ -255,7 +266,7 @@ impl Soft3d {
         assert!(!depth.is_null(), "out of memory");
         let ctx = unsafe { fm::fm3d_create() };
         assert!(!ctx.is_null(), "out of memory");
-        let mut s = Soft3d { ctx, color, depth, camera: Scene3d::default(), vertices: Vec::new() };
+        let mut s = Soft3d { ctx, color, depth, msaa: 1, camera: Scene3d::default(), vertices: Vec::new(), textures: TextureCache::default() };
         let program = fm::fm3d_program { vs: Some(copy_clip_vertices), nvaryings: 6, ..Default::default() };
         unsafe {
             fm::fm3d_set_program(ctx, &program);
@@ -286,8 +297,10 @@ impl Soft3d {
         self.bind();
     }
 
-    /// Anti-aliasing: 1 (off), 4 or 8 samples per pixel (MSAA).
+    /// Anti-aliasing: 1 (off), 4 or 8 samples per pixel (MSAA). A scene
+    /// with `samples: 1` is drawn without it all the same.
     pub fn set_msaa(&mut self, samples: u32) {
+        self.msaa = samples;
         unsafe { fm::fm3d_set_msaa(self.ctx, samples as i32) };
     }
 
@@ -315,6 +328,27 @@ impl Soft3d {
     /// Draw a mesh with any style. The lights are the ones of the last
     /// [`Soft3d::render`] or [`Soft3d::draw`].
     pub fn draw_styled(&mut self, mesh: &Mesh, model: &Mat4, color: u32, style: &DrawStyle) {
+        self.draw_textured(mesh, model, color, style, None);
+    }
+
+    /// [`Soft3d::draw_styled`] with a base color texture (`Draw3d::texture`).
+    pub fn draw_textured(&mut self, mesh: &Mesh, model: &Mat4, color: u32, style: &DrawStyle, texture: Option<&Arc<Texture3d>>) {
+        // fatmap's copy of the texture: made the first time it is drawn
+        let texture = style.base_texture(texture).map(|texture| {
+            let made = self.textures.get(texture, (), || {
+                let mut image = Surface::new(texture.width, texture.height);
+                let (pixels, stride) = image.pixels_mut();
+                for (row, texels) in pixels.chunks_mut(stride as usize).zip(texture.premultiplied().chunks(texture.width as usize)) {
+                    row[..texels.len()].copy_from_slice(texels);
+                }
+                let copy = unsafe { fm::fm3d_texture_create(image.raw(), 0) };
+                if copy.is_null() { Err(()) } else { Ok(copy) }
+            });
+            made.map_or(std::ptr::null_mut(), |index| *self.textures.value(index))
+        });
+        // smoothed between texels, repeated outside 0..1: as the GPU reads it
+        let sampler = fm::fm3d_sampler { filter: fm::FM3D_FILTER_BILINEAR, wrap_u: fm::FM_WRAP_REPEAT, wrap_v: fm::FM_WRAP_REPEAT, ..Default::default() };
+        unsafe { fm::fm3d_set_texture(self.ctx, texture.unwrap_or(std::ptr::null_mut()), &sampler) };
         let push = MeshPush::with(&self.camera, model, color, style, self.size());
         let kind = style.primitive.kind();
         self.vertices.clear();
@@ -337,10 +371,13 @@ impl Soft3d {
     /// Clear, then draw every mesh of `scene`.
     pub fn render(&mut self, scene: &Scene3d) {
         rf_trace::zone!("soft3d.render");
+        // a scene of exact colors (ids) is never smoothed
+        unsafe { fm::fm3d_set_msaa(self.ctx, if scene.samples == 1 { 1 } else { self.msaa as i32 }) };
         self.begin(scene.clear, &scene.view, &scene.projection);
         (self.camera.light, self.camera.light_in_view, self.camera.ambient) = (scene.light, scene.light_in_view, scene.ambient);
+        self.textures.begin_frame(0, |texture| unsafe { fm::fm3d_texture_release(*texture) });
         for d in &scene.draws {
-            self.draw_styled(&d.mesh, &d.model, d.color, &d.style);
+            self.draw_textured(&d.mesh, &d.model, d.color, &d.style, d.texture.as_ref());
         }
     }
 
@@ -367,6 +404,9 @@ impl Drop for Soft3d {
         unsafe {
             fm::fm3d_destroy(self.ctx);
             fm::fm_surface_destroy(self.depth);
+            for texture in self.textures.drain() {
+                fm::fm3d_texture_release(texture);
+            }
         }
     }
 }
@@ -437,7 +477,7 @@ mod tests {
 
     // ---- draw styles ----------------------------------------------------------
 
-    use crate::scene3d::{Primitive, Shade};
+    use crate::scene3d::{Draw3d, Primitive, Shade};
     use std::sync::Arc;
 
     const BLACK: u32 = 0xFF00_0000;
@@ -698,5 +738,102 @@ mod tests {
         let px = picture(&scene);
         assert!(near(at(&px, 51, 51), BLACK) && near(at(&px, 12, 12), 0xFFFF_00FF));
         assert!(matches!(scene.draws[0].style.primitive, Primitive::Triangles));
+    }
+
+    #[test]
+    fn a_texture_colors_a_mesh_and_repeats() {
+        // 2 x 2 texels: red, green / blue, half transparent white
+        let (red, green, blue) = (0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF);
+        let texture = Arc::new(Texture3d { width: 2, height: 2, pixels: vec![red, green, blue, 0x80FF_FFFF] });
+        // A square, 40 pixels wide from pixel 12. The texture is on it twice
+        // each way: one texel is 10 pixels. 0, 0 is at the top left.
+        let mut quad = (*square(1.0, 0.0)).clone();
+        quad.uvs = vec![[0.0, 2.0], [2.0, 2.0], [2.0, 0.0], [0.0, 0.0]];
+        let quad = Arc::new(quad);
+        let mut scene = camera(true);
+        scene.clear = 0xFF00_0000;
+        scene.draw_textured(&quad, IDENTITY4, 0xFFFF_FFFF, DrawStyle::flat(), &texture);
+        let px = picture(&scene);
+        // Near the middle of a texel is the texel's color. (Not exactly:
+        // the middle of a texel is between two pixels here, so a little of
+        // the texels next to it is mixed in.)
+        let near = |p: u32, want: u32| (0..4).all(|c| ((p >> (c * 8)) & 0xFF).abs_diff((want >> (c * 8)) & 0xFF) < 0x28);
+        let is = |pixels: &[u32], x: u32, y: u32, want: u32| assert!(near(at(pixels, x, y), want), "{x},{y}: {:#x}, not {want:#x}", at(pixels, x, y));
+        is(&px, 17, 17, red);
+        is(&px, 27, 17, green);
+        is(&px, 17, 27, blue);
+        // half transparent white over the black background
+        is(&px, 27, 27, 0xFF80_8080);
+        // it repeats to the right and down
+        is(&px, 37, 17, red);
+        is(&px, 47, 17, green);
+        is(&px, 17, 37, red);
+        is(&px, 47, 37, green);
+        // between two texels the colors mix (red and green: both there)
+        let mixed = at(&px, 22, 17);
+        assert!((mixed >> 16) & 0xFF > 0x40 && (mixed >> 8) & 0xFF > 0x40, "{mixed:#x}");
+        // outside the square: nothing
+        assert_eq!(at(&px, 5, 5), 0xFF00_0000);
+
+        // the color of the draw and of the vertices multiply the texel
+        scene.draws[0].color = 0xFF80_FFFF;
+        is(&picture(&scene), 17, 17, 0xFF80_0000);
+        // shading too: lit from the front, then turned away from the light
+        scene.draws[0] = Draw3d { color: 0xFFFF_FFFF, style: DrawStyle::default(), ..scene.draws[0].clone() };
+        scene.light = [0.0, 0.0, -1.0];
+        is(&picture(&scene), 17, 17, red);
+        scene.light = [0.0, 0.0, 1.0];
+        is(&picture(&scene), 17, 17, 0xFF40_0000);
+
+        // lines and points do not use the texture, and a texture without texels is none
+        let mut lines = camera(true);
+        lines.draw_textured(&segment([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), IDENTITY4, 0xFFFF_FFFF, DrawStyle::lines(4.0), &texture);
+        assert_eq!(at(&picture(&lines), 32, 32), 0xFFFF_FFFF);
+        drop(lines);
+        let broken = Arc::new(Texture3d { width: 2, height: 2, pixels: vec![red] });
+        let mut plain = camera(true);
+        plain.draw_textured(&quad, IDENTITY4, 0xFF12_3456, DrawStyle::flat(), &broken);
+        assert_eq!(at(&picture(&plain), 17, 17), 0xFF12_3456);
+
+        // A renderer keeps its copy while the app holds the texture, and
+        // drops it when the app dropped it and a later frame does not use it.
+        let mut r = Soft3d::new(SIZE, SIZE);
+        r.render(&scene);
+        r.render(&scene);
+        assert_eq!(Arc::strong_count(&texture), 3, "the test, the scene and the renderer");
+        scene.draws.clear();
+        for _ in 0..3 {
+            r.render(&scene);
+        }
+        assert_eq!(Arc::strong_count(&texture), 2, "the app still has it: the copy stays");
+        let held = Arc::downgrade(&texture);
+        drop(texture);
+        assert!(held.upgrade().is_some(), "only a frame frees it");
+        r.render(&scene);
+        assert!(held.upgrade().is_none(), "the renderer let go of it");
+    }
+
+    #[test]
+    fn a_scene_with_one_sample_has_exact_colors() {
+        let ball = Arc::new(Mesh::sphere(1.0, 16));
+        let mut scene = camera(false);
+        scene.draw(&ball, IDENTITY4, 0xFF01_0203, DrawStyle::flat());
+        scene.draw(&segment([-1.5, -1.5, 0.0], [1.5, 1.5, 1.0]), IDENTITY4, 0xFFFE_FDFC, DrawStyle::lines(3.0));
+        let mut r = Soft3d::new(SIZE, SIZE);
+        r.set_msaa(4);
+        // smooth: colors between the ids on the edges
+        r.render(&scene);
+        let ids = [BLACK, 0xFF01_0203, 0xFFFE_FDFC];
+        assert!(r.pixels().iter().any(|p| !ids.contains(p)));
+        // one sample: only the ids, whatever `set_msaa` said
+        scene.samples = 1;
+        r.render(&scene);
+        let px = r.pixels();
+        assert!(px.iter().all(|p| ids.contains(p)));
+        assert!(ids.iter().all(|id| px.contains(id)));
+        // and smooth again for the next scene
+        scene.samples = 4;
+        r.render(&scene);
+        assert!(r.pixels().iter().any(|p| !ids.contains(p)));
     }
 }

@@ -51,12 +51,13 @@ cbuffer Push : register(b0) {
 struct VsIn {
     float3 in_position : POSITION;
     float3 in_normal : NORMAL;   // lines: the other end
-    float2 in_uv : TEXCOORD0;    // lines: x is the side; points: the corner
+    float2 in_uv : TEXCOORD0;    // texture coordinates; lines: x is the side; points: the corner
     float4 in_color : COLOR0;    // straight alpha
 };
 
 struct VsOut {
     float4 v_color : COLOR0; // straight alpha
+    float2 v_uv : TEXCOORD0; // for the base color texture (triangles)
     float4 position : SV_Position;
 };
 
@@ -209,6 +210,7 @@ VsOut main(VsIn input) {
     }
     position.z -= depth_bias * position.w;
     output.v_color = float4(rgb, base.a);
+    output.v_uv = input.in_uv;
     output.position = position;
 #ifdef VULKAN_CHECK
     output.position.y = -output.position.y; // Vulkan's y points down

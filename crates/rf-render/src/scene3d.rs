@@ -103,6 +103,34 @@ impl DrawStyle {
     }
 }
 
+/// A picture that colors a mesh: the base color texture of a draw.
+///
+/// It is read with the texture coordinates of the mesh (`Mesh::uvs`: 0, 0
+/// is the top left texel, 1, 1 the bottom right), repeats outside 0..1 and
+/// is smoothed between texels (bilinear). It has no mipmaps: a texture
+/// shown much smaller than it is flickers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Texture3d {
+    pub width: u32,
+    pub height: u32,
+    /// Straight alpha 0xAARRGGBB, `width * height` of them, rows top to bottom.
+    pub pixels: Vec<u32>,
+}
+
+impl Texture3d {
+    /// The texels with premultiplied alpha, as the renderers store them
+    /// (smoothing between texels is right only with premultiplied colors).
+    pub fn premultiplied(&self) -> Vec<u32> {
+        let channel = |p: u32, shift: u32| (((p >> shift) & 0xFF) * (p >> 24) + 127) / 255;
+        self.pixels.iter().map(|&p| (p & 0xFF00_0000) | channel(p, 16) << 16 | channel(p, 8) << 8 | channel(p, 0)).collect()
+    }
+
+    /// It has texels, and as many as its size says.
+    pub fn is_valid(&self) -> bool {
+        self.width > 0 && self.height > 0 && self.pixels.len() as u64 == self.width as u64 * self.height as u64
+    }
+}
+
 /// One mesh to draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draw3d {
@@ -115,6 +143,14 @@ pub struct Draw3d {
     /// (`Mesh::colors`) are multiplied with it.
     pub color: u32,
     pub style: DrawStyle,
+    /// The base color texture: the color of a pixel is the shaded color of
+    /// the mesh times the texel. Shared: a renderer uploads a texture once
+    /// and finds it again by pointer. Triangles only (not lines, points or
+    /// inflated outlines), and the mesh needs `uvs`.
+    ///
+    /// The CPU and Vulkan draw it. Direct3D 12 and Metal do not yet: they
+    /// draw the mesh without the texture.
+    pub texture: Option<Arc<Texture3d>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,13 +170,19 @@ pub struct Scene3d {
     /// The color of the light from all around for `Shade::Studio`
     /// (0xRRGGBB; the top byte is not used).
     pub ambient: u32,
+    /// Samples per pixel: 4 (smooth edges) or 1. With 1 nothing is
+    /// smoothed: every pixel has exactly the color of one draw (or of the
+    /// background). A `Shade::Flat` draw with alpha 255 then puts its exact
+    /// 8-bit color into the picture, on the CPU and on the GPU, so an app
+    /// can draw ids as colors and read them back (picking).
+    pub samples: u8,
     /// Drawn in this order.
     pub draws: Vec<Draw3d>,
 }
 
 impl Default for Scene3d {
     fn default() -> Self {
-        Scene3d { clear: 0xFF00_0000, view: IDENTITY4, projection: IDENTITY4, light: [0.0, -1.0, 0.0], light_in_view: false, ambient: 0xFF40_4040, draws: Vec::new() }
+        Scene3d { clear: 0xFF00_0000, view: IDENTITY4, projection: IDENTITY4, light: [0.0, -1.0, 0.0], light_in_view: false, ambient: 0xFF40_4040, samples: 4, draws: Vec::new() }
     }
 }
 
@@ -151,7 +193,12 @@ impl Scene3d {
 
     /// Add a mesh with any style.
     pub fn draw(&mut self, mesh: &Arc<Mesh>, model: Mat4, color: u32, style: DrawStyle) {
-        self.draws.push(Draw3d { mesh: mesh.clone(), model, color, style });
+        self.draws.push(Draw3d { mesh: mesh.clone(), model, color, style, texture: None });
+    }
+
+    /// Add a mesh with a base color texture (see `Draw3d::texture`).
+    pub fn draw_textured(&mut self, mesh: &Arc<Mesh>, model: Mat4, color: u32, style: DrawStyle, texture: &Arc<Texture3d>) {
+        self.draws.push(Draw3d { mesh: mesh.clone(), model, color, style, texture: Some(texture.clone()) });
     }
 
     /// Add a lit mesh: shaded by the scene's light, back faces culled.
