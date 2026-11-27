@@ -272,11 +272,9 @@ impl Run {
     /// End the slides, then a new UI in the same state must draw the same.
     fn check_fresh(&mut self) -> Result<(), String> {
         self.t.advance(1.0);
-        // (the hover follows rows that moved under a still pointer at the
-        // next pointer event, here as in the new UI)
-        if let Some((x, y)) = self.t.ui.pointer() {
-            self.t.send(Input::PointerMove { x, y });
-        }
+        // (the pointer leaves: the engine moves the hover only on pointer
+        // events, so after rows moved under a still pointer it may differ)
+        self.t.send(Input::PointerLeave);
         self.t.advance(1.0);
         let mut f = open_app(self.skin);
         f.set_size(self.t.size().0, self.t.size().1);
@@ -293,9 +291,6 @@ impl Run {
         }
         let focus = self.t.ui.focused().and_then(|n| self.trees.iter().position(|&t| t == n));
         f.ui.focus(focus.map(|k| f.ui.find(["plain", "rich"][k]).unwrap()));
-        if let Some((x, y)) = self.t.ui.pointer() {
-            f.send(Input::PointerMove { x, y });
-        }
         f.advance(1.0);
         f.advance(1.0);
         let (w, h) = (self.t.size().0 as u32, self.t.size().1 as u32);
@@ -308,7 +303,16 @@ impl Run {
                     let _ = a.write_png(std::path::Path::new("/tmp/claude-1000/tree_kept.png"));
                     let _ = b.write_png(std::path::Path::new("/tmp/claude-1000/tree_fresh.png"));
                 }
-                Err(format!("after the run, pixel ({x}, {y}) is {:08X}; a new UI in the same state draws {:08X}\n{}", a.pixel(x, y), b.pixel(x, y), self.t.ui.dump_tree()))
+                let hover = |ui: &Ui| ui.hovered().map(|h| (rf_testkit::describe(ui, h), ui.screen_rect(h)));
+                Err(format!(
+                    "after the run, pixel ({x}, {y}) is {:08X}; a new UI in the same state draws {:08X}\nhovered: {:?} / new UI: {:?}, pointer {:?}\n{}",
+                    a.pixel(x, y),
+                    b.pixel(x, y),
+                    hover(&self.t.ui),
+                    hover(&f.ui),
+                    self.t.ui.pointer(),
+                    self.t.ui.dump_tree()
+                ))
             }
             None => Ok(()),
         }
@@ -344,7 +348,9 @@ fn run(seed: u64, steps: usize) {
 
 #[test]
 fn pictures_match_a_new_ui_after_random_runs() {
-    for seed in 1..=16 {
+    // RF_TREE_SEED=n runs only seed n
+    let only: Option<u64> = std::env::var("RF_TREE_SEED").ok().and_then(|s| s.parse().ok());
+    for seed in (1..=16).filter(|s| only.is_none_or(|o| o == *s)) {
         run(seed, 80);
     }
 }

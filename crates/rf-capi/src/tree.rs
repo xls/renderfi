@@ -198,9 +198,9 @@ pub unsafe extern "C" fn rfTreeApplyMove(context: RfContext, tree: RfNode) -> Rf
             Err(r) => return r,
         };
         let Some(TreeEvent::Move(m)) = w.tree_event(NodeId(tree)).cloned() else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfTreeApplyMove: the last event is not a move") };
-        match w.tree_model_mut(NodeId(tree)) {
-            Some(model) if model.apply_move(&m) => RF_SUCCESS,
-            Some(_) => fail(RF_ERROR_INVALID_ARGUMENT, "rfTreeApplyMove: the move is not possible"),
+        match w.tree_model_mut(NodeId(tree)).map(|model| model.apply_move(&m)) {
+            Some(true) => RF_SUCCESS,
+            Some(false) => fail(RF_ERROR_INVALID_ARGUMENT, "rfTreeApplyMove: the move is not possible"),
             None => fail(RF_ERROR_INVALID_HANDLE, "not a tree-view node"),
         }
     })

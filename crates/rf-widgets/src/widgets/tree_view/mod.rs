@@ -982,6 +982,7 @@ impl TreeView {
         // while a closing gap shuts, the body is as tall as the rows are
         // drawn: at the end of the view it scrolls back with the gap
         let height = count as f32 * rh + geo.extra();
+        let shrank = height < self.body_h;
         if height != self.body_h {
             self.body_h = height;
             ui.set(self.body, atoms::HEIGHT, height)?;
@@ -992,7 +993,7 @@ impl TreeView {
         // view may not be scrolled past them (the layout learns the new
         // height only at the next update)
         let (sx, sy) = ui.scroll_offset(self.node);
-        if let (Some(view), Some(body)) = (ui.layout(self.node), ui.layout(self.body)) {
+        if shrank && let (Some(view), Some(body)) = (ui.layout(self.node), ui.layout(self.body)) {
             let most = (view.content_size.1 + (height - body.rect.height) - view.rect.height).max(0.0);
             if sy > most {
                 ui.set_scroll_offset(self.node, sx, most);
@@ -1910,6 +1911,8 @@ impl Widgets {
             return;
         }
         let mut touched = std::mem::take(&mut t.touched);
+        // (a row made and destroyed in the same frame: its toggles changed)
+        touched.retain(|&(row, _)| ui.context().node(row).is_some());
         let (node, body, editor) = (t.node, t.body, t.editor);
         let moved = |ui: &Ui, n: NodeId| touched.iter().any(|&(row, moved)| moved && inside(ui, n, row));
         if let Some(owner) = self.popup.as_ref().map(|p| p.owner)
