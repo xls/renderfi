@@ -26,7 +26,7 @@ mod multicol;
 pub use cache::LayoutCache;
 
 use crate::{
-    AlignContent, AlignItems, AlignSelf, AvailableSpace, Dimension, Display, Edges, FlexDirection, FlexWrap,
+    AlignContent, AlignItems, AlignSelf, AvailableSpace, Dimension, Display, Edges, FlexDirection, FlexWrap, Fragment,
     JustifyContent, Layout, LayoutTree, Overflow, Position, Rect, Size, Style,
 };
 use AvailableSpace::{Definite, MaxContent, MinContent};
@@ -352,18 +352,41 @@ struct Sizes {
     max: Size<Option<f32>>,
 }
 
+/// The border-box sizes of a node's content that its `min_size` and
+/// `max_size` ask for (`MinContent`, `MaxContent`, `FitContent`), found by
+/// measuring the node (see `Ctx::content_limits`).
+#[derive(Clone, Copy)]
+struct ContentLimits {
+    min: Size<Option<f32>>,
+    max: Size<Option<f32>>,
+}
+
+/// `ignore_size` bit: the content sizes in `min_size` and `max_size` count
+/// as `Auto` (set while they are measured).
+const IGNORE_LIMITS: u8 = 4;
+
+/// The node's `min_size` or `max_size` asks for a size of its content.
+fn has_content_limits(style: &Style) -> bool {
+    style.min_size.width.is_intrinsic() || style.min_size.height.is_intrinsic() || style.max_size.width.is_intrinsic() || style.max_size.height.is_intrinsic()
+}
+
 /// Resolve a node's own border-box size from `known` / style / aspect ratio.
-fn node_sizes(style: &Style, known: Size<Option<f32>>, parent: Size<Option<f32>>, pb: Size<f32>, ignore: u8) -> Sizes {
+/// `limits`: the content sizes its min and max sizes ask for (without
+/// them those count as `Auto`).
+fn node_sizes(style: &Style, known: Size<Option<f32>>, parent: Size<Option<f32>>, pb: Size<f32>, ignore: u8, limits: Option<&ContentLimits>) -> Sizes {
     // content-box: the style's sizes are without padding and border
     let (add_w, add_h) = if style.content_box { (pb.width, pb.height) } else { (0.0, 0.0) };
     let res = |d: Dimension, base: Option<f32>, add: f32| resolve(d, base).map(|v| v + add);
+    // (a content size is a border-box size already)
+    let limit = |d: Dimension, base: Option<f32>, add: f32, content: Option<f32>| if d.is_intrinsic() { content } else { res(d, base, add) };
+    let (cmin, cmax) = limits.map_or((NONE, NONE), |l| (l.min, l.max));
     let min = Size {
-        width: res(style.min_size.width, parent.width, add_w),
-        height: res(style.min_size.height, parent.height, add_h),
+        width: limit(style.min_size.width, parent.width, add_w, cmin.width),
+        height: limit(style.min_size.height, parent.height, add_h, cmin.height),
     };
     let max = Size {
-        width: res(style.max_size.width, parent.width, add_w),
-        height: res(style.max_size.height, parent.height, add_h),
+        width: limit(style.max_size.width, parent.width, add_w, cmax.width),
+        height: limit(style.max_size.height, parent.height, add_h, cmax.height),
     };
     let own = |d: Dimension, bit: u8| if ignore & bit != 0 { Dimension::Auto } else { d };
     let mut w =
@@ -371,7 +394,7 @@ fn node_sizes(style: &Style, known: Size<Option<f32>>, parent: Size<Option<f32>>
     let mut h = known
         .height
         .or_else(|| res(own(style.size.height, 2), parent.height, add_h).map(|v| clamp(v, min.height, max.height)));
-    if let Some(ar) = ratio(style).filter(|_| ignore == 0) {
+    if let Some(ar) = ratio(style).filter(|_| ignore & 3 == 0) {
         match (w, h) {
             (Some(w0), None) => h = Some(clamp(w0 / ar, min.height, max.height)),
             (None, Some(h0)) => w = Some(clamp(h0 * ar, min.width, max.width)),
@@ -397,10 +420,10 @@ struct Frame {
 }
 
 impl Frame {
-    fn new(style: &Style, inp: &Inputs) -> Frame {
+    fn new(style: &Style, inp: &Inputs, limits: Option<&ContentLimits>) -> Frame {
         let bx = box_edges(style, inp.parent.width);
         let pb = bx.pb;
-        let s = node_sizes(style, inp.known, inp.parent, pb, inp.ignore_size);
+        let s = node_sizes(style, inp.known, inp.parent, pb, inp.ignore_size, limits);
         let inner = |v: Option<f32>, p: f32| v.map(|v| (v - p).max(0.0));
         let inner_known = Size { width: inner(s.size.width, pb.width), height: inner(s.size.height, pb.height) };
         let min_inner = Size { width: inner(s.min.width, pb.width), height: inner(s.min.height, pb.height) };
@@ -558,11 +581,11 @@ struct Fc {
     avail_inner: Size<AvailableSpace>,
 }
 
-fn make_item<N>(fc: &Fc, node: N, cs: &Style, align_items: AlignItems) -> Item<N> {
+fn make_item<N>(fc: &Fc, node: N, cs: &Style, align_items: AlignItems, limits: Option<&ContentLimits>) -> Item<N> {
     let row = fc.row;
     let base_w = fc.pct.width;
     let pb = box_edges(cs, base_w).pb;
-    let s = node_sizes(cs, NONE, fc.pct, pb, 0);
+    let s = node_sizes(cs, NONE, fc.pct, pb, 0, limits);
     let m = margins(cs, base_w);
     let (v, a) = (&m.v, &m.auto);
     let (ms, auto_ms, me, auto_me, cst, auto_cs, ce, auto_ce) = if row {
@@ -662,15 +685,23 @@ struct Ctx<'t, T: LayoutTree> {
     tree: &'t T,
     cache: &'t mut LayoutCache<T::NodeId>,
     out: Vec<(T::NodeId, Layout)>,
+    /// The pieces of leaves broken across columns (see `multicol.rs`),
+    /// written back after the layouts.
+    frags: Vec<(T::NodeId, Vec<Fragment>)>,
+    /// Where the layouts of the node being laid out start in `out`.
+    out_from: usize,
 }
 
 /// Run `f` on a computation over `tree` with `cache`, then write the layouts back.
 fn run<T: LayoutTree>(tree: &mut T, cache: &mut LayoutCache<T::NodeId>, f: impl FnOnce(&mut Ctx<T>)) {
-    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new() };
+    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0 };
     f(&mut ctx);
-    let out = std::mem::take(&mut ctx.out);
+    let (out, frags) = (std::mem::take(&mut ctx.out), std::mem::take(&mut ctx.frags));
     for (node, layout) in out {
         tree.set_layout(node, layout);
+    }
+    for (node, list) in frags {
+        tree.set_fragments(node, &list);
     }
 }
 
@@ -700,11 +731,11 @@ pub(crate) fn compute_sized<T: LayoutTree>(
     root: T::NodeId,
     size: Size<f32>,
     parent: Size<Option<f32>>,
+    fixed: Size<f32>,
     cache: &mut LayoutCache<T::NodeId>,
 ) {
-    // a fixed node below is placed against this box (the cache may have
-    // served another layout before: its space is not ours)
-    cache.set_viewport(Size { width: san(size.width).max(0.0), height: san(size.height).max(0.0) });
+    // a fixed node below is placed against the window's space
+    cache.set_viewport(Size { width: san(fixed.width).max(0.0), height: san(fixed.height).max(0.0) });
     run(tree, cache, |ctx| {
         if ctx.tree.style(root).display == Display::None {
             ctx.hide(root);
@@ -728,7 +759,7 @@ pub(crate) fn measure_node<T: LayoutTree>(
     }
     let available = san_size(available);
     let parent = Size { width: definite(available.width), height: definite(available.height) };
-    let mut ctx = Ctx { tree, cache, out: Vec::new() };
+    let mut ctx = Ctx { tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0 };
     let size = ctx.compute(node, Inputs::measure(NONE, parent, available)).size;
     Size { width: san(size.width).max(0.0), height: san(size.height).max(0.0) }
 }
@@ -742,7 +773,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         let parent = Size { width: definite(available.width), height: definite(available.height) };
         let pb = box_edges(style, parent.width).pb;
-        let s = node_sizes(style, NONE, parent, pb, 0);
+        let limits = self.content_limits(root, style, NONE, parent, available.width, 0);
+        let s = node_sizes(style, NONE, parent, pb, 0, limits.as_ref());
         // Root rule: an auto width fills a definite available width (like a CSS
         // block); an auto height is the content height.
         let fill = || parent.width.filter(|_| !style.size.width.is_intrinsic()).map(|a| clamp(a, s.min.width, s.max.width).max(pb.width));
@@ -810,22 +842,30 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// Visit the in-flow children of `node` in order. Returns the absolutely
     /// positioned children and the `display: none` children, which every
     /// layout mode handles the same way (see [`Ctx::finish`]).
+    /// The children of a `display: contents` child are visited in its place
+    /// (it goes with the hidden ones, and gets an empty layout).
     fn split(&self, node: T::NodeId, mut f: impl FnMut(T::NodeId, &'t Style)) -> (Vec<T::NodeId>, Vec<T::NodeId>) {
+        let (mut abs, mut hidden) = (Vec::new(), Vec::new());
+        self.split_into(node, &mut f, &mut abs, &mut hidden);
+        (abs, hidden)
+    }
+
+    fn split_into<F: FnMut(T::NodeId, &'t Style)>(&self, node: T::NodeId, f: &mut F, abs: &mut Vec<T::NodeId>, hidden: &mut Vec<T::NodeId>) {
         let tree: &'t T = self.tree;
-        let mut abs = Vec::new();
-        let mut hidden = Vec::new();
         for i in 0..tree.child_count(node) {
             let c = tree.child(node, i);
             let cs = tree.style(c);
             if cs.display == Display::None {
                 hidden.push(c);
+            } else if cs.display == Display::Contents && tree.child_count(c) > 0 {
+                hidden.push(c);
+                self.split_into(c, f, abs, hidden);
             } else if cs.position.out_of_flow() {
                 abs.push(c);
             } else {
                 f(c, cs);
             }
         }
-        (abs, hidden)
     }
 
     /// Last step of every container layout: lay out absolute children, hide
@@ -841,10 +881,57 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         for c in abs {
             self.absolute(c, size, bx, &mut ext);
         }
+        let mut contents = Vec::new();
         for c in hidden {
-            self.hide(c);
+            if self.tree.style(c).display == Display::Contents {
+                contents.push(c);
+            } else {
+                self.hide(c);
+            }
+        }
+        if !contents.is_empty() {
+            self.contents_boxes(&contents);
         }
         ext.content(bx)
+    }
+
+    /// The boxes of `display: contents` children (and theirs, in tree
+    /// order): each gets the box around its in-flow children, whose rects
+    /// then count from its corner. (CSS gives it no box at all; this one
+    /// lets a table row of the HTML preset have a background and a
+    /// hover.) The children were laid out as ours, so their layouts are in
+    /// `out` already.
+    fn contents_boxes(&mut self, contents: &[T::NodeId]) {
+        let mut at: std::collections::HashMap<T::NodeId, usize> = self.out[self.out_from..].iter().enumerate().map(|(k, e)| (e.0, self.out_from + k)).collect();
+        // the inner ones first: their boxes count for the outer ones
+        for &c in contents.iter().rev() {
+            self.cache.show(self.tree.index(c));
+            // (an absolute child counts from the box too, but does not size
+            // it; a fixed one counts from the window's corner)
+            let kids: Vec<(usize, bool)> = (0..self.tree.child_count(c))
+                .map(|i| self.tree.child(c, i))
+                .filter(|&k| self.tree.style(k).display != Display::None && self.tree.style(k).position != Position::Fixed)
+                .filter_map(|k| Some((*at.get(&k)?, self.tree.style(k).position.out_of_flow())))
+                .collect();
+            let mut r = None::<Rect>;
+            for &(k, _) in kids.iter().filter(|k| !k.1) {
+                let b = self.out[k].1.rect;
+                r = Some(match r {
+                    None => b,
+                    Some(a) => {
+                        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                        Rect { x, y, width: (a.x + a.width).max(b.x + b.width) - x, height: (a.y + a.height).max(b.y + b.height) - y }
+                    }
+                });
+            }
+            let r = r.unwrap_or_default();
+            for &(k, _) in &kids {
+                let e = &mut self.out[k].1.rect;
+                (e.x, e.y) = (e.x - r.x, e.y - r.y);
+            }
+            at.insert(c, self.out.len());
+            self.out.push((c, Layout { rect: r, content_size: Size { width: r.width, height: r.height } }));
+        }
     }
 
     fn compute(&mut self, node: T::NodeId, mut inp: Inputs) -> Output {
@@ -867,7 +954,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // size containment: where the content would give a size, the size
         // of the empty box is the known size
         if style.contain != 0 {
-            let f = Frame::new(style, &inp);
+            let f = self.frame(node, style, &inp);
             if style.contain & 1 != 0 && f.s.size.width.is_none() {
                 let w = clamp(f.bx.pb.width, f.s.min.width, f.s.max.width);
                 inp.known.width = Some(w);
@@ -906,23 +993,27 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             return out;
         }
 
+        // (where this node's layouts start in `out`, for `finish`)
+        let from = std::mem::replace(&mut self.out_from, self.out.len());
         let mut out = if leaf {
             let content = self.tree.has_content(node);
             self.leaf(node, style, inp, content)
         } else {
             match style.display {
                 Display::Block if style.columns.any() => self.multicol(node, style, inp),
-                Display::Block => self.block(node, style, inp),
+                // (a box with contents laid out on its own: the root, say)
+                Display::Block | Display::Contents => self.block(node, style, inp),
                 Display::Grid => self.grid(node, style, inp),
                 _ => self.flex(node, style, inp),
             }
         };
+        self.out_from = from;
         if inp.baseline && !leaf && style.display == Display::Grid {
             out.baseline = out.size.height; // a grid has no baseline of its own
         }
         // A baseline comes from the content, and so does a size the content
         // gave: a change below must reach the nodes above, whatever the sizes.
-        let from_content = inp.baseline || intrinsic;
+        let from_content = inp.baseline || intrinsic || has_content_limits(style);
         match inp.mode {
             // Content size is only reported in layout mode.
             Mode::Measure => {
@@ -972,11 +1063,52 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         inp
     }
 
+    /// The content sizes the min and max sizes of `node` ask for, measured
+    /// (None when they ask for none, and while one is measured: see
+    /// [`IGNORE_LIMITS`]). `known` and `parent` as for the node itself;
+    /// `avail`: the width offered to it, for `FitContent`.
+    fn content_limits(&mut self, node: T::NodeId, style: &Style, known: Size<Option<f32>>, parent: Size<Option<f32>>, avail: AvailableSpace, ignore: u8) -> Option<ContentLimits> {
+        if ignore & IGNORE_LIMITS != 0 || !has_content_limits(style) {
+            return None;
+        }
+        // (its own size does not count: bit 1 or 2)
+        let width = |ctx: &mut Self, mode: AvailableSpace| {
+            let avail = Size { width: mode, height: MaxContent };
+            let inp = Inputs { ignore_size: IGNORE_LIMITS | 1, ..Inputs::measure(Size { width: None, height: known.height }, parent, avail) };
+            ctx.compute(node, inp).size.width
+        };
+        let w = |ctx: &mut Self, d: Dimension| match (d, avail) {
+            (Dimension::MinContent, _) | (Dimension::FitContent, MinContent) => Some(width(ctx, MinContent)),
+            (Dimension::MaxContent, _) | (Dimension::FitContent, MaxContent) => Some(width(ctx, MaxContent)),
+            (Dimension::FitContent, Definite(a)) => {
+                let max = width(ctx, MaxContent);
+                Some(if max <= a { max } else { width(ctx, MinContent).max(a) })
+            }
+            _ => None,
+        };
+        let (min_w, max_w) = (w(self, style.min_size.width), w(self, style.max_size.width));
+        // (the content has one height: the three mean the same)
+        let height = (style.min_size.height.is_intrinsic() || style.max_size.height.is_intrinsic()).then(|| {
+            let aw = known.width.map_or(avail, Definite);
+            let inp = Inputs { ignore_size: IGNORE_LIMITS | 2, ..Inputs::measure(Size { width: known.width, height: None }, parent, Size { width: aw, height: MaxContent }) };
+            self.compute(node, inp).size.height
+        });
+        let h = |d: Dimension| height.filter(|_| d.is_intrinsic());
+        Some(ContentLimits { min: Size { width: min_w, height: h(style.min_size.height) }, max: Size { width: max_w, height: h(style.max_size.height) } })
+    }
+
+    /// The box-model facts of container `node`, with its content limits.
+    fn frame(&mut self, node: T::NodeId, style: &Style, inp: &Inputs) -> Frame {
+        let limits = self.content_limits(node, style, inp.known, inp.parent, inp.avail.width, inp.ignore_size);
+        Frame::new(style, inp, limits.as_ref())
+    }
+
     /// The size of a leaf. `content`: ask the tree to measure what is in it
     /// (else there is nothing, see `LayoutTree::has_content`).
     fn leaf(&mut self, node: T::NodeId, style: &Style, inp: Inputs, content: bool) -> Output {
         let Bx { pad, bor, pb } = box_edges(style, inp.parent.width);
-        let s = node_sizes(style, inp.known, inp.parent, pb, inp.ignore_size);
+        let limits = self.content_limits(node, style, inp.known, inp.parent, inp.avail.width, inp.ignore_size);
+        let s = node_sizes(style, inp.known, inp.parent, pb, inp.ignore_size, limits.as_ref());
         let (w, h) = match (s.size.width, s.size.height) {
             (Some(w), Some(h)) => (w, h),
             (kw, kh) => {
@@ -1136,7 +1268,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // and a column's cross axis starts at the right
         let flip_cross = !row && style.rtl;
         let wrap = style.flex_wrap != FlexWrap::NoWrap;
-        let f = Frame::new(style, &inp);
+        let f = self.frame(node, style, &inp);
         if let Some(out) = f.early(&inp) {
             return out;
         }
@@ -1152,11 +1284,18 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // (some item has an `order`; some item sits on a baseline)
         let (mut ordered, mut any_baseline) = (false, false);
         let (abs, hidden) = self.split(node, |c, cs| {
-            let it = make_item(&fc, c, cs, style.align_items);
+            let it = make_item(&fc, c, cs, style.align_items, None);
             ordered |= cs.order != 0;
             any_baseline |= it.align == AlignItems::Baseline;
             items.push(it);
         });
+        // items whose min or max size is a size of their content (rare)
+        for it in items.iter_mut() {
+            let (c, cs) = (it.node, self.tree.style(it.node));
+            if let Some(limits) = self.content_limits(c, cs, NONE, fc.pct, avail_inner.width, 0) {
+                *it = make_item(&fc, c, cs, style.align_items, Some(&limits));
+            }
+        }
         if ordered {
             let tree = self.tree;
             items.sort_by_key(|it| tree.style(it.node).order); // (stable: equal orders keep tree order)
@@ -1493,7 +1632,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let b = resolve(cs.inset.bottom, base.height);
         let pb = box_edges(cs, base.width).pb;
         let Edges { top: mt, right: mr, bottom: mb, left: ml } = margins(cs, base.width).v;
-        let s = node_sizes(cs, NONE, base, pb, 0);
+        let limits = self.content_limits(c, cs, NONE, base, Definite(cb.width), 0);
+        let s = node_sizes(cs, NONE, base, pb, 0, limits.as_ref());
         let mut w = s.size.width;
         let mut h = s.size.height;
         if w.is_none()

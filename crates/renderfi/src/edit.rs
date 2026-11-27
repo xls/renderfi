@@ -293,8 +293,10 @@ impl Ui {
     pub(crate) fn edit_pointer_down(&mut self, hit: Option<NodeId>, x: f32, y: f32, mods: Modifiers) {
         let Some(n) = hit.filter(|&n| self.is_input(n)) else {
             self.stop_edit();
+            self.text_select_down(hit, x, y, mods);
             return;
         };
+        self.clear_text_selection();
         self.field(n);
         let (at, upstream) = self.offset_at(n, x, y);
         let now = self.now();
@@ -326,6 +328,7 @@ impl Ui {
     }
 
     pub(crate) fn edit_drag(&mut self, x: f32, y: f32) {
+        self.text_select_drag(x, y);
         let Some(e) = self.input.edit.filter(|e| e.dragging) else { return };
         let (at, mut upstream) = self.offset_at(e.node, x, y);
         let (caret, anchor) = match e.unit {
@@ -347,6 +350,9 @@ impl Ui {
     pub(crate) fn edit_pointer_up(&mut self) {
         if let Some(e) = self.input.edit.as_mut() {
             e.dragging = false;
+        }
+        if let Some(s) = self.input.text_sel.as_mut() {
+            s.dragging = false;
         }
         self.input.autoscroll = None;
     }
@@ -493,9 +499,11 @@ impl Ui {
         self.frame.repaint();
     }
 
-    /// The selected text, for copy (the app owns the clipboard).
+    /// The selected text, for copy (the app owns the clipboard): of the
+    /// edited field, else of plain text (see [`Ui::text_selection`]; the
+    /// text nodes are joined by line breaks).
     pub fn selected_text(&self) -> Option<String> {
-        let (n, a, b) = self.selection()?;
+        let Some((n, a, b)) = self.selection() else { return self.selected_plain_text() };
         // a password is never copied
         (a < b && !self.is_password(n)).then(|| self.doc_view(n).slice(a, b))
     }

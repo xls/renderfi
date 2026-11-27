@@ -23,11 +23,13 @@ mod anchor;
 mod animate;
 mod builder;
 mod component;
+mod custom;
 mod data;
 mod edit;
 mod textfield;
 mod richtext;
 mod sandbox;
+mod select;
 mod frame;
 mod kept;
 mod generated;
@@ -565,7 +567,11 @@ impl Ui {
                     && any
                     && all)
         };
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports));
+        self.style_index = (!sheets.is_empty()).then(|| {
+            let mut index = rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports);
+            index.check_values(custom::fits);
+            index
+        });
         // (what the frame kept by rule number is for the old index)
         self.frame.new_style_index();
         // (a new sheet may be the first that uses :focus-within)
@@ -665,6 +671,9 @@ impl Ui {
         self.prune_sources(); // of destroyed nodes (inspect.rs)
         self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        if self.html.is_some() {
+            self.html_tables(); // the places of table cells (html.rs)
+        }
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);

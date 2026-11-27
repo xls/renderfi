@@ -719,3 +719,35 @@ fn time_ruler_pans_and_zooms_without_new_ticks() {
     t.mouse_down((r.x + r.width - 2.0, r.y + 5.0));
     assert_eq!(t.ui.get(ruler, "value").unwrap().as_f32(), Some(1000.0));
 }
+
+// ---- the HTML preset ------------------------------------------------------------
+
+/// With the widgets registered, HTML's form controls are widgets.
+#[test]
+fn html_form_controls_are_widgets() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<form id="f">
+  <label>Remember <input id="cb" type="checkbox" checked></label>
+  <div><input id="r1" type="radio" name="size" value="s" checked><input id="r2" type="radio" name="size" value="m"></div>
+  <input id="rg" type="range" min="0" max="10" step="1" value="4">
+  <select id="sel"><option value="a">A</option><option value="b" selected>B</option></select>
+</form>"#,
+    );
+    let ty = |t: &Test, n: &str| {
+        let ctx = t.ui.context();
+        ctx.atom_name(ctx.registry().get(ctx.node(t.by_id(n)).unwrap().ty).unwrap().name).unwrap().to_string()
+    };
+    assert_eq!([ty(&t, "cb"), ty(&t, "r1"), ty(&t, "rg"), ty(&t, "sel")], ["checkbox", "radio", "slider", "select"]);
+    t.expect(id("cb")).checked();
+    t.expect(id("r1")).checked();
+    assert_eq!(t.ui.get(t.by_id("rg"), "max").unwrap(), Value::Float(10.0));
+    assert_eq!(slider::value(&t.ui, t.by_id("rg")), 4.0);
+    assert_eq!(select::value(&t.ui, t.by_id("sel")), "b");
+    // radios of one name are one group
+    t.click(id("r2"));
+    t.expect(id("r2")).checked();
+    t.expect(id("r1")).unchecked();
+    t.click(id("cb"));
+    t.expect(id("cb")).unchecked();
+}

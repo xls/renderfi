@@ -430,3 +430,27 @@ fn bench_grid_100x100() {
         t.measure_calls.get()
     );
 }
+
+/// `display: contents`: the cells of two rows are items of one grid, so
+/// a cell can span both rows (a table's `rowspan`).
+#[test]
+fn display_contents_lends_its_children_to_the_grid() {
+    let mut t = Tree::default();
+    let cell = |t: &mut Tree, row: GridPlacement| t.fixed(Style { grid_row: row, ..s() }, 10.0, 20.0);
+    let tall = cell(&mut t, GridPlacement { start: GridLine::Line(1), end: GridLine::Span(2) });
+    let a = cell(&mut t, GridPlacement::lines(1, 2));
+    let b = cell(&mut t, GridPlacement::lines(2, 3));
+    let contents = Style { display: Display::Contents, ..s() };
+    let row1 = t.node(contents.clone(), &[tall, a]);
+    let row2 = t.node(contents, &[b]);
+    let grid = grid(vec![TrackSize::Px(50.0), TrackSize::Px(50.0)], Vec::new());
+    let root = t.node(grid, &[row1, row2]);
+    t.run(root, Definite(100.0), MaxContent);
+    // a row gets the box around its cells; the cells count from its corner
+    assert_rect(&t, row1, 0.0, 0.0, 100.0, 40.0);
+    assert_rect(&t, tall, 0.0, 0.0, 50.0, 40.0);
+    assert_rect(&t, a, 50.0, 0.0, 50.0, 20.0);
+    assert_rect(&t, row2, 50.0, 20.0, 50.0, 20.0);
+    assert_rect(&t, b, 0.0, 0.0, 50.0, 20.0);
+    assert_eq!(t.layout(root).rect.height, 40.0);
+}

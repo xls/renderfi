@@ -14,11 +14,11 @@
 //! the edit) for a long one, so typing never copies a big text. When the
 //! app sets `text`, the buffer takes over the difference.
 
-use crate::frame::{EditView, FrameState, NodeLayout, Piece, Widths, text_layout};
+use crate::frame::{DECORATION_WAVY, Decoration, EditView, FrameState, NodeLayout, Piece, Widths, text_layout};
 use crate::{FontSet, atoms};
 use rf_core::style::TextStyle;
 use rf_core::{Context, NodeId, Value};
-use rf_render::{DisplayList, Fill, GlyphInstance, Rect, with_opacity};
+use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, Paint, Rect, with_opacity};
 use rf_text::{Change, FontCollection, PositionedGlyph, RichText, TextBlock, TextBuffer, TextLayout};
 use rf_util::FastMap;
 use std::borrow::Cow;
@@ -324,6 +324,15 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     let op = if l.placeholder { op * 0.45 } else { op };
     let Some(b) = &l.field else {
         if let Some(t) = &l.text {
+            // selected plain text (select.rs): behind the glyphs, like a field's selection
+            if !frame.selected.is_empty()
+                && let Some(&(a, z)) = frame.selected.get(&l.id)
+            {
+                let fill = Fill::Solid(with_opacity(l.style.text.color, 0.3 * op));
+                for (i, ln) in t.lines.iter().enumerate().filter(|(_, ln)| a < ln.end.max(ln.start + 1) && z > ln.start) {
+                    t.line_range(i, a.max(ln.start), z.min(ln.end), &mut |x0, x1| dl.rect(Rect::new(cx + x0, cy + ln.top, x1 - x0, ln.height), 0.0, fill));
+                }
+            }
             paint_glyphs(frame, dl, l, &t.glyphs, (cx, cy), 0, false, op);
             if let Some(lines) = &l.decorations {
                 paint_decorations(frame, dl, l, lines, (cx, cy), op);
@@ -426,7 +435,7 @@ fn paint_range(dl: &mut DisplayList, b: &TextBlock, range: (usize, usize), band:
 /// Draw the lines of `text-decoration` of a text node whose text starts at
 /// (x, y). The color is read now: the line's own, else the text color of
 /// the node or span it belongs to.
-fn paint_decorations(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, lines: &[crate::frame::Decoration], (x, y): (f32, f32), op: f32) {
+fn paint_decorations(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, lines: &[Decoration], (x, y): (f32, f32), op: f32) {
     for d in lines {
         let st = if d.node == l.id { &l.style.text } else { frame.layout(d.node).map_or(&l.style.text, |s| &s.style.text) };
         let own = st.rare().decoration_color;
@@ -439,16 +448,31 @@ fn paint_decorations(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, l
                 dl.rect(r, 0.0, fill);
                 dl.rect(Rect::new(r.x, r.y + 2.0 * r.height, r.width, r.height), 0.0, fill);
             }
-            // dotted and dashed: pieces of 1 or 3 times the thickness
+            // dotted: round dots as wide as the line, one dot apart; dashed:
+            // dashes of 3 times the thickness, 2 apart. The pattern starts at
+            // the left of the text (d.rect is from there), so the pieces of
+            // a line join; it is cut at the ends of the piece.
             2 | 3 => {
-                let (on, step) = if d.style == 2 { (r.height, 2.0 * r.height) } else { (3.0 * r.height, 5.0 * r.height) };
-                let mut at = r.x;
-                while at < r.x + r.width {
-                    dl.rect(Rect::new(at, r.y, on.min(r.x + r.width - at), r.height), 0.0, fill);
+                let h = r.height;
+                let (on, step, radius) = if d.style == 2 { (h, 2.0 * h, h * 0.5) } else { (3.0 * h, 5.0 * h, 0.0) };
+                let end = r.x + r.width;
+                let mut at = x + (d.rect.x / step).floor() * step;
+                while at < end {
+                    let (a, z) = (at.max(r.x), (at + on).min(end));
+                    // a dot is drawn whole or not at all
+                    if z > a && (radius == 0.0 || z - a >= on * 0.999) {
+                        dl.rect(Rect::new(a, r.y, z - a, h), radius, fill);
+                    }
                     at += step;
                 }
             }
-            // solid (and wavy, which is drawn solid)
+            // wavy: the band made with the layout
+            DECORATION_WAVY => {
+                if let Some(wave) = &d.wave {
+                    let paint = Paint::Solid(with_opacity(color, op));
+                    dl.path(wave.clone(), [1.0, 0.0, 0.0, 1.0, x, y], Some((paint, FillRule::NonZero)), None);
+                }
+            }
             _ => dl.rect(r, 0.0, fill),
         }
     }
