@@ -1152,7 +1152,7 @@ impl View {
         let what = if k.get("template").is_null() { format!("adds translation `{key}` ({code}){file}") } else { format!("editing translation `{key}` ({code}){file}") };
         b.node("box").key(format!("{name}-keyed")).class("ins-keyed").children(|b| {
             b.text(&what).key("what").class("ins-keyed-text");
-            button(b, refs, "own", Ref::OwnText { node, name: name.to_string() }, "edit only this node", "ins-btn ins-own");
+            button(b, refs, "own", Ref::OwnText { node, name: name.to_string() }, "edit only this node", "ins-btn ins-only-node");
         });
         let text = self.field_text(&field, &shown_value(p)).to_string();
         if text.contains('{') {
