@@ -103,6 +103,7 @@ use super::ime::Preedit;
 use super::linux_appearance::Watcher;
 use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
+use crate::DamageRect;
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, GesturePhase, MimeData, Modifiers, MouseButton, RawHandle, Selection,
     Subpixel, WheelSource, WindowDesc, WindowId,
@@ -493,7 +494,14 @@ struct ShmBuffer {
     busy: bool,
     /// Wrong size now. Destroy when the compositor releases it.
     stale: bool,
+    /// The boxes where this buffer differs from the newest frame. `None`:
+    /// anywhere (a new buffer). The window has two or three buffers in
+    /// turns, so a buffer is one or two frames behind when it is used again.
+    behind: Option<Vec<DamageRect>>,
 }
+
+/// A buffer that is more boxes behind than this is copied whole.
+const MAX_BEHIND: usize = 64;
 
 struct Win {
     id: WindowId,
@@ -536,6 +544,8 @@ struct Win {
     /// The last `Resized` we sent: width, height, scale in 1/120 steps.
     announced: Option<(u32, u32, u32)>,
     buffers: Vec<ShmBuffer>,
+    /// The size (device pixels) of the frame the compositor has.
+    shown: Option<(u32, u32)>,
     /// Pending `wl_surface.frame` callback, or null.
     frame_callback: *mut wl_proxy,
     /// A `RedrawRequested` is owed.
@@ -1608,7 +1618,7 @@ impl Conn {
         let (proxy, map) = self.create_shm_buffer(width, height)?;
         self.listen(proxy, Kind::Buffer);
         trace!("wayland: new {}x{} shm buffer for window {}", width, height, self.windows[i].id.0);
-        self.windows[i].buffers.push(ShmBuffer { proxy, map, width, height, busy: false, stale: false });
+        self.windows[i].buffers.push(ShmBuffer { proxy, map, width, height, busy: false, stale: false, behind: None });
         Ok(self.windows[i].buffers.len() - 1)
     }
 
@@ -1696,6 +1706,7 @@ impl Conn {
             outputs: Vec::new(),
             announced: None,
             buffers: Vec::new(),
+            shown: None,
             frame_callback: ptr::null_mut(),
             redraw: false,
             cursor: CursorIcon::Default,
@@ -1962,7 +1973,9 @@ impl Conn {
         trace!("wayland: window {} destroyed", id.0);
     }
 
-    fn present(&mut self, id: WindowId, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+    /// `damage`: the boxes that differ from the last frame of this window;
+    /// `None`: everything.
+    fn present(&mut self, id: WindowId, pixels: &[u32], width: u32, height: u32, stride: u32, damage: Option<&[DamageRect]>) -> Result<(), Error> {
         if self.dead {
             return Err(self.lost_error());
         }
@@ -1985,20 +1998,42 @@ impl Conn {
         } else {
             (width, height)
         };
+        // Damage counts only against a frame of the same size that the
+        // compositor has; and before wl_surface version 4 damage is in
+        // surface coordinates, which we do not compute.
+        let damage = damage.filter(|_| self.windows[i].shown == Some((width, height)) && self.version(surface) >= 4);
         let bi = self.acquire_buffer(i, buf_w, buf_h)?;
-        let buffer = &self.windows[i].buffers[bi];
-        let proxy = buffer.proxy;
-        debug_assert!(buffer.map.len() >= buf_w as usize * buf_h as usize * 4);
-        for row in 0..height as usize {
-            let src = &pixels[row * stride as usize..][..width as usize];
-            // SAFETY: the mapping holds buf_w * buf_h pixels and
-            // width <= buf_w, row < height <= buf_h. It is page aligned, so
-            // aligned for u32. `src` cannot overlap our private mapping.
-            unsafe {
-                let dst = (buffer.map.as_mut_ptr() as *mut u32).add(row * buf_w as usize);
-                ptr::copy_nonoverlapping(src.as_ptr(), dst, width as usize);
+        // every buffer of the window falls behind by this frame's damage
+        for b in &mut self.windows[i].buffers {
+            match (&mut b.behind, damage) {
+                (Some(behind), Some(damage)) if behind.len() + damage.len() <= MAX_BEHIND => behind.extend(damage.iter().filter_map(|d| d.inside(width, height))),
+                _ => b.behind = None,
             }
         }
+        let buffer = &mut self.windows[i].buffers[bi];
+        let proxy = buffer.proxy;
+        debug_assert!(buffer.map.len() >= buf_w as usize * buf_h as usize * 4);
+        // bring this buffer up to the frame: all of it, or the boxes it is behind
+        let whole = [DamageRect { x: 0, y: 0, width, height }];
+        let behind = buffer.behind.take();
+        for r in behind.as_deref().unwrap_or(&whole) {
+            for row in r.y as usize..(r.y + r.height) as usize {
+                let src = &pixels[row * stride as usize + r.x as usize..][..r.width as usize];
+                // SAFETY: the mapping holds buf_w * buf_h pixels, the box is
+                // inside width x height (`DamageRect::inside`), width <= buf_w
+                // and height <= buf_h. The mapping is page aligned, so aligned
+                // for u32. `src` cannot overlap our private mapping.
+                unsafe {
+                    let dst = (buffer.map.as_mut_ptr() as *mut u32).add(row * buf_w as usize + r.x as usize);
+                    ptr::copy_nonoverlapping(src.as_ptr(), dst, r.width as usize);
+                }
+            }
+        }
+        // it holds the newest frame now; keep the list's memory
+        let mut behind = behind.unwrap_or_default();
+        behind.clear();
+        buffer.behind = Some(behind);
+        self.windows[i].shown = Some((width, height));
 
         // wl_surface.attach(buffer: object, x: int, y: int)
         self.send(surface, p::wl_surface::REQ_ATTACH, &mut [obj(proxy), int(0), int(0)]);
@@ -2016,12 +2051,23 @@ impl Conn {
         } else if self.version(surface) >= 3 {
             self.send(surface, p::wl_surface::REQ_SET_BUFFER_SCALE, &mut [int(int_scale as i32)]);
         }
-        // Damage everything: (x, y, width, height).
-        let all = &mut [int(0), int(0), int(i32::MAX), int(i32::MAX)];
-        if self.version(surface) >= 4 {
-            self.send(surface, p::wl_surface::REQ_DAMAGE_BUFFER, all);
-        } else {
-            self.send(surface, p::wl_surface::REQ_DAMAGE, all);
+        match damage {
+            // only these boxes of the buffer differ from the last frame:
+            // the compositor draws (and scans out) only them again
+            Some(damage) => {
+                for d in damage.iter().filter_map(|d| d.inside(width, height)) {
+                    self.send(surface, p::wl_surface::REQ_DAMAGE_BUFFER, &mut [int(d.x as i32), int(d.y as i32), int(d.width as i32), int(d.height as i32)]);
+                }
+            }
+            None => {
+                // Damage everything: (x, y, width, height).
+                let all = &mut [int(0), int(0), int(i32::MAX), int(i32::MAX)];
+                if self.version(surface) >= 4 {
+                    self.send(surface, p::wl_surface::REQ_DAMAGE_BUFFER, all);
+                } else {
+                    self.send(surface, p::wl_surface::REQ_DAMAGE, all);
+                }
+            }
         }
         // Ask to be told when the compositor wants the next frame. This
         // paces `request_redraw`.
@@ -2380,7 +2426,11 @@ impl WindowImpl for WaylandWindow {
     }
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
-        self.conn.borrow_mut().present(self.id, pixels, width, height, stride)
+        self.conn.borrow_mut().present(self.id, pixels, width, height, stride, None)
+    }
+
+    fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: &[DamageRect]) -> Result<(), Error> {
+        self.conn.borrow_mut().present(self.id, pixels, width, height, stride, Some(damage))
     }
 
     fn set_selection(&mut self, selection: Selection, data: MimeData) {

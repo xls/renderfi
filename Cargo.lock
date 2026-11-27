@@ -413,6 +413,7 @@ dependencies = [
  "rf-testkit",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
 ]
 
 [[package]]

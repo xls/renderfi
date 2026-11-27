@@ -102,6 +102,9 @@ unsafe extern "C" {
     pub fn fm_version_string() -> *const c_char;
     pub fn fm_init();
     pub fn fm_simd_current() -> c_int;
+    pub fn fm_simd_best() -> c_int;
+    pub fn fm_cpu_count() -> c_int;
+    pub fn fm_threads_supported() -> c_int;
     pub fn fm_simd_name(level: c_int) -> *const c_char;
 
     pub fn fm_surface_create(width: c_int, height: c_int, format: c_int) -> *mut fm_surface;
