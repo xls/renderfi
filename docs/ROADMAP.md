@@ -62,6 +62,9 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Widget pack 2b: dialogs, focus scopes, toasts, combo box, date/time pickers | in progress |
 | Undo/redo, form validation, locale number/date formatting | in progress |
 | Assets: bundles, includes, hot reload, async network loading | in progress |
+| Security review of the loading paths (docs/security.md): fixes with tests for nesting, selectors, redirects, include chains, image bombs, SVG, the LSP workspace file | done |
+| Sandbox for documents that are not trusted: `Ui::load_document` with a `DocumentPolicy` (contained drawing, element and action lists, origin policy, limits while parsing and decoding, scoped style, data paths), signed bundles (Ed25519), C API, fuzz test, `examples/remote_ui` | done |
+| Sandbox, later: a time budget per document, frame limits for animations of the app's own loads, limits for fonts when documents can load them, the decoder cases listed in docs/security.md "What is left" | planned |
 | Rich text editor (styled spans, lists, links, embeds) | planned |
 | Native widgets can transform and fade the children they place (`Children::place_with`); `<carousel>` widget and a custom-carousel guide example | planned (with effect layers) |
 | Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap, find, editor services): `rf_widgets::code`, `rf-syntax` | done |
