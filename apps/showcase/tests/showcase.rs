@@ -395,3 +395,36 @@ fn the_filtered_grid_fades_then_glides() {
     run_to(&mut t, 1.5);
     assert!(near(&drawn_boxes(&mut t, RED), &laid(&t)), "landed");
 }
+
+/// The ripple button: a press at its left side starts the ripple there
+/// (`--press-x`), not in the middle. It grows while held, and after the
+/// release it fades out at the same place.
+#[test]
+fn the_ripple_starts_at_the_press_point() {
+    let mut t = open_app();
+    open_demo(&mut t, "interaction/buttons");
+    t.advance(1.0);
+    let button = t.ui.select(".copy .ripple").unwrap()[0];
+    let ripple = t.ui.context().node(button).unwrap().children.iter().copied().find(|&c| t.ui.is_generated(c)).expect("the ::after node");
+    let b = t.ui.screen_rect(button).unwrap();
+    let (x, y) = (b.x + 8.0, b.y + b.height / 2.0);
+    let center = |t: &TestApp<App>| {
+        let r = t.ui.screen_rect(ripple).unwrap();
+        (r.x + r.width / 2.0, r.y + r.height / 2.0, r.width)
+    };
+    t.mouse_down((x, y));
+    t.advance(0.05);
+    let (cx, cy, small) = center(&t);
+    assert!(cx < b.x + b.width / 2.0, "the ripple is left of the middle: {cx} in {b:?}");
+    assert!((cx - x).abs() < 1.0 && (cy - y).abs() < 1.0, "it is centered on the press point {x},{y}: {cx},{cy}");
+    t.advance(0.5);
+    let (_, _, big) = center(&t);
+    assert!(big > small && big > b.width, "it grows to cover the button: {small} -> {big}");
+    let shown = t.ui.layout(ripple).unwrap().style.paint.opacity;
+    t.mouse_up((x, y));
+    t.advance(0.2);
+    let (after, _, _) = center(&t);
+    let fading = t.ui.layout(ripple).unwrap().style.paint.opacity;
+    assert!(fading < shown && fading > 0.0, "it fades after the release: {shown} -> {fading}");
+    assert!((after - x).abs() < 1.0, "it fades where it started: {after}");
+}

@@ -395,6 +395,32 @@ Variables are the way to make themes: see [themes and languages](themes-and-lang
 
 (The message names `style` because the whole attribute failed. Look at the declarations inside it.)
 
+#### The press point: --press-x and --press-y
+
+When the primary button goes down, renderfi gives the pressed node two variables: `--press-x` and `--press-y`. They are the press point in px (like `12.5px`), from the top left corner of the node's border box. Scrolling and transforms are undone, so the values are in the node's own box. Children and `::before` / `::after` inherit them, so they can use them in `calc()` for `left`, `top` or `transform-origin`.
+
+Not every node gets them. A node gets them only when an `:active` rule styles it or its subtree (like `.btn:active::after`). These nodes are styled again for the press anyway, so the variables cost almost nothing: only the pressed node and its subtree are styled again, once per press, and nothing happens per frame. If the pressed node and a node above it both have `:active` rules, each one gets the point in its own box.
+
+The values stay after the release, so a fade-out still starts at the press point. The next press changes them. Before the first press they are not set: give `var()` a fallback.
+
+`left` and `top` of a child are measured from the inside of the border. On a node with a border, subtract the border width.
+
+A ripple that starts where the button was pressed (the showcase's "Buttons" demo, `apps/showcase/assets/demos/interaction/buttons.css`):
+
+```css
+@keyframes ripple-grow { from { transform: scale(0) } to { transform: scale(8) } }
+.ripple { overflow: hidden; border-radius: 8 }
+.ripple::after {
+  content: ""; position: absolute; width: 40; height: 40; border-radius: 20;
+  left: calc(var(--press-x, 50%) - 20px); top: calc(var(--press-y, 50%) - 20px);
+  background-color: #ffffff; opacity: 0; transform: scale(8);
+  transition: opacity 600ms ease-out;
+}
+.ripple:active::after { opacity: 0.35; transition: none; animation: ripple-grow 400ms ease-out }
+```
+
+The circle grows from the press point while the button is held. On release, the animation ends, the circle keeps its full size (`scale(8)`) and the transition fades it out. `overflow: hidden` with the radius clips it to the rounded button.
+
 ### @media
 
 Conditions on the window size, with `min-width`, `max-width`, `min-height` and `max-height` in pixels, joined with `and`. `screen` and `all` are allowed in front.
