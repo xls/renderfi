@@ -1,6 +1,6 @@
 {
   "api": "renderfi",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "items": [
     {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
     {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
@@ -14,6 +14,7 @@
     {"kind": "handle", "name": "RfAccessBuilder", "dispatchable": true, "doc": "Builds the accessibility nodes inside a native widget. Valid only during the access callback."},
     {"kind": "handle", "name": "RfApp", "dispatchable": true, "doc": "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread)."},
     {"kind": "handle", "name": "RfWindow", "dispatchable": true, "doc": "A native window that shows one context. Owned by the app's thread."},
+    {"kind": "handle", "name": "RfInspectBuilder", "dispatchable": true, "doc": "Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback."},
     {"kind": "enum", "name": "RfResult", "type": "int32_t", "doc": "Result codes. Negative values are errors.", "values": [
       {"name": "RF_SUCCESS", "value": 0, "doc": "The call succeeded."},
       {"name": "RF_INCOMPLETE", "value": 1, "doc": "The output array was too small; the count holds the number written."},
@@ -65,7 +66,8 @@
       {"name": "RF_STRUCTURE_TYPE_APP_EVENT", "value": 28, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_FILE_DIALOG_INFO", "value": 29, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_DOCUMENT_POLICY", "value": 30, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_DOCUMENT_INFO", "value": 31, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_DOCUMENT_INFO", "value": 31, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO", "value": 32, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -469,6 +471,32 @@
       {"name": "access", "type": "RfWidgetAccessFn", "array": null, "len": null, "doc": ""},
       {"name": "layout", "type": "RfWidgetLayoutFn", "array": null, "len": null, "doc": "NULL: child nodes are laid out by the node's display (flex, grid, block)."}
     ]},
+    {"kind": "callback", "name": "RfWidgetInspectFn", "returns": "void", "doc": "Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here.", "params": [
+      {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfWidgetSetPartFn", "returns": "RfResult", "doc": "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetPartError.", "params": [
+      {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": "The part: kind:id pieces from the top, joined by '/' ('row:12/cell:3')."},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "The property's name."},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": "The new value. String data is valid during the call."}
+    ]},
+    {"kind": "struct", "name": "RfNativeWidgetInspectInfo", "sType": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO", "doc": "Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "inspect", "type": "RfWidgetInspectFn", "array": null, "len": null, "doc": "NULL: the parts are the accessibility nodes."},
+      {"name": "setPart", "type": "RfWidgetSetPartFn", "array": null, "len": null, "doc": "NULL: no property can be changed (except values of accessibility nodes)."}
+    ]},
+    {"kind": "flags", "name": "RfPartStateFlags", "type": "uint32_t", "doc": "The states of a part (rfInspectSetState).", "values": [
+      {"name": "RF_PART_STATE_SELECTED_BIT", "value": 1, "doc": ""},
+      {"name": "RF_PART_STATE_HOVER_BIT", "value": 2, "doc": ""},
+      {"name": "RF_PART_STATE_FOCUSED_BIT", "value": 4, "doc": ""},
+      {"name": "RF_PART_STATE_DISABLED_BIT", "value": 8, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfRow", "sType": null, "doc": "One row of a data list: a key unique in the list, and its fields.", "fields": [
       {"name": "key", "type": "const char*", "array": null, "len": null, "doc": ""},
       {"name": "keyLength", "type": "size_t", "array": null, "len": null, "doc": ""},
@@ -803,6 +831,57 @@
     ]},
     {"kind": "function", "name": "rfAccessEnd", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Finish the node begun last.", "params": [
       {"name": "builder", "type": "RfAccessBuilder", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectBegin", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Start a part inside the widget. Parts begun before its rfInspectEnd are inside it.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "kind", "type": "const char*", "dir": "in", "len": "kindLength", "optional": false, "doc": "What it is: a skin part name ('row', 'cell', 'key', 'port')."},
+      {"name": "kindLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "id", "type": "const char*", "dir": "in", "len": "idLength", "optional": false, "doc": "Names it among the parts of its kind beside it, and stays while the data stays (a row's index in the data). Empty: its place among them. '/' and ':' become '_'."},
+      {"name": "idLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": "Local coordinates."}
+    ]},
+    {"kind": "function", "name": "rfInspectEnd", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Finish the part begun last.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectSetLabel", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "What a person reads for the part begun last (a column's title).", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "label", "type": "const char*", "dir": "in", "len": "labelLength", "optional": false, "doc": ""},
+      {"name": "labelLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectSetState", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "The states of the part begun last.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "state", "type": "RfPartStateFlags", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectAddProperty", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setPart callback gets the change with a value of the same type.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "editable", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectAddChoice", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setPart gets a STRING.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "value", "type": "const char*", "dir": "in", "len": "valueLength", "optional": false, "doc": "The word it is now."},
+      {"name": "valueLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "choices", "type": "const char*", "dir": "in", "len": "choicesLength", "optional": false, "doc": "The words it may be, one per line."},
+      {"name": "choicesLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "editable", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectAddVariable", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out.", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInspectSetAccessId", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "The part begun last is the accessibility node with this id (rfAccessBegin).", "params": [
+      {"name": "builder", "type": "RfInspectBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "accessId", "type": "uint64_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetSetPartError", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "In the setPart callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "message", "type": "const char*", "dir": "in", "len": "messageLength", "optional": false, "doc": ""},
+      {"name": "messageLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfFindType", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "Look a type up by name.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -1141,6 +1220,21 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDumpParts", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetPartProperty", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetDebugOverlay", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Outline and label the hovered node (type, id, classes, size).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -1797,7 +1891,7 @@
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
-      {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},
+      {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex", "inline-grid", "contents"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex, inline-grid like grid. contents: the children are laid out as children of the parent (a grid item can be inside it); the node gets the box around them, which shows its background and takes hover, but adds no padding, border or margin. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},
       {"name": "position", "kind": "enum", "values": ["relative", "absolute", "fixed", "sticky", "static"], "default": "relative", "flags": ["layout"], "category": "Layout", "doc": "absolute: out of the flow, placed with left, top, right and bottom against its parent's padding box. fixed: the same against the window, above the page, not scrolled and not clipped by the nodes around it. sticky: in the flow, but it stays in view (at its top, bottom, left or right distance) while its scroll container scrolls, inside its parent. static is relative."},
       {"name": "left", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": "Inset for absolute positioning."},
       {"name": "top", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
@@ -1844,6 +1938,7 @@
       {"name": "container-type", "kind": "enum", "values": ["normal", "inline-size", "size"], "default": "normal", "flags": ["layout"], "category": "Layout", "doc": "Makes the node a container that @container rules of the nodes inside it can ask for its size. inline-size: its width; size: its width and height. The asked sizes of a container never come from its content: where they would, the box is sized as if it were empty (give it a width, or let its parent stretch it)."},
       {"name": "container-name", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Layout", "doc": "Names (space separated) that @container rules can ask for: '@container card (min-width: 400px)'."},
       {"name": "column-span", "kind": "enum", "values": ["none", "all"], "default": "none", "flags": ["layout"], "category": "Layout", "doc": "all: this child of a box with columns takes the whole width; the columns end above it and start again below it."},
+      {"name": "break-inside", "kind": "enum", "values": ["auto", "avoid", "avoid-column", "avoid-page"], "default": "auto", "flags": ["layout"], "category": "Layout", "doc": "avoid (and avoid-column, avoid-page): this child of a box with columns is never broken across two columns. auto: a text node may break between two lines (two lines at least on each side); other boxes always stay whole."},
       {"name": "column-rule-width", "kind": "float", "values": [], "default": "3", "flags": ["paint"], "category": "Layout", "doc": "Width of the line between two columns (also thin, medium, thick). The line takes no space: it is drawn in the middle of the gap."},
       {"name": "column-rule-style", "kind": "enum", "values": ["none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"], "default": "none", "flags": ["paint"], "category": "Layout", "doc": "none and hidden: no line. Every other style is drawn as a solid line."},
       {"name": "column-rule-color", "kind": "color", "values": [], "default": "currentcolor", "flags": ["paint"], "category": "Layout", "doc": "Color of the line between two columns. The default is the text color."},
@@ -1854,6 +1949,10 @@
       {"name": "grid-auto-flow", "kind": "enum", "values": ["row", "column", "row-dense", "column-dense"], "default": "row", "flags": ["layout"], "category": "Grid", "doc": "How grid items without a position are placed."},
       {"name": "grid-column", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Grid lines of an item: '1 / 3', 'span 2', '2', '-1'."},
       {"name": "grid-row", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Grid lines of an item, like grid-column."},
+      {"name": "grid-row-start", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "The line an item starts at in the rows: '2', '-1', 'span 2'. Wins over the start in grid-row. Empty: not set."},
+      {"name": "grid-row-end", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "The line an item ends at in the rows, like grid-row-start."},
+      {"name": "grid-column-start", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "The line an item starts at in the columns, like grid-row-start."},
+      {"name": "grid-column-end", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "The line an item ends at in the columns, like grid-row-start."},
       {"name": "justify-items", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center"], "default": "stretch", "flags": ["layout"], "category": "Grid", "doc": "Inline-axis alignment of grid items."},
       {"name": "justify-self", "kind": "enum", "values": ["auto", "stretch", "flex-start", "flex-end", "center"], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Inline-axis alignment of one grid item."},
       {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll", "auto", "clip"], "default": "visible", "flags": ["layout", "paint"], "category": "Layout", "doc": "hidden, scroll, auto and clip cut the children at the box. scroll and auto scroll (the bar shows only when there is more than fits); hidden and clip do not."},
@@ -1882,7 +1981,7 @@
       {"name": "unicode-bidi", "kind": "enum", "values": ["normal", "embed", "isolate", "bidi-override", "plaintext"], "default": "normal", "flags": ["layout"], "category": "Text", "doc": "For the text of a text node. bidi-override: every character runs in the node's direction, whatever it is. plaintext: each paragraph takes its direction from its first strong character (direction is used for alignment only when there is none). normal, embed and isolate: the node's direction is the paragraph direction."},
       {"name": "white-space", "kind": "enum", "values": ["normal", "nowrap", "pre", "pre-wrap", "pre-line", "break-spaces"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap, and pre-wrap and pre-line are the same as normal). break-spaces: like normal, and spaces at the end of a line take room and wrap."},
       {"name": "text-decoration-line", "kind": "string", "values": [], "default": "none", "flags": ["paint", "inherited"], "category": "Text", "doc": "Lines drawn with the text: none, or one or more of underline, overline, line-through. Children take it over (a child can set none). In CSS, text-decoration is the shorthand of the four text-decoration-* properties."},
-      {"name": "text-decoration-style", "kind": "enum", "values": ["solid", "double", "dotted", "dashed", "wavy"], "default": "solid", "flags": ["paint", "inherited"], "category": "Text", "doc": "How the line is drawn. wavy is drawn solid."},
+      {"name": "text-decoration-style", "kind": "enum", "values": ["solid", "double", "dotted", "dashed", "wavy"], "default": "solid", "flags": ["paint", "inherited"], "category": "Text", "doc": "How the line is drawn: dots, dashes and waves grow with the thickness."},
       {"name": "text-decoration-color", "kind": "color", "values": [], "default": "currentcolor", "flags": ["paint", "inherited"], "category": "Text", "doc": "Color of the line. currentcolor (the default): the text color."},
       {"name": "text-decoration-thickness", "kind": "length", "values": [], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "Thickness of the line. auto: what the font says, else a fifteenth of the font size."},
       {"name": "text-overflow", "kind": "enum", "values": ["clip", "ellipsis"], "default": "clip", "flags": ["layout"], "category": "Text", "doc": "ellipsis: one-line text (white-space: nowrap, or an input) that is wider than its box ends with '…'. For left-to-right text without boxes inside."},
@@ -1890,7 +1989,7 @@
       {"name": "word-break", "kind": "enum", "values": ["normal", "break-all", "keep-all", "break-word"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "break-all: a line may break between any two characters. keep-all: no breaks between Chinese, Japanese and Korean characters. break-word: the same as normal."},
       {"name": "overflow-wrap", "kind": "enum", "values": ["normal", "break-word", "anywhere"], "default": "break-word", "flags": ["layout", "inherited"], "category": "Text", "doc": "What happens to a word wider than the line. break-word (the default here) and anywhere: it is cut at the end of the line. normal (the default on the web): it stays whole and sticks out."},
       {"name": "text-indent", "kind": "length", "values": [], "default": "0", "flags": ["layout", "inherited"], "category": "Text", "doc": "How far the first line starts in: a length or a percentage of the text's width. For left-to-right text."},
-      {"name": "font-variant-numeric", "kind": "string", "values": [], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "tabular-nums: the digits all get the width of the widest digit, so numbers line up in columns. Other values change nothing."},
+      {"name": "font-variant-numeric", "kind": "string", "values": [], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "tabular-nums: digits of one width, so numbers line up in columns: the font's tabular digits (tnum) when it has them, else each digit gets the width of the widest one. Other values change nothing."},
       {"name": "font-smooth", "kind": "enum", "values": ["auto", "subpixel", "grayscale", "none"], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."},
       {"name": "text-rendering", "kind": "enum", "values": ["auto", "optimizeLegibility", "geometricPrecision", "optimizeSpeed"], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."},
       {"name": "vertical-align", "kind": "enum", "values": ["baseline", "middle", "top", "bottom", "sub", "super", "text-top", "text-bottom"], "default": "baseline", "flags": ["layout"], "category": "Text", "doc": "For a box or a span inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line. sub, super: lowered or raised like an index. text-top, text-bottom: at the top or bottom of the letters (from the font size). A length or a percentage of the line height raises it by that much. A span takes sub, super, a length and a percentage."},
@@ -1901,13 +2000,26 @@
       {"name": "part", "kind": "string", "values": [], "default": "", "flags": [], "category": "Identity", "doc": "Inside a markup component's template: names (space separated) that outside CSS can style with card::part(name)."},
       {"name": "cursor", "kind": "enum", "values": ["auto", "default", "none", "context-menu", "help", "pointer", "progress", "wait", "cell", "crosshair", "text", "vertical-text", "alias", "copy", "move", "no-drop", "not-allowed", "grab", "grabbing", "all-scroll", "col-resize", "row-resize", "n-resize", "e-resize", "s-resize", "w-resize", "ne-resize", "nw-resize", "se-resize", "sw-resize", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "zoom-in", "zoom-out"], "default": "default", "flags": ["inherited"], "category": "Behavior", "doc": "Mouse cursor shown over the node: every CSS cursor keyword. The platform shows the nearest cursor it has (col-resize is the horizontal resize arrow, wait is the default arrow, and so on)."},
       {"name": "pointer-events", "kind": "enum", "values": ["auto", "none"], "default": "auto", "flags": [], "category": "Behavior", "doc": "none: the node and its children ignore the pointer. A child with pointer-events: auto set on it (or by a rule) takes the pointer again."},
-      {"name": "user-select", "kind": "enum", "values": ["auto", "text", "none", "all", "contain"], "default": "auto", "flags": ["inherited"], "category": "Behavior", "doc": "Accepted for sheets from the web. Text that is not in a text field cannot be selected, so only fields select, whatever the value."},
+      {"name": "user-select", "kind": "enum", "values": ["auto", "text", "none", "all", "contain"], "default": "auto", "flags": ["inherited"], "category": "Behavior", "doc": "Who can select the text of text nodes with the mouse: text, all (the whole box at once) and contain (a selection that starts inside stays inside) make it selectable, none not; auto takes the value from above, and at the top means not selectable. Text fields always select."},
       {"name": "disabled", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "category": "Behavior", "doc": "Disabled nodes get no input and match :disabled."},
       {"name": "checked", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "category": "Behavior", "doc": "On/off state of checkboxes, toggles and menu items; matches :checked."},
       {"name": "debug-only", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "In markup: the element is made only in debug and editor mode (rfGetMode). In release mode it and everything inside it are left out while loading, so they cost nothing. Setting it later changes nothing."},
       {"name": "editor-only", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "In markup: the element is made only in editor mode (rfGetMode). In the other modes it and everything inside it are left out while loading. Setting it later changes nothing."},
-      {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
+      {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [direction] [fill-mode] [play-state]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
+      {"name": "animation-name", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "The @keyframes names, separated by commas. Replaces that list of animation. Empty: not set."},
+      {"name": "animation-duration", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "The times of the animations: '1s, 200ms'. A shorter list repeats."},
+      {"name": "animation-timing-function", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "The easings of the animations: 'linear, ease-out'."},
+      {"name": "animation-delay", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "The delays of the animations: '0s, 1s'."},
+      {"name": "animation-iteration-count", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "How often each animation runs: '1', '2.5', 'infinite'."},
+      {"name": "animation-direction", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "normal, reverse, alternate or alternate-reverse, per animation."},
+      {"name": "animation-fill-mode", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "none, forwards, backwards or both, per animation."},
+      {"name": "animation-play-state", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "running or paused, per animation. A paused animation keeps its place."},
       {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
+      {"name": "transition-property", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "The properties of the transitions, separated by commas: 'opacity, width', 'all'. Replaces that list of transition. Empty: not set."},
+      {"name": "transition-duration", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "The times of the transitions: '150ms, 1s'. A shorter list repeats."},
+      {"name": "transition-timing-function", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "The easings of the transitions: 'ease-out, linear'."},
+      {"name": "transition-delay", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "The delays of the transitions: '0s, 50ms'."},
+      {"name": "transition-behavior", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "normal or allow-discrete, per transition (allow-discrete changes nothing: values that cannot move switch at the end)."},
       {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox", "terminal", "table", "grid", "treegrid", "row", "cell", "gridcell", "columnheader", "rowheader", "math"], "default": "auto", "flags": [], "category": "Accessibility", "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
       {"name": "label", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."},
       {"name": "label-key", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "Like label, from the active language table."},

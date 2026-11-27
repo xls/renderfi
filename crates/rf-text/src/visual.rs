@@ -82,17 +82,12 @@ fn soft(l: &TextLayout, li: usize) -> bool {
     l.lines.get(li + 1).is_some_and(|n| n.start == l.lines[li].end)
 }
 
-/// The line at height `y` (clamped to the first and last).
-fn line_at(l: &TextLayout, y: f32) -> usize {
-    l.lines.partition_point(|ln| ln.top + ln.height <= y).min(l.lines.len() - 1)
-}
-
 /// See [`TextLayout::hit`].
 pub(crate) fn hit(l: &TextLayout, x: f32, y: f32) -> (usize, bool) {
     if l.lines.is_empty() {
         return (0, false);
     }
-    let li = line_at(l, y);
+    let li = l.line_at(x, y);
     let line = &l.lines[li];
     let wraps = soft(l, li);
     if l.runs.is_empty() {
@@ -109,7 +104,7 @@ pub(crate) fn hit_test(l: &TextLayout, x: f32, y: f32) -> usize {
     if l.lines.is_empty() {
         return 0;
     }
-    let li = line_at(l, y);
+    let li = l.line_at(x, y);
     let line = &l.lines[li];
     let at = hit_line(l, li, x).min(line.end);
     if at == line.end && soft(l, li) {

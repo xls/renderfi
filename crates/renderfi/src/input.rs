@@ -186,8 +186,10 @@ pub(crate) struct InputState {
     pub edit: Option<crate::edit::EditState>,
     /// Undo history per field.
     pub history: HashMap<NodeId, crate::edit::History>,
-    /// The last press on a field: (field, click count, time, position),
-    /// for double and triple clicks.
+    /// A selection of plain text (select.rs).
+    pub text_sel: Option<crate::select::TextSelection>,
+    /// The last press on a field or on text: (node, click count, time,
+    /// position), for double and triple clicks.
     pub text_clicks: Option<(NodeId, u32, f64, (f32, f32))>,
     /// A drag selection is scrolling its field: the time of the last step.
     pub autoscroll: Option<f64>,
@@ -877,7 +879,7 @@ impl Ui {
             return;
         }
         // text selection and splitters own their drags
-        let busy = self.input.split.is_some() || self.input.edit.is_some_and(|e| e.dragging);
+        let busy = self.input.split.is_some() || self.input.edit.is_some_and(|e| e.dragging) || self.input.text_sel.is_some_and(|s| s.dragging);
         if busy || dx.hypot(dy) < DRAG_THRESHOLD {
             return;
         }

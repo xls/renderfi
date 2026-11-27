@@ -1,53 +1,52 @@
 /* The game HUD of examples/game_hud, from C, in the game's own loop:
  * rfPollEvents and rfRenderWindow instead of rfRun.
  *
- * Each turn the game reads events and actions, moves its world in fixed
- * ticks of 1/60 s, draws its scene (a spinning star on a <canvas>, under
- * the HUD), copies its state into the HUD and draws the window.
+ * It loads the same markup and stylesheet as the Rust version
+ * (examples/game_hud/src/hud.rfml and hud.css) and registers the same
+ * native widget, the cooldown dial, with a paint callback in C. Each turn
+ * the game reads keys and actions, moves its world in fixed ticks of
+ * 1/60 s, draws its scene (a grid floor on a <canvas> under the HUD),
+ * copies its state into the HUD and draws the window.
  *
- * Build and run: scripts/build_c_example.sh game_hud
+ * Build and run from the top of the repository (it reads the two files):
+ *   scripts/build_c_example.sh game_hud
  * It works with the slimmest library too (no widgets, no tools):
  *   cargo build --release -p rf-capi --no-default-features --features default-fonts,animations
- * RF_AUTOCLOSE_MS=3000 closes it; RF_PLATFORM=headless runs it without a screen.
+ * RF_AUTOCLOSE_MS=3000 closes it; RF_PLATFORM=headless runs it without a screen;
+ * out/game_hud_c --png out/game_hud_c.png saves one picture and ends.
  *
- * The Rust version (examples/game_hud) adds the cooldown dial, a native
- * widget; here the cooldowns are plain bars. */
+ * Keys: Escape pauses (Up, Down and Enter work the menu), Q E R use the
+ * abilities, Space fires. To stay short, the C version drives the shield,
+ * health, ammo, dials, compass and pause menu; the kill feed, damage
+ * numbers and inventory are in the Rust version. */
 #include <renderfi/renderfi.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #define CHECK(x) do { RfResult r_ = (x); if (r_ < 0) { fprintf(stderr, "%s:%d %s -> %d\n", __FILE__, __LINE__, #x, r_); return 1; } } while (0)
 #define TICK (1.0 / 60.0)
+#define PI 3.14159265f
+#define HUD_DIR "examples/game_hud/src/"
+#define ACCENT 0xFF5CE1E6u
 
-static const char* MARKUP =
-    "<box style='width: 100%; height: 100%; color: #e8ecf2'>"
-    "  <style>"
-    "    .panel { padding: 10; border-radius: 6; background-color: #0b0f16b0; gap: 4 }"
-    "    .bar { height: 10; border-radius: 5; background-color: #ffffff18; overflow: hidden }"
-    "    .fill { height: 100%; border-radius: 5; background-color: #e5484d; transition: width 0.25s }"
-    "    .cool { height: 100%; background-color: #3d7bd9 }"
-    "    .btn { padding: 6 12; border-radius: 5; background-color: #ffffff14; cursor: pointer }"
-    "    .btn:hover { background-color: #3d7bd9 }"
-    "  </style>"
-    "  <canvas src='scene' style='position: absolute; left: 0; top: 0; width: 100%; height: 100%'/>"
-    "  <box class='panel' style='position: absolute; left: 16; top: 16; width: 240'>"
-    "    <text style='font-size: 11; color: #8b95a5'>HEALTH</text>"
-    "    <box class='bar'><box id='health' class='fill' style='width: 100%'/></box>"
-    "  </box>"
-    "  <box class='panel' style='position: absolute; left: 16; bottom: 16; width: 200'>"
-    "    <text style='font-size: 11; color: #8b95a5'>ABILITY (click to use)</text>"
-    "    <box class='bar' on-click='ability'><box id='cool' class='cool' style='width: 100%'/></box>"
-    "  </box>"
-    "  <box class='panel' style='position: absolute; right: 16; bottom: 16; flex-direction: row; align-items: baseline; gap: 6'>"
-    "    <text id='ammo' style='font-size: 30; font-weight: bold'>30</text><text>/ 90</text>"
-    "    <box class='btn' on-click='fire'><text>Fire</text></box>"
-    "    <box class='btn' on-click='quit'><text>Quit</text></box>"
-    "  </box>"
-    "</box>";
+static const double COOLDOWNS[3] = { 2.0, 5.0, 12.0 };
+static const char* MENU[4] = { "resume", "inventory", "restart", "quit" };
 
-typedef struct { double time, health, cooldown, spin; int ammo; unsigned seed; } Game;
+typedef struct {
+    double time, health, shield, since_damage, reload, since_used[3], heading;
+    int clip, reserve, paused, menu;
+    unsigned seed;
+} Game;
+
+static void new_game(Game* g) {
+    memset(g, 0, sizeof *g);
+    g->health = g->shield = 100; g->since_damage = 10;
+    g->clip = 30; g->reserve = 120; g->seed = 12345;
+    for (int i = 0; i < 3; i++) g->since_used[i] = COOLDOWNS[i];
+}
 
 static double now_seconds(void) {
     struct timespec t;
@@ -57,47 +56,274 @@ static double now_seconds(void) {
 
 static double rnd(Game* g) { g->seed = g->seed * 1664525u + 1013904223u; return (g->seed >> 8) / 16777216.0; }
 
-static void tick(Game* g) {
-    g->time += TICK;
-    g->spin += TICK * 0.9;
-    g->cooldown = fmin(1.0, g->cooldown + TICK / 4.0);
-    if (rnd(g) < TICK * 0.8) g->health = fmax(5.0, g->health - 6.0 - rnd(g) * 14.0);
-    g->health = fmin(100.0, g->health + TICK * 2.5);
+static void fire(Game* g) {
+    if (g->paused || g->reload > 0) return;
+    if (--g->clip <= 0) { g->clip = 0; g->reload = 1.4; }
 }
+
+static void tick(Game* g) {
+    if (g->paused) return;
+    g->time += TICK;
+    g->heading = fmod(g->time * 12.0, 360.0);
+    for (int i = 0; i < 3; i++) g->since_used[i] += TICK;
+    if (g->reload > 0 && (g->reload -= TICK) <= 0) {
+        int n = 30 - g->clip < g->reserve ? 30 - g->clip : g->reserve;
+        g->clip += n; g->reserve -= n; g->reload = 0;
+    }
+    /* damage now and then: the shield first, then health */
+    if (rnd(g) < TICK * 0.7) {
+        double amount = 8 + rnd(g) * 22, to_shield = fmin(amount, g->shield);
+        g->shield -= to_shield;
+        g->health = fmax(1, g->health - (amount - to_shield));
+        g->since_damage = 0;
+    }
+    g->since_damage += TICK;
+    if (g->since_damage > 2.5) g->shield = fmin(100, g->shield + TICK * 20);
+    g->health = fmin(100, g->health + TICK * 1.5);
+    if (rnd(g) < TICK * 2) fire(g);
+    if (g->reserve == 0) g->reserve = 120;
+}
+
+/* ---- small helpers over the C API ---- */
 
 static RfNode node(RfContext ctx, const char* id) { RfNode n = 0; rfGetNodeById(ctx, id, strlen(id), &n); return n; }
 static RfAtom atom(RfContext ctx, const char* s) { return rfIntern(ctx, s, strlen(s)); }
 
-static void set_percent(RfContext ctx, RfNode n, double percent) {
-    RfValue v; memset(&v, 0, sizeof v);
-    v.type = RF_VALUE_TYPE_LENGTH; v.unit = RF_LENGTH_UNIT_PERCENT; v.number[0] = percent;
-    rfSetProperty(ctx, n, atom(ctx, "width"), &v);
-}
-
-static void set_text(RfContext ctx, RfNode n, const char* text) {
+/* Set a property from text, parsed like CSS: "45%", "box tick", "translateX(-30%)". */
+static void set_str(RfContext ctx, RfNode n, const char* prop, const char* text) {
     RfValue v; memset(&v, 0, sizeof v);
     v.type = RF_VALUE_TYPE_STRING; v.string = text; v.stringLength = strlen(text);
-    rfSetProperty(ctx, n, atom(ctx, "text"), &v);
+    rfSetProperty(ctx, n, atom(ctx, prop), &v);
 }
 
-/* The game's scene: a dark sky and a spinning star, as canvas commands. */
-static void draw_scene(RfContext ctx, float w, float h, double spin) {
-    RfDrawCommand c[16]; memset(c, 0, sizeof c);
+static void set_float(RfContext ctx, RfNode n, const char* prop, double x) {
+    RfValue v; memset(&v, 0, sizeof v);
+    v.type = RF_VALUE_TYPE_FLOAT; v.number[0] = x;
+    rfSetProperty(ctx, n, atom(ctx, prop), &v);
+}
+
+/* A new node of type `type` with the classes `cls` at the end of `parent`. */
+static RfNode child(RfContext ctx, RfNode parent, const char* type, const char* cls) {
+    RfNode n = 0;
+    rfCreateNode(ctx, atom(ctx, type), &n);
+    set_str(ctx, n, "class", cls);
+    rfAppendChild(ctx, parent, n);
+    return n;
+}
+
+static char* read_file(const char* path, size_t* len) {
+    FILE* f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "cannot open %s (run from the top of the repository)\n", path); return NULL; }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char* text = malloc((size_t)size + 1);
+    *len = fread(text, 1, (size_t)size, f);
+    text[*len] = 0;
+    fclose(f);
+    return text;
+}
+
+/* ---- the cooldown dial: the native widget of dial.rs, in C ---- */
+
+static void dial_paint(void* instance, RfWidget widget, RfPainter painter) {
+    (void)instance;
+    RfWidgetState st; memset(&st, 0, sizeof st);
+    st.sType = RF_STRUCTURE_TYPE_WIDGET_STATE;
+    rfWidgetGetState(widget, &st);
+    RfContext ctx = st.context;
+    RfValue p, s;
+    rfWidgetGetProperty(widget, atom(ctx, "progress"), &p);
+    rfWidgetGetProperty(widget, atom(ctx, "seconds"), &s);
+    float x = st.width / 2, y = st.height / 2, r = (st.width < st.height ? st.width : st.height) / 2;
+    float w = r * 0.1f > 2 ? r * 0.1f : 2, ring = r - w / 2;
+    double progress = p.number[0] < 0 ? 0 : p.number[0] > 1 ? 1 : p.number[0];
+    int ready = progress >= 1.0;
+    /* the disc, the track, then the sweep: arcs as strokes */
+    RfDrawCommand c[72]; memset(c, 0, sizeof c);
     int n = 0;
-    c[n].verb = RF_DRAW_VERB_FILL_RECT; c[n].color = 0xFF0B1230; c[n].v[2] = w; c[n].v[3] = h; n++;
-    float cx = w / 2, cy = h / 2, r = (w < h ? w : h) * 0.22f;
-    for (int i = 0; i < 10; i++) {
-        double a = spin + i * 3.14159265 / 5;
-        float rr = i % 2 ? r * 0.45f : r;
-        c[n].verb = i ? RF_DRAW_VERB_LINE_TO : RF_DRAW_VERB_MOVE_TO;
-        c[n].v[0] = cx + rr * (float)sin(a); c[n].v[1] = cy - rr * (float)cos(a); n++;
+    c[n].verb = RF_DRAW_VERB_FILL_RECT; c[n].color = ready ? 0xFF0E2A30u : 0xD8070C12u;
+    c[n].v[0] = x - r + w; c[n].v[1] = y - r + w; c[n].v[2] = c[n].v[3] = 2 * (r - w); c[n].v[4] = r - w; n++;
+    int steps = (int)ceil(64 * (ready ? 1.0 : progress));
+    for (int pass = 0; pass < 2; pass++) {
+        int count = pass ? steps : 64;
+        double turn = pass ? (ready ? 1.0 : progress) : 1.0;
+        if (count == 0) break;
+        for (int i = 0; i <= count && n < 70; i++) {
+            float a = 2 * PI * (float)(turn * i / count) - PI / 2;
+            c[n].verb = i ? RF_DRAW_VERB_LINE_TO : RF_DRAW_VERB_MOVE_TO;
+            c[n].v[0] = x + ring * cosf(a); c[n].v[1] = y + ring * sinf(a); n++;
+        }
+        c[n].verb = RF_DRAW_VERB_STROKE; c[n].v[0] = w;
+        c[n].color = pass ? (ready ? ACCENT : 0xC05CE1E6u) : 0x1CFFFFFFu; n++;
+        rfPaintPath(painter, c, (size_t)n);
+        n = 0;
     }
-    c[n].verb = RF_DRAW_VERB_CLOSE; n++;
-    c[n].verb = RF_DRAW_VERB_FILL; c[n].color = 0xFFF2C14E; n++;
+    /* in the middle: a diamond when ready, else the seconds left */
+    if (ready) {
+        float d = r * 0.26f, pts[4][2] = { { x, y - d }, { x + d, y }, { x, y + d }, { x - d, y } };
+        for (int i = 0; i < 4; i++) { c[i].verb = i ? RF_DRAW_VERB_LINE_TO : RF_DRAW_VERB_MOVE_TO; c[i].v[0] = pts[i][0]; c[i].v[1] = pts[i][1]; }
+        c[4].verb = RF_DRAW_VERB_CLOSE;
+        c[5].verb = RF_DRAW_VERB_FILL; c[5].color = ACCENT;
+        rfPaintPath(painter, c, 6);
+    } else {
+        char text[16];
+        if (s.number[0] < 1) snprintf(text, sizeof text, "%.1f", s.number[0]);
+        else snprintf(text, sizeof text, "%d", (int)ceil(s.number[0]));
+        RfTextStyle ts = { RF_STRUCTURE_TYPE_TEXT_STYLE, NULL, st.color, st.fontSize, st.bold, 0 };
+        RfTextLayout layout;
+        if (rfWidgetLayoutText(widget, text, strlen(text), &ts, 0, &layout) == RF_SUCCESS) {
+            RfTextMetrics m; memset(&m, 0, sizeof m);
+            m.sType = RF_STRUCTURE_TYPE_TEXT_METRICS;
+            rfTextLayoutGetMetrics(layout, &m);
+            rfPaintTextLayout(painter, layout, x - m.width / 2, y - m.height / 2, st.color);
+        }
+    }
+}
+
+static RfResult register_dial(RfContext ctx) {
+    RfPropertyDesc props[2]; memset(props, 0, sizeof props);
+    const char* names[2] = { "progress", "seconds" };
+    for (int i = 0; i < 2; i++) {
+        props[i].sType = RF_STRUCTURE_TYPE_PROPERTY_DESC;
+        props[i].name = names[i]; props[i].nameLength = strlen(names[i]);
+        props[i].valueType = RF_VALUE_TYPE_FLOAT;
+        props[i].flags = RF_PROPERTY_PAINT_BIT;
+        props[i].defaultValue.type = RF_VALUE_TYPE_FLOAT;
+        props[i].defaultValue.number[0] = i == 0 ? 1.0 : 0.0;
+    }
+    RfNativeWidgetInfo native; memset(&native, 0, sizeof native);
+    native.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO;
+    native.paint = dial_paint;
+    RfTypeCreateInfo info; memset(&info, 0, sizeof info);
+    info.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
+    info.pNext = &native;
+    info.name = "cooldown-dial"; info.nameLength = strlen(info.name);
+    info.base = "box"; info.baseLength = 3;
+    info.pProperties = props; info.propertyCount = 2;
+    return rfRegisterType(ctx, &info, NULL);
+}
+
+/* ---- the scene: a dark sky over a grid floor that moves ---- */
+
+static void draw_scene(RfContext ctx, float w, float h, double time) {
+    static RfDrawCommand c[256];
+    memset(c, 0, sizeof c);
+    int n = 0;
+    float horizon = h * 0.56f, depth = h - horizon;
+    /* the sky in bands, from dark to a violet glow at the horizon */
+    for (int i = 0; i < 32; i++) {
+        float t = i / 32.0f;
+        uint32_t r = (uint32_t)(4 + t * 26), g = (uint32_t)(6 + t * 20), b = (uint32_t)(13 + t * 60);
+        c[n].verb = RF_DRAW_VERB_FILL_RECT; c[n].color = 0xFF000000u | r << 16 | g << 8 | b;
+        c[n].v[1] = horizon * t; c[n].v[2] = w; c[n].v[3] = horizon / 32 + 1; n++;
+    }
+    c[n].verb = RF_DRAW_VERB_FILL_RECT; c[n].color = 0xFF07071Au;
+    c[n].v[1] = horizon; c[n].v[2] = w; c[n].v[3] = depth; n++;
+    /* lines across the floor come closer; lines to the horizon stay */
+    float scroll = (float)fmod(time * 1.6, 1.0);
+    for (int i = 0; i < 24 && n < 200; i++) {
+        float z = 1 + i - scroll, y = horizon + depth / z;
+        if (z < 0.6f || y > h) continue;
+        c[n].verb = RF_DRAW_VERB_FILL_RECT; c[n].color = (uint32_t)(0x48 / z + 8) << 24 | 0x5CE1E6;
+        c[n].v[1] = y; c[n].v[2] = w; c[n].v[3] = 1; n++;
+    }
+    for (int i = -14; i <= 14 && n < 250; i++) {
+        c[n].verb = RF_DRAW_VERB_MOVE_TO; c[n].v[0] = w / 2; c[n].v[1] = horizon; n++;
+        c[n].verb = RF_DRAW_VERB_LINE_TO; c[n].v[0] = w / 2 + i * w * 0.19f; c[n].v[1] = h * 1.3f; n++;
+    }
+    c[n].verb = RF_DRAW_VERB_STROKE; c[n].color = 0x305CE1E6u; c[n].v[0] = 1; n++;
     rfSetDrawing(ctx, "scene", 5, c, (size_t)n);
 }
 
-int main(void) {
+/* A key of the game. 0: quit. */
+static int key(Game* g, RfKey k, uint32_t ch) {
+    if (g->paused) {
+        if (k == RF_KEY_ESCAPE) g->paused = 0;
+        if (k == RF_KEY_UP) g->menu = (g->menu + 3) % 4;
+        if (k == RF_KEY_DOWN || k == RF_KEY_TAB) g->menu = (g->menu + 1) % 4;
+        if (k == RF_KEY_ENTER) {
+            if (g->menu == 3) return 0;
+            if (g->menu == 2) new_game(g); else g->paused = 0;
+        }
+        return 1;
+    }
+    if (k == RF_KEY_ESCAPE) { g->paused = 1; g->menu = 0; }
+    if (k == RF_KEY_CHARACTER && ch == ' ') fire(g);
+    const char* keys = "qer";
+    for (int i = 0; i < 3; i++)
+        if (k == RF_KEY_CHARACTER && ch == (uint32_t)keys[i] && g->since_used[i] >= COOLDOWNS[i]) g->since_used[i] = 0;
+    return 1;
+}
+
+/* The nodes the game writes to. */
+typedef struct {
+    RfNode health_fill, health_chip, health_text, shield_fill, shield_chip, vitals, vignette;
+    RfNode ammo, clip, reserve, pips[30], compass, heading, pause, dials[3], abilities[3], menu[4];
+} Hud;
+
+/* Fill in the parts that repeat (bar ticks, ammo pips, compass marks) and
+   find the nodes the game writes to. */
+static void build_hud(RfContext ctx, Hud* hud) {
+    const char* bars[2] = { "health-ticks", "shield-ticks" };
+    for (int b = 0; b < 2; b++)
+        for (int i = 0; i < 9; i++) child(ctx, node(ctx, bars[b]), "box", "tick");
+    for (int i = 0; i < 30; i++) hud->pips[i] = child(ctx, node(ctx, "ammo-pips"), "box", "pip-ammo");
+    const char* names[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+    for (int i = 0; i < 48; i++) {
+        int deg = ((i * 15 - 180) % 360 + 360) % 360;
+        char label[8];
+        const char* cls = deg % 90 == 0 ? (deg == 0 ? "mark cardinal north" : "mark cardinal") : deg % 45 == 0 ? "mark half" : "mark";
+        if (deg % 45 == 0) snprintf(label, sizeof label, "%s", names[deg / 45]); else snprintf(label, sizeof label, "%d", deg);
+        set_str(ctx, child(ctx, child(ctx, node(ctx, "compass-marks"), "box", cls), "text", "mark-label"), "text", label);
+    }
+    hud->health_fill = node(ctx, "health-fill"); hud->health_chip = node(ctx, "health-chip"); hud->health_text = node(ctx, "health-text");
+    hud->shield_fill = node(ctx, "shield-fill"); hud->shield_chip = node(ctx, "shield-chip"); hud->vitals = node(ctx, "vitals");
+    hud->vignette = node(ctx, "vignette"); hud->ammo = node(ctx, "ammo"); hud->clip = node(ctx, "ammo-clip"); hud->reserve = node(ctx, "ammo-reserve");
+    hud->compass = node(ctx, "compass-marks"); hud->heading = node(ctx, "compass-heading"); hud->pause = node(ctx, "pause");
+    const char* keys = "qer";
+    for (int i = 0; i < 3; i++) {
+        char id[32];
+        snprintf(id, sizeof id, "dial-%c", keys[i]); hud->dials[i] = node(ctx, id);
+        snprintf(id, sizeof id, "ability-%c", keys[i]); hud->abilities[i] = node(ctx, id);
+    }
+    for (int i = 0; i < 4; i++) { char id[32]; snprintf(id, sizeof id, "menu-%s", MENU[i]); hud->menu[i] = node(ctx, id); }
+}
+
+/* Copy the game's state into the HUD. Setting a property to the value it
+   has costs nothing, so this simply sets everything. */
+static void update_hud(RfContext ctx, const Hud* hud, const Game* g) {
+    char text[64];
+    int hp = (int)ceil(g->health), sh = (int)ceil(g->shield);
+    snprintf(text, sizeof text, "%d%%", hp);
+    set_str(ctx, hud->health_fill, "width", text); set_str(ctx, hud->health_chip, "width", text);
+    snprintf(text, sizeof text, "%d%%", sh);
+    set_str(ctx, hud->shield_fill, "width", text); set_str(ctx, hud->shield_chip, "width", text);
+    snprintf(text, sizeof text, "%d", hp);
+    set_str(ctx, hud->health_text, "text", text);
+    set_str(ctx, hud->vitals, "class", hp < 30 ? "panel vitals low" : "panel vitals");
+    set_str(ctx, hud->vignette, "class", hp < 30 ? "vignette on" : "vignette");
+    snprintf(text, sizeof text, "%d", g->clip);
+    set_str(ctx, hud->clip, "text", text);
+    snprintf(text, sizeof text, "%d", g->reserve);
+    set_str(ctx, hud->reserve, "text", text);
+    for (int i = 0; i < 30; i++) set_str(ctx, hud->pips[i], "class", i < g->clip ? "pip-ammo" : "pip-ammo spent");
+    set_str(ctx, hud->ammo, "class", g->reload > 0 ? "panel ammo reloading" : g->clip <= 8 ? "panel ammo low" : "panel ammo");
+    for (int i = 0; i < 3; i++) {
+        double left = fmax(0, COOLDOWNS[i] - g->since_used[i]);
+        set_float(ctx, hud->dials[i], "progress", 1 - left / COOLDOWNS[i]);
+        set_float(ctx, hud->dials[i], "seconds", left);
+        set_str(ctx, hud->abilities[i], "class", left <= 0 ? "ability ready" : "ability");
+    }
+    snprintf(text, sizeof text, "translateX(%.3f%%)", -(g->heading + 180) / 720 * 100);
+    set_str(ctx, hud->compass, "transform", text);
+    snprintf(text, sizeof text, "%03d", (int)g->heading % 360);
+    set_str(ctx, hud->heading, "text", text);
+    set_str(ctx, hud->pause, "class", g->paused ? "overlay pause" : "overlay pause hidden");
+    for (int i = 0; i < 4; i++) set_str(ctx, hud->menu[i], "class", i == g->menu ? "item focused" : "item");
+}
+
+int main(int argc, char** argv) {
     /* region: c-features */
     RfFeatureFlags features = 0;
     rfGetFeatures(&features);
@@ -118,24 +344,63 @@ int main(void) {
     RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_HEADER_VERSION, 0, 1 };
     RfContext ctx;
     CHECK(rfCreateContext(&ci, &ctx));
+
+    /* the same markup and stylesheet as the Rust version */
+    CHECK(register_dial(ctx));
+    size_t css_len, markup_len;
+    char* css = read_file(HUD_DIR "hud.css", &css_len);
+    char* markup = read_file(HUD_DIR "hud.rfml", &markup_len);
+    if (!css || !markup) return 1;
+    CHECK(rfSetStylesheet(ctx, "hud", 3, css, css_len));
     RfNode root;
-    CHECK(rfLoadMarkup(ctx, MARKUP, strlen(MARKUP), &root));
+    CHECK(rfLoadMarkup(ctx, markup, markup_len, &root));
     CHECK(rfSetRoot(ctx, root));
+    free(css); free(markup);
+
+    /* the scene: a <canvas> in the place of the render target the Rust
+       version draws into */
+    CHECK(rfDestroyNode(ctx, node(ctx, "scene")));
+    RfNode canvas = 0;
+    CHECK(rfCreateNode(ctx, atom(ctx, "canvas"), &canvas));
+    set_str(ctx, canvas, "id", "scene");
+    set_str(ctx, canvas, "src", "scene");
+    CHECK(rfInsertChild(ctx, root, 0, canvas));
+
+    Hud hud;
+    build_hud(ctx, &hud);
+    /* keys come to the root as actions */
+    set_str(ctx, root, "on-key", "key");
+    set_str(ctx, root, "focusable", "true");
+    CHECK(rfFocus(ctx, root));
+
+    Game g;
+    new_game(&g);
+    /* `game_hud_c --png FILE`: play 3 seconds on the CPU and save a picture */
+    if (argc == 3 && strcmp(argv[1], "--png") == 0) {
+        for (int i = 0; i < 180; i++) tick(&g);
+        g.since_used[1] = 2.0;
+        draw_scene(ctx, 1280, 720, g.time);
+        update_hud(ctx, &hud, &g);
+        RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, argv[2], strlen(argv[2]), 1280, 720, 1.0f };
+        CHECK(rfRenderToPng(ctx, &ri));
+        rfDestroyContext(ctx);
+        rfDestroyApp(app);
+        return 0;
+    }
 
     RfWindowCreateInfo wi; memset(&wi, 0, sizeof wi);
     wi.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO;
     wi.context = ctx;
     wi.title = "Game HUD (C)"; wi.titleLength = strlen(wi.title);
-    wi.width = 960; wi.height = 600;
+    wi.width = 1280; wi.height = 720;
     wi.resizable = 1; wi.decorations = 1; wi.quitOnClose = 1;
     RfWindow window;
     CHECK(rfCreateWindow(app, &wi, &window));
 
-    Game g = { 0, 100, 1, 0, 30, 12345 };
-    RfNode health = node(ctx, "health"), cool = node(ctx, "cool"), ammo = node(ctx, "ammo");
-    float w = 960, h = 600;
+    float w = 1280, h = 720;
     double start = now_seconds(), simulated = 0;
-    for (;;) {
+    int quit = 0;
+    while (!quit) {
         /* 1. events: wait at most until the next frame */
         if (rfPollEvents(app, 16000000ull) == RF_EMPTY) break; /* quit, closed, RF_AUTOCLOSE_MS */
         RfAppEvent e;
@@ -143,20 +408,20 @@ int main(void) {
             if (e.type == RF_APP_EVENT_RESIZED) { w = (float)e.width; h = (float)e.height; }
         RfAction act;
         while (rfNextAction(ctx, &act) == RF_SUCCESS) {
-            if (act.nameLength == 4 && memcmp(act.name, "quit", 4) == 0) rfQuit(app);
-            if (act.nameLength == 4 && memcmp(act.name, "fire", 4) == 0 && g.ammo > 0) g.ammo--;
-            if (act.nameLength == 7 && memcmp(act.name, "ability", 7) == 0 && g.cooldown >= 1.0) g.cooldown = 0;
+            if (act.event == RF_ACTION_KEY) { if (!key(&g, act.key, act.character)) quit = 1; continue; }
+            for (int i = 0; i < 4; i++) {
+                if (act.node != hud.menu[i]) continue;
+                if (act.event == RF_ACTION_ENTER) g.menu = i;
+                if (act.event == RF_ACTION_CLICK) { g.menu = i; if (!key(&g, RF_KEY_ENTER, 0)) quit = 1; }
+            }
         }
+        if (quit) { rfQuit(app); break; }
         /* 2. fixed ticks */
         double elapsed = now_seconds() - start;
         while (simulated + TICK <= elapsed) { tick(&g); simulated += TICK; }
         /* 3. the scene under the HUD, 4. the HUD from the game's state */
-        draw_scene(ctx, w, h, g.spin);
-        set_percent(ctx, health, g.health);
-        set_percent(ctx, cool, g.cooldown * 100.0);
-        char text[16];
-        snprintf(text, sizeof text, "%d", g.ammo);
-        set_text(ctx, ammo, text);
+        draw_scene(ctx, w, h, g.time);
+        update_hud(ctx, &hud, &g);
         /* 5. the frame */
         rfRenderWindow(window);
     }

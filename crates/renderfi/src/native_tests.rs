@@ -952,3 +952,16 @@ fn placed_children_are_clipped_take_the_wheel_through_and_sit_in_parts() {
     assert_eq!(sheet.children.iter().filter(|n| find(n, &|n| n.name == "alpha").is_some()).count(), 1, "{}", ui.dump_accessibility());
     assert!(sheet.children.iter().any(|n| n.node == b && n.role == "button"));
 }
+
+#[test]
+fn a_fixed_node_in_a_placed_child_is_against_the_window() {
+    let (mut ui, _) = masonry_ui();
+    let root = ui.load_markup(MASONRY).unwrap();
+    ui.set_root(root).unwrap();
+    let pin = ui.add(Some(ui.find("b").unwrap()), "box", "position: fixed; right: 0; bottom: 0; width: 10; height: 10").unwrap();
+    ui.update(400.0, 600.0);
+    // (CSS: the window, not the box the widget gave the child)
+    assert_eq!(ui.layout(pin).unwrap().rect, Rect::new(390.0, 590.0, 10.0, 10.0));
+    ui.update(300.0, 500.0);
+    assert_eq!(ui.layout(pin).unwrap().rect, Rect::new(290.0, 490.0, 10.0, 10.0));
+}

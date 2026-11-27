@@ -17,6 +17,10 @@ use renderfi::{Atom, Image, Key, Modifiers, PathVerb, PointerButton};
 use rf_syntax::{Kind, Token};
 use std::sync::Arc;
 
+/// The parts for tools (`NativeWidget::inspect`).
+#[path = "parts.rs"]
+mod parts;
+
 /// Lines longer than this (bytes) are laid out and drawn up to here only.
 const MAX_LAYOUT: usize = 10_000;
 /// Lines tokenized before a paint at most; the rest on idle frames.
@@ -1734,6 +1738,15 @@ impl NativeWidget for CodeEditor {
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {
         self.read_props(cx, Some(changed));
         self.flush(cx);
+    }
+
+    fn inspect(&self, cx: &WidgetCx, b: &mut renderfi::InspectBuilder) {
+        self.parts(cx, b);
+    }
+
+    fn set_part(&mut self, cx: &mut WidgetCx, part: &renderfi::PartPath, name: &str, value: &renderfi::Value) -> Result<(), String> {
+        self.now = cx.time();
+        self.set_part_value(cx, part, name, value)
     }
 
     fn access(&self, cx: &WidgetCx, b: &mut AccessBuilder) {

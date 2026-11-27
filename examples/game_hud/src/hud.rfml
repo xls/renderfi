@@ -1,53 +1,140 @@
 <!-- The game HUD: plain elements styled by hud.css. The game fills in the
-     numbers every frame (main.rs); nothing here knows about the game. -->
+     numbers (main.rs) and adds the rows that repeat (ticks, ammo pips,
+     compass marks, inventory slots) into the boxes marked "filled by the
+     game". Nothing here knows about the game. -->
 <box id="hud">
   <!-- the game's own picture: a render target the game draws first -->
   <image id="scene" src="scene" fit="fill"/>
 
-  <box class="top">
-    <box class="health">
-      <text class="caption">HEALTH</text>
-      <box class="bar"><box id="health-fill" class="fill"/></box>
-      <text id="health-text" class="value">100</text>
+  <!-- a red glow at the edges of the screen when health is low -->
+  <box id="vignette" class="vignette">
+    <box class="edge top"/><box class="edge bottom"/><box class="edge left"/><box class="edge right"/>
+  </box>
+
+  <!-- top left: the objective tracker -->
+  <box class="panel objectives">
+    <text class="eyebrow">Operation Nightfall</text>
+    <box class="goal main">
+      <text class="goal-name">Reach the relay tower</text>
+      <text id="goal-distance" class="goal-meta">420 m</text>
     </box>
-    <box class="minimap">
-      <box class="map-ring"/>
-      <box id="map-dot" class="dot"/>
-      <text class="caption">N</text>
+    <box id="goal-jammers" class="goal">
+      <box class="check"/>
+      <text class="goal-name">Disable the jammers</text>
+      <text id="goal-jammers-count" class="goal-meta">0 / 3</text>
+    </box>
+    <box class="goal done">
+      <box class="check"/>
+      <text class="goal-name">Recover the data core</text>
     </box>
   </box>
 
+  <!-- top middle: the compass strip; the game moves the marks -->
+  <box class="compass">
+    <box id="compass-marks" class="compass-marks"/> <!-- filled by the game -->
+    <box class="compass-needle"/>
+  </box>
+  <text id="compass-heading" class="compass-heading">000</text>
+
+  <!-- top right: the minimap, then the kill feed below it -->
+  <box class="right-column">
+    <box class="panel minimap">
+      <box class="map">
+        <box class="map-line h1"/><box class="map-line h2"/><box class="map-line h3"/>
+        <box class="map-line v1"/><box class="map-line v2"/><box class="map-line v3"/>
+        <box class="map-ring"/>
+        <box class="map-goal"/>
+        <box class="map-enemy e1"/><box class="map-enemy e2"/><box class="map-enemy e3"/>
+        <box id="map-player" class="map-player"><box class="map-arrow"/></box>
+      </box>
+      <box class="map-footer">
+        <text class="map-zone">Sector 7</text>
+        <text id="map-coords" class="map-coords">X 000  Y 000</text>
+      </box>
+    </box>
+    <box id="feed" class="feed"/> <!-- filled by the game -->
+  </box>
+
+  <!-- the middle of the screen -->
   <box id="damage-layer"/>
+  <box id="crosshair" class="crosshair">
+    <box class="hair up"/><box class="hair down"/><box class="hair left"/><box class="hair right"/>
+    <box class="pip"/>
+    <box class="hitmark"><box class="hit-bar a"/><box class="hit-bar b"/></box>
+  </box>
 
-  <box class="bottom">
-    <box class="abilities">
-      <cooldown-dial id="dial-q" label="Q"/>
-      <cooldown-dial id="dial-e" label="E"/>
-      <cooldown-dial id="dial-r" label="R"/>
+  <!-- bottom left: shield and health -->
+  <box id="vitals" class="panel vitals">
+    <box class="vital-number">
+      <text id="health-text" class="big">100</text>
+      <text class="unit">HP</text>
     </box>
-    <box class="inventory">
-      <box class="slot"><text>Med</text></box>
-      <box class="slot"><text>Ammo</text></box>
-      <box class="slot"><text>Key</text></box>
-      <box class="slot"><text>Map</text></box>
-      <box class="slot empty"/>
-      <box class="slot empty"/>
-      <box class="slot empty"/>
-      <box class="slot empty"/>
-    </box>
-    <box id="ammo" class="ammo">
-      <text id="ammo-clip" class="big">30</text>
-      <text id="ammo-reserve" class="value">/ 90</text>
+    <box class="bars">
+      <box class="bar-row">
+        <text class="label">Shield</text>
+        <box class="bar shield"><box id="shield-chip" class="chip"/><box id="shield-fill" class="fill"/><box id="shield-ticks" class="ticks"/></box>
+      </box>
+      <box class="bar-row">
+        <text class="label">Health</text>
+        <box class="bar health"><box id="health-chip" class="chip"/><box id="health-fill" class="fill"/><box id="health-ticks" class="ticks"/></box>
+      </box>
     </box>
   </box>
 
-  <box id="pause" class="pause hidden">
+  <!-- bottom middle: three cooldown dials (the HUD's own native widget) -->
+  <box class="abilities">
+    <box id="ability-q" class="ability">
+      <box class="ring-flash"/><cooldown-dial id="dial-q"/>
+      <text class="key">Q</text><text class="ability-name">Dash</text>
+    </box>
+    <box id="ability-e" class="ability">
+      <box class="ring-flash"/><cooldown-dial id="dial-e"/>
+      <text class="key">E</text><text class="ability-name">Pulse</text>
+    </box>
+    <box id="ability-r" class="ability">
+      <box class="ring-flash"/><cooldown-dial id="dial-r"/>
+      <text class="key">R</text><text class="ability-name">Overdrive</text>
+    </box>
+  </box>
+
+  <!-- bottom right: the weapon and its ammo -->
+  <box id="ammo" class="panel ammo">
+    <text class="weapon">VX-9 Carbine</text>
+    <box class="ammo-count">
+      <text id="ammo-clip" class="big">30</text>
+      <text id="ammo-reserve" class="reserve">120</text>
+    </box>
+    <box id="ammo-pips" class="pips"/> <!-- filled by the game -->
+    <text class="reload">Reloading</text>
+  </box>
+
+  <!-- the inventory: Tab opens it -->
+  <box id="inventory" class="overlay inventory-overlay hidden">
+    <box class="panel inventory">
+      <box class="sheet-head">
+        <text class="sheet-title">Inventory</text>
+        <text id="inv-weight" class="sheet-meta">14.2 / 30 kg</text>
+      </box>
+      <box id="slots" class="slots"/> <!-- filled by the game -->
+      <box class="hints"><text class="kbd">Arrows</text><text>Select</text><text class="kbd next">Tab</text><text>Close</text></box>
+    </box>
+    <box id="tooltip" class="tooltip">
+      <text id="tip-name" class="tip-name">Medkit</text>
+      <text id="tip-rarity" class="tip-rarity">Common</text>
+      <text id="tip-text" class="tip-text">Restores health.</text>
+    </box>
+  </box>
+
+  <!-- the pause menu: Escape opens it -->
+  <box id="pause" class="overlay pause hidden">
     <box class="menu">
-      <text class="title">PAUSED</text>
-      <box class="item" on-click="resume"><text>Resume</text></box>
-      <box class="item" on-click="restart"><text>Restart</text></box>
-      <box class="item" on-click="quit"><text>Quit</text></box>
-      <text class="hint">Esc: pause   Q E R: abilities   Space: fire</text>
+      <text class="menu-eyebrow">Operation Nightfall</text>
+      <text class="menu-title">Paused</text>
+      <box id="menu-resume" class="item" on-click="resume" on-hover="menu"><text>Resume</text></box>
+      <box id="menu-inventory" class="item" on-click="inventory" on-hover="menu"><text>Inventory</text></box>
+      <box id="menu-restart" class="item" on-click="restart" on-hover="menu"><text>Restart mission</text></box>
+      <box id="menu-quit" class="item" on-click="quit" on-hover="menu"><text>Quit</text></box>
+      <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Enter</text><text>Confirm</text><text class="kbd next">Esc</text><text>Resume</text></box>
     </box>
   </box>
 </box>

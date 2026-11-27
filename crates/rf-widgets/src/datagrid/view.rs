@@ -14,6 +14,10 @@ use renderfi::{Atom, Key, Modifiers, PathVerb, PointerButton};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+/// The parts for tools (`NativeWidget::inspect`).
+#[path = "parts.rs"]
+mod parts;
+
 /// Room left and right of a cell's text (`--grid-cell-padding`).
 const PAD: f32 = 8.0;
 /// The scroll bars at rest: the thumb's thickness (`--grid-scrollbar-size`)
@@ -1259,9 +1263,15 @@ impl DataGrid {
         (Rect::new(cell.x, cell.y, (cell.width - 1.0).max(1.0), (cell.height - 1.0).max(1.0)), self.body_clip(c))
     }
 
+    /// The left and right edge of the side column position `c` shows on:
+    /// the frozen columns or the ones that scroll.
+    fn side(&self, c: usize) -> (f32, f32) {
+        if c < self.frozen() { (self.hdr_w, self.scroll_left()) } else { (self.scroll_left(), self.size.width) }
+    }
+
     /// The part of the body where the cells of column position `c` show.
     fn body_clip(&self, c: usize) -> Rect {
-        let (left, right) = if c < self.frozen() { (self.hdr_w, self.scroll_left()) } else { (self.scroll_left(), self.size.width) };
+        let (left, right) = self.side(c);
         let right = right.min(self.size.width - if self.vbar().is_some() { self.bar } else { 0.0 });
         let bottom = self.header_h + self.body_h() - if self.hbar().is_some() { self.bar } else { 0.0 };
         Rect::new(left, self.header_h, (right - left).max(0.0), (bottom - self.header_h).max(0.0))
@@ -2033,6 +2043,16 @@ impl NativeWidget for DataGrid {
     /// A grid with the header row and the rows in view; every row holds its
     /// cells in view. Rows and cells say where they are in the whole grid,
     /// so screen readers count the rows and columns not in view too.
+    fn inspect(&self, cx: &WidgetCx, b: &mut renderfi::InspectBuilder) {
+        self.parts(cx, b);
+    }
+
+    fn set_part(&mut self, cx: &mut WidgetCx, part: &renderfi::PartPath, name: &str, value: &renderfi::Value) -> Result<(), String> {
+        self.size = cx.size();
+        self.follow_skin(cx);
+        self.set_part_value(cx, part, name, value)
+    }
+
     fn access(&self, cx: &WidgetCx, b: &mut AccessBuilder) {
         let size = cx.size();
         b.begin(1, "grid", &cx.prop_string("label"), Rect::new(0.0, 0.0, size.width, size.height));

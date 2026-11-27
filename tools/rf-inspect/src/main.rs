@@ -20,6 +20,8 @@ usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
   styles <target>               the node's own values and the matching rules, with file:line
   computed <target> [property]  computed style values
   props <target>                every property of the node (reflection)
+  parts <target>                the parts inside a native widget (or one part), with properties
+  set-part <part> <name> <value>        change a part's property through its widget
   box <target>                  margin, border, padding and content boxes
   source <target>               where the node is in markup
   set-style <target> <name> <value>     a live edit of the node's own style
@@ -61,6 +63,8 @@ usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
 
 a <target> is one of:
   a CSS selector                '#save'  '.row > text'
+  a part selector after >>      'timeline >> key[layer=2][time=12]'  'data-grid >> row:selected cell#3'
+  a part id                     4294967338/row:12/cell:3   (from tree, find or parts)
   key=value pairs               role=button name=Save     text='Open file'     id=save nth=1
   a node id                     4294967338   (from tree, query, find or snapshot)
   a point (click, hover)        120,48
@@ -96,6 +100,10 @@ fn target(words: &[String]) -> Result<Json, String> {
     let one = words.join(" ");
     if let Ok(id) = one.parse::<i64>() {
         return Ok(Json::obj([("nodeId", Json::Int(id))]));
+    }
+    // a part id: the node id, then the part's path
+    if one.split_once('/').is_some_and(|(n, path)| n.parse::<u64>().is_ok() && path.contains(':')) {
+        return Ok(Json::obj([("partId", Json::Str(one))]));
     }
     if let Some((x, y)) = one.split_once(',')
         && let (Ok(x), Ok(y)) = (x.trim().parse::<f64>(), y.trim().parse::<f64>())
@@ -151,6 +159,23 @@ fn label(node: &Json) -> String {
     out
 }
 
+/// A part with its properties and CSS variables, and the parts inside it.
+fn part_lines(p: &Json, depth: usize, out: &mut String) {
+    let pad = "  ".repeat(depth);
+    let states: String = p.get("states").items().iter().map(|s| format!(" :{}", text_of(s))).collect();
+    out.push_str(&format!("{pad}{} {}{states}  {}\n", label(p), bounds(p.get("bounds")), text_of(p.get("partId"))));
+    for q in p.get("properties").items() {
+        let edit = if q.get("editable").as_bool() == Some(true) { " (editable)" } else { "" };
+        out.push_str(&format!("{pad}    {} = {}{edit}\n", text_of(q.get("name")), text_of(q.get("value"))));
+    }
+    for v in p.get("vars").items() {
+        out.push_str(&format!("{pad}    {}: {}  [{}]\n", text_of(v.get("name")), text_of(v.get("value")), text_of(v.get("styleId"))));
+    }
+    for c in p.get("children").items() {
+        part_lines(c, depth + 1, out);
+    }
+}
+
 fn tree_lines(node: &Json, depth: usize, out: &mut String) {
     let source = node.get("source");
     let place = match (source.get("file").as_str(), source.get("line").as_u64()) {
@@ -158,7 +183,9 @@ fn tree_lines(node: &Json, depth: usize, out: &mut String) {
         (None, Some(l)) => format!("  markup:{l}"),
         _ => String::new(),
     };
-    out.push_str(&format!("{}{} {} id={}{place}\n", "  ".repeat(depth), label(node), bounds(node.get("bounds")), text_of(node.get("nodeId"))));
+    // a part inside a native widget is drawn by the widget: marked with ~
+    let part = if node.get("virtual").as_bool() == Some(true) { "~" } else { "" };
+    out.push_str(&format!("{}{part}{} {} id={}{place}\n", "  ".repeat(depth), label(node), bounds(node.get("bounds")), text_of(node.get("nodeId"))));
     for c in node.get("children").items() {
         tree_lines(c, depth + 1, out);
     }
@@ -200,6 +227,10 @@ impl Cli {
         let t = target(words)?;
         if !t.get("nodeId").is_null() && t.pairs().len() == 1 {
             return Ok(t.get("nodeId").clone());
+        }
+        // (a part id stands for itself: the methods that take a node take it as nodeId)
+        if let Some(part) = t.get("partId").as_str() {
+            return Ok(Json::from(part));
         }
         let found = self.call("Renderfi.find", t)?;
         found.get("nodes").items().first().map(|n| n.get("nodeId").clone()).ok_or_else(|| format!("'{}' finds no element", words.join(" ")))
@@ -444,6 +475,26 @@ impl Cli {
                 return if self.json { Ok(style.pretty()) } else { Ok(lines.join("\n")) };
             }
             "props" => ("Renderfi.getProperties", self.node_params(args)?),
+            "parts" => match self.node(args)? {
+                Json::Str(part) => ("Renderfi.getParts", Json::obj([("partId", Json::Str(part))])),
+                node => ("Renderfi.getParts", Json::obj([("nodeId", node)])),
+            },
+            "set-part" => {
+                let n = args.len();
+                if n < 3 {
+                    return Err("set-part: give a part (a part id or a selector with >>), a name and a value".into());
+                }
+                let part = match self.node(&args[..n - 2])? {
+                    Json::Str(part) => part,
+                    _ => return Err("set-part: the target is a node, not a part (use a part id or a selector with >>)".into()),
+                };
+                let value = match args[n - 1].as_str() {
+                    "true" => Json::Bool(true),
+                    "false" => Json::Bool(false),
+                    v => v.parse::<f64>().map_or_else(|_| Json::from(v), Json::Num),
+                };
+                ("Renderfi.setPartProperty", Json::obj([("partId", Json::Str(part)), ("name", args[n - 2].as_str().into()), ("value", value)]))
+            }
             "box" => ("DOM.getBoxModel", self.node_params(args)?),
             "source" => ("DOM.getSource", self.node_params(args)?),
             "set-style" | "set" => {
@@ -537,6 +588,15 @@ impl Cli {
                 tree_lines(result.get("root"), 0, &mut out);
                 out
             }
+            "parts" => {
+                let mut out = String::new();
+                let list = if result.get("part").is_null() { result.get("parts").items().to_vec() } else { vec![result.get("part").clone()] };
+                for p in &list {
+                    part_lines(p, 0, &mut out);
+                }
+                if out.is_empty() { "no parts".into() } else { out }
+            }
+            "set-part" => if result.get("queued").as_bool() == Some(true) { "ok (the widget makes the change at its next frame)".into() } else { "ok".into() },
             "snapshot" => text_of(result.get("snapshot")),
             "query" | "find" => {
                 let lines: Vec<String> = result

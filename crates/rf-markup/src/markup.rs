@@ -39,6 +39,7 @@ pub(crate) fn parse(src: &str, options: ParseOptions, limits: &crate::ParseLimit
         spans: options.spans.then(DocSpans::default),
         value_span: Span::default(),
         html: options.html,
+        values: options.values,
     };
     p.run();
     p.doc.spans = p.spans.map(Box::new);
@@ -84,6 +85,8 @@ impl TextBuf {
 struct Parser<'a> {
     /// HTML rules for void elements and `<!DOCTYPE>` (`ParseOptions::html`).
     html: bool,
+    /// The engine's check of `@property` initial values (`ParseOptions::values`).
+    values: Option<crate::ValueCheck>,
     limits: crate::ParseLimits,
     /// Bytes of CSS seen in `<style>` elements.
     style_bytes: usize,
@@ -394,7 +397,7 @@ impl<'a> Parser<'a> {
                     }
                     // spans of the rules count from the start of this file
                     let offset = self.spans.as_ref().map(|_| (css.as_ptr() as usize - self.c.src.as_ptr() as usize) as u32);
-                    let (sheet, diags) = parse_stylesheet_at(css, css_pos, offset);
+                    let (sheet, diags) = parse_stylesheet_at(css, css_pos, offset, self.values);
                     self.doc.stylesheets.push(sheet);
                     for d in diags {
                         self.error(d.pos, d.message);

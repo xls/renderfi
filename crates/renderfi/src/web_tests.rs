@@ -769,6 +769,47 @@ fn paragraphs_flow_from_column_to_column() {
 }
 
 #[test]
+fn one_long_text_flows_across_columns() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", ".cols { display: block; column-count: 3; column-gap: 10px; font-size: 10px } .whole { break-inside: avoid }").unwrap();
+    let top = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let root = ui.add(Some(top), "box", "class: cols; width: 320px").unwrap();
+    let words = "a line of words that wraps in a narrow column of text, ".repeat(6);
+    let text = ui.add_text(root, &words, "").unwrap();
+    ui.set_root(top).unwrap();
+    ui.update(320.0, 400.0);
+    let l = ui.layout(text).unwrap();
+    let tl = l.text.clone().unwrap();
+    assert_eq!((l.rect.x, l.rect.y, l.rect.width), (0.0, 0.0, 100.0));
+    assert_eq!(tl.pieces.len(), 2, "three columns: two pieces after the first");
+    let line_h = tl.lines[0].height;
+    let first = tl.pieces[0].line;
+    // the box is the first piece; the others start at the top of their column
+    assert!((l.rect.height - first as f32 * line_h).abs() < 1.0, "{} for {first} lines", l.rect.height);
+    assert_eq!(tl.lines[first].top, 0.0);
+    assert!(tl.lines[first].x >= 110.0 && tl.lines[tl.pieces[1].line].x >= 220.0);
+    let g = &tl.glyphs[tl.lines[first].glyph_start];
+    assert!(g.x >= 110.0 && g.y < line_h, "the glyphs move with their line");
+    // the box with columns is as tall as the tallest column
+    let col_h = ui.layout(root).unwrap().rect.height;
+    assert!(col_h < tl.height / 2.5, "{col_h} for a text of {}", tl.height);
+    // a click in the second column hits the text, at the right place
+    assert_eq!(ui.hit_test(150.0, 5.0), Some(text));
+    let at = tl.hit_test(112.0, 2.0);
+    assert_eq!(at, tl.lines[first].start, "the first character of the second column");
+    assert_eq!(tl.caret(at).0, tl.lines[first].x);
+    // break-inside: avoid keeps it whole, in the first column
+    ui.set(text, "class", "whole").unwrap();
+    ui.update(320.0, 400.0);
+    let l = ui.layout(text).unwrap();
+    assert!(l.text.as_ref().unwrap().pieces.is_empty());
+    assert!(l.rect.height > col_h * 2.0);
+    assert_eq!(ui.hit_test(150.0, 5.0), Some(root));
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
 fn a_set_height_makes_more_columns_to_the_side() {
     let (mut ui, root, k) = page(
         ".cols { display: block; columns: 2; column-gap: 0; width: 200px; height: 25px; overflow: auto } .cols box { height: 10px }",
@@ -883,6 +924,138 @@ fn text_decoration_lines() {
     assert_eq!(lines(&ui, t[1]).iter().map(|d| d.node).collect::<Vec<_>>(), [inherits]);
     let w = ui.take_warnings();
     assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn wavy_dotted_and_dashed_decorations() {
+    let (mut ui, t) = texts(
+        ".w { text-decoration: underline wavy 2px } .d { text-decoration: underline dotted 2px } .s { text-decoration: underline dashed 2px }",
+        400.0,
+        &[("wavy line", "class: w"), ("dotted line", "class: d"), ("dashed line", "class: s")],
+    );
+    let deco = |ui: &Ui, n| ui.layout(n).unwrap().decorations.as_ref().unwrap()[0].clone();
+    // the wave is a band made with the layout: inside the piece, around the line
+    let w = deco(&ui, t[0]);
+    let wave = w.wave.clone().expect("a wavy line has its shape");
+    let pts: Vec<(f32, f32)> = wave.verbs.iter().filter_map(|v| match *v {
+        rf_render::PathVerb::MoveTo(x, y) | rf_render::PathVerb::LineTo(x, y) => Some((x, y)),
+        _ => None,
+    }).collect();
+    let (x0, x1) = (w.rect.x, w.rect.x + w.rect.width);
+    assert!(pts.iter().all(|p| p.0 >= x0 && p.0 <= x1), "cut at the ends of the piece");
+    let mid = w.rect.y + w.rect.height * 0.5;
+    let (lo, hi) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    assert!(lo < mid - 2.0 && hi > mid + 2.0 && hi - lo <= 3.0 * w.rect.height + 0.01, "a wave as high as 3 times its thickness: {lo}..{hi}");
+    assert!(deco(&ui, t[1]).wave.is_none() && deco(&ui, t[2]).wave.is_none());
+    // drawn: the wave as one path; dots as round rects, dashes as square ones
+    let dl = ui.display_list();
+    assert_eq!(dl.cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Path { path, .. } if std::sync::Arc::ptr_eq(path, &wave))).count(), 1);
+    let rects = |radius: f32, height: f32| dl.cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { rect, radius: r, .. } if *r == radius && rect.height == height)).count();
+    assert!(rects(1.0, 2.0) > 5, "round dots of the line's thickness");
+    assert!(rects(0.0, 2.0) > 2, "dashes");
+    // the same wave stays from frame to frame (backends keep it by its id)
+    ui.update(400.0, 400.0);
+    assert!(std::sync::Arc::ptr_eq(&deco(&ui, t[0]).wave.unwrap(), &wave));
+}
+
+/// The window point at `frac` of the width of a text node's first line.
+fn text_at(ui: &Ui, n: NodeId, frac: f32) -> (f32, f32) {
+    let c = ui.layout(n).unwrap().content;
+    let line = ui.layout(n).unwrap().text.as_ref().unwrap().lines[0];
+    (c.x + line.width * frac, c.y + line.top + line.height * 0.5)
+}
+
+/// Press at `from`, drag to `to` and let go.
+fn drag_select(ui: &mut Ui, from: (f32, f32), to: (f32, f32), shift: bool) {
+    let mods = Modifiers { shift, ..Modifiers::default() };
+    ui.input(Input::PointerDown { x: from.0, y: from.1, button: PointerButton::Primary, mods });
+    ui.input(Input::PointerMove { x: (from.0 + to.0) * 0.5, y: (from.1 + to.1) * 0.5 });
+    ui.input(Input::PointerMove { x: to.0, y: to.1 });
+    ui.input(Input::PointerUp { x: to.0, y: to.1, button: PointerButton::Primary });
+}
+
+/// `drag_select` between two places in text: (node, share of its first line).
+fn drag_text(ui: &mut Ui, from: (NodeId, f32), to: (NodeId, f32), shift: bool) {
+    let (a, b) = (text_at(ui, from.0, from.1), text_at(ui, to.0, to.1));
+    drag_select(ui, a, b, shift);
+}
+
+#[test]
+fn user_select_text_none_and_auto() {
+    let (mut ui, t) = texts(".off { user-select: none }", 400.0, &[("alpha beta", ""), ("gamma", ""), ("delta epsilon", "")]);
+    // auto at the top: plain text is not selectable, as before
+    drag_text(&mut ui, (t[0], 0.0), (t[2], 0.5), false);
+    assert!(ui.text_selection().is_empty() && ui.selected_text().is_none());
+    // text: a drag selects from the press to the pointer, over the nodes between
+    let root = ui.context().root().unwrap();
+    ui.set_style(root, "user-select: text").unwrap();
+    ui.update(400.0, 400.0);
+    drag_text(&mut ui, (t[0], 0.6), (t[2], 0.0), false);
+    let sel = ui.text_selection();
+    assert_eq!(sel.iter().map(|s| s.0).collect::<Vec<_>>(), [t[0], t[1]], "{sel:?}");
+    assert_eq!((sel[1].1, sel[1].2), (0, 5));
+    let first = &"alpha beta"[sel[0].1..sel[0].2];
+    assert!(first.ends_with("beta") && first.len() < 10, "{first}");
+    assert_eq!(ui.selected_text().unwrap(), format!("{first}\ngamma"));
+    // painted: a rectangle behind each selected part
+    let rects = |ui: &mut Ui| ui.display_list().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { .. })).count();
+    let with = rects(&mut ui);
+    // backwards, into the third node; Shift extends from the same start
+    drag_text(&mut ui, (t[2], 0.5), (t[1], 0.4), false);
+    assert_eq!(ui.text_selection().iter().map(|s| s.0).collect::<Vec<_>>(), [t[1], t[2]]);
+    drag_text(&mut ui, (t[0], 0.0), (t[0], 0.0), true);
+    assert_eq!(ui.text_selection().len(), 3, "Shift: from the first press to the new point");
+    // none: left out of the selection and of the copy
+    ui.set_style(t[1], "class: off").unwrap();
+    ui.update(400.0, 400.0);
+    drag_text(&mut ui, (t[0], 0.0), (t[2], 1.0), false);
+    assert_eq!(ui.selected_text().unwrap(), "alpha beta\ndelta epsilon");
+    // a press on text that cannot be selected starts nothing and drops the selection
+    drag_text(&mut ui, (t[1], 0.2), (t[2], 0.5), false);
+    assert!(ui.text_selection().is_empty());
+    assert!(rects(&mut ui) < with);
+    // a double click selects a word, a third click the whole node
+    let p = text_at(&ui, t[2], 0.9);
+    let none = Modifiers::default();
+    for clicks in 1..=3 {
+        ui.input(Input::PointerDown { x: p.0, y: p.1, button: PointerButton::Primary, mods: none });
+        ui.input(Input::PointerUp { x: p.0, y: p.1, button: PointerButton::Primary });
+        let want = ["", "epsilon", "delta epsilon"][clicks - 1];
+        assert_eq!(ui.selected_text().unwrap_or_default(), want, "{clicks} clicks");
+    }
+}
+
+#[test]
+fn user_select_all_and_contain() {
+    let (mut ui, _, k) = page(
+        ".all { user-select: all } .box { user-select: contain } .page { user-select: text }",
+        "display: block; font-size: 20px; color: #ffffff; class: page",
+        &[("box", "class: all"), ("box", "class: box"), ("box", "")],
+    );
+    let all = [ui.add_text(k[0], "one two", "").unwrap(), ui.add_text(k[0], "three", "").unwrap()];
+    let inside = [ui.add_text(k[1], "four five", "").unwrap(), ui.add_text(k[1], "six", "").unwrap()];
+    let outside = ui.add_text(k[2], "seven eight", "").unwrap();
+    ui.update(400.0, 400.0);
+    // all: a click selects the whole box
+    let p = text_at(&ui, all[1], 0.5);
+    drag_select(&mut ui, p, p, false);
+    assert_eq!(ui.selected_text().unwrap(), "one two\nthree");
+    // a drag that reaches into it takes all of it
+    drag_text(&mut ui, (outside, 0.5), (all[0], 0.9), false);
+    assert_eq!(ui.text_selection().first().map(|s| (s.0, s.1)), Some((all[0], 0)), "the box whole: {:?}", ui.text_selection());
+    // contain: a selection that starts inside stays inside
+    drag_text(&mut ui, (inside[0], 0.0), (outside, 0.5), false);
+    assert!(ui.text_selection().iter().all(|s| s.0 == inside[0]), "{:?}", ui.text_selection());
+    drag_text(&mut ui, (inside[0], 0.0), (inside[1], 1.0), false);
+    assert_eq!(ui.selected_text().unwrap(), "four five\nsix");
+    // a field keeps its own selection: a press there drops the text's
+    let field = ui.add(Some(k[2]), "input", "user-select: none").unwrap();
+    ui.set(field, "text", "typed").unwrap();
+    ui.update(400.0, 400.0);
+    let f = ui.layout(field).unwrap().content;
+    drag_select(&mut ui, (f.x + 1.0, f.y + 5.0), (f.x + f.width - 1.0, f.y + 5.0), false);
+    assert!(ui.text_selection().is_empty());
+    assert_eq!(ui.selected_text().as_deref(), Some("typed"));
 }
 
 #[test]
@@ -1182,6 +1355,199 @@ fn registered_custom_properties() {
     assert!(bad[0].message.contains("custom property name"), "{bad:?}");
 }
 
+#[test]
+fn registered_properties_check_their_syntax() {
+    let (mut ui, _, k) = page(
+        "@property --gap { syntax: '<length>'; inherits: false; initial-value: 4px }
+         @property --ink { syntax: '<color> | <length>+'; inherits: true; initial-value: #ff0000 }
+         .bad { --gap: red; --ink: 12deg; width: var(--gap); color: var(--ink) }
+         .good { --gap: 2em; --ink: 1px 2px; width: var(--gap) }
+         .child { color: var(--ink) }",
+        "font-size: 10px",
+        &[("box", "class: bad"), ("box", "class: good")],
+    );
+    let child = ui.add(Some(k[0]), "box", "class: child").unwrap();
+    ui.update(400.0, 300.0);
+    let s = |ui: &Ui, n: NodeId| (ui.layout(n).unwrap().style.layout.size.width, ui.layout(n).unwrap().style.text.color);
+    assert_eq!(s(&ui, k[0]), (L::Dimension::Px(4.0), 0xFFFF_0000), "a value that does not fit is dropped: the initial value");
+    assert_eq!(ui.css_var(k[0], "--gap"), Some("4px"));
+    assert_eq!(s(&ui, child).1, 0xFFFF_0000);
+    assert_eq!(s(&ui, k[1]).0, L::Dimension::Px(20.0));
+    assert_eq!(ui.css_var(k[1], "--ink"), Some("1px 2px"), "a list of lengths fits the second type");
+    let bad = ui.set_stylesheet("bad", "@property --x { syntax: '<length>'; inherits: false; initial-value: red }").unwrap_err();
+    assert!(bad[0].message.contains("does not fit the syntax"), "{bad:?}");
+    let bad = ui.set_stylesheet("bad", "@property --x { syntax: '<image>'; inherits: false; initial-value: red }").unwrap_err();
+    assert!(bad[0].message.contains("not supported"), "{bad:?}");
+}
+
+#[test]
+fn registered_properties_move() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    ui.set_stylesheet(
+        "main",
+        "@property --angle { syntax: '<angle>'; inherits: true; initial-value: 0deg }
+         @property --w { syntax: '<length>'; inherits: false; initial-value: 10px }
+         @property --tint { syntax: '<color>'; inherits: true; initial-value: #000000 }
+         @keyframes grow { from { --w: 10px } to { --w: 110px } }
+         .turn { transition: --angle 1s linear; transform: rotate(var(--angle)) }
+         .turn.on { --angle: 90deg }
+         .kid { width: var(--w); background-color: var(--tint) }
+         .grow { animation: grow 2s linear; width: var(--w) }
+         .fade { transition: all 1s linear; --tint: #000000 }
+         .fade.on { --tint: #ffffff }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    let turn = ui.add(Some(root), "box", "class: turn").unwrap();
+    let grow = ui.add(Some(root), "box", "class: grow").unwrap();
+    let fade = ui.add(Some(root), "box", "class: fade").unwrap();
+    let kid = ui.add(Some(fade), "box", "class: kid").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let rotation = |ui: &Ui| ui.layout(turn).unwrap().style.paint.transform_list();
+    let start = rotation(&ui);
+    ui.add_class(turn, "on").unwrap();
+    ui.add_class(fade, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rotation(&ui), start, "a transition starts where the value was");
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    assert!(ui.is_animating());
+    assert_eq!(ui.css_var(turn, "--angle"), Some("45deg"));
+    assert_eq!(rotation(&ui), rf_core::style::TransformList::parse("rotate(45deg)").unwrap(), "the property that uses it follows each frame");
+    assert_eq!(ui.layout(grow).unwrap().style.layout.size.width, L::Dimension::Px(35.0), "keyframes move it");
+    assert_eq!(ui.layout(kid).unwrap().style.paint.background, 0xFF80_8080, "`all` moves it, and the children see it");
+    assert_eq!(ui.layout(kid).unwrap().style.layout.size.width, L::Dimension::Px(10.0), "inherits: false: the children have the initial value");
+    // reversed half way: back from where it is
+    ui.remove_class(turn, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.css_var(turn, "--angle"), Some("45deg"));
+    ui.set_time(1.0);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.css_var(turn, "--angle"), Some("22.5deg"));
+    ui.set_time(3.0);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.css_var(turn, "--angle"), Some("0deg"));
+    assert_eq!(ui.layout(grow).unwrap().style.layout.size.width, L::Dimension::Px(10.0), "the animation is over");
+    assert_eq!(ui.layout(kid).unwrap().style.paint.background, 0xFFFF_FFFF);
+    ui.update(400.0, 300.0);
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn motion_longhands() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    ui.set_stylesheet(
+        "main",
+        "@keyframes grow { from { width: 0px } to { width: 100px } }
+         .t { opacity: 1; width: 0px; transition: opacity 1s linear, width 1s linear }
+         .t.slow { transition-duration: 2s }
+         .t.off { opacity: 0; width: 50px }
+         .a { animation: grow 1s linear }
+         .a.paused { animation-play-state: paused }
+         .r { animation: grow 1s linear; animation-direction: reverse }
+         .b { animation: grow 1s linear 1s both }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    let t = ui.add(Some(root), "box", "class: t slow").unwrap();
+    let a = ui.add(Some(root), "box", "class: a").unwrap();
+    let r = ui.add(Some(root), "box", "class: r").unwrap();
+    let b = ui.add(Some(root), "box", "class: b").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let w = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.layout.size.width;
+    assert_eq!(w(&ui, b), L::Dimension::Px(0.0), "backwards: the first keyframe during the delay");
+    ui.add_class(t, "off").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    let s = ui.layout(t).unwrap().style.clone();
+    assert_eq!(s.paint.opacity, 0.75, "the longhand wins over the duration of the shorthand, for every item (the list repeats)");
+    assert_eq!(s.layout.size.width, L::Dimension::Px(12.5));
+    assert_eq!(w(&ui, a), L::Dimension::Px(50.0));
+    assert_eq!(w(&ui, r), L::Dimension::Px(50.0));
+    ui.add_class(a, "paused").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.75);
+    ui.update(400.0, 300.0);
+    assert_eq!(w(&ui, a), L::Dimension::Px(50.0), "paused: it keeps its place");
+    assert_eq!(w(&ui, r), L::Dimension::Px(25.0), "reverse: from the end to the start");
+    ui.remove_class(a, "paused").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.85);
+    ui.update(400.0, 300.0);
+    assert!(matches!(w(&ui, a), L::Dimension::Px(v) if (v - 60.0).abs() < 1e-3), "it goes on from where it was paused");
+    ui.set_time(1.5);
+    ui.update(400.0, 300.0);
+    assert_eq!(w(&ui, b), L::Dimension::Px(50.0));
+    ui.set_time(3.0);
+    ui.update(400.0, 300.0);
+    assert_eq!(w(&ui, b), L::Dimension::Px(100.0), "forwards: the last keyframe stays");
+    // set on the node, a longhand changes its part of the shorthand
+    ui.set(t, "transition-property", "width").unwrap();
+    ui.set(t, "transition-delay", "1s").unwrap();
+    ui.update(400.0, 300.0);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn grid_line_longhands() {
+    let (mut ui, _, k) = page(
+        ".i { grid-column: 1 / 2; grid-row: 1 } .i.moved { grid-column-start: 2; grid-column-end: span 2 } .j { grid-area: 2 / 1 / 3 / 4; grid-row-start: 1 }",
+        "display: grid; grid-template-columns: 50px 50px 50px; grid-auto-rows: 20px; width: 150px",
+        &[("box", "class: i moved"), ("box", "class: j")],
+    );
+    ui.update(400.0, 300.0);
+    let r = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().rect;
+    assert_eq!((r(&ui, k[0]).x, r(&ui, k[0]).width), (50.0, 100.0), "the longhands win for their side");
+    assert_eq!((r(&ui, k[1]).y, r(&ui, k[1]).height, r(&ui, k[1]).width), (0.0, 40.0, 150.0), "grid-area splits into the four lines");
+    ui.set(k[0], "grid-column-start", "1").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((r(&ui, k[0]).x, r(&ui, k[0]).width), (0.0, 100.0));
+}
+
+#[test]
+fn content_sizes_in_min_and_max() {
+    let (mut ui, _, k) = page(
+        ".m { width: 10px; min-width: max-content } .n { width: 400px; max-width: min-content } .f { width: 1px; min-width: fit-content }
+         .h { height: 2px; min-height: max-content } .w { width: max-content } .c { width: min-content }",
+        "flex-direction: column; align-items: flex-start; width: 300px",
+        &[("text", "class: m; text: two words"), ("text", "class: n; text: two words"), ("text", "class: f; text: two words"), ("text", "class: h; text: two words"), ("text", "class: w; text: two words"), ("text", "class: c; text: two words")],
+    );
+    ui.update(400.0, 300.0);
+    let r = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().rect;
+    let (max, min) = (r(&ui, k[4]).width, r(&ui, k[5]).width);
+    assert!(max > min && min > 10.0, "{max} {min}");
+    assert_eq!(r(&ui, k[0]).width, max, "min-width: max-content");
+    assert_eq!(r(&ui, k[1]).width, min, "max-width: min-content");
+    assert_eq!(r(&ui, k[2]).width, max, "min-width: fit-content (it fits)");
+    assert!(r(&ui, k[3]).height > 2.0, "min-height: max-content");
+}
+
+#[test]
+fn em_in_keyframes_is_the_font_size_of_the_node() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    ui.set_stylesheet(
+        "main",
+        ":root { font-size: 20px } @keyframes k { from { width: 2em } to { width: 4rem } } @keyframes f { from { font-size: 2em } to { font-size: 2em } }
+         .a { font-size: 10px; animation: k 1s linear } .b { font-size: 10px; animation: f 1s linear }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    let a = ui.add(Some(root), "box", "class: a").unwrap();
+    let b = ui.add(Some(root), "box", "class: b").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(b).unwrap().style.text.font_size, 40.0, "font-size: 2em is twice the parent's font size");
+    assert_eq!(ui.layout(a).unwrap().style.layout.size.width, L::Dimension::Px(50.0), "half way from 2em (20px at a 10px font) to 4rem (80px)");
+}
+
 /// The generated children of `n`: (type name, text).
 fn generated_of(ui: &Ui, n: NodeId) -> Vec<(String, String)> {
     let ctx = ui.context();
@@ -1285,4 +1651,27 @@ fn sheets_without_before_or_after_make_no_generated_work() {
     assert!(!ui.frame.keep_styled && ui.frame.generated == 0 && ui.frame.styled_nodes.is_empty());
     assert!(ui.context().registry().find(ui.context().intern("pseudo-before")).is_none(), "the types are not even made");
     assert_eq!(ui.context().node(k[0]).unwrap().children.len(), 0);
+}
+
+#[test]
+fn a_transform_holds_its_fixed_nodes() {
+    let (mut ui, _, k) = page(
+        ".panel { margin: 30px; width: 100px; height: 80px } .moved { transform: translate(10px, 0) }
+         .pin { position: fixed; right: 0; bottom: 0; width: 10px; height: 10px }",
+        "display: block",
+        &[("box", "class: panel moved")],
+    );
+    let pin = ui.add(Some(k[0]), "box", "class: pin").unwrap();
+    ui.update(400.0, 300.0);
+    // CSS: the transformed box is the containing block, as for an absolute node
+    assert_eq!(rect(&ui, pin), (120.0, 100.0, 10.0, 10.0));
+    let r = ui.screen_rect(pin).unwrap();
+    assert_eq!((r.x, r.y), (130.0, 100.0), "drawn with the transform");
+    // without the transform it is against the window again, in the same update
+    ui.set(k[0], "class", "panel").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, pin), (390.0, 290.0, 10.0, 10.0));
+    ui.set(k[0], "class", "panel moved").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, pin), (120.0, 100.0, 10.0, 10.0));
 }

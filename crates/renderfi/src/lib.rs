@@ -23,11 +23,13 @@ mod anchor;
 mod animate;
 mod builder;
 mod component;
+mod custom;
 mod data;
 mod edit;
 mod textfield;
 mod richtext;
 mod sandbox;
+mod select;
 mod frame;
 mod kept;
 mod generated;
@@ -39,6 +41,7 @@ mod images;
 pub mod locale;
 mod markup;
 pub mod native;
+pub mod parts;
 mod query;
 pub mod scroll;
 pub mod scrollbar;
@@ -68,6 +71,7 @@ pub use rf_markup::Diagnostic;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
+pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState};
 pub use rf_render::{DisplayList, FatmapRenderer, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
@@ -565,7 +569,11 @@ impl Ui {
                     && any
                     && all)
         };
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports));
+        self.style_index = (!sheets.is_empty()).then(|| {
+            let mut index = rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports);
+            index.check_values(custom::fits);
+            index
+        });
         // (what the frame kept by rule number is for the old index)
         self.frame.new_style_index();
         // (a new sheet may be the first that uses :focus-within)
@@ -665,6 +673,9 @@ impl Ui {
         self.prune_sources(); // of destroyed nodes (inspect.rs)
         self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        if self.html.is_some() {
+            self.html_tables(); // the places of table cells (html.rs)
+        }
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
@@ -997,7 +1008,7 @@ impl Ui {
     /// Show an outline and a label (type, id, classes, size) on the hovered
     /// node. For finding out which node is where while building a UI.
     pub fn set_debug_overlay(&mut self, on: bool) {
-        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()), look: None });
+        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()), look: None, label: None });
         self.frame.repaint();
     }
 

@@ -1,8 +1,10 @@
 //! Native widgets from C: a table of callbacks (`RfNativeWidgetInfo`,
 //! chained to `RfTypeCreateInfo.pNext`) becomes a `renderfi::NativeWidget`,
-//! and the `rfWidget*`, `rfPaint*`, `rfAccess*`, `rfChildren*` and
-//! `rfTextLayout*` functions are the C side of `WidgetCx`, `Painter`,
-//! `AccessBuilder`, `Children` and `TextLayout`.
+//! and the `rfWidget*`, `rfPaint*`, `rfAccess*`, `rfInspect*`, `rfChildren*`
+//! and `rfTextLayout*` functions are the C side of `WidgetCx`, `Painter`,
+//! `AccessBuilder`, `InspectBuilder`, `Children` and `TextLayout`. The
+//! callbacks for tools (`RfNativeWidgetInspectInfo`) are chained to
+//! `RfNativeWidgetInfo.pNext`.
 //!
 //! The handles given to a callback point at values on the stack of the
 //! call. They are valid only until the callback returns; a magic number
@@ -12,7 +14,7 @@
 
 use crate::generated::*;
 use crate::{drawing_from_c, fail, key_to_c, mods_to_c, str_arg, value_from_c, value_to_c};
-use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
+use renderfi::native::{AccessBuilder, Children, Event, Handled, InspectBuilder, NativeWidget, Painter, PartPath, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::{FontFamily, TextStyle};
 use renderfi::{Atom, PointerButton, TypeId, Ui, Value};
 use std::ffi::{c_char, c_void};
@@ -24,6 +26,7 @@ const PAINTER_MAGIC: u64 = 0x7266_7061_696e_3031; // "rfpain01"
 const ACCESS_MAGIC: u64 = 0x7266_6163_6373_3031; // "rfaccs01"
 const CHILDREN_MAGIC: u64 = 0x7266_6b69_6473_3031; // "rfkids01"
 const TEXT_MAGIC: u64 = 0x7266_7465_7874_3031; // "rftext01"
+const INSPECT_MAGIC: u64 = 0x7266_696e_7370_3031; // "rfinsp01"
 
 /// What an `RfWidget` handle points at.
 struct WidgetHandle {
@@ -40,6 +43,8 @@ struct WidgetHandle {
     /// callback. Boxed, so the handles stay valid when the list grows.
     #[allow(clippy::vec_box)]
     layouts: Vec<Box<TextHandle>>,
+    /// What rfWidgetSetPartError said (the setPart callback).
+    error: Option<String>,
 }
 
 /// What an `RfTextLayout` handle points at.
@@ -74,10 +79,17 @@ struct AccessHandle {
     builder: *mut AccessBuilder,
 }
 
-/// The callback table of a type. The pointers in it are the app's; it
+/// What an `RfInspectBuilder` handle points at.
+struct InspectHandle {
+    magic: u64,
+    builder: *mut InspectBuilder<'static>,
+}
+
+/// The callback tables of a type. The pointers in them are the app's; it
 /// promised (by registering) that they may be called on the owner thread.
+/// The second is all NULL when the app chained no `RfNativeWidgetInspectInfo`.
 #[derive(Clone, Copy)]
-struct Table(RfNativeWidgetInfo);
+struct Table(RfNativeWidgetInfo, RfNativeWidgetInspectInfo);
 unsafe impl Send for Table {}
 unsafe impl Sync for Table {}
 
@@ -118,9 +130,15 @@ impl Drop for Busy<'_> {
 impl CWidget {
     /// Run `f` with an `RfWidget` handle for `cx`.
     fn with_handle<R>(&self, cx: &WidgetCx, writable: bool, f: impl FnOnce(RfWidget) -> R) -> R {
+        self.with_handle_error(cx, writable, f).0
+    }
+
+    /// Like `with_handle`, and what the callback gave rfWidgetSetPartError.
+    fn with_handle_error<R>(&self, cx: &WidgetCx, writable: bool, f: impl FnOnce(RfWidget) -> R) -> (R, Option<String>) {
         let _busy = Busy::enter(&self.busy);
-        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new(), layouts: Vec::new() };
-        f(&mut h as *mut WidgetHandle as RfWidget)
+        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new(), layouts: Vec::new(), error: None };
+        let r = f(&mut h as *mut WidgetHandle as RfWidget);
+        (r, h.error.take())
     }
 }
 
@@ -230,6 +248,23 @@ impl NativeWidget for CWidget {
         let mut b = AccessHandle { magic: ACCESS_MAGIC, builder };
         self.with_handle(cx, false, |handle| unsafe { f(self.instance, handle, &mut b as *mut AccessHandle as RfAccessBuilder) });
     }
+
+    fn inspect(&self, cx: &WidgetCx, builder: &mut InspectBuilder) {
+        let Some(f) = self.table.1.inspect else {
+            // renderfi's default: the parts the access callback describes
+            return renderfi::native::access_parts(self, cx, builder);
+        };
+        let mut b = InspectHandle { magic: INSPECT_MAGIC, builder: std::ptr::from_mut(builder).cast::<InspectBuilder<'static>>() };
+        self.with_handle(cx, false, |handle| unsafe { f(self.instance, handle, &mut b as *mut InspectHandle as RfInspectBuilder) });
+    }
+
+    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+        let Some(f) = self.table.1.setPart else { return Err(format!("the widget has no setPart callback: it does not change '{name}' of '{part}'")) };
+        let path = part.to_string();
+        let v = value_to_c(value);
+        let (r, error) = self.with_handle_error(cx, true, |handle| unsafe { f(self.instance, handle, path.as_ptr() as *const c_char, path.len(), name.as_ptr() as *const c_char, name.len(), &v) });
+        if r >= 0 { Ok(()) } else { Err(error.unwrap_or_else(|| format!("setPart of '{name}' of '{part}' returned {r}"))) }
+    }
 }
 
 impl CWidget {
@@ -249,8 +284,9 @@ impl Drop for CWidget {
     }
 }
 
-/// The `RfNativeWidgetInfo` in a pNext chain, if there is one.
-pub(crate) unsafe fn find_info(mut next: *const c_void) -> Option<RfNativeWidgetInfo> {
+/// The struct with sType `ty` in a pNext chain, if there is one. `T` must
+/// be the struct of that sType.
+pub(crate) unsafe fn find_in_chain<T: Copy>(mut next: *const c_void, ty: RfStructureType) -> Option<T> {
     /// How every extensible struct starts.
     #[repr(C)]
     struct Header {
@@ -259,8 +295,8 @@ pub(crate) unsafe fn find_info(mut next: *const c_void) -> Option<RfNativeWidget
     }
     while !next.is_null() {
         let h = unsafe { &*(next as *const Header) };
-        if h.s_type == RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO {
-            return Some(unsafe { *(next as *const RfNativeWidgetInfo) });
+        if h.s_type == ty {
+            return Some(unsafe { *(next as *const T) });
         }
         next = h.next;
     }
@@ -272,7 +308,9 @@ pub(crate) fn make_native(ui: &mut Ui, ty: TypeId, info: RfNativeWidgetInfo, bus
     if info.paint.is_none() {
         return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfNativeWidgetInfo needs a paint callback");
     }
-    let table = Table(info);
+    let none = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: None, setPart: None };
+    let tools = unsafe { find_in_chain::<RfNativeWidgetInspectInfo>(info.pNext, RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO) }.unwrap_or(none);
+    let table = Table(info, tools);
     let remote = ui.remote();
     let context = context as usize;
     ui.make_native(ty, move |cx| {
@@ -799,4 +837,81 @@ pub unsafe extern "C" fn rfAccessAddAction(builder: RfAccessBuilder, action: *co
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfAccessEnd(builder: RfAccessBuilder) -> RfResult {
     unsafe { access(builder, |b| b.end()) }
+}
+
+// ---- rfInspect* ------------------------------------------------------------
+
+unsafe fn inspect(b: RfInspectBuilder, f: impl FnOnce(&mut InspectBuilder)) -> RfResult {
+    match unsafe { (b as *mut InspectHandle).as_mut() }.filter(|h| h.magic == INSPECT_MAGIC) {
+        Some(h) => {
+            f(unsafe { &mut *h.builder });
+            RF_SUCCESS
+        }
+        None => RF_ERROR_INVALID_HANDLE,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInspectBegin(builder: RfInspectBuilder, kind: *const c_char, kindLength: usize, id: *const c_char, idLength: usize, pRect: *const RfRect) -> RfResult {
+    let (Some(kind), Some(id), Some(r)) = (unsafe { str_arg(kind, kindLength) }, unsafe { str_arg(id, idLength) }, unsafe { pRect.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe { inspect(builder, |b| b.begin(kind, id, rect_from_c(r))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInspectEnd(builder: RfInspectBuilder) -> RfResult {
+    unsafe { inspect(builder, |b| b.end()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInspectSetLabel(builder: RfInspectBuilder, label: *const c_char, labelLength: usize) -> RfResult {
+    let Some(label) = (unsafe { str_arg(label, labelLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe { inspect(builder, |b| b.label(label)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInspectSetState(builder: RfInspectBuilder, state: RfPartStateFlags) -> RfResult {
+    unsafe {
+        inspect(builder, |b| {
+            b.selected(state & RF_PART_STATE_SELECTED_BIT != 0);
+            b.hover(state & RF_PART_STATE_HOVER_BIT != 0);
+            b.focused(state & RF_PART_STATE_FOCUSED_BIT != 0);
+            b.disabled(state & RF_PART_STATE_DISABLED_BIT != 0);
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInspectAddProperty(builder: RfInspectBuilder, name: *const c_char, nameLength: usize, pValue: *const RfValue, editable: RfBool32) -> RfResult {
+    let (Some(name), Some(value)) = (unsafe { str_arg(name, nameLength) }, unsafe { pValue.as_ref() }.and_then(value_from_c)) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe { inspect(builder, |b| if editable != 0 { b.edit(name, value) } else { b.prop(name, value) }) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInspectAddChoice(builder: RfInspectBuilder, name: *const c_char, nameLength: usize, value: *const c_char, valueLength: usize, choices: *const c_char, choicesLength: usize, editable: RfBool32) -> RfResult {
+    let (Some(name), Some(value), Some(choices)) = (unsafe { str_arg(name, nameLength) }, unsafe { str_arg(value, valueLength) }, unsafe { str_arg(choices, choicesLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let words: Vec<&str> = choices.lines().map(str::trim).filter(|w| !w.is_empty()).collect();
+    unsafe { inspect(builder, |b| b.choice(name, value, &words, editable != 0)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInspectAddVariable(builder: RfInspectBuilder, name: *const c_char, nameLength: usize) -> RfResult {
+    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe { inspect(builder, |b| b.var(name)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInspectSetAccessId(builder: RfInspectBuilder, accessId: u64) -> RfResult {
+    unsafe { inspect(builder, |b| b.access(accessId)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetSetPartError(widget_: RfWidget, message: *const c_char, messageLength: usize) -> RfResult {
+    let Some(message) = (unsafe { str_arg(message, messageLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    match unsafe { widget(widget_, false) } {
+        Ok((h, _)) => {
+            h.error = Some(message.to_string());
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    }
 }
