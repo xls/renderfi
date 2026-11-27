@@ -144,7 +144,7 @@ fn fill<N>(run: &mut [Piece<N>], limit: f32) -> (usize, f32, f32) {
 
 impl<'t, T: LayoutTree> Ctx<'t, T> {
     pub(super) fn multicol(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
-        let f = Frame::new(style, &inp);
+        let f = self.frame(node, style, &inp);
         if let Some(out) = f.early(&inp) {
             return out;
         }

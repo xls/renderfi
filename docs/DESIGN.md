@@ -1146,15 +1146,24 @@ renderfi.
   - Number properties (`font-size`, `gap`, `border-width` ...) take
     lengths too; a percentage is a share for `opacity`, `font-size` and
     `line-height`. `line-height: 20px` is 20 px.
-- **Colors.** All CSS names, `hsl()`, `hwb()`, `color-mix(in srgb)`,
+- **Colors.** All CSS names, `hsl()`, `hwb()`, `color-mix()` in `srgb`,
+  `srgb-linear`, `oklab`, `oklch`, `hsl` and `hwb` (premultiplied, hue
+  methods),
   `currentColor` (kept as a keyword until the style is computed).
 - **Shorthands** are split into longhands when a sheet is parsed
   (`rf-markup/src/shorthand.rs`), so the cascade is right per longhand.
-  - `margin`, `padding`, `gap` and `overflow` were properties before and
-    stay properties (code sets them). The rule index splits them only when
+  - `margin`, `padding`, `gap`, `overflow`, `grid-row`, `grid-column`,
+    `transition` and `animation` were properties before and stay
+    properties (code sets them). The rule index splits them only when
     some sheet declares one of their longhands; a sheet without longhands
     pays nothing. A value the property cannot hold (`margin: 0 auto`) is
     split when the frame converts it.
+  - The longhands of `transition` and `animation` share one place each in
+    the one pass over the values that every node gets; only a node with
+    one set puts the lists together again (`rf_markup::join_lists`, the
+    CSS rule: the property or name list says how many, shorter lists
+    repeat). The grid lines are applied after `grid-row` and
+    `grid-column`, so they win for their side.
   - A shorthand with `var()` cannot be split early: each longhand holds
     the whole shorthand and is split after the substitution.
 - **Selectors.** `+`, `~`, `:not()`, `:is()`, `:where()`, `:has()`,
@@ -1198,9 +1207,15 @@ renderfi.
 - **Flex and sizes.** `order` (layout order only; paint, hits and Tab stay
   in tree order), `align-items: baseline` (`LayoutTree::baseline`),
   `wrap-reverse`, `aspect-ratio`, `box-sizing`, and `min-content`,
-  `max-content`, `fit-content` for `width`, `height` and `flex-basis`. A
-  result that was asked with a baseline, or of a box sized by its content,
-  never counts as a fixed relayout boundary.
+  `max-content`, `fit-content` for `width`, `height`, `flex-basis` and the
+  `min-`/`max-` sizes. A result that was asked with a baseline, or of a
+  box sized by its content, never counts as a fixed relayout boundary.
+  - A content size in `min_size` or `max_size` is measured where sizes are
+    resolved (`Ctx::content_limits`, rf-layout): a measure of the node
+    without its own size, cached like any other measure. While it is
+    measured the bit `IGNORE_LIMITS` of `ignore_size` makes those bounds
+    count as `auto`, which ends the recursion and keeps the cache keys
+    apart. A style without such a bound pays four compares.
 - **Columns.** `column-count`, `column-width`, `column-span: all`,
   `column-fill`, `column-rule`, `break-inside: avoid`. A break comes
   between two children or between two lines of a text leaf
@@ -1238,8 +1253,21 @@ renderfi.
   are indexed. `inherit` copies the parent's computed value for the text
   properties and re-applies the parent's declared value for the rest;
   `initial` is the default of the base type `node`; `revert` is the node
-  type's own default. `@property` gives a variable an initial value and
-  `inherits`; it does not animate yet.
+  type's own default. `@property` gives a variable an initial value,
+  `inherits` and a type (`syntax`).
+  - rf-markup cannot read colors or lengths, so the engine gives it a
+    check (`ParseOptions::values`, `StyleIndex::check_values`;
+    `renderfi/src/custom.rs`). The parser uses it for `initial-value`;
+    the cascade uses it for every value of a typed property, and a value
+    that does not fit keeps the parent's (inherited or initial) value.
+    Sheets without typed properties never call it.
+  - A typed property moves in a transition of its own (or `all`) and in
+    keyframes. The frame works out the moving values before the node's
+    other values (`Animator::move_vars`) and runs the node's cascade
+    again with them as the strongest declarations, so `var()` puts them
+    in every property that uses them, at the node and below. Only nodes
+    with a `transition` or `animation` on a page with typed properties
+    do this; other pages pay one test of an empty list per styled node.
 - **`@container`.** A style now depends on a layout result. The scheme:
   styles use the container sizes of the last layout; after layout, a
   container whose size changes what a query says marks the nodes inside,

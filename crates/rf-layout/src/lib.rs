@@ -78,8 +78,8 @@ impl Dimension {
         }
     }
     /// `MinContent`, `MaxContent` or `FitContent`: a size taken from the
-    /// content. Only `size` and `flex_basis` read these; in `min_size`,
-    /// `max_size`, margins, padding and insets they count as `Auto`.
+    /// content. `size`, `flex_basis`, `min_size` and `max_size` read these;
+    /// in margins, padding and insets they count as `Auto`.
     pub fn is_intrinsic(self) -> bool {
         matches!(self, Dimension::MinContent | Dimension::MaxContent | Dimension::FitContent)
     }

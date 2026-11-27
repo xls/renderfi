@@ -893,7 +893,7 @@ impl StyleBase {
                 }
                 // a placement counts only when the node or the sheet sets it;
                 // a transform also when a derived type declares one
-                a::GRID_COLUMN | a::GRID_ROW => {}
+                a::GRID_COLUMN | a::GRID_ROW | a::GRID_ROW_START | a::GRID_ROW_END | a::GRID_COLUMN_START | a::GRID_COLUMN_END => {}
                 // so do the longhands of margin, padding, gap and overflow:
                 // their defaults must not undo the shorthand of a type
                 a::MARGIN_TOP | a::MARGIN_RIGHT | a::MARGIN_BOTTOM | a::MARGIN_LEFT | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::ROW_GAP | a::COLUMN_GAP | a::OVERFLOW_X | a::OVERFLOW_Y => {}
@@ -921,6 +921,10 @@ struct Late<'v> {
     /// `column-rule-width` (default 3), `-style` is a line, `-color`
     /// (default: the text color).
     rule: (Option<f32>, bool, Option<u32>),
+    /// `grid-row-start`, `grid-row-end`, `grid-column-start` and
+    /// `grid-column-end`, where set: they win over `grid-row` and
+    /// `grid-column`.
+    lines: [Option<L::GridLine>; 4],
 }
 
 /// `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
@@ -1127,6 +1131,12 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         // placement is kept on every node: its parent may be a grid
         a::GRID_COLUMN => s.grid_column = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
         a::GRID_ROW => s.grid_row = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
+        a::GRID_ROW_START | a::GRID_ROW_END | a::GRID_COLUMN_START | a::GRID_COLUMN_END if !text().trim().is_empty() => {
+            let k = [a::GRID_ROW_START, a::GRID_ROW_END, a::GRID_COLUMN_START, a::GRID_COLUMN_END].iter().position(|x| *x == name).unwrap_or(0);
+            // (one line: a placement without a `/`)
+            let line = L::parse_placement(text()).ok().filter(|_| !text().contains('/')).map(|p| p.start);
+            late.lines[k] = Some(line.unwrap_or(L::GridLine::Auto));
+        }
         a::JUSTIFY_SELF => s.justify_self = own(atom(v())),
         a::OVERFLOW => {
             s.overflow = overflow(atom(v()));
@@ -1334,6 +1344,12 @@ fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
     s.rtl = cs.text.rtl;
     if let Some(logical) = &late.logical {
         logical.apply(s);
+    }
+    let lines = late.lines;
+    for (side, line) in [&mut s.grid_row.start, &mut s.grid_row.end, &mut s.grid_column.start, &mut s.grid_column.end].into_iter().zip(lines) {
+        if let Some(line) = line {
+            *side = line;
+        }
     }
     if s.display != L::Display::Grid {
         s.grid = None;

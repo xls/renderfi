@@ -255,7 +255,7 @@ impl Ui {
 
     /// How markup and CSS are parsed now.
     pub(crate) fn parse_options(&self) -> ParseOptions {
-        ParseOptions { spans: self.source_positions(), html: self.html_preset() }
+        ParseOptions { spans: self.source_positions(), html: self.html_preset(), values: Some(crate::custom::fits) }
     }
 
     /// Remember that `node` was built from node `i` of `doc`.

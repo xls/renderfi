@@ -163,13 +163,13 @@ fn bake(text: &str, sheets: &[&Stylesheet], changes: &[RuleChange], new_rules: b
 
 /// The text of a CSS file with `changes` done.
 pub fn bake_css(text: &str, changes: &[RuleChange]) -> Result<String, String> {
-    let (sheet, _) = rf_markup::parse_stylesheet_with(text, ParseOptions { spans: true, html: false });
+    let (sheet, _) = rf_markup::parse_stylesheet_with(text, ParseOptions { spans: true, html: false, values: None });
     bake(text, &[&sheet], changes, true)
 }
 
 /// The text of a markup file with `changes` done in its `<style>` blocks.
 pub fn bake_markup(text: &str, changes: &[RuleChange]) -> Result<String, String> {
-    let doc = rf_markup::parse_document_with(text, ParseOptions { spans: true, html: false }).map_err(|d| d.first().map(|d| d.to_string()).unwrap_or_default())?;
+    let doc = rf_markup::parse_document_with(text, ParseOptions { spans: true, html: false, values: None }).map_err(|d| d.first().map(|d| d.to_string()).unwrap_or_default())?;
     // (a `<link>` is a sheet with one import and no rules)
     let sheets: Vec<&Stylesheet> = doc.stylesheets.iter().filter(|s| s.imports.is_empty()).collect();
     bake(text, &sheets, changes, false)

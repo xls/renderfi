@@ -9,7 +9,7 @@ use crate::vectors::{Graphic, VectorStore, fit_rect};
 use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle, VerticalAlign};
 use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
 use rf_layout as L;
-use rf_markup::{AncestorFilter, Change, Element, Invalidation, StyleIndex, Targets, Vars};
+use rf_markup::{AncestorFilter, Change, Declaration, Element, Invalidation, StyleIndex, Targets, Vars};
 use rf_render::{DisplayList, Fill, GlyphInstance, Rect, Transform, with_opacity};
 use rf_text::{FontCollection, FontId, InlineAlign, InlineBox, LayoutOptions, Span, TextLayout};
 use std::borrow::Cow;
@@ -367,6 +367,10 @@ pub(crate) struct Registered {
     pub top: Arc<Vars>,
     /// The properties with `inherits: false`, each with its initial value.
     pub no_inherit: Vec<(String, Option<String>)>,
+    /// The properties with a type (a syntax other than `*`): they can move
+    /// in transitions and keyframes. Empty in most apps: then styling pays
+    /// nothing for it.
+    pub typed: Vec<(String, rf_markup::Syntax)>,
 }
 
 impl Registered {
@@ -376,6 +380,10 @@ impl Registered {
         // (a later rule for the same name wins)
         for rule in rules {
             r.no_inherit.retain(|(n, _)| *n != rule.name);
+            r.typed.retain(|(n, _)| *n != rule.name);
+            if !rule.types.is_universal() {
+                r.typed.push((rule.name.clone(), rule.types.clone()));
+            }
             match &rule.initial {
                 Some(v) => top.insert(rule.name.clone(), v.clone()),
                 None => top.remove(&rule.name),
@@ -624,8 +632,10 @@ fn split_shorthand(ctx: &Context, node: NodeId, name: &str, value: &str) -> Opti
     (expanded == rf_markup::Expanded::Yes && ok && !out.is_empty()).then(|| out.into())
 }
 
-/// The properties `style_node` reads for every node (see there).
-const OWN_PROPS: [Atom; 7] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL];
+/// The properties `style_node` reads for every node (see there). The
+/// longhands of `transition` and of `animation` share a place each: it
+/// says that one is set (their defaults are not read).
+const OWN_PROPS: [Atom; 9] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL, atoms::TRANSITION_PROPERTY, atoms::ANIMATION_NAME];
 const OWN_TRANSITION: usize = 0;
 const OWN_ANIMATION: usize = 1;
 const OWN_CURSOR: usize = 2;
@@ -633,6 +643,46 @@ const OWN_INERT: usize = 3;
 const OWN_POINTER_EVENTS: usize = 4;
 const OWN_DISABLED: usize = 5;
 const OWN_MODAL: usize = 6;
+const OWN_TRANSITION_PARTS: usize = 7;
+const OWN_ANIMATION_PARTS: usize = 8;
+
+/// The longhands of `transition`, in the order of `rf_markup::TRANSITION_LONGHANDS`.
+const TRANSITION_PARTS: [Atom; 5] = [atoms::TRANSITION_PROPERTY, atoms::TRANSITION_DURATION, atoms::TRANSITION_TIMING_FUNCTION, atoms::TRANSITION_DELAY, atoms::TRANSITION_BEHAVIOR];
+/// The longhands of `animation`, in the order of `rf_markup::ANIMATION_LONGHANDS`.
+const ANIMATION_PARTS: [Atom; 8] = [
+    atoms::ANIMATION_DURATION,
+    atoms::ANIMATION_TIMING_FUNCTION,
+    atoms::ANIMATION_DELAY,
+    atoms::ANIMATION_ITERATION_COUNT,
+    atoms::ANIMATION_DIRECTION,
+    atoms::ANIMATION_FILL_MODE,
+    atoms::ANIMATION_PLAY_STATE,
+    atoms::ANIMATION_NAME,
+];
+
+/// The node's `transition` (or `animation`) value: the property, put
+/// together with its longhands when one is set (`parts`). The longhands
+/// come from `values` (the sheet's) and `node_props` (which win).
+fn motion(transition: bool, base: Option<&Value>, parts: bool, values: &[(Atom, Value)], node_props: &[(Atom, Value)]) -> Option<Arc<str>> {
+    let base = match base {
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s),
+        _ => None,
+    };
+    if !parts {
+        return base.cloned();
+    }
+    let (atoms, names): (&[Atom], &[&str]) = if transition { (&TRANSITION_PARTS, &rf_markup::TRANSITION_LONGHANDS) } else { (&ANIMATION_PARTS, &rf_markup::ANIMATION_LONGHANDS) };
+    let mut set: Vec<(&str, &str)> = Vec::new();
+    for (a, v) in values.iter().chain(node_props) {
+        if let (Some(i), Value::String(text)) = (atoms.iter().position(|x| x == a), v)
+            && !text.trim().is_empty()
+        {
+            set.retain(|(n, _)| *n != names[i]);
+            set.push((names[i], text));
+        }
+    }
+    rf_markup::join_lists(if transition { "transition" } else { "animation" }, base.map(|b| &**b), &set).map(Arc::from)
+}
 
 /// The place of `a` in [`OWN_PROPS`].
 #[inline]
@@ -645,9 +695,22 @@ fn own_prop(a: Atom) -> Option<usize> {
         atoms::POINTER_EVENTS => OWN_POINTER_EVENTS,
         atoms::DISABLED => OWN_DISABLED,
         atoms::MODAL => OWN_MODAL,
+        atoms::TRANSITION_PROPERTY | atoms::TRANSITION_DURATION | atoms::TRANSITION_TIMING_FUNCTION | atoms::TRANSITION_DELAY | atoms::TRANSITION_BEHAVIOR => OWN_TRANSITION_PARTS,
+        atoms::ANIMATION_NAME
+        | atoms::ANIMATION_DURATION
+        | atoms::ANIMATION_TIMING_FUNCTION
+        | atoms::ANIMATION_DELAY
+        | atoms::ANIMATION_ITERATION_COUNT
+        | atoms::ANIMATION_DIRECTION
+        | atoms::ANIMATION_FILL_MODE
+        | atoms::ANIMATION_PLAY_STATE => OWN_ANIMATION_PARTS,
         _ => return None,
     })
 }
+
+/// A node's values and variables with its moving custom properties in
+/// place (see `FrameState::move_vars`).
+type Moved = (Arc<[(Atom, Value)]>, Arc<Vars>);
 
 /// What the stylesheets give one node: the cascade's values, converted.
 /// Valid while the node matches the same rules under the same variables.
@@ -2617,53 +2680,7 @@ impl FrameState {
         let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
         let mut inherits = false;
         for (name, value) in decls.drain(..) {
-            let atom = match self.names.get(name) {
-                Some(a) => *a,
-                None => {
-                    let a = ctx.lookup_atom(name);
-                    self.names.insert(name.to_string(), a);
-                    a
-                }
-            };
-            let Some(a) = atom else {
-                pass.warnings.push(format!("CSS: unknown property '{name}'"));
-                continue;
-            };
-            // inherit, initial, unset, revert
-            if let Some(keyword) = css_wide(&value) {
-                if let Some(v) = self.wide_value(ctx, node, a, keyword, &mut inherits) {
-                    vals.push((a, v));
-                }
-                continue;
-            }
-            let per_prop = self.converted.entry((ty, a)).or_default();
-            let v = match per_prop.get(value.as_ref()) {
-                Some(v) => v.clone(),
-                None => {
-                    let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
-                        Ok(v) => Some(Converted::One(v)),
-                        Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
-                        // a shorthand with a value its own property cannot hold: its longhands
-                        Err(e) => match split_shorthand(ctx, node, name, &value) {
-                            Some(parts) => Some(Converted::Many(parts)),
-                            None => {
-                                pass.warnings.push(format!("CSS: {name}: {value}: {e}"));
-                                None
-                            }
-                        },
-                    };
-                    if per_prop.len() > 1024 {
-                        per_prop.clear();
-                    }
-                    per_prop.insert(value.into_owned(), v.clone());
-                    v
-                }
-            };
-            match v {
-                Some(Converted::One(v)) => vals.push((a, v)),
-                Some(Converted::Many(parts)) => vals.extend(parts.iter().cloned()),
-                None => {}
-            }
+            self.convert_decl(ctx, node, ty, name, value, &mut pass.warnings, &mut inherits, &mut vals);
         }
         pass.decls = decls;
         if inherits {
@@ -2685,6 +2702,101 @@ impl FrameState {
             self.sheet_cache_len += 1;
         }
         sheet
+    }
+
+    /// One declaration the cascade gave `node` (of type `ty`), converted to
+    /// its property's kind and pushed to `vals`. `inherits` is set when the
+    /// value is read from a node above.
+    #[allow(clippy::too_many_arguments)]
+    fn convert_decl(&mut self, ctx: &Context, node: NodeId, ty: TypeId, name: &str, value: Cow<str>, warnings: &mut Vec<String>, inherits: &mut bool, vals: &mut Vec<(Atom, Value)>) {
+        let atom = match self.names.get(name) {
+            Some(a) => *a,
+            None => {
+                let a = ctx.lookup_atom(name);
+                self.names.insert(name.to_string(), a);
+                a
+            }
+        };
+        let Some(a) = atom else {
+            warnings.push(format!("CSS: unknown property '{name}'"));
+            return;
+        };
+        // inherit, initial, unset, revert
+        if let Some(keyword) = css_wide(&value) {
+            if let Some(v) = self.wide_value(ctx, node, a, keyword, inherits) {
+                vals.push((a, v));
+            }
+            return;
+        }
+        let per_prop = self.converted.entry((ty, a)).or_default();
+        let v = match per_prop.get(value.as_ref()) {
+            Some(v) => v.clone(),
+            None => {
+                let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
+                    Ok(v) => Some(Converted::One(v)),
+                    Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
+                    // a shorthand with a value its own property cannot hold: its longhands
+                    Err(e) => match split_shorthand(ctx, node, name, &value) {
+                        Some(parts) => Some(Converted::Many(parts)),
+                        None => {
+                            warnings.push(format!("CSS: {name}: {value}: {e}"));
+                            None
+                        }
+                    },
+                };
+                if per_prop.len() > 1024 {
+                    per_prop.clear();
+                }
+                per_prop.insert(value.into_owned(), v.clone());
+                v
+            }
+        };
+        match v {
+            Some(Converted::One(v)) => vals.push((a, v)),
+            Some(Converted::Many(parts)) => vals.extend(parts.iter().cloned()),
+            None => {}
+        }
+    }
+
+    /// Typed custom properties (`@property`) that move: in a transition of
+    /// their own, or in keyframes that set them. Returns the node's values
+    /// and variables with the moving values in place (the cascade again,
+    /// with them as the strongest declarations), or `None` when none moves.
+    #[allow(clippy::too_many_arguments)]
+    fn move_vars(&mut self, ctx: &Context, pass: &mut StylePass, id: NodeId, parent: &Inherited, vars: &Arc<Vars>, transition: Option<&Arc<str>>, animation: Option<&Arc<str>>) -> Option<Moved> {
+        if transition.is_none() && animation.is_none() {
+            self.animator.clear_vars(id);
+            return None;
+        }
+        let rem = if id == pass.root { parent.text.font_size } else { self.root_font };
+        let env = rf_core::LenEnv::new(parent.text.font_size, rem, pass.viewport);
+        let inputs = crate::animate::VarInputs {
+            vars,
+            transition,
+            animation,
+            typed: &pass.inputs.registered.typed,
+            keyframes: pass.inputs.keyframes,
+            env: &env,
+            now: pass.inputs.now,
+        };
+        let (moving, running) = self.animator.move_vars(id, &inputs, &mut pass.warnings);
+        pass.any_running |= running;
+        if moving.is_empty() {
+            return None;
+        }
+        let index = pass.inputs.index?;
+        let strongest: Vec<Declaration> = moving.into_iter().map(|(name, value)| Declaration { name: name.to_string(), value, important: true, pos: Default::default() }).collect();
+        let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
+        let mut matched = Vec::new();
+        index.matching_into(el, pass.viewport, None, &mut matched);
+        let mut decls = Vec::new();
+        let own = index.cascade_matched(&matched, &strongest, &parent.vars, &mut decls);
+        let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
+        let mut vals = Vec::with_capacity(decls.len());
+        for (name, value) in decls {
+            self.convert_decl(ctx, id, ty, name, value, &mut pass.warnings, &mut false, &mut vals);
+        }
+        Some((vals.into(), own.map_or_else(|| parent.vars.clone(), Arc::new)))
     }
 
     /// The value a CSS-wide keyword (see `css_wide`) stands for at `node`.
@@ -2800,7 +2912,45 @@ impl FrameState {
         {
             vars = old.clone();
         }
-        let values: &[(Atom, Value)] = sheet.as_deref().map_or(&[], |s| &s.values);
+        let first: &[(Atom, Value)] = sheet.as_deref().map_or(&[], |s| &s.values);
+        // The properties every node is asked for, found in one pass over
+        // the sheet's values and one over the node's own (which win); the
+        // type's defaults are kept per type.
+        let mut own: [Option<&Value>; OWN_PROPS.len()] = [None; OWN_PROPS.len()];
+        let node_props = ctx.node(id).map_or(&[][..], |n| &n.props);
+        for (a, v) in first.iter().chain(node_props) {
+            if let Some(k) = own_prop(*a) {
+                own[k] = Some(v);
+            }
+        }
+        let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
+        let defaults = match self.type_defaults.get(ty.0 as usize).and_then(Option::as_ref) {
+            Some(d) => d.clone(),
+            None => {
+                let d: Arc<[Option<Value>; OWN_PROPS.len()]> = Arc::new(OWN_PROPS.map(|a| ctx.type_default(id, a)));
+                if self.type_defaults.len() <= ty.0 as usize {
+                    self.type_defaults.resize(ty.0 as usize + 1, None);
+                }
+                self.type_defaults[ty.0 as usize] = Some(d.clone());
+                d
+            }
+        };
+        // (set on the node, else CSS, else the type's default)
+        let prop = |k: usize| own[k].or(defaults[k].as_ref());
+        // (without the `animations` feature style changes jump, and the animator is left out)
+        let animations = cfg!(feature = "animations");
+        // (a longhand of them is set: nearly never)
+        let transition = motion(true, prop(OWN_TRANSITION), own[OWN_TRANSITION_PARTS].is_some(), first, node_props).filter(|_| animations);
+        let animation = motion(false, prop(OWN_ANIMATION), own[OWN_ANIMATION_PARTS].is_some(), first, node_props).filter(|_| animations);
+        // (most apps register no typed custom property: nothing is done)
+        let moved = match pass.inputs.registered.typed.is_empty() {
+            true => None,
+            false => self.move_vars(ctx, pass, id, parent, &vars, transition.as_ref(), animation.as_ref()),
+        };
+        if let Some((_, moved_vars)) = &moved {
+            vars = moved_vars.clone();
+        }
+        let values: &[(Atom, Value)] = moved.as_ref().map_or(first, |(v, _)| v);
         let lookup = |a: Atom| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
         // (the root's own font size is its `rem`: see `compute_layered`)
         let rem = if id == pass.root { f32::NAN } else { self.root_font };
@@ -2829,36 +2979,11 @@ impl FrameState {
         }
         // set on the node, else CSS, else the node type's own default
         let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
-        // The properties every node is asked for, found in one pass over
-        // the sheet's values and one over the node's own (which win); the
-        // type's defaults are kept per type.
-        let mut own: [Option<&Value>; OWN_PROPS.len()] = [None; OWN_PROPS.len()];
-        let node_props = ctx.node(id).map_or(&[][..], |n| &n.props);
-        for (a, v) in values.iter().chain(node_props) {
-            if let Some(k) = own_prop(*a) {
-                own[k] = Some(v);
-            }
-        }
-        let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
-        let defaults = match self.type_defaults.get(ty.0 as usize).and_then(Option::as_ref) {
-            Some(d) => d.clone(),
-            None => {
-                let d: Arc<[Option<Value>; OWN_PROPS.len()]> = Arc::new(OWN_PROPS.map(|a| ctx.type_default(id, a)));
-                if self.type_defaults.len() <= ty.0 as usize {
-                    self.type_defaults.resize(ty.0 as usize + 1, None);
-                }
-                self.type_defaults[ty.0 as usize] = Some(d.clone());
-                d
-            }
-        };
-        // (set on the node, else CSS, else the type's default)
-        let prop = |k: usize| own[k].or(defaults[k].as_ref());
         let now = pass.inputs.now;
         let (mut transform_animating, mut origin_animated) = (false, false);
         let no_transform = cs.paint.transform.is_none();
-        // (without the `animations` feature style changes jump, and the animator is left out)
-        match prop(OWN_TRANSITION) {
-            Some(Value::String(t)) if cfg!(feature = "animations") && !t.is_empty() => {
+        match &transition {
+            Some(t) => {
                 let specs = self.animator.specs(t, &mut pass.warnings);
                 let last = self.layout(id).map(|l| (l.rect.width, l.rect.height));
                 let r = self.animator.apply(id, &mut cs, &specs, now, last);
@@ -2867,9 +2992,14 @@ impl FrameState {
             }
             _ => self.animator.clear(id),
         }
-        match prop(OWN_ANIMATION) {
-            Some(Value::String(a)) if cfg!(feature = "animations") && !a.is_empty() => {
-                let r = self.animator.animate(id, &mut cs, a, pass.inputs.keyframes, now, &mut pass.warnings);
+        match &animation {
+            Some(a) => {
+                // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
+                let node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
+                let font_env = rf_core::LenEnv::new(parent.text.font_size, self.root_font, pass.viewport);
+                let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env };
+                let r = self.animator.animate(id, &mut cs, a, pass.inputs.keyframes, now, env, &mut pass.warnings);
+                self.units_used |= node_env.used.get() | font_env.used.get();
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
                 origin_animated = r.origin;

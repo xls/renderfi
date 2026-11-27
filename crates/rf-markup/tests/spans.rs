@@ -5,7 +5,7 @@ use rf_markup::{MatchedRule, Mode, ParseOptions, Span, StyleIndex, parse_documen
 mod common;
 use common::El;
 
-const SPANS: ParseOptions = ParseOptions { spans: true, html: false };
+const SPANS: ParseOptions = ParseOptions { spans: true, html: false, values: None };
 
 fn text(src: &str, s: Span) -> &str {
     &src[s.range()]
