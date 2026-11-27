@@ -642,6 +642,35 @@ fn absolute_positioning_against_padding_box() {
 }
 
 #[test]
+fn absolute_static_position_follows_flex_alignment() {
+    // CSS Flexbox 4.1: an absolute child with no insets sits where the flex
+    // container would put it as its only item (the pulse demo's ring is
+    // centred in its cell, as in browsers).
+    let abs = |align_self| Style { position: Position::Absolute, align_self, size: Size { width: Px(40.0), height: Px(20.0) }, ..s() };
+    let parent = |dir, justify, align| Style {
+        flex_direction: dir,
+        justify_content: justify,
+        align_items: align,
+        padding: Edges::all(Px(10.0)),
+        ..sized(200.0, 100.0)
+    };
+    let cases = [
+        (FlexDirection::Row, JustifyContent::Center, AlignItems::Center, AlignSelf::Auto, (80.0, 40.0)),
+        (FlexDirection::Row, JustifyContent::FlexEnd, AlignItems::FlexEnd, AlignSelf::Auto, (150.0, 70.0)),
+        (FlexDirection::Row, JustifyContent::FlexStart, AlignItems::Center, AlignSelf::FlexStart, (10.0, 10.0)),
+        (FlexDirection::Column, JustifyContent::Center, AlignItems::FlexEnd, AlignSelf::Auto, (150.0, 40.0)),
+        (FlexDirection::RowReverse, JustifyContent::FlexStart, AlignItems::Stretch, AlignSelf::Auto, (150.0, 10.0)),
+    ];
+    for (dir, justify, align, own, (x, y)) in cases {
+        let mut t = Tree::default();
+        let a = t.leaf(abs(own));
+        let root = t.node(parent(dir, justify, align), &[a]);
+        t.run(root, W, W);
+        assert_rect(&t, a, x, y, 40.0, 20.0);
+    }
+}
+
+#[test]
 fn absolute_top_and_bottom_stretch_height() {
     let mut t = Tree::default();
     let a = t.leaf(Style {

@@ -169,7 +169,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             out.baseline = baseline.unwrap_or(out.size.height);
         }
         if inp.mode == Mode::Layout {
-            out.content = self.finish(ext, abs, hidden, out.size, bx);
+            out.content = self.finish(ext, abs, hidden, out.size, bx, None);
         }
         out
     }
