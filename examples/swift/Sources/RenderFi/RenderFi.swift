@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002004 // 0.2.4
+public let headerVersion: UInt32 = 0x00002005 // 0.2.5
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -79,6 +79,8 @@ public enum StructureType: Int32 {
     case windowState = 27
     case appEvent = 28
     case fileDialogInfo = 29
+    case documentPolicy = 30
+    case documentInfo = 31
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -445,6 +447,32 @@ public struct PropertyFieldFlags: OptionSet {
     public static let slider = PropertyFieldFlags(rawValue: 4)
     public static let inline = PropertyFieldFlags(rawValue: 8)
     public static let collapsed = PropertyFieldFlags(rawValue: 16)
+}
+
+/// What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags).
+public struct DocumentFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let popups = DocumentFlags(rawValue: 1)
+    public static let appStyles = DocumentFlags(rawValue: 2)
+    public static let attributeSelectors = DocumentFlags(rawValue: 4)
+    public static let originPolicy = DocumentFlags(rawValue: 8)
+    public static let privateHosts = DocumentFlags(rawValue: 16)
+    public static let crossOriginIncludes = DocumentFlags(rawValue: 32)
+}
+
+/// What RfDocumentInfo.pData is.
+public enum DocumentSourceType: Int32 {
+    /// Markup text (UTF-8). base is the URL or asset path it came from (may be empty: the document then loads no files).
+    case markup = 0
+    /// An asset path or a URL (UTF-8). A URL is fetched without blocking; the content appears when it arrives.
+    case file = 1
+    /// The bytes of an .rfb archive. base is the markup file in it to show. The document reads its files from the archive only.
+    case bundle = 2
+    /// The C value, for the C functions.
+    public var c: RfDocumentSourceType { RfDocumentSourceType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfDocumentSourceType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// What one RfCommand does.
@@ -894,6 +922,28 @@ public final class Context {
     @discardableResult public func setAssetBundle(_ pBytes: [UInt8]) throws -> Int32 {
         let res__ = try check(rfSetAssetBundle(handle, pBytes, pBytes.count), "rfSetAssetBundle")
         return res__
+    }
+
+    // rfSetAssetBundleSigned: not wrapped by the rules, call the C function.
+    /// Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md.
+    @discardableResult public func loadDocument(_ container: Node, _ pInfo: RfDocumentInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        let res__ = try check(rfLoadDocument(handle, container.handle, &pInfo_), "rfLoadDocument")
+        return res__
+    }
+
+    /// Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document.
+    @discardableResult public func unloadDocument(_ container: Node) throws -> Int32 {
+        let res__ = try check(rfUnloadDocument(handle, container.handle), "rfUnloadDocument")
+        return res__
+    }
+
+    /// The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node.
+    public func getDocument(_ node: Node) throws -> Node {
+        var pContainer_ = RfNode()
+        let res__ = try check(rfGetDocument(handle, node.handle, &pContainer_), "rfGetDocument")
+        _ = res__
+        return Node(pContainer_)
     }
 
     /// Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.

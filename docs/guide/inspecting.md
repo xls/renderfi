@@ -226,6 +226,7 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.setProperty` | nodeId, name, value | Set a property (null resets it). |
 | `Renderfi.snapshot` | nodeId?, all? | The UI as text: role, name, state and ref per element. |
 | `Renderfi.dumpTree` | | The laid-out node tree as text. |
+| `Renderfi.getBlockedActions` | | Actions of sandboxed documents that their policies dropped. |
 | `Renderfi.find` | &lt;locator&gt; | Elements with nodeId, role, name, bounds, visible, enabled. |
 | `Renderfi.click` | &lt;locator&gt; or x, y; button?, count?, modifiers? | Click as a user would. |
 | `Renderfi.hover` | &lt;locator&gt; or x, y | Move the pointer over an element. |

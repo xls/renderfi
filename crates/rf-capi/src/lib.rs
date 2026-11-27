@@ -1018,6 +1018,175 @@ pub unsafe extern "C" fn rfSetAssetBundle(context: RfContext, pBytes: *const u8,
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetAssetBundleSigned(context: RfContext, pBytes: *const u8, byteCount: usize, pPublicKey: *const u8) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pBytes.is_null() || pPublicKey.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(pBytes, byteCount) }.to_vec();
+        let key: [u8; 32] = unsafe { std::slice::from_raw_parts(pPublicKey, 32) }.try_into().expect("32 bytes");
+        match renderfi::BundleAssets::from_signed_rfb(bytes, &key) {
+            Ok(b) => {
+                // (not `set_assets_or_env`: a folder named by the
+                // environment has no signature)
+                ui.set_assets(b);
+                RF_SUCCESS
+            }
+            Err(e) => fail(RF_ERROR_PARSE, format!("rfSetAssetBundleSigned: {e}")),
+        }
+    })
+}
+
+/// The policy of an `RfDocumentPolicy` (None: the strict default).
+unsafe fn document_policy(p: *const RfDocumentPolicy) -> Result<renderfi::DocumentPolicy, &'static str> {
+    use renderfi::{DocumentPolicy, OriginPolicy, PayloadKind};
+    let mut policy = DocumentPolicy::untrusted();
+    if p.is_null() {
+        return Ok(policy);
+    }
+    let c = unsafe { &*p };
+    if c.sType != RF_STRUCTURE_TYPE_DOCUMENT_POLICY {
+        return Err("rfLoadDocument: RfDocumentPolicy.sType must be RF_STRUCTURE_TYPE_DOCUMENT_POLICY");
+    }
+    let list = |p: *const c_char, n: usize| unsafe { str_arg(p, n) }.map(|s| s.split_whitespace().map(str::to_string).collect::<Vec<_>>()).ok_or("rfLoadDocument: a list of RfDocumentPolicy is not UTF-8");
+    policy.elements = list(c.elements, c.elementsLength)?;
+    policy.data = list(c.dataPaths, c.dataPathsLength)?;
+    policy.capabilities = list(c.capabilities, c.capabilitiesLength)?;
+    for item in list(c.actions, c.actionsLength)? {
+        let (name, kind) = match item.rsplit_once(':') {
+            Some((n, "text")) => (n, PayloadKind::Text(4096)),
+            Some((n, "number")) => (n, PayloadKind::Number),
+            Some((n, "any")) => (n, PayloadKind::Any),
+            // (a colon can be part of a name: 'nav:home')
+            _ => (item.as_str(), PayloadKind::None),
+        };
+        policy = policy.allow_action(name, kind);
+    }
+    let has = |bit: u32| c.flags & bit != 0;
+    policy.popups = has(RF_DOCUMENT_POPUPS_BIT);
+    policy.app_styles = has(RF_DOCUMENT_APP_STYLES_BIT);
+    policy.attribute_selectors = has(RF_DOCUMENT_ATTRIBUTE_SELECTORS_BIT);
+    if has(RF_DOCUMENT_ORIGIN_POLICY_BIT) {
+        let mut origins = OriginPolicy::same_origin();
+        origins.origins = list(c.origins, c.originsLength)?.iter().map(|o| o.trim_end_matches('/').to_string()).collect();
+        let schemes = list(c.schemes, c.schemesLength)?;
+        if !schemes.is_empty() {
+            origins.schemes = schemes.iter().map(|s| s.to_ascii_lowercase()).collect();
+        }
+        origins.private_hosts = has(RF_DOCUMENT_PRIVATE_HOSTS_BIT);
+        origins.cross_origin_includes = has(RF_DOCUMENT_CROSS_ORIGIN_INCLUDES_BIT);
+        policy.origins = Some(origins);
+    }
+    let badge = unsafe { str_arg(c.badge, c.badgeLength) }.ok_or("rfLoadDocument: RfDocumentPolicy.badge is not UTF-8")?;
+    policy.badge = (!badge.is_empty()).then(|| badge.to_string());
+    if !c.pSignerKey.is_null() {
+        policy.signer = Some(unsafe { std::slice::from_raw_parts(c.pSignerKey, 32) }.try_into().expect("32 bytes"));
+    }
+    let l = &mut policy.limits;
+    let set = |to: &mut usize, v: u64| {
+        if v != 0 {
+            *to = usize::try_from(v).unwrap_or(usize::MAX);
+        }
+    };
+    set(&mut l.markup_bytes, c.maxMarkupBytes);
+    set(&mut l.stylesheet_bytes, c.maxStylesheetBytes);
+    set(&mut l.nodes, c.maxNodes.into());
+    set(&mut l.depth, c.maxDepth.into());
+    set(&mut l.includes, c.maxIncludes.into());
+    set(&mut l.include_depth, c.maxIncludeDepth.into());
+    set(&mut l.selector_parts, c.maxSelectorParts.into());
+    if c.maxImagePixels != 0 {
+        l.image_pixels = c.maxImagePixels;
+    }
+    if c.maxDecodedBytes != 0 {
+        l.decoded_bytes = c.maxDecodedBytes;
+    }
+    Ok(policy)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadDocument(context: RfContext, container: RfNode, pInfo: *const RfDocumentInfo) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pInfo.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let info = unsafe { &*pInfo };
+        if info.sType != RF_STRUCTURE_TYPE_DOCUMENT_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfLoadDocument: sType must be RF_STRUCTURE_TYPE_DOCUMENT_INFO");
+        }
+        if info.pData.is_null() && info.dataLength > 0 {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let policy = match unsafe { document_policy(info.pPolicy) } {
+            Ok(p) => p,
+            Err(e) => return fail(RF_ERROR_INVALID_ARGUMENT, e),
+        };
+        let data = if info.dataLength == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(info.pData, info.dataLength) } };
+        let Some(base) = (unsafe { str_arg(info.base, info.baseLength) }) else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfLoadDocument: base is not UTF-8") };
+        let text = || std::str::from_utf8(data).map_err(|_| fail(RF_ERROR_INVALID_ARGUMENT, "rfLoadDocument: pData is not UTF-8"));
+        let source = match info.sourceType {
+            RF_DOCUMENT_SOURCE_MARKUP => match text() {
+                Ok(t) => renderfi::DocumentSource::Markup { text: t, base: (!base.is_empty()).then_some(base) },
+                Err(r) => return r,
+            },
+            RF_DOCUMENT_SOURCE_FILE => match text() {
+                Ok(t) => renderfi::DocumentSource::File(t),
+                Err(r) => return r,
+            },
+            RF_DOCUMENT_SOURCE_BUNDLE => renderfi::DocumentSource::Bundle { bytes: data, entry: base },
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfLoadDocument: unknown sourceType"),
+        };
+        let container = NodeId(container);
+        if ui.context().node(container).is_none() {
+            return RF_ERROR_INVALID_HANDLE;
+        }
+        match ui.load_document(container, source, &policy) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(RF_ERROR_PARSE, e),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfUnloadDocument(context: RfContext, container: RfNode) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if ui.document_policy(NodeId(container)).is_none() {
+            return RF_EMPTY;
+        }
+        ui.unload_document(NodeId(container));
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetDocument(context: RfContext, node: RfNode, pContainer: *mut RfNode) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pContainer.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let found = ui.document_of(NodeId(node));
+        unsafe { *pContainer = found.map_or(0, |n| n.0) };
+        if found.is_some() { RF_SUCCESS } else { RF_EMPTY }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetAssetDirectory(context: RfContext, path: *const c_char, pathLength: usize) -> RfResult {
     unsafe {
         two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| {

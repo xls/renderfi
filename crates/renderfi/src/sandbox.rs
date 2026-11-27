@@ -707,6 +707,11 @@ impl Ui {
         std::mem::take(&mut self.sandbox.blocked)
     }
 
+    /// The same list, left in place (for tools that only look).
+    pub fn blocked_actions(&self) -> &[BlockedAction] {
+        &self.sandbox.blocked
+    }
+
     /// Drop the actions of documents that their policy does not list.
     pub(crate) fn filter_actions(&mut self, actions: &mut Vec<Action>) {
         if !self.sandbox.active() || actions.is_empty() {

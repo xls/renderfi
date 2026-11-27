@@ -682,3 +682,15 @@ fn the_badge_marks_the_document() {
     assert_eq!(s.pixel(299, 199), 0xFFD9_7706);
     assert_eq!(s.pixel(297, 101), 0xFFD9_7706, "the label's background, top right");
 }
+
+#[test]
+fn selector_searches_of_the_app_skip_documents() {
+    let (mut ui, frame) = app();
+    ui.load_document(frame, markup(r#"<box id="title" class="heading"><text class="heading">x</text></box>"#), &DocumentPolicy::untrusted()).unwrap();
+    ui.update(400.0, 300.0);
+    let title = ui.find("title").unwrap();
+    assert_eq!(ui.select(".heading").unwrap(), [title]);
+    assert_eq!(ui.select("#title").unwrap(), [title]);
+    // inside the document, when asked for
+    assert_eq!(ui.select_in(Some(frame), ".heading", usize::MAX).unwrap().len(), 2);
+}

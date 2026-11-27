@@ -46,6 +46,8 @@ template <> inline RfContextCreateInfo init<RfContextCreateInfo>() { RfContextCr
 template <> inline RfTypeInfo init<RfTypeInfo>() { RfTypeInfo v{}; v.sType = RF_STRUCTURE_TYPE_TYPE_INFO; return v; }
 template <> inline RfPropertyInfo init<RfPropertyInfo>() { RfPropertyInfo v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO; return v; }
 template <> inline RfRenderToPngInfo init<RfRenderToPngInfo>() { RfRenderToPngInfo v{}; v.sType = RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO; return v; }
+template <> inline RfDocumentPolicy init<RfDocumentPolicy>() { RfDocumentPolicy v{}; v.sType = RF_STRUCTURE_TYPE_DOCUMENT_POLICY; return v; }
+template <> inline RfDocumentInfo init<RfDocumentInfo>() { RfDocumentInfo v{}; v.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO; return v; }
 template <> inline RfNodeBox init<RfNodeBox>() { RfNodeBox v{}; v.sType = RF_STRUCTURE_TYPE_NODE_BOX; return v; }
 template <> inline RfEventInfo init<RfEventInfo>() { RfEventInfo v{}; v.sType = RF_STRUCTURE_TYPE_EVENT_INFO; return v; }
 template <> inline RfCommand init<RfCommand>() { RfCommand v{}; v.sType = RF_STRUCTURE_TYPE_COMMAND; return v; }
@@ -131,6 +133,14 @@ public:
     RfResult setLanguageText(std::string_view code, std::string_view table) { return check(ctx_, rfSetLanguageText(ctx_, code.data(), code.size(), table.data(), table.size()), "rfSetLanguageText"); }
     /// Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.
     RfResult setAssetBundle(const uint8_t* pBytes, size_t byteCount) { return check(ctx_, rfSetAssetBundle(ctx_, pBytes, byteCount), "rfSetAssetBundle"); }
+    /// Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken.
+    RfResult setAssetBundleSigned(const uint8_t* pBytes, size_t byteCount, const uint8_t* pPublicKey) { return check(ctx_, rfSetAssetBundleSigned(ctx_, pBytes, byteCount, pPublicKey), "rfSetAssetBundleSigned"); }
+    /// Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md.
+    RfResult loadDocument(RfNode container, const RfDocumentInfo* pInfo) { return check(ctx_, rfLoadDocument(ctx_, container, pInfo), "rfLoadDocument"); }
+    /// Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document.
+    RfResult unloadDocument(RfNode container) { return check(ctx_, rfUnloadDocument(ctx_, container), "rfUnloadDocument"); }
+    /// The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node.
+    RfNode getDocument(RfNode node) { RfNode pContainer{}; check(ctx_, rfGetDocument(ctx_, node, &pContainer), "rfGetDocument"); return pContainer; }
     /// Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.
     RfResult setAssetDirectory(std::string_view path) { return check(ctx_, rfSetAssetDirectory(ctx_, path.data(), path.size()), "rfSetAssetDirectory"); }
     /// Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.

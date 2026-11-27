@@ -45,7 +45,7 @@
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
 
-api renderfi 0.2.4
+api renderfi 0.2.5
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
@@ -110,6 +110,8 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_WINDOW_STATE 27 ""
   RF_STRUCTURE_TYPE_APP_EVENT 28 ""
   RF_STRUCTURE_TYPE_FILE_DIALOG_INFO 29 ""
+  RF_STRUCTURE_TYPE_DOCUMENT_POLICY 30 ""
+  RF_STRUCTURE_TYPE_DOCUMENT_INFO 31 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -1057,6 +1059,89 @@ fn rfSetAssetBundle -> RfResult thread=owner "Read files (markup, CSS, languages
   in RfContext context ""
   in const uint8_t* pBytes len=byteCount "The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c')."
   in size_t byteCount ""
+end
+
+fn rfSetAssetBundleSigned -> RfResult thread=owner "Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken."
+  in RfContext context ""
+  in const uint8_t* pBytes len=byteCount "The whole signed .rfb file."
+  in size_t byteCount ""
+  in const uint8_t* pPublicKey "The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen')."
+end
+
+# ---- documents that are not trusted (docs/security.md) -------------------------
+
+flags RfDocumentFlags uint32_t "What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags)."
+  RF_DOCUMENT_POPUPS_BIT 1 "Popups of widgets in the document (menus, lists) may leave the container."
+  RF_DOCUMENT_APP_STYLES_BIT 2 "The app's stylesheets also style the document."
+  RF_DOCUMENT_ATTRIBUTE_SELECTORS_BIT 4 "[attr=value] selectors work in the document's CSS."
+  RF_DOCUMENT_ORIGIN_POLICY_BIT 8 "Use the origin policy: files load only from the document's own origin and the origins and schemes listed, never from local files of a remote document. Without it the rules of all markup hold (a remote file loads from its own origin)."
+  RF_DOCUMENT_PRIVATE_HOSTS_BIT 16 "Origin policy: hosts on this computer or the local network may be loaded from."
+  RF_DOCUMENT_CROSS_ORIGIN_INCLUDES_BIT 32 "Origin policy: <include> may load markup from the other listed origins too."
+end
+
+enum RfDocumentSourceType int32_t "What RfDocumentInfo.pData is."
+  RF_DOCUMENT_SOURCE_MARKUP 0 "Markup text (UTF-8). base is the URL or asset path it came from (may be empty: the document then loads no files)."
+  RF_DOCUMENT_SOURCE_FILE 1 "An asset path or a URL (UTF-8). A URL is fetched without blocking; the content appears when it arrives."
+  RF_DOCUMENT_SOURCE_BUNDLE 2 "The bytes of an .rfb archive. base is the markup file in it to show. The document reads its files from the archive only."
+end
+
+struct RfDocumentPolicy stype=RF_STRUCTURE_TYPE_DOCUMENT_POLICY "What a document that is not trusted may do. Zero it and set sType for the strict policy: built-in elements only, no action reaches the app, no data bindings, its CSS styles only itself, default limits. Lists are UTF-8 text with the items separated by spaces."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfDocumentFlags flags ""
+  const char* elements "Element names allowed besides the built-in ones (native widgets, components)."
+  size_t elementsLength ""
+  const char* actions "Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings."
+  size_t actionsLength ""
+  const char* dataPaths "Data paths the document may bind to (a path or a prefix up to a dot)."
+  size_t dataPathsLength ""
+  const char* origins "Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'."
+  size_t originsLength ""
+  const char* schemes "Origin policy: URL schemes that load (empty: https)."
+  size_t schemesLength ""
+  const char* badge "When not empty: a frame around the container with this label, drawn over the document."
+  size_t badgeLength ""
+  const char* capabilities "For script hosts: what a script of this document may use (rfGetDocumentCapabilities)."
+  size_t capabilitiesLength ""
+  const uint8_t* pSignerKey "NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused)."
+  uint64_t maxMarkupBytes "Limits; 0 means the default. Bytes of one markup file (default 1 MiB)."
+  uint64_t maxStylesheetBytes "Bytes of CSS (default 256 KiB)."
+  uint64_t maxImagePixels "Pixels of one image (default 16 million)."
+  uint64_t maxDecodedBytes "Bytes of all decoded images together (default 256 MiB)."
+  uint32_t maxNodes "Nodes of the document (default 10000)."
+  uint32_t maxDepth "Nesting of elements below the container (default 64)."
+  uint32_t maxIncludes "Files <include> may load in all (default 16)."
+  uint32_t maxIncludeDepth "How deep includes nest (default 4)."
+  uint32_t maxSelectorParts "Parts of one CSS selector (default 8)."
+  uint32_t reserved "Set to 0."
+end
+
+struct RfDocumentInfo stype=RF_STRUCTURE_TYPE_DOCUMENT_INFO "What rfLoadDocument loads, and under which policy."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfDocumentSourceType sourceType ""
+  const uint8_t* pData len=dataLength "Markup text, a path or URL, or the bytes of an .rfb archive (see sourceType)."
+  size_t dataLength ""
+  const char* base "MARKUP: the URL or asset path the text came from. BUNDLE: the markup file in the archive. FILE: not used."
+  size_t baseLength ""
+  const RfDocumentPolicy* pPolicy "NULL: the strict policy."
+end
+
+fn rfLoadDocument -> RfResult thread=owner "Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md."
+  in RfContext context ""
+  in RfNode container ""
+  in const RfDocumentInfo* pInfo ""
+end
+
+fn rfUnloadDocument -> RfResult thread=owner "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."
+  in RfContext context ""
+  in RfNode container ""
+end
+
+fn rfGetDocument -> RfResult thread=owner read "The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node."
+  in RfContext context ""
+  in RfNode node ""
+  out RfNode* pContainer ""
 end
 
 fn rfSetAssetDirectory -> RfResult thread=owner "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."

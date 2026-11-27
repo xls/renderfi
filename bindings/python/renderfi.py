@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 4
+RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 5
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch
@@ -76,6 +76,8 @@ RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO = 26
 RF_STRUCTURE_TYPE_WINDOW_STATE = 27
 RF_STRUCTURE_TYPE_APP_EVENT = 28
 RF_STRUCTURE_TYPE_FILE_DIALOG_INFO = 29
+RF_STRUCTURE_TYPE_DOCUMENT_POLICY = 30
+RF_STRUCTURE_TYPE_DOCUMENT_INFO = 31
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -698,6 +700,77 @@ class RfRenderToPngInfo(ctypes.Structure):
         if not args and "sType" not in kwargs:
             self.sType = RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO
 
+RfDocumentFlags = ctypes.c_uint32
+RF_DOCUMENT_POPUPS_BIT = 1
+RF_DOCUMENT_APP_STYLES_BIT = 2
+RF_DOCUMENT_ATTRIBUTE_SELECTORS_BIT = 4
+RF_DOCUMENT_ORIGIN_POLICY_BIT = 8
+RF_DOCUMENT_PRIVATE_HOSTS_BIT = 16
+RF_DOCUMENT_CROSS_ORIGIN_INCLUDES_BIT = 32
+
+RfDocumentSourceType = ctypes.c_int32
+RF_DOCUMENT_SOURCE_MARKUP = 0
+RF_DOCUMENT_SOURCE_FILE = 1
+RF_DOCUMENT_SOURCE_BUNDLE = 2
+
+
+class RfDocumentPolicy(ctypes.Structure):
+    """What a document that is not trusted may do. Zero it and set sType for the strict policy: built-in elements only, no action reaches the app, no data bindings, its CSS styles only itself, default limits. Lists are UTF-8 text with the items separated by spaces."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("flags", RfDocumentFlags),
+        ("elements", ctypes.POINTER(ctypes.c_char)),
+        ("elementsLength", ctypes.c_size_t),
+        ("actions", ctypes.POINTER(ctypes.c_char)),
+        ("actionsLength", ctypes.c_size_t),
+        ("dataPaths", ctypes.POINTER(ctypes.c_char)),
+        ("dataPathsLength", ctypes.c_size_t),
+        ("origins", ctypes.POINTER(ctypes.c_char)),
+        ("originsLength", ctypes.c_size_t),
+        ("schemes", ctypes.POINTER(ctypes.c_char)),
+        ("schemesLength", ctypes.c_size_t),
+        ("badge", ctypes.POINTER(ctypes.c_char)),
+        ("badgeLength", ctypes.c_size_t),
+        ("capabilities", ctypes.POINTER(ctypes.c_char)),
+        ("capabilitiesLength", ctypes.c_size_t),
+        ("pSignerKey", ctypes.POINTER(ctypes.c_uint8)),
+        ("maxMarkupBytes", ctypes.c_uint64),
+        ("maxStylesheetBytes", ctypes.c_uint64),
+        ("maxImagePixels", ctypes.c_uint64),
+        ("maxDecodedBytes", ctypes.c_uint64),
+        ("maxNodes", ctypes.c_uint32),
+        ("maxDepth", ctypes.c_uint32),
+        ("maxIncludes", ctypes.c_uint32),
+        ("maxIncludeDepth", ctypes.c_uint32),
+        ("maxSelectorParts", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_DOCUMENT_POLICY
+
+
+class RfDocumentInfo(ctypes.Structure):
+    """What rfLoadDocument loads, and under which policy."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("sourceType", RfDocumentSourceType),
+        ("pData", ctypes.POINTER(ctypes.c_uint8)),
+        ("dataLength", ctypes.c_size_t),
+        ("base", ctypes.POINTER(ctypes.c_char)),
+        ("baseLength", ctypes.c_size_t),
+        ("pPolicy", ctypes.POINTER(RfDocumentPolicy)),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO
+
 
 class RfNodeBox(ctypes.Structure):
     """Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox."""
@@ -1131,6 +1204,10 @@ _SIGNATURES = {
     "rfSetStylesheet": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetLanguageText": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetAssetBundle": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
+    "rfSetAssetBundleSigned": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8)]),
+    "rfLoadDocument": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfDocumentInfo)]),
+    "rfUnloadDocument": (RfResult, [RfContext, RfNode]),
+    "rfGetDocument": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfNode)]),
     "rfSetAssetDirectory": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfLoadMarkupFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
     "rfLoadComponents": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),

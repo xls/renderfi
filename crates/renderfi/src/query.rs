@@ -18,6 +18,11 @@ impl Ui {
     /// Like `select`, but with a `scope` only its descendants are searched
     /// (`None`: the whole tree, the root included), and at most `limit`
     /// nodes are returned (the walk stops there: `limit` 1 finds the first).
+    ///
+    /// The nodes of a sandboxed document (`load_document`) are found only
+    /// when `scope` is its container or a node inside it: a search of the
+    /// app's tree never returns a node that a document named like one of
+    /// the app's.
     pub fn select_in(&self, scope: Option<NodeId>, selectors: &str, limit: usize) -> Result<Vec<NodeId>, Diagnostic> {
         let list = rf_markup::parse_selectors(selectors)?;
         let start: Vec<NodeId> = match scope {
@@ -45,6 +50,9 @@ impl Ui {
                 if out.len() >= limit {
                     break;
                 }
+            }
+            if self.sandbox.active() && self.sandbox.doc(n).is_some() {
+                continue; // the inside of a sandboxed document
             }
             stack.extend(node.children.iter().rev());
         }
