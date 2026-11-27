@@ -1,0 +1,22 @@
+[package]
+name = "rf-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Audio for renderfi apps: devices (PipeWire, ALSA, WASAPI, CoreAudio, null), a real-time mixer graph, SIMD mixing, meters, a clip player, WAV and FLAC decoders. Optional: the renderfi core does not use it."
+
+[features]
+default = ["rtkit"]
+# Link libasound at build time instead of opening it at run time.
+alsa-linked = []
+# Link libpipewire-0.3 at build time instead of opening it at run time.
+pipewire-linked = []
+# Ask rtkit (over D-Bus) for real-time priority when the process may not
+# raise it itself (Linux, own audio threads only: PipeWire does it itself).
+rtkit = ["dep:rf-dbus"]
+
+[dependencies]
+rf-syslib = { path = "../rf-syslib" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rf-dbus = { path = "../rf-dbus", optional = true }

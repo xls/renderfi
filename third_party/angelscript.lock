@@ -1,0 +1,10 @@
+# The AngelScript version the example script host (examples/angelscript) builds
+# with. Nothing in renderfi itself uses it. scripts/bootstrap_angelscript.sh
+# downloads the official SDK zip, checks its SHA-256 and unpacks it into
+# third_party/angelscript (git-ignored). To update, change the three lines and
+# run the script again.
+# License: zlib (AngelCode Scripting Library, Copyright (c) 2003-2026 Andreas
+# Jonsson); the text is in sdk/docs/manual/doc_license.html of the zip.
+url = https://www.angelcode.com/angelscript/sdk/files/angelscript_2.39.0.zip
+version = 2.39.0
+sha256 = f029bea4e52c360c750d3a805b80f9317d177241fadbc8f93845e38355d11287
