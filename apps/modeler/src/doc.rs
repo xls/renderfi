@@ -230,9 +230,19 @@ struct Grab {
     /// Object mode: the object, its world matrix at the start, the
     /// inverse of its parent's world matrix.
     objects: Vec<(ObjectId, Mat4, Mat4)>,
-    /// Edit mode: the object, the vertices, their positions at the start,
-    /// the object's world matrix and its inverse.
-    verts: Option<(ObjectId, Vec<u32>, Vec<Vec3>, Mat4, Mat4)>,
+    /// Edit mode: the vertices that move.
+    verts: Option<GrabVerts>,
+}
+
+/// The vertices a grab moves in edit mode.
+struct GrabVerts {
+    object: ObjectId,
+    verts: Vec<u32>,
+    /// Their positions when the grab began.
+    start: Vec<Vec3>,
+    /// The object's world matrix and its inverse.
+    world: Mat4,
+    inverse: Mat4,
 }
 
 /// A tool with an amount set by the pointer (inset, bevel): the mesh and
@@ -490,11 +500,6 @@ impl Doc {
         self.touch();
     }
 
-    /// Copy the selected objects as one undo step.
-    pub fn duplicate_objects(&mut self) {
-        self.edit("undo.duplicate", Doc::copy_objects);
-    }
-
     /// Smooth or flat normals for the selected objects.
     pub fn set_smooth(&mut self, smooth: bool) {
         self.edit("undo.shade", |d| {
@@ -669,16 +674,19 @@ impl Doc {
                 return None;
             }
             let world = self.state.scene.world_matrix(id);
+            let source = self.state.scene.get(id)?.mesh.clone()?;
             let cache = self.caches.get_mut(&id)?;
             let mesh = cache.face_ids.get_or_insert_with(|| {
-                // flat triangles: every vertex belongs to one face
-                let mut colors = vec![0; cache.solid.positions.len()];
-                for (t, face) in cache.tri_face.iter().enumerate() {
-                    for &v in &cache.solid.indices[t * 3..t * 3 + 3] {
+                // flat triangles, also for a smooth object: every vertex
+                // belongs to one face, so a face is one flat color
+                let tris = source.triangulate(false);
+                let mut colors = vec![0; tris.positions.len()];
+                for (t, face) in tris.tri_face.iter().enumerate() {
+                    for &v in &tris.indices[t * 3..t * 3 + 3] {
                         colors[v as usize] = shading::id_color(*face);
                     }
                 }
-                Arc::new(DrawMesh { positions: cache.solid.positions.clone(), colors, indices: cache.solid.indices.clone(), ..DrawMesh::default() })
+                Arc::new(DrawMesh { positions: tris.positions, colors, indices: tris.indices, ..DrawMesh::default() })
             });
             shading::id_mesh(&mut scene, mesh, world.0, 0xFFFF_FFFF);
             return Some((scene, IdMap::Faces));
@@ -932,7 +940,7 @@ impl Doc {
                 let m = scene.world_matrix(a);
                 [0, 1, 2].map(|i| m.column(i).normalize())
             }
-            _ => [Vec3::X, Vec3::Y, Vec3::Z],
+            _ => Frame::global(pivot).axes,
         };
         Some(Frame { pivot, axes })
     }
@@ -950,7 +958,7 @@ impl Doc {
                 let verts = self.state.sel.touched_verts(mesh, self.state.elem).to_vec();
                 let world = scene.world_matrix(id);
                 let start = tools::read_positions(mesh, &verts);
-                Grab { objects: Vec::new(), verts: Some((id, verts, start, world, world.inverse().unwrap_or(Mat4::IDENTITY))) }
+                Grab { objects: Vec::new(), verts: Some(GrabVerts { object: id, verts, start, world, inverse: world.inverse().unwrap_or(Mat4::IDENTITY) }) }
             }
             None => {
                 // a selected child of a selected object moves with its parent
@@ -972,11 +980,11 @@ impl Doc {
     /// from where it began.
     pub fn apply_grab(&mut self, delta: &Delta, frame: &Frame) {
         let Some(grab) = self.grab.take() else { return };
-        if let Some((id, verts, start, world, inverse)) = &grab.verts {
-            let m = *inverse * delta.matrix(frame, frame.pivot) * *world;
-            let moved: Vec<Vec3> = start.iter().map(|p| m.transform_point(*p)).collect();
-            if let Some(mesh) = self.mesh_mut(*id) {
-                tools::write_positions(mesh, verts, &moved);
+        if let Some(g) = &grab.verts {
+            let m = g.inverse * delta.matrix(frame, frame.pivot) * g.world;
+            let moved: Vec<Vec3> = g.start.iter().map(|p| m.transform_point(*p)).collect();
+            if let Some(mesh) = self.mesh_mut(g.object) {
+                tools::write_positions(mesh, &g.verts, &moved);
             }
         }
         let individual = self.settings.pivot == Pivot::Individual;
@@ -996,7 +1004,7 @@ impl Doc {
     pub fn snap_point(&self, view: &View, x: f32, y: f32, radius: f32) -> Option<Vec3> {
         let scene = &self.state.scene;
         let grab = self.grab.as_ref()?;
-        let moving: Option<(ObjectId, BTreeSet<u32>)> = grab.verts.as_ref().map(|(id, verts, ..)| (*id, verts.iter().copied().collect()));
+        let moving: Option<(ObjectId, BTreeSet<u32>)> = grab.verts.as_ref().map(|g| (g.object, g.verts.iter().copied().collect()));
         let mut best: Option<(f32, Vec3)> = None;
         for (id, world) in scene.world_matrices() {
             let Some(o) = scene.get(id) else { continue };

@@ -26,6 +26,9 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Printing (portal, Win32 print, NSPrintOperation) | later |
 | Power, battery, network state, idle/lock events | later |
 | Screen-reader bridges: AT-SPI (Linux) | done |
+| Pointer lock with relative motion (`set_pointer_lock`, `PointerDelta`, `PointerLockChanged`): Wayland, X11, Windows, macOS, headless | done on Linux; Windows and macOS type-checked |
+| Pinch events (`Event::Pinch`) on Linux: Wayland pointer gestures, X11 XInput2 gestures (macOS sends them) | planned (open gap) |
+| Number pad keys without NumLock: the modeler's number pad views (1, 3, 5, 7, `.`) need NumLock on | planned (open gap) |
 | Screen-reader bridges: UI Automation (Windows), NSAccessibility (macOS) | planned |
 
 ## 2. Rendering and text
@@ -47,6 +50,11 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Video playback (OS decoders: VA-API/GStreamer via syslib, Media Foundation, AVFoundation) | later |
 | Audio output (PipeWire/ALSA, WASAPI, CoreAudio) | later |
 | PDF viewing (render pages to images) | later |
+| 3D draw styles in `Scene3d` (shades, lines, points, cull, depth, bias, outline) on the CPU, Vulkan, D3D12 and Metal | done (D3D12 and Metal type-checked) |
+| `Camera::project`, `unproject`, `ray`, `world_per_pixel`; `Anchor3d` (a UI node at a 3D point) | done |
+| One-sample scenes (`Scene3d::samples`) and reading target pixels back without waiting (`request_target_pixels`, `take_target_pixels`) | done on Vulkan |
+| Base color textures in `Scene3d` (`draw_textured`) | done on the CPU and Vulkan |
+| Textures and target pixel readback on D3D12 and Metal | planned (open gap: nobody could run the code) |
 
 ## 3. Widgets and app framework
 
@@ -67,6 +75,8 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Charts (line, bar, area, scatter, pie on canvas; large data downsampling) | planned |
 | Spell checking (Hunspell via syslib, Windows spell checker, NSSpellChecker) | later |
 | Virtual keyboard support on touch screens; touch gestures (pinch, pan, long press) | later |
+| The modeler (`apps/modeler`) as a working 3D modeler in app code: mesh crate, `<viewport-3d>` widget, shading modes, picking (CPU, and hover on the GPU), gizmo, edit tools, OBJ and glTF import, keyframes, undo by snapshot; guide page `custom-widgets-modeler.md` | done |
+| Modeler: glTF export (Export writes OBJ only) | planned (open gap) |
 
 ## 4. Tools
 

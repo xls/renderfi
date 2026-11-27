@@ -155,11 +155,6 @@ fn poly(points: &[(f32, f32)], close: bool) -> Vec<PathVerb> {
 }
 
 impl Viewport {
-    /// The name of the view's image and render target.
-    pub fn image(&self) -> &str {
-        &self.name
-    }
-
     fn camera(&self, cx: &WidgetCx) -> Camera {
         let s = cx.size();
         self.cam.camera(s.width, s.height)
@@ -372,10 +367,6 @@ impl Viewport {
             self.cam.look(dx, dy);
             cx.request_repaint();
         }
-    }
-
-    pub fn flying(&self) -> bool {
-        self.fly.is_some()
     }
 
     /// End fly mode (the app unlocked the pointer, or the system did).
@@ -686,13 +677,14 @@ impl Viewport {
     pub fn key(&mut self, cx: &mut WidgetCx, key: &Key, mods: Modifiers, pressed: bool) -> bool {
         // fly mode: W A S D Q E move while held
         if let Some((keys, _)) = &mut self.fly {
+            // (Shift or Caps Lock give capital letters)
             let bit = match key {
-                Key::Char('w') => 1,
-                Key::Char('s') => 2,
-                Key::Char('a') => 4,
-                Key::Char('d') => 8,
-                Key::Char('q') => 16,
-                Key::Char('e') => 32,
+                Key::Char('w' | 'W') => 1,
+                Key::Char('s' | 'S') => 2,
+                Key::Char('a' | 'A') => 4,
+                Key::Char('d' | 'D') => 8,
+                Key::Char('q' | 'Q') => 16,
+                Key::Char('e' | 'E') => 32,
                 Key::Escape | Key::Enter if pressed => {
                     self.stop_flying(cx);
                     return true;
@@ -711,7 +703,7 @@ impl Viewport {
             _ => None,
         };
         if self.pie.is_some() {
-            let pick = ch.and_then(|c| c.to_digit(10)).and_then(|d| Shading::ALL.get(d as usize - 1).copied());
+            let pick = ch.and_then(|c| c.to_digit(10)).and_then(|d| Shading::ALL.get((d as usize).checked_sub(1)?).copied());
             if let Some(s) = pick.or_else(|| self.pie_item(self.pointer.0, self.pointer.1).filter(|_| *key == Key::Enter)) {
                 self.set_shading(cx, s);
             }

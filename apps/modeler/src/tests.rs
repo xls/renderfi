@@ -579,3 +579,138 @@ fn the_id_picture_on_the_gpu_picks_what_the_ray_cast_picks() {
         assert!(checked > 2000 && hits > 100, "{checked} points, {hits} on an object");
     }
 }
+
+/// Numbers for docs/DESIGN.md: a scene of about 100 000 triangles on the
+/// GPU. `cargo test --release -p modeler numbers -- --ignored --nocapture`
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore]
+fn numbers() {
+    use std::time::Instant;
+    let Ok(mut gpu) = rf_app::GpuRenderer::new(&rf_app::GpuOptions::default()) else {
+        eprintln!("SKIPPED: no GPU");
+        return;
+    };
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let mut doc = Doc::new();
+    doc.state.scene.cursor = Vec3::new(0.0, 1.0, 0.0);
+    let dense = doc.add(doc::Primitive::Dense);
+    let tris = doc.scene().get(dense).unwrap().mesh.as_ref().unwrap().stats().tris;
+    // larger than the cube, so all of it shows
+    doc.state.scene.get_mut(dense).unwrap().transform.scale = Vec3::splat(2.2);
+    doc.outbox.clear();
+    let mut t = T::with(doc);
+    let node = t.view("view-persp");
+    // one frame as the app draws it: the views that changed, then the UI
+    let frame = |t: &mut T, gpu: &mut rf_app::GpuRenderer| {
+        let t0 = Instant::now();
+        t.app.views.pick(&mut t.ui, 1.0, gpu);
+        t.app.views.update(&mut t.ui, 1.0, Some(&mut *gpu));
+        let (list, fonts) = t.ui.prepare_frame(W, H);
+        gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).unwrap();
+        t0.elapsed().as_secs_f64() * 1e3
+    };
+    for _ in 0..5 {
+        frame(&mut t, &mut gpu); // uploads
+    }
+    for (name, key) in [("solid", '2'), ("material", '3'), ("wireframe", '1'), ("x-ray", '4')] {
+        let p = t.at("view-persp", CUBE);
+        t.move_to(p);
+        t.ch(key);
+        frame(&mut t, &mut gpu);
+        let times = (0..120)
+            .map(|_| {
+                t.ui.with_native::<Viewport, _>(node, |v, cx| v.touch_orbit(cx, 3.0, 1.0));
+                frame(&mut t, &mut gpu)
+            })
+            .collect();
+        let ms = median(times);
+        eprintln!("orbit, {tris} triangles, {name}: {ms:.2} ms per frame ({:.0} fps), 1600x1000 window, one view redrawn", 1000.0 / ms);
+    }
+    t.ch('2');
+    // a gizmo drag of the dense object: frames, and how much layout ran
+    let (from, to) = (t.at("view-front", CUBE + Vec3::X * 0.6), t.at("view-front", CUBE + Vec3::X * 2.6));
+    t.move_to(from);
+    t.press(from, PointerButton::Primary, NONE);
+    let mut relayout = 0;
+    let times = (1..=60)
+        .map(|i| {
+            let f = i as f32 / 60.0;
+            t.input(Input::PointerMove { x: from.0 + (to.0 - from.0) * f, y: from.1 + (to.1 - from.1) * f });
+            relayout += t.ui.stats().relayout as usize;
+            frame(&mut t, &mut gpu)
+        })
+        .collect();
+    t.release(to, PointerButton::Primary);
+    eprintln!("gizmo drag of the object (all four views redrawn): {:.2} ms per frame, nodes laid out again during the drag: {relayout}", median(times));
+    // picking on the CPU
+    let view = {
+        let (size, cam) = t.ui.with_native::<Viewport, _>(node, |v, cx| (cx.size(), v.cam)).unwrap();
+        let (v, p) = cam.matrices(size.width / size.height);
+        mesh::pick::View::new(p * v, size.width, size.height)
+    };
+    let t0 = Instant::now();
+    t.doc().bvh(dense);
+    eprintln!("BVH of {tris} triangles: {:.1} ms (once per mesh change, at the first pick)", t0.elapsed().as_secs_f64() * 1e3);
+    let time = |t: &mut T, n: usize, xray: bool| {
+        let t0 = Instant::now();
+        for i in 0..n {
+            std::hint::black_box(t.doc().pick(&view, 200.0 + (i % 200) as f32, 100.0 + (i % 90) as f32, xray));
+        }
+        t0.elapsed().as_secs_f64() * 1e6 / n as f64
+    };
+    eprintln!("pick an object (ray against the BVH): {:.2} us", time(&mut t, 2000, false));
+    {
+        let mut d = t.doc();
+        d.state.scene.select(dense, false);
+        d.set_mode(Mode::Edit);
+    }
+    for (name, elem) in [("vertex", SelectMode::Vert), ("edge", SelectMode::Edge), ("face", SelectMode::Face)] {
+        t.doc().set_elem(elem);
+        eprintln!("pick a {name} of {tris} triangles: {:.1} us", time(&mut t, 200, false));
+    }
+    // edit mode overlays: every edge and a dot for every vertex
+    t.doc().set_elem(SelectMode::Vert);
+    let verts = t.doc().scene().get(dense).unwrap().mesh.as_ref().unwrap().vertex_count();
+    for _ in 0..3 {
+        frame(&mut t, &mut gpu);
+    }
+    let times = (0..120)
+        .map(|_| {
+            t.ui.with_native::<Viewport, _>(node, |v, cx| v.touch_orbit(cx, 3.0, 1.0));
+            frame(&mut t, &mut gpu)
+        })
+        .collect();
+    let ms = median(times);
+    eprintln!("orbit in edit mode, {verts} vertex dots and all edges as lines: {ms:.2} ms per frame ({:.0} fps)", 1000.0 / ms);
+    // the hover pick on the GPU: from the request to the answer
+    // (the drag above moved the dense sphere: point at where it is now)
+    let center = t.doc().scene().world_matrix(dense).transform_point(Vec3::ZERO);
+    let p = t.at("view-persp", center);
+    t.doc().set_elem(SelectMode::Face);
+    let mut frames = Vec::new();
+    let mut micros = Vec::new();
+    for i in 0..40 {
+        t.move_to((p.0 + 1.0 + (i % 7) as f32, p.1 + 1.0 + (i % 5) as f32));
+        let t0 = Instant::now();
+        t.app.views.pick(&mut t.ui, 1.0, &mut gpu); // sends the read
+        // the frame that carries the read
+        let (list, fonts) = t.ui.prepare_frame(W, H);
+        gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).unwrap();
+        // ask for the answer as a later frame would (here: at once, again and again)
+        let mut n = 0;
+        while t.doc().hover == crate::doc::Hover::None && n < 2000 {
+            std::thread::sleep(std::time::Duration::from_micros(20));
+            t.app.views.pick(&mut t.ui, 1.0, &mut gpu);
+            n += 1;
+        }
+        assert!(n < 2000, "the answer never came");
+        frames.push(n as f64);
+        micros.push(t0.elapsed().as_secs_f64() * 1e6);
+        t.doc().set_hover(crate::doc::Hover::None);
+    }
+    eprintln!("hover pick on the GPU (id picture, one pixel read back): the answer is there {:.0} us after the request (the frame's own work is in it; asked {:.0} time(s)); nothing waits", median(micros), median(frames));
+}

@@ -54,10 +54,6 @@ impl Frame {
     pub fn global(pivot: Vec3) -> Frame {
         Frame { pivot, axes: [Vec3::X, Vec3::Y, Vec3::Z] }
     }
-
-    pub fn rotated(pivot: Vec3, rotation: Quat) -> Frame {
-        Frame { pivot, axes: [rotation.rotate(Vec3::X), rotation.rotate(Vec3::Y), rotation.rotate(Vec3::Z)] }
-    }
 }
 
 /// Snapping. Holding Ctrl flips `on` for the time it is held.
@@ -102,15 +98,6 @@ impl Delta {
                 let basis = Mat4([x.x, x.y, x.z, 0.0, y.x, y.y, y.z, 0.0, z.x, z.y, z.z, 0.0, 0.0, 0.0, 0.0, 1.0]);
                 about(basis * Mat4::scale(s) * basis.transpose())
             }
-        }
-    }
-
-    /// True when the change does nothing.
-    pub fn is_identity(&self) -> bool {
-        match *self {
-            Delta::Move(v) => v == Vec3::ZERO,
-            Delta::Rotate { angle, .. } => angle == 0.0,
-            Delta::Scale(s) => s == Vec3::ONE,
         }
     }
 
@@ -687,7 +674,8 @@ mod tests {
         let m = Delta::Rotate { axis: Vec3::Z, angle: std::f32::consts::FRAC_PI_2 }.matrix(&frame, frame.pivot);
         assert!(close(m.transform_point(Vec3::new(2.0, 1.0, 0.0)), Vec3::new(1.0, 2.0, 0.0), 1e-5));
         // a scale along the axes of a turned frame
-        let turned = Frame::rotated(Vec3::ZERO, Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_4));
+        let quarter = Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_4);
+        let turned = Frame { pivot: Vec3::ZERO, axes: [Vec3::X, Vec3::Y, Vec3::Z].map(|a| quarter.rotate(a)) };
         let m = Delta::Scale(Vec3::new(2.0, 1.0, 1.0)).matrix(&turned, Vec3::ZERO);
         let along = turned.axes[0];
         assert!(close(m.transform_point(along), along * 2.0, 1e-5));

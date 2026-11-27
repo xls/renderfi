@@ -1441,6 +1441,77 @@ so the UI does not care where the pixels come from.
   When it gets one, the callback will be a function pointer plus user
   data, with one pass struct per backend.
 
+### 4.0.1 The modeler app
+
+`apps/modeler` is a small 3D modeler written as app code on the public
+API. It is the proof that the framework needs no "3D viewport widget":
+the parts are enough. The guide walks through it
+(`docs/guide/custom-widgets-modeler.md`).
+
+- **In the framework** (general, nothing knows a modeler): render targets
+  and `Scene3d` with its draw styles on every backend and on the CPU;
+  `Camera` (project, unproject, ray, world units per pixel) and
+  `Anchor3d`; native widgets with the `Painter`, pointer capture and
+  actions; pointer lock in rf-platform; reading target pixels back; the
+  undo stack (rf-app-kit), the timeline, the tree view, the property grid
+  and the asset loader.
+- **In the app**: the mesh crate (`apps/modeler/crates/mesh`: polygon
+  mesh, edit tools, BVH, picking, scene, OBJ and glTF; it does not use
+  renderfi), the document (`doc.rs`), the `<viewport-3d>` native widget
+  (`viewport.rs`), the camera (`nav.rs`), the shading modes as draws
+  (`shading.rs`), the gizmo (`gizmo.rs`, written to be reused: it needs a
+  camera, a frame and a painter), the panels, files and keyframes.
+- **One widget per view.** The widget says what to draw (`take_scene`)
+  and the app fills a render target or CPU pixels (`views.rs`), only for
+  a view whose document revision, camera, size or mode changed. Overlays
+  (gizmo, rubber band, axis widget, pie menu) are painted in screen space
+  over the picture: a change is a repaint of one widget and never a
+  layout.
+- **Undo by snapshot.** `State` (scene, mode, selection) is cheap to
+  clone, because meshes and textures sit behind `Arc`. An edit is
+  `begin_edit`, changes, then `commit` (one `Step` with the state before
+  and after, into the document's outbox) or `cancel`. The app records
+  each step as a `DocStep` command of the one `UndoStack` that also holds
+  timeline edits and widget values. A drag is one step. A step costs the
+  meshes the two states do not share. We chose snapshots over one command
+  type per tool: a new tool needs no undo code, and a wrong undo is not
+  possible.
+- **Draw caches.** The document keeps the draw data of each object
+  (triangles, edge lines, the outline mesh, the BVH, the id mesh of the
+  faces) and makes it again only when that object's mesh changed (the key
+  is the mesh pointer, a counter and the normals mode). The edit mode
+  overlays are made again when the selection changed. A camera move or an
+  object move makes nothing new. The BVH is built at the first pick after
+  a change.
+- **Picking.** Clicks, box and lasso use the CPU (a ray against the BVH;
+  vertices and edges by distance on screen): the answer is needed at
+  once. The hover highlight reads one pixel of an id picture on the GPU
+  when the backend can read targets back (Vulkan), one frame late, and
+  falls back to the ray cast elsewhere.
+- **The document is `Arc<Mutex<Doc>>`**, because a native widget must be
+  `Send`. The lock is never contended. The rule: never hold it across a
+  call that runs widget code (`input`, `update`, rendering,
+  `with_native`).
+- **Keys** go to the view under the pointer, not to the focused node: the
+  app routes them with `with_native` before it gives them to the UI.
+
+Measured numbers (the test `numbers` in `apps/modeler/src/tests.rs`):
+
+**Measured** (release build, Radeon 8060S with RADV, Vulkan, a 1600 x 1000 window, the test `numbers` in apps/modeler/src/tests.rs: `cargo test --release -p modeler numbers -- --ignored --nocapture`; a frame is everything from the scene of the view to the GPU being done with the whole window):
+
+| What | Time |
+|---|---|
+| Orbit around a mesh of 100 480 triangles, solid | 0.73 ms per frame (about 1350 frames per second) |
+| The same in material, wireframe (100k edges as lines), x-ray | 0.67 ms, 0.63 ms, 0.68 ms |
+| Orbit in edit mode: 50 242 vertex dots and every edge as a line (one draw call each) | 0.66 ms per frame |
+| Drag the gizmo of that object: all four views draw again | 1.69 ms per frame; 0 nodes are laid out again |
+| Pick an object (a ray against the BVH) | 0.35 us |
+| Pick a face, an edge, a vertex of the 100k mesh on the CPU | 0.3 us, 198 us, 225 us |
+| Build the BVH of the 100k mesh (once per mesh change, at the first pick) | 26 ms |
+| Hover pick on the GPU: an id picture, one pixel read back | the answer is there 0.5 ms after the request, with the next frame; nothing waits |
+
+A drag of vertices in edit mode makes the mesh's draw data again in every frame (triangles, edge lines, dots). This is not measured here and is the cost to cut next (`TriBuffers::update_positions` in the mesh crate is there for it).
+
 ### 4.1 fatmap API v2 (planned)
 
 fatmap's engine (span rasterizer, fused pipeline, strip and tile parallelism,

@@ -83,6 +83,9 @@ mod guide_trouble;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_widgets.rs"]
 mod guide_widgets;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_view3d.rs"]
+mod guide_view3d;
 
 // ---- the examples run ----------------------------------------------------------
 
@@ -165,6 +168,10 @@ fn example_tree() {
 #[test]
 fn example_trouble() {
     guide_trouble::main();
+}
+#[test]
+fn example_view3d() {
+    guide_view3d::main();
 }
 
 // ---- reading the guide -----------------------------------------------------------

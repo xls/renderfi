@@ -299,6 +299,7 @@ pub fn origin(scene: &mut Scene3d, dot: &Arc<Mesh>, model: Mat4, look: &ViewLook
 // later, without waiting. What is in front wins by the depth test, as in
 // the picture the user sees.
 
+// region: id-colors
 /// An empty id picture for a view.
 pub fn begin_ids(view: Mat4, projection: Mat4) -> Scene3d {
     let mut scene = Scene3d::new(0xFF00_0000, view, projection);
@@ -321,6 +322,7 @@ pub fn id_of(pixel: u32) -> Option<u32> {
 pub fn id_mesh(scene: &mut Scene3d, mesh: &Arc<Mesh>, model: Mat4, color: u32) {
     scene.draw(mesh, model, color, DrawStyle::flat());
 }
+// endregion
 
 /// The mesh of [`origin`]: one point.
 pub fn dot_mesh() -> Mesh {

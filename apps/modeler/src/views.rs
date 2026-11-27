@@ -69,6 +69,7 @@ impl Views {
     /// reads the pixel under the pointer; the answer comes with a later
     /// frame, so nothing waits. True when a read was sent: the frame that
     /// carries it must be drawn. Call it before `update`.
+    // region: views-pick
     pub fn pick<R: RenderTargets>(&mut self, ui: &mut Ui, scale: f32, gpu: &mut R) -> bool {
         let nodes = Views::nodes(ui);
         for read in gpu.take_target_pixels() {
@@ -96,4 +97,5 @@ impl Views {
         self.asked = true;
         sent
     }
+    // endregion
 }
