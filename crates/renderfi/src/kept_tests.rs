@@ -175,15 +175,24 @@ fn check(ui: &mut Ui, what: &str) {
             break;
         }
     }
-    let kept = ui.display_list().flatten();
+    // (the cache number of a layer counts its recordings, not what it shows)
+    let no_cache = |mut list: rf_render::DisplayList| {
+        for c in &mut list.cmds {
+            if let rf_render::Cmd::PushLayer(layer) = c {
+                layer.cache = None;
+            }
+        }
+        list
+    };
+    let kept = no_cache(ui.display_list().flatten());
     // (the flat list still shares what native widgets and canvases drew)
-    let flat = ui.flat_display_list().flatten();
+    let flat = no_cache(ui.flat_display_list().flatten());
     if kept != flat {
         let at = kept.cmds.iter().zip(&flat.cmds).position(|(a, b)| a != b).unwrap_or(kept.len().min(flat.len()));
         panic!("{what}: the kept list differs at command {at} of {} (flat: {})\n kept: {:?}\n flat: {:?}", kept.len(), flat.len(), kept.cmds.get(at), flat.cmds.get(at));
     }
     // and the flat build left the frame's own list alone
-    assert!(ui.display_list().flatten() == flat, "{what}: the list changed without a change");
+    assert!(no_cache(ui.display_list().flatten()) == flat, "{what}: the list changed without a change");
 }
 
 #[test]
