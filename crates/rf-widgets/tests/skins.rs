@@ -7,7 +7,7 @@
 mod demo;
 
 use demo::{Gallery, SIZE, node};
-use renderfi::{Input, Key, Modifiers, Ui, Value};
+use renderfi::{Input, Key, Modifiers, PointerButton, Ui, Value};
 use rf_testkit::Golden;
 use rf_widgets::skin::{self, Scheme, Skin};
 use std::path::PathBuf;
@@ -310,4 +310,124 @@ fn a_component_is_the_template_of_a_part() {
     assert!(rf_widgets::slider::value(&ui, slider) > 8.0);
     let _ = ui.render(300, 100, 1.0);
     assert!(ui.take_warnings().is_empty());
+}
+
+/// The contrast every text of a skin must have: 3:1 (WCAG AA for large
+/// text and for controls). Accent buttons with white text are often a
+/// little under 4.5:1 (the blue of the default look is 3.2:1), so body
+/// text is held to 3:1 as well.
+const READABLE: rf_testkit::Contrast = rf_testkit::Contrast { body: 3.0, large: 3.0, large_size: 24.0, faded: 0.6 };
+
+/// Low-contrast texts now, as lines `what: problem`, added to `bad` once each.
+fn contrast(ui: &mut Ui, what: &str, bad: &mut Vec<String>) {
+    for l in rf_testkit::low_contrast(ui, READABLE) {
+        let line = format!("{what}: {l}");
+        if !bad.contains(&line) {
+            bad.push(line);
+        }
+    }
+}
+
+/// The shown texts below `below` that a user can point at: something
+/// above them takes clicks or the focus. Not the skin switches.
+fn text_targets(ui: &Ui, below: renderfi::NodeId) -> Vec<renderfi::NodeId> {
+    let ctx = ui.context();
+    let skip: Vec<_> = ["skin", "dark"].iter().filter_map(|id| ui.find(id)).collect();
+    let takes = |m: renderfi::NodeId| ui.get(m, "focusable") == Ok(Value::from(true)) || matches!(ui.get(m, "on-click"), Ok(Value::String(s)) if !s.is_empty());
+    let mut out = Vec::new();
+    let mut stack = vec![below];
+    while let Some(n) = stack.pop() {
+        let Some(node) = ctx.node(n) else { continue };
+        stack.extend(node.children.iter().rev());
+        let shown = ui.layout(n).is_some_and(|l| l.rect.width > 0.0 && l.rect.height > 0.0);
+        let is_text = node.children.is_empty() && !ui.text_content(n).trim().is_empty();
+        if !shown || !is_text || skip.iter().any(|&s| s == n || ctx.tree().is_ancestor(s, n)) {
+            continue;
+        }
+        let mut cur = Some(n);
+        while let Some(m) = cur {
+            if takes(m) {
+                out.push(n);
+                break;
+            }
+            cur = ctx.node(m).and_then(|x| x.parent);
+        }
+    }
+    out
+}
+
+fn hover(ui: &mut Ui, g: &mut Gallery, n: renderfi::NodeId) -> bool {
+    let Some(r) = ui.screen_rect(n) else { return false };
+    g.input(ui, Input::PointerMove { x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 });
+    let (w, h) = SIZE;
+    ui.update(w, h);
+    g.frame(ui);
+    ui.update(w, h);
+    true
+}
+
+/// Every text of the gallery in every skin, dark and light, has enough
+/// contrast with what is behind it: as it loads, with the pointer on each
+/// control, with the keyboard focus on each control, after a click on each
+/// control (chosen, checked, open: the rows of the popups with the pointer
+/// on them too), and with the dialog and toasts open.
+#[test]
+fn every_text_is_readable_in_every_skin_and_state() {
+    let mut bad = Vec::new();
+    for skin in Skin::ALL {
+        for scheme in SCHEMES {
+            let what = format!("{} {}", skin.name(), scheme.class());
+            let (mut ui, mut g) = open(skin, scheme);
+            let root = ui.context().root().unwrap();
+            contrast(&mut ui, &what, &mut bad);
+            let targets = text_targets(&ui, root);
+            for &n in &targets {
+                if hover(&mut ui, &mut g, n) {
+                    let at = format!("{what}, pointer on {}", rf_testkit::describe(&ui, n));
+                    contrast(&mut ui, &at, &mut bad);
+                }
+            }
+            for _ in 0..targets.len() + 10 {
+                for pressed in [true, false] {
+                    g.input(&mut ui, Input::Key { key: Key::Tab, pressed, mods: Modifiers::default() });
+                }
+                g.settle(&mut ui);
+                let at = ui.focused().map(|f| rf_testkit::describe(&ui, f)).unwrap_or_default();
+                contrast(&mut ui, &format!("{what}, focus on {at}"), &mut bad);
+            }
+            // the buttons that open popups and show no text
+            let popups = [descendant(&ui, node(&ui, "combo"), "combo-arrow"), descendant(&ui, node(&ui, "date"), "date-button"), node(&ui, "color")];
+            // native widgets: their text has no nodes
+            let native = [node(&ui, "grid"), node(&ui, "code"), node(&ui, "graph")];
+            for n in targets.into_iter().chain(popups).chain(native) {
+                if ui.context().node(n).is_none() || ui.layout(n).is_none() {
+                    continue;
+                }
+                let at = rf_testkit::describe(&ui, n);
+                let Some(r) = ui.screen_rect(n) else { continue };
+                let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+                g.input(&mut ui, Input::PointerMove { x, y });
+                g.input(&mut ui, Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+                g.frame(&mut ui);
+                ui.update(SIZE.0, SIZE.1);
+                contrast(&mut ui, &format!("{what}, pressing {at}"), &mut bad);
+                g.input(&mut ui, Input::PointerUp { x, y, button: PointerButton::Primary });
+                g.settle(&mut ui);
+                contrast(&mut ui, &format!("{what}, after a click on {at}"), &mut bad);
+                if let Some(popup) = g.widgets.popup_node() {
+                    for item in text_targets(&ui, popup) {
+                        if hover(&mut ui, &mut g, item) {
+                            let on = format!("{what}, popup of {at}, pointer on {}", rf_testkit::describe(&ui, item));
+                            contrast(&mut ui, &on, &mut bad);
+                        }
+                    }
+                }
+                escape(&mut ui, &mut g);
+                escape(&mut ui, &mut g);
+            }
+            g.show_overlays(&mut ui);
+            contrast(&mut ui, &format!("{what}, overlays"), &mut bad);
+        }
+    }
+    assert!(bad.is_empty(), "{} texts are hard to read:\n{}", bad.len(), bad.join("\n"));
 }

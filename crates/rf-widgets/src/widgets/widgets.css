@@ -281,7 +281,7 @@ calendar-day.cursor { background-color: var(--button, #383b42) }
 calendar-day.selected { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff); opacity: 1 }
 calendar-day:disabled { opacity: 0.25 }
 calendar-today { padding: 4 0; border-radius: 4; color: var(--accent, #4a8cff) }
-calendar-today:hover { background-color: var(--button-hover, #454953) }
+calendar-today:hover { background-color: var(--button-hover, #454953); color: var(--fg, #d8dbe0) }
 calendar-today:disabled { opacity: 0.4 }
 
 /* time-picker */

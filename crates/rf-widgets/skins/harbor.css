@@ -275,6 +275,8 @@ toast-close { border-radius: 10 }
 /* ---- calendar ---------------------------------------------------------------- */
 
 calendar-day { border-radius: 13 }
+/* the chosen day keeps its accent fill under the pointer (the hover rule above would hide its text) */
+calendar-day.selected:hover { background-color: var(--accent) }
 calendar-day:hover, calendar-nav:hover, calendar-today:hover { background-color: var(--hover) }
 calendar-nav { border-radius: 6 }
 calendar-today { border-radius: 6 }

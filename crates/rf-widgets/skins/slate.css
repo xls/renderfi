@@ -234,6 +234,8 @@ toast-action { border-radius: 4 }
 toast-action:hover, toast-close:hover { background-color: var(--hover) }
 calendar-day:hover, calendar-nav:hover, calendar-today:hover { background-color: var(--hover) }
 calendar-day { border-radius: 13 }
+/* the chosen day keeps its accent fill under the pointer (the hover rule above would hide its text) */
+calendar-day.selected:hover { background-color: var(--accent-hover) }
 
 /* ---- dock --------------------------------------------------------------------- */
 
