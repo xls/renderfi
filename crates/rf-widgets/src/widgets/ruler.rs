@@ -31,13 +31,14 @@
 //! `ruler-label`, `ruler-badge`.
 
 use super::{Names, Widgets, parts};
-use crate::tree::{children, local_point, number, string};
+use crate::tree::{children, local_point, metric, number, string};
 use renderfi::{Action, Error, Key, Length, NodeId, Ui, atoms};
 
-/// Room a label needs, in pixels (the next label starts after this).
-const LABEL_ROOM: f64 = 64.0;
-/// Smallest room between minor ticks.
-const MINOR_ROOM: f64 = 7.0;
+/// Room a label needs, in pixels (the next label starts after this): the
+/// default of the `label-room` property.
+pub(crate) const LABEL_ROOM: f64 = 64.0;
+/// Smallest room between minor ticks: the default of `tick-room`.
+pub(crate) const MINOR_ROOM: f64 = 7.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Format {
@@ -55,6 +56,8 @@ struct Range {
     max: f64,
     fps: f64,
     format: Format,
+    /// Pixels a label needs, and the smallest room between minor ticks.
+    rooms: (f64, f64),
 }
 
 fn range(ui: &Ui, n: &Names, ruler: NodeId) -> Range {
@@ -71,6 +74,7 @@ fn range(ui: &Ui, n: &Names, ruler: NodeId) -> Range {
             "time" => Format::Time,
             _ => Format::Frames,
         },
+        rooms: (metric(ui, ruler, n.label_room).max(1.0), metric(ui, ruler, n.tick_room).max(1.0)),
     }
 }
 
@@ -159,9 +163,9 @@ impl Range {
                 m *= 10.0;
             }
         }
-        let major = candidates.iter().copied().find(|s| s * per_frame >= LABEL_ROOM).unwrap_or(*candidates.last().unwrap());
+        let major = candidates.iter().copied().find(|s| s * per_frame >= self.rooms.0).unwrap_or(*candidates.last().unwrap());
         // minor ticks: the most that fit (whole frames only)
-        let minor = [10u32, 5, 4, 2].into_iter().find(|&k| major / k as f64 >= 1.0 && major / k as f64 == (major / k as f64).round() && major / k as f64 * per_frame >= MINOR_ROOM).unwrap_or(1);
+        let minor = [10u32, 5, 4, 2].into_iter().find(|&k| major / k as f64 >= 1.0 && major / k as f64 == (major / k as f64).round() && major / k as f64 * per_frame >= self.rooms.1).unwrap_or(1);
         (major, minor)
     }
 }
@@ -279,7 +283,7 @@ mod tests {
     use super::*;
 
     fn r(format: Format) -> Range {
-        Range { start: 0.0, end: 250.0, min: -f64::MAX, max: f64::MAX, fps: 24.0, format }
+        Range { start: 0.0, end: 250.0, min: -f64::MAX, max: f64::MAX, fps: 24.0, format, rooms: (LABEL_ROOM, MINOR_ROOM) }
     }
 
     #[test]
@@ -298,7 +302,7 @@ mod tests {
         assert_eq!(time_label(0.000_000_04, 0.000_000_01), "40 ns");
         assert_eq!(time_label(0.0, 0.001), "0");
         // nanoseconds as frames: 16 ms in 1000 px -> a label every 2 ms, far past 24 steps
-        let ns = Range { start: 0.0, end: 16e6, min: -f64::MAX, max: f64::MAX, fps: 1e9, format: Format::Time };
+        let ns = Range { start: 0.0, end: 16e6, min: -f64::MAX, max: f64::MAX, fps: 1e9, format: Format::Time, rooms: (LABEL_ROOM, MINOR_ROOM) };
         assert_eq!(ns.steps(1000.0), (2e6, 10));
         assert_eq!(ns.time(4e6, 2e6), "4 ms");
         assert_eq!(Range { end: 5e9, ..ns }.steps(1000.0).0, 5e8);

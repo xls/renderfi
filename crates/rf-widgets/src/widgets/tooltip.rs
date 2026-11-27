@@ -13,10 +13,11 @@
 //! so tests can use `Ui::set_time`; apps wake up at [`Widgets::wake_at`].
 
 use super::{Anchor, TOOLTIP_DELAY, Widgets, place};
-use crate::tree::{ancestors, copy_props, root_rect};
+use crate::tree::{ancestors, copy_props, root_rect, var_number};
 use renderfi::{NodeId, Rect, Ui, Value, atoms};
 
-/// Distance of the tooltip from the pointer, so the cursor does not hide it.
+/// Distance of the tooltip from the pointer, so the cursor does not hide
+/// it. A skin changes it with the variable `--tooltip-gap`.
 const POINTER_GAP: f32 = 18.0;
 
 #[derive(Default)]
@@ -25,6 +26,8 @@ pub(crate) struct Tip {
     owner: Option<NodeId>,
     /// When the pointer came to `owner`.
     since: f64,
+    /// Seconds to wait: `--tooltip-delay` at the owner, else [`TOOLTIP_DELAY`].
+    delay: f64,
     shown: Option<NodeId>,
     /// Where the pointer was when the tooltip showed; None once placed.
     place: Option<Anchor>,
@@ -34,7 +37,7 @@ pub(crate) struct Tip {
 
 impl Tip {
     pub(crate) fn wake_at(&self) -> Option<f64> {
-        (self.owner.is_some() && self.shown.is_none() && !self.blocked).then_some(self.since + TOOLTIP_DELAY)
+        (self.owner.is_some() && self.shown.is_none() && !self.blocked).then_some(self.since + self.delay)
     }
 
     pub(crate) fn hide(&mut self, ui: &mut Ui) {
@@ -68,7 +71,8 @@ impl Widgets {
         let owner = ui.hovered().and_then(|h| self.tip_owner(ui, h));
         if owner != self.tip.owner {
             self.tip.hide(ui);
-            self.tip = Tip { owner, since: ui.now(), ..Tip::default() };
+            let delay = owner.map_or(TOOLTIP_DELAY, |o| var_number(ui, o, "--tooltip-delay", TOOLTIP_DELAY));
+            self.tip = Tip { owner, since: ui.now(), delay, ..Tip::default() };
         }
     }
 
@@ -83,7 +87,7 @@ impl Widgets {
             }
             return;
         }
-        let due = ui.now() >= self.tip.since + TOOLTIP_DELAY;
+        let due = ui.now() >= self.tip.since + self.tip.delay;
         if !due || self.tip.blocked || self.popup.is_some() || ui.dragging().is_some() {
             return;
         }
@@ -99,11 +103,13 @@ impl Widgets {
         copy_props(ui, owner, text, &[(self.n.tooltip, atoms::TEXT), (self.n.tooltip_key, atoms::TEXT_KEY)])?;
         // under the pointer, or above it: the gap on both sides; at the
         // side of an item of a vertical toolbar
+        let gap = var_number(ui, owner, "--tooltip-gap", POINTER_GAP as f64) as f32;
         let anchor = match super::toolbar::tip_side(ui, &self.n, owner) {
             Some(r) => Anchor::Side(r),
-            None => Anchor::Below(Rect::new(x, y - POINTER_GAP, 0.0, 2.0 * POINTER_GAP)),
+            None => Anchor::Below(Rect::new(x, y - gap, 0.0, 2.0 * gap)),
         };
-        crate::tree::place_at(ui, tip, x, y + POINTER_GAP)?;
+        crate::tree::place_at(ui, tip, x, y + gap)?;
+        crate::tree::mark_part(ui, text, tip, "text", "text")?; // `tooltip::part(text)`
         self.tip.shown = Some(tip);
         self.tip.place = Some(anchor);
         Ok(())

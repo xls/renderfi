@@ -1,0 +1,255 @@
+/* Mono: a flat skin. Square corners, outlines only, one text color and one
+   background, a monospace font. What is chosen is shown inverted. Popups
+   and dialogs have a hard shadow, with no blur. It is on purpose far from
+   the other skins: it shows that a skin can change the whole feel.
+
+   It goes on top of the default look (widgets.css). See default.css for
+   how a skin is put together. */
+
+/* ---- variables: dark, then light ------------------------------------------- */
+
+:root, .dark {
+  --bg: #101010; --panel: #101010; --header: #101010; --line: #707070;
+  --fg: #e8e8e8; --muted: #a0a0a0; --dim: #e8e8e824;
+  --accent: #e8e8e8; --accent-fg: #101010;
+  --button: #101010; --button-hover: #e8e8e824; --field: #101010;
+  --popup: #101010; --tooltip: #e8e8e8; --tooltip-fg: #101010;
+  --selection: #e8e8e8; --selection-fg: #101010; --tree-active: #e8e8e8; --tree-odd: transparent; --tree-hover: #e8e8e824;
+  --ok: #e8e8e8; --warn: #e8e8e8; --danger: #e8e8e8;
+  --slider-track: #e8e8e8; --slider-thumb: #101010; --slider-thumb-hover: #101010; --progress-track: #101010;
+  --tab-indicator: #e8e8e8; --tab-hover: #e8e8e824;
+  --popup-shadow: 4px 4px 0 0 #e8e8e8; --dialog-shadow: 6px 6px 0 0 #e8e8e8; --toast-shadow: 4px 4px 0 0 #e8e8e8;
+  --tooltip-shadow: none; --slider-thumb-shadow: none; --color-cursor-shadow: none;
+  --backdrop: #101010cc;
+  --radius: 0;
+  --scrollbar-color: #e8e8e8; --scrollbar-size: 6; --scrollbar-radius: 0;
+  --tooltip-gap: 20; --popup-gap: 8;
+
+  --grid-bg: #101010; --grid-stripe: transparent; --grid-header-bg: #101010; --grid-line: #e8e8e8; --grid-cell-line: #e8e8e840;
+  --grid-selection: #e8e8e840; --grid-selection-inactive: #e8e8e824; --grid-muted: #a0a0a0;
+  --grid-row-height: 22; --grid-header-height: 24; --grid-cell-padding: 6;
+  --grid-check-radius: 0; --grid-check-size: 12;
+  --grid-scrollbar-size: 12; --grid-scrollbar-radius: 0; --grid-scrollbar-thumb: #e8e8e8; --grid-scrollbar-thumb-active: #a0a0a0;
+  --grid-icon-sort-asc: '<svg viewBox="0 0 12 12"><path d="M2 9 L10 9 L6 3 Z" fill="currentColor"/></svg>';
+  --grid-icon-sort-desc: '<svg viewBox="0 0 12 12"><path d="M2 3 L10 3 L6 9 Z" fill="currentColor"/></svg>';
+  --grid-icon-group-open: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.6 1.6 L10.4 1.6 L10.4 10.4 L1.6 10.4 Z M3.5 6 L8.5 6"/></svg>';
+  --grid-icon-group-closed: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.6 1.6 L10.4 1.6 L10.4 10.4 L1.6 10.4 Z M3.5 6 L8.5 6 M6 3.5 L6 8.5"/></svg>';
+  --grid-icon-check: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 3 L9 9 M9 3 L3 9"/></svg>';
+
+  --graph-bg: #101010; --graph-grid: #262626; --graph-node: #101010; --graph-header: #e8e8e8; --graph-text: #e8e8e8;
+  --graph-title: #101010; --graph-node-line: #e8e8e8;
+  --graph-wire: #e8e8e8; --graph-port: #e8e8e8; --graph-shadow: transparent; --graph-node-radius: 0; --graph-wire-width: 1;
+  --graph-title-size: 11; --graph-label-size: 10;
+
+  --code-bg: #101010; --code-gutter: #101010; --code-fg: #e8e8e8; --code-current-line: #e8e8e814; --code-selection: #e8e8e850;
+  --code-line-number: #a0a0a0; --code-line-number-active: #e8e8e8; --code-caret: #e8e8e8; --code-indent-guide: #e8e8e830;
+  --code-keyword: #e8e8e8; --code-type: #e8e8e8; --code-function: #e8e8e8; --code-macro: #e8e8e8; --code-string: #a0a0a0;
+  --code-number: #e8e8e8; --code-constant: #e8e8e8; --code-comment: #808080; --code-operator: #e8e8e8; --code-punctuation: #a0a0a0;
+  --code-variable: #e8e8e8; --code-property: #e8e8e8; --code-escape: #a0a0a0; --code-fold: #e8e8e8;
+  --code-popup: #101010; --code-popup-fg: #e8e8e8; --code-popup-border: #e8e8e8; --code-popup-selected: #e8e8e840;
+  --code-scrollbar: #e8e8e8; --code-scrollbar-radius: 0; --code-popup-radius: 0;
+  --code-icon-fold-open: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.6 1.6 L10.4 1.6 L10.4 10.4 L1.6 10.4 Z M3.5 6 L8.5 6"/></svg>';
+  --code-icon-fold-closed: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.6 1.6 L10.4 1.6 L10.4 10.4 L1.6 10.4 Z M3.5 6 L8.5 6 M6 3.5 L6 8.5"/></svg>';
+}
+.light {
+  --bg: #ffffff; --panel: #ffffff; --header: #ffffff; --line: #8a8a8a;
+  --fg: #141414; --muted: #5c5c5c; --dim: #1414141c;
+  --accent: #141414; --accent-fg: #ffffff;
+  --button: #ffffff; --button-hover: #1414141c; --field: #ffffff;
+  --popup: #ffffff; --tooltip: #141414; --tooltip-fg: #ffffff;
+  --selection: #141414; --selection-fg: #ffffff; --tree-active: #141414; --tree-hover: #1414141c;
+  --ok: #141414; --warn: #141414; --danger: #141414;
+  --slider-track: #141414; --slider-thumb: #ffffff; --slider-thumb-hover: #ffffff; --progress-track: #ffffff;
+  --tab-indicator: #141414; --tab-hover: #1414141c;
+  --popup-shadow: 4px 4px 0 0 #141414; --dialog-shadow: 6px 6px 0 0 #141414; --toast-shadow: 4px 4px 0 0 #141414;
+  --backdrop: #ffffffcc;
+  --scrollbar-color: #141414;
+
+  --grid-bg: #ffffff; --grid-header-bg: #ffffff; --grid-line: #141414; --grid-cell-line: #14141440;
+  --grid-selection: #14141440; --grid-selection-inactive: #1414141c; --grid-muted: #5c5c5c;
+  --grid-scrollbar-thumb: #141414; --grid-scrollbar-thumb-active: #5c5c5c;
+
+  --graph-bg: #ffffff; --graph-grid: #e4e4e4; --graph-node: #ffffff; --graph-header: #141414; --graph-text: #141414;
+  --graph-title: #ffffff; --graph-node-line: #141414;
+  --graph-wire: #141414; --graph-port: #141414;
+
+  --code-bg: #ffffff; --code-gutter: #ffffff; --code-fg: #141414; --code-current-line: #14141410; --code-selection: #14141440;
+  --code-line-number: #5c5c5c; --code-line-number-active: #141414; --code-caret: #141414; --code-indent-guide: #14141430;
+  --code-keyword: #141414; --code-type: #141414; --code-function: #141414; --code-macro: #141414; --code-string: #5c5c5c;
+  --code-number: #141414; --code-constant: #141414; --code-comment: #8a8a8a; --code-operator: #141414; --code-punctuation: #5c5c5c;
+  --code-variable: #141414; --code-property: #141414; --code-escape: #5c5c5c; --code-fold: #141414;
+  --code-popup: #ffffff; --code-popup-fg: #141414; --code-popup-border: #141414; --code-popup-selected: #14141440;
+  --code-scrollbar: #141414;
+}
+:root, .dark, .light { color: var(--fg); font-family: "JetBrains Mono", "Cascadia Mono", "Menlo", mono; font-size: 12 }
+
+/* ---- square corners everywhere ---------------------------------------------- */
+
+select, popup, popup-item, menu, check-box, toggle-track, toggle-knob, slider-track, slider-fill, slider-thumb, ruler-badge,
+number-field, number-arrow, color-picker, color-swatch, color-sv, color-hue, color-cursor.sv, .color-preview, color-hex, tooltip,
+tree-row.drop-into, tree-drop-line, tree-rename, toolbar > button, toolbar-overflow, tab-close, tab-indicator, accordion-header,
+radio-circle, radio-dot, segmented, segment, segmented-thumb, progress, progress-fill, crumb, crumb-more, search-field,
+password-field, search-clear, password-toggle, dialog, dialog-close, dialog-button, .dialog-input, toast, toast-action, toast-close,
+combo-box, date-picker, combo-arrow, date-button, calendar-nav, calendar-day, calendar-today, time-picker, time-segment,
+prop-search, prop-category, prop-row.group, .prop-input, .prop-browse { border-radius: 0 }
+
+/* ---- outlines: every control is a box with a line around it ------------ */
+
+button, dialog-button, select, combo-box, date-picker, time-picker, number-field, search-field, password-field, input, textarea,
+color-picker, color-hex, segmented, check-box, radio-circle, toggle-track, progress, popup, tooltip, dialog, toast, prop-search,
+.dialog-input, .prop-input, .prop-browse, tree-rename { border-width: 1; border-color: var(--fg); background-color: var(--bg) }
+button, dialog-button { height: 22; padding: 0 12; gap: 6; justify-content: center }
+dialog-button { min-width: 72; padding: 2 12 }
+button:hover, dialog-button:hover, select:hover, select.open { background-color: var(--dim) }
+button:active, dialog-button:active { background-color: var(--fg); color: var(--bg) }
+button.primary, dialog-button[default] { background-color: var(--fg); border-color: var(--fg); color: var(--bg) }
+button.primary:hover, dialog-button[default]:hover { background-color: var(--muted) }
+/* the focus: a second line around the box, for the keyboard */
+button:focus-visible, dialog-button:focus-visible, select:focus-visible, checkbox:focus-visible check-box, radio:focus-visible radio-circle,
+toggle:focus-visible toggle-track, slider:focus-visible slider-thumb, segment:focus-visible, tab-button:focus-visible,
+color-picker:focus-visible, toolbar > button:focus-visible { box-shadow: 0 0 0 2px var(--fg) }
+dialog-button:focus, dialog-button[default]:focus, select:focus { border-color: var(--fg) }
+button:disabled, checkbox:disabled, toggle:disabled, radio:disabled, slider:disabled, select:disabled, input:disabled,
+number-field:disabled, combo-box:disabled, segmented:disabled { opacity: 0.4 }
+
+/* (the text of a lone input starts at the top of its box: the padding puts it in the middle) */
+input { height: 22; padding: 2 6; cursor: text; overflow: hidden }
+.dialog-input { height: 24; padding: 3 6 }
+textarea { padding: 4 6; cursor: text }
+combo-box:hover, date-picker:hover, time-picker:hover, color-picker:hover, color-picker.open, prop-search:hover, .prop-input:hover { border-color: var(--fg) }
+number-field:hover { background-color: var(--bg) }
+/* a field that has the focus: its line is twice as thick */
+input:focus, textarea:focus, combo-box.open, date-picker.open, number-field:focus, number-field.editing, search-field.focused,
+password-field.focused, color-hex:focus, prop-search:focus, .dialog-input:focus, .prop-input:focus { border-color: var(--fg); box-shadow: 0 0 0 1px var(--fg) }
+number-arrow { background-color: var(--bg) }
+number-arrow:hover, combo-arrow:hover, date-button:hover, search-clear:hover, password-toggle:hover, password-toggle:focus,
+calendar-nav:hover, calendar-day:hover, calendar-today:hover, crumb:hover, crumb:focus, crumb-more:hover, crumb-more.open, crumb-more:focus,
+toast-action:hover, toast-close:hover, dialog-close:hover, tab-close:hover, accordion-header:hover, toolbar-overflow:hover,
+toolbar-overflow.open, toolbar-overflow:focus { background-color: var(--dim) }
+password-toggle:checked, calendar-today, toast-action { color: var(--fg) }
+number-field, date-input, time-picker, time-segment.ampm, ruler-label, ruler-badge { font-family: "JetBrains Mono", "Cascadia Mono", "Menlo", mono }
+
+/* ---- icons: filled triangles, a cross for the check mark --------------- */
+
+.select-arrow, combo-arrow, accordion-arrow, .prop-twirl, tree-row.open tree-twirl {
+  icon: '<svg viewBox="0 0 12 12"><path d="M2 3.5 L10 3.5 L6 9.5 Z" fill="currentColor"/></svg>' }
+.select-arrow, accordion-arrow, .prop-twirl { width: 10; height: 10; color: var(--fg) }
+combo-arrow { padding: 4; color: var(--fg) }
+tree-twirl, crumb-separator { icon: '<svg viewBox="0 0 12 12"><path d="M3.5 2 L9.5 6 L3.5 10 Z" fill="currentColor"/></svg>' }
+tree-twirl { width: 12; height: 12; margin: 0 2; color: var(--fg) }
+crumb-separator { width: 8; height: 8 }
+.check-mark, .popup-check { icon: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 2.5 L9.5 9.5 M9.5 2.5 L2.5 9.5"/></svg>' }
+checkbox::part(mark) { width: 10; height: 10 }
+dialog-close, toast-close, tab-close, search-clear > svg { icon: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.5 2.5 L9.5 9.5 M9.5 2.5 L2.5 9.5"/></svg>' }
+spinner { icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 2 L14 2 L14 14" /><path d="M14 14 L2 14 L2 2" opacity="0.25"/></svg>' }
+
+/* ---- checkbox, radio, switch: boxes that fill ---------------------------- */
+
+check-box { color: var(--bg) }
+checkbox:hover check-box, radio:hover radio-circle, radio:focus radio-circle, toggle:hover toggle-track { border-color: var(--fg) }
+checkbox:checked check-box, radio:checked radio-circle { background-color: var(--bg); border-color: var(--fg) }
+checkbox:checked .check-mark { color: var(--fg) }
+radio-dot { background-color: var(--fg) }
+toggle-track { width: 28; height: 14 }
+toggle-knob { top: 3; left: 3; width: 8; height: 8; background-color: var(--fg) }
+toggle:checked toggle-track { background-color: var(--fg); border-color: var(--fg) }
+toggle:checked toggle-knob { left: 17; background-color: var(--bg) }
+[dir=rtl] toggle-knob { left: 17 }
+[dir=rtl] toggle:checked toggle-knob { left: 3 }
+
+/* ---- slider: a line and a block ------------------------------------------- */
+
+slider { height: 16 }
+slider-track { height: 1 }
+slider-fill { height: 3; top: -1; bottom: auto }
+slider-rail { right: 8 }
+slider-thumb { width: 8; border-width: 1; border-color: var(--fg); background-color: var(--bg) }
+slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--bg); box-shadow: none }
+slider:active slider-thumb { background-color: var(--fg); box-shadow: none }
+progress { height: 10 }
+progress-fill { margin: 2 }
+progress.indeterminate progress-fill { margin: 2 0 }
+
+/* ---- menus, popups ---------------------------------------------------------- */
+
+popup { padding: 0 }
+popup-item { height: 22; padding: 0 12 0 8 }
+popup-separator { margin: 0; background-color: var(--fg) }
+menu { height: 22; padding: 0 10 }
+menu:hover { background-color: var(--dim) }
+menu.open { background-color: var(--fg); color: var(--bg) }
+tooltip { padding: 2 6; border-color: var(--tooltip); font-size: 11 }
+
+/* ---- segmented, toolbar, tabs: what is chosen is inverted ------------ */
+
+segmented { height: 22; padding: 0 }
+segment { padding: 0 10; color: var(--fg) }
+segment:checked { color: var(--bg) }
+segmented-thumb { top: 0; bottom: 0; background-color: var(--fg) }
+toolbar { gap: 0; padding: 0 }
+toolbar > button { height: 22; border-color: transparent; background-color: transparent }
+toolbar > button:hover { background-color: var(--dim) }
+toolbar > button:checked { background-color: var(--fg); color: var(--bg) }
+toolbar > button:focus { border-color: transparent }
+toolbar-separator { margin: 0 4; background-color: var(--fg) }
+tab-strip { height: 24; background-color: transparent }
+tab-button { padding: 0 10; color: var(--fg) }
+tab-button:hover, tab-button:focus { background-color: var(--dim) }
+tab-button.active { background-color: var(--fg); color: var(--bg) }
+tab-button.active tab-close { color: var(--bg) }
+tab-indicator { height: 1 }
+tab-close { color: var(--fg) }
+tab { padding: 8 2; border-width: 0 }
+crumb, crumb-more { color: var(--fg) }
+crumb.current { font-weight: bold }
+accordion { gap: 0 }
+accordion-header { background-color: transparent; border-width: 1; border-color: var(--fg) }
+time-ruler { border-width: 1; border-color: var(--fg) }
+ruler-tick { background-color: var(--fg) }
+ruler-badge { background-color: var(--fg); color: var(--bg) }
+
+/* ---- tree, property grid ---------------------------------------------------- */
+
+tree-row.selected, tree-row.active { background-color: var(--fg); color: var(--bg) }
+tree-row.selected tree-twirl, tree-row.active tree-twirl, tree-row.selected tree-toggle, tree-row.active tree-toggle,
+tree-row.selected tree-icon, tree-row.active tree-icon { color: var(--bg) }
+tree-row.drop-into { background-color: var(--dim); border-color: var(--fg) }
+tree-toggle { color: var(--fg) }
+tree-columns { background-color: var(--bg); color: var(--fg) }
+prop-category { background-color: transparent; border-width: 1; border-color: var(--fg) }
+prop-category:focus, prop-row.group:hover, prop-row.group:focus { background-color: var(--dim) }
+prop-label { color: var(--fg) }
+.prop-browse:hover { background-color: var(--dim) }
+.sidebar { background-color: var(--bg) }
+
+/* ---- dialogs, toasts, calendar -------------------------------------------- */
+
+dialog { padding: 0 14 14 14; gap: 10 }
+dialog-header { height: 30; margin: 0 -14; padding: 0 6 0 14; background-color: var(--fg); color: var(--bg) }
+dialog-title { font-size: 12 }
+dialog-close { color: var(--bg) }
+dialog-close:hover { color: var(--fg); background-color: var(--bg) }
+[dir=rtl] dialog-header { margin: 0 -14; padding: 0 14 0 6 }
+toast { padding: 8 8 8 10 }
+toast.info .toast-icon, toast.success .toast-icon, toast.warning .toast-icon, toast.error .toast-icon { color: var(--fg) }
+calendar-day.today { border-color: var(--fg) }
+calendar-day.cursor { background-color: var(--dim) }
+calendar-day.selected { background-color: var(--fg); color: var(--bg) }
+time-segment:focus { background-color: var(--fg); color: var(--bg) }
+
+/* ---- dock --------------------------------------------------------------------- */
+
+dock-area { background-color: var(--bg) }
+dock-tabs { height: 22; padding: 0 6 0 0; background-color: var(--bg); border-width: 1; border-color: var(--fg) }
+dock-tab { padding: 0 10; align-items: center; color: var(--fg) }
+dock-tab:hover { background-color: var(--dim) }
+dock-tab.active { background-color: var(--fg); color: var(--bg) }
+dock-max { width: 10; height: 10; align-self: center; border-width: 1; border-color: var(--fg) }
+dock-area.maximized dock-max { background-color: var(--fg) }
+dock-handle { background-color: var(--bg) }
+dock-handle:hover, dock-handle:active { background-color: var(--fg) }
+.dock-ghost { padding: 3 10; background-color: var(--fg); color: var(--bg) }
+.dock-drop { border-width: 1; border-color: var(--fg); background-color: var(--dim) }
+
+/* data-grid editors */
+.grid-editor { border-color: var(--fg) }

@@ -115,7 +115,11 @@ pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
 }
 
 fn with<R>(ui: &mut Ui, grid: NodeId, f: impl FnOnce(&mut DataGrid, &mut renderfi::WidgetCx) -> R) -> Option<R> {
-    ui.with_native::<DataGrid, _>(grid, f)
+    ui.with_native::<DataGrid, _>(grid, |g, cx| {
+        // the answer counts with the metrics of the skin of the moment
+        g.follow_skin(cx);
+        f(g, cx)
+    })
 }
 
 /// Show `source` in the `data-grid` node `grid`. False: not a data grid.
