@@ -37,11 +37,12 @@ mod markup;
 pub mod native;
 mod query;
 pub mod scroll;
+pub mod scrollbar;
 pub mod schema;
 mod targets;
 mod vectors;
 
-pub use access::{AccessNode, Relation, TableInfo};
+pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use animate::Easing;
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
@@ -848,6 +849,8 @@ mod incremental_tests;
 mod inspect_tests;
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod scrollbar_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
