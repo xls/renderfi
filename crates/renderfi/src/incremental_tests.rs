@@ -846,3 +846,65 @@ fn a_native_widget_asks_for_its_own_layout() {
         assert_same(&mut ui, &mut full, "after a press");
     }
 }
+
+/// A node of a hand-written run: 1 is the root, the others are names for
+/// the nodes the run makes.
+fn node(i: u64) -> NodeId {
+    NodeId::new(i as u32 - 1, 1)
+}
+
+/// A hand-written run of steps must give the same as a full update after
+/// each update.
+#[track_caller]
+fn same_as_full(steps: &[Step]) {
+    if let Some(e) = replay(steps) {
+        panic!("{e}");
+    }
+}
+
+/// A new font size on the root is a new `rem`. A node that uses it gets
+/// a new style even below a node whose own font size keeps what its
+/// children inherit the same.
+#[test]
+fn a_new_rem_styles_the_nodes_that_use_it() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "pile", class: "auto", word: "", made: node(2) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "tagged", class: "span", word: "", made: node(3) }),
+        Step::Op(Op::Style(node(2), "font-size: 16".into())),
+        Step::Op(Op::Style(node(3), "font-size: 1.1rem".into())),
+        Step::Update,
+        Step::Op(Op::Style(node(1), "font-size: 1.1rem".into())),
+        Step::Update,
+    ]);
+}
+
+/// A textarea lays out its text again when `word-break` (or another text
+/// value kept in the packed bits) changes, not only for a new font or
+/// width.
+#[test]
+fn a_textarea_follows_a_new_word_break() {
+    same_as_full(&[
+        Step::Op(Op::Toggle(node(1), "brk")),
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "text", class: "cbox", word: WORDS[5], made: node(2) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "box", class: "over", word: "", made: node(3) }),
+        Step::Op(Op::Toggle(node(2), "cq")),
+        Step::Op(Op::Add { parent: node(3), at: 0, kind: "textarea", class: "cols", word: WORDS[4], made: node(4) }),
+        Step::Update,
+        Step::Op(Op::Style(node(4), "word-break: normal".into())),
+        Step::Update,
+    ]);
+}
+
+/// A text broken across columns, then hidden with its box: its pieces
+/// go, as a full update never makes them.
+#[test]
+fn a_hidden_text_is_in_one_piece() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "box", class: "", word: "", made: node(2) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "meter", class: "cols3", word: "", made: node(3) }),
+        Step::Op(Op::Add { parent: node(3), at: 0, kind: "text", class: "", word: WORDS[5], made: node(4) }),
+        Step::Update,
+        Step::Op(Op::Toggle(node(2), "hide")),
+        Step::Update,
+    ]);
+}

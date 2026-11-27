@@ -3001,6 +3001,12 @@ impl FrameState {
         let mut cs = style::compute_layered(ctx, id, &parent.text, values, &env, &mut pass.warnings);
         self.units_used |= env.used.get();
         if id == pass.root {
+            // A new `rem`: a node that uses it may sit below a node whose
+            // children inherit the same as before, where this walk stops.
+            // Style every node again in one more round (rare).
+            if self.root_font.to_bits() != cs.text.font_size.to_bits() && self.units_used & rf_core::LenEnv::REM != 0 {
+                self.style_dirty.insert(id);
+            }
             self.root_font = cs.text.font_size;
         }
         if !self.contained.is_empty() && self.contained.contains_key(&id) {

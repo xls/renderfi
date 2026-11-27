@@ -34,8 +34,10 @@ pub(crate) struct FieldCache {
     map: FastMap<NodeId, Field>,
 }
 
-/// What the layout of a textarea depends on besides its text.
-type Key = (u32, u32, u32, u32, u32, u8, u32);
+/// What the layout of a textarea depends on besides its text: the font,
+/// the text style of the pieces and of the paragraph (without the colours
+/// and `visibility`, which only painting reads), and the widths.
+type Key = (u32, TextStyle, TextStyle, u32, u32);
 
 pub(crate) struct Field {
     pub doc: TextBuffer,
@@ -216,15 +218,10 @@ impl FieldCache {
         ime: Option<(usize, &str)>,
     ) -> (Arc<TextBlock>, bool) {
         let st = &piece.style;
-        let key = (
-            crate::frame::font_for(fonts, set, st).0,
-            st.font_size.to_bits(),
-            st.line_height.to_bits(),
-            st.letter_spacing.to_bits(),
-            w.wrap.map_or(u32::MAX, f32::to_bits),
-            para.align as u8,
-            w.align.map_or(u32::MAX, f32::to_bits),
-        );
+        // (word-break, white-space, text-transform and the other packed
+        // bits change the lines too)
+        let shape = |t: &TextStyle| TextStyle { color: 0, hidden: false, ..*t };
+        let key = (crate::frame::font_for(fonts, set, st).0, shape(st), shape(para), w.wrap.map_or(u32::MAX, f32::to_bits), w.align.map_or(u32::MAX, f32::to_bits));
         // glyph colour 0: the node's colour, read when painting
         let base = TextStyle { color: 0, ..*st };
         let lay = |t: &RichText| lay_rich(fonts, set, node, t, &base, para, w);
