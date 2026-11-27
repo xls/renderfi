@@ -57,6 +57,8 @@ pub(crate) struct Index {
     pub(crate) containers: Vec<crate::ContainerQuery>,
     /// Some rule is in an `@layer`.
     has_layers: bool,
+    /// The `::before` rules, then the `::after` rules (entry numbers).
+    generated: [Vec<u32>; 2],
 }
 
 /// The bits of a sort key that hold the cascade layer (`@layer`): above
@@ -189,6 +191,47 @@ impl Index {
         }
     }
 
+    pub(crate) fn has_generated(&self) -> bool {
+        self.generated.iter().any(|g| !g.is_empty())
+    }
+
+    /// The winning `content` of the `which` rules that fit `host`.
+    pub(crate) fn generated_content<E: Element>(&self, host: E, which: crate::Generated, viewport: (f32, f32), vars: &Vars) -> Option<String> {
+        let mut matched: Vec<(u64, u32)> = Vec::new();
+        for &e in &self.generated[which as usize] {
+            let entry = &self.entries[e as usize];
+            let rule = &self.rules[entry.rule as usize];
+            let fits = |scope| crate::selector::matches_host(&entry.selector, host, scope);
+            if rule.media.is_none_or(|m| m.matches(viewport)) && rule.container.is_none_or(|c| self.container_fits(c, host)) && (fits(Some(rule.scope)) || (rule.scope == 0 && host.outer_rules() && fits(None))) {
+                matched.push((entry.key, entry.rule));
+            }
+        }
+        matched.sort_unstable();
+        // the last normal declaration, unless an important one is there
+        let content = |important: bool| matched.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).rfind(|d| d.name == "content" && d.important == important);
+        let value = &content(true).or_else(|| content(false))?.value;
+        if has_var(value) { substitute(value, &mut |n| vars.get(n).cloned(), 0) } else { Some(value.clone()) }
+    }
+
+    /// The names inside `attr()` in the `content` of the generated rules.
+    pub(crate) fn generated_attrs(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for &e in self.generated.iter().flatten() {
+            for d in self.rules[self.entries[e as usize].rule as usize].declarations.iter().filter(|d| d.name == "content") {
+                let lower = d.value.to_ascii_lowercase();
+                let mut rest = lower.as_str();
+                while let Some(at) = rest.find("attr(") {
+                    rest = &rest[at + 5..];
+                    let name = rest.split([')', ',']).next().unwrap_or("").trim();
+                    if !name.is_empty() && !out.iter().any(|x| x == name) {
+                        out.push(name.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub(crate) fn is_has_subject<E: Element>(&self, el: E) -> bool {
         self.has_subjects.iter().any(|c| crate::selector::compound_matches(c, el))
     }
@@ -274,7 +317,11 @@ impl Index {
             for sel in &rule.selectors {
                 let Some(last) = sel.parts.last() else { continue };
                 let e = ix.entries.len() as u32;
-                let bucket = if last.part.is_some() {
+                let bucket = if let Some(g) = last.generated {
+                    // found by the tag of the generated node
+                    ix.generated[g as usize].push(e);
+                    ix.by_tag.entry(g.tag().to_string()).or_default()
+                } else if last.part.is_some() {
                     &mut ix.parts
                 } else if let Some(id) = &last.id {
                     ix.by_id.entry(id.clone()).or_default()

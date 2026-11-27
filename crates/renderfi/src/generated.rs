@@ -1,0 +1,166 @@
+//! `::before` and `::after`: generated nodes.
+//!
+//! A node that fits a `::before` (or `::after`) rule whose `content` is
+//! text gets a real child node of the type `pseudo-before` (or
+//! `pseudo-after`), a text node, as its first (or last) child. The rule
+//! styles that child through the normal cascade (`rf_markup` matches a
+//! `x::before` selector against a `pseudo-before` node whose parent fits
+//! `x`). Selectors do not count generated nodes as children (`:empty`,
+//! `:first-child`, `:nth-child()`, `+`, `~`).
+//!
+//! The children are kept right after each update, for the nodes that were
+//! styled in it: only a styled node can fit other rules than before. When
+//! one was made, changed or removed, the update runs again. Without a
+//! `::before` or `::after` rule in the sheets none of this runs.
+//!
+//! Generated nodes belong to the engine: the app should not move, change
+//! or destroy them.
+
+use crate::frame::{El, ElEnv};
+use crate::*;
+use rf_markup::Generated;
+
+/// The generated nodes of one `Ui`.
+#[derive(Default)]
+pub(crate) struct GeneratedNodes {
+    /// Per node with a generated child: its `::before` and `::after` node.
+    of: rf_util::FastMap<NodeId, [Option<NodeId>; 2]>,
+    /// `Context::structure_version` when dead nodes were last dropped from `of`.
+    structure: u64,
+    /// How many updates in a row ran again for generated nodes.
+    pub depth: u8,
+}
+
+/// How often one update may run again because generated nodes changed
+/// (a rule whose match depends on its own generated node would go on).
+pub(crate) const PASSES: u8 = 4;
+
+impl Ui {
+    /// After the rule index was made: turn generated nodes on when a sheet
+    /// has `::before` or `::after`. `props` takes the attributes their
+    /// `content` reads: a change of one restyles the node.
+    pub(crate) fn generated_setup(&mut self, props: &mut Vec<Atom>) {
+        let Some(index) = self.style_index.as_ref().filter(|i| i.has_generated()) else {
+            // (the nodes that are left go at the next update: every node is styled then)
+            self.frame.keep_styled = !self.generated.of.is_empty();
+            return;
+        };
+        props.extend(index.generated_attrs().iter().filter_map(|name| self.ctx.lookup_atom(name)));
+        self.frame.keep_styled = true;
+        if self.frame.generated == 0 {
+            let content = || vec![PropDesc::new("content", Kind::String, "").with_doc("What the generated node shows: strings and attr(name), or none.")];
+            let before = self.ctx.add_type(Generated::Before.tag(), "text", "The node a ::before rule makes: the first child of the node the rule fits.", &[], content());
+            let after = self.ctx.add_type(Generated::After.tag(), "text", "The node an ::after rule makes: the last child of the node the rule fits.", &[], content());
+            // (the two types are known by one number: they must follow each other)
+            if let (Ok(b), Ok(a)) = (before, after)
+                && a.0 == b.0 + 1
+            {
+                self.frame.generated = b.0;
+            }
+        }
+    }
+
+    /// Give the nodes styled in the last update the generated children
+    /// their rules ask for. True when one was made, changed or removed.
+    pub(crate) fn sync_generated(&mut self) -> bool {
+        let mut styled = std::mem::take(&mut self.frame.styled_nodes);
+        let base = self.frame.generated;
+        if styled.is_empty() || base == 0 {
+            return false;
+        }
+        // the same order whatever was styled first: node ids then come out
+        // the same in every UI that shows the same tree
+        styled.sort_unstable();
+        styled.dedup();
+        let version = self.ctx.structure_version();
+        if version != self.generated.structure {
+            self.generated.structure = version;
+            let ctx = &self.ctx;
+            self.generated.of.retain(|host, _| ctx.node(*host).is_some());
+        }
+        // 1. what each styled node should have
+        let mut wanted: Vec<(NodeId, usize, Option<String>)> = Vec::new();
+        {
+            let (types, names) = (frame::type_names(&self.ctx), self.ctx.atom_names());
+            let env = ElEnv { type_names: &types, atom_names: &names, states: &self.input.states, containers: &self.frame.containers, generated: base };
+            let registry = self.ctx.registry();
+            let is = |ty: TypeId, base: Atom| registry.find(base).is_some_and(|b| registry.is_a(ty, b));
+            let no_vars = rf_markup::Vars::new();
+            for &host in &styled {
+                let Some(node) = self.ctx.node(host) else { continue };
+                // a generated node has none itself; a span and a text field cannot hold one
+                if node.ty.0.wrapping_sub(base) < 2 {
+                    continue;
+                }
+                let index = self.style_index.as_ref().filter(|_| !is(node.ty, atoms::SPAN) && !is(node.ty, atoms::INPUT));
+                let el = El { ctx: &self.ctx, id: host, env: &env };
+                let vars = self.frame.vars_of(host).map_or(&no_vars, |v| &**v);
+                for (k, which) in [Generated::Before, Generated::After].into_iter().enumerate() {
+                    let text = index
+                        .and_then(|i| i.generated_content(el, which, self.viewport, vars))
+                        .and_then(|value| rf_markup::content_text(&value, &|name| rf_markup::Element::attr(&el, name).map(str::to_string)));
+                    wanted.push((host, k, text));
+                }
+            }
+        }
+        // 2. make it so
+        let mut changed = false;
+        for (host, k, text) in wanted {
+            let have = self.generated.of.get(&host).and_then(|g| g[k]).filter(|&g| self.ctx.node(g).is_some_and(|n| n.parent == Some(host)));
+            changed |= matches!(self.set_generated(host, k, have, text), Ok(true));
+        }
+        if !self.style_index.as_ref().is_some_and(|i| i.has_generated()) {
+            self.frame.keep_styled = !self.generated.of.is_empty();
+        }
+        changed
+    }
+
+    /// Make, change, move or remove generated node number `k` (0 before,
+    /// 1 after) of `host`. True when something changed.
+    fn set_generated(&mut self, host: NodeId, k: usize, have: Option<NodeId>, text: Option<String>) -> Result<bool, Error> {
+        let slot = |ui: &mut Ui, value: Option<NodeId>| {
+            let entry = ui.generated.of.entry(host).or_default();
+            entry[k] = value;
+            if *entry == [None, None] {
+                ui.generated.of.remove(&host);
+            }
+        };
+        match (have, text) {
+            (None, None) => Ok(false),
+            (Some(g), None) => {
+                slot(self, None);
+                self.ctx.destroy(g).map(|_| true)
+            }
+            (have, Some(text)) => {
+                let mut changed = false;
+                let g = match have {
+                    Some(g) => g,
+                    None => {
+                        let g = self.ctx.create(if k == 0 { Generated::Before.tag() } else { Generated::After.tag() })?;
+                        slot(self, Some(g));
+                        changed = true;
+                        g
+                    }
+                };
+                if self.ctx.get_set(g, atoms::TEXT).and_then(Value::as_str).unwrap_or("") != text {
+                    self.ctx.set(g, atoms::TEXT, text)?;
+                    changed = true;
+                }
+                // first or last, also after the app put children around it
+                let children = self.ctx.node(host).map_or(&[][..], |n| &n.children);
+                let in_place = if k == 0 { children.first() == Some(&g) } else { children.last() == Some(&g) };
+                if !in_place {
+                    self.ctx.insert_child(host, if k == 0 { 0 } else { usize::MAX }, g)?;
+                    changed = true;
+                }
+                Ok(changed)
+            }
+        }
+    }
+
+    /// True for a node made by a `::before` or `::after` rule.
+    pub fn is_generated(&self, node: NodeId) -> bool {
+        let base = self.frame.generated;
+        base != 0 && self.ctx.node(node).is_some_and(|n| n.ty.0.wrapping_sub(base) < 2)
+    }
+}

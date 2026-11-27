@@ -768,7 +768,7 @@ impl Ui {
         if changed.is_empty() || index.state_bits() & bit == 0 {
             return;
         }
-        let dirty = crate::frame::state_sensitive(&self.ctx, index, &self.input.states, changed, bit);
+        let dirty = crate::frame::state_sensitive(&self.ctx, index, &self.input.states, changed, bit, self.frame.generated);
         if !dirty.is_empty() {
             self.frame.invalidate_style_of(&dirty);
         }

@@ -451,7 +451,7 @@ impl Ui {
     fn rules_of(&self, node: NodeId, keep: &dyn Fn(&str) -> bool) -> Vec<StyleRule> {
         let Some(index) = self.style_index.as_ref() else { return Vec::new() };
         let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
-        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: &types, atom_names: &names, states: &self.input.states, containers: &self.frame.containers } };
+        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: &types, atom_names: &names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated } };
         index.matched_rules(el, self.viewport).iter().filter_map(|m| self.style_rule(m.sheet as usize, m.rule as usize, keep)).collect()
     }
 

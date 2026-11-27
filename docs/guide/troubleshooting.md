@@ -238,8 +238,8 @@ Row keys become parts of data paths, so they must be letters, digits, `_` and `-
 pub fn stylesheet_errors_change_nothing() {
     let mut ui = Ui::new();
     ui.set_stylesheet("theme", ".a { color: #ff0000 }").unwrap();
-    let problems = ui.set_stylesheet("theme", ".a::before { color: blue }").unwrap_err();
-    assert_eq!(problems[0].to_string(), "1:3: pseudo-elements like '::before' are not supported (only ::part(name)); use a real child element; the rule was skipped");
+    let problems = ui.set_stylesheet("theme", ".a::first-line { color: blue }").unwrap_err();
+    assert_eq!(problems[0].to_string(), "1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped");
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme"]); // the old sheet is still in place
 }
 ```

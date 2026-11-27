@@ -1180,3 +1180,108 @@ fn registered_custom_properties() {
     let bad = ui.set_stylesheet("bad", "@property x { syntax: '*'; inherits: true }").unwrap_err();
     assert!(bad[0].message.contains("custom property name"), "{bad:?}");
 }
+
+/// The generated children of `n`: (type name, text).
+fn generated_of(ui: &Ui, n: NodeId) -> Vec<(String, String)> {
+    let ctx = ui.context();
+    let children = &ctx.node(n).unwrap().children;
+    children
+        .iter()
+        .filter(|&&c| ui.is_generated(c))
+        .map(|&c| {
+            let ty = ctx.atom_name(ctx.registry().get(ctx.node(c).unwrap().ty).unwrap().name).unwrap().to_string();
+            (ty, ui.get(c, "text").unwrap().as_str().unwrap_or("").to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn before_and_after_make_generated_nodes() {
+    let (mut ui, _, k) = page(
+        ".q::before { content: \"\\201C\"; color: #ff0000 } .q::after { content: '\" ' attr(id) ' !'; font-size: 20px }
+         .tag:before { content: \"\" ; width: 8px; height: 8px; background-color: navy }
+         .off::before { content: none } .norm::after { content: normal }",
+        "flex-direction: column",
+        &[("box", "class: q; id: one"), ("box", "class: tag"), ("box", "class: off norm"), ("box", "")],
+    );
+    ui.update(400.0, 300.0);
+    assert_eq!(generated_of(&ui, k[0]), [("pseudo-before".to_string(), "\u{201C}".to_string()), ("pseudo-after".to_string(), "\" one !".to_string())]);
+    assert_eq!(generated_of(&ui, k[1]), [("pseudo-before".to_string(), String::new())], "an empty string still makes the node");
+    assert!(generated_of(&ui, k[2]).is_empty() && generated_of(&ui, k[3]).is_empty());
+    // the rule styles the generated node
+    let children = ui.context().node(k[0]).unwrap().children.clone();
+    assert_eq!(ui.layout(children[0]).unwrap().style.text.color, 0xFFFF_0000);
+    assert_eq!(ui.layout(children[1]).unwrap().style.text.font_size, 20.0);
+    let dot = ui.context().node(k[1]).unwrap().children[0];
+    let l = ui.layout(dot).unwrap();
+    assert_eq!((l.rect.width, l.rect.height, l.style.paint.background), (8.0, 8.0, 0xFF00_0080));
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn generated_nodes_follow_classes_attributes_and_states() {
+    let (mut ui, _, k) = page(
+        ".on::after { content: attr(id) } box:hover::before { content: \"hover\" } .a:empty { height: 30px } .a > :first-child { height: 7px }",
+        "flex-direction: column; align-items: flex-start",
+        &[("box", "class: a; id: x; width: 100px; min-height: 10px")],
+    );
+    let a = k[0];
+    ui.update(400.0, 300.0);
+    assert!(generated_of(&ui, a).is_empty());
+    ui.add_class(a, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(generated_of(&ui, a), [("pseudo-after".to_string(), "x".to_string())]);
+    // selectors do not count the generated node: the box is still :empty,
+    // and the node is nobody's :first-child
+    assert_eq!(ui.layout(a).unwrap().style.layout.size.height, L::Dimension::Px(30.0));
+    let g = ui.context().node(a).unwrap().children[0];
+    assert_eq!(ui.layout(g).unwrap().style.layout.size.height, L::Dimension::Auto);
+    // the text follows the attribute
+    ui.set(a, "id", "y").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(generated_of(&ui, a), [("pseudo-after".to_string(), "y".to_string())]);
+    // a state can bring one, before the others
+    ui.input(Input::PointerMove { x: 5.0, y: 5.0 });
+    ui.update(400.0, 300.0);
+    assert_eq!(generated_of(&ui, a).len(), 2);
+    assert_eq!(generated_of(&ui, a)[0], ("pseudo-before".to_string(), "hover".to_string()));
+    ui.input(Input::PointerLeave);
+    ui.remove_class(a, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert!(generated_of(&ui, a).is_empty());
+    // a child the app adds goes between the generated nodes
+    ui.add_class(a, "on").unwrap();
+    ui.update(400.0, 300.0);
+    let child = ui.add(Some(a), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.context().node(a).unwrap().children.first(), Some(&child));
+    assert_eq!(generated_of(&ui, a).len(), 1);
+    assert_eq!(ui.layout(child).unwrap().style.layout.size.height, L::Dimension::Px(7.0), "the app's child is the :first-child");
+    // without the sheet the nodes go
+    ui.set_stylesheet("main", ".a { width: 5px }").unwrap();
+    ui.update(400.0, 300.0);
+    assert!(generated_of(&ui, a).is_empty());
+}
+
+#[test]
+fn generated_nodes_in_a_text_node_stand_around_its_text() {
+    let (mut ui, _, k) = page(".t::before { content: \"[\" } .t::after { content: \"]\" }", "flex-direction: column; align-items: flex-start", &[("text", "class: t; text: mid")]);
+    ui.update(400.0, 300.0);
+    let children = ui.context().node(k[0]).unwrap().children.clone();
+    assert_eq!(children.len(), 2);
+    let x = |n| ui.layout(n).unwrap().rect.x;
+    let host = ui.layout(k[0]).unwrap();
+    let first_glyph = host.text.as_ref().unwrap().glyphs.first().unwrap().x + host.content.x;
+    assert!(x(children[0]) < first_glyph, "::before stands before the text ({} and {first_glyph})", x(children[0]));
+    assert!(x(children[1]) > first_glyph, "::after stands after it");
+}
+
+#[test]
+fn sheets_without_before_or_after_make_no_generated_work() {
+    let (mut ui, _, k) = page(".a { width: 10px }", "", &[("box", "class: a")]);
+    ui.update(400.0, 300.0);
+    assert!(!ui.frame.keep_styled && ui.frame.generated == 0 && ui.frame.styled_nodes.is_empty());
+    assert!(ui.context().registry().find(ui.context().intern("pseudo-before")).is_none(), "the types are not even made");
+    assert_eq!(ui.context().node(k[0]).unwrap().children.len(), 0);
+}

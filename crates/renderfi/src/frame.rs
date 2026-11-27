@@ -342,6 +342,11 @@ pub(crate) struct FrameState {
     sheets: Vec<Option<Sheet>>,
     /// How many nodes got another box in the last layout (for tests).
     pub(crate) last_changed: usize,
+    /// The type number of `pseudo-before` (see `ElEnv::generated`).
+    pub(crate) generated: u32,
+    /// Keep the nodes each update styles in `styled_nodes` (generated.rs).
+    pub(crate) keep_styled: bool,
+    pub(crate) styled_nodes: Vec<NodeId>,
     /// The root node's font size: what `rem` means.
     root_font: f32,
     /// Which relative units the styles use (`LenEnv::VIEWPORT`, `LenEnv::REM`).
@@ -963,12 +968,14 @@ struct TextTypes {
     textarea: Option<TypeId>,
     span: Option<TypeId>,
     svg: Option<TypeId>,
+    /// `pseudo-before`, when a sheet has `::before` rules.
+    before: Option<TypeId>,
 }
 
 impl TextTypes {
-    fn of(ctx: &Context) -> TextTypes {
+    fn of(ctx: &Context, generated: u32) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), before: (generated != 0).then_some(TypeId(generated)) }
     }
 
     /// A one-line text field (an `input` that is not a textarea).
@@ -1026,7 +1033,9 @@ fn pieces<'a>(
         for &c in children {
             if !is_span(c) {
                 if boxes {
-                    out.inlines.push((at, c));
+                    // (a ::before node stands before the node's own text)
+                    let first = types.before.is_some() && ctx.node(c).map(|n| n.ty) == types.before;
+                    out.inlines.push((if first { 0 } else { at }, c));
                 }
             } else if let Some(style) = styles(c) {
                 let mut text = resolve_text(ctx, c, language);
@@ -1113,13 +1122,13 @@ pub(crate) fn type_names(ctx: &Context) -> Vec<Arc<str>> {
 
 /// Of the nodes whose `bits` states changed, the ones some style rule can
 /// react to (see `StyleIndex::reacts_to_state`). The others need no restyle.
-pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32) -> Vec<NodeId> {
+pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32, generated: u32) -> Vec<NodeId> {
     let (type_names, atom_names) = (type_names(ctx), ctx.atom_names());
     nodes
         .iter()
         .copied()
         .filter(|&id| ctx.node(id).is_some())
-        .filter(|&id| index.reacts_to_state(El { ctx, id, env: &ElEnv { type_names: &type_names, atom_names: &atom_names, states, containers: &NO_CONTAINERS } }, bits))
+        .filter(|&id| index.reacts_to_state(El { ctx, id, env: &ElEnv { type_names: &type_names, atom_names: &atom_names, states, containers: &NO_CONTAINERS, generated } }, bits))
         .collect()
 }
 
@@ -1200,6 +1209,10 @@ pub(crate) struct ElEnv<'a> {
     pub states: &'a HashMap<NodeId, u32>,
     /// The nodes with a `container-type` (for `@container` rules).
     pub containers: &'a Containers,
+    /// The type number of `pseudo-before` (`pseudo-after` is the next
+    /// one); 0 while no sheet has `::before` or `::after`. Selectors do
+    /// not count these nodes as children.
+    pub generated: u32,
 }
 
 /// A node with a `container-type`: what `@container` rules ask about.
@@ -1240,6 +1253,12 @@ impl<'a> El<'a> {
     fn node(&self) -> &'a rf_core::Node {
         self.ctx.node(self.id).expect("live node")
     }
+
+    /// `id` is a `::before` or `::after` node (see `ElEnv::generated`).
+    #[inline]
+    fn is_generated(&self, id: NodeId) -> bool {
+        self.env.generated != 0 && self.ctx.node(id).is_some_and(|n| n.ty.0.wrapping_sub(self.env.generated) < 2)
+    }
 }
 
 impl Element for El<'_> {
@@ -1271,22 +1290,35 @@ impl Element for El<'_> {
     }
     fn sibling_position(&self) -> (usize, usize) {
         match self.node().parent.and_then(|p| self.ctx.node(p)) {
-            Some(p) => (p.children.iter().position(|&c| c == self.id).unwrap_or(0), p.children.len()),
+            Some(p) => {
+                let (mut i, mut n) = (p.children.iter().position(|&c| c == self.id).unwrap_or(0), p.children.len());
+                if self.env.generated != 0 {
+                    // (a ::before node is the first child, an ::after node the last)
+                    let before = p.children.first().is_some_and(|&c| self.is_generated(c)) as usize;
+                    let after = (n > before && p.children.last().is_some_and(|&c| self.is_generated(c))) as usize;
+                    (i, n) = (i.saturating_sub(before), n - before - after);
+                    // (a generated node itself is nobody's first or last child)
+                    if self.is_generated(self.id) {
+                        i = 1 << 30;
+                    }
+                }
+                (i, n)
+            }
             None => (0, 1),
         }
     }
     fn prev_sibling(&self) -> Option<Self> {
         let p = self.ctx.node(self.node().parent?)?;
         let i = p.children.iter().position(|&c| c == self.id)?;
-        Some(El { id: *p.children.get(i.checked_sub(1)?)?, ..*self })
+        Some(El { id: *p.children.get(i.checked_sub(1)?)?, ..*self }).filter(|e| !self.is_generated(e.id))
     }
     fn next_sibling(&self) -> Option<Self> {
         let p = self.ctx.node(self.node().parent?)?;
         let i = p.children.iter().position(|&c| c == self.id)?;
-        Some(El { id: *p.children.get(i + 1)?, ..*self })
+        Some(El { id: *p.children.get(i + 1)?, ..*self }).filter(|e| !self.is_generated(e.id))
     }
     fn first_child(&self) -> Option<Self> {
-        self.node().children.first().map(|&c| El { id: c, ..*self })
+        self.node().children.iter().find(|&&c| !self.is_generated(c)).map(|&c| El { id: c, ..*self })
     }
     fn host(&self) -> Option<Self> {
         let h = self.node().host;
@@ -2061,7 +2093,7 @@ impl FrameState {
     /// What the stylesheets give `node`: the cascade's winning values,
     /// converted to their property kinds, and the node's variables.
     fn cascade<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, parent_vars: &Arc<Vars>) -> Sheet {
-        let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.type_names, atom_names: &pass.atom_names, states: pass.inputs.states, containers: &self.containers } };
+        let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.type_names, atom_names: &pass.atom_names, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
         let mut decls = std::mem::take(&mut pass.decls);
         let own_vars = index.cascade_into(el, pass.viewport, &[], parent_vars, &mut decls);
         let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
@@ -2569,7 +2601,7 @@ impl FrameState {
             inputs,
             type_names: type_names(ctx),
             atom_names: ctx.atom_names(),
-            types: TextTypes::of(ctx),
+            types: TextTypes::of(ctx, self.generated),
             viewport: (width, height),
             root,
             fonts,
@@ -2596,7 +2628,7 @@ impl FrameState {
             // selectors that look past a node's subtree widen the restyle
             // (sheets without `+`, `~`, `:has()`, `:nth-child(of)`: nothing)
             if let Some(index) = inputs.index.filter(|i| i.reach().siblings || i.reach().nth_of || i.reach().has) {
-                let el = El { ctx, id: root, env: &ElEnv { type_names: &pass.type_names, atom_names: &pass.atom_names, states: inputs.states, containers: &self.containers } };
+                let el = El { ctx, id: root, env: &ElEnv { type_names: &pass.type_names, atom_names: &pass.atom_names, states: inputs.states, containers: &self.containers, generated: self.generated } };
                 let by_props = ctx.tree().changed().iter().filter(|&&id| ctx.node(id).is_some_and(|n| n.dirty & rf_core::tree::dirty::SELECTORS != 0)).map(|&id| (id, true));
                 let wider = wider_restyle(el, index, by_props.chain(pass.states.iter().map(|&id| (id, false))));
                 pass.states.extend(wider);
@@ -2692,6 +2724,9 @@ impl FrameState {
             }
         }
         let styled = restyled.len();
+        if self.keep_styled {
+            self.styled_nodes.extend(restyled.iter().map(|r| r.0));
+        }
         drop(restyled);
         let t_style = t0.elapsed().as_micros();
         if relaid.is_empty() && same_size {

@@ -101,9 +101,16 @@ const CSS: &str = "
     @property --tint { syntax: '<color>'; inherits: true; initial-value: #808080 }
     .reg { --pad2: 7px; --tint: #204060; padding-top: var(--pad2) }
     .regc { padding-bottom: var(--pad2); border-color: var(--tint) }
+    .gen::before { content: '<'; color: #ff8800 }
+    .gen::after { content: attr(kind) '!'; font-size: 0.8em }
+    .row:hover::after { content: 'h'; color: #00ff00 }
+    text.gen::before { content: '*' }
+    .gen:empty::before { content: 'e' }
+    .big > .gen::after { content: none }
+    .gen + .gen::before { content: '+' }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
+const CLASSES: &[&str] = &["gen", "row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
@@ -236,7 +243,8 @@ fn live(ui: &Ui) -> Vec<NodeId> {
     let mut out = vec![ui.context().root().unwrap()];
     let mut i = 0;
     while i < out.len() {
-        out.extend(ui.context().node(out[i]).unwrap().children.iter().copied());
+        // (the nodes of ::before and ::after are the engine's: the test leaves them alone)
+        out.extend(ui.context().node(out[i]).unwrap().children.iter().copied().filter(|&c| !ui.is_generated(c)));
         i += 1;
     }
     out
@@ -362,6 +370,7 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
 fn random_changes_match_a_full_update() {
     let mut r = Rng::new(0x9E37_79B9_7F4A_7C15);
     let mut relayouts = 0;
+    let mut generated = 0;
     for case in 0..150 {
         let (mut inc, mut full) = (new_ui(), new_ui());
         let mut size = (480.0, 600.0);
@@ -373,9 +382,11 @@ fn random_changes_match_a_full_update() {
             full.frame.invalidate();
             full.update(size.0, size.1);
             assert_same(&mut inc, &mut full, &format!("case {case}, round {round}"));
+            generated += inc.context().tree().iter().filter(|n| inc.is_generated(n.id)).count();
         }
     }
     assert!(relayouts > 5000, "the changes must lay out often ({relayouts})");
+    assert!(generated > 5000, "::before and ::after nodes must be there often ({generated})");
 }
 
 /// A change in one row of a big list costs that row, not the list.

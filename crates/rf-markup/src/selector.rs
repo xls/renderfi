@@ -3,7 +3,7 @@
 use std::fmt;
 
 use crate::cursor::{Cursor, diag};
-use crate::{AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Element, Nth, Pos, PseudoClass, Relative, Selector, state};
+use crate::{Generated, AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Element, Nth, Pos, PseudoClass, Relative, Selector, state};
 
 const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host";
 
@@ -41,9 +41,9 @@ fn parse_arguments(c: &mut Cursor, name: &str, relative: bool) -> Result<Vec<Rel
         let pos = c.pos();
         let selector = parse_complex(c, true)?;
         let mut plain = true;
-        selector.visit(&mut |p| plain &= !p.host && p.part.is_none());
+        selector.visit(&mut |p| plain &= !p.host && p.part.is_none() && p.generated.is_none());
         if !plain {
-            return Err(diag(pos, format!(":host and ::part() cannot be used inside :{name}()")));
+            return Err(diag(pos, format!(":host, ::part(), ::before and ::after cannot be used inside :{name}()")));
         }
         out.push(Relative { first, selector });
         skip_ws_comments(c)?;
@@ -101,6 +101,9 @@ fn parse_complex(c: &mut Cursor, nested: bool) -> Result<Selector, Diagnostic> {
             Some(')') if nested => break,
             Some(_) if parts.last().is_some_and(|p: &Compound| p.part.is_some()) => {
                 return Err(diag(c.pos(), "::part(name) must be the end of a selector"));
+            }
+            Some(_) if parts.last().is_some_and(|p: &Compound| p.generated.is_some()) => {
+                return Err(diag(c.pos(), "::before and ::after must be the end of a selector"));
             }
             Some(ch @ ('>' | '+' | '~')) => {
                 c.bump();
@@ -200,12 +203,23 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
             }
             Some(':') if c.rest().starts_with("::") => {
                 c.advance_to(c.i + 2);
-                comp.part = Some(parse_part(c, pos)?);
+                let save = c.clone();
+                match read_ident(c).and_then(generated) {
+                    Some(g) => comp.generated = Some(g),
+                    None => {
+                        *c = save;
+                        comp.part = Some(parse_part(c, pos)?);
+                    }
+                }
             }
             Some(':') => {
                 c.bump();
                 let save = c.clone();
-                if read_ident(c).is_some_and(|n| n.eq_ignore_ascii_case("host")) {
+                let name = read_ident(c);
+                // (the old form with one colon: `:before`)
+                if let Some(g) = name.and_then(generated) {
+                    comp.generated = Some(g);
+                } else if name.is_some_and(|n| n.eq_ignore_ascii_case("host")) {
                     host(c, &mut comp)?;
                 } else {
                     *c = save;
@@ -221,15 +235,29 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
         if comp.part.is_some() && matches!(c.peek(), Some('#' | '.' | '[' | ':' | '*')) {
             return Err(diag(c.pos(), "::part(name) must be the end of a selector"));
         }
+        if comp.generated.is_some() && (comp.part.is_some() || matches!(c.peek(), Some('#' | '.' | '[' | ':' | '*'))) {
+            return Err(diag(c.pos(), "::before and ::after must be the end of a selector"));
+        }
     }
     Ok(any.then_some(comp))
+}
+
+/// `before` or `after` as a generated node.
+fn generated(name: &str) -> Option<Generated> {
+    if name.eq_ignore_ascii_case("before") {
+        Some(Generated::Before)
+    } else if name.eq_ignore_ascii_case("after") {
+        Some(Generated::After)
+    } else {
+        None
+    }
 }
 
 /// `::part(name)`, after the `::`.
 fn parse_part(c: &mut Cursor, pos: Pos) -> Result<String, Diagnostic> {
     let name = read_ident(c).unwrap_or("").to_ascii_lowercase();
     if name != "part" || c.peek() != Some('(') {
-        return Err(diag(pos, format!("pseudo-elements like '::{name}' are not supported (only ::part(name)); use a real child element")));
+        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::part(name)")));
     }
     c.bump();
     skip_ws_comments(c)?;
@@ -451,11 +479,8 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "last-child" => PseudoClass::LastChild,
         "root" => PseudoClass::Root,
         "loading" => PseudoClass::Loading,
-        "before" | "after" | "first-line" | "first-letter" => {
-            return Err(diag(
-                pos,
-                format!("pseudo-elements like ':{name}' are not supported; use a real child element"),
-            ));
+        "first-line" | "first-letter" => {
+            return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::part(name)")));
         }
         _ => {
             return Err(diag(pos, format!("unsupported pseudo-class ':{name}'; supported: {SUPPORTED_PSEUDO}")));
@@ -470,7 +495,7 @@ fn specificity(parts: &[Compound]) -> (u16, u16, u16) {
     let most = |list: &mut dyn Iterator<Item = &Selector>| list.map(|x| x.specificity).max().unwrap_or_default();
     for p in parts {
         let b = p.classes.len() + p.attrs.len() + p.host as usize;
-        add(&mut s, (p.id.is_some() as u16, b.min(u16::MAX as usize) as u16, p.tag.is_some() as u16 + p.part.is_some() as u16));
+        add(&mut s, (p.id.is_some() as u16, b.min(u16::MAX as usize) as u16, p.tag.is_some() as u16 + p.part.is_some() as u16 + p.generated.is_some() as u16));
         for pseudo in &p.pseudo {
             // as in CSS: :is(), :not() and :has() count as their most
             // specific argument, :where() as nothing, the others as a class
@@ -595,6 +620,11 @@ impl fmt::Display for Compound {
         if let Some(part) = &self.part {
             write!(f, "::part({part})")?;
         }
+        match self.generated {
+            Some(Generated::Before) => f.write_str("::before")?,
+            Some(Generated::After) => f.write_str("::after")?,
+            None => {}
+        }
         Ok(())
     }
 }
@@ -616,6 +646,10 @@ impl fmt::Display for Selector {
 pub(crate) fn matches<E: Element>(sel: &Selector, el: E, scope: Option<u32>) -> bool {
     let Some(last) = sel.parts.last() else { return false };
     let n = sel.parts.len() - 1;
+    // `x::before`: `el` is the generated node, the compound matches its parent
+    if let Some(g) = last.generated {
+        return el.tag() == g.tag() && el.parent().is_some_and(|p| match_from(sel, n, p, scope) == Match::Yes);
+    }
     match &last.part {
         // `x::part(name)`: `el` is the part, the compound matches its component
         Some(name) => {
@@ -629,6 +663,12 @@ pub(crate) fn matches<E: Element>(sel: &Selector, el: E, scope: Option<u32>) -> 
         }
         None => match_from(sel, n, el, scope) == Match::Yes,
     }
+}
+
+/// Does `host` fit a `::before` or `::after` selector (the generated node
+/// itself not looked at)?
+pub(crate) fn matches_host<E: Element>(sel: &Selector, host: E, scope: Option<u32>) -> bool {
+    !sel.parts.is_empty() && match_from(sel, sel.parts.len() - 1, host, scope) == Match::Yes
 }
 
 /// What matching the left part of a selector at one element found.

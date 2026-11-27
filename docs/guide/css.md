@@ -107,18 +107,49 @@ So for `:has()`, write the compound it stands on as narrow as you can: `.card:ha
 Each change with `:has()` in the sheets also walks from the changed node up to the root to look for such nodes (a few comparisons per level).
 Matching `:has()` itself searches the subtree of the node, so a `:has()` on a node with thousands of nodes below costs that search each time the node is restyled.
 
-**Not supported** (the rule is skipped and reported): pseudo-elements other than `::part()` (`::before`, `::after`: use a real child node), `:lang()`, `:dir()`, `:visited`, `:target`, escapes, CSS nesting.
+### ::before and ::after
+
+`x::before` and `x::after` (also written `:before`, `:after`) put a piece of text before or after what is in a node. The `content` property says what:
+
+| `content` | shows |
+|---|---|
+| `"text"`, `'text'` | the text; several strings and `attr()` in a row are joined; `\201C` is the character with that hex number |
+| `attr(name)` | the value of the node's property `name` (`attr(name, "fallback")` when it is not set) |
+| `""` | nothing, but the node is made: size it and give it a background for a drawn mark |
+| `none`, `normal`, no `content` | no node |
+
+```css
+.quote::before { content: "\201C"; color: #8a8f98 }
+.quote::after { content: "\201D" }
+.field.required::after { content: " *"; color: #e5484d }
+.badge::after { content: attr(label) }
+.item::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background-color: #4a8cff }
+.row:hover::after { content: "open" }
+```
+
+How it works, and what differs from the web:
+
+- The generated node is a **real node**: a text node of the type `pseudo-before` or `pseudo-after`, kept as the first or the last child of the node the rule fits. The rule's declarations style it, and it inherits from that node like any child. Code that reads the node's children sees it (`Ui::is_generated(node)` tells); leave it alone: do not move, change or destroy it.
+- **Selectors do not count it**: `:empty`, `:first-child`, `:last-child`, `:nth-child()`, `+` and `~` see only the other children. A rule for the type name (`pseudo-before { ... }`) matches it, as any type selector does.
+- In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
+- In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
+- Spans (`span`, `b`, `i`, `code`) and text fields get none.
+- `content` reads strings and `attr()` only: `counter()`, `counters()`, `url()`, `open-quote` and images make no node. `::marker`, `::first-line`, `::first-letter`, `::placeholder` and `::selection` are not supported.
+
+What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
+
+**Not supported** (the rule is skipped and reported): pseudo-elements other than `::before`, `::after` and `::part()`, `:lang()`, `:dir()`, `:visited`, `:target`, escapes, CSS nesting.
 
 ```css bad
 .a:lang(en) { color: #ff0000 }
-.a::before { color: #ff0000 }
+.a::first-line { color: #ff0000 }
 @import url(theme.css);
 @font-face { font-family: x }
 ```
 
 ```text
 1:3: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
-2:3: pseudo-elements like '::before' are not supported (only ::part(name)); use a real child element; the rule was skipped
+2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped
 4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
 ```
 

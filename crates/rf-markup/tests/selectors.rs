@@ -176,7 +176,10 @@ fn errors() {
     assert_eq!(err(":nth-child(x)"), "':nth-child(x)' is not understood; write a number, odd, even or a form like 2n+1");
     assert_eq!(err(":nth-child(2n+)"), "':nth-child(2n+)' is not understood; write a number, odd, even or a form like 2n+1");
     assert_eq!(err(":nth-of-type(2 of .a)"), ":nth-of-type() takes no 'of' selector");
-    assert_eq!(err(":is(:host)"), ":host and ::part() cannot be used inside :is()");
+    assert_eq!(err(":is(:host)"), ":host, ::part(), ::before and ::after cannot be used inside :is()");
+    assert_eq!(err(":not(a::before)"), ":host, ::part(), ::before and ::after cannot be used inside :not()");
+    assert_eq!(err("a::before b"), "::before and ::after must be the end of a selector");
+    assert_eq!(err("a::after.x"), "::before and ::after must be the end of a selector");
     assert_eq!(err("[a^b]"), "expected '=' after '^' in the attribute selector");
     assert_eq!(err("[a=b x]"), "expected ']' to close the attribute selector (or the flag 'i' or 's')");
     assert_eq!(err("a + "), "expected a selector after the combinator");
@@ -231,4 +234,51 @@ fn cascade_with_the_new_selectors() {
     assert_eq!(v(1), "where", "the later rule of the same specificity");
     assert_eq!(v(2), "has", "the most specific");
     assert_eq!(v(4), "even");
+}
+
+#[test]
+fn before_and_after() {
+    use rf_markup::{Generated, content_text};
+    // parsing, printing, specificity (one more type selector)
+    let s = parse_selectors("item.a::before, note:after, .x:hover::AFTER").unwrap();
+    assert_eq!((s[0].parts[0].generated, s[1].parts[0].generated, s[2].parts[0].generated), (Some(Generated::Before), Some(Generated::After), Some(Generated::After)));
+    assert_eq!(s.iter().map(|x| x.to_string()).collect::<Vec<_>>(), ["item.a::before", "note::after", ".x:hover::after"]);
+    assert_eq!(parse_selectors(&s[0].to_string()).unwrap()[0], s[0]);
+    assert_eq!((s[0].specificity, s[1].specificity), ((0, 1, 2), (0, 0, 2)));
+    // the rule fits the generated node below the element, not the element
+    let (mut t, n) = tree();
+    let g = t.add(Some(n[1]), "pseudo-before", None, "");
+    let other = t.add(Some(n[2]), "pseudo-before", None, "");
+    let after = t.add(Some(n[1]), "pseudo-after", None, "");
+    let fits = |sel: &str, i: usize| rf_markup::matches(&parse_selectors(sel).unwrap()[0], t.el(i));
+    assert!(fits("item.a::before", g) && !fits("item.a::before", n[1]) && !fits("item.a::before", other) && !fits("item.a::before", after));
+    assert!(fits("list > .a::after", after) && !fits("side .a::after", after));
+    // the cascade of the generated node, and the content the element asks for
+    let ix = StyleIndex::new(&[parse_stylesheet(
+        "item::before { content: 'x'; v: low } .a::before { content: attr(lang) '-' var(--w); v: high } .b::before { content: none } note::after { v: only }
+         .c::before { content: 'no' !important } item.c::before { content: 'yes' }",
+    )
+    .unwrap()]);
+    assert!(ix.has_generated() && !StyleIndex::new(&[parse_stylesheet("item { v: 1 }").unwrap()]).has_generated());
+    let cascaded = ix.cascade(t.el(g), (0.0, 0.0), &[], &Vars::new());
+    assert_eq!(cascaded.declarations.iter().find(|d| d.0 == "v").unwrap().1, "high");
+    assert!(ix.cascade(t.el(n[1]), (0.0, 0.0), &[], &Vars::new()).declarations.is_empty(), "the element itself takes nothing");
+    let vars: Vars = [("--w".to_string(), "'w'".to_string())].into_iter().collect();
+    let content = |i: usize, which| ix.generated_content(t.el(n[i]), which, (0.0, 0.0), &vars);
+    assert_eq!(content(1, Generated::Before).as_deref(), Some("attr(lang) '-' 'w'"));
+    assert_eq!(content(2, Generated::Before).as_deref(), Some("none"));
+    assert_eq!(content(4, Generated::Before).as_deref(), Some("'no'"), "an important one wins");
+    assert_eq!(content(5, Generated::Before).as_deref(), Some("'x'"));
+    assert_eq!(content(3, Generated::After), None, "a rule without content");
+    assert_eq!(content(6, Generated::Before), None);
+    assert_eq!(ix.generated_attrs(), ["lang"]);
+    // reading a content value
+    let attr = |name: &str| (name == "lang").then(|| "en".to_string());
+    assert_eq!(content_text("attr(lang) '-' 'w'", &attr).as_deref(), Some("en-w"));
+    assert_eq!(content_text(r#""\201C a\"b \41 B\A9""#, &attr).as_deref(), Some("\u{201C}a\"b AB\u{A9}"), "the space after a hex escape ends it");
+    assert_eq!(content_text("attr(title, 'none set') attr(title)", &attr).as_deref(), Some("none set"));
+    assert_eq!(content_text("\"\"", &attr).as_deref(), Some(""));
+    for nothing in ["none", "normal", "NONE", "", "counter(item)", "url(a.png)", "open-quote", "'unclosed"] {
+        assert_eq!(content_text(nothing, &attr), None, "{nothing}");
+    }
 }

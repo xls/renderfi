@@ -28,6 +28,7 @@ mod textfield;
 mod richtext;
 mod sandbox;
 mod frame;
+mod generated;
 mod html;
 mod input;
 mod inspect;
@@ -146,6 +147,8 @@ pub struct Ui {
     sandbox: sandbox::Sandbox,
     /// The HTML preset, when it is on (html.rs).
     html: Option<Box<html::Html>>,
+    /// The nodes `::before` and `::after` rules made (generated.rs).
+    generated: generated::GeneratedNodes,
 }
 
 impl Ui {
@@ -187,6 +190,7 @@ impl Ui {
             components: Default::default(),
             sandbox: Default::default(),
             html: None,
+            generated: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -531,6 +535,8 @@ impl Ui {
         if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder) {
             props.push(atoms::TEXT);
         }
+        // ::before and ::after: the attributes their content reads (generated.rs)
+        self.generated_setup(&mut props);
         props.sort_unstable();
         props.dedup();
         self.ctx.set_selector_props(props);
@@ -649,6 +655,12 @@ impl Ui {
         if self.html.is_some() && self.html_sync(&stats) {
             return self.update(width, height);
         }
+        // ::before and ::after: the styled nodes have their generated children (generated.rs)
+        if self.frame.keep_styled && self.sync_generated() && self.generated.depth < generated::PASSES {
+            self.generated.depth += 1;
+            return self.update(width, height);
+        }
+        self.generated.depth = 0;
         self.edit_autoscroll();
         self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
         self.input.focus_seen = self.input.focused;

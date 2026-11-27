@@ -142,7 +142,7 @@ fn recovery_per_declaration_and_rule() {
         vec![
             "1:6: missing value for 'color'; write 'color: <value>'",
             "1:35: expected ':' after property name 'height', found '5'",
-            "2:3: pseudo-elements like '::first-line' are not supported (only ::part(name)); use a real child element; the rule was skipped",
+            "2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped",
         ]
     );
 }
@@ -295,8 +295,8 @@ fn selector_display_round_trips() {
 
 #[test]
 fn unsupported_selectors() {
-    assert!(sel_err("a::before").starts_with("pseudo-elements like '::before' are not supported"));
-    assert!(sel_err("a:after").starts_with("pseudo-elements like ':after' are not supported"));
+    assert!(sel_err("a::first-letter").starts_with("the pseudo-element '::first-letter' is not supported"));
+    assert!(sel_err("a:first-line").starts_with("the pseudo-element ':first-line' is not supported"));
     assert!(sel_err("a:lang(en)").starts_with("the pseudo-class ':lang()' is not supported; supported: :hover"));
     assert!(sel_err(":visited").starts_with("unsupported pseudo-class ':visited'"));
     assert!(sel_err("[a=b x]").starts_with("expected ']'"));

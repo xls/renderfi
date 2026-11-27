@@ -381,6 +381,13 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
     ui.set_root(root).unwrap();
     let types = ["box", "text", "input", "image", "svg", "canvas", "select", "slider", "number-field", "dock-panel", "menu-item", "splitter", "repeat", "tree-view", "time-ruler"];
     for (name, value) in decls {
+        // `content` is a property of the nodes ::before and ::after make
+        if name == "content" {
+            if rf_markup::content_text(&value, &|_| None).is_none() && !matches!(value.trim(), "none" | "normal") {
+                out.push(format!("CSS: content: {value}: only strings and attr() are read"));
+            }
+            continue;
+        }
         // the node types a property may belong to: take the first one that has it
         let mut result = Err(renderfi::Error::UnknownProperty);
         for ty in types {

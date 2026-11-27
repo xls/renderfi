@@ -508,6 +508,85 @@ pub struct Compound {
     /// `::part(name)`: a node inside a component that has `part="name"`.
     /// The rest of the compound must match the component node.
     pub part: Option<String>,
+    /// `::before` or `::after`: the generated node of an element. The rest
+    /// of the compound must match that element (the node's parent).
+    pub generated: Option<Generated>,
+}
+
+/// The two generated nodes an element can have: `::before` and `::after`.
+/// The engine makes each as a real child node whose tag is
+/// [`Generated::tag`]; a `::before` rule matches that child when the rest
+/// of the selector matches its parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Generated {
+    Before,
+    After,
+}
+
+impl Generated {
+    /// The tag of the generated node: `pseudo-before` or `pseudo-after`.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Generated::Before => "pseudo-before",
+            Generated::After => "pseudo-after",
+        }
+    }
+}
+
+/// The text a `content` value shows: strings (with `\201C` style escapes)
+/// and `attr(name)` joined together. `attr` gives the value of an
+/// attribute of the element. `None` for `none`, `normal` and anything
+/// else (`counter()`, `url()`): no generated node.
+pub fn content_text(value: &str, attr: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let v = value.trim();
+    if v.is_empty() || v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("normal") {
+        return None;
+    }
+    let mut out = String::new();
+    let mut rest = v;
+    while !rest.is_empty() {
+        let first = rest.chars().next()?;
+        if first == '"' || first == '\'' {
+            let mut chars = rest[1..].char_indices();
+            let mut end = None;
+            while let Some((i, ch)) = chars.next() {
+                if ch == first {
+                    end = Some(i);
+                    break;
+                }
+                if ch != '\\' {
+                    out.push(ch);
+                    continue;
+                }
+                // an escape: up to six hex digits (and one space), or the next char
+                let tail = &rest[1 + i + 1..];
+                let hex = tail.chars().take(6).take_while(char::is_ascii_hexdigit).count();
+                if hex == 0 {
+                    if let Some((_, c)) = chars.next().filter(|(_, c)| *c != '\n') {
+                        out.push(c);
+                    }
+                    continue;
+                }
+                out.push(u32::from_str_radix(&tail[..hex], 16).ok().and_then(char::from_u32).unwrap_or('\u{FFFD}'));
+                let space = tail[hex..].starts_with(' ') as usize;
+                for _ in 0..hex + space {
+                    chars.next();
+                }
+            }
+            rest = rest[1 + end? + 1..].trim_start();
+        } else if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("attr(") {
+            let close = rest.find(')')?;
+            let (name, fallback) = match rest[5..close].split_once(',') {
+                Some((n, f)) => (n.trim(), Some(f.trim().trim_matches(['"', '\'']))),
+                None => (rest[5..close].trim(), None),
+            };
+            out.push_str(&attr(name).or_else(|| fallback.map(str::to_string)).unwrap_or_default());
+            rest = rest[close + 1..].trim_start();
+        } else {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 impl Compound {
@@ -967,6 +1046,26 @@ impl StyleIndex {
     /// restyle by these.
     pub fn reach(&self) -> Reach {
         self.inner.reach
+    }
+
+    /// True when some rule has `::before` or `::after`. Without one the
+    /// engine makes no generated nodes and never asks for their content.
+    pub fn has_generated(&self) -> bool {
+        self.inner.has_generated()
+    }
+
+    /// The `content` value the `::before` or `::after` rules give the
+    /// generated node of `host` (`var()` replaced with `vars`, the
+    /// variables of `host`). `None`: no such rule matches, or none sets
+    /// `content`. Read the value with [`content_text`].
+    pub fn generated_content<E: Element>(&self, host: E, which: Generated, viewport: (f32, f32), vars: &Vars) -> Option<String> {
+        self.inner.generated_content(host, which, viewport, vars)
+    }
+
+    /// The attribute names the `content` values of `::before` and `::after`
+    /// rules read with `attr()`: a change of one changes the generated text.
+    pub fn generated_attrs(&self) -> Vec<String> {
+        self.inner.generated_attrs()
     }
 
     /// True if some rule has `:has()` on a compound that fits `element`
