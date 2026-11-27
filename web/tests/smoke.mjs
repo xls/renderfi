@@ -44,6 +44,8 @@ async function play(gpu, after) {
   const step = async (label, input) => {
     input?.();
     await host.settle(4);
+    // an app that paces itself with a timer (a game loop) draws when time passes
+    for (let i = 0; i < 4; i++) await host.advance(1000 / 60);
     await after(label, host);
   };
   await step("start");
