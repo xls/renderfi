@@ -1967,7 +1967,7 @@ RF_API RfResult RF_CALL rfPaintPushClip(RfPainter painter, const RfRect* pRect, 
 RF_API RfResult RF_CALL rfPaintPopClip(RfPainter painter);
 
 /* Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction. [thread: owner]
- * pMatrix (in): 6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f.
+ * pMatrix (in, len=6): 6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f.
  */
 RF_API RfResult RF_CALL rfPaintPushTransform(RfPainter painter, const float* pMatrix);
 
@@ -2131,7 +2131,7 @@ RF_API RfResult RF_CALL rfSetAssetBundle(RfContext context, const uint8_t* pByte
 
 /* Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken. [thread: owner]
  * pBytes (in, len=byteCount): The whole signed .rfb file.
- * pPublicKey (in): The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen').
+ * pPublicKey (in, len=32): The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen').
  */
 RF_API RfResult RF_CALL rfSetAssetBundleSigned(RfContext context, const uint8_t* pBytes, size_t byteCount, const uint8_t* pPublicKey);
 

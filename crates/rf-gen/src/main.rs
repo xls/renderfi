@@ -1,5 +1,5 @@
 //! rf-gen: spec/renderfi.rfspec -> C header, Rust FFI types, reflection tables, JSON schema,
-//! bindings and the ABI manifest.
+//! bindings (C++, Python, Swift, AngelScript) and the ABI manifest.
 //!
 //!   cargo run -p rf-gen            regenerate all outputs
 //!   cargo run -p rf-gen -- --check exit 1 if any output is stale (CI)
@@ -7,6 +7,7 @@
 //! Zero dependencies. The spec syntax is documented at the top of the spec file.
 
 mod abi;
+mod emit_angelscript;
 mod emit_c;
 mod emit_cpp;
 mod emit_json;
@@ -68,6 +69,7 @@ fn load_spec(root: &Path) -> Result<spec::Spec, String> {
 }
 
 fn outputs(root: &Path, spec: &spec::Spec) -> Vec<(PathBuf, String)> {
+    let script = emit_angelscript::generate(spec);
     vec![
         (root.join("include/renderfi/renderfi.h"), emit_c::header(spec)),
         (root.join("include/renderfi/renderfi.hpp"), emit_cpp::header(spec)),
@@ -76,6 +78,9 @@ fn outputs(root: &Path, spec: &spec::Spec) -> Vec<(PathBuf, String)> {
         (root.join("docs/api.json"), emit_json::schema(spec)),
         (root.join("bindings/python/renderfi.py"), emit_python::binding(spec)),
         (root.join("examples/swift/Sources/RenderFi/RenderFi.swift"), emit_swift::binding(spec)),
+        (root.join("bindings/angelscript/renderfi_as.h"), script.header),
+        (root.join("bindings/angelscript/renderfi_as.cpp"), script.source),
+        (root.join("bindings/angelscript/as.predefined"), script.predefined),
         (root.join(ABI_PATH), abi::manifest(spec)),
         (root.join("crates/rf-capi/tests/abi_check.c"), abi::c_check(spec)),
     ]

@@ -559,8 +559,10 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                     if p.dir != Dir::In && p.ty.ptr == 0 {
                         return Err(format!(" {}({}): out parameters must be pointers", f.name, p.name));
                     }
+                    // len= names the count parameter, or gives a fixed count (`len=6`)
                     if let Some(l) = &p.len
-                        && !pnames.contains(l.as_str()) {
+                        && !pnames.contains(l.as_str())
+                        && l.parse::<u32>().is_err() {
                             return Err(format!(" {}({}): len refers to unknown parameter {l}", f.name, p.name));
                         }
                     if p.ty.base == "char" && p.ty.ptr == 1 && p.dir == Dir::In && p.len.is_none() {
