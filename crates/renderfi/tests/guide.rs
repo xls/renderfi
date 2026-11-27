@@ -81,6 +81,9 @@ mod guide_scroll;
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_skins.rs"]
+mod guide_skins;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_trouble.rs"]
 mod guide_trouble;
 #[allow(dead_code, unused)]
@@ -168,6 +171,10 @@ fn example_propgrid() {
 #[test]
 fn example_tree() {
     guide_tree::main();
+}
+#[test]
+fn example_skins() {
+    guide_skins::main();
 }
 #[test]
 fn example_trouble() {
@@ -372,7 +379,7 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
     ui.set_time(0.0);
     let root = ui.add(None, "box", "").unwrap();
     ui.set_root(root).unwrap();
-    let types = ["box", "text", "input", "image", "svg", "canvas", "select", "slider", "number-field", "dock-panel", "menu-item", "splitter", "repeat"];
+    let types = ["box", "text", "input", "image", "svg", "canvas", "select", "slider", "number-field", "dock-panel", "menu-item", "splitter", "repeat", "tree-view", "time-ruler"];
     for (name, value) in decls {
         // the node types a property may belong to: take the first one that has it
         let mut result = Err(renderfi::Error::UnknownProperty);

@@ -623,19 +623,35 @@ pub(crate) fn matches<E: Element>(sel: &Selector, el: E, scope: Option<u32>) -> 
                 return false;
             }
             match el.host() {
-                Some(host) if scope.is_none_or(|s| host.scope() == s) => match_from(sel, n, host, scope),
+                Some(host) if scope.is_none_or(|s| host.scope() == s) => match_from(sel, n, host, scope) == Match::Yes,
                 _ => false,
             }
         }
-        None => match_from(sel, n, el, scope),
+        None => match_from(sel, n, el, scope) == Match::Yes,
     }
 }
 
+/// What matching the left part of a selector at one element found.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Match {
+    Yes,
+    /// Not here, but an element higher up may do.
+    Higher,
+    /// Not here and not with any element higher up: stop looking.
+    Never,
+}
+
 /// Match `parts[..=idx]` with `parts[idx]` on `el`, walking right to left.
-/// Descendant combinators backtrack over every ancestor. With a scope,
-/// only elements of that scope take part, and the walk ends at the
-/// component node (which only `:host` matches).
-fn match_from<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>) -> bool {
+/// With a scope, only elements of that scope take part, and the walk ends
+/// at the component node (which only `:host` matches).
+///
+/// A descendant combinator tries the ancestors one after the other. It
+/// stops at the first `Never`: when the parts further left found no place
+/// above one ancestor, they find none above a higher one either (it has
+/// fewer ancestors). Without that, `.a b b b b b x` on a deep tree tries
+/// every way to spread the parts over the ancestors, which takes seconds
+/// for a selector of 60 bytes.
+fn match_from<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>) -> Match {
     let c = &sel.parts[idx];
     if c.host {
         let ok = match scope {
@@ -643,39 +659,48 @@ fn match_from<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>)
             None => el.type_scope() != 0,
         };
         // for its scoped rules, nothing is outside a component node
-        return ok && idx == 0 && compound_matches_in(c, el, scope);
+        return if ok && idx == 0 && compound_matches_in(c, el, scope) { Match::Yes } else { Match::Higher };
     }
     if scope.is_some_and(|s| el.scope() != s) || !compound_matches_in(c, el, scope) {
-        return false;
+        return Match::Higher;
     }
     if idx == 0 {
-        return true;
+        return Match::Yes;
     }
     match sel.combinators[idx - 1] {
-        Combinator::Child => parent_in(el, scope).is_some_and(|p| match_from(sel, idx - 1, p, scope)),
-        Combinator::NextSibling => el.prev_sibling().is_some_and(|p| match_from(sel, idx - 1, p, scope)),
+        Combinator::Child => match parent_in(el, scope) {
+            Some(p) => match_from(sel, idx - 1, p, scope),
+            None => Match::Never,
+        },
+        // (a sibling that does not fit says nothing about the elements
+        // higher up: they have other siblings)
+        Combinator::NextSibling => match el.prev_sibling() {
+            Some(p) if match_from(sel, idx - 1, p, scope) == Match::Yes => Match::Yes,
+            _ => Match::Higher,
+        },
         Combinator::SubsequentSibling => {
             let mut cur = el.prev_sibling();
             while let Some(p) = cur {
-                if match_from(sel, idx - 1, p, scope) {
-                    return true;
+                if match_from(sel, idx - 1, p, scope) == Match::Yes {
+                    return Match::Yes;
                 }
                 cur = p.prev_sibling();
             }
-            false
+            Match::Higher
         }
         Combinator::Descendant => {
             let mut cur = parent_in(el, scope);
             while let Some(a) = cur {
-                if match_from(sel, idx - 1, a, scope) {
-                    return true;
+                match match_from(sel, idx - 1, a, scope) {
+                    Match::Higher => {}
+                    found => return found,
                 }
                 if scope.is_some_and(|s| s != 0 && a.type_scope() == s && a.scope() != s) {
-                    return false; // the component node: its scope ends here
+                    break; // the component node: its scope ends here
                 }
                 cur = parent_in(a, scope);
             }
-            false
+            Match::Never
         }
     }
 }
@@ -697,7 +722,7 @@ fn parent_in<E: Element>(el: E, scope: Option<u32>) -> Option<E> {
 
 /// One of `list` matches `el` (as the last compound of the selector).
 fn any_matches<E: Element>(list: &[Selector], el: E, scope: Option<u32>) -> bool {
-    list.iter().any(|s| !s.parts.is_empty() && match_from(s, s.parts.len() - 1, el, scope))
+    list.iter().any(|s| !s.parts.is_empty() && match_from(s, s.parts.len() - 1, el, scope) == Match::Yes)
 }
 
 /// Is there an element for `parts[idx..]` when `parts[idx]` stands to
@@ -797,6 +822,7 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::Hover => st & state::HOVER != 0,
                 PseudoClass::Active => st & state::ACTIVE != 0,
                 PseudoClass::Focus => st & state::FOCUS != 0,
+                PseudoClass::FocusVisible => st & state::FOCUS_VISIBLE != 0,
                 PseudoClass::Disabled => st & state::DISABLED != 0,
                 PseudoClass::Checked => st & state::CHECKED != 0,
                 PseudoClass::DropTarget => st & state::DROP_TARGET != 0,
@@ -811,7 +837,6 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::Root => el.parent().is_none(),
                 PseudoClass::Loading => st & state::LOADING != 0,
                 PseudoClass::FocusWithin => st & state::FOCUS_WITHIN != 0,
-                PseudoClass::FocusVisible => st & state::FOCUS_VISIBLE != 0,
                 PseudoClass::PlaceholderShown => el.placeholder_shown(),
                 PseudoClass::Enabled => st & state::DISABLED == 0,
                 PseudoClass::OnlyChild => el.sibling_position().1 == 1,

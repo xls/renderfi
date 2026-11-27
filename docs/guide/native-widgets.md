@@ -206,6 +206,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `size()`, `pixel_scale()`, `time()`, `is_focused()` | content box size, device pixels per pixel, the UI clock, focus |
 | `style()`, `text_style()` | the computed style: CSS `color`, `font-size`, `font-weight`, `font-family` |
 | `var(name)`, `color_var(name, fallback)` | CSS variables in effect at the node: the theme |
+| `vars_changed(&mut stamp)` | true when the variables at the node are not the ones the `VarsStamp` remembers. A widget that reads many variables keeps the parsed values and reads them again only then (`rf_widgets::skin::Kept` does it: see [skinning](skinning.md#a-native-widget-of-your-own)) |
 | `text_layout(text, style, max_width)` | shaped text: see [Text](#text) |
 | `fonts()`, `font(style)` | the UI's fonts (`rf_text::FontCollection`), and the font the engine uses for a text style: for a widget that places glyphs itself |
 | `children()`, `measure_child(node, available)` | the child nodes, and the size one wants (in `measure` and `layout` of a widget that places its children) |
@@ -229,6 +230,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `glyphs(color, [(font, glyph, x, y, size)])` | glyphs the widget placed itself, one draw command: what no text layout gives (the parts of a stretched bracket in `rf-math`, music, a symbol font) |
 | `path(&Arc<Path>, fill, stroke)`, `fill(verbs, color)`, `stroke(verbs, color, width)`, `line(...)` | vector shapes. Keep the `Arc<Path>` between paints when the shape stays: backends cache shapes by path. |
 | `image(name, rect)` | an app image (`ui.set_image`) |
+| `svg(src, rect, color)` | an SVG fitted into `rect`: a name given to `ui.add_svg`, or inline source. `color` is its `currentColor`. False when there is no such image. For icons a skin hands over in a CSS variable |
 | `drawing(&Drawing, x, y)` | a canvas drawing ([drawing.md](drawing.md)) |
 | `push_clip(rect, radius)` / `pop_clip()` | clip |
 | `push_transform(matrix)`, `push_translate`, `push_scale` / `pop_transform()` | pan, zoom, rotate what is drawn next |
@@ -310,7 +312,10 @@ impl NativeWidget for Masonry {
 
 - `children.measure(index, available)` (or `cx.measure_child(node, available)`) is the border-box size a child wants in the room offered: its CSS `width` and `height` where set (percentages are of the room), else the size of its content. `f32::INFINITY` means as much as wanted, 0 as little as possible. Margins of the child are not used.
 - `children.place(index, rect)` puts the child's border box at a rectangle in local coordinates. The size given wins over the child's CSS size. The engine then lays out what is inside the child for that size; painting, clipping, hit testing, focus order and accessibility follow, as for any node.
+- `children.place_clipped(index, rect, clip)` places it the same way and cuts it (with what is inside it) at `clip`, a rectangle in local coordinates: the rows of a table under its sticky header, the cells under frozen columns. Where the child is cut away, presses and the wheel go to the widget. A child cut away whole is not in the accessibility tree. The data grid's template cells are placed this way.
 - A child that is not placed is hidden, like `display: none`. A `display: none` child measures as zero and stays hidden.
+- In `access`, `b.embed(child)` puts the accessibility nodes of a child inside the node begun last (a widget inside a table cell). Children no node embeds come after the widget's own nodes.
+- The wheel over a child goes to the native widget when the child does not use it and no scroll container is between them.
 - `measure` is used for such a widget, and it may ask the children for their sizes. A size that depends on children is measured again in every layout pass; a size that does not is kept as before.
 - `layout` runs when the layout around the widget is computed again (a child or a layout property changed, `request_layout`, a new size). `ui.native_stats(node).layouts` counts the calls.
 - With `overflow: scroll` on the node, the engine scrolls over the placed children.

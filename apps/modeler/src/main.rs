@@ -116,6 +116,8 @@ fn main() {
     // hides it (in debug and editor mode: RF_MODE=debug, or a debug build);
     // `rf-inspect` and other tools reach the app through the same host
     let mut tools = rf_app::ToolHost::new(&mut ui).expect("tools");
+    // a release build can be inspected only when started with --inspect
+    tools.allow_inspection(std::env::args().any(|a| a == "--inspect"));
     tools.set_app_name("modeler");
     if let Some(f) = &mut app.files {
         f.profiler = Some(rf_app::ProfilerFiles::new(&mut tools.profiler, f.parent.clone()));

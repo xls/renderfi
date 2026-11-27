@@ -46,7 +46,7 @@ The built-in types:
 | `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password`, and the validation rules `required`, `min-length`, `max-length`, `pattern`, `min`, `max`, `validate` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
-| `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `on-load`, `on-error` |
+| `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `icon`, `on-load`, `on-error` |
 | `image` | Pixels the app provides, or an image file. | `src`, `fit`, `playing`, `placeholder`, `on-load`, `on-error` |
 | `include` | Markup from another file, put in its place. | `src`, `on-load`, `on-error` |
 | `canvas` | A drawing the app makes in code. | `src` |
@@ -184,7 +184,7 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 </box>
 ```
 
-- `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md).
+- `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md). `icon` is for stylesheets: it shows another picture in place of `src` (a registered name, `url(file.svg)`, or inline SVG in quotes). Skins replace the icons of widgets with it: see [skinning](skinning.md#icons).
 - `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`. Animated files (GIF, APNG, WebP) play while the node is on screen; `playing="false"` pauses them (see [Animated images](drawing.md#animated-images)).
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
 - When the app has [asset files](assets.md) and `src` of an `svg` or `image` is not a registered name, it is a file: `src="icons/save.svg"`, `src="images/logo.png"`, or a URL. The file loads without blocking the frame. Meanwhile the node matches `:loading` and shows `placeholder` (a registered name) if it has one. `on-load` and `on-error` name the actions sent when the file arrives or fails.

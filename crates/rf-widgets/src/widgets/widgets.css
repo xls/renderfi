@@ -11,7 +11,7 @@ select:focus { border-color: var(--accent, #4a8cff) }
 
 /* popups: select lists, menus, color picker */
 popup { padding: 4; border-radius: 6; border-width: 1; border-color: var(--line, #3a3d44);
-        background-color: var(--popup, var(--panel, #26282d)); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+        background-color: var(--popup, var(--panel, #26282d)); box-shadow: var(--popup-shadow, 0 6px 18px rgba(0, 0, 0, 0.45));
         animation: rf-popup-in 120ms ease-out }
 @keyframes rf-popup-in { from { opacity: 0 } to { opacity: 1 } }
 popup-item { height: 22; padding: 0 10 0 6; gap: 6; border-radius: 4; flex-shrink: 0 }
@@ -43,10 +43,10 @@ toggle:checked toggle-knob { left: 12; background-color: var(--accent-fg, #fffff
 /* slider */
 slider-track { border-radius: 2; background-color: var(--slider-track, var(--line, #3a3d44)) }
 slider-fill { border-radius: 2; background-color: var(--accent, #4a8cff) }
-slider-thumb { border-radius: 7; background-color: var(--slider-thumb, #eef1f6); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55) }
+slider-thumb { border-radius: 7; background-color: var(--slider-thumb, #eef1f6); box-shadow: var(--slider-thumb-shadow, 0 1px 3px rgba(0, 0, 0, 0.55)) }
 /* hover and focus: a soft accent halo around the knob */
-slider:hover slider-thumb, slider:focus slider-thumb { background-color: #ffffff; box-shadow: 0 0 0 4px rgba(74, 140, 255, 0.28) }
-slider:active slider-thumb { box-shadow: 0 0 0 5px rgba(74, 140, 255, 0.4) }
+slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--slider-thumb-hover, #ffffff); box-shadow: 0 0 0 4px var(--slider-halo, rgba(74, 140, 255, 0.28)) }
+slider:active slider-thumb { box-shadow: 0 0 0 5px var(--slider-halo-active, rgba(74, 140, 255, 0.4)) }
 
 /* time ruler */
 time-ruler { background-color: var(--header, #2b2e34) }
@@ -74,9 +74,9 @@ color-swatch { border-radius: 2 }
 .color-popup { padding: 8; gap: 8 }
 .color-main { gap: 8 }
 color-sv, color-hue { border-radius: 3; overflow: hidden }
-color-cursor.sv { width: 10; height: 10; margin: -5 0 0 -5; border-radius: 5; border-width: 2; border-color: #ffffff;
-                  box-shadow: 0 0 2px rgba(0, 0, 0, 0.8) }
-color-cursor.hue { height: 4; margin: -2 0 0 0; border-width: 1; border-color: #ffffff; box-shadow: 0 0 2px rgba(0, 0, 0, 0.8) }
+color-cursor.sv { width: 10; height: 10; margin: -5 0 0 -5; border-radius: 5; border-width: 2; border-color: var(--color-cursor, #ffffff);
+                  box-shadow: var(--color-cursor-shadow, 0 0 2px rgba(0, 0, 0, 0.8)) }
+color-cursor.hue { height: 4; margin: -2 0 0 0; border-width: 1; border-color: var(--color-cursor, #ffffff); box-shadow: var(--color-cursor-shadow, 0 0 2px rgba(0, 0, 0, 0.8)) }
 .color-bottom { gap: 8 }
 .color-preview { width: 28; height: 22; border-radius: 3; border-width: 1; border-color: var(--line, #3a3d44) }
 color-hex { flex-grow: 1; height: 22; padding: 0 6; border-radius: 3; justify-content: center; font-family: mono;
@@ -85,7 +85,7 @@ color-hex:focus { border-color: var(--accent, #4a8cff) }
 
 /* tooltip */
 tooltip { padding: 4 8; border-radius: 4; background-color: var(--tooltip, #111215); color: var(--tooltip-fg, #e6e6e6);
-          border-width: 1; border-color: var(--line, #3a3d44); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4); font-size: 11;
+          border-width: 1; border-color: var(--line, #3a3d44); box-shadow: var(--tooltip-shadow, 0 3px 10px rgba(0, 0, 0, 0.4)); font-size: 11;
           animation: rf-popup-in 120ms ease-out }
 
 /* tree-view (outliner) */
@@ -209,7 +209,7 @@ dialog-backdrop.closing { animation: rf-backdrop-out 120ms ease-in forwards }
 @keyframes rf-backdrop-in { from { background-color: rgba(0, 0, 0, 0) } }
 @keyframes rf-backdrop-out { to { background-color: rgba(0, 0, 0, 0) } }
 dialog { min-width: 280; max-width: 520; padding: 0 16 14 16; gap: 10; border-radius: 8; border-width: 1; border-color: var(--line, #3a3d44);
-         background-color: var(--popup, var(--panel, #26282d)); color: var(--fg, #d8dbe0); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5) }
+         background-color: var(--popup, var(--panel, #26282d)); color: var(--fg, #d8dbe0); box-shadow: var(--dialog-shadow, 0 12px 36px rgba(0, 0, 0, 0.5)) }
 dialog.open { animation: rf-dialog-in 160ms ease-out }
 dialog.closing { animation: rf-dialog-out 120ms ease-in forwards }
 @keyframes rf-dialog-in { from { opacity: 0; transform: scale(0.94) } to { opacity: 1; transform: scale(1) } }
@@ -235,7 +235,7 @@ dialog-button[default]:focus { border-color: var(--accent-fg, #ffffff) }
 /* toasts: they slide in from the right and out again */
 toast-stack { padding: 14; gap: 8 }
 toast { width: 320; padding: 8 8 8 12; gap: 10; border-radius: 6; border-width: 1; border-color: var(--line, #3a3d44);
-        background-color: var(--popup, var(--panel, #26282d)); color: var(--fg, #d8dbe0); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+        background-color: var(--popup, var(--panel, #26282d)); color: var(--fg, #d8dbe0); box-shadow: var(--toast-shadow, 0 6px 18px rgba(0, 0, 0, 0.4));
         animation: rf-toast-in 220ms ease-out }
 toast.closing { animation: rf-toast-out 160ms ease-in forwards }
 @keyframes rf-toast-in { from { opacity: 0; transform: translateX(48px) } to { opacity: 1; transform: translateX(0) } }
@@ -273,7 +273,7 @@ calendar-nav:disabled { opacity: 0.3 }
 .calendar-grid { gap: 2 }
 .calendar-weekday { width: 30; padding: 2 0; text-align: center; font-size: 11; color: var(--muted, #9aa0aa) }
 .calendar-week { width: 30; height: 26; padding: 7 0 0 0; text-align: center; font-size: 10; color: var(--muted, #9aa0aa); opacity: 0.7 }
-calendar-day { width: 30; height: 26; padding: 5 0 0 0; border-radius: 4; border-width: 1; border-color: #00000000 }
+calendar-day { width: 30; height: 26; padding: 5 0 0 0; border-radius: 4; border-width: 1; border-color: transparent }
 calendar-day:hover { background-color: var(--button-hover, #454953) }
 calendar-day.outside { color: var(--muted, #9aa0aa); opacity: 0.55 }
 calendar-day.today { border-color: var(--accent, #4a8cff) }
@@ -330,6 +330,11 @@ input.grid-editor.end { text-align: end }
 select.grid-editor { padding: 0 2 0 6 }
 select.grid-editor:hover, select.grid-editor.open { background-color: var(--field, #1b1d21) }
 color-picker.grid-editor { padding: 3 }
+/* data-grid: template cells. A reused cell shows another row at once:
+   no transitions in it */
+.grid-cell { padding: 0 6 }
+checkbox.grid-cell, toggle.grid-cell { justify-content: center }
+.grid-cell .check-mark, .grid-cell toggle-knob, .grid-cell progress-fill { transition: none }
 
 /* Right to left (dir="rtl" on the root or on a part of the UI). Flex rows,
    grids and text mirror by themselves (direction: rtl). What is left are

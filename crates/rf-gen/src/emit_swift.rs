@@ -258,7 +258,9 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
             if raw.ends_with('?') {
                 return None; // handles of callbacks (rfWidgetLayoutText): use the C function
             }
-            a.pre.push(format!("var {local} = {raw}()"));
+            // a C enum comes into Swift without an empty init: start at 0
+            let init = if is_enum(spec, &p.ty.base) { format!("{raw}(rawValue: 0)") } else { format!("{raw}()") };
+            a.pre.push(format!("var {local} = {init}"));
             if let Some(st) = stype_of(spec, &p.ty.base) {
                 a.pre.push(format!("{local}.sType = {st}"));
             }
@@ -278,10 +280,12 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
             let names: Vec<String> = (0..cb.params.len() - 1).map(|k| format!("a{k}")).collect();
             a.decl = Some(format!("_ {name}: {handler}?"));
             a.pre.push(format!("let {local}box = {name}.map {{ CallbackBox($0) }}"));
+            // the closure's parameters: the user data, then the others (none
+            // for a callback that only gets its user data)
+            let params = std::iter::once("u".to_string()).chain(names.iter().cloned()).collect::<Vec<_>>().join(", ");
             a.pre.push(format!(
-                "let {local}c: {} = {{ u, {} in Unmanaged<CallbackBox<{handler}>>.fromOpaque(u!).takeUnretainedValue().fn({}) }}",
+                "let {local}c: {} = {{ {params} in Unmanaged<CallbackBox<{handler}>>.fromOpaque(u!).takeUnretainedValue().fn({}) }}",
                 cb.name,
-                names.join(", "),
                 names.join(", ")
             ));
             a.pass = vec![format!("{local}box == nil ? nil : {local}c"), format!("{local}box.map {{ Unmanaged.passUnretained($0).toOpaque() }}")];

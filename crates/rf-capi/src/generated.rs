@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, c_void};
 
-pub const RF_HEADER_VERSION: u32 = 0x00002005; // 0.2.5
+pub const RF_HEADER_VERSION: u32 = 0x00002007; // 0.2.7
 
 /// 0 = false, 1 = true
 pub type RfBool32 = u32;
@@ -141,6 +141,8 @@ pub const RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO: RfStructureType = 26;
 pub const RF_STRUCTURE_TYPE_WINDOW_STATE: RfStructureType = 27;
 pub const RF_STRUCTURE_TYPE_APP_EVENT: RfStructureType = 28;
 pub const RF_STRUCTURE_TYPE_FILE_DIALOG_INFO: RfStructureType = 29;
+pub const RF_STRUCTURE_TYPE_DOCUMENT_POLICY: RfStructureType = 30;
+pub const RF_STRUCTURE_TYPE_DOCUMENT_INFO: RfStructureType = 31;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -949,6 +951,99 @@ pub struct RfRenderToPngInfo {
     pub scale: f32,
 }
 
+/// What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags).
+pub type RfDocumentFlags = u32;
+/// Popups of widgets in the document (menus, lists) may leave the container.
+pub const RF_DOCUMENT_POPUPS_BIT: RfDocumentFlags = 1;
+/// The app's stylesheets also style the document.
+pub const RF_DOCUMENT_APP_STYLES_BIT: RfDocumentFlags = 2;
+/// [attr=value] selectors work in the document's CSS.
+pub const RF_DOCUMENT_ATTRIBUTE_SELECTORS_BIT: RfDocumentFlags = 4;
+/// Use the origin policy: files load only from the document's own origin and the origins and schemes listed, never from local files of a remote document. Without it the rules of all markup hold (a remote file loads from its own origin).
+pub const RF_DOCUMENT_ORIGIN_POLICY_BIT: RfDocumentFlags = 8;
+/// Origin policy: hosts on this computer or the local network may be loaded from.
+pub const RF_DOCUMENT_PRIVATE_HOSTS_BIT: RfDocumentFlags = 16;
+/// Origin policy: <include> may load markup from the other listed origins too.
+pub const RF_DOCUMENT_CROSS_ORIGIN_INCLUDES_BIT: RfDocumentFlags = 32;
+
+/// What RfDocumentInfo.pData is.
+pub type RfDocumentSourceType = i32;
+/// Markup text (UTF-8). base is the URL or asset path it came from (may be empty: the document then loads no files).
+pub const RF_DOCUMENT_SOURCE_MARKUP: RfDocumentSourceType = 0;
+/// An asset path or a URL (UTF-8). A URL is fetched without blocking; the content appears when it arrives.
+pub const RF_DOCUMENT_SOURCE_FILE: RfDocumentSourceType = 1;
+/// The bytes of an .rfb archive. base is the markup file in it to show. The document reads its files from the archive only.
+pub const RF_DOCUMENT_SOURCE_BUNDLE: RfDocumentSourceType = 2;
+
+/// What a document that is not trusted may do. Zero it and set sType for the strict policy: built-in elements only, no action reaches the app, no data bindings, its CSS styles only itself, default limits. Lists are UTF-8 text with the items separated by spaces.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfDocumentPolicy {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub flags: RfDocumentFlags,
+    /// Element names allowed besides the built-in ones (native widgets, components).
+    pub elements: *const c_char,
+    pub elementsLength: usize,
+    /// Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings.
+    pub actions: *const c_char,
+    pub actionsLength: usize,
+    /// Data paths the document may bind to (a path or a prefix up to a dot).
+    pub dataPaths: *const c_char,
+    pub dataPathsLength: usize,
+    /// Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'.
+    pub origins: *const c_char,
+    pub originsLength: usize,
+    /// Origin policy: URL schemes that load (empty: https).
+    pub schemes: *const c_char,
+    pub schemesLength: usize,
+    /// When not empty: a frame around the container with this label, drawn over the document.
+    pub badge: *const c_char,
+    pub badgeLength: usize,
+    /// For script hosts: what a script of this document may use (rfGetDocumentCapabilities).
+    pub capabilities: *const c_char,
+    pub capabilitiesLength: usize,
+    /// NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused).
+    pub pSignerKey: *const u8,
+    /// Limits; 0 means the default. Bytes of one markup file (default 1 MiB).
+    pub maxMarkupBytes: u64,
+    /// Bytes of CSS (default 256 KiB).
+    pub maxStylesheetBytes: u64,
+    /// Pixels of one image (default 16 million).
+    pub maxImagePixels: u64,
+    /// Bytes of all decoded images together (default 256 MiB).
+    pub maxDecodedBytes: u64,
+    /// Nodes of the document (default 10000).
+    pub maxNodes: u32,
+    /// Nesting of elements below the container (default 64).
+    pub maxDepth: u32,
+    /// Files <include> may load in all (default 16).
+    pub maxIncludes: u32,
+    /// How deep includes nest (default 4).
+    pub maxIncludeDepth: u32,
+    /// Parts of one CSS selector (default 8).
+    pub maxSelectorParts: u32,
+    /// Set to 0.
+    pub reserved: u32,
+}
+
+/// What rfLoadDocument loads, and under which policy.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfDocumentInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub sourceType: RfDocumentSourceType,
+    /// Markup text, a path or URL, or the bytes of an .rfb archive (see sourceType).
+    pub pData: *const u8,
+    pub dataLength: usize,
+    /// MARKUP: the URL or asset path the text came from. BUNDLE: the markup file in the archive. FILE: not used.
+    pub base: *const c_char,
+    pub baseLength: usize,
+    /// NULL: the strict policy.
+    pub pPolicy: *const RfDocumentPolicy,
+}
+
 /// Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1447,6 +1542,10 @@ pub type PFN_rfLoadMarkup = unsafe extern "C" fn(RfContext, *const c_char, usize
 pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetAssetBundle = unsafe extern "C" fn(RfContext, *const u8, usize) -> RfResult;
+pub type PFN_rfSetAssetBundleSigned = unsafe extern "C" fn(RfContext, *const u8, usize, *const u8) -> RfResult;
+pub type PFN_rfLoadDocument = unsafe extern "C" fn(RfContext, RfNode, *const RfDocumentInfo) -> RfResult;
+pub type PFN_rfUnloadDocument = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfGetDocument = unsafe extern "C" fn(RfContext, RfNode, *mut RfNode) -> RfResult;
 pub type PFN_rfSetAssetDirectory = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 pub type PFN_rfLoadMarkupFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfNode) -> RfResult;
 pub type PFN_rfLoadComponents = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
@@ -1516,6 +1615,7 @@ pub type PFN_rfEnumerateExtensions = unsafe extern "C" fn(*mut u32, *mut RfExten
 pub type PFN_rfCreateApp = unsafe extern "C" fn(*const RfAppCreateInfo, *mut RfApp) -> RfResult;
 pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
 pub type PFN_rfEnableWidgets = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfCreateWindow = unsafe extern "C" fn(RfApp, *const RfWindowCreateInfo, *mut RfWindow) -> RfResult;
 pub type PFN_rfDestroyWindow = unsafe extern "C" fn(RfWindow);
 pub type PFN_rfGetWindowState = unsafe extern "C" fn(RfWindow, *mut RfWindowState) -> RfResult;
@@ -1625,6 +1725,10 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetStylesheet = rfSetStylesheet;
         const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
         const _: $crate::generated::PFN_rfSetAssetBundle = rfSetAssetBundle;
+        const _: $crate::generated::PFN_rfSetAssetBundleSigned = rfSetAssetBundleSigned;
+        const _: $crate::generated::PFN_rfLoadDocument = rfLoadDocument;
+        const _: $crate::generated::PFN_rfUnloadDocument = rfUnloadDocument;
+        const _: $crate::generated::PFN_rfGetDocument = rfGetDocument;
         const _: $crate::generated::PFN_rfSetAssetDirectory = rfSetAssetDirectory;
         const _: $crate::generated::PFN_rfLoadMarkupFile = rfLoadMarkupFile;
         const _: $crate::generated::PFN_rfLoadComponents = rfLoadComponents;
@@ -1694,6 +1798,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCreateApp = rfCreateApp;
         const _: $crate::generated::PFN_rfDestroyApp = rfDestroyApp;
         const _: $crate::generated::PFN_rfEnableWidgets = rfEnableWidgets;
+        const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
         const _: $crate::generated::PFN_rfCreateWindow = rfCreateWindow;
         const _: $crate::generated::PFN_rfDestroyWindow = rfDestroyWindow;
         const _: $crate::generated::PFN_rfGetWindowState = rfGetWindowState;
@@ -1775,6 +1880,7 @@ macro_rules! rf_proc_table {
             ("rfCreateNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateNode, unsafe extern "C" fn()>(rfCreateNode) })),
             ("rfCreateTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateTarget, unsafe extern "C" fn()>(rfCreateTarget) })),
             ("rfCreateWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateWindow, unsafe extern "C" fn()>(rfCreateWindow) })),
+            ("rfDataGridSetColumnTemplate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridSetColumnTemplate, unsafe extern "C" fn()>(rfDataGridSetColumnTemplate) })),
             ("rfDestroyApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyApp, unsafe extern "C" fn()>(rfDestroyApp) })),
             ("rfDestroyContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyContext, unsafe extern "C" fn()>(rfDestroyContext) })),
             ("rfDestroyNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyNode, unsafe extern "C" fn()>(rfDestroyNode) })),
@@ -1795,6 +1901,7 @@ macro_rules! rf_proc_table {
             ("rfGetChildCount", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetChildCount, unsafe extern "C" fn()>(rfGetChildCount) })),
             ("rfGetChildren", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetChildren, unsafe extern "C" fn()>(rfGetChildren) })),
             ("rfGetComputedValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetComputedValue, unsafe extern "C" fn()>(rfGetComputedValue) })),
+            ("rfGetDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetDocument, unsafe extern "C" fn()>(rfGetDocument) })),
             ("rfGetEventInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetEventInfo, unsafe extern "C" fn()>(rfGetEventInfo) })),
             ("rfGetFirstChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFirstChild, unsafe extern "C" fn()>(rfGetFirstChild) })),
             ("rfGetImeArea", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetImeArea, unsafe extern "C" fn()>(rfGetImeArea) })),
@@ -1826,6 +1933,7 @@ macro_rules! rf_proc_table {
             ("rfLanguageServerSetWakeCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLanguageServerSetWakeCallback, unsafe extern "C" fn()>(rfLanguageServerSetWakeCallback) })),
             ("rfLoadComponents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadComponents, unsafe extern "C" fn()>(rfLoadComponents) })),
             ("rfLoadComponentsFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadComponentsFile, unsafe extern "C" fn()>(rfLoadComponentsFile) })),
+            ("rfLoadDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadDocument, unsafe extern "C" fn()>(rfLoadDocument) })),
             ("rfLoadImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadImage, unsafe extern "C" fn()>(rfLoadImage) })),
             ("rfLoadLanguageFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadLanguageFile, unsafe extern "C" fn()>(rfLoadLanguageFile) })),
             ("rfLoadMarkup", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadMarkup, unsafe extern "C" fn()>(rfLoadMarkup) })),
@@ -1858,6 +1966,7 @@ macro_rules! rf_proc_table {
             ("rfScrollIntoView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollIntoView, unsafe extern "C" fn()>(rfScrollIntoView) })),
             ("rfScrollTo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollTo, unsafe extern "C" fn()>(rfScrollTo) })),
             ("rfSetAssetBundle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetBundle, unsafe extern "C" fn()>(rfSetAssetBundle) })),
+            ("rfSetAssetBundleSigned", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetBundleSigned, unsafe extern "C" fn()>(rfSetAssetBundleSigned) })),
             ("rfSetAssetDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetDirectory, unsafe extern "C" fn()>(rfSetAssetDirectory) })),
             ("rfSetClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardText, unsafe extern "C" fn()>(rfSetClipboardText) })),
             ("rfSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetData, unsafe extern "C" fn()>(rfSetData) })),
@@ -1895,6 +2004,7 @@ macro_rules! rf_proc_table {
             ("rfTraceName", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTraceName, unsafe extern "C" fn()>(rfTraceName) })),
             ("rfTraceSave", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTraceSave, unsafe extern "C" fn()>(rfTraceSave) })),
             ("rfTraceSetEnabled", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTraceSetEnabled, unsafe extern "C" fn()>(rfTraceSetEnabled) })),
+            ("rfUnloadDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnloadDocument, unsafe extern "C" fn()>(rfUnloadDocument) })),
             ("rfUpdate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUpdate, unsafe extern "C" fn()>(rfUpdate) })),
             ("rfWakeApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWakeApp, unsafe extern "C" fn()>(rfWakeApp) })),
             ("rfWidgetEmit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetEmit, unsafe extern "C" fn()>(rfWidgetEmit) })),
@@ -1985,6 +2095,10 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetStylesheet", "owner"),
     ("rfSetLanguageText", "owner"),
     ("rfSetAssetBundle", "owner"),
+    ("rfSetAssetBundleSigned", "owner"),
+    ("rfLoadDocument", "owner"),
+    ("rfUnloadDocument", "owner"),
+    ("rfGetDocument", "owner"),
     ("rfSetAssetDirectory", "owner"),
     ("rfLoadMarkupFile", "owner"),
     ("rfLoadComponents", "owner"),
@@ -2054,6 +2168,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCreateApp", "free"),
     ("rfDestroyApp", "owner"),
     ("rfEnableWidgets", "owner"),
+    ("rfDataGridSetColumnTemplate", "owner"),
     ("rfCreateWindow", "owner"),
     ("rfDestroyWindow", "owner"),
     ("rfGetWindowState", "owner"),
@@ -2339,6 +2454,44 @@ const _: () = {
     assert!(offset_of!(RfRenderToPngInfo, width) == 32);
     assert!(offset_of!(RfRenderToPngInfo, height) == 36);
     assert!(offset_of!(RfRenderToPngInfo, scale) == 40);
+    assert!(size_of::<RfDocumentPolicy>() == 200 && align_of::<RfDocumentPolicy>() == 8);
+    assert!(offset_of!(RfDocumentPolicy, sType) == 0);
+    assert!(offset_of!(RfDocumentPolicy, pNext) == 8);
+    assert!(offset_of!(RfDocumentPolicy, flags) == 16);
+    assert!(offset_of!(RfDocumentPolicy, elements) == 24);
+    assert!(offset_of!(RfDocumentPolicy, elementsLength) == 32);
+    assert!(offset_of!(RfDocumentPolicy, actions) == 40);
+    assert!(offset_of!(RfDocumentPolicy, actionsLength) == 48);
+    assert!(offset_of!(RfDocumentPolicy, dataPaths) == 56);
+    assert!(offset_of!(RfDocumentPolicy, dataPathsLength) == 64);
+    assert!(offset_of!(RfDocumentPolicy, origins) == 72);
+    assert!(offset_of!(RfDocumentPolicy, originsLength) == 80);
+    assert!(offset_of!(RfDocumentPolicy, schemes) == 88);
+    assert!(offset_of!(RfDocumentPolicy, schemesLength) == 96);
+    assert!(offset_of!(RfDocumentPolicy, badge) == 104);
+    assert!(offset_of!(RfDocumentPolicy, badgeLength) == 112);
+    assert!(offset_of!(RfDocumentPolicy, capabilities) == 120);
+    assert!(offset_of!(RfDocumentPolicy, capabilitiesLength) == 128);
+    assert!(offset_of!(RfDocumentPolicy, pSignerKey) == 136);
+    assert!(offset_of!(RfDocumentPolicy, maxMarkupBytes) == 144);
+    assert!(offset_of!(RfDocumentPolicy, maxStylesheetBytes) == 152);
+    assert!(offset_of!(RfDocumentPolicy, maxImagePixels) == 160);
+    assert!(offset_of!(RfDocumentPolicy, maxDecodedBytes) == 168);
+    assert!(offset_of!(RfDocumentPolicy, maxNodes) == 176);
+    assert!(offset_of!(RfDocumentPolicy, maxDepth) == 180);
+    assert!(offset_of!(RfDocumentPolicy, maxIncludes) == 184);
+    assert!(offset_of!(RfDocumentPolicy, maxIncludeDepth) == 188);
+    assert!(offset_of!(RfDocumentPolicy, maxSelectorParts) == 192);
+    assert!(offset_of!(RfDocumentPolicy, reserved) == 196);
+    assert!(size_of::<RfDocumentInfo>() == 64 && align_of::<RfDocumentInfo>() == 8);
+    assert!(offset_of!(RfDocumentInfo, sType) == 0);
+    assert!(offset_of!(RfDocumentInfo, pNext) == 8);
+    assert!(offset_of!(RfDocumentInfo, sourceType) == 16);
+    assert!(offset_of!(RfDocumentInfo, pData) == 24);
+    assert!(offset_of!(RfDocumentInfo, dataLength) == 32);
+    assert!(offset_of!(RfDocumentInfo, base) == 40);
+    assert!(offset_of!(RfDocumentInfo, baseLength) == 48);
+    assert!(offset_of!(RfDocumentInfo, pPolicy) == 56);
     assert!(size_of::<RfNodeBox>() == 96 && align_of::<RfNodeBox>() == 8);
     assert!(offset_of!(RfNodeBox, sType) == 0);
     assert!(offset_of!(RfNodeBox, pNext) == 8);

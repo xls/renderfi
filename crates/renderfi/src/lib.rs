@@ -26,6 +26,7 @@ mod data;
 mod edit;
 mod textfield;
 mod richtext;
+mod sandbox;
 mod frame;
 mod input;
 mod inspect;
@@ -40,7 +41,8 @@ mod targets;
 mod vectors;
 
 pub use access::{AccessNode, Relation, TableInfo};
-pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
+pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
+pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
 pub use frame::{BoxModel, FrameStats, Highlight, NodeLayout};
@@ -54,7 +56,9 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
-pub use native::{NativeWidget, WidgetCx};
+/// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
+pub use rf_core::value::parse_color;
+pub use native::{NativeWidget, VarsStamp, WidgetCx};
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
@@ -131,6 +135,8 @@ pub struct Ui {
     tools: inspect::ToolState,
     /// Markup components: definitions and instances (component.rs).
     components: component::Components,
+    /// Documents that are not trusted and their policies (sandbox.rs).
+    sandbox: sandbox::Sandbox,
 }
 
 impl Ui {
@@ -169,6 +175,7 @@ impl Ui {
             assets: Default::default(),
             tools: Default::default(),
             components: Default::default(),
+            sandbox: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -399,6 +406,11 @@ impl Ui {
 
     /// All nodes that have `class`, in tree order.
     pub fn find_by_class(&self, class: &str) -> Vec<NodeId> {
+        if self.sandbox.active() {
+            // not the nodes of sandboxed documents: the app must not take
+            // a node that a document named like one of its own
+            return self.own_nodes().into_iter().filter(|&n| self.has_class(n, class)).collect();
+        }
         let mut out = Vec::new();
         let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
         while let Some(n) = stack.pop() {
@@ -412,8 +424,13 @@ impl Ui {
         out
     }
 
-    /// The node whose `id` property is `id`.
+    /// The node whose `id` property is `id`. Nodes of sandboxed documents
+    /// are never found (see `find_in_document`): a document cannot pass
+    /// one of its nodes off as a node of the app.
     pub fn find(&self, id: &str) -> Option<NodeId> {
+        if self.sandbox.active() {
+            return self.own_nodes().into_iter().find(|&n| self.ctx.get_set(n, atoms::ID).and_then(Value::as_str) == Some(id));
+        }
         self.ctx.find_by_id(id)
     }
 
@@ -463,7 +480,10 @@ impl Ui {
         let mut sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
         self.apply_style_edits(&mut sheets);
         self.tools.style_version += 1;
-        self.keyframes = sheets.iter().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        // (keyframes of sandboxed documents first: a name the app uses stays the app's)
+        let is_doc = |s: &&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
+        let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
+        self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         // properties the selectors read: a change of one restyles the subtree
         // (also the ones inside :not(), :is(), :has() ...)
         let mut props: Vec<Atom> = Vec::new();
@@ -600,6 +620,9 @@ impl Ui {
         rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
+        if self.sandbox.active() {
+            self.sandbox_before_update(); // documents whose container is gone
+        }
         self.assets_before_update(); // files that arrived or changed (assets/)
         self.apply_loaded_images();
         self.prune_sources(); // of destroyed nodes (inspect.rs)
@@ -719,13 +742,28 @@ impl Ui {
         self.frame.css_var(node, name)
     }
 
+    /// A property of `node` after the cascade: the value set on the node
+    /// (attribute, code), else the one the stylesheets give it (as of the
+    /// last update), else the type's default. `Ui::get` does not see
+    /// stylesheets; widgets read with this the properties a skin may set,
+    /// like `tree-view { row-height: 24 }`.
+    pub fn cascaded(&self, node: NodeId, prop: impl rf_core::IntoAtom) -> Result<Value, Error> {
+        let prop = self.ctx.atom_of(prop);
+        if self.ctx.get_set(node, prop).is_none()
+            && let Some(v) = self.frame.sheet_value(node, prop)
+        {
+            return Ok(v.clone());
+        }
+        self.ctx.get(node, prop)
+    }
+
     /// Display list of the last update.
     pub fn display_list(&mut self) -> &DisplayList {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         let now = self.now();
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
         self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
     }
 
@@ -781,7 +819,7 @@ impl Ui {
         let edit = self.edit_view();
         let now = self.now();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
         let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native);
         (dl, &self.fonts)
     }

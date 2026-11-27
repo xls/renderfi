@@ -6,7 +6,10 @@
 //!   (`https://host/x.png`) go to the URL source (`Ui::set_url_source`).
 //! - Inside a file loaded from a URL, relative paths are resolved against
 //!   that URL (web rules) and may only point to the same origin: a remote
-//!   file can never reach local files.
+//!   file can never reach local files. Redirects of such loads must stay
+//!   on that origin too.
+//! - A document loaded with a `DocumentPolicy` (sandbox.rs) has its own,
+//!   stricter rules for every file it loads.
 //! - Local sources are read when asked (fast: a bundle or a disk). Network
 //!   sources never block: the Ui requests the file, keeps building, and
 //!   applies the file when it arrives (at an `update`).
@@ -46,6 +49,14 @@ fn wake(notify: &SharedNotify) {
     }
 }
 
+/// One step of a network load that a [`FetchCheck`] may refuse: a URL
+/// (the first one, then every redirect) or an address to connect to.
+pub use rf_http::Hop as FetchStep;
+
+/// The rule a load for content that is not trusted carries to the source:
+/// `Err(why)` for a URL or an address that must not be reached.
+pub type FetchCheck = Arc<dyn Fn(FetchStep) -> Result<(), String> + Send + Sync>;
+
 /// Where asset files come from. `read` is for sources that answer at once
 /// (a folder, a bundle); a source that has to wait (the network, an app's
 /// own fetcher) says so with `is_async` and answers `request` later, from
@@ -80,6 +91,20 @@ pub trait AssetSource: Send + Sync + 'static {
     fn request(&self, path: &str, sink: AssetSink) {
         let r = self.read(path).map(Cow::into_owned).ok_or_else(|| "not found".to_string());
         sink.finish(r);
+    }
+
+    /// Like `request`, for a file that content which is not trusted asked
+    /// for (a remote file, a sandboxed document). The source must ask
+    /// `check` about every URL it requests on the way (redirects too) and,
+    /// when it can tell, about every address it connects to, and fail the
+    /// load when the check says no. [`HttpAssets`] does. The default asks
+    /// about `path` only: a source of your own that follows redirects
+    /// should do better.
+    fn request_checked(&self, path: &str, check: FetchCheck, sink: AssetSink) {
+        match check(FetchStep::Url(path)) {
+            Ok(()) => self.request(path, sink),
+            Err(e) => sink.finish(Err(format!("blocked: {e}"))),
+        }
     }
 
     /// The folder on disk to watch for changes (hot reload), if any.
@@ -305,6 +330,9 @@ impl AssetSource for Box<dyn AssetSource> {
     fn request(&self, path: &str, sink: AssetSink) {
         (**self).request(path, sink)
     }
+    fn request_checked(&self, path: &str, check: FetchCheck, sink: AssetSink) {
+        (**self).request_checked(path, check, sink)
+    }
     fn watch_dir(&self) -> Option<PathBuf> {
         (**self).watch_dir()
     }
@@ -350,8 +378,11 @@ pub(crate) fn resolve(referrer: Option<&str>, href: &str) -> Result<String, Stri
     match referrer.filter(|r| is_url(r)) {
         Some(base) => {
             let url = rf_http::join(base, href).map_err(|e| format!("'{href}': {e}"))?;
-            if rf_http::origin(&url) != rf_http::origin(base) {
-                return Err(format!("'{href}': a file from {} may only load files from the same origin", rf_http::origin(base).unwrap_or_default()));
+            // (an origin that cannot be read is no origin: `file:///x`
+            // from an `app://` file is not "the same")
+            let origin = crate::sandbox::origin_of(base);
+            if origin.is_none() || crate::sandbox::origin_of(&url) != origin {
+                return Err(format!("'{href}': a file from {} may only load files from the same origin", origin.unwrap_or_default()));
             }
             Ok(url)
         }
@@ -417,6 +448,8 @@ struct ImageLoad {
     svg: bool,
     /// The resolved path.
     path: String,
+    /// The pixel limit of a sandboxed document's image.
+    max_pixels: Option<u64>,
 }
 
 /// Files from async sources, kept for reuse (several nodes, reloads).
@@ -486,10 +519,28 @@ pub(crate) struct Assets {
     pub(crate) new_includes: Vec<NodeId>,
     /// The files that include the markup being built (cycle check).
     pub(crate) chain: Vec<String>,
+    /// Bundles of sandboxed documents by URL scheme (`rfdoc1`, ...).
+    pub(crate) doc_bundles: HashMap<String, Arc<dyn AssetSource>>,
+    /// `set_max_image_pixels`: the pixel limit of image files from the assets.
+    max_image_pixels: Option<u64>,
     events: Vec<AssetEvent>,
     /// `hold_render_for_styles`: no frame before this while sheets wait.
     hold_until: Option<Instant>,
     pub(crate) watch: watch::Watch,
+}
+
+/// A document bundle seen through its URLs: `rfdoc1://b/x.png` is `x.png`.
+struct Rooted {
+    source: Arc<dyn AssetSource>,
+    prefix: String,
+}
+
+impl AssetSource for Rooted {
+    fn read(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        // (query and fragment are not part of a file name)
+        let inner = path.strip_prefix(self.prefix.as_str())?.split(['?', '#']).next()?;
+        self.source.read(&normalize_path(inner)?)
+    }
 }
 
 /// What `fetch` found.
@@ -502,6 +553,14 @@ pub(crate) enum Got {
 impl Assets {
     /// The source for `path`: (source, true when it answers later).
     fn route(&self, path: &str) -> Result<(Arc<dyn AssetSource>, bool), String> {
+        if !self.doc_bundles.is_empty()
+            && let Some((scheme, rest)) = path.split_once("://")
+            && let Some(src) = self.doc_bundles.get(scheme)
+        {
+            // `rfdoc1://b/dir/file`: a file of a document's own bundle
+            let inner = rest.split_once('/').map_or("", |(_, p)| p);
+            return Ok((Arc::new(Rooted { source: src.clone(), prefix: path[..path.len() - inner.len()].to_string() }), false));
+        }
         if is_url(path) {
             let src = self.urls.clone().ok_or_else(|| format!("{path}: no source for URLs; call Ui::set_url_source(HttpAssets::new())"))?;
             return Ok((src, true));
@@ -518,6 +577,12 @@ impl Assets {
 
     /// Read `path` now, or request it for `waiter` (one request per path).
     pub(crate) fn fetch(&mut self, path: &str, waiter: Waiter) -> Got {
+        self.fetch_with(path, waiter, None)
+    }
+
+    /// `fetch` with the check a load for content that is not trusted
+    /// carries to the source (redirects, addresses).
+    pub(crate) fn fetch_with(&mut self, path: &str, waiter: Waiter, check: Option<FetchCheck>) -> Got {
         let (src, remote) = match self.route(path) {
             Ok(r) => r,
             Err(e) => return Got::Err(e),
@@ -542,7 +607,11 @@ impl Assets {
         let cancel = Arc::new(AtomicBool::new(false));
         self.pending.insert(path.to_string(), Pending { ticket, cancel: cancel.clone(), waiters: vec![waiter] });
         self.tickets.insert(ticket, path.to_string());
-        src.request(path, AssetSink { ticket, inbox: self.inbox.clone(), cancel, done: false });
+        let sink = AssetSink { ticket, inbox: self.inbox.clone(), cancel, done: false };
+        match check {
+            Some(check) => src.request_checked(path, check, sink),
+            None => src.request(path, sink),
+        }
         Got::Later
     }
 
@@ -652,6 +721,17 @@ impl Ui {
             Ok((src, false)) => src.read(&path).map(Cow::into_owned),
             _ => None,
         }
+    }
+
+    /// The most pixels (width times height) an image file from the assets
+    /// may have; larger files fail to load before memory is taken for
+    /// them. None (the default): the decoders' own limit of 2^30 pixels,
+    /// which is 4 GiB of memory. Set it when images come from places the
+    /// app does not control (URLs): a file of a few bytes can claim any
+    /// size. Sandboxed documents have their own limit
+    /// (`DocumentLimits::image_pixels`).
+    pub fn set_max_image_pixels(&mut self, pixels: Option<u64>) {
+        self.assets.max_image_pixels = pixels;
     }
 
     /// Most bytes of files from async sources kept in memory (32 MiB by default).
@@ -799,7 +879,10 @@ impl Ui {
         match waiter {
             Waiter::Image(src) => match result {
                 // decode on a worker; `asset_image_done` follows
-                Ok(b) => self.loader.submit(&src, crate::images::Input::Bytes(b.to_vec())),
+                Ok(b) => {
+                    let max_pixels = self.assets.images.get(&src).and_then(|l| l.max_pixels);
+                    self.loader.submit(&src, crate::images::Input::Bytes(b.to_vec()), max_pixels)
+                }
                 Err(e) => {
                     self.image_load_done(&src, Err(e.to_string()), true);
                 }
@@ -834,8 +917,8 @@ impl Ui {
     /// An `svg` or `image` node wants `src`, which is not registered.
     /// Returns true when it was loaded at once.
     fn load_image_src(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
-        if self.assets.failed.contains(src) {
-            return false;
+        if src.is_empty() || self.assets.failed.contains(src) {
+            return false; // (an empty src: a reference that was refused)
         }
         if let Some(l) = self.assets.images.get_mut(src) {
             if !l.nodes.contains(&node) {
@@ -844,7 +927,8 @@ impl Ui {
             }
             return false;
         }
-        let no_source = if is_url(src) { self.assets.urls.is_none() } else { self.assets.local.is_none() };
+        // (a document's own bundle is a source too)
+        let no_source = if is_url(src) { self.assets.urls.is_none() && self.assets.route(src).is_err() } else { self.assets.local.is_none() };
         if no_source {
             // no assets: the message from before assets existed
             self.frame.warn(match svg {
@@ -853,28 +937,47 @@ impl Ui {
             });
             return false;
         }
-        let path = match resolve(None, src) {
+        // a node of a sandboxed document: its policy decides; a node of a
+        // remote file: redirects stay on that file's origin
+        let doc = self.document_for(node);
+        let resolved = match doc {
+            Some(d) => self.document_resolve(d, None, src, crate::sandbox::RefKind::Image),
+            None => resolve(None, src),
+        };
+        let path = match resolved {
             Ok(p) => p,
             Err(e) => {
                 self.frame.warn(format!("{}: {e}", if svg { "svg" } else { "image" }));
+                self.assets.failed.insert(src.to_string());
                 return false;
             }
         };
-        self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, path: path.clone() });
+        let (check, max_pixels) = match doc {
+            Some(d) => match self.document_image_limit(d) {
+                Ok(max) => (self.document_fetch_check(d, crate::sandbox::RefKind::Image), Some(max)),
+                Err(e) => {
+                    self.frame.warn(format!("image '{src}': {e}"));
+                    self.assets.failed.insert(src.to_string());
+                    return false;
+                }
+            },
+            None => (self.remote_referrer(node).map(|r| crate::sandbox::same_origin_check(&r)), self.assets.max_image_pixels),
+        };
+        self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, path: path.clone(), max_pixels });
         self.set_loading(node, true);
-        if !svg && self.assets.is_sync(&path) {
+        if !svg && self.assets.is_sync(&path) && doc.is_none() {
             // read and decode on a worker
             let local = self.assets.local.clone().expect("a local source");
             if !local.exists(&path) {
                 self.image_load_done(src, Err(format!("{path}: not found in the assets")), true);
                 return false;
             }
-            self.loader.submit(src, crate::images::Input::Asset(local, path.clone()));
+            self.loader.submit(src, crate::images::Input::Asset(local, path.clone()), max_pixels);
             self.watch_file(&path, Use::Image(src.to_string()));
             return false;
         }
         let waiter = if svg { Waiter::Svg(src.to_string()) } else { Waiter::Image(src.to_string()) };
-        match self.assets.fetch(&path, waiter) {
+        match self.assets.fetch_with(&path, waiter, check) {
             Got::Now(b) if svg => {
                 let r = self.put_svg(src, &b);
                 if r.is_ok() && self.assets.is_sync(&path) {
@@ -883,7 +986,7 @@ impl Ui {
                 self.image_load_done(src, r, true)
             }
             Got::Now(b) => {
-                self.loader.submit(src, crate::images::Input::Bytes(b));
+                self.loader.submit(src, crate::images::Input::Bytes(b), max_pixels);
                 false
             }
             Got::Later => false,
@@ -921,6 +1024,11 @@ impl Ui {
         for n in nodes {
             self.set_loading(n, false);
             self.send_load_action(n, &path, r.as_ref().err().map(|e| e.as_str()));
+            if r.is_ok()
+                && let Some(d) = self.document_for(n)
+            {
+                self.document_image_loaded(d, src);
+            }
         }
         r.is_ok()
     }
@@ -975,6 +1083,24 @@ impl Ui {
             Some(e) => format!("{path}: {e}"),
         };
         self.queue_action(Action { name: name.into(), event, node, target: node, payload: Value::String(payload.into()), ..Default::default() });
+    }
+
+    /// The URL of the remote file whose markup made `node`: the `src` of
+    /// the nearest include node above it that came from a URL. None for
+    /// nodes of local markup.
+    pub(crate) fn remote_referrer(&self, node: NodeId) -> Option<String> {
+        let mut cur = self.ctx.node(node)?.parent;
+        while let Some(p) = cur {
+            let n = self.ctx.node(p)?;
+            if let Some(src) = n.get_set(atoms::SRC).and_then(Value::as_str)
+                && is_url(src)
+                && self.is_type(p, atoms::INCLUDE)
+            {
+                return Some(src.to_string());
+            }
+            cur = n.parent;
+        }
+        None
     }
 
     pub(crate) fn queue_action(&mut self, a: Action) {

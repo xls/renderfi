@@ -35,6 +35,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:hover` | `.btn:hover` | the pointer is over the node or a child |
 | `:active` | `.btn:active` | the primary button is down on the node or a child |
 | `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
+| `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab) or from code, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`. Use it for focus rings |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
 | `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |

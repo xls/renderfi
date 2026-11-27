@@ -190,11 +190,15 @@ pub(crate) trait ChildSizer {
     fn child_size(&self, child: NodeId, available: Size) -> Size;
 }
 
+/// Where a widget put a child: its border box and its clip, in local
+/// coordinates.
+pub(crate) type Placed = (Rect, Option<Rect>);
+
 /// The child nodes of a widget during [`NativeWidget::layout`].
 pub struct Children<'a> {
     nodes: &'a [NodeId],
     sizer: &'a dyn ChildSizer,
-    rects: Vec<Option<Rect>>,
+    rects: Vec<Option<Placed>>,
 }
 
 impl Children<'_> {
@@ -223,7 +227,17 @@ impl Children<'_> {
     /// coordinates. The size given wins over the child's CSS size.
     pub fn place(&mut self, index: usize, rect: Rect) {
         if let Some(r) = self.rects.get_mut(index) {
-            *r = Some(rect);
+            *r = Some((rect, None));
+        }
+    }
+
+    /// Like [`Children::place`], and cut the child (and what is inside it)
+    /// at `clip`, a rectangle in the widget's local coordinates: a cell
+    /// half under a sticky header shows only its other half, and the
+    /// pointer goes to the widget where the child is cut away.
+    pub fn place_clipped(&mut self, index: usize, rect: Rect, clip: Rect) {
+        if let Some(r) = self.rects.get_mut(index) {
+            *r = Some((rect, Some(clip)));
         }
     }
 }
@@ -342,13 +356,17 @@ impl Outbox {
     }
 }
 
+/// Which CSS variables a widget last read: see [`WidgetCx::vars_changed`].
+#[derive(Clone, Default)]
+pub struct VarsStamp(Option<Arc<Vars>>);
+
 /// The widget's view of its node and the UI during a callback.
 pub struct WidgetCx<'a> {
     node: NodeId,
     ctx: &'a Context,
     text: TextEnv<'a>,
     style: Option<&'a ComputedStyle>,
-    vars: Option<&'a Vars>,
+    vars: Option<&'a Arc<Vars>>,
     size: Size,
     scale: f32,
     now: f64,
@@ -455,6 +473,28 @@ impl WidgetCx<'_> {
         self.vars?.get(name).map(|s| s.as_str())
     }
 
+    /// True when the CSS variables at the node may differ from the ones
+    /// `stamp` remembers; `stamp` then remembers the new ones. A widget
+    /// that reads many variables keeps the parsed values and reads them
+    /// again only when this is true, not at every paint:
+    ///
+    /// ```ignore
+    /// if self.skin.is_none() || cx.vars_changed(&mut self.stamp) {
+    ///     self.skin = Some(Skin::read(cx));
+    /// }
+    /// ```
+    pub fn vars_changed(&self, stamp: &mut VarsStamp) -> bool {
+        let same = match (&stamp.0, self.vars) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            stamp.0 = self.vars.cloned();
+        }
+        !same
+    }
+
     /// A CSS variable as a color, or `fallback`.
     pub fn color_var(&self, name: &str, fallback: u32) -> u32 {
         self.var(name).and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(fallback)
@@ -559,6 +599,7 @@ pub struct Painter<'a> {
     dl: &'a mut DisplayList,
     text: TextEnv<'a>,
     images: &'a HashMap<String, Arc<Image>>,
+    vectors: &'a crate::vectors::VectorStore,
     /// Local to window coordinates, with the transforms pushed so far.
     cur: Transform,
     stack: Vec<Transform>,
@@ -780,6 +821,22 @@ impl Painter<'_> {
         }
     }
 
+    /// An SVG fitted and centered in `rect`: a name registered with
+    /// `Ui::add_svg`, or inline source (`<svg ...>`). `color` is its
+    /// `currentColor`. False: no such image, or the source is broken.
+    /// A skin can hand a widget its icons this way (a CSS variable holds
+    /// the name or the source).
+    pub fn svg(&mut self, src: &str, rect: Rect, color: u32) -> bool {
+        let Ok(v) = self.vectors.get(src) else { return false };
+        let opacity = self.opacity;
+        if self.simple {
+            v.draw(self.dl, self.map(rect), color, opacity);
+        } else {
+            self.turned(|dl| v.draw(dl, rect, color, opacity));
+        }
+        true
+    }
+
     /// A canvas drawing with its origin at (x, y).
     pub fn drawing(&mut self, drawing: &Drawing, x: f32, y: f32) {
         let t = mul(&self.cur, &[1.0, 0.0, 0.0, 1.0, x, y]);
@@ -841,6 +898,10 @@ impl Painter<'_> {
 }
 
 // ---- accessibility ---------------------------------------------------------
+
+/// The role of a stand-in for a child node ([`AccessBuilder::embed`]);
+/// access.rs puts the child's own nodes there.
+pub(crate) const EMBED: &str = "\u{1}embed";
 
 /// Builds the accessibility subtree inside a widget: `begin` a node, add
 /// what it has, `end` it. Nodes begun before `end` are its children.
@@ -940,6 +1001,16 @@ impl AccessBuilder {
         if let Some(n) = self.top() {
             n.table.row = row;
             n.table.col = col;
+        }
+    }
+
+    /// Put the accessibility nodes of `child`, a child node of the widget
+    /// (a real widget placed over a cell), inside the node begun last, so
+    /// screen readers find it in its cell. A child no node takes stays
+    /// where it is: after the widget's own nodes.
+    pub fn embed(&mut self, child: NodeId) {
+        if let Some(n) = self.top() {
+            n.children.push(AccessNode::new(child, EMBED.to_string(), Rect::new(0.0, 0.0, 0.0, 0.0)));
         }
     }
 
@@ -1186,7 +1257,7 @@ impl<'a> LayoutHook<'a> {
     fn call<R>(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, size: Size, sizer: Option<&dyn ChildSizer>, f: impl FnOnce(&mut Slot, &mut WidgetCx) -> R) -> Option<(R, Outbox)> {
         let mut slot = self.store.borrow_mut().take(node)?;
         let mut out = Outbox::default();
-        let vars = self.vars.get(node.index()?).and_then(|v| v.as_deref());
+        let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
         let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), sizer, out: &mut out };
         let r = f(&mut slot, &mut cx);
         self.store.borrow_mut().put(slot);
@@ -1241,9 +1312,9 @@ impl<'a> LayoutHook<'a> {
     }
 
     /// Ask the widget of `node` (one that places its children) where its
-    /// children go: one rectangle per child of the node, None for a child
-    /// to hide. `size` is the content box.
-    pub(crate) fn layout(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, sizer: &dyn ChildSizer, size: Size) -> Option<Vec<Option<Rect>>> {
+    /// children go: one rectangle (and maybe a clip) per child of the node,
+    /// None for a child to hide. `size` is the content box.
+    pub(crate) fn layout(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, sizer: &dyn ChildSizer, size: Size) -> Option<Vec<Option<Placed>>> {
         let nodes: &[NodeId] = ctx.node(node).map_or(&[], |n| &n.children);
         let (rects, mut out) = self.call(ctx, node, style, text, size, Some(sizer), |slot, cx| {
             let mut children = Children { nodes, sizer, rects: vec![None; nodes.len()] };
@@ -1270,6 +1341,7 @@ pub(crate) struct PaintHook<'a> {
     store: &'a RefCell<NativeStore>,
     fonts: &'a FontCollection,
     font_set: Option<FontSet>,
+    vectors: &'a crate::vectors::VectorStore,
     now: f64,
     focused: Option<NodeId>,
 }
@@ -1291,9 +1363,9 @@ pub(crate) struct PaintArgs<'a> {
 
 impl<'a> PaintHook<'a> {
     /// None when the UI has no native widget instances.
-    pub(crate) fn new(store: &'a RefCell<NativeStore>, fonts: &'a FontCollection, font_set: Option<FontSet>, now: f64, focused: Option<NodeId>) -> Option<PaintHook<'a>> {
+    pub(crate) fn new(store: &'a RefCell<NativeStore>, fonts: &'a FontCollection, font_set: Option<FontSet>, vectors: &'a crate::vectors::VectorStore, now: f64, focused: Option<NodeId>) -> Option<PaintHook<'a>> {
         let has = store.borrow().has_instances();
-        has.then_some(PaintHook { store, fonts, font_set, now, focused })
+        has.then_some(PaintHook { store, fonts, font_set, vectors, now, focused })
     }
 
     /// A display list is being built: a frame will be shown.
@@ -1332,7 +1404,7 @@ impl<'a> PaintHook<'a> {
                 ctx: a.ctx,
                 text,
                 style: Some(&l.style),
-                vars: a.vars.map(|v| &**v),
+                vars: a.vars,
                 size: Size::new(l.content.width, l.content.height),
                 scale: a.scale,
                 now: self.now,
@@ -1351,7 +1423,7 @@ impl<'a> PaintHook<'a> {
             // nothing shows outside the node's box
             fragment.push_clip(r, radius);
             let cur = [1.0, 0.0, 0.0, 1.0, origin.0, origin.1];
-            let mut painter = Painter { dl: fragment, text, images: a.images, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
+            let mut painter = Painter { dl: fragment, text, images: a.images, vectors: self.vectors, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
             rf_trace::zone!("native.paint");
             slot.widget.paint(&mut cx, &mut painter);
             rf_trace::counter!("native commands", painter.len());
@@ -1438,6 +1510,7 @@ impl Ui {
     pub fn take_actions(&mut self) -> Vec<Action> {
         let mut out = std::mem::take(&mut self.input.pending);
         self.route_component_actions(&mut out);
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
 
@@ -1469,7 +1542,7 @@ impl Ui {
                 ctx: &self.ctx,
                 text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
                 style: l.map(|l| &l.style),
-                vars: self.frame.vars_of(node).map(|v| &**v),
+                vars: self.frame.vars_of(node),
                 size: l.map_or(Size::default(), |l| Size::new(l.content.width, l.content.height)),
                 scale: self.frame.pixel_scale,
                 now: self.now(),
@@ -1726,8 +1799,18 @@ impl Ui {
             Input::ScrollPhase(_) => false,
             Input::Wheel { dx, dy } | Input::Scroll { dx, dy, .. } => {
                 let (dx, dy) = (*dx, *dy);
-                let target = self.input.pointer.and_then(|(x, y)| Some((self.hit_test(x, y).filter(|&h| self.native.borrow().has(h))?, x, y)));
-                target.is_some_and(|(node, x, y)| self.native_pointer(node, x, y, |x, y, _, mods| Event::Wheel { x, y, dx, dy, mods }) == Some(Handled::Yes))
+                let Some((x, y)) = self.input.pointer else { return Ok(None) };
+                // the widget under the pointer, else the next one above it
+                let mut at = self.hit_test(x, y);
+                let mut used = false;
+                while let Some(node) = at.and_then(|h| self.native_wheel_target(h)) {
+                    if self.native_pointer(node, x, y, |x, y, _, mods| Event::Wheel { x, y, dx, dy, mods }) == Some(Handled::Yes) {
+                        used = true;
+                        break;
+                    }
+                    at = self.ctx.node(node).and_then(|n| n.parent);
+                }
+                used
             }
             Input::Key { key, pressed, mods } => {
                 self.input.mods = *mods;
@@ -1737,6 +1820,25 @@ impl Ui {
             Input::ImePreedit(t) => focused.is_some_and(|f| self.native_event(f, &Event::ImePreedit(t.clone())) == Some(Handled::Yes)),
         };
         if used { Err(self.take_actions()) } else { Ok(None) }
+    }
+
+    /// The native widget that gets the wheel over `hit`: the node itself,
+    /// or the nearest native widget above it (a widget in a grid cell does
+    /// not stop the grid from scrolling). A scroll container on the way
+    /// scrolls itself: then none.
+    fn native_wheel_target(&self, hit: NodeId) -> Option<NodeId> {
+        let store = self.native.borrow();
+        let mut cur = Some(hit);
+        while let Some(n) = cur {
+            if store.has(n) {
+                return Some(n);
+            }
+            if self.frame.layout(n).is_some_and(|l| l.style.layout.overflow == L::Overflow::Scroll) {
+                return None;
+            }
+            cur = self.ctx.node(n).and_then(|x| x.parent);
+        }
+        None
     }
 
     /// Send a pointer event to a widget with local coordinates.
@@ -1881,7 +1983,7 @@ impl Ui {
             ctx: &self.ctx,
             text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
             style: Some(&l.style),
-            vars: self.frame.vars_of(node).map(|v| &**v),
+            vars: self.frame.vars_of(node),
             size: Size::new(l.content.width, l.content.height),
             scale: self.frame.pixel_scale,
             now: self.now(),

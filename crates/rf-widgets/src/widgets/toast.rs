@@ -116,6 +116,7 @@ impl Widgets {
         ui.set(t, atoms::TEXT, text)?;
         let close = ui.add(Some(node), "toast-close", "")?;
         ui.set(close, atoms::SRC, "rf-close")?;
+        crate::tree::adopt_parts(ui, node, node, &|_, _| false)?; // `toast::part(icon)`, `text`, `close`
         let until = (timeout > 0.0).then(|| ui.now() + timeout);
         self.toasts.list.push(Toast { node, until, paused: None, action: None, closing: None });
         Ok(node)
@@ -130,14 +131,15 @@ impl Widgets {
         ui.set(b, atoms::TEXT, label)?;
         // before the close button
         let at = crate::tree::children(ui, toast).len().saturating_sub(1);
-        ui.insert_child(toast, at, b)
+        ui.insert_child(toast, at, b)?;
+        crate::tree::mark_part(ui, b, toast, "toast-action", "")
     }
 
     /// Start closing a toast (it slides out).
     pub fn dismiss_toast(&mut self, ui: &mut Ui, toast: NodeId) {
         let now = ui.now();
         let Some(t) = self.toasts.list.iter_mut().find(|t| t.node == toast && t.closing.is_none()) else { return };
-        t.closing = Some(now + TOAST_CLOSE_TIME);
+        t.closing = Some(now + crate::tree::var_number(ui, toast, "--toast-close-time", TOAST_CLOSE_TIME));
         let r = ui.add_class(toast, "closing").and_then(|_| ui.set(toast, atoms::INERT, true));
         debug_assert!(r.is_ok(), "dismiss toast: {r:?}");
     }

@@ -369,7 +369,7 @@ impl Widgets {
     fn close(&mut self, ui: &mut Ui, dialog: NodeId) -> Result<(), Error> {
         let now = ui.now();
         let Some(d) = self.dialogs.iter_mut().find(|d| d.node == dialog && d.closing.is_none()) else { return Ok(()) };
-        d.closing = Some(now + CLOSE_TIME);
+        d.closing = Some(now + crate::tree::var_number(ui, dialog, "--dialog-close-time", CLOSE_TIME));
         d.modal = ui.context().get_set(dialog, atoms::MODAL).cloned();
         let (back, backdrop) = (d.back, d.backdrop);
         ui.set(dialog, self.n.dialog.open, false)?;

@@ -67,3 +67,33 @@ fn components_from_c() {
         rfDestroyContext(ctx);
     }
 }
+
+#[test]
+fn a_data_grid_column_takes_a_template_from_c() {
+    unsafe {
+        let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 1 };
+        let mut ctx: RfContext = std::ptr::null_mut();
+        assert_eq!(rfCreateContext(&ci, &mut ctx), RF_SUCCESS);
+        assert_eq!(rfEnableWidgets(ctx), RF_SUCCESS);
+        let markup = r#"<box><data-grid id="g" style="width: 300; height: 200"/><text id="t">x</text></box>"#;
+        let mut root: RfNode = 0;
+        assert_eq!(rfLoadMarkup(ctx, markup.as_ptr() as *const c_char, markup.len(), &mut root), RF_SUCCESS);
+        assert_eq!(rfSetRoot(ctx, root), RF_SUCCESS);
+        let node = |id: &str| {
+            let mut n: RfNode = 0;
+            assert_eq!(rfGetNodeById(ctx, id.as_ptr() as *const c_char, id.len(), &mut n), RF_SUCCESS);
+            n
+        };
+        let (grid, text) = (node("g"), node("t"));
+        let ty = "checkbox";
+        let props = "checked:col(2) label:'Done'";
+        let set = |n: RfNode, props: &str| rfDataGridSetColumnTemplate(ctx, n, 2, ty.as_ptr() as *const c_char, ty.len(), props.as_ptr() as *const c_char, props.len());
+        assert_eq!(set(grid, props), RF_SUCCESS);
+        assert_eq!(set(text, props), RF_ERROR_INVALID_HANDLE, "not a data grid");
+        assert_eq!(set(grid, "checked:col(x)"), RF_ERROR_PARSE);
+        // a NULL type: the column is shown as its own kind again
+        assert_eq!(rfDataGridSetColumnTemplate(ctx, grid, 2, std::ptr::null(), 0, std::ptr::null(), 0), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 300.0, 200.0), RF_SUCCESS);
+        rfDestroyContext(ctx);
+    }
+}

@@ -268,6 +268,7 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
         assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
         assert_eq!((la.inert, la.modal), (lb.inert, lb.modal), "{name}: inert, modal");
         assert_eq!(la.spans, lb.spans, "{name}: spans");
+        assert_eq!(la.clip, lb.clip, "{name}: clip from a placing widget");
         assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
         assert_eq!(la.field.as_ref().map(|f| (f.width, f.height)), lb.field.as_ref().map(|f| (f.width, f.height)), "{name}: field");
     }

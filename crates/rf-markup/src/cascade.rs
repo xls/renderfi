@@ -59,6 +59,7 @@ fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Hover => state::HOVER,
         PseudoClass::Active => state::ACTIVE,
         PseudoClass::Focus => state::FOCUS,
+        PseudoClass::FocusVisible => state::FOCUS_VISIBLE,
         PseudoClass::Disabled => state::DISABLED,
         PseudoClass::Checked => state::CHECKED,
         PseudoClass::Loading => state::LOADING,
@@ -67,7 +68,6 @@ fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Invalid => state::INVALID,
         PseudoClass::UserInvalid => state::USER_INVALID,
         PseudoClass::FocusWithin => state::FOCUS_WITHIN,
-        PseudoClass::FocusVisible => state::FOCUS_VISIBLE,
         PseudoClass::PlaceholderShown => state::PLACEHOLDER_SHOWN,
         PseudoClass::Enabled => state::DISABLED,
         // the states the selectors inside read on this same element
@@ -243,7 +243,9 @@ impl Index {
         for &e in list {
             let entry = &self.entries[e as usize];
             let rule = &self.rules[entry.rule as usize];
-            if rule.media.is_none_or(|m| m.matches(viewport)) && matches(&entry.selector, el, Some(rule.scope)) {
+            if rule.media.is_none_or(|m| m.matches(viewport))
+                && (matches(&entry.selector, el, Some(rule.scope)) || (rule.scope == 0 && el.outer_rules() && matches(&entry.selector, el, None)))
+            {
                 out.push((entry.key, entry.rule));
             }
         }

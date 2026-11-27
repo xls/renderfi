@@ -128,6 +128,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, picker: NodeId) -> Result<(), Error> 
             ui.set(s, atoms::LABEL, f.class())?;
             segs.push(s);
         }
+        crate::tree::adopt_parts(ui, picker, picker, &|_, _| false)?; // `time-picker::part(segment)`, `part(hour)`...
     }
     let time = value(ui, picker);
     for (&s, f) in segs.iter().zip(&want) {
