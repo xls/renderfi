@@ -22,6 +22,9 @@ pub struct App {
     /// Show a frame even if nothing changed (the window was exposed).
     force: bool,
     last_cursor: pf::CursorIcon,
+    /// The developer tools: the profiler (Ctrl+Shift+P) and, in debug mode,
+    /// the inspector (Ctrl+Shift+C) and the protocol for `rf-inspect`.
+    pub tools: rf_app::ToolHost,
 }
 
 impl App {
@@ -30,7 +33,8 @@ impl App {
         let root = ui.load_markup(NOTES).expect("markup");
         ui.set_root(root).unwrap();
         let widgets = Widgets::new(&mut ui).unwrap(); // after the markup: it builds the widgets' parts
-        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default };
+        let tools = rf_app::ToolHost::new(&mut ui).unwrap();
+        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools };
         app.show_notes();
         app
     }
@@ -63,6 +67,10 @@ impl App {
 
     /// One window event. Returns false when the app should quit.
     pub fn event(&mut self, window: &mut pf::Window, event: pf::Event) -> bool {
+        // The tools first: their shortcuts, their own windows, input over them.
+        if self.tools.event(&mut self.ui, &event) {
+            return true;
+        }
         let ui = &mut self.ui;
         let actions = match event {
             pf::Event::CloseRequested { .. } => return false,
@@ -134,15 +142,18 @@ impl App {
         if self.ui.is_animating() {
             return Some(Duration::from_millis(8)); // a transition is running
         }
-        // a tooltip is waiting to show
-        self.widgets.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)))
+        // a tooltip is waiting to show, or a tool wants a turn
+        let tooltip = self.widgets.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)));
+        [tooltip, self.tools.timeout(&self.ui)].into_iter().flatten().min()
     }
 
     /// Update, and draw only if the picture would change. Idle apps do no work.
     /// Returns true when it drew.
-    pub fn draw(&mut self, window: &mut pf::Window, renderer: &mut Renderer) -> bool {
+    pub fn draw(&mut self, platform: &mut pf::Platform, window: &mut pf::Window, renderer: &mut Renderer) -> bool {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
+        // The tools' turn: they answer `rf-inspect`, and draw their own windows.
+        self.force |= self.tools.frame(platform, renderer, &mut self.ui);
         let changed = self.ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // After the update: build the parts of new widgets, place popups and tooltips.
         let widgets_changed = self.widgets.frame(&mut self.ui);
@@ -150,7 +161,8 @@ impl App {
             return false;
         }
         self.force = false;
-        if let Err(e) = renderer.draw(&mut self.ui, window, pw, ph, scale) {
+        // (the app's frame, with the tools that are open over it on top)
+        if let Err(e) = self.tools.draw(renderer, &mut self.ui, window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         // The input method is on only while a text field is edited, and its list sits at the caret.
@@ -189,7 +201,9 @@ pub fn run() -> Result<(), pf::Error> {
     let mut access = rf_app::accessibility(&platform, "Notes");
     let mut app = App::new();
     loop {
-        for event in platform.wait_events(app.timeout()) {
+        // (input that `rf-inspect click ...` sent comes with the events)
+        let events = platform.wait_events(app.timeout());
+        for event in app.tools.events(&window, events) {
             if let pf::Event::Focused { focused, .. } = event {
                 access.set_window("Notes", focused);
             }
@@ -203,7 +217,7 @@ pub fn run() -> Result<(), pf::Error> {
         if !app.asked(asked) {
             return Ok(());
         }
-        let drew = app.draw(&mut window, &mut renderer);
+        let drew = app.draw(&mut platform, &mut window, &mut renderer);
         rf_app::update_access(&mut access, &window, &app.ui, drew);
     }
 }

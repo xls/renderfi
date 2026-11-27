@@ -22,10 +22,26 @@ const MAX_LAYOUT: usize = 10_000;
 const SYNC_BUDGET: usize = 20_000;
 /// Seconds of tokenizing per idle frame.
 const IDLE_BUDGET: f64 = 0.004;
-const MARKER_W: f32 = 14.0;
-const FOLD_W: f32 = 14.0;
-const GIT_W: f32 = 4.0;
-const BAR_W: f32 = 12.0;
+/// Widths of the columns around the text. A skin sets them with the
+/// variables `--code-marker-width`, `--code-fold-width`,
+/// `--code-change-width` and `--code-scrollbar-size`.
+#[derive(Clone, Copy, PartialEq)]
+struct Columns {
+    /// Breakpoints and other markers, left of the line numbers.
+    marker: f32,
+    /// The fold arrows.
+    fold: f32,
+    /// The strip that shows added, modified and deleted lines.
+    change: f32,
+    /// The scroll bar.
+    bar: f32,
+}
+
+impl Default for Columns {
+    fn default() -> Columns {
+        Columns { marker: 14.0, fold: 14.0, change: 4.0, bar: 12.0 }
+    }
+}
 const MINIMAP_W: f32 = 96.0;
 /// Pixels per minimap line.
 const MINIMAP_LH: f32 = 3.0;
@@ -49,8 +65,26 @@ enum Drag {
     Minimap,
 }
 
-/// Colors of one paint, from the CSS variables.
+/// The colors and sizes of the skin, from the CSS variables at the
+/// editor. Read when the variables change, not at every paint.
 struct Colors {
+    m: Columns,
+    /// By `Severity`: error, warning, info, hint.
+    severity: [u32; 4],
+    breakpoint: u32,
+    /// Bookmarks and the arrow of the line a debugger stopped at.
+    bookmark: u32,
+    stop_arrow: u32,
+    current_stop: u32,
+    added: u32,
+    modified: u32,
+    deleted: u32,
+    /// Radius of the scroll thumb and of the popups.
+    bar_radius: f32,
+    popup_radius: f32,
+    /// Icons of the fold arrows (names or inline SVG). None: the built-in arrows.
+    fold_open: Option<std::sync::Arc<str>>,
+    fold_closed: Option<std::sync::Arc<str>>,
     bg: u32,
     fg: u32,
     gutter: u32,
@@ -82,7 +116,22 @@ fn colors(cx: &WidgetCx) -> Colors {
     for k in Kind::ALL {
         tokens[k as usize] = c(k.css_var());
     }
+    let d = Columns::default();
+    let px = |name: &str, fallback: f32| crate::skin::px_or(cx, name, fallback).max(0.0);
     Colors {
+        m: Columns { marker: px("--code-marker-width", d.marker), fold: px("--code-fold-width", d.fold), change: px("--code-change-width", d.change), bar: px("--code-scrollbar-size", d.bar).max(4.0) },
+        severity: [Severity::Error, Severity::Warning, Severity::Info, Severity::Hint].map(|s| cx.color_var(s.css_var(), 0xFFF1_4C4C)),
+        breakpoint: c("--code-breakpoint"),
+        bookmark: c("--code-info"),
+        stop_arrow: c("--code-warning"),
+        current_stop: cx.color_var("--code-current-stop", 0x33E0_B341),
+        added: c("--code-added"),
+        modified: c("--code-modified"),
+        deleted: c("--code-deleted"),
+        bar_radius: px("--code-scrollbar-radius", 3.0),
+        popup_radius: px("--code-popup-radius", 4.0),
+        fold_open: crate::skin::icon(cx, "--code-icon-fold-open"),
+        fold_closed: crate::skin::icon(cx, "--code-icon-fold-closed"),
         bg: c("--code-bg"),
         fg: c("--code-fg"),
         gutter: c("--code-gutter"),
@@ -178,6 +227,9 @@ fn premul(c: u32, a: u32) -> u32 {
 /// The `code-editor` widget.
 pub struct CodeEditor {
     pub doc: Doc,
+    /// The column widths of the skin.
+    m: Columns,
+    skin: crate::skin::Kept<Colors>,
     pub(crate) events: Vec<CodeEvent>,
     size: Size,
     scroll_x: f32,
@@ -224,6 +276,8 @@ impl CodeEditor {
     pub(crate) fn new(cx: &WidgetCx) -> CodeEditor {
         let mut e = CodeEditor {
             doc: Doc::new(""),
+            m: Columns::default(),
+            skin: Default::default(),
             events: Vec::new(),
             size: Size::default(),
             scroll_x: 0.0,
@@ -296,7 +350,7 @@ impl CodeEditor {
     fn gutter_w(&self) -> f32 {
         let digits = (self.doc.line_count().max(1) as f32).log10().floor() + 1.0;
         let nums = if self.line_numbers { digits.max(2.0) * self.cw + 12.0 } else { 0.0 };
-        MARKER_W + nums + FOLD_W + GIT_W
+        self.m.marker + nums + self.m.fold + self.m.change
     }
 
     fn text_x(&self) -> f32 {
@@ -304,7 +358,7 @@ impl CodeEditor {
     }
 
     fn right_w(&self) -> f32 {
-        BAR_W + if self.minimap_on { MINIMAP_W } else { 0.0 }
+        self.m.bar + if self.minimap_on { MINIMAP_W } else { 0.0 }
     }
 
     fn text_w(&self) -> f32 {
@@ -366,8 +420,8 @@ impl CodeEditor {
         let margin = self.lh as f64 * 2.0;
         if top < self.scroll_y + margin.min(h / 3.0) {
             self.scroll_y = (top - margin.min(h / 3.0)).max(0.0);
-        } else if top + self.lh as f64 > self.scroll_y + h - margin.min(h / 3.0) - if self.max_w > self.text_w() { BAR_W as f64 } else { 0.0 } {
-            self.scroll_y = top + self.lh as f64 - h + margin.min(h / 3.0) + if self.max_w > self.text_w() { BAR_W as f64 } else { 0.0 };
+        } else if top + self.lh as f64 > self.scroll_y + h - margin.min(h / 3.0) - if self.max_w > self.text_w() { self.m.bar as f64 } else { 0.0 } {
+            self.scroll_y = top + self.lh as f64 - h + margin.min(h / 3.0) + if self.max_w > self.text_w() { self.m.bar as f64 } else { 0.0 };
         }
         let style = self.style;
         let lay = |t: &str| cx.text_layout(t, &style, None);
@@ -720,7 +774,7 @@ impl CodeEditor {
             return Handled::Yes;
         }
         // the scroll bar and the minimap
-        let bar_x = w - BAR_W;
+        let bar_x = w - self.m.bar;
         if x >= bar_x {
             let (top, len) = self.thumb();
             let grab = if y >= top && y <= top + len {
@@ -751,9 +805,9 @@ impl CodeEditor {
                 return Handled::Yes;
             }
             let line = self.doc.folds.line_of(row);
-            if x < MARKER_W {
+            if x < self.m.marker {
                 self.notify(cx, CodeEvent::GutterClick { line });
-            } else if x >= gw - FOLD_W - GIT_W {
+            } else if x >= gw - self.m.fold - self.m.change {
                 if self.doc.toggle_fold(line) {
                     self.doc.carets_out_of_folds();
                     self.minimap.clear();
@@ -1059,7 +1113,10 @@ impl CodeEditor {
         self.cw = m.width().max(1.0);
         self.size = cx.size();
         self.now = cx.time();
-        let col = colors(cx);
+        self.skin.refresh(cx, colors);
+        // (taken out while painting: the code below borrows `self`)
+        let Some(col) = self.skin.take() else { return };
+        self.m = col.m;
         let (w, h) = (self.size.width, self.size.height);
         if self.reveal {
             self.reveal = false;
@@ -1101,7 +1158,7 @@ impl CodeEditor {
                 let num = (line + 1).to_string();
                 let lay = p.text_layout(&num, &style, None);
                 let color = if caret_lines.contains(&line) { col.num_active } else { col.num };
-                p.draw_text(&lay, MARKER_W + (gw - MARKER_W - FOLD_W - GIT_W - 8.0) - lay.width(), y, color);
+                p.draw_text(&lay, self.m.marker + (gw - self.m.marker - self.m.fold - self.m.change - 8.0) - lay.width(), y, color);
             }
         }
         for mk in &self.doc.markers {
@@ -1110,19 +1167,18 @@ impl CodeEditor {
                 continue;
             }
             let y = self.row_y(row);
-            let c = |v: &str| cx.color_var(v, rf_syntax::theme::DARK.get(v).unwrap_or(0xFFFF0000));
             match mk.kind {
-                MarkerKind::Breakpoint => p.rounded_rect(Rect::new(3.0, y + self.lh / 2.0 - 4.5, 9.0, 9.0), 4.5, c("--code-breakpoint")),
-                MarkerKind::BreakpointDisabled => p.border(Rect::new(3.0, y + self.lh / 2.0 - 4.5, 9.0, 9.0), 4.5, 1.5, c("--code-breakpoint")),
-                MarkerKind::Bookmark => p.rect(Rect::new(4.0, y + 3.0, 6.0, self.lh - 6.0), c("--code-info")),
+                MarkerKind::Breakpoint => p.rounded_rect(Rect::new(3.0, y + self.lh / 2.0 - 4.5, 9.0, 9.0), 4.5, col.breakpoint),
+                MarkerKind::BreakpointDisabled => p.border(Rect::new(3.0, y + self.lh / 2.0 - 4.5, 9.0, 9.0), 4.5, 1.5, col.breakpoint),
+                MarkerKind::Bookmark => p.rect(Rect::new(4.0, y + 3.0, 6.0, self.lh - 6.0), col.bookmark),
                 MarkerKind::Current => {
-                    p.rect(Rect::new(tx - 4.0, y, text_right - tx + 4.0, self.lh), cx.color_var("--code-current-stop", 0x33E0_B341));
+                    p.rect(Rect::new(tx - 4.0, y, text_right - tx + 4.0, self.lh), col.current_stop);
                     let mid = y + self.lh / 2.0;
-                    p.fill(vec![PathVerb::MoveTo(2.0, mid - 4.0), PathVerb::LineTo(8.0, mid - 4.0), PathVerb::LineTo(12.0, mid), PathVerb::LineTo(8.0, mid + 4.0), PathVerb::LineTo(2.0, mid + 4.0), PathVerb::Close], c("--code-warning"));
+                    p.fill(vec![PathVerb::MoveTo(2.0, mid - 4.0), PathVerb::LineTo(8.0, mid - 4.0), PathVerb::LineTo(12.0, mid), PathVerb::LineTo(8.0, mid + 4.0), PathVerb::LineTo(2.0, mid + 4.0), PathVerb::Close], col.stop_arrow);
                 }
-                MarkerKind::Added => p.rect(Rect::new(gw - GIT_W, y, GIT_W - 1.0, self.lh), c("--code-added")),
-                MarkerKind::Modified => p.rect(Rect::new(gw - GIT_W, y, GIT_W - 1.0, self.lh), c("--code-modified")),
-                MarkerKind::Deleted => p.fill(vec![PathVerb::MoveTo(gw - GIT_W, y + self.lh - 4.0), PathVerb::LineTo(gw, y + self.lh), PathVerb::LineTo(gw - GIT_W, y + self.lh + 4.0), PathVerb::Close], c("--code-deleted")),
+                MarkerKind::Added => p.rect(Rect::new(gw - self.m.change, y, self.m.change - 1.0, self.lh), col.added),
+                MarkerKind::Modified => p.rect(Rect::new(gw - self.m.change, y, self.m.change - 1.0, self.lh), col.modified),
+                MarkerKind::Deleted => p.fill(vec![PathVerb::MoveTo(gw - self.m.change, y + self.lh - 4.0), PathVerb::LineTo(gw, y + self.lh), PathVerb::LineTo(gw - self.m.change, y + self.lh + 4.0), PathVerb::Close], col.deleted),
             }
         }
         // diagnostics with no breakpoint: a small mark in the marker column
@@ -1132,7 +1188,7 @@ impl CodeEditor {
                 continue;
             }
             let y = self.row_y(row);
-            p.rounded_rect(Rect::new(5.0, y + self.lh / 2.0 - 2.5, 5.0, 5.0), 2.5, cx.color_var(d.severity.css_var(), 0xFFF14C4C));
+            p.rounded_rect(Rect::new(5.0, y + self.lh / 2.0 - 2.5, 5.0, 5.0), 2.5, col.severity[d.severity as usize]);
         }
 
         // ---- text
@@ -1258,7 +1314,7 @@ impl CodeEditor {
                 if x1 - x0 < self.cw {
                     x1 = x0 + self.cw;
                 }
-                let c = cx.color_var(d.severity.css_var(), 0xFFF14C4C);
+                let c = col.severity[d.severity as usize];
                 let base = y + self.lh - 2.5;
                 if d.severity == Severity::Hint {
                     p.rect(Rect::new(ox + x0, base + 1.0, x1 - x0, 1.0), c & 0x88FF_FFFF);
@@ -1302,22 +1358,27 @@ impl CodeEditor {
                 continue;
             }
             let y = self.row_y(r0 + i);
-            let (fx, my) = (gw - GIT_W - FOLD_W / 2.0 - 1.0, y + self.lh / 2.0);
+            let (fx, my) = (gw - self.m.change - self.m.fold / 2.0 - 1.0, y + self.lh / 2.0);
             let verbs = if folded {
                 vec![PathVerb::MoveTo(fx - 2.0, my - 4.0), PathVerb::LineTo(fx + 2.5, my), PathVerb::LineTo(fx - 2.0, my + 4.0)]
             } else {
                 vec![PathVerb::MoveTo(fx - 4.0, my - 2.0), PathVerb::LineTo(fx, my + 2.5), PathVerb::LineTo(fx + 4.0, my - 2.0)]
             };
-            p.stroke(verbs, col.fold, 1.3);
+            // the skin's icon, else the built-in arrow
+            let icon = if folded { &col.fold_closed } else { &col.fold_open };
+            let side = self.m.fold.min(self.lh).min(12.0);
+            if !icon.as_ref().is_some_and(|src| p.svg(src, Rect::new((fx - side / 2.0).round(), (my - side / 2.0).round(), side, side), col.fold)) {
+                p.stroke(verbs, col.fold, 1.3);
+            }
         }
 
         // ---- the minimap
         if self.minimap_on {
-            self.paint_minimap(p, &col, changes, w - BAR_W - MINIMAP_W, h);
+            self.paint_minimap(p, &col, changes, w - self.m.bar - MINIMAP_W, h);
         }
 
         // ---- the scroll bar with its overview of matches, problems and carets
-        let bx = w - BAR_W;
+        let bx = w - self.m.bar;
         let rows = self.rows().max(1) as f32;
         let mark = |p: &mut Painter, line: usize, color: u32, x: f32, wd: f32, last: &mut i32| {
             let y = (self.doc.folds.row_of(line) as f32 / rows * (h - 2.0)).floor();
@@ -1332,15 +1393,15 @@ impl CodeEditor {
         }
         for d in &self.doc.diagnostics {
             let mut last = -1;
-            mark(p, d.start.line, cx.color_var(d.severity.css_var(), 0xFFF14C4C), BAR_W - 5.0, 4.0, &mut last);
+            mark(p, d.start.line, col.severity[d.severity as usize], self.m.bar - 5.0, 4.0, &mut last);
         }
         let mut last = -1;
         for s in &self.doc.sels {
-            mark(p, self.doc.pos(s.head).line, col.caret, 3.0, BAR_W - 6.0, &mut last);
+            mark(p, self.doc.pos(s.head).line, col.caret, 3.0, self.m.bar - 6.0, &mut last);
         }
         if self.content_h() > h as f64 {
             let (top, len) = self.thumb();
-            p.rounded_rect(Rect::new(bx + 2.0, top, BAR_W - 4.0, len), 3.0, col.bar);
+            p.rounded_rect(Rect::new(bx + 2.0, top, self.m.bar - 4.0, len), col.bar_radius, col.bar);
         }
         if self.max_w + self.cw * 4.0 > self.text_w() && self.text_w() > 0.0 {
             let total = self.max_w + self.cw * 4.0;
@@ -1373,9 +1434,9 @@ impl CodeEditor {
         }
         if let (Some(r), Some(c)) = (self.popup_rect(), &self.completion) {
             p.shadow(r, 4.0, 10.0, 0x7000_0000);
-            p.rounded_rect(r, 4.0, col.popup);
-            p.border(r, 4.0, 1.0, col.popup_border);
-            p.push_clip(r, 4.0);
+            p.rounded_rect(r, col.popup_radius, col.popup);
+            p.border(r, col.popup_radius, 1.0, col.popup_border);
+            p.push_clip(r, col.popup_radius);
             for (k, &idx) in c.shown.iter().enumerate().skip(c.top).take(POPUP_ROWS) {
                 let item = &c.list.items[idx];
                 let y = r.y + 2.0 + (k - c.top) as f32 * self.lh;
@@ -1383,7 +1444,8 @@ impl CodeEditor {
                     p.rect(Rect::new(r.x + 2.0, y, r.width - 4.0, self.lh), col.popup_sel);
                 }
                 let (letter, var) = item.kind.icon();
-                let ic = cx.color_var(var, rf_syntax::theme::DARK.get(var).unwrap_or(col.fg));
+                // the kind's color is the color of a token
+                let ic = Kind::ALL.iter().find(|k| k.css_var() == var).map_or(col.fg, |k| col.tokens[*k as usize]);
                 p.rounded_rect(Rect::new(r.x + 6.0, y + 3.0, self.lh - 6.0, self.lh - 6.0), 2.0, (ic & 0x00FF_FFFF) | 0x3300_0000);
                 let il = p.text_layout(&letter.to_string(), &style, None);
                 p.draw_text(&il, r.x + 6.0 + (self.lh - 6.0 - il.width()) / 2.0, y, ic);
@@ -1417,6 +1479,7 @@ impl CodeEditor {
             cx.set_ime_area(Rect::new(x, self.row_y(prim_row), 2.0, self.lh));
         }
         let _ = n;
+        self.skin.put(col);
     }
 
     fn paint_minimap(&mut self, p: &mut Painter, col: &Colors, changes: Option<renderfi::rf_text::Change>, x: f32, h: f32) {

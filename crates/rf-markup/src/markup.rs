@@ -23,9 +23,9 @@
 
 use crate::css::{parse_declarations_at, parse_stylesheet_at};
 use crate::cursor::{Cursor, MAX_DIAGNOSTICS, diag, is_ws};
-use crate::{Attr, AttrValue, Diagnostic, Document, MarkupNode, NodeKind, Pos, Stylesheet};
+use crate::{Attr, AttrSpan, AttrValue, Diagnostic, DocSpans, Document, MarkupNode, NodeKind, NodeSpan, ParseOptions, Pos, Span, Stylesheet};
 
-pub(crate) fn parse(src: &str, limits: &crate::ParseLimits) -> Result<Document, Vec<Diagnostic>> {
+pub(crate) fn parse(src: &str, options: ParseOptions, limits: &crate::ParseLimits) -> Result<Document, Vec<Diagnostic>> {
     let mut p = Parser {
         limits: crate::ParseLimits { depth: limits.depth.min(crate::MAX_DEPTH), ..*limits },
         style_bytes: 0,
@@ -36,8 +36,11 @@ pub(crate) fn parse(src: &str, limits: &crate::ParseLimits) -> Result<Document, 
         stack: Vec::new(),
         text: TextBuf::default(),
         text_edges: Vec::new(),
+        spans: options.spans.then(DocSpans::default),
+        value_span: Span::default(),
     };
     p.run();
+    p.doc.spans = p.spans.map(Box::new);
     if p.diags.is_empty() { Ok(p.doc) } else { Err(p.diags) }
 }
 
@@ -57,6 +60,8 @@ struct TextBuf {
     last_space: bool,
     /// The first char is a collapsed space.
     first_space: bool,
+    /// The bytes from the first to the last char that is not white space.
+    span: Option<Span>,
 }
 
 impl TextBuf {
@@ -89,6 +94,10 @@ struct Parser<'a> {
     /// For text nodes: (starts with a collapsed space, ends with one).
     /// Spaces written as entities are not collapsed, so they are not trimmed.
     text_edges: Vec<(usize, bool, bool)>,
+    /// The byte spans of the nodes so far, when they are kept.
+    spans: Option<DocSpans>,
+    /// The span of the attribute value read last.
+    value_span: Span,
 }
 
 fn is_name_start(c: char) -> bool {
@@ -111,31 +120,12 @@ impl<'a> Parser<'a> {
     fn run(&mut self) {
         while !self.c.eof() && self.diags.len() < MAX_DIAGNOSTICS && !self.stop {
             let pos = self.c.pos();
-            if self.c.starts_with("<!--") {
-                self.comment();
-            } else if self.c.starts_with("</") {
-                self.close_tag();
-            } else if self.c.starts_with("<!") {
-                self.error(pos, "'<!' declarations (like <!DOCTYPE>) are not supported; remove it");
-                self.skip_past('>');
-            } else if self.c.starts_with("<") {
-                if self.c.peek_byte_at(1).is_some_and(|b| is_name_start(b as char)) {
-                    self.open_tag();
-                } else {
-                    self.error(pos, "'<' must start a tag like <box>; write &lt; for a literal '<'");
-                    self.c.bump();
-                    self.text.push('<', pos);
-                }
-            } else if self.c.starts_with("&") {
-                if let Some(ch) = self.entity() {
-                    self.text.push(ch, pos);
-                }
-            } else if let Some(ch) = self.c.bump() {
-                if is_ws(ch) {
-                    self.text.push_ws();
-                } else {
-                    self.text.push(ch, pos);
-                }
+            let (at, chars) = (self.c.i, self.text.s.len());
+            self.step(pos);
+            // text grew by something that is not white space: its span grows
+            if self.spans.is_some() && self.text.s.len() > chars && !self.text.last_space {
+                let start = self.text.span.map_or(at, |s| s.start as usize);
+                self.text.span = Some(Span::new(start, self.c.i));
             }
         }
         self.flush_text(false);
@@ -154,6 +144,37 @@ impl<'a> Parser<'a> {
             }
         }
         self.trim_edges();
+    }
+
+    /// One piece of the input at the cursor: a comment, a tag, an entity
+    /// or one char of text.
+    fn step(&mut self, pos: Pos) {
+        if self.c.starts_with("<!--") {
+            self.comment();
+        } else if self.c.starts_with("</") {
+            self.close_tag();
+        } else if self.c.starts_with("<!") {
+            self.error(pos, "'<!' declarations (like <!DOCTYPE>) are not supported; remove it");
+            self.skip_past('>');
+        } else if self.c.starts_with("<") {
+            if self.c.peek_byte_at(1).is_some_and(|b| is_name_start(b as char)) {
+                self.open_tag();
+            } else {
+                self.error(pos, "'<' must start a tag like <box>; write &lt; for a literal '<'");
+                self.c.bump();
+                self.text.push('<', pos);
+            }
+        } else if self.c.starts_with("&") {
+            if let Some(ch) = self.entity() {
+                self.text.push(ch, pos);
+            }
+        } else if let Some(ch) = self.c.bump() {
+            if is_ws(ch) {
+                self.text.push_ws();
+            } else {
+                self.text.push(ch, pos);
+            }
+        }
     }
 
     fn skip_past(&mut self, ch: char) {
@@ -232,6 +253,9 @@ impl<'a> Parser<'a> {
             Some(pos) => {
                 let idx = self.add_node(NodeKind::Text(t.s), pos);
                 self.text_edges.push((idx, t.first_space, t.last_space));
+                if let (Some(spans), Some(span)) = (&mut self.spans, t.span) {
+                    spans.nodes[idx].node = span;
+                }
             }
             // only whitespace: keep one space between two sibling elements (rule 2)
             None if t.s == " " && before_element && self.has_children() => {
@@ -267,6 +291,10 @@ impl<'a> Parser<'a> {
         let idx = self.doc.nodes.len();
         let parent = self.stack.last().map(|o| o.node);
         self.doc.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos });
+        if let Some(spans) = &mut self.spans {
+            // (the caller fills in the spans it knows)
+            spans.nodes.push(NodeSpan { first_attr: spans.attrs.len() as u32, ..NodeSpan::default() });
+        }
         match parent {
             Some(p) => self.doc.nodes[p].children.push(idx),
             None => self.doc.roots.push(idx),
@@ -276,9 +304,11 @@ impl<'a> Parser<'a> {
 
     fn open_tag(&mut self) {
         let pos = self.c.pos();
+        let tag_start = self.c.i;
         self.c.bump(); // '<'
         let tag = self.read_name();
         let mut attrs: Vec<Attr> = Vec::new();
+        let mut attr_spans: Vec<AttrSpan> = Vec::new();
         let errors_before = self.diags.len();
         let mut after_bad_char = false;
         let self_closing;
@@ -305,12 +335,16 @@ impl<'a> Parser<'a> {
                     if !had_ws && !after_bad_char {
                         self.error(apos, format!("missing space before attribute in <{tag}>"));
                     }
+                    let attr_start = self.c.i;
                     let name = self.read_name();
                     let value = self.attr_value(&tag, &name);
                     if attrs.iter().any(|a| a.name == name) {
                         self.error(apos, format!("duplicate attribute '{name}' in <{tag}>; keep only one"));
                     } else if let Some(value) = value {
                         attrs.push(Attr { name, value, pos: apos });
+                        if self.spans.is_some() {
+                            attr_spans.push(AttrSpan { attr: Span::new(attr_start, self.c.i), value: self.value_span });
+                        }
                     }
                     after_bad_char = false;
                 }
@@ -352,7 +386,9 @@ impl<'a> Parser<'a> {
                         self.over_limit(pos, format!("the <style> elements hold more than {} bytes of CSS (the limit for this document)", self.limits.style_bytes));
                         return;
                     }
-                    let (sheet, diags) = parse_stylesheet_at(css, css_pos);
+                    // spans of the rules count from the start of this file
+                    let offset = self.spans.as_ref().map(|_| (css.as_ptr() as usize - self.c.src.as_ptr() as usize) as u32);
+                    let (sheet, diags) = parse_stylesheet_at(css, css_pos, offset);
                     self.doc.stylesheets.push(sheet);
                     for d in diags {
                         self.error(d.pos, d.message);
@@ -373,16 +409,23 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.flush_text(true);
+                let tag_end = self.c.i;
                 let node = self.add_node(NodeKind::Element { tag: tag.clone(), attrs }, pos);
                 if !self_closing && self.stack.len() >= self.limits.depth {
                     self.over_limit(pos, format!("elements are nested more than {} deep", self.limits.depth));
                     return;
+                }
+                if let Some(spans) = &mut self.spans {
+                    let open = Span::new(tag_start, tag_end);
+                    (spans.nodes[node].open, spans.nodes[node].node) = (open, open);
+                    spans.attrs.extend(attr_spans);
                 }
                 if !self_closing {
                     self.stack.push(Open { node, tag, pos });
                     let raw = self.stack.last().map(|o| o.tag == "textarea").filter(|&t| t || self.stack.last().is_some_and(|o| o.tag == "math"));
                     if let Some(textarea) = raw {
                         // its content is text as written (rules 4 and 5)
+                        let text_start = self.c.i;
                         let (text, tpos) = if textarea {
                             self.rcdata("textarea", pos)
                         } else {
@@ -390,9 +433,13 @@ impl<'a> Parser<'a> {
                             (text.trim().to_string(), tpos)
                         };
                         if !text.is_empty() {
-                            self.add_node(NodeKind::Text(text), tpos);
+                            let t = self.add_node(NodeKind::Text(text), tpos);
+                            if let Some(spans) = &mut self.spans {
+                                spans.nodes[t].node = Span::new(text_start, self.c.i);
+                            }
                         }
                         self.stack.pop();
+                        self.end_node(node);
                     }
                 }
             }
@@ -520,8 +567,35 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Parse `="..."`, `='...'`, `={...}` or nothing (a flag).
+    /// The element `node` ends at the cursor (after its end tag).
+    fn end_node(&mut self, node: usize) {
+        if let Some(spans) = &mut self.spans {
+            spans.nodes[node].node.end = self.c.i as u32;
+        }
+    }
+
+    /// Parse `="..."`, `='...'`, `={...}` or nothing (a flag). The span of
+    /// the value (without quotes or braces) goes to `value_span`.
     fn attr_value(&mut self, tag: &str, name: &str) -> Option<AttrValue> {
+        let value = self.read_attr_value(tag, name);
+        if self.spans.is_some() {
+            let end = self.c.i;
+            self.value_span = match &value {
+                // inside the quotes or braces, which end at the cursor
+                Some(AttrValue::String(_) | AttrValue::Binding(_)) if matches!(self.c.src.as_bytes()[end - 1], b'"' | b'\'' | b'}') => {
+                    let open = match self.c.src.as_bytes()[end - 1] {
+                        b'}' => self.c.src[..end].rfind("={").map(|i| i + 2),
+                        q => self.c.src[..end - 1].rfind(q as char).map(|i| i + 1),
+                    };
+                    Span::new(open.unwrap_or(end - 1).min(end - 1), end - 1)
+                }
+                _ => Span::new(end, end),
+            };
+        }
+        value
+    }
+
+    fn read_attr_value(&mut self, tag: &str, name: &str) -> Option<AttrValue> {
         let save = self.c.clone();
         self.c.skip_ws();
         if !self.c.eat("=") {
@@ -639,7 +713,9 @@ impl<'a> Parser<'a> {
             return;
         };
         if top.tag == tag {
+            let node = top.node;
             self.stack.pop();
+            self.end_node(node);
             return;
         }
         self.error(

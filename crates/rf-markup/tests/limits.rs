@@ -4,7 +4,11 @@
 mod common;
 
 use common::Tree;
-use rf_markup::{Combinator, MAX_DEPTH, ParseLimits, Selector, parse_document, parse_document_with, parse_selectors};
+use rf_markup::{Combinator, MAX_DEPTH, ParseLimits, ParseOptions, Selector, parse_document, parse_selectors};
+
+fn parse_document_with(src: &str, limits: &ParseLimits) -> Result<rf_markup::Document, Vec<rf_markup::Diagnostic>> {
+    rf_markup::parse_document_limited(src, ParseOptions::default(), limits)
+}
 use std::time::Instant;
 
 fn nested(n: usize) -> String {

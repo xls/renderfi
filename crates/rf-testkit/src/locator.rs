@@ -421,3 +421,82 @@ pub(crate) fn visible_rect(ui: &Ui, f: &Found) -> Result<Rect, String> {
     }
     Ok(v)
 }
+
+/// True when a user can see some part of the element.
+pub fn is_visible(ui: &Ui, f: &Found) -> bool {
+    visible_rect(ui, f).is_ok()
+}
+
+/// True when the element or something above it is disabled.
+pub fn is_disabled(ui: &Ui, f: &Found) -> bool {
+    Scene::new(ui).disabled(f)
+}
+
+/// What must be true of an element before a pointer action uses it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// Visible, enabled and not covered: clicks, presses.
+    Act,
+    /// Visible and not covered: hovers, wheels.
+    Reach,
+    /// Visible: where a drag ends (the dragged thing may cover it).
+    See,
+}
+
+/// The window point a pointer action on an element goes to: the centre of
+/// what shows of it, or `offset` from its top left corner. `Err` says why
+/// a user could not do the action there (hidden, disabled, covered).
+pub fn aim(ui: &Ui, f: &Found, offset: Option<(f32, f32)>, need: Need) -> Result<(f32, f32), String> {
+    let seen = visible_rect(ui, f).map_err(|why| format!("the element is hidden: {why}"))?;
+    if need == Need::Act && is_disabled(ui, f) {
+        return Err("the element is disabled".into());
+    }
+    let (x, y) = match offset {
+        Some((ox, oy)) => {
+            let r = screen_rect(ui, f);
+            (r.x + ox, r.y + oy)
+        }
+        None => (seen.x + seen.width / 2.0, seen.y + seen.height / 2.0),
+    };
+    if need != Need::See {
+        let hit = ui.hit_test(x, y);
+        let tree = ui.context().tree();
+        let through = ui.layout(f.node).is_some_and(|l| l.ignores_pointer);
+        let ok = hit.is_some_and(|h| tree.is_ancestor(f.node, h) || (through && tree.is_ancestor(h, f.node)));
+        if !ok {
+            let by = hit.map_or_else(|| "nothing (no node takes the pointer there)".to_string(), |h| crate::report::describe(ui, h));
+            return Err(format!("the point ({x}, {y}) hits {by}, not the element (is it covered?)"));
+        }
+    }
+    Ok((x, y))
+}
+
+/// Scroll the scroll containers around an element so that it shows. False
+/// if nothing could move. The new places hold after the next update.
+pub fn scroll_into_view(ui: &mut Ui, f: &Found) -> bool {
+    let mut moved = false;
+    for a in ancestors(ui, f.node).into_iter().skip(1) {
+        let Some(l) = ui.layout(a) else { continue };
+        if l.style.layout.overflow != rf_layout::Overflow::Scroll {
+            continue;
+        }
+        let outer = screen_rect(ui, &Found { node: a, virtual_id: 0, rect: l.rect });
+        let r = screen_rect(ui, f);
+        let need = |lo: f32, len: f32, olo: f32, olen: f32| {
+            if lo < olo {
+                lo - olo
+            } else if lo + len > olo + olen {
+                (lo + len - olo - olen).min(lo - olo)
+            } else {
+                0.0
+            }
+        };
+        let (dx, dy) = (need(r.x, r.width, outer.x, outer.width), need(r.y, r.height, outer.y, outer.height));
+        if dx != 0.0 || dy != 0.0 {
+            let (sx, sy) = ui.scroll_offset(a);
+            ui.set_scroll_offset(a, sx + dx, sy + dy);
+            moved |= ui.scroll_offset(a) != (sx, sy);
+        }
+    }
+    moved
+}

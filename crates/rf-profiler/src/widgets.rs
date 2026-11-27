@@ -29,13 +29,10 @@ impl Shared {
 }
 
 /// Send the zones of the rest of the scope to the profiler's lane, inside
-/// a zone called `$name`. Does nothing new when the caller is on that lane
-/// already (the lane is locked then).
+/// a zone called `$name` (`rf_tool::tool_scope`).
 macro_rules! tool_scope {
     ($shared:expr, $name:literal) => {
-        let mut lane = $shared.lane.try_lock().ok();
-        let _scope = lane.as_mut().map(|l| l.enter());
-        rf_trace::zone!($name);
+        rf_tool::tool_scope!($shared.lane, $name);
     };
 }
 pub(crate) use tool_scope;

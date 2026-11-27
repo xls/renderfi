@@ -1,10 +1,12 @@
 //! Small helpers shared by renderfi crates, so no crate keeps its own copy.
 
 pub mod json;
+mod mode;
 pub mod paths;
 pub mod uri;
 
 pub use json::Json;
+pub use mode::Mode;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};

@@ -5,7 +5,7 @@ use std::fmt;
 use crate::cursor::{Cursor, diag};
 use crate::{AttrMatch, Combinator, Compound, Diagnostic, Element, Pos, PseudoClass, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-visible, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host";
 
 /// Parse a selector list. `base` is the position of the first char of `src`.
 pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>, Diagnostic> {
@@ -310,6 +310,7 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "hover" => PseudoClass::Hover,
         "active" => PseudoClass::Active,
         "focus" => PseudoClass::Focus,
+        "focus-visible" => PseudoClass::FocusVisible,
         "disabled" => PseudoClass::Disabled,
         "checked" => PseudoClass::Checked,
         "drop-target" => PseudoClass::DropTarget,
@@ -351,6 +352,7 @@ impl fmt::Display for PseudoClass {
             PseudoClass::Hover => ":hover",
             PseudoClass::Active => ":active",
             PseudoClass::Focus => ":focus",
+            PseudoClass::FocusVisible => ":focus-visible",
             PseudoClass::Disabled => ":disabled",
             PseudoClass::Checked => ":checked",
             PseudoClass::DropTarget => ":drop-target",
@@ -539,6 +541,7 @@ pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
                 PseudoClass::Hover => st & state::HOVER != 0,
                 PseudoClass::Active => st & state::ACTIVE != 0,
                 PseudoClass::Focus => st & state::FOCUS != 0,
+                PseudoClass::FocusVisible => st & state::FOCUS_VISIBLE != 0,
                 PseudoClass::Disabled => st & state::DISABLED != 0,
                 PseudoClass::Checked => st & state::CHECKED != 0,
                 PseudoClass::DropTarget => st & state::DROP_TARGET != 0,

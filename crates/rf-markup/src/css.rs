@@ -4,19 +4,23 @@
 
 use crate::cursor::{Cursor, MAX_DIAGNOSTICS, diag};
 use crate::selector::parse_selector_list;
-use crate::{Declaration, Diagnostic, MediaQuery, Pos, Rule, Stylesheet};
+use crate::{DeclSpan, Declaration, Diagnostic, MediaQuery, Mode, Pos, Rule, RuleSpan, SheetSpans, Span, Stylesheet};
 
-/// Parse a whole stylesheet. `base` is the position of the first char of `src`.
-pub(crate) fn parse_stylesheet_at(src: &str, base: Pos) -> (Stylesheet, Vec<Diagnostic>) {
-    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new() };
+/// Parse a whole stylesheet. `base` is the position of the first char of
+/// `src`. `spans`: keep byte spans; the number is the byte offset of `src`
+/// in its file (not 0 for a `<style>` block inside markup).
+pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>) -> (Stylesheet, Vec<Diagnostic>) {
+    let mut p = CssParser::new(src, base);
+    p.spans = spans.map(|_| SheetSpans::default());
+    p.offset = spans.unwrap_or(0) as usize;
     let mut rules = Vec::new();
     p.parse_rules(None, None, &mut rules);
-    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0 }, p.diags)
+    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0, spans: p.spans.map(Box::new) }, p.diags)
 }
 
 /// Parse a declaration list (the `style` attribute).
 pub(crate) fn parse_declarations_at(src: &str, base: Pos) -> (Vec<Declaration>, Vec<Diagnostic>) {
-    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new() };
+    let mut p = CssParser::new(src, base);
     let decls = p.parse_decl_list(None);
     (decls, p.diags)
 }
@@ -26,6 +30,12 @@ struct CssParser<'a> {
     diags: Vec<Diagnostic>,
     keyframes: Vec<crate::Keyframes>,
     imports: Vec<crate::Import>,
+    /// The spans of the rules so far, when they are kept.
+    spans: Option<SheetSpans>,
+    /// Byte offset of the source text in its file.
+    offset: usize,
+    /// The declaration list being parsed is a rule's: note its spans.
+    record: bool,
 }
 
 /// What stopped a scan of balanced CSS text.
@@ -36,6 +46,15 @@ enum Stop {
 }
 
 impl<'a> CssParser<'a> {
+    fn new(src: &'a str, base: Pos) -> CssParser<'a> {
+        CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false }
+    }
+
+    /// A span of the file from two byte offsets of the source text.
+    fn span(&self, start: usize, end: usize) -> Span {
+        Span::new(self.offset + start, self.offset + end)
+    }
+
     fn error(&mut self, pos: Pos, msg: impl Into<String>) {
         if self.diags.len() < MAX_DIAGNOSTICS {
             self.diags.push(diag(pos, msg));
@@ -212,7 +231,21 @@ impl<'a> CssParser<'a> {
         self.c.bump();
         match parse_selector_list(prelude, pos) {
             Ok(selectors) => {
+                let block_start = self.c.i;
+                let first_decl = self.spans.as_ref().map_or(0, |s| s.decls.len());
+                self.record = self.spans.is_some();
                 let declarations = self.parse_decl_list(Some(open));
+                self.record = false;
+                let end = self.c.i;
+                let selectors_span = self.span(start, start + prelude.trim_end().len());
+                // (an unclosed block ends at the end of the text)
+                let block_end = if self.c.src[..end].ends_with('}') { end - 1 } else { end };
+                let (rule, block) = (self.span(start, end), self.span(block_start, block_end.max(block_start)));
+                if let Some(spans) = &mut self.spans {
+                    // the spans stay in step with the rules, also after rules without spans
+                    spans.rules.resize(out.len(), RuleSpan { first_decl: first_decl as u32, ..RuleSpan::default() });
+                    spans.rules.push(RuleSpan { rule, selectors: selectors_span, block, first_decl: first_decl as u32 });
+                }
                 out.push(Rule { selectors, declarations, media, pos });
             }
             Err(d) => {
@@ -388,7 +421,9 @@ impl<'a> CssParser<'a> {
                 continue;
             }
             self.c.bump();
+            let value_start = self.c.i;
             let (_, raw_value, ok) = self.scan(stops);
+            let value_end = self.c.i;
             if !ok {
                 continue; // already reported; the scan stopped at the next ';'
             }
@@ -403,6 +438,18 @@ impl<'a> CssParser<'a> {
             if value.is_empty() && !custom {
                 self.error(pos, format!("missing value for '{name}'; write '{name}: <value>'"));
                 continue;
+            }
+            if self.record {
+                let src = &self.c.src[value_start..value_end];
+                // the value as written: trimmed, and without `!important`
+                let cut = if important { src.rfind('!').unwrap_or(src.len()) } else { src.len() };
+                let lead = src.len() - src.trim_start().len();
+                let v = self.span(value_start + lead.min(cut), value_start + src[..cut].trim_end().len().max(lead.min(cut)));
+                let end = value_end + (self.c.peek() == Some(';')) as usize;
+                let decl = self.span(name_start, end);
+                if let Some(spans) = &mut self.spans {
+                    spans.decls.push(DeclSpan { decl, value: v });
+                }
             }
             out.push(Declaration { name, value: value.to_string(), important, pos });
         }
@@ -465,9 +512,9 @@ fn top_level_rfind_bang(v: &str) -> Option<usize> {
 }
 
 /// Parse an `@media` prelude: `[screen|all and] (feature: Npx) [and (...)]*`.
-fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
+pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
     const SUPPORTED: &str =
-        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx) joined with 'and'";
+        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor) joined with 'and'";
     let mut c = Cursor::new(src, base);
     let mut mq = MediaQuery::default();
     let mut had_type = false;
@@ -493,11 +540,14 @@ fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
                 }
                 let name = c.src[name_start..c.i].to_ascii_lowercase();
                 c.skip_ws();
+                let is_mode = name == "renderfi-mode";
+                let mut unused = None;
                 let slot = match name.as_str() {
                     "min-width" => &mut mq.min_width,
                     "max-width" => &mut mq.max_width,
                     "min-height" => &mut mq.min_height,
                     "max-height" => &mut mq.max_height,
+                    _ if is_mode => &mut unused,
                     _ => return Err(diag(pos, format!("unsupported media feature '({name})'; {SUPPORTED}"))),
                 };
                 if c.peek() != Some(':') {
@@ -515,19 +565,23 @@ fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
                     return Err(diag(pos, "unclosed '(' in @media; add ')'"));
                 }
                 c.bump();
-                let px = parse_px(v).ok_or_else(|| {
-                    diag(
-                        vpos,
-                        format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)"),
-                    )
-                })?;
-                // Several bounds of the same kind: keep the tightest one.
-                let is_min = name.starts_with("min");
-                *slot = Some(match *slot {
-                    Some(old) if is_min => old.max(px),
-                    Some(old) => old.min(px),
-                    None => px,
-                });
+                if is_mode {
+                    // how the app runs (`Mode`): release, debug or editor
+                    let mode = Mode::parse(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a mode; write release, debug or editor")))?;
+                    if mq.mode.is_some_and(|m| m != mode) {
+                        return Err(diag(vpos, "two different modes in one @media never hold together"));
+                    }
+                    mq.mode = Some(mode);
+                } else {
+                    let px = parse_px(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)")))?;
+                    // Several bounds of the same kind: keep the tightest one.
+                    let is_min = name.starts_with("min");
+                    *slot = Some(match *slot {
+                        Some(old) if is_min => old.max(px),
+                        Some(old) => old.min(px),
+                        None => px,
+                    });
+                }
                 any = true;
             }
             Some(_) => {

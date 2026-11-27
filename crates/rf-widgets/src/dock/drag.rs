@@ -13,6 +13,8 @@ pub(super) struct TabDrag {
     /// Shows where the panel would land.
     marker: NodeId,
     target: Option<(NodeId, Zone)>,
+    /// Distance of the ghost from the pointer.
+    offset: f32,
 }
 
 /// A handle being dragged: the neighbours and what they had at the start.
@@ -27,7 +29,8 @@ pub(super) struct Resize {
 /// The ghost and the marker lie over the dock and never take the pointer.
 const OVERLAY: &str = "position: absolute; pointer-events: none";
 
-/// Distance of the ghost from the pointer.
+/// Distance of the ghost from the pointer. A skin changes it with the
+/// variable `--dock-ghost-offset`.
 const GHOST_OFFSET: f32 = 12.0;
 
 impl Dock {
@@ -44,7 +47,8 @@ impl Dock {
         ui.set(marker, atoms::DISPLAY, atoms::NONE)?;
         let ghost = overlay(ui, "dock-ghost")?;
         self.title_text(ui, ghost, panel)?;
-        self.drag = Some(TabDrag { panel, ghost, marker, target: None });
+        let offset = crate::tree::var_number(ui, self.root, "--dock-ghost-offset", GHOST_OFFSET as f64) as f32;
+        self.drag = Some(TabDrag { panel, ghost, marker, target: None, offset });
         self.tab_drag_move(ui, a)
     }
 
@@ -52,8 +56,8 @@ impl Dock {
         let Some(mut drag) = self.drag else { return Ok(()) };
         // absolute nodes are placed from the dock's corner
         let (ox, oy) = ui.layout(self.root).map_or((0.0, 0.0), |l| (l.rect.x, l.rect.y));
-        ui.set(drag.ghost, atoms::LEFT, a.x - ox + GHOST_OFFSET)?;
-        ui.set(drag.ghost, atoms::TOP, a.y - oy + GHOST_OFFSET)?;
+        ui.set(drag.ghost, atoms::LEFT, a.x - ox + drag.offset)?;
+        ui.set(drag.ghost, atoms::TOP, a.y - oy + drag.offset)?;
         let target = self.drop_target(ui, drag.panel, a);
         if target != drag.target {
             drag.target = target;

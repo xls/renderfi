@@ -53,6 +53,8 @@ rf-render       display list → backend
 rf-platform (optional)  windows, input, IME, per OS
 rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
 rf-testkit (tests)      headless UI test driver: locators, input, waits, goldens
+rf-inspect (tools)      the inspection and automation protocol: agent, socket server, client
+rf-tool, rf-inspector   what tools in an app share; the inspector panel (rf-profiler is the other tool)
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 ```
@@ -1115,17 +1117,71 @@ a template, used as `<card title="Mars">...</card>`. Guide:
   or get a `Composite` with `Widgets::attach_composite`. A future
   script host needs no more than that: it defines components with
   `rfLoadComponents`, reacts to their actions and sets their props.
-- **Skins (planned).** Widget skinning can use components as part
-  templates: a widget that builds its parts (`Composite::build`, or the
-  built-in widgets' part builders) looks up a component registered as the
-  skin for `(widget type, part name)` and, when there is one, makes the
-  part with `Ui::add(parent, skin, "")` instead of its own node, then
-  sets the skin's props from `sync`. The part keeps `part="..."` so
-  `slider::part(thumb)` keeps working. Everything this needs exists:
-  components are types, `Ui::add` makes instances, props are properties.
+- **Skins.** A skin puts a component inside a widget's part: see §2.8.2.
 - **Limits.** No `<repeat>` or `<include>` inside a template yet (they
   can be passed in a slot), no component deriving from a component, and
   `!important` is not turned round between scopes.
+### 2.8.2 Skins (`rf-widgets/src/skin.rs`, `rf-widgets/skins/*.css`)
+
+A skin is a stylesheet that gives every widget a whole look. Guide:
+`docs/guide/skinning.md`; the table of all parts is in
+`docs/guide/widgets.md` ("Styling each widget").
+
+- **Nothing about the look is in Rust.** Widgets made of nodes keep only
+  what they need to work as type defaults, which a stylesheet can change.
+  Colors, shadows and sizes are rules or variables of the default look.
+  What the code must know is read from CSS when something happens, not
+  per frame: `--tooltip-delay`, `--tooltip-gap`, `--popup-gap`,
+  `--dialog-close-time`, `--toast-close-time` (`tree::var_number`), and
+  the properties `row-height` and `indent` of a tree-view and `label-room`
+  of a time-ruler through `Ui::cascaded` (node, then stylesheet, then type
+  default; `Ui::get` does not see stylesheets).
+- **Parts are a public interface.** Every part has a type name or a
+  class, and answers to `widget::part(name)` too: the helpers that make
+  parts (`tree::add`, `tree::adopt_parts`) set `part` and make the widget
+  the node's host. A host that is not a component does not open a scope
+  (`El::scope` in frame.rs), so the rules of the page still reach the
+  part. This is the only change `::part` needed.
+- **Icons are CSS.** The `icon` property of `svg` (a registered name,
+  `url(file)`, or inline SVG in quotes) shows another picture in place of
+  `src`. The frame keeps it per node next to the style and lays the node
+  out again when it changes, so a state can change an icon.
+- **`:focus-visible`** is a state bit: set with the focus unless a
+  pointer press moved the focus to a node that takes no text. Focus
+  rings use it.
+- **Native widgets** (data grid, node graph, code editor) take the CSS
+  font and color of their node, and variables for the rest
+  (`--grid-*`, `--graph-*`, `--code-*`: colors, metrics, icons). They
+  parse the variables into a struct once per change:
+  `WidgetCx::vars_changed` compares the node's variable map by pointer
+  (the stamp keeps the map alive, so an address is never reused), and
+  `skin::Kept` holds the struct. A paint does no style lookup.
+  `Painter::svg` draws the icons a skin hands over.
+- **Scroll bars** of scroll containers read `--scrollbar-color`,
+  `--scrollbar-size` and `--scrollbar-radius` when the node is styled.
+- **A skin is three sheets**: `widgets` (the default look, unchanged),
+  `widgets-code` (the code colors of rf-syntax for both sides),
+  `widgets-skin`. Dark and light are the classes `dark` and `light`
+  (variables on `:root, .dark` and `.light`), so a subtree can show the
+  other side. Built in: `Harbor` (macOS-inspired), `Mono` (flat,
+  monospace), `Slate` (Windows-11-inspired), and `Default`, which adds a
+  look for `button`, `input` and the dock. `Widgets::use_platform_skin`
+  picks by `cfg!(target_os)`; apps opt in. The skins use no OS assets.
+- **Part templates.** A markup component named `<part type>-skin`
+  (`slider-thumb-skin`) is made inside every new part of that type. The
+  part itself stays: the widget's code finds it by type and it carries
+  the handlers, so a template cannot break a widget. The other design,
+  the component in place of the part, was not taken: the widgets compare
+  part types in many places.
+- **Checked by** `rf-widgets/tests/skins.rs`: every widget and popup in
+  every skin and side without a warning, goldens of the gallery
+  (`examples/skins`, `apps/skins`), a switch at run time, `::part`, a
+  part template, a skin's metrics in tree, slider, data grid and tooltip.
+- **Limits.** The paint model of the skins is the one CSS has when they
+  were written (one border, one radius, a two-color gradient, one
+  shadow). A template has no props. "Open" is a class, not a
+  pseudo-class.
+
 ### 2.9 UI tests (rf-testkit)
 
 `rf-testkit` drives an app in tests like a user, in the spirit of
@@ -1305,7 +1361,7 @@ regenerates:
 | `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
 | `examples/swift/Sources/RenderFi/RenderFi.swift` | Swift wrapper made by rules: enums, `Node`, `throws`, closures |
 | `spec/renderfi.abi`, `crates/rf-capi/tests/abi_check.c` | the ABI manifest and the C file that checks the header against it |
-| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle, `rf::NativeWidget` |
+| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle (owning ones for `RfApp` and `RfWindow`), `rf::NativeWidget` |
 
 `cargo run -p rf-gen -- --check` fails if any generated file is stale (CI).
 
@@ -1327,6 +1383,37 @@ regenerates:
 Bindings are generated (C now, Rust next, then one garbage-collected language
 such as C# in CI to test the callback and lifetime rules). Dynamic languages can
 also bind at runtime from `rfGetSchemaJson` plus reflection.
+
+**Apps and windows from C** (0.2.3). `rfCreateApp`, `rfCreateWindow`,
+`rfRun`, `rfPollEvents` with `rfRenderWindow`, `rfWakeApp`, `rfQuit` and
+`rfNextAppEvent` put rf-app behind the spec (`crates/rf-capi/src/app.rs`).
+Nothing is done twice:
+
+- a window is an `rf_app::AppWindow` whose `WindowUi` is the context's
+  `Ui`. `WindowUi` is the small trait that lets an `AppWindow` show a `Ui`
+  it does not own and route input through rf-widgets; its
+  `after_update` is the same code as the end of `rfUpdate` (the widgets
+  follow, the actions the update made are queued, the destroy callback
+  runs);
+- the loop sleeps in `Platform::wait_events` for the shortest of
+  `AppWindow::timeout`, `ProfilerHost::timeout` and `RF_AUTOCLOSE_MS`, so an
+  idle C app uses no CPU, like a Rust one;
+- the renderer choice (`Renderer::new`, one GPU device shared by all
+  windows), the screen reader bridge, the desktop services, the clipboard
+  (`rf_app::clipboard_key` for Ctrl+C, X, V in text fields,
+  `rf_app::clipboard_action` for screen readers) and the profiler
+  (`AppWindow::draw_profiled`) are rf-app's.
+
+What the C API adds: window and app events become `RfAppEvent`s (close
+requests, sizes, scale, focus, appearance, file drops on the window, URLs
+from the OS, clipboard text, file dialog answers), input actions go to the
+window's context (`rfNextAction`), and `rfRun` calls a frame callback once
+per turn, between the events and the drawing. App and window functions are
+`owner` (the app's thread, the main thread on macOS); while the app hands
+out events or draws, they return `RF_ERROR_BUSY` to engine callbacks, so a
+window is never changed while it is in use. rf-platform has the window
+operations this needed on every backend: size, minimum size, position,
+show and hide, focus, fullscreen, and no decorations.
 
 Versioning follows Vulkan: `RF_MAKE_VERSION(major, minor, patch)`. A context
 accepts callers written against any version with the same major version and an
@@ -1509,10 +1596,9 @@ so the UI does not care where the pixels come from.
   shares one multisampled color and depth image between all targets and
   resolves into the target's texture.
 - **C API:** `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget` and
-  `rfRenderNodeToTarget`. The native callback is **Rust-only for now**: the
-  C API has no GPU backend yet, so there is nothing that could call it.
-  When it gets one, the callback will be a function pointer plus user
-  data, with one pass struct per backend.
+  `rfRenderNodeToTarget`. The native callback is **Rust-only for now**.
+  C windows draw with the GPU now (`rfCreateWindow`), so it can come: a
+  function pointer plus user data, with one pass struct per backend.
 
 ### 4.1 fatmap API v2 (planned)
 
@@ -2472,6 +2558,100 @@ its own window (`Options::mode`).
   workload and writes pictures of the viewer, a Chrome JSON and a capture
   to `out/profiler/`.
 
+### 8.2 Modes, inspecting and automation (rf-inspect, rf-inspector, rf-tool)
+
+Guide: docs/guide/inspecting.md. The rule for all of it: **an app that
+does not use it pays nothing**.
+
+**Modes.** An app runs in release, debug or editor mode (`Ui::mode`,
+`rf_util::Mode`; debug includes the editor, as in game engines). It comes
+from `Ui::set_mode`, else `RF_MODE`, else the build profile. Everything
+asks the same value: code (`is_debug`, `is_editor`), CSS (`@media
+(renderfi-mode: debug)`), markup (`debug-only`, `editor-only`), native
+widgets (`WidgetCx::mode`), C (`rfGetMode`, `rfSetMode`,
+`rfWidgetGetMode`). Mode rules are dropped when the style index is made
+(`StyleIndex::for_mode`), and mode-only elements are not built at all, so
+neither costs anything afterwards.
+
+**Source positions.** The markup and CSS parsers can keep byte spans
+(`ParseOptions::spans`): per element the whole node and the start tag,
+per attribute the attribute and its value, per rule the rule, the
+selectors and the block, per declaration the declaration and its value.
+They are kept beside the parsed data, in two flat arrays per document or
+sheet (`DocSpans`, `SheetSpans`; 12 to 20 bytes per item), with the file
+each range of nodes or rules came from. A `Ui` asks for them only in
+debug and editor mode (or `set_source_positions`); in release mode the
+parsers store nothing and the structs are one pointer bigger. A node
+remembers its markup node as (document, index), 16 bytes, in a map that
+is empty in release mode. The inspector shows `theme.css:42` from this,
+and the layout editor will write changes back into exactly these spans.
+
+**Tool questions to the engine** (`renderfi/src/inspect.rs`):
+`matched_styles` (own values, rules in cascade order, inherited; each
+declaration active, overridden or disabled), `computed_style`,
+`box_model`, `node_at` (a hit test that also finds nodes that take no
+pointer), `set_highlight` (the box-model mark, drawn as part of the
+frame; the old debug overlay is the same code with another look).
+
+**Live style edits.** `Ui::edit_style(target, property, change)` keeps a
+list of edits, one per property of a target (a rule or a node). The
+stylesheets stay as loaded: the edits are laid over copies of the sheets
+when the style index is made. So an edit can be listed, taken back and
+written out as a diff, and it survives a hot reload: a rule is named by
+its sheet, selector text, `@media` text and occurrence, not by an index.
+After an edit only the nodes the rule's selectors match are restyled
+(`invalidate_style_of`), and layout does the rest incrementally. Nothing
+is written to files; that is the layout editor's job, with the spans.
+
+**The protocol** (`rf-inspect`) is the one access path of all tools. It
+is JSON, one message per line, over a Unix socket (TCP on 127.0.0.1 on
+Windows or on request), announced by a file with a random token in the
+inspection folder. Names and shapes follow the Chrome DevTools Protocol
+where they fit (DOM, CSS, Overlay, Input, Page, Accessibility), and the
+`Renderfi` domain adds reflection, a text snapshot for AI agents, and
+find / click / type / wait by role and name (the locators and the "a user
+could click this" rules of rf-testkit). It is not CDP and does not claim
+to be.
+
+- The **agent** answers methods on a `Ui` (`Agent::dispatch`). The socket
+  **server** only moves text on its threads; requests are answered on
+  the UI thread in `Server::serve`, once per turn of the loop, in order.
+- Input methods queue input; the host feeds it through the app's own
+  event path (`ToolHost::events` turns it into window events), and the
+  answer is held until the app handled it. `Renderfi.waitFor` is checked
+  again each turn until it holds or times out. Nothing blocks a frame.
+- Change events are per connection and per domain (`DOM.enable`,
+  `CSS.enable`), made by comparing four version numbers per turn.
+- Off unless debug or editor mode or `RF_INSPECT`: then no socket, no
+  thread, no file. On and idle, a turn costs one atomic load (2 ns).
+- `tools/rf-inspect` is the command-line client (it builds without any
+  UI code: the crate's `agent` feature is off).
+
+**The inspector** (`rf-inspector`) is the protocol's first client: it
+only calls `Agent::call` with method names and JSON, in the same process.
+A remote copy needs another transport and nothing else. Its panel is
+described with `Ui::build` from the JSON answers, refreshed when the
+app's versions change (at most ten times a second while an animation
+plays).
+
+**The tool host.** `rf-tool` holds what the profiler and the inspector
+share: the three places (`Mode`: over the window, a panel, an own
+window), the placement state (`Placement`), a tool's own UI with the
+app's fonts and theme, the input routing over the app (`Router`), the
+lane scope for the tool's own work, and the `Tool` trait.
+`rf_app::ToolHost` hosts any `Tool`: events, frames, own windows on the
+app's GPU device, overlays drawn after the app's list on the tool's lane.
+The profiler's own placement fields predate `Placement` and still mirror
+it; moving them over is open work.
+
+Numbers (release, 2026-11-27, the modeler with 906 nodes, a busy
+machine): an idle protocol server 2 ns per loop turn; a disabled
+inspector 4 ns for an event and a frame together; an open inspector with
+nothing new 0.3 us per turn; a refresh of its panel after the app
+changed (the open tree rows and the Styles tab) 0.4 ms, at most ten
+times a second; `DOM.getDocument` of the whole tree 4.6 ms (5 us per
+node: attributes, box and source position; ask for a depth instead).
+
 ## 9. Milestones
 
 **Done:**
@@ -2538,7 +2718,11 @@ its own window (`Options::mode`).
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
 8. **Developer tools** (like a browser's devtools, built with renderfi and
-   opened from any app). Real time: the panels follow the running app
+   opened from any app). **Done** (section 8.2): modes, source positions,
+   the protocol with `rf-inspect`, and the inspector with elements,
+   styles with live edits, computed values, box model, accessibility and
+   properties. Open: the layout editor on top (drag and drop, write-back
+   into files), animation and data-binding panels, a console. Real time: the panels follow the running app
    live — tree changes, property and style changes, animations and
    :hover/:active states show as they happen, and edits apply at once.
    They subscribe to the engine's change tracking (node dirty bits,

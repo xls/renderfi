@@ -2,7 +2,7 @@
 //! deterministic frames, driven like a user would drive it.
 
 use crate::driver::Driver;
-use crate::locator::{Found, Locator, Scene, screen_rect, visible_rect};
+use crate::locator::{Found, Locator, Need, Scene, aim, scroll_into_view, visible_rect};
 use crate::report::{describe, excerpt, overview};
 use renderfi::{AccessNode, Action, Input, Key, Modifiers, NodeId, PointerButton, Rect, Ui, Value};
 use rf_widgets::Widgets;
@@ -98,16 +98,6 @@ impl Actions {
     }
 }
 
-/// What must be true of an element before a pointer action uses it.
-#[derive(Clone, Copy, PartialEq)]
-enum Need {
-    /// Visible, enabled and not covered: clicks, presses.
-    Act,
-    /// Visible and not covered: hovers, wheels.
-    Reach,
-    /// Visible: where a drag ends (the dragged thing may cover it).
-    See,
-}
 
 /// A headless app: a [`Ui`], the app's parts (`D`, see [`Driver`]), a fixed
 /// window size and a fake clock that starts at 0 and moves only when the
@@ -480,66 +470,11 @@ impl<D: Driver> TestApp<D> {
             Target::Locator(l) => l,
         };
         let mut f = self.find(loc);
-        if visible_rect(&self.ui, &f).is_err() && self.scroll_into_view(&f) {
+        if !crate::locator::is_visible(&self.ui, &f) && scroll_into_view(&mut self.ui, &f) {
+            self.frame();
             f = self.find(loc);
         }
-        let ui = &self.ui;
-        let fail = |why: String| -> ! { panic!("{what} {loc}: {why}\n{}", excerpt(ui, f.node)) };
-        let seen = visible_rect(ui, &f).unwrap_or_else(|why| fail(format!("the element is hidden: {why}")));
-        if need == Need::Act && Scene::new(ui).disabled(&f) {
-            fail("the element is disabled".into());
-        }
-        let (x, y) = match loc.point_offset() {
-            Some((ox, oy)) => {
-                let r = screen_rect(ui, &f);
-                (r.x + ox, r.y + oy)
-            }
-            None => (seen.x + seen.width / 2.0, seen.y + seen.height / 2.0),
-        };
-        if need != Need::See {
-            let hit = ui.hit_test(x, y);
-            let tree = ui.context().tree();
-            let through = ui.layout(f.node).is_some_and(|l| l.ignores_pointer);
-            let ok = hit.is_some_and(|h| tree.is_ancestor(f.node, h) || (through && tree.is_ancestor(h, f.node)));
-            if !ok {
-                let by = hit.map_or_else(|| "nothing (no node takes the pointer there)".to_string(), |h| describe(ui, h));
-                fail(format!("the point ({x}, {y}) hits {by}, not the element (is it covered?)"));
-            }
-        }
-        (x, y)
-    }
-
-    /// Scroll the scroll containers around an element so that it shows.
-    /// False if nothing could move.
-    fn scroll_into_view(&mut self, f: &Found) -> bool {
-        let mut moved = false;
-        for a in crate::locator::ancestors(&self.ui, f.node).into_iter().skip(1) {
-            let Some(l) = self.ui.layout(a) else { continue };
-            if l.style.layout.overflow != rf_layout::Overflow::Scroll {
-                continue;
-            }
-            let outer = screen_rect(&self.ui, &Found { node: a, virtual_id: 0, rect: l.rect });
-            let r = screen_rect(&self.ui, f);
-            let need = |lo: f32, len: f32, olo: f32, olen: f32| {
-                if lo < olo {
-                    lo - olo
-                } else if lo + len > olo + olen {
-                    (lo + len - olo - olen).min(lo - olo)
-                } else {
-                    0.0
-                }
-            };
-            let (dx, dy) = (need(r.x, r.width, outer.x, outer.width), need(r.y, r.height, outer.y, outer.height));
-            if dx != 0.0 || dy != 0.0 {
-                let (sx, sy) = self.ui.scroll_offset(a);
-                self.ui.set_scroll_offset(a, sx + dx, sy + dy);
-                moved |= self.ui.scroll_offset(a) != (sx, sy);
-            }
-        }
-        if moved {
-            self.frame();
-        }
-        moved
+        aim(&self.ui, &f, loc.point_offset(), need).unwrap_or_else(|why| panic!("{what} {loc}: {why}\n{}", excerpt(&self.ui, f.node)))
     }
 
     /// Move the pointer over the target (no button). For tooltips and :hover.

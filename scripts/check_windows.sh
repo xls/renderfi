@@ -13,7 +13,7 @@ set -e
 cd "$(dirname "$0")/.."
 cmd=${1:-check}
 [ $# -gt 0 ] && shift
-[ $# -eq 0 ] && set -- -p rf-platform -p rf-d3d12 -p rf-app -p rf-access -p rf-services -p renderfi -p rf-widgets -p rf-term -p modeler -p vterm -p multiwindow -p rf-lsp -p code
+[ $# -eq 0 ] && set -- -p rf-platform -p rf-d3d12 -p rf-app -p rf-access -p rf-services -p renderfi -p rf-widgets -p rf-term -p modeler -p vterm -p multiwindow -p rf-lsp -p code -p skins -p rf-capi
 if [ -n "$RF_TOOLCHAIN_BIN" ]; then
     PATH="$RF_TOOLCHAIN_BIN:$PATH"
     export RUSTC="$RF_TOOLCHAIN_BIN/rustc"

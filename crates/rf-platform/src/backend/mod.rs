@@ -135,6 +135,24 @@ pub trait WindowImpl {
         self.screen_position()
     }
     fn set_title(&mut self, title: &str);
+    /// See `Window::set_size`: logical, at least 1x1.
+    fn set_size(&mut self, _width: u32, _height: u32) {}
+    /// See `Window::set_min_size`.
+    fn set_min_size(&mut self, _size: Option<(u32, u32)>) {}
+    /// See `Window::set_position`.
+    fn set_position(&mut self, _x: i32, _y: i32) {}
+    /// See `Window::set_visible`.
+    fn set_visible(&mut self, _visible: bool) {}
+    fn is_visible(&self) -> bool {
+        true
+    }
+    /// See `Window::focus`.
+    fn focus(&mut self) {}
+    /// See `Window::set_fullscreen`.
+    fn set_fullscreen(&mut self, _fullscreen: bool) {}
+    fn is_fullscreen(&self) -> bool {
+        false
+    }
     /// The top left corner on the screen in device pixels, when the
     /// window system tells (X11). Wayland does not.
     fn screen_position(&self) -> Option<(i32, i32)> {

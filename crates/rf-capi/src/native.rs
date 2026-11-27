@@ -395,6 +395,17 @@ pub unsafe extern "C" fn rfWidgetMeasureText(widget_: RfWidget, text: *const c_c
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetGetMode(widget_: RfWidget, pMode: *mut RfMode) -> RfResult {
+    let (_, cx) = match unsafe { widget(widget_, false) } {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let Some(out) = (unsafe { pMode.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    *out = cx.mode() as RfMode;
+    RF_SUCCESS
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfWidgetRequestRepaint(widget_: RfWidget) -> RfResult {
     unsafe { request(widget_, |cx| cx.request_repaint()) }
 }

@@ -140,8 +140,11 @@ fn main() {
     let send = |bytes: &[u8]| {
         writer.send(bytes);
     };
-    // the profiler: Ctrl+Shift+P shows it over the terminal or in its own window
-    let mut profiler = rf_app::ProfilerHost::new(&mut ui).expect("profiler");
+    // the developer tools: Ctrl+Shift+P shows the profiler; in debug mode
+    // (RF_MODE=debug) Ctrl+Shift+C picks an element for the inspector and
+    // `rf-inspect` can look into the terminal
+    let mut tools = rf_app::ToolHost::new(&mut ui).expect("tools");
+    tools.set_app_name("vterm");
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
     let mut force = true;
@@ -159,11 +162,12 @@ fn main() {
         let timeout = if pending {
             Some(Duration::ZERO)
         } else {
-            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), profiler.timeout(&ui)].into_iter().flatten().min()
+            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), tools.timeout(&ui)].into_iter().flatten().min()
         };
-        for event in platform.wait_events(timeout) {
-            if profiler.event(&mut ui, &event) {
-                // (the profiler's own window never makes the terminal draw)
+        // (input sent by tools such as rf-inspect comes with the events)
+        for event in tools.events(&window, platform.wait_events(timeout)) {
+            if tools.event(&mut ui, &event) {
+                // (a tool's own window never makes the terminal draw)
                 force |= event.window() == window.id();
                 continue;
             }
@@ -325,7 +329,7 @@ fn main() {
         let synced = vt.sync(&mut ui);
         vt.update_access(&mut ui, access.is_active()); // the screen as text for screen readers (nothing while none runs)
         let sync_us = t_sync.elapsed().as_micros();
-        let profiler_changed = profiler.frame(&mut platform, &renderer, &mut ui);
+        let profiler_changed = tools.frame(&mut platform, &renderer, &mut ui);
         let drew = ui.needs_render(lw, lh) || profiler_changed || force;
         rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
@@ -334,7 +338,7 @@ fn main() {
         let layout = ui.stats();
         force = false;
         let t = Instant::now();
-        if let Err(e) = profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
+        if let Err(e) = tools.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         // the input method's candidate list goes next to the cursor

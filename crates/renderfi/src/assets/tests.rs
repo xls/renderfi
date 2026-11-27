@@ -16,7 +16,7 @@ fn bundle(files: &[(&str, &[u8])]) -> BundleAssets {
     BundleAssets::from_rfb(rf_bundle::write_rfb(&files, true)).unwrap()
 }
 
-fn ui_with(files: &[(&str, &[u8])]) -> Ui {
+pub(crate) fn ui_with(files: &[(&str, &[u8])]) -> Ui {
     let mut ui = Ui::with_threads(1);
     ui.set_assets(bundle(files));
     ui

@@ -105,11 +105,14 @@ dependencies = [
  "renderfi",
  "rf-access",
  "rf-d3d12",
+ "rf-inspect",
+ "rf-inspector",
  "rf-metal",
  "rf-platform",
  "rf-profiler",
  "rf-render",
  "rf-services",
+ "rf-tool",
  "rf-trace",
  "rf-vulkan",
 ]
@@ -134,7 +137,9 @@ name = "rf-capi"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-app",
  "rf-lsp",
+ "rf-platform",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -153,6 +158,7 @@ name = "rf-core"
 version = "0.1.0"
 dependencies = [
  "rf-layout",
+ "rf-util",
 ]
 
 [[package]]
@@ -187,6 +193,36 @@ dependencies = [
 [[package]]
 name = "rf-image"
 version = "0.1.0"
+
+[[package]]
+name = "rf-inspect"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-markup",
+ "rf-testkit",
+ "rf-util",
+ "rf-widgets",
+]
+
+[[package]]
+name = "rf-inspect-cli"
+version = "0.1.0"
+dependencies = [
+ "rf-inspect",
+]
+
+[[package]]
+name = "rf-inspector"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-inspect",
+ "rf-testkit",
+ "rf-tool",
+ "rf-trace",
+ "rf-widgets",
+]
 
 [[package]]
 name = "rf-layout"
@@ -263,6 +299,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-timeline",
+ "rf-tool",
  "rf-trace",
  "rf-vulkan",
  "rf-widgets",
@@ -335,6 +372,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-tool"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-trace",
+]
+
+[[package]]
 name = "rf-trace"
 version = "0.1.0"
 dependencies = [
@@ -367,6 +412,17 @@ dependencies = [
  "rf-testkit",
  "rf-timeline",
  "rf-trace",
+]
+
+[[package]]
+name = "skins"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-bundle",
+ "rf-platform",
+ "rf-widgets",
 ]
 
 [[package]]

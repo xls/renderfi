@@ -98,6 +98,11 @@ impl Expander<'_> {
         }
         let new = self.push(kind, node.pos, parent);
         self.depth += 1;
+        // the byte spans follow the node (they are spans of its own file)
+        if let (Some(from), Some(to)) = (&doc.spans, &mut self.out.spans) {
+            to.nodes[new] = rf_markup::NodeSpan { first_attr: to.attrs.len() as u32, ..from.nodes[idx] };
+            to.attrs.extend_from_slice(from.attrs_of(idx));
+        }
         for &c in &node.children {
             self.copy(doc, file, c, Some(new));
         }
@@ -116,6 +121,9 @@ impl Expander<'_> {
     fn push(&mut self, kind: NodeKind, pos: rf_markup::Pos, parent: Option<usize>) -> usize {
         let i = self.out.nodes.len();
         self.out.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos });
+        if let Some(spans) = &mut self.out.spans {
+            spans.nodes.push(rf_markup::NodeSpan { first_attr: spans.attrs.len() as u32, ..Default::default() });
+        }
         match parent {
             Some(p) => self.out.nodes[p].children.push(i),
             None => self.out.roots.push(i),
@@ -217,7 +225,12 @@ impl Expander<'_> {
         }
         self.out.files.push((self.out.nodes.len(), file.unwrap_or_default().to_string()));
         self.chain.pop();
-        self.included_sheets.extend(sub.stylesheets);
+        // (rules of the file's <style> blocks are noted as this file's)
+        self.included_sheets.extend(sub.stylesheets.into_iter().map(|s| {
+            let mut own = Stylesheet { imports: s.imports.clone(), scope: s.scope, ..Default::default() };
+            own.append(&s, Some(&path));
+            own
+        }));
         self.notes.extend(note("on-load", &path, None));
     }
 }
@@ -225,10 +238,14 @@ impl Expander<'_> {
 impl Ui {
     /// Put local includes in place (see the module docs). `file` is where
     /// `doc` came from. Cheap when there is nothing to do.
-    pub(crate) fn expand_includes(&mut self, doc: Document, file: Option<&str>) -> (Document, Vec<String>, Vec<IncludeNote>) {
+    pub(crate) fn expand_includes(&mut self, mut doc: Document, file: Option<&str>) -> (Document, Vec<String>, Vec<IncludeNote>) {
         let has_include = doc.nodes.iter().any(|n| n.tag() == Some("include"));
         let remote = file.is_some_and(is_url) || self.sandbox.building.is_some();
         if !has_include && !remote {
+            // with source positions the nodes know their file
+            if let (Some(f), true) = (file, doc.spans.is_some()) {
+                doc.files.push((0, f.to_string()));
+            }
             return (doc, Vec::new(), Vec::new());
         }
         let mut chain = self.assets.chain.clone();
@@ -238,7 +255,8 @@ impl Ui {
             chain.push(f.to_string());
         }
         let sandboxed = self.sandbox.building.map(|b| b.doc);
-        let mut x = Expander { ui: self, out: Document::default(), included_sheets: Vec::new(), files: Vec::new(), chain, notes: Vec::new(), doc: sandboxed, depth: 0 };
+        let out = Document { spans: doc.spans.as_ref().map(|_| Default::default()), ..Document::default() };
+        let mut x = Expander { ui: self, out, included_sheets: Vec::new(), files: Vec::new(), chain, notes: Vec::new(), doc: sandboxed, depth: 0 };
         x.out.files.push((0, file.unwrap_or_default().to_string()));
         for &r in &doc.roots {
             x.copy(&doc, file, r, None);
@@ -248,6 +266,11 @@ impl Ui {
         x.out.stylesheets = sheets;
         if x.out.files.iter().all(|(_, f)| f.is_empty()) {
             x.out.files.clear();
+        }
+        if x.out.files.is_empty()
+            && let (Some(f), true) = (file, x.out.spans.is_some())
+        {
+            x.out.files.push((0, f.to_string()));
         }
         (x.out, x.files, x.notes)
     }
@@ -320,7 +343,7 @@ impl Ui {
             // an include of a sandboxed document: built under its policy
             return self.build_document_file(parent, text, Some(path));
         }
-        let mut doc = rf_markup::parse_document(text).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
+        let mut doc = rf_markup::parse_document_with(text, self.parse_options()).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
         self.take_components(&mut doc, Some(path)).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
         self.build_parsed_into(parent, doc, Some(path))
     }
@@ -390,9 +413,8 @@ impl Ui {
         }
         if sheets.iter().all(|s| s.imports.is_empty()) {
             let mut merged = Stylesheet { scope: doc.map_or(0, |d| d.1), ..Default::default() };
-            for s in sheets {
-                merged.rules.extend(s.rules);
-                merged.keyframes.extend(s.keyframes);
+            for s in &sheets {
+                merged.append(s, file);
             }
             self.put_stylesheet(&slot, merged);
             return;
@@ -506,7 +528,7 @@ impl Ui {
                         self.link_done(src, imp, &path, Some(&e));
                         continue;
                     }
-                    let (mut part, diags) = rf_markup::parse_stylesheet_partial(&t);
+                    let (mut part, diags) = rf_markup::parse_stylesheet_with(&t, self.parse_options());
                     for d in diags {
                         self.assets_warn(at(Some(&path), d.pos, d.message));
                     }
@@ -524,8 +546,7 @@ impl Ui {
                 }
             }
         }
-        out.rules.extend(sheet.rules.iter().cloned());
-        out.keyframes.extend(sheet.keyframes.iter().cloned());
+        out.append(sheet, referrer);
     }
 
     /// Get a stylesheet file. For a sandboxed document, and for a file

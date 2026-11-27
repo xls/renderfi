@@ -169,6 +169,9 @@ pub(crate) struct InputState {
     pub hovered: Option<NodeId>,
     pub pressed: Option<NodeId>,
     pub focused: Option<NodeId>,
+    /// The focus is being moved by a pointer press: `:focus-visible` then
+    /// matches only nodes that take text.
+    pub focus_by_pointer: bool,
     /// `rf_markup::state` bits per node (for :hover, :active, :focus).
     pub states: HashMap<NodeId, u32>,
     /// Scroll offset per scroll container. Past the edge (below 0 or above
@@ -298,7 +301,9 @@ impl Ui {
                     // a press on inert content (outside a focus scope) keeps the focus
                     if hit.is_some() || self.input.scope.is_none() {
                         let target = hit.and_then(|h| self.focusable_at(h)).or(hit);
+                        self.input.focus_by_pointer = true;
                         self.set_focus(target);
+                        self.input.focus_by_pointer = false;
                     }
                     self.edit_pointer_down(hit, x, y, mods);
                     self.split_start(hit, x, y);
@@ -613,6 +618,10 @@ impl Ui {
     fn set_focus(&mut self, node: Option<NodeId>) {
         let old = self.input.focused;
         self.set_state_chain_single(old, node, state::FOCUS);
+        // :focus-visible: a focus the user should see. A press shows it
+        // only on a node that takes text (as browsers do).
+        let visible = node.filter(|&n| !self.input.focus_by_pointer || self.is_input(n));
+        self.set_state_chain_single(old, visible, state::FOCUS_VISIBLE);
         self.input.focused = node;
         self.native_focus_changed(old, node); // native widgets (native.rs)
     }

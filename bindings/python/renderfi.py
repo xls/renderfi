@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 2
+RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 4
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch
@@ -25,6 +25,8 @@ RfChildren = ctypes.c_void_p
 RfWidget = ctypes.c_void_p
 RfPainter = ctypes.c_void_p
 RfAccessBuilder = ctypes.c_void_p
+RfApp = ctypes.c_void_p
+RfWindow = ctypes.c_void_p
 RfResult = ctypes.c_int32
 RF_SUCCESS = 0
 RF_INCOMPLETE = 1
@@ -69,6 +71,11 @@ RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES = 21
 RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC = 22
 RF_STRUCTURE_TYPE_CODE_MARKER = 23
 RF_STRUCTURE_TYPE_CODE_EVENT = 24
+RF_STRUCTURE_TYPE_APP_CREATE_INFO = 25
+RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO = 26
+RF_STRUCTURE_TYPE_WINDOW_STATE = 27
+RF_STRUCTURE_TYPE_APP_EVENT = 28
+RF_STRUCTURE_TYPE_FILE_DIALOG_INFO = 29
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -174,6 +181,11 @@ RF_SUBPIXEL_ORDER_RGB = 2
 RF_SUBPIXEL_ORDER_BGR = 3
 RF_SUBPIXEL_ORDER_VERTICAL_RGB = 4
 RF_SUBPIXEL_ORDER_VERTICAL_BGR = 5
+
+RfMode = ctypes.c_int32
+RF_MODE_RELEASE = 0
+RF_MODE_DEBUG = 1
+RF_MODE_EDITOR = 2
 
 RfPropertyFlags = ctypes.c_uint32
 RF_PROPERTY_LAYOUT_BIT = 1
@@ -778,6 +790,160 @@ class RfExtensionProperties(ctypes.Structure):
         if not args and "sType" not in kwargs:
             self.sType = RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES
 
+RfRendererPreference = ctypes.c_int32
+RF_RENDERER_PREFERENCE_AUTO = 0
+RF_RENDERER_PREFERENCE_GPU = 1
+RF_RENDERER_PREFERENCE_CPU = 2
+
+RfAppFlags = ctypes.c_uint32
+RF_APP_PROFILER_BIT = 1
+RF_APP_INSPECTOR_BIT = 2
+RF_APP_HEADLESS_BIT = 4
+
+
+class RfAppCreateInfo(ctypes.Structure):
+    """Parameters for rfCreateApp."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("apiVersion", ctypes.c_uint32),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("id", ctypes.POINTER(ctypes.c_char)),
+        ("idLength", ctypes.c_size_t),
+        ("version", ctypes.c_uint32),
+        ("renderer", RfRendererPreference),
+        ("flags", RfAppFlags),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO
+
+
+class RfWindowCreateInfo(ctypes.Structure):
+    """Parameters for rfCreateWindow."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("context", RfContext),
+        ("title", ctypes.POINTER(ctypes.c_char)),
+        ("titleLength", ctypes.c_size_t),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("minWidth", ctypes.c_uint32),
+        ("minHeight", ctypes.c_uint32),
+        ("resizable", RfBool32),
+        ("decorations", RfBool32),
+        ("quitOnClose", RfBool32),
+        ("acceptFileDrops", RfBool32),
+        ("parent", RfWindow),
+        ("anchor", RfRect),
+        ("grab", RfBool32),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO
+
+
+class RfWindowState(ctypes.Structure):
+    """What rfGetWindowState tells about a window."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("scale", ctypes.c_float),
+        ("x", ctypes.c_int32),
+        ("y", ctypes.c_int32),
+        ("hasPosition", RfBool32),
+        ("visible", RfBool32),
+        ("focused", RfBool32),
+        ("fullscreen", RfBool32),
+        ("gpu", RfBool32),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_WINDOW_STATE
+
+RfAppEventType = ctypes.c_int32
+RF_APP_EVENT_CLOSE_REQUESTED = 0
+RF_APP_EVENT_RESIZED = 1
+RF_APP_EVENT_SCALE_CHANGED = 2
+RF_APP_EVENT_FOCUS_CHANGED = 3
+RF_APP_EVENT_APPEARANCE_CHANGED = 4
+RF_APP_EVENT_FILE_DROP = 5
+RF_APP_EVENT_OPEN_URLS = 6
+RF_APP_EVENT_REOPEN = 7
+RF_APP_EVENT_CLIPBOARD_TEXT = 8
+RF_APP_EVENT_FILES_CHOSEN = 9
+RF_APP_EVENT_REQUEST_FAILED = 10
+
+
+class RfAppEvent(ctypes.Structure):
+    """Something that happened to the app or a window. Fields not used by the type are 0."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", RfAppEventType),
+        ("window", RfWindow),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("scale", ctypes.c_float),
+        ("x", ctypes.c_float),
+        ("y", ctypes.c_float),
+        ("focused", RfBool32),
+        ("dark", RfBool32),
+        ("reducedMotion", RfBool32),
+        ("highContrast", RfBool32),
+        ("accentColor", ctypes.c_uint32),
+        ("request", ctypes.c_uint64),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_APP_EVENT
+
+RfFileDialogType = ctypes.c_int32
+RF_FILE_DIALOG_OPEN = 0
+RF_FILE_DIALOG_OPEN_MULTIPLE = 1
+RF_FILE_DIALOG_SAVE = 2
+RF_FILE_DIALOG_FOLDER = 3
+
+
+class RfFileDialogInfo(ctypes.Structure):
+    """Parameters for rfShowFileDialog. Empty strings take the system's default."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", RfFileDialogType),
+        ("parent", RfWindow),
+        ("title", ctypes.POINTER(ctypes.c_char)),
+        ("titleLength", ctypes.c_size_t),
+        ("filters", ctypes.POINTER(ctypes.c_char)),
+        ("filtersLength", ctypes.c_size_t),
+        ("folder", ctypes.POINTER(ctypes.c_char)),
+        ("folderLength", ctypes.c_size_t),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("acceptLabel", ctypes.POINTER(ctypes.c_char)),
+        ("acceptLabelLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO
+
+RfFrameFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfApp)
 RfCodeSeverity = ctypes.c_int32
 RF_CODE_SEVERITY_ERROR = 0
 RF_CODE_SEVERITY_WARNING = 1
@@ -910,6 +1076,7 @@ _SIGNATURES = {
     "rfWidgetGetProperty": (RfResult, [RfWidget, RfAtom, ctypes.POINTER(RfValue)]),
     "rfWidgetGetVariable": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfWidgetMeasureText": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfTextStyle), ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float)]),
+    "rfWidgetGetMode": (RfResult, [RfWidget, ctypes.POINTER(RfMode)]),
     "rfWidgetRequestRepaint": (RfResult, [RfWidget]),
     "rfWidgetRequestLayout": (RfResult, [RfWidget]),
     "rfWidgetRequestFrame": (RfResult, [RfWidget]),
@@ -992,6 +1159,8 @@ _SIGNATURES = {
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDumpAccessibility": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfSetDebugOverlay": (RfResult, [RfContext, RfBool32]),
+    "rfGetMode": (RfResult, [RfContext, ctypes.POINTER(RfMode)]),
+    "rfSetMode": (RfResult, [RfContext, RfMode]),
     "rfSetSubpixelOrder": (RfResult, [RfContext, RfSubpixelOrder]),
     "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
     "rfFocus": (RfResult, [RfContext, RfNode]),
@@ -1028,6 +1197,29 @@ _SIGNATURES = {
     "rfApplyCommands": (RfResult, [RfContext, ctypes.POINTER(RfCommand), ctypes.c_uint32, ctypes.POINTER(RfNode)]),
     "rfGetProcAddress": (RfVoidFunction, [ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfEnumerateExtensions": (RfResult, [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfExtensionProperties)]),
+    "rfCreateApp": (RfResult, [ctypes.POINTER(RfAppCreateInfo), ctypes.POINTER(RfApp)]),
+    "rfDestroyApp": (None, [RfApp]),
+    "rfEnableWidgets": (RfResult, [RfContext]),
+    "rfCreateWindow": (RfResult, [RfApp, ctypes.POINTER(RfWindowCreateInfo), ctypes.POINTER(RfWindow)]),
+    "rfDestroyWindow": (None, [RfWindow]),
+    "rfGetWindowState": (RfResult, [RfWindow, ctypes.POINTER(RfWindowState)]),
+    "rfSetWindowTitle": (RfResult, [RfWindow, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSetWindowSize": (RfResult, [RfWindow, ctypes.c_uint32, ctypes.c_uint32]),
+    "rfSetWindowMinSize": (RfResult, [RfWindow, ctypes.c_uint32, ctypes.c_uint32]),
+    "rfSetWindowPosition": (RfResult, [RfWindow, ctypes.c_int32, ctypes.c_int32]),
+    "rfSetWindowVisible": (RfResult, [RfWindow, RfBool32]),
+    "rfFocusWindow": (RfResult, [RfWindow]),
+    "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
+    "rfSetClipboardText": (RfResult, [RfWindow, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfRequestClipboardText": (RfResult, [RfWindow]),
+    "rfShowFileDialog": (RfResult, [RfApp, ctypes.POINTER(RfFileDialogInfo), ctypes.POINTER(ctypes.c_uint64)]),
+    "rfOpenUrl": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64)]),
+    "rfNextAppEvent": (RfResult, [RfApp, ctypes.POINTER(RfAppEvent)]),
+    "rfRun": (RfResult, [RfApp, RfFrameFn, ctypes.c_void_p]),
+    "rfPollEvents": (RfResult, [RfApp, ctypes.c_uint64]),
+    "rfRenderWindow": (RfResult, [RfWindow]),
+    "rfWakeApp": (RfResult, [RfApp]),
+    "rfQuit": (RfResult, [RfApp]),
     "rfCodeEditorRegister": (RfResult, [RfContext]),
     "rfCodeEditorSetText": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfCodeEditorGetText": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -1061,6 +1253,12 @@ def utf8(s):
     """(pointer, length) arguments for a Python string."""
     b = s.encode("utf-8")
     return ctypes.c_char_p(b), len(b)
+
+def chars(s):
+    """(pointer, length) for a string field of a struct (`info.name, info.nameLength = chars("x")`).
+    The pointer keeps the bytes alive, and so does the struct it is stored in."""
+    b = ctypes.c_char_p(s.encode("utf-8"))
+    return ctypes.cast(b, ctypes.POINTER(ctypes.c_char)), len(b.value)
 
 def atom(lib, ctx, name):
     p, n = utf8(name)

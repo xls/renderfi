@@ -544,6 +544,10 @@ struct Win {
     ime_allowed: bool,
     /// Caret area for the input method (logical px): x, y, width, height.
     ime_area: Option<[i32; 4]>,
+    /// The compositor says the window fills the screen (configure states).
+    fullscreen: bool,
+    /// Minimized by `set_visible(false)`, until the next activation.
+    hidden: bool,
 }
 
 
@@ -1419,10 +1423,17 @@ impl Conn {
         use p::xdg_toplevel as ev;
         let Some(i) = self.win_by(|w| w.toplevel, raw.proxy) else { return };
         match (raw.opcode, raw.args.as_slice()) {
-            (ev::EV_CONFIGURE, [Arg::Int(width), Arg::Int(height), Arg::Array(_states)]) => {
+            (ev::EV_CONFIGURE, [Arg::Int(width), Arg::Int(height), Arg::Array(states)]) => {
                 // 0 means "you choose": keep the size we have.
                 if *width > 0 && *height > 0 {
                     self.windows[i].pending_size = Some((*width as u32, *height as u32));
+                }
+                // the states are u32s: 2 = fullscreen, 4 = activated
+                let has = |want: u32| states.as_chunks::<4>().0.iter().any(|c| u32::from_ne_bytes(*c) == want);
+                let w = &mut self.windows[i];
+                w.fullscreen = has(2);
+                if has(4) {
+                    w.hidden = false;
                 }
             }
             (ev::EV_CLOSE, _) => self.events.push(Event::CloseRequested { window: self.windows[i].id }),
@@ -1690,6 +1701,8 @@ impl Conn {
             cursor: CursorIcon::Default,
             ime_allowed: false,
             ime_area: None,
+            fullscreen: false,
+            hidden: false,
         };
         if surface.is_null() || xdg_surface.is_null() || (toplevel.is_null() && parent.is_none()) {
             self.destroy_window_objects(&mut win);
@@ -1707,6 +1720,8 @@ impl Conn {
             let (w, h) = (int(win.width as i32), int(win.height as i32));
             self.send(toplevel, p::xdg_toplevel::REQ_SET_MIN_SIZE, &mut [w, h]);
             self.send(toplevel, p::xdg_toplevel::REQ_SET_MAX_SIZE, &mut [w, h]);
+        } else if let Some((w, h)) = desc.min_size.filter(|_| !toplevel.is_null()) {
+            self.send(toplevel, p::xdg_toplevel::REQ_SET_MIN_SIZE, &mut [int(w as i32), int(h as i32)]);
         }
         if !self.decoration_manager.is_null() && !toplevel.is_null() {
             // zxdg_decoration_manager_v1.get_toplevel_decoration(id: new_id, toplevel: object)
@@ -1717,8 +1732,10 @@ impl Conn {
                 None,
                 &mut [new_id(), obj(toplevel)],
             );
-            // Mode 2 = server side.
-            self.send(win.decoration, p::zxdg_toplevel_decoration_v1::REQ_SET_MODE, &mut [uint(2)]);
+            // Mode 2 = server side; 1 = client side, and we draw none:
+            // a window without decorations.
+            let mode = if desc.decorations { 2 } else { 1 };
+            self.send(win.decoration, p::zxdg_toplevel_decoration_v1::REQ_SET_MODE, &mut [uint(mode)]);
         }
         if !self.viewporter.is_null() {
             // wp_viewporter.get_viewport(id: new_id, surface: object)
@@ -2285,6 +2302,63 @@ impl WindowImpl for WaylandWindow {
             conn.send(conn.windows[i].toplevel, p::xdg_toplevel::REQ_SET_TITLE, &mut [wl_argument { s: title.as_ptr() }]);
             conn.flush();
         }
+    }
+
+    fn set_size(&mut self, width: u32, height: u32) {
+        // A client picks its own size, unless the compositor gave one
+        // (tiled, maximized, fullscreen): then the next configure wins.
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id)
+            && !conn.windows[i].toplevel.is_null()
+        {
+            (conn.windows[i].width, conn.windows[i].height) = (width, height);
+            conn.announce(i);
+        }
+    }
+
+    fn set_min_size(&mut self, size: Option<(u32, u32)>) {
+        let conn = self.conn.borrow();
+        if let Some(i) = conn.win_index(self.id) {
+            let (w, h) = size.unwrap_or((0, 0)); // 0: no minimum
+            conn.send(conn.windows[i].toplevel, p::xdg_toplevel::REQ_SET_MIN_SIZE, &mut [int(w as i32), int(h as i32)]);
+            conn.flush();
+        }
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id)
+            && !visible
+            && !conn.windows[i].toplevel.is_null()
+        {
+            conn.windows[i].hidden = true;
+            conn.send(conn.windows[i].toplevel, p::xdg_toplevel::REQ_SET_MINIMIZED, &mut []);
+            conn.flush();
+        }
+    }
+
+    fn is_visible(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| !conn.windows[i].hidden)
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: bool) {
+        let conn = self.conn.borrow();
+        if let Some(i) = conn.win_index(self.id) {
+            let toplevel = conn.windows[i].toplevel;
+            if fullscreen {
+                // no output: the compositor picks the screen
+                conn.send(toplevel, p::xdg_toplevel::REQ_SET_FULLSCREEN, &mut [obj(ptr::null_mut())]);
+            } else {
+                conn.send(toplevel, p::xdg_toplevel::REQ_UNSET_FULLSCREEN, &mut []);
+            }
+            conn.flush();
+        }
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| conn.windows[i].fullscreen)
     }
 
     fn set_cursor(&mut self, cursor: CursorIcon) {

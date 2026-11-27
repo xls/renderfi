@@ -191,6 +191,22 @@ pub const SW_SHOWNOACTIVATE: i32 = 4;
 pub const SWP_NOMOVE: u32 = 0x0002;
 pub const SWP_NOZORDER: u32 = 0x0004;
 pub const SWP_NOACTIVATE: u32 = 0x0010;
+pub const SWP_NOSIZE: u32 = 0x0001;
+pub const SWP_FRAMECHANGED: u32 = 0x0020;
+pub const SW_HIDE: i32 = 0;
+pub const GWL_STYLE: i32 = -16;
+pub const WM_GETMINMAXINFO: u32 = 0x0024;
+
+/// `lparam` of `WM_GETMINMAXINFO`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MINMAXINFO {
+    pub ptReserved: POINT,
+    pub ptMaxSize: POINT,
+    pub ptMaxPosition: POINT,
+    pub ptMinTrackSize: POINT,
+    pub ptMaxTrackSize: POINT,
+}
 pub const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 
 // ---- messages ----
@@ -504,6 +520,7 @@ unsafe extern "system" {
     pub fn DestroyWindow(hwnd: HWND) -> BOOL;
     pub fn DefWindowProcW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
     pub fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
+    pub fn SetForegroundWindow(hwnd: HWND) -> BOOL;
     pub fn SetWindowLongPtrW(hwnd: HWND, index: i32, value: isize) -> isize;
     pub fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
     pub fn SetWindowTextW(hwnd: HWND, text: *const u16) -> BOOL;

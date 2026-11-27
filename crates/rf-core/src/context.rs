@@ -85,6 +85,8 @@ pub struct Context {
     selector_props: Vec<Atom>,
     /// `set_root` calls, part of `structure_version`.
     root_changes: u64,
+    /// How the app runs (see `Mode`).
+    mode: rf_util::Mode,
     /// Destroyed nodes, kept while some code wants them (`track_destroyed`):
     /// the C API tells script hosts which nodes went away.
     destroyed: Option<Vec<NodeId>>,
@@ -114,6 +116,7 @@ impl Context {
             paint_version: 1,
             selector_props: Vec::new(),
             root_changes: 0,
+            mode: rf_util::Mode::from_env(cfg!(debug_assertions)),
             destroyed: None,
             document_scopes: Default::default(),
         }
@@ -215,6 +218,19 @@ impl Context {
 
     pub fn root(&self) -> Option<NodeId> {
         self.root.filter(|r| self.tree.contains(*r))
+    }
+
+    /// How the app runs: release, debug or editor. At the start it is the
+    /// environment variable `RF_MODE`, else debug in a debug build and
+    /// release in a release build.
+    pub fn mode(&self) -> rf_util::Mode {
+        self.mode
+    }
+
+    /// Change the mode. Use `Ui::set_mode` in an app: it also brings the
+    /// styles up to date.
+    pub fn set_mode(&mut self, mode: rf_util::Mode) {
+        self.mode = mode;
     }
 
     pub fn layout_version(&self) -> u64 {

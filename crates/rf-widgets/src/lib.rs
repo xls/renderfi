@@ -26,11 +26,14 @@
 //!   stay fast).
 //! - [`nodegraph`]: a node editor written as a native widget (it draws and
 //!   handles input itself; see `renderfi::native`).
+//! - [`skin`]: whole looks for all of the above as plain CSS files, to
+//!   switch at run time.
 
 pub mod code;
 pub mod datagrid;
 pub mod dock;
 pub mod nodegraph;
+pub mod skin;
 pub mod tree;
 pub mod widgets;
 

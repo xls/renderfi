@@ -49,6 +49,6 @@ pub use app::{Actions, DRAG_STEPS, STEP, TIMEOUT, Target, TestApp};
 pub use driver::Driver;
 pub use expect::Expect;
 pub use golden::{BLESS, Check, Golden, Tolerance, crop};
-pub use locator::{Found, Locator, css, id, node, role, text, text_contains};
+pub use locator::{Found, Locator, Need, aim, css, id, is_disabled, is_visible, node, role, scroll_into_view, text, text_contains};
 pub use record::Recorder;
 pub use report::{describe, excerpt, overview};

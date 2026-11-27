@@ -206,6 +206,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `size()`, `pixel_scale()`, `time()`, `is_focused()` | content box size, device pixels per pixel, the UI clock, focus |
 | `style()`, `text_style()` | the computed style: CSS `color`, `font-size`, `font-weight`, `font-family` |
 | `var(name)`, `color_var(name, fallback)` | CSS variables in effect at the node: the theme |
+| `vars_changed(&mut stamp)` | true when the variables at the node are not the ones the `VarsStamp` remembers. A widget that reads many variables keeps the parsed values and reads them again only then (`rf_widgets::skin::Kept` does it: see [skinning](skinning.md#a-native-widget-of-your-own)) |
 | `text_layout(text, style, max_width)` | shaped text: see [Text](#text) |
 | `fonts()`, `font(style)` | the UI's fonts (`rf_text::FontCollection`), and the font the engine uses for a text style: for a widget that places glyphs itself |
 | `children()`, `measure_child(node, available)` | the child nodes, and the size one wants (in `measure` and `layout` of a widget that places its children) |
@@ -229,6 +230,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `glyphs(color, [(font, glyph, x, y, size)])` | glyphs the widget placed itself, one draw command: what no text layout gives (the parts of a stretched bracket in `rf-math`, music, a symbol font) |
 | `path(&Arc<Path>, fill, stroke)`, `fill(verbs, color)`, `stroke(verbs, color, width)`, `line(...)` | vector shapes. Keep the `Arc<Path>` between paints when the shape stays: backends cache shapes by path. |
 | `image(name, rect)` | an app image (`ui.set_image`) |
+| `svg(src, rect, color)` | an SVG fitted into `rect`: a name given to `ui.add_svg`, or inline source. `color` is its `currentColor`. False when there is no such image. For icons a skin hands over in a CSS variable |
 | `drawing(&Drawing, x, y)` | a canvas drawing ([drawing.md](drawing.md)) |
 | `push_clip(rect, radius)` / `pop_clip()` | clip |
 | `push_transform(matrix)`, `push_translate`, `push_scale` / `pop_transform()` | pan, zoom, rotate what is drawn next |

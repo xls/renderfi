@@ -464,6 +464,7 @@ pub(crate) fn same_origin_check(referrer: &str) -> FetchCheck {
 /// Returns what was dropped, for warnings.
 pub(crate) fn sanitize_sheet(policy: &DocumentPolicy, sheet: &mut Stylesheet) -> Vec<String> {
     let mut dropped = Vec::new();
+    let before = sheet.rules.len();
     sheet.rules.retain(|rule| {
         for sel in &rule.selectors {
             let why = if sel.parts.len() > policy.limits.selector_parts {
@@ -482,6 +483,10 @@ pub(crate) fn sanitize_sheet(policy: &DocumentPolicy, sheet: &mut Stylesheet) ->
         }
         true
     });
+    if sheet.rules.len() != before {
+        // the byte spans of the rules (for tools) no longer line up
+        sheet.spans = None;
+    }
     dropped
 }
 
@@ -755,7 +760,7 @@ impl Ui {
         let parse_limits = rf_markup::ParseLimits { nodes: limits.nodes.saturating_sub(used), depth: limits.depth.saturating_sub(depth), style_bytes: limits.stylesheet_bytes };
         let name = file.unwrap_or("document");
         let join = |d: Vec<crate::Diagnostic>| d.iter().map(|d| format!("{name}:{d}")).collect::<Vec<_>>().join("; ");
-        let doc = rf_markup::parse_document_with(text, &parse_limits).map_err(join)?;
+        let doc = rf_markup::parse_document_limited(text, self.parse_options(), &parse_limits).map_err(join)?;
         if !doc.component_links.is_empty() || doc.nodes.iter().any(|n| n.tag() == Some("component")) {
             return Err(format!("{name}: a document that is not trusted cannot define components"));
         }
@@ -788,7 +793,7 @@ impl Ui {
     /// document's limits when a sandboxed document is built. `depth`: how
     /// deep in the including file the include is.
     pub(crate) fn parse_included(&mut self, text: &str, depth: usize) -> Result<rf_markup::Document, Vec<crate::Diagnostic>> {
-        let Some(b) = self.sandbox.building else { return rf_markup::parse_document(text) };
+        let Some(b) = self.sandbox.building else { return rf_markup::parse_document_with(text, self.parse_options()) };
         let start = rf_markup::Pos { line: 1, col: 1 };
         let fail = |message: String| Err(vec![crate::Diagnostic { pos: start, message }]);
         let Some(doc) = self.sandbox.docs.get(&b.doc) else { return fail("the document is gone".into()) };
@@ -797,7 +802,7 @@ impl Ui {
             return fail(format!("the markup has {} bytes; the limit for this document is {}", text.len(), l.markup_bytes));
         }
         let limits = rf_markup::ParseLimits { nodes: l.nodes.saturating_sub(doc.nodes), depth: l.depth.saturating_sub(b.depth + depth), style_bytes: l.stylesheet_bytes };
-        let parsed = rf_markup::parse_document_with(text, &limits)?;
+        let parsed = rf_markup::parse_document_limited(text, self.parse_options(), &limits)?;
         if !parsed.component_links.is_empty() || parsed.nodes.iter().any(|n| n.tag() == Some("component")) {
             return fail("a document that is not trusted cannot define components".into());
         }

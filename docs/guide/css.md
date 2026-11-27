@@ -34,6 +34,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:hover` | `.btn:hover` | the pointer is over the node or a child |
 | `:active` | `.btn:active` | the primary button is down on the node or a child |
 | `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
+| `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab) or from code, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`. Use it for focus rings |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
 | `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
@@ -80,7 +81,7 @@ input:user-invalid { border-color: #e5534b }
 ```
 
 ```text
-1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host; the rule was skipped
+1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :focus-visible, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host; the rule was skipped
 2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
 3:3: pseudo-elements like '::before' are not supported (only ::part(name)); use a real child element; the rule was skipped
 4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped
@@ -266,6 +267,18 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 @media screen and (min-width: 1200px) and (max-height: 800px) {
   .side { width: 360 }
+}
+```
+
+`(renderfi-mode: release)`, `(renderfi-mode: debug)` and `(renderfi-mode: editor)` ask how the app runs (see [modes](markup.md#modes-debug-only-and-editor-only)). `debug` also holds in the editor. Rules for another mode are dropped when the stylesheet is indexed, so they cost nothing afterwards.
+
+```css
+.fps { display: none }
+@media (renderfi-mode: debug) {
+  .fps { display: flex }
+}
+@media (renderfi-mode: editor) and (min-width: 900px) {
+  .handle { width: 8 }
 }
 ```
 

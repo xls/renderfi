@@ -1,0 +1,444 @@
+//! rf-inspect: look into a running renderfi app and drive it.
+//!
+//! It is a client of the inspection protocol (the `rf-inspect` crate). An
+//! app serves the protocol in debug or editor mode (`RF_MODE=debug`), or
+//! with `RF_INSPECT=1`. See docs/guide/inspecting.md.
+
+use rf_inspect::{Client, Endpoint, Json};
+use std::process::ExitCode;
+
+const HELP: &str = "rf-inspect: look into a running renderfi app and drive it
+
+usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
+
+  list                          the apps that can be inspected
+  info                          app, mode, viewport, node count
+  tree [depth]                  the node tree (type#id.class, bounds, source)
+  snapshot [target]             role, name and state of every element (for AI agents)
+  query <selector>              the nodes a CSS selector matches
+  find <target>                 elements with role, name, bounds, visible, enabled
+  styles <target>               the node's own values and the matching rules, with file:line
+  computed <target> [property]  computed style values
+  props <target>                every property of the node (reflection)
+  box <target>                  margin, border, padding and content boxes
+  source <target>               where the node is in markup
+  set-style <target> <name> <value>     a live edit of the node's own style
+  set-rule <styleId> <name> <value>     a live edit of a rule (styleId from 'styles')
+  toggle <styleId> <name> [on|off]      switch a declaration off or on
+  edits | diff | revert [editId]        list, export, take back live edits
+  set <target> <name> <value>   set a property (an attribute)
+  highlight <target> | unhighlight
+  click <target> | hover <target> | scroll <target> <dy>
+  type <text> [target]          type text (into the element, when given)
+  press <key>                   a key with modifiers: Ctrl+S, Enter, Shift+Tab
+  wait <target> [visible|hidden|attached|detached] [timeout-ms]
+  screenshot <file.png> [target]
+  methods                       every protocol method with its parameters
+  call <Method> [json]          any method, with JSON parameters
+
+a <target> is one of:
+  a CSS selector                '#save'  '.row > text'
+  key=value pairs               role=button name=Save     text='Open file'     id=save nth=1
+  a node id                     4294967338   (from tree, query, find or snapshot)
+  a point (click, hover)        120,48
+
+environment: RF_INSPECT_DIR is the folder where apps announce themselves.";
+
+/// What a command prints, or why it failed.
+type Out = Result<String, String>;
+
+struct Cli {
+    client: Client,
+    json: bool,
+}
+
+/// The parameters a target names (see the help text).
+fn target(words: &[String]) -> Result<Json, String> {
+    if words.is_empty() {
+        return Err("a target is missing: a selector, key=value pairs, a node id or a point".into());
+    }
+    let known = ["selector", "role", "name", "nameContains", "text", "textContains", "hasText", "id", "nodeId", "nth", "visible", "enabled"];
+    let pairs: Vec<(&str, &str)> = words.iter().filter_map(|w| w.split_once('=')).filter(|(k, _)| known.contains(k)).collect();
+    if pairs.len() == words.len() {
+        let mut out = Json::obj::<&str>([]);
+        for (k, v) in pairs {
+            match k {
+                "nodeId" | "nth" => out.set(k, Json::Int(v.parse().map_err(|_| format!("{k}={v}: not a number"))?)),
+                "visible" | "enabled" => out.set(k, v != "false"),
+                _ => out.set(k, v),
+            };
+        }
+        return Ok(out);
+    }
+    let one = words.join(" ");
+    if let Ok(id) = one.parse::<i64>() {
+        return Ok(Json::obj([("nodeId", Json::Int(id))]));
+    }
+    if let Some((x, y)) = one.split_once(',')
+        && let (Ok(x), Ok(y)) = (x.trim().parse::<f64>(), y.trim().parse::<f64>())
+    {
+        return Ok(Json::obj([("x", Json::Num(x)), ("y", Json::Num(y))]));
+    }
+    Ok(Json::obj([("selector", Json::Str(one))]))
+}
+
+fn text_of(v: &Json) -> String {
+    match v {
+        Json::Str(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// `[x y w h]` of a bounds array.
+fn bounds(v: &Json) -> String {
+    let n: Vec<String> = v.items().iter().map(|n| format!("{}", n.as_f64().unwrap_or(0.0).round())).collect();
+    if n.len() == 4 { format!("[{} {} {}x{}]", n[0], n[1], n[2], n[3]) } else { String::new() }
+}
+
+/// A node as `type#id.class`, from its name and attributes.
+fn label(node: &Json) -> String {
+    let attrs = node.get("attributes").items();
+    let attr = |name: &str| attrs.chunks(2).find(|c| c[0].as_str() == Some(name)).and_then(|c| c.get(1)).and_then(Json::as_str);
+    let mut out = node.get("nodeName").as_str().unwrap_or("?").to_string();
+    if let Some(id) = attr("id") {
+        out.push_str(&format!("#{id}"));
+    }
+    for class in attr("class").unwrap_or("").split_whitespace() {
+        out.push_str(&format!(".{class}"));
+    }
+    if let Some(text) = attr("text").filter(|t| !t.is_empty()) {
+        let short: String = text.chars().take(40).collect();
+        out.push_str(&format!(" {short:?}"));
+    }
+    out
+}
+
+fn tree_lines(node: &Json, depth: usize, out: &mut String) {
+    let source = node.get("source");
+    let place = match (source.get("file").as_str(), source.get("line").as_u64()) {
+        (Some(f), Some(l)) => format!("  {f}:{l}"),
+        (None, Some(l)) => format!("  markup:{l}"),
+        _ => String::new(),
+    };
+    out.push_str(&format!("{}{} {} id={}{place}\n", "  ".repeat(depth), label(node), bounds(node.get("bounds")), text_of(node.get("nodeId"))));
+    for c in node.get("children").items() {
+        tree_lines(c, depth + 1, out);
+    }
+    // children below the depth asked for are only counted
+    let hidden = node.get("childNodeCount").as_u64().unwrap_or(0);
+    if hidden > 0 && node.get("children").is_null() {
+        out.push_str(&format!("{}... {hidden} inside\n", "  ".repeat(depth + 1)));
+    }
+}
+
+/// The declarations of a style, one per line, marked as an inspector shows them.
+fn style_lines(style: &Json, out: &mut String) {
+    for p in style.get("cssProperties").items() {
+        let flag = |name: &str| p.get(name).as_bool() == Some(true);
+        let mark = if flag("disabled") {
+            "  (off)"
+        } else if flag("overridden") {
+            "  (overridden)"
+        } else {
+            ""
+        };
+        let important = if flag("important") { " !important" } else { "" };
+        let edited = match p.get("originalValue").as_str() {
+            Some(was) => format!("  (edited, was {was})"),
+            None if !p.get("editId").is_null() && !flag("disabled") => "  (added)".to_string(),
+            None => String::new(),
+        };
+        out.push_str(&format!("  {}: {}{important};{mark}{edited}\n", text_of(p.get("name")), text_of(p.get("value"))));
+    }
+}
+
+impl Cli {
+    fn call(&mut self, method: &str, params: Json) -> Result<Json, String> {
+        self.client.call(method, params)
+    }
+
+    /// The id of the first node a target finds.
+    fn node(&mut self, words: &[String]) -> Result<Json, String> {
+        let t = target(words)?;
+        if !t.get("nodeId").is_null() && t.pairs().len() == 1 {
+            return Ok(t.get("nodeId").clone());
+        }
+        let found = self.call("Renderfi.find", t)?;
+        found.get("nodes").items().first().map(|n| n.get("nodeId").clone()).ok_or_else(|| format!("'{}' finds no element", words.join(" ")))
+    }
+
+    fn node_params(&mut self, words: &[String]) -> Result<Json, String> {
+        Ok(Json::obj([("nodeId", self.node(words)?)]))
+    }
+
+    fn run(&mut self, command: &str, args: &[String]) -> Out {
+        let none = Json::Null;
+        let arg = |i: usize, what: &str| args.get(i).map(String::as_str).ok_or_else(|| format!("{command}: {what} is missing (see rf-inspect --help)"));
+        // commands that print the raw answer with --json, or as text
+        let (method, params): (&str, Json) = match command {
+            "info" => ("Inspector.getInfo", none),
+            "tree" => ("DOM.getDocument", Json::obj([("depth", Json::Int(args.first().and_then(|d| d.parse().ok()).unwrap_or(-1)))])),
+            "snapshot" => ("Renderfi.snapshot", if args.is_empty() { none } else { self.node_params(args)? }),
+            "query" => ("Renderfi.find", Json::obj([("selector", Json::Str(args.join(" ")))])),
+            "find" => ("Renderfi.find", target(args)?),
+            "styles" => ("CSS.getMatchedStylesForNode", self.node_params(args)?),
+            "computed" => {
+                // the last word may be a property name
+                let split = if args.len() > 1 && !args[args.len() - 1].contains(['=', '#', '.', ' ']) { args.len() - 1 } else { args.len() };
+                let node = self.node_params(&args[..split])?;
+                let style = self.call("CSS.getComputedStyleForNode", node)?;
+                let wanted = args.get(split);
+                let lines: Vec<String> = style.get("computedStyle").items().iter().filter(|p| wanted.is_none_or(|w| p.get("name").as_str() == Some(w))).map(|p| format!("{}: {}", text_of(p.get("name")), text_of(p.get("value")))).collect();
+                return if self.json { Ok(style.pretty()) } else { Ok(lines.join("\n")) };
+            }
+            "props" => ("Renderfi.getProperties", self.node_params(args)?),
+            "box" => ("DOM.getBoxModel", self.node_params(args)?),
+            "source" => ("DOM.getSource", self.node_params(args)?),
+            "set-style" | "set" => {
+                let n = args.len();
+                if n < 3 {
+                    return Err(format!("{command}: give a target, a name and a value"));
+                }
+                let node = self.node(&args[..n - 2])?;
+                if command == "set" {
+                    ("DOM.setAttributeValue", Json::obj([("nodeId", node), ("name", args[n - 2].as_str().into()), ("value", args[n - 1].as_str().into())]))
+                } else {
+                    ("CSS.setProperty", Json::obj([("styleId", format!("node:{}", text_of(&node)).into()), ("name", args[n - 2].as_str().into()), ("value", args[n - 1].as_str().into())]))
+                }
+            }
+            "set-rule" => ("CSS.setProperty", Json::obj([("styleId", arg(0, "the styleId")?.into()), ("name", arg(1, "the property name")?.into()), ("value", args.get(2..).unwrap_or_default().join(" ").into())])),
+            "toggle" => ("CSS.toggleProperty", Json::obj([("styleId", arg(0, "the styleId")?.into()), ("name", arg(1, "the property name")?.into()), ("disabled", (args.get(2).map(String::as_str) != Some("on")).into())])),
+            "edits" => ("CSS.getEdits", none),
+            "diff" => ("CSS.exportDiff", none),
+            "revert" => match args.first() {
+                Some(id) => ("CSS.revertEdit", Json::obj([("editId", Json::Int(id.parse().map_err(|_| "revert: the edit id is a number")?))])),
+                None => ("CSS.revertAll", none),
+            },
+            "highlight" => ("Overlay.highlightNode", self.node_params(args)?),
+            "unhighlight" => ("Overlay.hideHighlight", none),
+            "click" => ("Renderfi.click", target(args)?),
+            "hover" => ("Renderfi.hover", target(args)?),
+            "scroll" => {
+                let n = args.len().max(1);
+                let mut p = target(&args[..n - 1])?;
+                p.set("deltaY", Json::Num(arg(n - 1, "the amount")?.parse().map_err(|_| "scroll: the amount is a number of pixels")?));
+                ("Renderfi.scroll", p)
+            }
+            "type" => {
+                let mut p = if args.len() > 1 { target(&args[1..])? } else { Json::obj::<&str>([]) };
+                // the element is named by the other keys: `text` is what to type
+                if !p.get("text").is_null() {
+                    return Err("type: name the element by selector, role, id or a node id (text= is what to type)".into());
+                }
+                p.set("text", arg(0, "the text")?);
+                ("Renderfi.type", p)
+            }
+            "press" => ("Renderfi.press", Json::obj([("key", arg(0, "the key")?.into())])),
+            "wait" => {
+                let states = ["visible", "hidden", "attached", "detached"];
+                let mut words = args.to_vec();
+                let timeout = words.last().and_then(|w| w.parse::<i64>().ok()).filter(|_| words.len() > 1);
+                if timeout.is_some() {
+                    words.pop();
+                }
+                let state = words.last().filter(|w| states.contains(&w.as_str()) && words.len() > 1).cloned();
+                if state.is_some() {
+                    words.pop();
+                }
+                let mut p = target(&words)?;
+                if let Some(s) = state {
+                    p.set("state", s);
+                }
+                if let Some(t) = timeout {
+                    p.set("timeout", t);
+                }
+                ("Renderfi.waitFor", p)
+            }
+            "screenshot" => {
+                let file = arg(0, "the file name")?;
+                let params = if args.len() > 1 { self.node_params(&args[1..])? } else { none };
+                let shot = self.call("Page.captureScreenshot", params)?;
+                let png = rf_inspect::base64_decode(shot.get("data").as_str().unwrap_or("")).ok_or("the app sent a picture that cannot be read")?;
+                std::fs::write(file, &png).map_err(|e| format!("{file}: {e}"))?;
+                return Ok(format!("{file}: {}x{} pixels, {} bytes", text_of(shot.get("width")), text_of(shot.get("height")), png.len()));
+            }
+            "methods" => ("Inspector.getMethods", none),
+            "call" => {
+                let params = match args.get(1) {
+                    Some(text) => Json::parse(text).map_err(|e| format!("the parameters are not JSON: {e}"))?,
+                    None => none,
+                };
+                return self.call(arg(0, "the method name")?, params).map(|r| r.pretty());
+            }
+            other => return Err(format!("no command '{other}' (see rf-inspect --help)")),
+        };
+        let result = self.call(method, params)?;
+        if self.json {
+            return Ok(result.pretty());
+        }
+        Ok(match command {
+            "info" => result.pairs().iter().map(|(k, v)| format!("{k}: {}", text_of(v))).collect::<Vec<_>>().join("\n"),
+            "tree" => {
+                let mut out = String::new();
+                tree_lines(result.get("root"), 0, &mut out);
+                out
+            }
+            "snapshot" => text_of(result.get("snapshot")),
+            "query" | "find" => {
+                let lines: Vec<String> = result
+                    .get("nodes")
+                    .items()
+                    .iter()
+                    .map(|n| {
+                        let role = match (n.get("role").as_str().unwrap_or(""), n.get("name").as_str().unwrap_or("")) {
+                            ("", _) => String::new(),
+                            (r, "") => format!("  {r}"),
+                            (r, name) => format!("  {r} {name:?}"),
+                        };
+                        let state = [("visible", "hidden"), ("enabled", "disabled")].iter().filter(|(k, _)| n.get(k).as_bool() == Some(false)).map(|(_, w)| format!(" ({w})")).collect::<String>();
+                        format!("{} {} id={}{role}{state}", text_of(n.get("description")), bounds(n.get("bounds")), text_of(n.get("nodeId")))
+                    })
+                    .collect();
+                if lines.is_empty() { "nothing found".into() } else { lines.join("\n") }
+            }
+            "styles" => {
+                let mut out = String::new();
+                let rule = |r: &Json, out: &mut String| {
+                    let place = match (r.get("sourceURL").as_str(), r.get("line").as_u64(), r.get("styleSheetId").as_str()) {
+                        (Some(f), Some(l), _) => format!("{f}:{l}"),
+                        (None, Some(l), Some(s)) => format!("{s}:{l}"),
+                        (_, _, s) => s.unwrap_or("").to_string(),
+                    };
+                    let media = r.get("media").as_str().map(|m| format!("@media {m} ")).unwrap_or_default();
+                    out.push_str(&format!("{media}{} {{    /* {place}  {} */\n", text_of(r.get("selectorList").get("text")), text_of(r.get("styleId"))));
+                    style_lines(r.get("style"), out);
+                    out.push_str("}\n");
+                };
+                if !result.get("inlineStyle").is_null() {
+                    out.push_str(&format!("element.style {{    /* {} */\n", text_of(result.get("inlineStyle").get("styleId"))));
+                    style_lines(result.get("inlineStyle"), &mut out);
+                    out.push_str("}\n");
+                }
+                // the strongest rule first, as an inspector shows them
+                for r in result.get("matchedCSSRules").items().iter().rev() {
+                    rule(r.get("rule"), &mut out);
+                }
+                for from in result.get("inherited").items() {
+                    out.push_str(&format!("\ninherited from {}\n", text_of(from.get("description"))));
+                    for r in from.get("matchedCSSRules").items().iter().rev() {
+                        rule(r.get("rule"), &mut out);
+                    }
+                }
+                out
+            }
+            "props" => {
+                let lines: Vec<String> = result.get("properties").items().iter().map(|p| format!("{}{} = {}  ({})", if p.get("isSet").as_bool() == Some(true) { "* " } else { "  " }, text_of(p.get("name")), text_of(p.get("value")), text_of(p.get("kind")))).collect();
+                format!("{}{}\n{}\n(* = set on the node)", text_of(result.get("type")), if result.get("native").as_bool() == Some(true) { "  (native widget)" } else { "" }, lines.join("\n"))
+            }
+            "box" => {
+                let m = result.get("model");
+                let quad = |name: &str| {
+                    let q: Vec<f64> = m.get(name).items().iter().filter_map(Json::as_f64).collect();
+                    if q.len() == 8 { format!("{name:8} [{} {} {}x{}]", q[0], q[1], q[4] - q[0], q[5] - q[1]) } else { String::new() }
+                };
+                let widths = |name: &str| m.get(name).items().iter().map(text_of).collect::<Vec<_>>().join(" ");
+                format!("{}\n{}\n{}\n{}\nmargin {}  border {}  padding {}  (top right bottom left)", quad("margin"), quad("border"), quad("padding"), quad("content"), widths("marginWidths"), widths("borderWidths"), widths("paddingWidths"))
+            }
+            "source" => format!("{}:{}:{}", result.get("file").as_str().unwrap_or("markup"), text_of(result.get("line")), text_of(result.get("column"))),
+            "edits" => {
+                let lines: Vec<String> = result
+                    .get("edits")
+                    .items()
+                    .iter()
+                    .map(|e| {
+                        let what = if e.get("disabled").as_bool() == Some(true) { "off".to_string() } else { text_of(e.get("value")) };
+                        let place = e.get("selector").as_str().map(str::to_string).unwrap_or_else(|| format!("node {}", text_of(e.get("nodeId"))));
+                        format!("{}  {place} {{ {}: {what} }}  {}", text_of(e.get("editId")), text_of(e.get("name")), text_of(e.get("styleId")))
+                    })
+                    .collect();
+                if lines.is_empty() { "no live edits".into() } else { lines.join("\n") }
+            }
+            "diff" => text_of(result.get("text")),
+            "methods" => {
+                let line = |m: &Json| format!("{}({})\n    {}", text_of(m.get("name")), text_of(m.get("params")), text_of(m.get("doc")));
+                let methods: Vec<String> = result.get("methods").items().iter().map(line).collect();
+                let events: Vec<String> = result.get("events").items().iter().map(|e| format!("{}\n    {}", text_of(e.get("name")), text_of(e.get("doc")))).collect();
+                format!("{}\n\nevents:\n{}", methods.join("\n"), events.join("\n"))
+            }
+            "click" | "hover" | "scroll" => format!("{command} at ({}, {}) on {}", text_of(result.get("x")), text_of(result.get("y")), text_of(result.get("target"))),
+            "wait" => format!("ok: {} found, id={}", text_of(result.get("count")), text_of(result.get("nodeId"))),
+            "set-style" | "set-rule" | "toggle" if !result.get("editId").is_null() => format!("ok: edit {}", text_of(result.get("editId"))),
+            _ => "ok".into(),
+        })
+    }
+}
+
+/// The app to talk to: the one with the pid or name asked for, or the only one.
+fn pick(apps: Vec<Endpoint>, pid: Option<u32>, app: Option<&str>) -> Result<Endpoint, String> {
+    let listing = |apps: &[Endpoint]| apps.iter().map(|e| format!("  {} {} ({})", e.pid, e.app, e.mode)).collect::<Vec<_>>().join("\n");
+    let matching: Vec<Endpoint> = apps.iter().filter(|e| pid.is_none_or(|p| e.pid == p) && app.is_none_or(|a| e.app.contains(a))).cloned().collect();
+    match matching.len() {
+        1 => Ok(matching.into_iter().next().unwrap()),
+        0 if apps.is_empty() => Err("no app can be inspected. Start one in debug or editor mode (RF_MODE=debug), or with RF_INSPECT=1".into()),
+        0 => Err(format!("no app matches; these run:\n{}", listing(&apps))),
+        _ => Err(format!("several apps run; pick one with --pid or --app:\n{}", listing(&matching))),
+    }
+}
+
+fn main() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let (mut pid, mut app, mut json) = (None, None, false);
+    // options come before the command
+    while args.first().is_some_and(|a| a.starts_with("--")) {
+        let option = args.remove(0);
+        let value = |args: &mut Vec<String>| if args.is_empty() { None } else { Some(args.remove(0)) };
+        match option.as_str() {
+            "--help" => {
+                println!("{HELP}");
+                return ExitCode::SUCCESS;
+            }
+            "--json" => json = true,
+            "--pid" => pid = value(&mut args).and_then(|v| v.parse().ok()),
+            "--app" => app = value(&mut args),
+            other => {
+                eprintln!("rf-inspect: no option '{other}' (see --help)");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let Some(command) = args.first().cloned() else {
+        println!("{HELP}");
+        return ExitCode::from(2);
+    };
+    if command == "help" {
+        println!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    let apps = rf_inspect::list(&rf_inspect::dir());
+    if command == "list" {
+        if json {
+            println!("{}", Json::Arr(apps.iter().map(|e| e.to_json()).collect()).pretty());
+        } else if apps.is_empty() {
+            println!("no app can be inspected (start one with RF_MODE=debug or RF_INSPECT=1)");
+        } else {
+            for e in &apps {
+                println!("{}  {}  {}  {:?}", e.pid, e.app, e.mode, e.address);
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+    let result = pick(apps, pid, app.as_deref()).and_then(|endpoint| {
+        let (client, _) = Client::connect(&endpoint)?;
+        Cli { client, json }.run(&command, &args[1..])
+    });
+    match result {
+        Ok(text) => {
+            println!("{}", text.trim_end());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("rf-inspect: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
