@@ -1,0 +1,9 @@
+shape 5 cmds [1 0 0 1 0 0] fill #ff33aa33
+shape 5 cmds [1 0 0 1 0 0] fill var(--accent, #ffcc0000)
+shape 5 cmds [1 0 0 1 0 0] fill var(--missing, #ff0000cc)
+shape 5 cmds [1 0 0 1 0 0] fill var(--accent)
+--- display list
+path fill #ff33aa33
+path fill #ffe0a000
+path fill #ff0000cc
+path fill #ffe0a000

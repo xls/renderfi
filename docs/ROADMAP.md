@@ -188,7 +188,7 @@ and the generated bindings must make adding one a pure extension.
 | Markup hot reload that keeps node ids (review 14) | planned |
 | Animation control and finished events (review 16) | planned |
 | Reads from other threads through a frame snapshot (review 19) | planned |
-| SVG gaps: clipPath, style, text, inline svg (review 21) | later |
+| SVG gaps (review 21, docs/reviews/2026-11-28-svg-gaps.md): clipPath, mask, `<style>`, filters on the effect layers, patterns, markers, embedded images, text, CSS variables from the node; open: SVG written inline in markup, SMIL | done |
 | Thumbnail grid with a decode budget (review 22) | later |
 | `dist` build profile for shipping (review 15) | done |
 | Cargo features for slim builds: core switches, widget groups, image decoders, tools, a slim C library; `scripts/check_features.sh`; a game HUD example on the core alone | done |

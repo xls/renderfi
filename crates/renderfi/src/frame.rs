@@ -4360,6 +4360,9 @@ impl FrameState {
             } else if !self.image_nodes.is_empty() {
                 self.image_nodes.remove(&id);
             }
+            if let (Some(Graphic::Vector(v)), Some(set)) = (&image, &font_set) {
+                v.prepare_text(fonts, set);
+            }
             // a field scrolls over its text (plus room for the caret)
             nl.content_size = match &field {
                 Some(b) => (rect.width - content.width + b.width + 2.0, rect.height - content.height + b.height),
@@ -5010,7 +5013,13 @@ impl FrameState {
                         let c = l.content;
                         let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
                         match img {
-                            Graphic::Vector(v) => v.draw(&mut dl, content, l.style.text.color, op),
+                            Graphic::Vector(v) => {
+                                // `var()` in the SVG reads the node's custom properties
+                                let vars = self.vars_of(id);
+                                let var = |name: &str| vars.and_then(|v| v.get(name)).map(|s| s.to_string());
+                                let env = rf_render::svg::DrawEnv { current_color: l.style.text.color, opacity: op, var: &var };
+                                v.draw_env(&mut dl, content, &env);
+                            }
                             Graphic::Pixels(p) => {
                                 // the newest pixels (an image can change without a new layout)
                                 kept.shows_outside(id);

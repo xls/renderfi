@@ -1,0 +1,7 @@
+shape 5 cmds [1 0 0 1 0 0] fill #ff19a1e6
+shape 5 cmds [1 0 0 1 0 0] fill #99f2590d
+shape 5 cmds [1 0 0 1 0 0] fill #ff663399
+--- display list
+path fill #ff19a1e6
+path fill #99f2590d
+path fill #ff663399

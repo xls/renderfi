@@ -8,8 +8,8 @@ fn near_all(a: &[f32], b: &[f32]) -> bool {
 }
 fn one(src: &str) -> Item {
     let s = parse(src).unwrap();
-    assert_eq!(s.items.len(), 1, "{:?}", s.items);
-    s.items.into_iter().next().unwrap()
+    assert_eq!(s.flat_items().len(), 1, "{:?}", s.flat_items());
+    s.flat_items().into_iter().next().unwrap()
 }
 
 // ---- path parsing ----
@@ -366,7 +366,7 @@ fn rect_auto_radius_rules() {
 #[test]
 fn rect_invalid_sizes_are_skipped() {
     let s = parse(r#"<svg><rect width="0" height="5"/><rect height="5"/><rect width="-1" height="5"/></svg>"#).unwrap();
-    assert!(s.items.is_empty());
+    assert!(s.flat_items().is_empty());
 }
 
 #[test]
@@ -387,7 +387,7 @@ fn circle_ellipse_line_poly() {
     let it = one(r#"<svg><polygon points="0 0 10 0 10 10"/></svg>"#);
     assert_eq!(it.path.last(), Some(&PathCmd::Close));
     let s = parse(r#"<svg><circle r="0"/><polygon points="1 1"/></svg>"#).unwrap();
-    assert!(s.items.is_empty());
+    assert!(s.flat_items().is_empty());
 }
 
 #[test]
@@ -448,10 +448,10 @@ fn opacity_is_not_inherited_but_multiplies() {
 #[test]
 fn display_none_and_visibility() {
     let s = parse(r#"<svg><g display="none"><rect width="1" height="1"/></g><rect width="1" height="1" style="display:none"/><rect width="1" height="1" visibility="hidden"/></svg>"#).unwrap();
-    assert!(s.items.is_empty());
+    assert!(s.flat_items().is_empty());
     // Visibility is inherited and can be turned on again.
     let s = parse(r#"<svg><g visibility="hidden"><rect width="1" height="1"/><rect width="1" height="1" visibility="visible"/></g></svg>"#).unwrap();
-    assert_eq!(s.items.len(), 1);
+    assert_eq!(s.flat_items().len(), 1);
 }
 
 #[test]
@@ -468,7 +468,7 @@ fn zero_stroke_width_and_none() {
         .as_str());
     assert!(it.stroke.is_none());
     let s = parse(r#"<svg><rect width="1" height="1" fill="none"/></svg>"#).unwrap();
-    assert!(s.items.is_empty());
+    assert!(s.flat_items().is_empty());
 }
 
 #[test]
@@ -641,7 +641,7 @@ fn gradient_href_inherits_stops_and_attributes() {
     }
     // Plain `href` works too, and a cycle does not hang.
     let s = parse(r##"<svg><linearGradient id="a" href="#b"/><linearGradient id="b" href="#a"/><rect width="1" height="1" fill="url(#a) red"/></svg>"##).unwrap();
-    assert_eq!(s.items[0].fill, Some(Paint::Color(0xffff0000)));
+    assert_eq!(s.flat_items()[0].fill, Some(Paint::Color(0xffff0000)));
 }
 
 #[test]
@@ -653,7 +653,7 @@ fn gradient_edge_cases() {
     let it = one(r##"<svg><rect width="1" height="1" fill="url(#nope) blue"/></svg>"##);
     assert_eq!(it.fill, Some(Paint::Color(0xff0000ff)));
     let s = parse(r##"<svg><rect width="1" height="1" fill="url(#nope)"/></svg>"##).unwrap();
-    assert!(s.items.is_empty());
+    assert!(s.flat_items().is_empty());
     // Offsets never go backwards.
     let it = one(r##"<svg><linearGradient id="g"><stop offset=".8" stop-color="red"/><stop offset=".2" stop-color="blue"/></linearGradient><rect width="1" height="1" fill="url(#g)"/></svg>"##);
     if let Some(Paint::Linear { stops, .. }) = it.fill {
@@ -675,7 +675,7 @@ fn gradient_on_stroke_uses_the_bbox_too() {
     }
     // A flat path has an empty bbox, so there is nothing to paint.
     let s = parse(r##"<svg><linearGradient id="g"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient><path d="M10 10 L30 10" fill="none" stroke="url(#g)"/></svg>"##).unwrap();
-    assert!(s.items.is_empty());
+    assert!(s.flat_items().is_empty());
 }
 
 // ---- use / defs ----
@@ -687,33 +687,33 @@ fn defs_are_not_drawn_but_use_draws_them() {
         <use href="#r" x="5" y="6"/><use xlink:href="#r" transform="translate(1 1)" fill="blue"/></svg>"##,
     )
     .unwrap();
-    assert_eq!(s.items.len(), 2);
-    assert!(near_all(&s.items[0].transform, &[1.0, 0.0, 0.0, 1.0, 5.0, 6.0]));
-    assert!(near_all(&s.items[1].transform, &[1.0, 0.0, 0.0, 1.0, 1.0, 1.0]));
+    assert_eq!(s.flat_items().len(), 2);
+    assert!(near_all(&s.flat_items()[0].transform, &[1.0, 0.0, 0.0, 1.0, 5.0, 6.0]));
+    assert!(near_all(&s.flat_items()[1].transform, &[1.0, 0.0, 0.0, 1.0, 1.0, 1.0]));
     // The target has its own fill, so the use's fill does not override it.
-    assert_eq!(s.items[1].fill, Some(Paint::Color(0xffff0000)));
+    assert_eq!(s.flat_items()[1].fill, Some(Paint::Color(0xffff0000)));
 }
 
 #[test]
 fn use_passes_style_down() {
     let s = parse(r##"<svg><defs><path id="p" d="M0 0L1 1"/></defs><use href="#p" fill="blue" opacity=".5"/></svg>"##).unwrap();
-    assert_eq!(s.items[0].fill, Some(Paint::Color(0xff0000ff)));
-    assert_eq!(s.items[0].opacity, 0.5);
+    assert_eq!(s.flat_items()[0].fill, Some(Paint::Color(0xff0000ff)));
+    assert_eq!(s.flat_items()[0].opacity, 0.5);
 }
 
 #[test]
 fn use_of_group_and_symbol() {
     let s = parse(r##"<svg><defs><g id="g"><rect width="1" height="1"/><rect width="2" height="2"/></g><symbol id="s"><circle r="1"/></symbol></defs><use href="#g" x="3"/><use href="#s"/></svg>"##).unwrap();
-    assert_eq!(s.items.len(), 3);
-    assert_eq!(s.items[0].transform[4], 3.0);
+    assert_eq!(s.flat_items().len(), 3);
+    assert_eq!(s.flat_items()[0].transform[4], 3.0);
 }
 
 #[test]
 fn use_loops_terminate() {
     let s = parse(r##"<svg><g id="a"><use href="#a"/><use href="#a"/></g><use href="#a"/></svg>"##).unwrap();
-    assert!(s.items.is_empty());
+    assert!(s.flat_items().is_empty());
     let s = parse(r##"<svg><use href="#missing"/><use/></svg>"##).unwrap();
-    assert!(s.items.is_empty());
+    assert!(s.flat_items().is_empty());
 }
 
 #[test]
@@ -724,7 +724,7 @@ fn skipped_elements() {
         <pattern><rect width="1" height="1"/></pattern></svg>"##,
     )
     .unwrap();
-    assert!(s.items.is_empty());
+    assert!(s.flat_items().is_empty());
 }
 
 #[test]
@@ -792,7 +792,7 @@ fn deep_nesting_is_an_error_not_a_crash() {
     let src = "<g>".repeat(5000);
     assert!(parse(&format!("<svg>{src}")).is_err());
     let ok = format!("<svg>{}<rect width=\"1\" height=\"1\"/>{}</svg>", "<g>".repeat(100), "</g>".repeat(100));
-    assert_eq!(parse(&ok).unwrap().items.len(), 1);
+    assert_eq!(parse(&ok).unwrap().flat_items().len(), 1);
 }
 
 // ---- real-world icons ----
@@ -805,8 +805,8 @@ fn icon(body: &str) -> Svg {
 
 fn check_stroke_icon(s: &Svg, n: usize) {
     assert_eq!((s.width, s.height), (24.0, 24.0));
-    assert_eq!(s.items.len(), n);
-    for it in &s.items {
+    assert_eq!(s.flat_items().len(), n);
+    for it in &s.flat_items() {
         assert!(it.fill.is_none());
         let st = it.stroke.as_ref().unwrap();
         assert_eq!(st.paint, Paint::CurrentColor);
@@ -822,7 +822,7 @@ fn icon_check() {
     let s = icon(r#"<path d="M20 6 9 17l-5-5"/>"#);
     check_stroke_icon(&s, 1);
     assert_eq!(
-        s.items[0].path,
+        s.flat_items()[0].path,
         vec![PathCmd::MoveTo(20.0, 6.0), PathCmd::LineTo(9.0, 17.0), PathCmd::LineTo(4.0, 12.0)]
     );
 }
@@ -831,7 +831,7 @@ fn icon_check() {
 fn icon_search() {
     let s = icon(r#"<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>"#);
     check_stroke_icon(&s, 2);
-    assert_eq!(s.items[1].path[1], PathCmd::LineTo(16.7, 16.7));
+    assert_eq!(s.flat_items()[1].path[1], PathCmd::LineTo(16.7, 16.7));
 }
 
 #[test]
@@ -851,7 +851,7 @@ fn icon_with_arcs_and_rect() {
     );
     check_stroke_icon(&s, 2);
     // The lock shackle: arc from (7,7) to (17,7), radius 5 => two cubics.
-    let p = &s.items[1].path;
+    let p = &s.flat_items()[1].path;
     assert_eq!(p[1], PathCmd::LineTo(7.0, 7.0));
     let (x, y) = last_point(&p[..4]);
     assert!(near(x, 17.0) && near(y, 7.0));
@@ -867,15 +867,15 @@ fn icon_heart_with_scaling() {
     ))
     .unwrap();
     assert_eq!((s.width, s.height), (48.0, 48.0));
-    assert_eq!(s.items[0].transform, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
-    assert_eq!(s.items[0].path.last(), Some(&PathCmd::Close));
+    assert_eq!(s.flat_items()[0].transform, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
+    assert_eq!(s.flat_items()[0].path.last(), Some(&PathCmd::Close));
 }
 
 #[test]
 fn material_style_filled_icon() {
     let s = parse(r#"<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>"#).unwrap();
-    assert_eq!(s.items.len(), 1);
-    assert_eq!(s.items[0].fill, Some(Paint::Color(0xff000000)));
+    assert_eq!(s.flat_items().len(), 1);
+    assert_eq!(s.flat_items()[0].fill, Some(Paint::Color(0xff000000)));
 }
 
 // ---- never panic ----
@@ -970,7 +970,10 @@ fn use_cannot_multiply_a_long_path_without_end() {
     let src = format!(r##"<svg width="50" height="50"><defs><path id="p" d="M0 0 {d}" stroke="red"/>{}{}{}</defs>{}</svg>"##, tens("a", "p"), tens("b", "a"), tens("c", "b"), tens("e", "c"));
     let started = std::time::Instant::now();
     let svg = crate::parse(&src).unwrap();
-    let commands: usize = svg.items.iter().map(|i| i.path.len()).sum();
+    let commands: usize = svg.flat_items().iter().map(|i| i.path.len()).sum();
     assert!(commands <= 2_100_000, "{commands} path commands");
     assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
 }
+
+// The features after the first subset: tests/features.rs.
+mod features;

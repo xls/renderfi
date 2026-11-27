@@ -1,0 +1,5 @@
+image 75 bytes [4 4 40 20] align None slice false
+image 75 bytes [4 28 40 16] align Some((0.5, 0.5)) slice false
+--- display list
+image
+image

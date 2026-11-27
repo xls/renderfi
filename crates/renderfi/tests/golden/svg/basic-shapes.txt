@@ -1,0 +1,13 @@
+shape 10 cmds [1 0 0 1 0 0] fill #ff33aa77
+shape 6 cmds [1 0 0 1 0 0] fill #ffee8833
+shape 6 cmds [1 0 0 1 0 0] fill #ff3388ee
+shape 2 cmds [1 0 0 1 0 0] stroke #ff222222 3
+shape 4 cmds [1 0 0 1 0 0] stroke #ffaa33aa 2
+shape 4 cmds [1 0 0 1 0 0] fill #ffeeaa33
+--- display list
+path fill #ff33aa77
+path fill #ffee8833
+path fill #ff3388ee
+path stroke #ff222222 3
+path stroke #ffaa33aa 2
+path fill #ffeeaa33

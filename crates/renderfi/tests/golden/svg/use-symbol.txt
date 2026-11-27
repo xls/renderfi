@@ -1,0 +1,9 @@
+shape 11 cmds [2 0 0 2 2 2] fill #ffdd9900
+shape 11 cmds [1 0 0 1 31 2] fill #ff0099dd
+shape 5 cmds [1 0 0 1 4 32] fill #ff555555
+shape 5 cmds [1 0 0 1 4 32] fill #ff555555
+--- display list
+path fill #ffdd9900
+path fill #ff0099dd
+path fill #ff555555
+path fill #ff555555
