@@ -213,6 +213,30 @@ fn snapshots_and_requests_without_a_bus() {
     assert!(changes.iter().any(|c| matches!(c, rf_access::Change::Focus { .. })), "{changes:?}");
 }
 
+#[test]
+fn scroll_bars_have_a_value_that_a_screen_reader_sets() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box id="list" style="flex-direction: column; width: 100; height: 100; overflow: scroll">
+      <box style="height: 300; flex-shrink: 0"/>
+    </box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let list = ui.find("list").unwrap();
+    let s = rf_access::Snapshot::capture(&ui).unwrap();
+    let id = AccessId { node: list, part: renderfi::scrollbar::ACCESS_VERTICAL };
+    let bar = s.get(id).expect("the scroll bar is an object");
+    assert_eq!((bar.role.as_str(), bar.vertical), ("scrollbar", true));
+    let r = bar.range.unwrap();
+    assert_eq!((r.value, r.min, r.max), (0.0, 0.0, 200.0));
+    // SetCurrentValue scrolls
+    rf_access::apply(&mut ui, rf_access::Request::SetValue(id, 120.0));
+    assert_eq!(ui.scroll_offset(list), (0.0, 120.0));
+    ui.update(300.0, 200.0);
+    let s2 = rf_access::Snapshot::capture(&ui).unwrap();
+    assert_eq!(s2.get(id).unwrap().range.unwrap().value, 120.0);
+    assert!(rf_access::diff(&s, &s2).iter().any(|c| matches!(c, rf_access::Change::Value(_))), "the new value is announced");
+}
+
 /// The client side Orca uses (libatspi, through Python), walking the tree
 /// and pressing a button. Prints one line per object, then the action.
 const LIBATSPI_WALK: &str = r#"

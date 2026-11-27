@@ -332,6 +332,13 @@ impl Ui {
         self.set_scroll_config(config);
     }
 
+    /// Follow the system's scroll bar setting
+    /// (`rf_platform::Appearance::scroll_jump`): a click on a scroll bar's
+    /// track jumps there instead of paging. rf-app's `AppWindow` sets it.
+    pub fn set_jump_to_click(&mut self, jump: bool) {
+        self.input.physics.config.jump_to_click = jump;
+    }
+
     /// True when the user asked for less motion ([`Ui::set_reduced_motion`]).
     /// Widgets that animate from code then jump to the end.
     pub fn reduced_motion(&self) -> bool {
