@@ -198,9 +198,7 @@ An **overlay** is 2D drawing over the picture: the gizmo, the rubber band of a b
                 p.stroke(poly(&pts, true), 0xFF4A_8CFF, 1.0);
             }
             _ => {
-                if self.fly.is_none()
-                    && let Some(g) = self.gizmo(cx)
-                {
+                if let Some(g) = self.shown_gizmo(cx) {
                     g.paint(p, &cam, self.hot);
                 }
             }

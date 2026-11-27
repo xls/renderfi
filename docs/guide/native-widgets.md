@@ -458,24 +458,28 @@ To the node tree a native widget is one node. So the inspector, `rf-inspect` and
 By default the parts are the nodes of `access`, so a widget that serves screen readers can be inspected at once. A widget can describe more, and make some properties editable:
 
 ```rust
-use renderfi::native::{InspectBuilder, NativeWidget, Painter, PartPath, Rect, WidgetCx};
-use renderfi::Value;
+// from: crates/renderfi/examples/guide_native.rs#parts
+use renderfi::native::{InspectBuilder, PartPath};
 
 struct Mixer {
     levels: Vec<f64>,
 }
 
 impl NativeWidget for Mixer {
-    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) { /* the faders */ }
+    fn paint(&mut self, _cx: &mut WidgetCx, p: &mut Painter) {
+        for (i, level) in self.levels.iter().enumerate() {
+            p.rect(Rect::new(i as f32 * 40.0, (1.0 - *level as f32) * 110.0, 32.0, 10.0), 0xFF80_8080);
+        }
+    }
 
     // Called only when a tool asks. Describe what is in view.
     fn inspect(&self, _cx: &WidgetCx, b: &mut InspectBuilder) {
         for (i, level) in self.levels.iter().enumerate() {
             b.begin("fader", i, Rect::new(i as f32 * 40.0, 0.0, 32.0, 120.0)); // kind, id, local rect
             b.label(&format!("Channel {}", i + 1));
-            b.edit("level", *level);               // a tool can change it
-            b.prop("peak", *level * 1.2);          // a tool can only read it
-            b.var("--mixer-fader");                // the CSS variable that styles it
+            b.edit("level", *level); // a tool can change it
+            b.prop("peak", *level * 1.2); // a tool can only read it
+            b.var("--mixer-fader"); // the CSS variable that styles it
             b.begin("thumb", "", Rect::new(i as f32 * 40.0, (1.0 - *level as f32) * 110.0, 32.0, 10.0));
             b.end();
             b.end();
@@ -491,6 +495,20 @@ impl NativeWidget for Mixer {
         cx.request_repaint();
         Ok(())
     }
+}
+
+/// A tool reads the faders and moves one, as the inspector does.
+pub fn mixer_parts() -> Vec<String> {
+    let mut ui = Ui::new();
+    ui.register_native("mixer", "box", vec![], &[], |_| Box::new(Mixer { levels: vec![0.5, 0.25] })).expect("mixer");
+    let root = ui.load_markup(r#"<box style="padding: 10"><mixer id="m" style="width: 80; height: 120"/></box>"#).expect("markup");
+    ui.set_root(root).expect("root");
+    ui.update(200.0, 160.0);
+    let m = ui.find("m").expect("the mixer");
+    let found = ui.select_parts("#m >> fader[level>0.3]").expect("selector");
+    assert_eq!(found, vec![(m, "fader:0".to_string())]);
+    ui.set_part_property(m, "fader:1", "level", Value::from("0.8")).expect("a change through the widget");
+    ui.take_actions().iter().map(|a| format!("{} {}", a.name, a.payload.as_str().unwrap_or(""))).collect()
 }
 ```
 
