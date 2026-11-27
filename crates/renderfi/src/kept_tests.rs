@@ -216,7 +216,7 @@ fn kept_pieces_match_a_list_made_from_nothing() {
             lists += 1;
         }
     }
-    assert!(pieces > 2 * lists, "the lists must be made of pieces ({pieces} in {lists} lists)");
+    assert!(pieces > lists, "the lists must be made of pieces ({pieces} in {lists} lists)");
 }
 
 /// A change in one row of a big list records that row and the path to the
@@ -246,14 +246,19 @@ fn a_new_list_records_what_changed() {
     ui.set_style(cells[12 * 40 + 3], "color: #ff0000").unwrap();
     ui.update(800.0, 2000.0);
     let after = lists(&mut ui);
-    let same = before.iter().zip(&after).filter(|(a, b)| std::sync::Arc::ptr_eq(a, b)).count();
-    assert_eq!(same, 99, "only the changed row is recorded again");
-    assert!(!std::sync::Arc::ptr_eq(&before[40], &after[40]));
+    let is_old = |l: &std::sync::Arc<DisplayList>| before.iter().any(|b| std::sync::Arc::ptr_eq(b, l));
+    // the changed row is recorded again, into the frame's own list: what
+    // changed once will likely change again
+    assert_eq!(after.len(), 99);
+    assert!(after.iter().all(is_old), "the other rows keep their pieces");
+    assert_eq!(ui.frame.stats.commands, 100 * 13);
     check(&mut ui, "after a color change");
 
-    // hover and a scroll offset elsewhere: nothing of the rows is recorded
-    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    // the next list, with a change elsewhere: the row gets a piece again
+    ui.set_style(root, "background-color: #101010").unwrap();
     ui.update(800.0, 2000.0);
-    let hovered = lists(&mut ui);
-    assert_eq!(after.iter().zip(&hovered).filter(|(a, b)| std::sync::Arc::ptr_eq(a, b)).count(), 100);
+    let later = lists(&mut ui);
+    assert_eq!(later.len(), 100);
+    assert_eq!(later.iter().filter(|l| is_old(l)).count(), 99);
+    check(&mut ui, "after a change of the root");
 }

@@ -27,6 +27,7 @@
 //! The shaders are `shaders/ui.vert` and `shaders/ui.frag`, compiled to SPIR-V
 //! by `scripts/compile_shaders.sh`. The `.spv` files are checked in.
 
+mod drivers;
 mod gpu;
 mod loader;
 mod swapchain;

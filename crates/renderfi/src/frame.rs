@@ -2712,6 +2712,10 @@ impl FrameState {
         let viewport_units = !same_size && self.units_used & rf_core::LenEnv::VIEWPORT != 0;
         let all = fresh || self.restyle || media != self.media || viewport_units;
         if all {
+            // every node is styled again: no piece of the display list holds
+            self.kept.drop_all();
+        }
+        if all {
             // what the styles use is found again
             self.units_used = 0;
             // (a type may have been made again with other defaults)
@@ -3671,8 +3675,15 @@ impl FrameState {
                     continue;
                 }
                 let mut leave = if pass { PASS } else { 0 };
-                // what a kept piece of this node depends on, and where it starts
-                let (start, off_above, snapping_above) = (dl.cmds.len(), off, snapping);
+                // A node entered in tree order may become a kept piece: its
+                // commands and the ones of its subtree, up to `Kept::close`.
+                // (The root's commands are the frame's list itself; a lifted
+                // node is part of the piece of its layer's node; a node that
+                // changed for this list will likely change for the next.)
+                let piece = keep && !pass && id != root && !kept.changed(id) && !(layered && self.lifted.contains(&id));
+                if piece {
+                    kept.open(&dl, id, parent_opacity, off, snapping);
+                }
                 if !self.sticky.is_empty() && self.sticky.contains(&id) {
                     off = self.sticky_off(ctx, scroll, id, l, off);
                 }
@@ -3767,16 +3778,12 @@ impl FrameState {
                         child_off = (off.0 + s.0, off.1 + s.1);
                     }
                 }
-                // A node entered in tree order may become a kept piece (the
-                // root's commands are the frame's list itself).
-                let entered = leave & !POPS == 0;
-                let piece = keep && entered && id != root && !(layered && self.lifted.contains(&id));
-                if piece && leave == 0 && ctx.node(id).is_none_or(|n| n.children.is_empty()) && !(layered && self.layers.contains_key(&id)) {
-                    kept.leaf(&mut dl, id, start, parent_opacity, off_above, snapping_above);
-                    continue;
-                }
                 if piece {
-                    kept.open(id, start, parent_opacity, off_above, snapping_above);
+                    // nothing comes after its own commands: the piece ends here
+                    if leave == 0 && ctx.node(id).is_none_or(|n| n.children.is_empty()) && !(layered && self.layers.contains_key(&id)) {
+                        kept.close(&mut dl);
+                        continue;
+                    }
                     leave |= CLOSE_KEPT;
                 }
                 if leave & (POPS | CLOSE_KEPT) != 0 {

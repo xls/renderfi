@@ -50,8 +50,9 @@ pub(crate) struct Kept {
     pieces: Vec<Option<Piece>>,
     /// Nodes that changed since the last list.
     touched: Vec<NodeId>,
-    /// Per node index: the round (`round`) in which the pieces of the node
-    /// and of every node above it were dropped.
+    /// Per node index: the round (`round`, one per list) in which the node
+    /// last changed: its piece and the ones of every node above it were
+    /// dropped, or its piece was made for other values from above.
     dropped_at: Vec<u32>,
     round: u32,
     /// Nothing kept holds (set by changes whose reach is unknown).
@@ -71,6 +72,9 @@ pub(crate) struct Kept {
     nested: usize,
     /// Open subtrees of the list being built (see `open`).
     open: Vec<Open>,
+    /// Most nodes changed for the list being built: every node counts as
+    /// changed (see `changed`).
+    most_changed: bool,
     /// Tests make pieces of smaller subtrees: 0 stands for `MIN_WEIGHT`.
     min_weight: usize,
 }
@@ -105,7 +109,9 @@ impl Kept {
     /// `node` shows something else now.
     #[inline]
     pub(crate) fn touch(&mut self, node: NodeId) {
-        self.touched.push(node);
+        if !self.all {
+            self.touched.push(node);
+        }
     }
 
     /// No piece holds any more.
@@ -137,6 +143,17 @@ impl Kept {
         let recorded = std::mem::take(&mut self.always);
         self.nested = 0;
         self.open.clear();
+        // a new round: no node has changed for this list so far
+        self.most_changed = false;
+        let cap = ctx.tree().capacity();
+        if self.dropped_at.len() < cap {
+            self.dropped_at.resize(cap, 0);
+        }
+        self.round = self.round.wrapping_add(1);
+        if self.round == 0 {
+            self.dropped_at.fill(0);
+            self.round = 1;
+        }
         if self.all || !fresh {
             self.all = false;
             self.pieces.clear();
@@ -174,14 +191,15 @@ impl Kept {
         if self.touched.is_empty() {
             return;
         }
-        let cap = ctx.tree().capacity();
-        if self.dropped_at.len() < cap {
-            self.dropped_at.resize(cap, 0);
-        }
-        self.round = self.round.wrapping_add(1);
-        if self.round == 0 {
-            self.dropped_at.fill(0);
-            self.round = 1;
+        // A big part of the tree changed (a terminal that scrolls, a list
+        // that flings): nothing is worth keeping, now or for the next list,
+        // and finding the pieces to drop would cost more than it saves.
+        // (Tests that ask for small pieces want them in every case.)
+        if self.touched.len() * 2 > ctx.tree().len() && self.min_weight == 0 {
+            self.pieces.clear();
+            self.touched.clear();
+            self.most_changed = true;
+            return;
         }
         for k in 0..self.touched.len() {
             let mut at = Some(self.touched[k]);
@@ -205,38 +223,43 @@ impl Kept {
     /// The kept piece of `node` for these values from above, as a command.
     #[inline]
     pub(crate) fn reuse(&mut self, node: NodeId, opacity: f32, off: (f32, f32), snapping: bool) -> Option<Cmd> {
-        let p = self.pieces.get(node.index()?)?.as_ref()?;
+        let i = node.index()?;
+        let p = self.pieces.get(i)?.as_ref()?;
         if p.id != node || p.opacity.to_bits() != opacity.to_bits() || (p.off.0.to_bits(), p.off.1.to_bits()) != (off.0.to_bits(), off.1.to_bits()) || p.snapping != snapping {
+            // made for other values (the node scrolls, or fades with a node
+            // above): it changed, see `changed`
+            self.pieces[i] = None;
+            if let Some(r) = self.dropped_at.get_mut(i) {
+                *r = self.round;
+            }
             return None;
         }
         self.nested += p.total - 1;
         Some(Cmd::List { list: p.list.clone(), offset: (0.0, 0.0) })
     }
 
-    /// The commands of `node` and its subtree start at `start`; `close`
+    /// True when `node`, or a node below it, changed for the list being
+    /// built, or when it moved (its piece was made for another offset).
+    /// Such a node gets no piece now: what changed once (a row being typed
+    /// in, a playhead, a list that scrolls) mostly changes again for the
+    /// next list, and a piece that is never used again only costs. Its commands go into the list around it; it gets a piece
+    /// with the first list it did not change for.
+    #[inline]
+    pub(crate) fn changed(&self, node: NodeId) -> bool {
+        self.most_changed || node.index().and_then(|i| self.dropped_at.get(i)) == Some(&self.round)
+    }
+
+    /// The commands of `node` and its subtree come next in `dl`; `close`
     /// ends them. Subtrees nest.
     #[inline]
-    pub(crate) fn open(&mut self, node: NodeId, start: usize, opacity: f32, off: (f32, f32), snapping: bool) {
-        self.open.push(Open { id: node, start, nested: self.nested, opacity, off, snapping });
+    pub(crate) fn open(&mut self, dl: &DisplayList, node: NodeId, opacity: f32, off: (f32, f32), snapping: bool) {
+        self.open.push(Open { id: node, start: dl.cmds.len(), nested: self.nested, opacity, off, snapping });
     }
 
     /// The subtree opened last is recorded: make it a piece if it is big
     /// enough.
-    #[inline]
     pub(crate) fn close(&mut self, dl: &mut DisplayList) {
         let Some(o) = self.open.pop() else { return };
-        self.finish(dl, o);
-    }
-
-    /// `open` and `close` in one, for a node with nothing below it.
-    #[inline]
-    pub(crate) fn leaf(&mut self, dl: &mut DisplayList, node: NodeId, start: usize, opacity: f32, off: (f32, f32), snapping: bool) {
-        if dl.cmds.len() > start {
-            self.finish(dl, Open { id: node, start, nested: self.nested, opacity, off, snapping });
-        }
-    }
-
-    fn finish(&mut self, dl: &mut DisplayList, o: Open) {
         let Some(i) = o.id.index() else { return };
         let min = if self.min_weight == 0 { MIN_WEIGHT } else { self.min_weight };
         if weight(&dl.cmds[o.start..], min) < min {
