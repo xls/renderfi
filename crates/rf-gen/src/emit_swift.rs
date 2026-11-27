@@ -258,7 +258,9 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
             if raw.ends_with('?') {
                 return None; // handles of callbacks (rfWidgetLayoutText): use the C function
             }
-            a.pre.push(format!("var {local} = {raw}()"));
+            // a C enum comes into Swift without an empty init: start at 0
+            let init = if is_enum(spec, &p.ty.base) { format!("{raw}(rawValue: 0)") } else { format!("{raw}()") };
+            a.pre.push(format!("var {local} = {init}"));
             if let Some(st) = stype_of(spec, &p.ty.base) {
                 a.pre.push(format!("{local}.sType = {st}"));
             }

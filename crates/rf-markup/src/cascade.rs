@@ -150,7 +150,9 @@ impl Index {
         for &e in list {
             let entry = &self.entries[e as usize];
             let rule = &self.rules[entry.rule as usize];
-            if rule.media.is_none_or(|m| m.matches(viewport)) && matches(&entry.selector, el, Some(rule.scope)) {
+            if rule.media.is_none_or(|m| m.matches(viewport))
+                && (matches(&entry.selector, el, Some(rule.scope)) || (rule.scope == 0 && el.outer_rules() && matches(&entry.selector, el, None)))
+            {
                 out.push((entry.key, entry.rule));
             }
         }

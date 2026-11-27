@@ -1,0 +1,903 @@
+//! Documents that are not trusted: markup from a server, from a user, from
+//! a plugin. The app loads such a document into a container node with a
+//! [`DocumentPolicy`], and the document then lives in a sandbox:
+//!
+//! - **Contained.** It paints and takes the pointer only inside the box of
+//!   its container, whatever its styles say. Popups of widgets stay inside
+//!   too, unless the policy allows them out. An optional badge marks it.
+//! - **Elements.** Built-in elements only, plus the ones the policy lists.
+//!   No `<component>` definitions, no `modal`.
+//! - **Files.** With an [`OriginPolicy`], includes, stylesheets and images
+//!   come only from the allowed origins and schemes, never from local
+//!   files, and never from this computer or the local network.
+//! - **Actions.** Only the listed action names reach the app, with their
+//!   payload kind checked. The others are dropped and logged
+//!   ([`Ui::take_blocked_actions`], and a warning).
+//! - **Limits.** Nodes, depth, includes, CSS bytes, selector length, image
+//!   pixels and decoded bytes are limited while parsing and decoding.
+//! - **Style.** Its CSS styles only its own nodes (the scope scheme of
+//!   components: the container is the host). The app's CSS reaches in only
+//!   when the policy says so.
+//! - **Data.** Bindings (`{path}`) only to the listed data paths.
+//!
+//! Markup loaded the usual way (`load_markup`, `load_markup_file`) is the
+//! app's own and trusted: nothing here runs for it. Every hook starts with
+//! a check that is false while no document is loaded.
+//!
+//! See docs/security.md for the threat model.
+
+use crate::assets::{FetchCheck, is_url, normalize_path};
+use crate::input::Action;
+use crate::{NodeId, Ui, Value};
+use rf_markup::{AttrMatch, Stylesheet};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Style scopes of documents start here, above every type id (the scopes
+/// of components).
+pub(crate) const DOC_SCOPE_BASE: u32 = 0x8000_0000;
+
+/// What a document that is not trusted may do. `DocumentPolicy::default()`
+/// allows the least; widen it field by field.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DocumentPolicy {
+    /// Element names allowed besides the built-in ones (`box`, `text`,
+    /// `image`, `svg`, `input`...): native widgets and components of the
+    /// app. Each one runs app code with attributes the document chooses.
+    pub elements: Vec<String>,
+    /// Popups of widgets in the document (menus, lists) may leave the
+    /// container. False: they are made inside it and are cut at its edge.
+    pub popups: bool,
+    /// A frame around the container with this label (for example "Remote
+    /// content"), drawn over the document: it cannot hide or copy it away.
+    pub badge: Option<String>,
+    /// Where files may come from. None: the rules of all markup (a remote
+    /// file loads only from its own origin). Set it for remote documents.
+    pub origins: Option<OriginPolicy>,
+    /// The actions that reach the app. All others are dropped and logged.
+    pub actions: Vec<ActionRule>,
+    /// Data paths the document may bind to (`{user.name}`, `<repeat
+    /// each={items}>`): a path, or a prefix of it up to a dot. Empty: none.
+    pub data: Vec<String>,
+    pub limits: DocumentLimits,
+    /// The app's stylesheets also style the document. False: only its own
+    /// CSS and what it inherits from the container (fonts, colors, variables).
+    pub app_styles: bool,
+    /// `[attr=value]` selectors work. They let CSS react to values (typed
+    /// text, app state on bound nodes) and, with images from a URL, send
+    /// them out. False: rules with such a selector are dropped.
+    pub attribute_selectors: bool,
+    /// A bundle must be signed with the secret key of this public key.
+    pub signer: Option<[u8; 32]>,
+    /// For script hosts (docs/scripting.md): what a script of this
+    /// document may use. renderfi only stores the list.
+    pub capabilities: Vec<String>,
+}
+
+impl DocumentPolicy {
+    /// The strict policy (the same as `default()`).
+    pub fn untrusted() -> DocumentPolicy {
+        DocumentPolicy::default()
+    }
+
+    /// Allow an element type besides the built-in ones.
+    pub fn allow_element(mut self, name: &str) -> Self {
+        self.elements.push(name.to_string());
+        self
+    }
+
+    /// Let the action `name` reach the app when its payload is of `payload`
+    /// kind. A name that ends in `*` allows every name that starts so.
+    pub fn allow_action(mut self, name: &str, payload: PayloadKind) -> Self {
+        self.actions.push(ActionRule { name: name.to_string(), payload });
+        self
+    }
+
+    /// Let the document bind to a data path (and the paths below it).
+    pub fn allow_data(mut self, path: &str) -> Self {
+        self.data.push(path.to_string());
+        self
+    }
+
+    pub fn origins(mut self, origins: OriginPolicy) -> Self {
+        self.origins = Some(origins);
+        self
+    }
+
+    pub fn badge(mut self, label: &str) -> Self {
+        self.badge = Some(label.to_string());
+        self
+    }
+
+    pub fn limits(mut self, limits: DocumentLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Only bundles signed with the secret key of `public_key` load.
+    pub fn signed_by(mut self, public_key: [u8; 32]) -> Self {
+        self.signer = Some(public_key);
+        self
+    }
+
+    pub fn capability(mut self, name: &str) -> Self {
+        self.capabilities.push(name.to_string());
+        self
+    }
+}
+
+/// Where the files of a document may come from (like CORS in browsers,
+/// but the app decides, not the server). The document's own origin is
+/// always allowed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OriginPolicy {
+    /// URL schemes that load. Default: `https` only.
+    pub schemes: Vec<String>,
+    /// Other origins that load, like `https://cdn.example.com` (scheme,
+    /// host and, when not the default, port).
+    pub origins: Vec<String>,
+    /// `<include>` may load markup from those other origins too. False:
+    /// markup comes from the document's own origin only.
+    pub cross_origin_includes: bool,
+    /// Hosts on this computer or the local network load (`localhost`,
+    /// `192.168.x.x`, `10.x.x.x`, `.local` names...). False: they are
+    /// refused, also when a public name or a redirect leads there.
+    pub private_hosts: bool,
+}
+
+impl Default for OriginPolicy {
+    fn default() -> Self {
+        OriginPolicy { schemes: vec!["https".into()], origins: Vec::new(), cross_origin_includes: false, private_hosts: false }
+    }
+}
+
+impl OriginPolicy {
+    /// The document's own origin only, over https, no private hosts.
+    pub fn same_origin() -> OriginPolicy {
+        OriginPolicy::default()
+    }
+
+    pub fn allow_origin(mut self, origin: &str) -> Self {
+        self.origins.push(origin.trim_end_matches('/').to_string());
+        self
+    }
+
+    pub fn allow_scheme(mut self, scheme: &str) -> Self {
+        self.schemes.push(scheme.to_ascii_lowercase());
+        self
+    }
+
+    pub fn allow_private_hosts(mut self) -> Self {
+        self.private_hosts = true;
+        self
+    }
+
+    pub fn allow_cross_origin_includes(mut self) -> Self {
+        self.cross_origin_includes = true;
+        self
+    }
+}
+
+/// One action a document may send to the app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionRule {
+    /// The action name (`on-click="buy"` sends `buy`). A `*` at the end
+    /// allows every name with that start.
+    pub name: String,
+    pub payload: PayloadKind,
+}
+
+/// What the payload of an allowed action may be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PayloadKind {
+    /// No payload (clicks, presses, changes).
+    None,
+    /// Text of at most this many bytes, or no payload.
+    Text(usize),
+    /// A number or a truth value, or no payload.
+    Number,
+    /// Anything.
+    Any,
+}
+
+impl PayloadKind {
+    fn fits(self, v: &Value) -> bool {
+        match (self, v) {
+            (PayloadKind::Any, _) | (_, Value::Null) => true,
+            (PayloadKind::Text(max), Value::String(s)) => s.len() <= max,
+            (PayloadKind::Number, Value::Int(_) | Value::Float(_) | Value::Bool(_)) => true,
+            _ => false,
+        }
+    }
+}
+
+/// The most a document may use. Checked while parsing and decoding: the
+/// work stops at the limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DocumentLimits {
+    /// Bytes of one markup file.
+    pub markup_bytes: usize,
+    /// Nodes of the document, includes counted.
+    pub nodes: usize,
+    /// Nesting of elements below the container.
+    pub depth: usize,
+    /// How many files `<include>` may load in all.
+    pub includes: usize,
+    /// How deep includes may nest (a file that includes a file...).
+    pub include_depth: usize,
+    /// Bytes of CSS: the `<style>` elements of one file, and all linked and
+    /// imported files together.
+    pub stylesheet_bytes: usize,
+    /// Parts of one selector (`a b > c` has three). Rules with longer
+    /// selectors are dropped.
+    pub selector_parts: usize,
+    /// Pixels of one image (width times height; for animations the canvas).
+    pub image_pixels: u64,
+    /// Bytes of decoded images of the document together (4 per pixel).
+    pub decoded_bytes: u64,
+    /// Fonts the document may load. Documents cannot load fonts yet
+    /// (there is no `@font-face`); the limit is here for when they can.
+    pub fonts: usize,
+}
+
+impl Default for DocumentLimits {
+    fn default() -> Self {
+        DocumentLimits {
+            markup_bytes: 1 << 20,
+            nodes: 10_000,
+            depth: 64,
+            includes: 16,
+            include_depth: 4,
+            stylesheet_bytes: 256 << 10,
+            selector_parts: 8,
+            image_pixels: 16 << 20,
+            decoded_bytes: 256 << 20,
+            fonts: 0,
+        }
+    }
+}
+
+/// What to load as a document (see [`Ui::load_document`]).
+#[derive(Clone, Debug)]
+pub enum DocumentSource<'a> {
+    /// Markup text. `base` is the URL (or asset path) it came from:
+    /// relative paths in it are resolved against it, and it is the
+    /// document's origin. Without a base the document can load no files.
+    Markup { text: &'a str, base: Option<&'a str> },
+    /// An asset path or a URL (needs `Ui::set_url_source`). A URL is
+    /// fetched without blocking; the content appears when it arrives.
+    File(&'a str),
+    /// A `.rfb` bundle (see rf-bundle) and the markup file in it to show.
+    /// The document reads its files from the bundle only. With
+    /// `DocumentPolicy::signer` the bundle must carry a good signature.
+    Bundle { bytes: &'a [u8], entry: &'a str },
+}
+
+/// An action that a document sent and its policy did not let through.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockedAction {
+    /// The container of the document.
+    pub document: NodeId,
+    /// The node that has the handler.
+    pub node: NodeId,
+    pub name: String,
+    pub event: &'static str,
+    /// "not in the policy's action list" or "the payload is not ...".
+    pub reason: String,
+}
+
+/// What kind of file a reference loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefKind {
+    Include,
+    Style,
+    Image,
+}
+
+/// One loaded document.
+pub(crate) struct Doc {
+    pub policy: Arc<DocumentPolicy>,
+    pub scope: u32,
+    /// The URL or asset path of the document (None: text without one).
+    pub base: Option<String>,
+    nodes: usize,
+    includes: usize,
+    pub sheet_bytes: usize,
+    decoded_bytes: u64,
+    /// Image names counted in `decoded_bytes`.
+    counted: Vec<String>,
+    /// Stylesheet slots of the document.
+    slots: Vec<String>,
+    /// The URL scheme of the document's bundle, when it has one.
+    bundle: Option<String>,
+}
+
+/// The document being built: every node made now belongs to it.
+#[derive(Clone, Copy)]
+pub(crate) struct Building {
+    pub doc: NodeId,
+    /// Depth of the file being built, below the container.
+    depth: usize,
+    /// Count the nodes against the document's limit.
+    count: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Sandbox {
+    docs: HashMap<NodeId, Doc>,
+    next_scope: u32,
+    pub building: Option<Building>,
+    blocked: Vec<BlockedAction>,
+    /// How deep in the tree the markup node being built is. For all
+    /// markup: the hard nesting limit counts includes and rows too.
+    pub depth: usize,
+}
+
+impl Sandbox {
+    #[inline]
+    pub fn active(&self) -> bool {
+        !self.docs.is_empty()
+    }
+
+    pub fn doc(&self, container: NodeId) -> Option<&Doc> {
+        self.docs.get(&container)
+    }
+
+    /// Rows of a repeat are built now: they belong to the template's
+    /// document (not counted again: the app's data decides how many rows
+    /// there are). Returns the state to put back after.
+    pub fn enter_rows(&mut self, doc: Option<NodeId>) -> Option<Building> {
+        let outer = self.building;
+        if self.building.is_none()
+            && let Some(doc) = doc.filter(|d| self.docs.contains_key(d))
+        {
+            self.building = Some(Building { doc, depth: 0, count: false });
+        }
+        outer
+    }
+}
+
+/// `scheme://host:port` of a URL of any scheme, lower case (None: no such part).
+pub(crate) fn origin_of(url: &str) -> Option<String> {
+    if let Some(o) = rf_http::origin(url) {
+        return Some(o.to_ascii_lowercase());
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+        return None; // a broken http URL has no origin
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    Some(format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase()))
+}
+
+fn same_origin(a: &str, b: &str) -> bool {
+    matches!((origin_of(a), origin_of(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// May a document with this policy and base load `target` (a resolved URL
+/// or asset path)?
+pub(crate) fn allows(policy: &DocumentPolicy, base: Option<&str>, target: &str, kind: RefKind) -> Result<(), String> {
+    let remote_base = base.filter(|b| is_url(b));
+    let Some(op) = &policy.origins else {
+        // the rules of all markup: a remote file stays on its origin
+        return match remote_base {
+            Some(b) if !same_origin(b, target) => Err(format!("'{target}': a file from {} may only load files from the same origin", origin_of(b).unwrap_or_default())),
+            _ => Ok(()),
+        };
+    };
+    if !is_url(target) {
+        // a local path: only for a local document, and only below its folder
+        let Some(b) = base.filter(|b| !is_url(b)) else {
+            return Err(format!("'{target}': a remote document cannot load local files"));
+        };
+        let dir = b.rsplit_once('/').map_or("", |(d, _)| d);
+        return if dir.is_empty() || target.strip_prefix(dir).is_some_and(|r| r.starts_with('/')) { Ok(()) } else { Err(format!("'{target}' is outside the folder of the document ({dir}/)")) };
+    }
+    let scheme = target.split_once("://").map_or("", |(s, _)| s).to_ascii_lowercase();
+    let own = remote_base.is_some_and(|b| same_origin(b, target));
+    if scheme.starts_with("rfdoc") {
+        // the document's own bundle
+        return if own { Ok(()) } else { Err(format!("'{target}': not the bundle of this document")) };
+    }
+    if !op.schemes.contains(&scheme) {
+        return Err(format!("'{target}': the scheme '{scheme}' is not allowed (allowed: {})", op.schemes.join(", ")));
+    }
+    let listed = || origin_of(target).is_some_and(|o| op.origins.iter().any(|a| origin_of(&format!("{a}/")).is_some_and(|a| a == o)));
+    if !own && (kind == RefKind::Include && !op.cross_origin_includes) {
+        return Err(format!("'{target}': markup is included from the document's own origin only"));
+    }
+    if !own && !listed() {
+        return Err(format!("'{target}': the origin {} is not allowed", origin_of(target).unwrap_or_default()));
+    }
+    if !op.private_hosts
+        && let Ok(u) = rf_http::parse_url(target)
+        && rf_http::is_private_host(u.host)
+    {
+        return Err(format!("'{target}': {} is on this computer or the local network", u.host));
+    }
+    Ok(())
+}
+
+/// The check a fetch for a document carries to the source: every URL (the
+/// redirects too) must pass the policy, and no address may be private
+/// unless the policy allows it.
+pub(crate) fn fetch_check(policy: &Arc<DocumentPolicy>, base: Option<&str>, kind: RefKind) -> FetchCheck {
+    let (policy, base) = (policy.clone(), base.map(str::to_string));
+    Arc::new(move |hop| match hop {
+        rf_http::Hop::Url(u) => allows(&policy, base.as_deref(), u, kind),
+        rf_http::Hop::Addr(ip) => match &policy.origins {
+            Some(op) if !op.private_hosts && rf_http::is_private_address(ip) => Err(format!("{ip} is on this computer or the local network")),
+            _ => Ok(()),
+        },
+    })
+}
+
+/// The check for a file that markup from URL `referrer` loads, without a
+/// document policy: redirects stay on the referrer's origin.
+pub(crate) fn same_origin_check(referrer: &str) -> FetchCheck {
+    let referrer = referrer.to_string();
+    Arc::new(move |hop| match hop {
+        rf_http::Hop::Url(u) if !same_origin(&referrer, u) => Err(format!("'{u}': a file from {} may only load files from the same origin", origin_of(&referrer).unwrap_or_default())),
+        _ => Ok(()),
+    })
+}
+
+/// Take out of a document's stylesheet what the policy does not allow.
+/// Returns what was dropped, for warnings.
+pub(crate) fn sanitize_sheet(policy: &DocumentPolicy, sheet: &mut Stylesheet) -> Vec<String> {
+    let mut dropped = Vec::new();
+    let before = sheet.rules.len();
+    sheet.rules.retain(|rule| {
+        for sel in &rule.selectors {
+            let why = if sel.parts.len() > policy.limits.selector_parts {
+                Some(format!("it has more than {} parts", policy.limits.selector_parts))
+            } else if sel.parts.iter().any(|c| c.host || c.part.is_some()) {
+                Some(":host and ::part() are for components".to_string())
+            } else if !policy.attribute_selectors && sel.parts.iter().any(|c| c.attrs.iter().any(|a| matches!(a, AttrMatch::Equals(..)))) {
+                Some("[attr=value] selectors are off for this document".to_string())
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                dropped.push(format!("{}: the rule '{sel}' is dropped: {why}", rule.pos));
+                return false;
+            }
+        }
+        true
+    });
+    if sheet.rules.len() != before {
+        // the byte spans of the rules (for tools) no longer line up
+        sheet.spans = None;
+    }
+    dropped
+}
+
+fn element_children(ui: &Ui, node: NodeId) -> Vec<NodeId> {
+    ui.ctx.node(node).map(|n| n.children.clone()).unwrap_or_default()
+}
+
+impl Ui {
+    // ---- loading ---------------------------------------------------------------
+
+    /// Load a document that is not trusted into `container` (a node of the
+    /// app, usually a `box` with a size). What was in the container before
+    /// is destroyed. The policy holds for everything the document does
+    /// from now on: files it loads later, actions it sends, rows of its
+    /// repeats.
+    ///
+    /// Err: the container is no node, the markup has errors or passes a
+    /// limit, the bundle is broken or not signed as the policy asks. A URL
+    /// that fails later is reported like any asset (`asset_events`,
+    /// warnings). On Err the container is left empty.
+    pub fn load_document(&mut self, container: NodeId, source: DocumentSource, policy: &DocumentPolicy) -> Result<(), String> {
+        if self.ctx.node(container).is_none() {
+            return Err("load_document: the container is not a node".into());
+        }
+        self.unload_document(container);
+        for c in element_children(self, container) {
+            let _ = self.ctx.destroy(c);
+        }
+        self.sandbox.next_scope += 1;
+        let scope = DOC_SCOPE_BASE | (self.sandbox.next_scope & 0x7fff_ffff);
+        let mut doc = Doc { policy: Arc::new(policy.clone()), scope, base: None, nodes: 0, includes: 0, sheet_bytes: 0, decoded_bytes: 0, counted: Vec::new(), slots: Vec::new(), bundle: None };
+        let mut bundle_text = None;
+        let mut text_now: Option<&str> = None;
+        match &source {
+            DocumentSource::Markup { text, base } => {
+                doc.base = base.map(|b| b.trim().to_string());
+                text_now = Some(text);
+            }
+            DocumentSource::File(path) => {
+                let path = path.trim();
+                doc.base = Some(if is_url(path) { path.to_string() } else { normalize_path(path).ok_or_else(|| format!("'{path}' is not a path inside the assets"))? });
+            }
+            DocumentSource::Bundle { bytes, entry } => {
+                let bundle = match &policy.signer {
+                    Some(key) => crate::BundleAssets::from_signed_rfb(bytes.to_vec(), key),
+                    None => crate::BundleAssets::from_rfb(bytes.to_vec()),
+                }
+                .map_err(|e| format!("load_document: {e}"))?;
+                let entry = normalize_path(entry).ok_or_else(|| format!("'{entry}' is not a path inside the bundle"))?;
+                let text = bundle.get(&entry).ok_or_else(|| format!("{entry}: not found in the bundle"))?;
+                bundle_text = Some(String::from_utf8_lossy(&text).into_owned());
+                let scheme = format!("rfdoc{}", self.sandbox.next_scope);
+                doc.base = Some(format!("{scheme}://b/{entry}"));
+                self.assets.doc_bundles.insert(scheme.clone(), Arc::new(bundle));
+                doc.bundle = Some(scheme);
+            }
+        }
+        if let (Some(_), None) = (&policy.signer, &doc.bundle) {
+            return Err("load_document: the policy asks for a signed bundle; markup text and files carry no signature".into());
+        }
+        let base = doc.base.clone();
+        // the document's own address must pass its policy too
+        if let Some(b) = base.as_deref().filter(|b| is_url(b))
+            && let Err(e) = allows(policy, Some(b), b, RefKind::Include)
+        {
+            self.drop_bundle(&doc);
+            return Err(format!("load_document: {e}"));
+        }
+        self.ctx.set_document_scope(container, Some((scope, policy.app_styles)));
+        let badge = policy.badge.as_deref().filter(|b| !b.is_empty()).and_then(|b| Some(self.frame.badge(&self.fonts, self.font_set?, b)));
+        self.frame.set_contained(container, true, badge);
+        self.sandbox.docs.insert(container, doc);
+        let built = match (text_now.or(bundle_text.as_deref()), base) {
+            (Some(text), base) => self.build_document_file(container, text, base.as_deref()),
+            (None, Some(path)) if self.assets.is_sync(&path) => match self.read_asset(&path) {
+                Some(bytes) => self.build_document_file(container, &String::from_utf8_lossy(&bytes), Some(&path)),
+                None => Err(format!("{path}: not found in the assets")),
+            },
+            (None, Some(url)) => self.start_remote_document(container, &url),
+            (None, None) => Err("no markup".into()),
+        };
+        if built.is_err() {
+            self.unload_document(container);
+        }
+        built
+    }
+
+    /// Take the document out of `container`: its nodes are destroyed, its
+    /// stylesheets removed, and the container is a plain node again.
+    /// Nothing happens when the container holds no document.
+    pub fn unload_document(&mut self, container: NodeId) {
+        let Some(doc) = self.sandbox.docs.remove(&container) else { return };
+        for c in element_children(self, container) {
+            let _ = self.ctx.destroy(c);
+        }
+        self.forget_document(container, doc);
+    }
+
+    /// Clean up after a document whose nodes are gone.
+    fn forget_document(&mut self, container: NodeId, doc: Doc) {
+        for slot in &doc.slots {
+            self.remove_stylesheet(slot);
+        }
+        self.drop_bundle(&doc);
+        if self.ctx.node(container).is_some() {
+            self.ctx.set_document_scope(container, None);
+        }
+        self.frame.set_contained(container, false, None);
+    }
+
+    fn drop_bundle(&mut self, doc: &Doc) {
+        if let Some(scheme) = &doc.bundle {
+            self.assets.doc_bundles.remove(scheme);
+        }
+    }
+
+    /// At the start of `update`: forget documents whose container was destroyed.
+    pub(crate) fn sandbox_before_update(&mut self) {
+        let gone: Vec<NodeId> = self.sandbox.docs.keys().copied().filter(|&c| self.ctx.node(c).is_none()).collect();
+        for c in gone {
+            if let Some(doc) = self.sandbox.docs.remove(&c) {
+                self.forget_document(c, doc);
+            }
+        }
+    }
+
+    /// A document from a URL: an include node in the container gets the
+    /// content when it arrives (assets/refs.rs builds it under the policy).
+    fn start_remote_document(&mut self, container: NodeId, url: &str) -> Result<(), String> {
+        let node = self.ctx.create(crate::atoms::INCLUDE).map_err(|e| e.to_string())?;
+        let _ = self.ctx.set_host(node, container);
+        let _ = self.ctx.set(node, crate::atoms::SRC, url);
+        // the document fills its container
+        let _ = self.set_style(node, "width: 100%; height: 100%");
+        let _ = self.ctx.append_child(container, node);
+        self.assets.new_includes.push(node);
+        self.finish_includes(node, Vec::new());
+        Ok(())
+    }
+
+    // ---- lookups -----------------------------------------------------------------
+
+    /// The container of the document that `node` is in (the nearest one
+    /// above it), or None for the app's own nodes.
+    pub fn document_of(&self, node: NodeId) -> Option<NodeId> {
+        if !self.sandbox.active() {
+            return None;
+        }
+        let mut cur = self.ctx.node(node)?.parent;
+        while let Some(p) = cur {
+            if self.sandbox.docs.contains_key(&p) {
+                return Some(p);
+            }
+            cur = self.ctx.node(p)?.parent;
+        }
+        None
+    }
+
+    /// The policy of the document in `container`.
+    pub fn document_policy(&self, container: NodeId) -> Option<&DocumentPolicy> {
+        self.sandbox.docs.get(&container).map(|d| &*d.policy)
+    }
+
+    /// For script hosts: the capabilities a script on `node` may use
+    /// (`DocumentPolicy::capabilities` of its document). None: the node is
+    /// the app's own, not in a document.
+    pub fn document_capabilities(&self, node: NodeId) -> Option<&[String]> {
+        let c = self.document_of(node)?;
+        self.sandbox.docs.get(&c).map(|d| d.policy.capabilities.as_slice())
+    }
+
+    /// The node with this `id` inside the document of `container`.
+    /// (`Ui::find` never returns a node of a document.)
+    pub fn find_in_document(&self, container: NodeId, id: &str) -> Option<NodeId> {
+        self.sandbox.docs.get(&container)?;
+        let mut stack = element_children(self, container);
+        stack.reverse();
+        while let Some(n) = stack.pop() {
+            let node = self.ctx.node(n)?;
+            if node.get_set(crate::atoms::ID).and_then(Value::as_str) == Some(id) {
+                return Some(n);
+            }
+            stack.extend(node.children.iter().rev());
+        }
+        None
+    }
+
+    /// The app's own nodes in tree order: the insides of documents are
+    /// left out (`find`, `find_by_class`).
+    pub(crate) fn own_nodes(&self) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
+        while let Some(n) = stack.pop() {
+            out.push(n);
+            if self.sandbox.docs.contains_key(&n) {
+                continue;
+            }
+            if let Some(node) = self.ctx.node(n) {
+                stack.extend(node.children.iter().rev());
+            }
+        }
+        out
+    }
+
+    /// Where a popup of `owner` goes when it may not leave its document:
+    /// the document's container. None: the usual place.
+    pub fn document_popup_scope(&self, owner: NodeId) -> Option<NodeId> {
+        let c = self.document_of(owner)?;
+        (!self.sandbox.docs.get(&c)?.policy.popups).then_some(c)
+    }
+
+    // ---- actions -------------------------------------------------------------------
+
+    /// Actions that documents sent and their policies did not let through,
+    /// since the last call (the latest 256). Tools show them; an app can
+    /// log them. Each one is also a warning (`take_warnings`).
+    pub fn take_blocked_actions(&mut self) -> Vec<BlockedAction> {
+        std::mem::take(&mut self.sandbox.blocked)
+    }
+
+    /// The same list, left in place (for tools that only look).
+    pub fn blocked_actions(&self) -> &[BlockedAction] {
+        &self.sandbox.blocked
+    }
+
+    /// Drop the actions of documents that their policy does not list.
+    pub(crate) fn filter_actions(&mut self, actions: &mut Vec<Action>) {
+        if !self.sandbox.active() || actions.is_empty() {
+            return;
+        }
+        let mut blocked = Vec::new();
+        actions.retain(|a| {
+            let Some(c) = self.document_of(a.node) else { return true };
+            let Some(doc) = self.sandbox.docs.get(&c) else { return true };
+            let rule = doc.policy.actions.iter().find(|r| match r.name.strip_suffix('*') {
+                Some(start) => a.name.starts_with(start),
+                None => *r.name == *a.name,
+            });
+            let reason = match rule {
+                None => "not in the policy's action list".to_string(),
+                Some(r) if !r.payload.fits(&a.payload) => format!("the payload is not {:?}", r.payload),
+                Some(_) => return true,
+            };
+            blocked.push(BlockedAction { document: c, node: a.node, name: a.name.to_string(), event: a.event, reason });
+            false
+        });
+        for b in blocked {
+            self.frame.warn(format!("document: action '{}' ({}) dropped: {}", b.name, b.event, b.reason));
+            if self.sandbox.blocked.len() >= 256 {
+                self.sandbox.blocked.remove(0);
+            }
+            self.sandbox.blocked.push(b);
+        }
+    }
+
+    // ---- building --------------------------------------------------------------------
+
+    /// Build markup `text` (from `file`) into the document's container, or
+    /// into an include node of the document. All of it is checked.
+    pub(crate) fn build_document_file(&mut self, parent: NodeId, text: &str, file: Option<&str>) -> Result<(), String> {
+        let container = if self.sandbox.docs.contains_key(&parent) { parent } else { self.document_of(parent).ok_or("not in a document")? };
+        let (limits, used) = {
+            let d = &self.sandbox.docs[&container];
+            (d.policy.limits, d.nodes)
+        };
+        if text.len() > limits.markup_bytes {
+            return Err(format!("the markup has {} bytes; the limit for this document is {}", text.len(), limits.markup_bytes));
+        }
+        // how deep `parent` is below the container
+        let mut depth = 0;
+        let mut cur = parent;
+        while cur != container {
+            depth += 1;
+            cur = self.ctx.node(cur).and_then(|n| n.parent).ok_or("not in a document")?;
+        }
+        let parse_limits = rf_markup::ParseLimits { nodes: limits.nodes.saturating_sub(used), depth: limits.depth.saturating_sub(depth), style_bytes: limits.stylesheet_bytes };
+        let name = file.unwrap_or("document");
+        let join = |d: Vec<crate::Diagnostic>| d.iter().map(|d| format!("{name}:{d}")).collect::<Vec<_>>().join("; ");
+        let doc = rf_markup::parse_document_limited(text, self.parse_options(), &parse_limits).map_err(join)?;
+        if !doc.component_links.is_empty() || doc.nodes.iter().any(|n| n.tag() == Some("component")) {
+            return Err(format!("{name}: a document that is not trusted cannot define components"));
+        }
+        let saved = self.sandbox.building.replace(Building { doc: container, depth, count: true });
+        let r = self.build_parsed_into(parent, doc, file);
+        self.sandbox.building = saved;
+        r
+    }
+
+    /// Called for every node markup makes while a document is built: count
+    /// it, and say why it is not allowed (None: it is).
+    pub(crate) fn document_node(&mut self, tag: Option<&str>) -> Option<String> {
+        let b = self.sandbox.building?;
+        let doc = self.sandbox.docs.get_mut(&b.doc)?;
+        if b.count {
+            doc.nodes += 1;
+            if doc.nodes > doc.policy.limits.nodes {
+                return Some(format!("the document has more than {} nodes (the limit for this document)", doc.policy.limits.nodes));
+            }
+        }
+        let tag = tag?;
+        let builtin = rf_core::builtin::TYPES.iter().any(|t| t.name == tag);
+        if !builtin && !doc.policy.elements.iter().any(|e| e == tag) {
+            return Some(format!("<{tag}> is not allowed in this document (built-in elements and the policy's element list are)"));
+        }
+        None
+    }
+
+    /// Parse a file that the markup being built includes: with the
+    /// document's limits when a sandboxed document is built. `depth`: how
+    /// deep in the including file the include is.
+    pub(crate) fn parse_included(&mut self, text: &str, depth: usize) -> Result<rf_markup::Document, Vec<crate::Diagnostic>> {
+        let Some(b) = self.sandbox.building else { return rf_markup::parse_document_with(text, self.parse_options()) };
+        let start = rf_markup::Pos { line: 1, col: 1 };
+        let fail = |message: String| Err(vec![crate::Diagnostic { pos: start, message }]);
+        let Some(doc) = self.sandbox.docs.get(&b.doc) else { return fail("the document is gone".into()) };
+        let l = doc.policy.limits;
+        if text.len() > l.markup_bytes {
+            return fail(format!("the markup has {} bytes; the limit for this document is {}", text.len(), l.markup_bytes));
+        }
+        let limits = rf_markup::ParseLimits { nodes: l.nodes.saturating_sub(doc.nodes), depth: l.depth.saturating_sub(b.depth + depth), style_bytes: l.stylesheet_bytes };
+        let parsed = rf_markup::parse_document_limited(text, self.parse_options(), &limits)?;
+        if !parsed.component_links.is_empty() || parsed.nodes.iter().any(|n| n.tag() == Some("component")) {
+            return fail("a document that is not trusted cannot define components".into());
+        }
+        Ok(parsed)
+    }
+
+    /// Why an attribute is not allowed in the document being built (None: it is).
+    pub(crate) fn document_attr(&self, name: &str, binding: Option<&str>) -> Option<String> {
+        let b = self.sandbox.building?;
+        let doc = self.sandbox.docs.get(&b.doc)?;
+        if name == "modal" {
+            return Some("'modal' is not allowed in this document (it would make the app around it inert)".into());
+        }
+        let path = binding?.trim();
+        // rows of a repeat: `item.x` is the document's own row
+        if path == "item" || path.starts_with("item.") {
+            return None;
+        }
+        let ok = doc.policy.data.iter().any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('.')));
+        (!ok).then(|| format!("{{{path}}}: this document may not bind to that data path"))
+    }
+
+    /// Count one include of the document being built; Err over the limits.
+    pub(crate) fn document_include(&mut self, chain_len: usize) -> Result<(), String> {
+        let Some(b) = self.sandbox.building else { return Ok(()) };
+        let Some(doc) = self.sandbox.docs.get_mut(&b.doc) else { return Ok(()) };
+        doc.includes += 1;
+        let l = &doc.policy.limits;
+        if doc.includes > l.includes {
+            return Err(format!("more than {} includes (the limit for this document)", l.includes));
+        }
+        if chain_len > l.include_depth {
+            return Err(format!("includes nest more than {} deep (the limit for this document)", l.include_depth));
+        }
+        Ok(())
+    }
+
+    /// The document that `node` (an include node, an image) belongs to,
+    /// also while it is being built and not attached yet.
+    pub(crate) fn document_for(&self, node: NodeId) -> Option<NodeId> {
+        if !self.sandbox.active() {
+            return None;
+        }
+        self.document_of(node).or_else(|| {
+            // not attached yet: nodes of a document have its container as host
+            let h = self.ctx.node(node)?.host;
+            self.sandbox.docs.contains_key(&h).then_some(h)
+        })
+    }
+
+    /// Resolve a reference for a document: the path, checked by the policy.
+    pub(crate) fn document_resolve(&self, container: NodeId, referrer: Option<&str>, href: &str, kind: RefKind) -> Result<String, String> {
+        let doc = self.sandbox.docs.get(&container).ok_or("the document is gone")?;
+        let href = href.trim();
+        let from = referrer.or(doc.base.as_deref());
+        let target = match from {
+            Some(b) if is_url(b) => rf_http::join(b, href).map_err(|e| format!("'{href}': {e}"))?,
+            _ if is_url(href) => href.to_string(),
+            Some(_) => normalize_path(href).ok_or_else(|| format!("'{href}' is not a path inside the assets"))?,
+            None => return Err(format!("'{href}': this document has no address, so it can load no files")),
+        };
+        allows(&doc.policy, doc.base.as_deref(), &target, kind)?;
+        Ok(target)
+    }
+
+    /// The check that a fetch for the document carries.
+    pub(crate) fn document_fetch_check(&self, container: NodeId, kind: RefKind) -> Option<FetchCheck> {
+        let doc = self.sandbox.docs.get(&container)?;
+        Some(fetch_check(&doc.policy, doc.base.as_deref(), kind))
+    }
+
+    /// Remember a stylesheet slot of the document (removed with it).
+    pub(crate) fn document_slot(&mut self, container: NodeId, slot: &str) {
+        if let Some(doc) = self.sandbox.docs.get_mut(&container)
+            && !doc.slots.iter().any(|s| s == slot)
+        {
+            doc.slots.push(slot.to_string());
+        }
+    }
+
+    /// Charge `bytes` of linked CSS to the document; false when over its limit.
+    pub(crate) fn document_css_bytes(&mut self, container: NodeId, bytes: usize) -> bool {
+        let Some(doc) = self.sandbox.docs.get_mut(&container) else { return false };
+        doc.sheet_bytes = doc.sheet_bytes.saturating_add(bytes);
+        doc.sheet_bytes <= doc.policy.limits.stylesheet_bytes
+    }
+
+    /// The pixel limit for the next image of the document; Err when its
+    /// decoded bytes are used up.
+    pub(crate) fn document_image_limit(&self, container: NodeId) -> Result<u64, String> {
+        let doc = self.sandbox.docs.get(&container).ok_or("the document is gone")?;
+        let l = &doc.policy.limits;
+        let left = l.decoded_bytes.saturating_sub(doc.decoded_bytes) / 4;
+        if left == 0 {
+            return Err(format!("the images of this document use more than {} decoded bytes (its limit)", l.decoded_bytes));
+        }
+        Ok(l.image_pixels.min(left))
+    }
+
+    /// An image of the document was decoded: count its bytes.
+    pub(crate) fn document_image_loaded(&mut self, container: NodeId, name: &str) {
+        let Some((w, h)) = self.image_size(name) else { return };
+        let frames = self.loader_frames(name) as u64;
+        if let Some(doc) = self.sandbox.docs.get_mut(&container)
+            && !doc.counted.iter().any(|n| n == name)
+        {
+            doc.counted.push(name.to_string());
+            doc.decoded_bytes = doc.decoded_bytes.saturating_add(w as u64 * h as u64 * 4 * frames.max(1));
+        }
+    }
+}

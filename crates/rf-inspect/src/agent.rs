@@ -68,6 +68,7 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Renderfi.setProperty", "nodeId, name, value", "Set a property through reflection (null resets it)."),
     ("Renderfi.snapshot", "nodeId?, all?", "A text snapshot of the UI for AI agents: one line per element with role, name, state and a ref (the node id), indented as a tree. all: also unnamed groups."),
     ("Renderfi.dumpTree", "", "The laid-out node tree as text: type, id, classes, rect and set properties per node."),
+    ("Renderfi.getBlockedActions", "", "The actions that sandboxed documents sent and their policies dropped (the latest 256 the app did not take yet): document (the container's node id), nodeId, name, event, reason."),
     ("Renderfi.find", "<locator>", "Elements by selector, role (with name or nameContains), text, textContains, id or nodeId; filters hasText, visible, enabled; nth. Returns nodes with nodeId, role, name, bounds, visible, enabled."),
     ("Renderfi.click", "<locator> or x, y; button?, count?, modifiers?", "Click an element as a user would: it is scrolled into view, and the call fails when it is hidden, disabled or covered. count 2 is a double click."),
     ("Renderfi.hover", "<locator> or x, y", "Move the pointer over an element."),
@@ -896,6 +897,10 @@ impl Agent {
                 done(Ok(Json::obj([("snapshot", text.into())])))
             }
             "Renderfi.dumpTree" => done(Ok(Json::obj([("text", ui.dump_tree().into())]))),
+            "Renderfi.getBlockedActions" => {
+                let one = |b: &renderfi::BlockedAction| Json::obj([("document", Json::Int(b.document.0 as i64)), ("nodeId", Json::Int(b.node.0 as i64)), ("name", b.name.as_str().into()), ("event", b.event.into()), ("reason", b.reason.as_str().into())]);
+                done(Ok(Json::obj([("actions", Json::Arr(ui.blocked_actions().iter().map(one).collect()))])))
+            }
             "Renderfi.find" => {
                 let found = p.locator(ui)?.resolve(ui);
                 let tree = ui.accessibility_tree();

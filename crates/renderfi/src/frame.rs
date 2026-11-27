@@ -82,6 +82,12 @@ pub struct NodeLayout {
     pub(crate) placed: bool,
     /// The boxes that flow in this node's text, in the order of `text.inlines`.
     pub(crate) inlines: Vec<NodeId>,
+    /// A clip around the node and what is inside it, from its border box's
+    /// top left corner: a native widget placed it with
+    /// `Children::place_clipped` (an empty one: the widget did not place
+    /// it). Paint and hit tests stop at its edges; a node cut away whole
+    /// is not in the accessibility tree.
+    pub clip: Option<Rect>,
 }
 
 /// How a CSS `transform` places a node and its children.
@@ -106,6 +112,8 @@ impl NodeLayout {
 /// What the display list does when it leaves a node (bits).
 const POP_CLIP: u8 = 1;
 const POP_TRANSFORM: u8 = 2;
+/// The clip a native widget gave a child it placed (`NodeLayout::clip`).
+const POP_OWN_CLIP: u8 = 4;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -211,6 +219,9 @@ pub(crate) struct FrameState {
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
+    /// Containers of sandboxed documents (sandbox.rs): they always clip,
+    /// and may show a badge. Empty in apps without such documents.
+    contained: HashMap<NodeId, Option<Badge>>,
     pub(crate) fields: crate::textfield::FieldCache,
     /// Debug overlay: outline and label of one node.
     pub(crate) debug: Option<DebugOverlay>,
@@ -241,6 +252,15 @@ struct Local {
     /// (they are in a hidden subtree): the children have no boxes. They
     /// are asked again in every layout.
     unplaced: FastSet<NodeId>,
+    /// The clips the widgets that placed children gave them in this
+    /// layout, from each child's own top left corner (None: no clip).
+    clips: Vec<(NodeId, Option<Rect>)>,
+    /// Nodes in this layout pass that hold a changed node inside a widget
+    /// that places its children (the child itself too). A placed child not
+    /// in it, at the size it had, keeps its layout and only moves.
+    dirty: FastSet<NodeId>,
+    /// The content size each placing widget had when it last placed.
+    placer_sizes: FastMap<NodeId, (f32, f32)>,
 }
 
 impl Local {
@@ -380,6 +400,12 @@ fn snap(r: Rect, scale: f32) -> Rect {
 }
 
 #[derive(Clone, Default)]
+/// The label of a sandboxed document's frame, shaped once.
+pub(crate) struct Badge {
+    glyphs: Vec<GlyphInstance>,
+    size: (f32, f32),
+}
+
 pub(crate) struct DebugOverlay {
     pub node: Option<NodeId>,
     pub font_set: Option<FontSet>,
@@ -903,20 +929,30 @@ impl Element for El<'_> {
         let h = self.node().host;
         (!h.is_null() && self.ctx.node(h).is_some()).then_some(El { id: h, ..*self })
     }
-    /// A component type's id: the scope of its instances' insides.
+    /// A component type's id: the scope of its instances' insides. The
+    /// container of a sandboxed document has the document's scope.
     fn type_scope(&self) -> u32 {
         let ty = self.node().ty;
-        if self.ctx.registry().get(ty).is_some_and(|t| t.component) { ty.0 } else { 0 }
+        if self.ctx.registry().get(ty).is_some_and(|t| t.component) { ty.0 } else { self.ctx.document_scope(self.id).map_or(0, |s| s.0) }
     }
     fn scope(&self) -> u32 {
         let h = self.node().host;
         if h.is_null() {
             return 0;
         }
-        // The host is a component: its inside is a scope of its own. Any
-        // other host is a widget that made the node as a part
-        // (`slider::part(thumb)`): such parts stay in the scope of the page.
-        self.ctx.node(h).map_or(0, |n| if self.ctx.registry().get(n.ty).is_some_and(|t| t.component) { n.ty.0 } else { 0 })
+        match self.ctx.document_scope(h) {
+            // the container of a sandboxed document: the document's scope
+            Some((scope, _)) => scope,
+            // The host is a component: its inside is a scope of its own. Any
+            // other host is a widget that made the node as a part
+            // (`slider::part(thumb)`): such parts stay in the scope of the page.
+            None => self.ctx.node(h).map_or(0, |n| if self.ctx.registry().get(n.ty).is_some_and(|t| t.component) { n.ty.0 } else { 0 }),
+        }
+    }
+    /// Inside a sandboxed document that lets the app's styles in.
+    fn outer_rules(&self) -> bool {
+        let h = self.node().host;
+        !h.is_null() && self.ctx.document_scope(h).is_some_and(|s| s.1)
     }
     fn state(&self) -> u32 {
         let mut s = self.states.get(&self.id).copied().unwrap_or(0);
@@ -1173,17 +1209,31 @@ impl Adapter<'_> {
         let size = crate::native::Size::new(content.width, content.height);
         let Some(rects) = hook.layout(self.ctx, node, Some(cs), self.text_env(), self, size) else { return self.drop_boxes(node) };
         self.out.borrow_mut().unplaced.remove(&node);
+        // the same room as before: children that did not change only move
+        let same_room = self.out.borrow_mut().placer_sizes.insert(node, (content.width, content.height)) == Some((content.width, content.height));
         let (mut right, mut bottom) = (0.0f32, 0.0f32);
         let children = self.ctx.node(node).map_or(&[][..], |n| &n.children);
-        for (&child, rect) in children.iter().zip(rects) {
+        for (&child, placed) in children.iter().zip(rects) {
             let shown = self.computed(child).is_some_and(|c| c.layout.display != L::Display::None);
-            let Some(rc) = rect.filter(|rc| shown && rc.x.is_finite() && rc.y.is_finite()) else {
+            let Some((rc, clip)) = placed.filter(|(rc, _)| shown && rc.x.is_finite() && rc.y.is_finite()) else {
                 self.side(|_| self.hide(child));
+                // nothing of it shows: not for hit tests, not for screen readers
+                self.out.borrow_mut().clips.push((child, Some(Rect::new(0.0, 0.0, 0.0, 0.0))));
                 continue;
             };
-            let mut tree = self;
-            let parent = L::Size { width: Some(content.width), height: Some(content.height) };
-            self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, parent, cache));
+            // the clip from the child's own corner: it moves with the child
+            let clip = clip.map(|c| Rect::new(c.x - rc.x, c.y - rc.y, c.width.max(0.0), c.height.max(0.0)));
+            self.out.borrow_mut().clips.push((child, clip));
+            let kept = same_room && {
+                let out = self.out.borrow();
+                let had = out.rects.get(child.index().unwrap()).copied().flatten();
+                !out.dirty.contains(&child) && had.is_some_and(|l| l.rect.width == rc.width && l.rect.height == rc.height)
+            };
+            if !kept {
+                let mut tree = self;
+                let parent = L::Size { width: Some(content.width), height: Some(content.height) };
+                self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, parent, cache));
+            }
             self.out.borrow_mut().edit(child, |l| {
                 l.rect.x = content.x + rc.x;
                 l.rect.y = content.y + rc.y;
@@ -1465,7 +1515,15 @@ impl FrameState {
     }
 
     pub(crate) fn warn(&mut self, w: String) {
+        // (content from outside can make any number of different warnings:
+        // neither list grows without end)
+        if self.warned.len() >= 4096 {
+            self.warned.clear();
+        }
         if self.warned.insert(w.clone()) {
+            if self.warnings.len() >= 4096 {
+                self.warnings.drain(..2048);
+            }
             self.warnings.push(w);
         }
     }
@@ -1637,6 +1695,11 @@ impl FrameState {
         let values: &[(Atom, Value)] = values.as_deref().unwrap_or(&[]);
         let lookup = |a: Atom| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
         let mut cs = style::compute_layered(ctx, id, &parent.text, values, &mut pass.warnings);
+        if !self.contained.is_empty() && self.contained.contains_key(&id) {
+            // the container of a sandboxed document: nothing of it is
+            // drawn or hit outside this box, whatever the styles say
+            cs.paint.clip = true;
+        }
         if let Some(set) = &pass.font_set {
             remember_family(ctx, pass.fonts, set, &cs.text);
         }
@@ -1698,7 +1761,9 @@ impl FrameState {
         let text = cs.text;
         // a span in a text node has no box of its own to point at
         let span = is_kind(ctx, id, pass.types.span) && ctx.node(id).and_then(|n| n.parent).is_some_and(|p| is_kind(ctx, p, pass.types.text));
-        let modal = !span && matches!(explicit(atoms::MODAL), Some(Value::Bool(true)));
+        // (a node of a sandboxed document cannot make the app around it inert)
+        let sandboxed = ctx.node(id).is_some_and(|n| !n.host.is_null() && ctx.document_scope(n.host).is_some());
+        let modal = !span && !sandboxed && matches!(explicit(atoms::MODAL), Some(Value::Bool(true)));
         // `icon` (svg nodes): from the sheet, else the type's default
         let icon = match lookup(atoms::ICON).or_else(|| if is_kind(ctx, id, pass.types.svg) { ctx.type_default(id, atoms::ICON) } else { None }) {
             Some(Value::String(s)) => icon_source(&s),
@@ -1744,6 +1809,7 @@ impl FrameState {
                     transform_animating,
                     placed: false,
                     inlines: Vec::new(),
+                    clip: None,
                 });
                 None
             }
@@ -1920,6 +1986,15 @@ impl FrameState {
         // styles, on the side (the kept layout is not touched)
         let pending = self.animator.take_pending();
         if !pending.is_empty() {
+            // every moving node is measured at its end, not where it is now
+            let mut now_styles: Vec<(usize, ComputedStyle)> = Vec::new();
+            for (id, end) in self.animator.ends() {
+                if let Some(i) = id.index()
+                    && let Some(Some(nl)) = self.layouts.get_mut(i)
+                {
+                    now_styles.push((i, std::mem::replace(&mut nl.style, end.clone())));
+                }
+            }
             let side = RefCell::new(Local::default());
             let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch);
             adapter.side(|cache| L::compute_layout_cached(&mut &adapter, root, viewport, cache));
@@ -1928,6 +2003,11 @@ impl FrameState {
             }
             adapter.place_all(&by_depth(ctx, self.placing.iter().copied()), &self.boxed);
             let side = side.into_inner();
+            for (i, style) in now_styles {
+                if let Some(Some(nl)) = self.layouts.get_mut(i) {
+                    nl.style = style;
+                }
+            }
             // the styles change now: nothing measured with them holds
             self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
             for id in pending {
@@ -1965,6 +2045,7 @@ impl FrameState {
         rf_trace::zone!(_phase => "ui.layout");
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
         self.local.get_mut().changed.clear();
+        self.local.get_mut().dirty.clear();
         self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
@@ -1995,7 +2076,11 @@ impl FrameState {
                     for a in std::iter::successors(Some(n), |&n| parent(n)) {
                         if owner(&a) {
                             seeds.insert(a);
-                            path.drain(..).for_each(|p: NodeId| self.cache.mark(p.index().unwrap()));
+                            let mut local = self.local.borrow_mut();
+                            path.drain(..).for_each(|p: NodeId| {
+                                self.cache.mark(p.index().unwrap());
+                                local.dirty.insert(p);
+                            });
                         }
                         path.push(a);
                     }
@@ -2073,6 +2158,12 @@ impl FrameState {
             }
             while let Some((id, x, y)) = stack.pop() {
                 self.place(&env, id, x, y, &mut rebuild, &mut stack);
+            }
+        }
+        // the clips of children placed by native widgets in this layout
+        for (id, clip) in std::mem::take(&mut self.local.get_mut().clips) {
+            if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
+                l.clip = clip;
             }
         }
         // a changed node that has no place (it is inside a span, say) gives
@@ -2370,6 +2461,26 @@ impl FrameState {
         }
     }
 
+    /// Make `node` the container of a sandboxed document (or a plain node
+    /// again): it clips, and shows `badge` when there is one.
+    pub(crate) fn set_contained(&mut self, node: NodeId, on: bool, badge: Option<Badge>) {
+        if on {
+            self.contained.insert(node, badge);
+        } else {
+            self.contained.remove(&node);
+        }
+        self.invalidate();
+    }
+
+    /// Shape the label of a document's badge.
+    pub(crate) fn badge(&self, fonts: &FontCollection, set: FontSet, label: &str) -> Badge {
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
+        let piece = [Piece { text: Cow::Owned(label.to_string()), style, node: NodeId(0) }];
+        let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
+        let glyphs = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: g.x, y: g.y, size: g.size }).collect();
+        Badge { glyphs, size: (t.width, t.height) }
+    }
+
     /// Largest scroll offset of a scroll container (0 when content fits).
     pub fn max_scroll(&self, node: NodeId) -> (f32, f32) {
         match self.layout(node) {
@@ -2461,6 +2572,14 @@ impl FrameState {
                     if leave & POP_CLIP != 0 {
                         // leaving a clipping node: draw its scrollbar on top, then pop the clip
                         self.scrollbar(&mut dl, id, off, scroll);
+                        if !self.contained.is_empty()
+                            && let Some(Some(badge)) = self.contained.get(&id)
+                        {
+                            badge.draw(&mut dl, Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                        }
+                        dl.pop_clip();
+                    }
+                    if leave & POP_OWN_CLIP != 0 {
                         dl.pop_clip();
                     }
                     if leave & POP_TRANSFORM != 0 {
@@ -2489,6 +2608,11 @@ impl FrameState {
                 }
                 let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
                 let r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                // a clip from the native widget that placed the node
+                if let Some(c) = l.clip {
+                    dl.push_clip(Rect::new(r.x + c.x, r.y + c.y, c.width, c.height), 0.0);
+                    leave |= POP_OWN_CLIP;
+                }
                 if let Some(sh) = ps.shadow {
                     let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
                     dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
@@ -2705,6 +2829,12 @@ impl FrameState {
         if l.style.paint.clip && !inside {
             return None;
         }
+        // the clip of a node placed by a native widget: nothing outside it is hit
+        if let Some(c) = l.clip
+            && !(x >= r.x + c.x && y >= r.y + c.y && x < r.x + c.x + c.width && y < r.y + c.y + c.height)
+        {
+            return None;
+        }
         let mut child_off = off;
         if l.style.paint.clip
             && let Some(s) = scroll.get(&id) {
@@ -2774,5 +2904,19 @@ pub(crate) fn fmt_value(ctx: &Context, v: &Value) -> String {
         Value::Edges(e) => format!("{} {} {} {}", e[0], e[1], e[2], e[3]),
         Value::Atom(a) => ctx.atom_name(*a).map(|s| s.to_string()).unwrap_or_default(),
         Value::Node(n) => format!("node:{:x}", n.0),
+    }
+}
+
+impl Badge {
+    /// A frame around `r` (the container's box) and the label in its top
+    /// right corner, over the document's own drawing.
+    fn draw(&self, dl: &mut DisplayList, r: Rect) {
+        const COLOR: u32 = 0xFFD9_7706;
+        dl.border(r, 0.0, 2.0, COLOR);
+        let (w, h) = (self.size.0 + 10.0, self.size.1 + 4.0);
+        let bg = Rect::new(r.x + r.width - w, r.y, w, h);
+        dl.rect(bg, 0.0, Fill::Solid(COLOR));
+        let glyphs = self.glyphs.iter().map(|g| GlyphInstance { x: bg.x + 5.0 + g.x, y: bg.y + 2.0 + g.y, ..*g }).collect();
+        dl.glyphs(0xFFFF_FFFF, glyphs);
     }
 }

@@ -65,6 +65,7 @@ impl Ui {
         // <component> elements and <link rel="component"> (component.rs)
         self.take_components(&mut doc, file).map_err(in_file)?;
         self.assets.new_includes.clear();
+        self.sandbox.depth = 0;
         let (doc, files, notes) = self.expand_includes(doc, file);
         let doc = Arc::new(doc);
         self.note_markup_text(&doc, src, file);
@@ -161,7 +162,7 @@ impl Ui {
     /// built and thrown away now, to report template errors at load time.
     fn template_of(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>) -> Arc<Template> {
         let children: Vec<usize> = doc.nodes[i].children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
-        let template = Arc::new(Template { doc: doc.clone(), children });
+        let template = Arc::new(Template { doc: doc.clone(), children, sandbox: self.sandbox.building.map(|b| b.doc) });
         let mut check = Vec::new();
         for n in self.instantiate(&template, "item.check", &mut check) {
             let _ = self.ctx.destroy(n);
@@ -171,6 +172,27 @@ impl Ui {
     }
 
     pub(crate) fn build_element(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+        let mnode = &doc.nodes[i];
+        let NodeKind::Element { tag, .. } = &mnode.kind else { return None };
+        if self.sandbox.depth >= rf_markup::MAX_DEPTH {
+            // (the parser checks each file; includes and rows add up)
+            errors.push(diag(mnode.pos, format!("elements are nested more than {} deep", rf_markup::MAX_DEPTH)));
+            return None;
+        }
+        // a sandboxed document: is the element allowed, is there room for it?
+        if self.sandbox.building.is_some()
+            && let Some(why) = self.document_node(Some(tag))
+        {
+            errors.push(diag(mnode.pos, why));
+            return None;
+        }
+        self.sandbox.depth += 1;
+        let node = self.build_element_inner(doc, i, errors, created);
+        self.sandbox.depth -= 1;
+        node
+    }
+
+    fn build_element_inner(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         let mnode = &doc.nodes[i];
         let NodeKind::Element { tag, attrs } = &mnode.kind else { return None };
         // `debug-only` and `editor-only`: in another mode the element and
@@ -199,6 +221,10 @@ impl Ui {
         if let Some(r) = self.components.record.as_mut() {
             r.push((i, node)); // a component's prototype is being built (component.rs)
         }
+        if let Some(b) = self.sandbox.building {
+            // the container is the host: the document's own CSS styles the node
+            let _ = self.ctx.set_host(node, b.doc);
+        }
         if self.is_type(node, atoms::INCLUDE) {
             self.assets.new_includes.push(node); // loaded later (assets/refs.rs)
         }
@@ -209,6 +235,16 @@ impl Ui {
         let waiting = self.components.is_waiting(ty);
 
         for a in attrs {
+            if self.sandbox.building.is_some() {
+                let binding = match &a.value {
+                    AttrValue::Binding(expr) => Some(expr.as_str()),
+                    _ => None,
+                };
+                if let Some(why) = self.document_attr(&a.name, binding) {
+                    errors.push(diag(a.pos, why));
+                    continue;
+                }
+            }
             if let (AttrValue::Binding(expr), true) = (&a.value, is_repeat && a.name == "each") {
                 each = Some((self.data.scoped(expr.trim()), a.pos));
                 continue;
@@ -338,9 +374,18 @@ impl Ui {
     /// node `i` of `doc`.
     fn text_child(&mut self, ty: rf_core::Atom, text: &str, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         let (idx, pos) = (i, doc.nodes[i].pos);
+        if self.sandbox.building.is_some()
+            && let Some(why) = self.document_node(None)
+        {
+            errors.push(diag(pos, why));
+            return None;
+        }
         match self.ctx.create(ty) {
             Ok(n) => {
                 created.push(n);
+                if let Some(b) = self.sandbox.building {
+                    let _ = self.ctx.set_host(n, b.doc);
+                }
                 self.note_source(n, doc, i);
                 let _ = self.ctx.set(n, atoms::TEXT, text);
                 if let Some(r) = self.components.record.as_mut() {

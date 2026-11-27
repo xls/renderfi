@@ -127,6 +127,14 @@ fn the_palette_inserts_and_the_tree_moves() {
         assert!(names.iter().any(|n| n == name), "no {name} in the palette: {names:?}");
     }
     assert!(app.texts("ins-head").iter().any(|t| t == "Components") && app.texts("ins-head").iter().any(|t| t == "Widgets"));
+    // the filter keeps the entries with "text" in their names
+    let ui = app.inspector.ui().unwrap();
+    let filter = ui.find_by_class("ins-field").into_iter().find(|n| ui.get(*n, "placeholder").unwrap().as_str() == Some("filter by name")).expect("the filter field");
+    let at = app.panel_point(filter);
+    app.click(at.0, at.1);
+    app.send(Input::Text("text".into()));
+    let names = app.texts("ins-pal-name");
+    assert!(names.iter().all(|n| n.contains("text")) && names.iter().any(|n| n == "textarea"), "{names:?}");
     // click "text", then click in the app on the left half of the second tool button
     let ui = app.inspector.ui().unwrap();
     let entry = ui.find_by_class("ins-pal-name").into_iter().find(|n| ui.text_content(*n) == "text").expect("the text entry");
@@ -156,13 +164,13 @@ fn the_palette_inserts_and_the_tree_moves() {
     // an entry can also be dragged from the palette into the app: onto the right half of the last tool button
     app.click_part("ins-tab", Some("Palette"));
     let ui = app.inspector.ui().unwrap();
-    let entry = ui.find_by_class("ins-pal-name").into_iter().find(|n| ui.text_content(*n) == "input").expect("the input entry");
+    let entry = ui.find_by_class("ins-pal-name").into_iter().find(|n| ui.text_content(*n) == "textarea").expect("the textarea entry");
     let (from, last) = (app.panel_point(entry), app.ui.box_model(buttons[3]).unwrap().border);
     drag(&mut app, from, (last.x + last.width - 3.0, last.y + last.height / 2.0));
     let children = app.ui.context().node(toolbar).unwrap().children.clone();
     let dropped = children[children.iter().position(|c| *c == buttons[3]).unwrap() + 1];
-    assert_eq!(app.ui.describe(dropped), "input");
-    assert!(markup(&mut app, toolbar).contains("<input/>"), "{}", markup(&mut app, toolbar));
+    assert_eq!(app.ui.describe(dropped), "textarea");
+    assert!(markup(&mut app, toolbar).contains("<textarea/>"), "{}", markup(&mut app, toolbar));
     app.inspector.select(&app.ui, Some(new));
     call(&mut app, "Editor.select", &[("nodeIds", Json::arr([Json::from(new.0)]))]);
     app.turn();

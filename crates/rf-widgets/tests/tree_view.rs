@@ -461,3 +461,144 @@ fn accessibility_tree_and_items() {
     let bevel = dump.lines().find(|l| l.contains("\"Bevel\"")).unwrap();
     assert!(bevel.contains("level=3") && !bevel.contains("expanded") && !bevel.contains("collapsed"), "{bevel}");
 }
+
+// ---- expand and collapse slide ---------------------------------------------------
+
+/// Roots "A" with `inside` children (closed) and "B" after it.
+fn two_roots(inside: usize) -> (Test, NodeId, ItemId, ItemId) {
+    let mut t = Test::open(MARKUP);
+    let tree = t.by_id("tree");
+    let mut m = TreeModel::new();
+    let a = m.add(None, "A");
+    for i in 0..inside {
+        m.add(Some(a), format!("A{i}"));
+    }
+    let b = m.add(None, "B");
+    t.app.set_tree_model(&mut t.ui, tree, m).unwrap();
+    t.update();
+    t.ui.focus(Some(tree));
+    (t, tree, a, b)
+}
+
+/// Where the row of `item` is drawn now (its transform too), and its opacity.
+fn drawn(t: &Test, tree: NodeId, item: ItemId) -> Option<(f32, f32)> {
+    let row = t.app.tree_row(tree, item)?;
+    Some((t.ui.screen_rect(row)?.y, t.ui.layout(row)?.style.paint.opacity))
+}
+
+/// Run `n` frames 1/120 s apart; `look` is asked after each one.
+fn frames<T>(t: &mut Test, n: usize, mut look: impl FnMut(&Test) -> T) -> Vec<T> {
+    (0..n)
+        .map(|_| {
+            let now = t.ui.now();
+            t.ui.set_time(now + 1.0 / 120.0);
+            t.update();
+            look(t)
+        })
+        .collect()
+}
+
+/// Never back, it slides, and it ends where it rests.
+fn assert_glides(ys: &[f32], from: f32, to: f32, what: &str) {
+    let dir = (to - from).signum();
+    assert!(ys.windows(2).all(|w| (w[1] - w[0]) * dir >= -0.01), "{what}: goes back: {ys:?}");
+    assert!((ys[0] - from).abs() < (to - from).abs() * 0.5, "{what}: starts near {from}: {ys:?}");
+    assert_eq!(*ys.last().unwrap(), to, "{what}: {ys:?}");
+    assert!(ys.iter().any(|&y| (y - from).abs() > 1.0 && (y - to).abs() > 1.0), "{what}: it slides: {ys:?}");
+}
+
+#[test]
+fn expand_and_collapse_slide_the_rows_below() {
+    let (mut t, tree, a, b) = two_roots(5);
+    let y = |t: &Test| drawn(t, tree, b).unwrap().0;
+    let top = y(&t);
+    // Right opens: B slides down five rows, the new rows fade in from under A
+    t.key(Key::Home);
+    t.key(Key::Right);
+    let first = t.app.tree_visible(tree)[1];
+    let seen = frames(&mut t, 30, |t| (y(t), drawn(t, tree, first).map_or(0.0, |d| d.1)));
+    assert_glides(&seen.iter().map(|s| s.0).collect::<Vec<_>>(), top, top + 100.0, "B on open");
+    let fade: Vec<f32> = seen.iter().map(|s| s.1).collect();
+    assert!(fade.windows(2).all(|w| w[1] >= w[0]) && fade[0] < 1.0 && *fade.last().unwrap() == 1.0, "A0 fades in: {fade:?}");
+    assert_eq!(t.app.tree_visible(tree).len(), 7, "the rows are there at once");
+    // Left closes: the rows leave the visible list at once, and slide away
+    t.key(Key::Left);
+    assert_eq!(t.app.tree_visible(tree).len(), 2);
+    assert!(t.app.tree_row(tree, first).is_none(), "a closing row is not an item's row");
+    let ys = frames(&mut t, 30, y);
+    assert_glides(&ys, top + 100.0, top, "B on close");
+    // a click on the twirl slides too
+    let at = on_twirl(&t, tree, a);
+    t.click_with(at, PointerButton::Primary, Modifiers::default());
+    let ys = frames(&mut t, 30, y);
+    assert_glides(&ys, top, top + 100.0, "B on a click");
+}
+
+#[test]
+fn a_slide_turns_where_it_is() {
+    let (mut t, tree, _, b) = two_roots(5);
+    let y = |t: &Test| drawn(t, tree, b).unwrap().0;
+    let top = y(&t);
+    t.key(Key::Home);
+    t.key(Key::Right);
+    let open = frames(&mut t, 8, y);
+    let mid = *open.last().unwrap();
+    assert!(mid > top && mid < top + 100.0, "{open:?}");
+    // closed again half way: back from where it is, without a jump
+    t.key(Key::Left);
+    let back = frames(&mut t, 30, y);
+    assert!((back[0] - mid).abs() < 15.0, "turns at {mid}: {back:?}");
+    assert_glides(&back, mid, top, "back");
+    // open, close, open quickly: it ends open
+    for key in [Key::Right, Key::Left, Key::Right] {
+        t.key(key);
+        frames(&mut t, 3, y);
+    }
+    let end = frames(&mut t, 30, y);
+    assert_eq!(*end.last().unwrap(), top + 100.0);
+}
+
+#[test]
+fn no_slide_with_reduced_motion_or_a_zero_time() {
+    for how in ["reduced", "css"] {
+        let (mut t, tree, _, b) = two_roots(5);
+        if how == "reduced" {
+            t.ui.set_reduced_motion(true);
+        } else {
+            t.ui.set_stylesheet("no-slide", "tree-view { --tree-expand-time: 0 }").unwrap();
+            t.update();
+        }
+        let top = drawn(&t, tree, b).unwrap().0;
+        t.key(Key::Home);
+        t.key(Key::Right);
+        let ys = frames(&mut t, 2, |t| drawn(t, tree, b).unwrap().0);
+        assert_eq!(ys, [top + 100.0, top + 100.0], "{how}: at once");
+    }
+}
+
+#[test]
+fn opening_ten_thousand_children_moves_only_the_rows_on_screen() {
+    let (mut t, tree, _, b) = two_roots(10_000);
+    let nodes = t.ui.context().tree().len();
+    t.key(Key::Home);
+    t.key(Key::Right);
+    assert_eq!(t.app.tree_visible(tree).len(), 10_002);
+    let mut worst = 0;
+    let ys = frames(&mut t, 30, |t| {
+        worst = worst.max(t.ui.stats().styled);
+        drawn(t, tree, b).map(|d| d.0)
+    });
+    // B slides down out of the view, then it is 10,000 rows down
+    let shown: Vec<f32> = ys.iter().map_while(|y| *y).collect();
+    assert!(shown.len() >= 3 && shown.windows(2).all(|w| w[1] >= w[0]), "{ys:?}");
+    assert!(t.app.tree_row(tree, b).is_none(), "B is far below now");
+    assert!(t.app.tree_row_nodes(tree) <= 30, "{} row nodes", t.app.tree_row_nodes(tree));
+    assert!(t.ui.context().tree().len() - nodes < 200, "few new nodes");
+    // each frame styles only the rows on screen (a row is about six nodes)
+    assert!(worst < 250, "{worst} nodes styled in a frame");
+    // and it closes the same way
+    t.key(Key::Left);
+    frames(&mut t, 30, |_| ());
+    assert_eq!(t.app.tree_visible(tree).len(), 2);
+    assert!(drawn(&t, tree, b).is_some_and(|d| d.1 == 1.0), "B is back, as it was");
+}

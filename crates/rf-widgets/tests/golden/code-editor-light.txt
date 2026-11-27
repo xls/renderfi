@@ -1,0 +1,3 @@
+box [0 0 800x600] flex-direction=column height=600px width=800px
+  code-editor #ed [0 0 560x330] font-size=13 height=330px language="rust" minimap=true on-change="ed.change" on-clipboard="ed.clip" on-cursor="ed.cursor" on-find="ed.find" on-gutter="ed.gutter" on-request="ed.ask" on-save="ed.save" width=560px
+  input #other [0 330 800x24] height=24px

@@ -25,8 +25,11 @@ use crate::css::{parse_declarations_at, parse_stylesheet_at};
 use crate::cursor::{Cursor, MAX_DIAGNOSTICS, diag, is_ws};
 use crate::{Attr, AttrSpan, AttrValue, Diagnostic, DocSpans, Document, MarkupNode, NodeKind, NodeSpan, ParseOptions, Pos, Span, Stylesheet};
 
-pub(crate) fn parse(src: &str, options: ParseOptions) -> Result<Document, Vec<Diagnostic>> {
+pub(crate) fn parse(src: &str, options: ParseOptions, limits: &crate::ParseLimits) -> Result<Document, Vec<Diagnostic>> {
     let mut p = Parser {
+        limits: crate::ParseLimits { depth: limits.depth.min(crate::MAX_DEPTH), ..*limits },
+        style_bytes: 0,
+        stop: false,
         c: Cursor::new(src, Pos { line: 1, col: 1 }),
         doc: Document::default(),
         diags: Vec::new(),
@@ -78,6 +81,11 @@ impl TextBuf {
 }
 
 struct Parser<'a> {
+    limits: crate::ParseLimits,
+    /// Bytes of CSS seen in `<style>` elements.
+    style_bytes: usize,
+    /// A limit was passed: parsing ends.
+    stop: bool,
     c: Cursor<'a>,
     doc: Document,
     diags: Vec<Diagnostic>,
@@ -110,7 +118,7 @@ impl<'a> Parser<'a> {
     }
 
     fn run(&mut self) {
-        while !self.c.eof() && self.diags.len() < MAX_DIAGNOSTICS {
+        while !self.c.eof() && self.diags.len() < MAX_DIAGNOSTICS && !self.stop {
             let pos = self.c.pos();
             let (at, chars) = (self.c.i, self.text.s.len());
             self.step(pos);
@@ -121,7 +129,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.flush_text(false);
-        if self.diags.len() < MAX_DIAGNOSTICS {
+        if self.diags.len() < MAX_DIAGNOSTICS && !self.stop {
             let open = std::mem::take(&mut self.stack);
             for o in open {
                 self.error(
@@ -266,7 +274,20 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A limit was passed: report it and end the parse.
+    fn over_limit(&mut self, pos: Pos, msg: String) {
+        if !self.stop {
+            self.stop = true;
+            // (this one is always reported, also after many other errors)
+            self.diags.truncate(MAX_DIAGNOSTICS - 1);
+            self.diags.push(diag(pos, msg));
+        }
+    }
+
     fn add_node(&mut self, kind: NodeKind, pos: Pos) -> usize {
+        if self.doc.nodes.len() >= self.limits.nodes {
+            self.over_limit(pos, format!("the document has more than {} nodes (the limit for this document)", self.limits.nodes));
+        }
         let idx = self.doc.nodes.len();
         let parent = self.stack.last().map(|o| o.node);
         self.doc.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos });
@@ -360,6 +381,11 @@ impl<'a> Parser<'a> {
                     self.doc.stylesheets.push(Stylesheet::default());
                 } else {
                     let (css, css_pos) = self.raw_text("style", pos);
+                    self.style_bytes = self.style_bytes.saturating_add(css.len());
+                    if self.style_bytes > self.limits.style_bytes {
+                        self.over_limit(pos, format!("the <style> elements hold more than {} bytes of CSS (the limit for this document)", self.limits.style_bytes));
+                        return;
+                    }
                     // spans of the rules count from the start of this file
                     let offset = self.spans.as_ref().map(|_| (css.as_ptr() as usize - self.c.src.as_ptr() as usize) as u32);
                     let (sheet, diags) = parse_stylesheet_at(css, css_pos, offset);
@@ -385,6 +411,10 @@ impl<'a> Parser<'a> {
                 self.flush_text(true);
                 let tag_end = self.c.i;
                 let node = self.add_node(NodeKind::Element { tag: tag.clone(), attrs }, pos);
+                if !self_closing && self.stack.len() >= self.limits.depth {
+                    self.over_limit(pos, format!("elements are nested more than {} deep", self.limits.depth));
+                    return;
+                }
                 if let Some(spans) = &mut self.spans {
                     let open = Span::new(tag_start, tag_end);
                     (spans.nodes[node].open, spans.nodes[node].node) = (open, open);

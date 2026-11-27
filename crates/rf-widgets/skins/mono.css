@@ -189,7 +189,7 @@ segmented-thumb { top: 0; bottom: 0; background-color: var(--fg) }
 toolbar { gap: 0; padding: 0 }
 toolbar > button { height: 22; border-color: transparent; background-color: transparent }
 toolbar > button:hover { background-color: var(--dim) }
-toolbar > button:checked { background-color: var(--fg); color: var(--bg) }
+toolbar > button:checked, toolbar > button:active { background-color: var(--fg); color: var(--bg) }
 toolbar > button:focus { border-color: transparent }
 toolbar-separator { margin: 0 4; background-color: var(--fg) }
 tab-strip { height: 24; background-color: transparent }

@@ -321,6 +321,12 @@ impl Ui {
         self.set_scroll_config(config);
     }
 
+    /// True when the user asked for less motion ([`Ui::set_reduced_motion`]).
+    /// Widgets that animate from code then jump to the end.
+    pub fn reduced_motion(&self) -> bool {
+        self.input.physics.config.reduced_motion
+    }
+
     /// True while a scroll container moves by itself (a glide, a fling, a
     /// bounce or a snap). [`Ui::is_animating`] includes it.
     pub fn is_scrolling(&self) -> bool {

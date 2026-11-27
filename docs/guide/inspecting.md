@@ -10,10 +10,12 @@ The **layout editor** is built on these: it moves, resizes and inserts elements 
 
 All three are **off in a release build**. They are on in debug and editor mode (see [modes](markup.md#modes-debug-only-and-editor-only)), or when you ask for them.
 
+The protocol lets a client read the app and click and type in it. So a **release build** opens its socket only when the app also says so in code: `tools.allow_inspection(true)` before the first `tools.frame`. Without that call no environment variable turns it on. (The modeler and vterm do it when started with `--inspect`.) See [security.md](../security.md).
+
 | You want | Do this |
 |---|---|
 | the inspector and the protocol in a debug build | nothing: `cargo run` is debug mode |
-| them in a release build | `RF_MODE=debug ./app`, or `RF_INSPECT=1 ./app` |
+| them in a release build | `RF_MODE=debug ./app`, or `RF_INSPECT=1 ./app`; the protocol also needs `tools.allow_inspection(true)` in the app |
 | never, also in a debug build | `RF_INSPECT=0` (the protocol), `RF_INSPECTOR=0` (the panel) |
 | the panel open at the start | `RF_INSPECTOR=open` (over the window), `RF_INSPECTOR=window` (its own window) |
 | TCP instead of a Unix socket | `RF_INSPECT=tcp` |
@@ -173,7 +175,7 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 
 **Finding an app.** An app that serves the protocol writes `<pid>.json` into the inspection folder: `$RF_INSPECT_DIR`, else `$XDG_RUNTIME_DIR/renderfi-inspect`, else `renderfi-inspect-<user>` in the temp folder (`%LOCALAPPDATA%\renderfi\inspect` on Windows). The file has the app's name, mode, address and a random token. The address is a Unix socket in that folder (only you can open the folder), or TCP on 127.0.0.1 with a free port (Windows, or `RF_INSPECT=tcp`).
 
-**Who may connect.** The first request of a connection must be `Inspector.attach` with the token from the file. Anything else gets an error and the connection is closed. The token is new each time the app starts.
+**Who may connect.** The first request of a connection must be `Inspector.attach` with the token from the file. Anything else gets one error and the connection is closed: a wrong token, another method, or text that is no JSON. The token is new each time the app starts. A client has 5 seconds to show it, the first line may be 4 KiB long and later lines 8 MiB, and 16 clients can be connected at a time. The socket never listens on a network address, and the tools ignore an endpoint file that names another computer. The inspection folder must be your own (not a link, closed to other users), else the app does not serve the protocol.
 
 **Threads.** The socket threads only move text. Every request is answered on the UI thread, between frames, in the order it came. Input (`Input.*`, `Renderfi.click`...) goes through the app's own event path, and its answer comes after the app handled it, so the next request sees the result. `Renderfi.waitFor` does not block: the app keeps drawing frames while the client waits.
 
@@ -232,6 +234,7 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.setProperty` | nodeId, name, value | Set a property (null resets it). |
 | `Renderfi.snapshot` | nodeId?, all? | The UI as text: role, name, state and ref per element. |
 | `Renderfi.dumpTree` | | The laid-out node tree as text. |
+| `Renderfi.getBlockedActions` | | Actions of sandboxed documents that their policies dropped. |
 | `Renderfi.find` | &lt;locator&gt; | Elements with nodeId, role, name, bounds, visible, enabled. |
 | `Renderfi.click` | &lt;locator&gt; or x, y; button?, count?, modifiers? | Click as a user would. |
 | `Renderfi.hover` | &lt;locator&gt; or x, y | Move the pointer over an element. |
@@ -294,7 +297,7 @@ The same things are methods of `Ui`, and the protocol's agent can be called in t
 
 ## Problems
 
-- **`rf-inspect list` shows nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_INSPECT=1`. Or it does not use `rf_app::ToolHost`.
+- **`rf-inspect list` shows nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_INSPECT=1`. A release build also needs `tools.allow_inspection(true)` in its code (the modeler and vterm: start them with `--inspect`). Or the app does not use `rf_app::ToolHost`.
 - **No file and line in Styles.** Source positions are kept only in debug and editor mode, and only for markup and CSS loaded after the mode was set. Rules given in code as text have a line and the stylesheet's name, but no file.
 - **`rf-inspect click` works but the app does not react.** The app does not pass its events through `tools.events(...)`: then sent input reaches the UI (hover, focus, typing) but the app's handlers for its actions do not run.
 - **Ctrl+Shift+C is taken by the app.** Change the keys: `tools.inspector.set_options(&mut ui, Options { pick_hotkey: Some(Hotkey::ctrl_shift('k')), ..tools.inspector.options().clone() })`.

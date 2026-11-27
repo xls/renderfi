@@ -11,6 +11,9 @@ Usage:
   rf-bundle pack <dir> -o <out.rfb|out.c> [--no-compress] [--symbol NAME]
   rf-bundle unpack <file.rfb> -o <dir>
   rf-bundle list <file.rfb>
+  rf-bundle keygen -o <name>
+  rf-bundle sign <file.rfb> --key <name.key> [-o <signed.rfb>]
+  rf-bundle verify <file.rfb> --pub <name.pub|hex>
   rf-bundle --help
 
 pack     Pack all files under <dir> (hidden files are skipped). The output
@@ -19,6 +22,13 @@ pack     Pack all files under <dir> (hidden files are skipped). The output
          assets) for rfSetAssetBundle.
 unpack   Write all files of an archive under <dir>.
 list     Print path, raw size, stored size and method of each file.
+keygen   Make an Ed25519 key pair: <name>.key (secret, keep it out of the
+         app and out of version control) and <name>.pub (64 hex digits, put
+         it in the app).
+sign     Add a signature to an archive (in place, or to -o). An app that
+         embeds the public key then loads only signed archives
+         (Bundle::from_signed_rfb, rfSetAssetBundleSigned, DocumentPolicy).
+verify   Check the signature of an archive against a public key.
 ";
 
 fn main() -> ExitCode {
@@ -37,6 +47,8 @@ struct Args<'a> {
     pos: Vec<&'a str>,
     out: Option<&'a str>,
     symbol: Option<&'a str>,
+    key: Option<&'a str>,
+    public: Option<&'a str>,
     compress: bool,
 }
 
@@ -45,6 +57,8 @@ fn parse(args: &[String]) -> Result<Args<'_>, String> {
         pos: Vec::new(),
         out: None,
         symbol: None,
+        key: None,
+        public: None,
         compress: true,
     };
     let mut it = args.iter();
@@ -57,6 +71,8 @@ fn parse(args: &[String]) -> Result<Args<'_>, String> {
         match arg.as_str() {
             "-o" | "--output" => a.out = Some(value(arg)?),
             "--symbol" => a.symbol = Some(value(arg)?),
+            "--key" => a.key = Some(value(arg)?),
+            "--pub" => a.public = Some(value(arg)?),
             "--no-compress" => a.compress = false,
             s if s.starts_with('-') && s.len() > 1 => {
                 return Err(format!("unknown option {s} (see --help)"));
@@ -98,8 +114,73 @@ fn run(args: &[String]) -> Result<(), String> {
             need(1)?;
             list(Path::new(a.pos[0]))
         }
+        "keygen" => {
+            need(0)?;
+            keygen(out()?)
+        }
+        "sign" => {
+            need(1)?;
+            let key = a.key.ok_or("sign needs --key <name.key>")?;
+            let file = Path::new(a.pos[0]);
+            sign(file, Path::new(key), a.out.map_or(file, Path::new))
+        }
+        "verify" => {
+            need(1)?;
+            let public = a.public.ok_or("verify needs --pub <name.pub|hex>")?;
+            verify(Path::new(a.pos[0]), public)
+        }
         c => Err(format!("unknown command {c} (see --help)")),
     }
+}
+
+/// A key from a file that holds 64 hex digits.
+fn read_key(path: &Path) -> Result<[u8; 32], String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    rf_bundle::sign::parse_key(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn keygen(name: &str) -> Result<(), String> {
+    use rf_bundle::sign::{key_hex, new_secret_key, public_key};
+    let (secret_path, public_path) = (PathBuf::from(format!("{name}.key")), PathBuf::from(format!("{name}.pub")));
+    if secret_path.exists() {
+        return Err(format!("{}: already there; a new key would replace it", secret_path.display()));
+    }
+    let secret = new_secret_key().map_err(|e| format!("no random numbers: {e}"))?;
+    write_private(&secret_path, format!("{}\n", key_hex(&secret)).as_bytes())?;
+    write(&public_path, format!("{}\n", key_hex(&public_key(&secret))).as_bytes())?;
+    println!("secret key: {} (keep it safe)\npublic key: {}", secret_path.display(), public_path.display());
+    Ok(())
+}
+
+/// Write a file that only the user can read (the secret key).
+fn write_private(path: &Path, data: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(data).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn sign(file: &Path, key: &Path, out: &Path) -> Result<(), String> {
+    let bytes = read(file)?;
+    // a broken archive is not worth a signature
+    rf_bundle::Bundle::from_rfb(bytes.clone()).map_err(|e| format!("{}: {e}", file.display()))?;
+    write(out, &rf_bundle::sign::sign_rfb(&bytes, &read_key(key)?))
+}
+
+fn verify(file: &Path, public: &str) -> Result<(), String> {
+    let key = match rf_bundle::sign::parse_key(public) {
+        Ok(k) => k,
+        Err(_) => read_key(Path::new(public))?,
+    };
+    rf_bundle::sign::verify_rfb(&read(file)?, &key).map_err(|e| format!("{}: {e}", file.display()))?;
+    println!("{}: the signature is good", file.display());
+    Ok(())
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {

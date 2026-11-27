@@ -566,6 +566,9 @@ pub struct Widgets {
     pub(crate) gesture: property_grid::Gesture,
     /// The open cell editor of a data-grid.
     pub(crate) grid_edit: Option<crate::datagrid::GridEditor>, // data-grid
+    /// The data-grids (their template cells follow input and frames).
+    pub(crate) data_grids: Vec<NodeId>,
+    data_grid_ty: Option<TypeId>,
     /// State of the second pack (overflow, debounce, roving focus).
     pub(crate) pack: pack::State,
 }
@@ -595,6 +598,8 @@ impl Widgets {
             prop_grids: Vec::new(),
             gesture: Default::default(),
             grid_edit: None, // data-grid
+            data_grids: Vec::new(),
+            data_grid_ty: crate::tree::type_id(ui, "data-grid").ok(),
             pack: pack::State::default(),
         };
         w.sync_all(ui);
@@ -638,6 +643,13 @@ impl Widgets {
             Input::Key { key: Key::Tab, pressed: true, mods } if !mods.ctrl && self.tree_tab(ui, !mods.shift) => {
                 return std::mem::take(&mut self.out);
             }
+            // a data-grid's template cells: Escape and Tab between the grid and the widgets in its cells
+            Input::Key { key: Key::Escape, pressed: true, .. } if self.popup.is_none() && ui.editing().is_none() && self.data_grid_escape(ui) => {
+                return std::mem::take(&mut self.out);
+            }
+            Input::Key { key: Key::Tab, pressed: true, mods } if !mods.ctrl && self.data_grid_tab(ui, !mods.shift) => {
+                return std::mem::take(&mut self.out);
+            }
             // keys of a combo-box, date-picker or dialog field being typed in
             Input::Key { key, pressed: true, .. } if self.edit.is_none() && self.field_key(ui, key) => {
                 return std::mem::take(&mut self.out);
@@ -652,6 +664,12 @@ impl Widgets {
             _ => {}
         }
         let tab_from = matches!(event, Input::Key { key: Key::Tab, pressed: true, .. }).then(|| ui.focused());
+        let tab_back = matches!(event, Input::Key { key: Key::Tab, pressed: true, mods } if mods.shift);
+        // a press in a data-grid's template cell makes it the active cell
+        let pressed = match event {
+            Input::PointerDown { x, y, button: renderfi::PointerButton::Primary, .. } if !self.data_grids.is_empty() => ui.hit_test(x, y),
+            _ => None,
+        };
         // what the property grids need to know about the event
         let (up, menu_at) = match event {
             Input::PointerUp { .. } => (true, None),
@@ -667,6 +685,10 @@ impl Widgets {
         let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle(ui, a)).collect();
         if let Some(before) = tab_from {
             self.tree_tab_landed(ui, before);
+            self.data_grid_tab_landed(ui, before, !tab_back);
+        }
+        if let Some(hit) = pressed {
+            self.data_grid_press(ui, hit);
         }
         // a click elsewhere or Tab ends typing in a number-field or a rename
         self.edit_ended(ui);
@@ -683,6 +705,7 @@ impl Widgets {
         self.prop_after_input(ui);
         self.grid_after_input(ui, &mut rest); // data-grid
         rest.append(&mut self.out);
+        self.data_grids_after_input(ui, &mut rest);
         rest
     }
 
@@ -949,6 +972,9 @@ impl Widgets {
         changed |= self.dialogs_frame(ui);
         changed |= self.toasts_frame(ui);
         changed |= self.grid_frame(ui); // data-grid
+        if !self.data_grids.is_empty() {
+            changed |= self.data_grids_sync(ui);
+        }
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
         changed || self.seen != before
@@ -966,7 +992,7 @@ impl Widgets {
         }
     }
 
-    fn sync_kind(&self, ui: &mut Ui, node: NodeId, kind: WidgetKind) -> Result<(), Error> {
+    pub(crate) fn sync_kind(&self, ui: &mut Ui, node: NodeId, kind: WidgetKind) -> Result<(), Error> {
         match kind {
             WidgetKind::Custom(i) => self.custom.sync(ui, i, node),
             kind => parts::sync(ui, &self.n, node, kind),
@@ -991,7 +1017,19 @@ impl Widgets {
 
     /// Bring every widget's parts in line with its properties.
     pub(crate) fn sync_all(&mut self, ui: &mut Ui) {
-        let widgets: Vec<(NodeId, WidgetKind)> = ui.context().tree().iter().filter_map(|n| Some((n.id, self.kind(n.ty)?))).collect();
+        let mut data_grids = Vec::new();
+        let widgets: Vec<(NodeId, WidgetKind)> = ui
+            .context()
+            .tree()
+            .iter()
+            .filter_map(|n| {
+                if Some(n.ty) == self.data_grid_ty {
+                    data_grids.push(n.id);
+                }
+                Some((n.id, self.kind(n.ty)?))
+            })
+            .collect();
+        self.find_data_grids(data_grids);
         self.custom.set_nodes(&widgets);
         self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
         let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
@@ -1015,7 +1053,9 @@ impl Widgets {
         self.close_popup(ui);
         let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
         // inside an open modal dialog, the popup goes into it (outside is inert)
-        let node = ui.add(Some(ui.modal_scope().unwrap_or(root)), "popup", "")?;
+        // a widget of a sandboxed document keeps its popup inside the
+        // document's container, unless the policy lets popups out
+        let node = ui.add(Some(ui.document_popup_scope(owner).or(ui.modal_scope()).unwrap_or(root)), "popup", "")?;
         ui.set(node, atoms::CLASS, class)?;
         ui.set(node, atoms::ROLE, role)?;
         // a first guess; `place_popup` fixes it once the size is known
