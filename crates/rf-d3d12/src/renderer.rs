@@ -542,6 +542,9 @@ impl D3d12Renderer {
             return Ok(p.as_ptr());
         }
         let source: &Shader = match kind {
+            // M3b: the shaders of this backend do not know perspective yet
+            // (`Clip::perspective`, a negative `Clip::radius`): what is inside a
+            // `PushTransform3d` with perspective is drawn with its 2D part only.
             // M3: the effect shaders
             PipelineKind::Plain | PipelineKind::Effects | PipelineKind::Replace => &shaders::UI_PIXEL,
             PipelineKind::Transforms => &shaders::UI_PIXEL_TRANSFORMS,

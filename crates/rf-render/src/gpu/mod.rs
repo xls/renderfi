@@ -67,6 +67,12 @@
 //!   sprites as `KIND_LOCAL` instances, read with bilinear filtering: no
 //!   new sprites while something turns or grows.
 //!
+//! A 3D transform with perspective (`Cmd::PushTransform3d`) is one more
+//! kind of group: its entry also carries the perspective part of the
+//! matrix, shapes are `KIND_LOCAL` instances, and sprites are read through
+//! it like for an animating transform. See `space3d.rs`. A 2D transform
+//! pays nothing for this.
+//!
 //! # Nested lists
 //!
 //! `Cmd::List` (a cached drawing shared by the frame's list) is walked where
@@ -115,6 +121,7 @@
 mod atlas;
 mod backend;
 mod layers;
+mod space3d;
 mod sprites;
 mod target;
 
@@ -230,9 +237,12 @@ pub struct Clip {
     pub transform: [f32; 4],
     /// e f of the transform.
     pub offset: [f32; 2],
-    /// Corner radius of `round`.
+    /// Corner radius of `round`. Negative (the radius is its size without
+    /// the sign) when the clip was pushed inside a group with perspective:
+    /// `round_space` then starts from the group's local pixels.
     pub radius: f32,
-    /// 1 when there is a transform, else 0.
+    /// 0 without a transform. Else the last number of the transform's
+    /// matrix (see `perspective`): 1 for every 2D transform.
     pub transformed: f32,
     /// Device pixels to the pixels of `round`: a b c d of a [`Transform`].
     /// A rounded clip keeps its corners through any transform pushed after
@@ -240,8 +250,11 @@ pub struct Clip {
     pub round_space: [f32; 4],
     /// e f of `round_space`.
     pub round_offset: [f32; 2],
-    /// Fills the entry up to seven `vec4`.
-    pub spare: [f32; 2],
+    /// Perspective (a 3D transform): g and h of the matrix
+    /// `x' = a x + c y + e`, `y' = b x + d y + f`, `w = g x + h y + i`
+    /// (i is `transformed`). The point on screen is `(x'/w, y'/w)`.
+    /// Both 0 for a 2D transform. See `space3d.rs`.
+    pub perspective: [f32; 2],
 }
 
 /// A clip rectangle that cuts nothing.
@@ -264,8 +277,21 @@ enum Space {
     Fixed,
     /// A transform that changes each frame: sprites are the untransformed ones, filtered.
     Animating,
+    /// A transform with perspective that stays: sprites as for `Animating`
+    /// (a sprite cannot be drawn for it), layers as sharp as it shows them.
+    Projective,
     /// A transform like `scale(0)`: nothing shows.
     Hidden,
+}
+
+impl Space {
+    /// Glyphs and paths are the untransformed sprites, read through the
+    /// transform by the shader. (Never asked for `Hidden`. One comparison:
+    /// this is asked for every run of glyphs.)
+    #[inline(always)]
+    fn reads_sprites(self) -> bool {
+        self as u8 >= Space::Animating as u8
+    }
 }
 
 /// A range of instances drawn with one pair of atlas pages.
@@ -409,6 +435,9 @@ pub struct Builder {
     /// Moves the commands outside every transform (logical pixels): the
     /// offsets of nested lists and of transforms that only move.
     offset: (f32, f32),
+    /// The open `PushTransform3d`s (see `space3d.rs`). Empty in a frame
+    /// without 3D.
+    planes: Vec<space3d::Plane>,
     /// See `Frame::overlay`.
     overlay: Option<usize>,
     /// Effect layers: the passes, the steps and the texture pool.
@@ -435,6 +464,7 @@ impl Builder {
             transform_depth: 0,
             open_transforms: Vec::new(),
             offset: (0.0, 0.0),
+            planes: Vec::new(),
             overlay: None,
             fx: layers::Effects::default(),
             stats: BuildStats::default(),
@@ -509,7 +539,7 @@ impl Builder {
             transformed: 0.0,
             round_space: [1.0, 0.0, 0.0, 1.0],
             round_offset: [0.0; 2],
-            spare: [0.0; 2],
+            perspective: [0.0; 2],
         });
         self.clip_stack.push((0, Space::Device));
         self.batches.push(Batch::empty(0, false));
@@ -517,6 +547,7 @@ impl Builder {
 
         self.transform_depth = 0;
         self.open_transforms.clear();
+        self.planes.clear();
         self.offset = (0.0, 0.0);
         self.walk(&list.cmds, fonts, scale);
         rf_trace::counter!("instances", self.instances.len());
@@ -579,23 +610,13 @@ impl Builder {
                     if *radius > 0.0 {
                         (clip.round, clip.radius) = (r, clamp_radius(rect, *radius) * scale);
                         // the pixels this clip is in: device pixels, or the group's local ones
-                        let back = if parent.transformed == 0.0 { IDENTITY } else { invert(&parent.matrix()).unwrap_or(IDENTITY) };
+                        let back = if parent.transformed == 0.0 { IDENTITY } else { self.round_back(&parent, &mut clip.radius) };
                         (clip.round_space, clip.round_offset) = ([back[0], back[1], back[2], back[3]], [back[4], back[5]]);
                     }
                     self.clip_stack.push((self.clips.len() as u32, space));
                     self.clips.push(clip);
                 }
-                // Only moved, for good, with no other transform around: the
-                // commands inside are moved, like a nested list. They stay on
-                // the pixel grid and need nothing from the shaders.
-                Cmd::PushTransform { transform: t, animating: false } if self.transform_depth == 0 && crate::only_moves(t) => {
-                    self.open_transforms.push(Some(self.offset));
-                    self.offset = (off.0 + t[4], off.1 + t[5]);
-                }
-                Cmd::PushTransform { transform: t, animating } => {
-                    self.open_transforms.push(None);
-                    self.push_transform(&[t[0], t[1], t[2], t[3], t[4] + off.0, t[5] + off.1], *animating, scale)
-                }
+                Cmd::PushTransform { transform: t, animating } => self.open_2d(t, *animating, off, scale),
                 // A layer: its content (up to the matching pop) is walked by
                 // `layer`, into a pass of its own.
                 Cmd::PushLayer(layer) => {
@@ -606,13 +627,7 @@ impl Builder {
                 }
                 Cmd::PopLayer => {}
                 Cmd::Backdrop { rect, radius, filter } => self.backdrop(rect, *radius, filter, off, scale),
-                // M4: no perspective yet, only the 2D part of the matrix.
-                Cmd::PushTransform3d { matrix, animating, .. } => {
-                    let h = crate::effect::homography(matrix);
-                    let w = if h[8] != 0.0 { h[8] } else { 1.0 };
-                    self.open_transforms.push(None);
-                    self.push_transform(&[h[0] / w, h[1] / w, h[3] / w, h[4] / w, h[6] / w + off.0, h[7] / w + off.1], *animating, scale)
-                }
+                Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => self.open_3d(matrix, *flatten, *backface_hidden, *animating, off, scale),
                 Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {
                         self.clip_stack.pop();
@@ -669,7 +684,7 @@ impl Builder {
                 // Inside a transform that changes: the plain outlines, gray (the
                 // pixel rows and color stripes of the screen do not turn or grow
                 // with the text), and the same sprites every frame.
-                Cmd::Glyphs { color, glyphs, .. } if space == Space::Animating => {
+                Cmd::Glyphs { color, glyphs, .. } if space.reads_sprites() => {
                     let plain = TextRender { smoothing: Smoothing::Gray, hint: false, contrast: 0.0 };
                     self.push_glyphs(*color, glyphs, &plain, fonts, scale, false, KIND_LOCAL, (0.0, 0.0))
                 }
@@ -683,10 +698,12 @@ impl Builder {
                         // sharp sprites, drawn for this transform
                         Space::Fixed => device = mul(&clip.matrix(), &device),
                         // the untransformed sprites: what can show, in their pixels
-                        Space::Animating => visible = invert(&clip.matrix()).map_or(EVERYTHING, |back| bounding_box(&visible, &back)),
+                        Space::Animating if !clip.is_projective() => visible = invert(&clip.matrix()).map_or(EVERYTHING, |back| bounding_box(&visible, &back)),
+                        // with perspective: all of the path
+                        Space::Animating | Space::Projective => visible = EVERYTHING,
                         _ => {}
                     }
-                    let local = if space == Space::Animating { KIND_LOCAL } else { 0 };
+                    let local = if space.reads_sprites() { KIND_LOCAL } else { 0 };
                     let mut sprites = std::mem::take(&mut self.path_sprites);
                     let solid = |p: &Paint| if let Paint::Solid(c) = p { Some(*c) } else { None };
                     let fill_color = fill.as_ref().map(|(p, _)| solid(p));
@@ -776,8 +793,8 @@ impl Builder {
     /// image that shrinks or grows draws few new sprites.
     #[inline(never)]
     fn push_filtered_image(&mut self, image: &crate::Image, r: [f32; 4], width: u32, height: u32, tint: u32) {
-        let t = self.clips[self.top().0].transform;
-        let level = crate::mip::level_for(width, height, width as f32 * t[0].hypot(t[1]), height as f32 * t[2].hypot(t[3]));
+        let (sx, sy) = self.clips[self.top().0].scale_at((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+        let level = crate::mip::level_for(width, height, width as f32 * sx, height as f32 * sy);
         if level == 0 {
             return self.push_image(image, [r[0] as i32, r[1] as i32], width, height, KIND_LOCAL, tint);
         }
@@ -816,6 +833,21 @@ impl Builder {
         (clip as usize, space)
     }
 
+    /// `Cmd::PushTransform` (and a `PushTransform3d` that is plain 2D).
+    #[inline(always)]
+    fn open_2d(&mut self, t: &Transform, animating: bool, off: (f32, f32), scale: f32) {
+        if !animating && self.transform_depth == 0 && crate::only_moves(t) {
+            // Only moved, for good, with no other transform around: the
+            // commands inside are moved, like a nested list. They stay on
+            // the pixel grid and need nothing from the shaders.
+            self.open_transforms.push(Some(self.offset));
+            self.offset = (off.0 + t[4], off.1 + t[5]);
+        } else {
+            self.open_transforms.push(None);
+            self.push_transform(&[t[0], t[1], t[2], t[3], t[4] + off.0, t[5] + off.1], animating, scale)
+        }
+    }
+
     /// Open a transform group: a new clip entry that carries the matrix.
     /// Kept out of `build`, like everything only transforms need, so that
     /// loop stays small and fast.
@@ -826,10 +858,13 @@ impl Builder {
     /// `push_transform` for a transform that moves by device pixels.
     #[inline(never)]
     fn push_device_transform(&mut self, t: &Transform, animating: bool) {
-        self.transform_depth += 1;
         let (group, space) = self.top();
         let parent = self.clips[group];
         let t = *t;
+        if parent.is_projective() {
+            return self.push_inside_perspective(&t, animating);
+        }
+        self.transform_depth += 1;
         let matrix = mul(&parent.matrix(), &t);
         let space = match space {
             Space::Hidden => Space::Hidden,
@@ -860,6 +895,9 @@ impl Builder {
     }
 
     fn pop_transform(&mut self) {
+        if !self.planes.is_empty() {
+            self.pop_plane();
+        }
         self.transform_depth = self.transform_depth.saturating_sub(1);
         if self.clip_stack.len() > 1 {
             self.clip_stack.pop();
@@ -1025,7 +1063,13 @@ fn bounding_box(r: &[f32; 4], t: &Transform) -> [f32; 4] {
 
 /// A rectangle in the local pixels of `clip`, in device pixels (its bounding box).
 fn device_box(r: &[f32; 4], clip: &Clip) -> [f32; 4] {
-    if clip.transformed == 0.0 { *r } else { bounding_box(r, &clip.matrix()) }
+    if clip.transformed == 0.0 {
+        *r
+    } else if clip.perspective == [0.0; 2] {
+        bounding_box(r, &clip.matrix())
+    } else {
+        space3d::projected_box(r, &clip.homography())
+    }
 }
 
 /// The API shape every GPU backend offers, so tests and hosts can be written
@@ -1066,5 +1110,7 @@ pub trait Renderer {
 
 #[cfg(test)]
 mod layer_tests;
+#[cfg(test)]
+mod space3d_tests;
 #[cfg(test)]
 pub(crate) mod tests;

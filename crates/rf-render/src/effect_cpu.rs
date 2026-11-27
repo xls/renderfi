@@ -50,7 +50,8 @@ pub enum Edge {
 /// A pixel as four floats: b, g, r, a (0 to 255).
 pub type Px = [f32; 4];
 
-fn unpack(p: u32) -> Px {
+/// A pixel as four floats.
+pub fn unpack(p: u32) -> Px {
     [(p & 0xFF) as f32, ((p >> 8) & 0xFF) as f32, ((p >> 16) & 0xFF) as f32, (p >> 24) as f32]
 }
 

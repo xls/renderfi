@@ -35,9 +35,9 @@ struct Clip {
     vec4 round;
     vec4 local;
     vec4 transform;
-    vec4 rest;
+    vec4 rest;        // w: i of the transform (1 in 2D)
     vec4 round_space;
-    vec4 round_rest;
+    vec4 round_rest;  // z w: g h of the transform (perspective, 0 in 2D)
 };
 layout(std430, set = 0, binding = 0) readonly buffer Clips {
     Clip clips[];
@@ -177,7 +177,8 @@ vec4 target_color(vec2 at, vec2 dx, vec2 dy) {
 // mapped back to local pixels, and each edge of the shape is seen from the
 // pixel as a half plane, so edges are as sharp as without a transform.
 
-// Device to local pixels (a b c d), set by `transformed`.
+// Device to local pixels at this pixel (a b c d): how the local position
+// changes from one pixel to the next. Set by `to_local`.
 vec4 inverse;
 
 // Part of the pixel inside a half plane given in local pixels: `n` is its
@@ -239,8 +240,31 @@ vec4 filtered(sampler2D page, vec2 q) {
     return sum;
 }
 
+// The same for a transform with perspective (a 3D transform). The matrix is
+//   x' = a x + c y + e,  y' = b x + d y + f,  w = g x + h y + i
+// and the pixel is (x', y') / w. Its inverse (the rows `r0 r1 r2`, up to a
+// factor that the division removes) gives the local position. `inverse` is
+// how that position changes around this pixel, so edges are as sharp here
+// as anywhere, and textures are read with correct perspective.
+vec2 perspective_to_local(vec2 p, Clip clip) {
+    vec3 c0 = vec3(clip.transform.xy, clip.round_rest.z);
+    vec3 c1 = vec3(clip.transform.zw, clip.round_rest.w);
+    vec3 c2 = vec3(clip.rest.xy, clip.rest.w);
+    vec3 r0 = cross(c1, c2);
+    vec3 r1 = cross(c2, c0);
+    vec3 r2 = cross(c0, c1);
+    vec3 at = vec3(p, 1.0);
+    float w = dot(r2, at);
+    vec2 q = vec2(dot(r0, at), dot(r1, at)) / w;
+    inverse = vec4(r0.x - q.x * r2.x, r1.x - q.y * r2.x, r0.y - q.x * r2.y, r1.y - q.y * r2.y) / w;
+    return q;
+}
+
 // The pixel center `p` in the local pixels of the group `clip`. Sets `inverse`.
 vec2 to_local(vec2 p, Clip clip) {
+    if (clip.round_rest.zw != vec2(0.0)) {
+        return perspective_to_local(p, clip);
+    }
     vec2 ax = clip.transform.xy; // where the local x and y axes go
     vec2 ay = clip.transform.zw;
     inverse = vec4(ay.y, -ax.y, -ay.x, ax.x) / (ax.x * ay.y - ax.y * ay.x);
@@ -255,9 +279,20 @@ float transformed_clip(vec2 p, vec2 q, Clip clip) {
     // The rounded clip is in the pixels it was pushed in. A transform pushed
     // after it does not change them: look at the clip from there, so its
     // corners stay round at any angle.
-    inverse = clip.round_space;
-    vec2 in_round = inverse.xy * p.x + inverse.zw * p.y + clip.round_rest.xy;
-    inside = min(inside, local_round_coverage(in_round, v_clip_round, v_clip_radius));
+    vec4 space = clip.round_space;
+    vec2 from = p;
+    float radius = v_clip_radius;
+    if (radius < 0.0) {
+        // The clip was pushed inside a transform with perspective: its
+        // pixels are reached from the local ones (see `Clip::radius`).
+        from = q;
+        radius = -radius;
+        inverse = vec4(space.xy * inverse.x + space.zw * inverse.y, space.xy * inverse.z + space.zw * inverse.w);
+    } else {
+        inverse = space;
+    }
+    vec2 in_round = space.xy * from.x + space.zw * from.y + clip.round_rest.xy;
+    inside = min(inside, local_round_coverage(in_round, v_clip_round, radius));
     return min(inside, box_coverage(p, v_clip_bounds));
 }
 

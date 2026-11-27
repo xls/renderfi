@@ -418,3 +418,25 @@ pub fn faces_away(h: &Homography) -> bool {
     // the sign of the determinant, for the scale where w > 0 at the origin
     homography_det(h) * if h[8] < 0.0 { -1.0 } else { 1.0 } < 0.0
 }
+
+/// Multiply two homographies: `m` after `n` (n is applied first).
+pub fn mul_homography(m: &Homography, n: &Homography) -> Homography {
+    let mut out = [0.0; 9];
+    for col in 0..3 {
+        for row in 0..3 {
+            out[col * 3 + row] = (0..3).map(|k| m[k * 3 + row] * n[col * 3 + k]).sum();
+        }
+    }
+    out
+}
+
+/// A 2D transform as a homography.
+pub fn homography_from_2d(t: &Transform) -> Homography {
+    [t[0], t[1], 0.0, t[2], t[3], 0.0, t[4], t[5], 1.0]
+}
+
+/// The 4 x 4 matrix that maps the plane z = 0 like `h` and keeps z as it
+/// is: a plane that was made flat ([`flatten3d`]).
+pub fn homography_matrix(h: &Homography) -> Matrix3d {
+    [h[0], h[1], 0.0, h[2], h[3], h[4], 0.0, h[5], 0.0, 0.0, 1.0, 0.0, h[6], h[7], 0.0, h[8]]
+}

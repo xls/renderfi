@@ -64,8 +64,8 @@ impl Builder {
         // the size on screen: the transform's axes say how much it scales
         let (mut width, mut height) = (rect[2] - rect[0], rect[3] - rect[1]);
         if local != 0 {
-            let t = self.clips[self.top().0].transform;
-            (width, height) = (width * t[0].hypot(t[1]), height * t[2].hypot(t[3]));
+            let (sx, sy) = self.clips[self.top().0].scale_at((rect[0] + rect[2]) * 0.5, (rect[1] + rect[3]) * 0.5);
+            (width, height) = (width * sx, height * sy);
         }
         // more than a rounding error smaller
         let minified = image.width as f32 > width + 1.0 || image.height as f32 > height + 1.0;

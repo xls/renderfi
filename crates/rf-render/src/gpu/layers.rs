@@ -74,7 +74,7 @@
 //! see a render target inside it change, and its version must change when
 //! its mask changes.
 
-use super::{Batch, Builder, Clip, EVERYTHING, Effect, Instance, KIND_BLUR, KIND_LAYER, KIND_LOCAL, NO_PAGE, Space, UNTINTED, bounding_box, device_box, device_rect};
+use super::{Batch, Builder, Clip, EVERYTHING, Effect, Instance, KIND_BLUR, KIND_LAYER, KIND_LOCAL, NO_PAGE, Space, UNTINTED, device_box, device_rect};
 use crate::effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer};
 use crate::effect_cpu::{MIN_BLUR, backdrop_rect, blur_levels, filter_levels, filter_reach, layer_rect, layer_rect_with, shadow_matrix, shadow_offset};
 use crate::fatmap::clamp_radius;
@@ -462,7 +462,7 @@ impl Builder {
         if index + 2 > u16::MAX as usize {
             return None;
         }
-        let zero = Clip { bounds: [0.0; 4], round: [0.0; 4], local: [0.0; 4], transform: [0.0; 4], offset: [0.0; 2], radius: 0.0, transformed: 0.0, round_space: [0.0; 4], round_offset: [0.0; 2], spare: [0.0; 2] };
+        let zero = Clip { bounds: [0.0; 4], round: [0.0; 4], local: [0.0; 4], transform: [0.0; 4], offset: [0.0; 2], radius: 0.0, transformed: 0.0, round_space: [0.0; 4], round_offset: [0.0; 2], perspective: [0.0; 2] };
         self.clips.push(Clip { bounds: color, round: color_texels, local: second, transform: second_texels, ..zero });
         if let Some(ColorMatrix(m)) = matrix {
             let row = |r: usize| [m[r * 5], m[r * 5 + 1], m[r * 5 + 2], m[r * 5 + 3]];
@@ -643,9 +643,18 @@ impl Builder {
         // Without a transform the picture is in device pixels. Inside one
         // it is in local pixels, as large as the transform shows them (an
         // animating one: as large as without it, so it can be kept).
-        let s = if space == Space::Fixed { scale * axis_scale(&matrix) } else { scale };
-        let ops: &[FilterOp] = layer.filter.as_deref().unwrap_or(&[]);
         let b = &layer.bounds;
+        let s = match space {
+            Space::Fixed => scale * axis_scale(&matrix),
+            // with perspective: as it shows the middle of the layer, in
+            // steps of two (a picture too small is soft, one too large flickers)
+            Space::Projective => {
+                let (sx, sy) = clip.scale_at((b.x + off.0 + b.width * 0.5) * scale, (b.y + off.1 + b.height * 0.5) * scale);
+                scale * 2f32.powf(sx.max(sy).clamp(1.0 / 16.0, 4.0).log2().ceil())
+            }
+            _ => scale,
+        };
+        let ops: &[FilterOp] = layer.filter.as_deref().unwrap_or(&[]);
         let bounds = [(b.x + off.0) * s, (b.y + off.1) * s, (b.x + off.0 + b.width) * s, (b.y + off.1 + b.height) * s];
         let cut = flat.then_some(clip.bounds);
         // A kept picture gets its room around the bounds in steps of
@@ -755,7 +764,7 @@ impl Builder {
             self.push_effect(instance, page(pic.slot), mask.map_or(NO_PAGE, page), Effect::Over);
             self.fx.pass.holds.extend(mask);
         } else {
-            let device = if flat { rect } else { bounding_box(&rect, &matrix) };
+            let device = device_box(&rect, &clip);
             let behind = backdrop_rect(device, clip.bounds).and_then(|region| Some((region, self.copy_behind(region)?)));
             let Some((region, behind)) = behind else {
                 self.fresh_batch();
@@ -783,7 +792,12 @@ impl Builder {
         let flat = space == Space::Device;
         let r = device_rect(rect, off, scale);
         // how long a logical pixel is on screen
-        let s = if flat { scale } else { scale * axis_scale(&clip.matrix()) };
+        let s = if flat {
+            scale
+        } else {
+            let (sx, sy) = clip.scale_at((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+            scale * sx.max(sy)
+        };
         let Some(region) = backdrop_rect(device_box(&r, &clip), clip.bounds) else { return };
         let Some(behind) = self.copy_behind(region) else { return };
         let Some((pic, pending)) = self.filter(behind, ops, s, true, Some(behind.slot)) else {
@@ -813,6 +827,6 @@ fn plain_clip(bounds: [f32; 4]) -> Clip {
         transformed: 0.0,
         round_space: [1.0, 0.0, 0.0, 1.0],
         round_offset: [0.0; 2],
-        spare: [0.0; 2],
+        perspective: [0.0; 2],
     }
 }

@@ -18,9 +18,9 @@ struct Clip {
     vec4 round;     // x0 y0 x1 y1 of the rounded clip, in the pixels it was pushed in
     vec4 local;     // local pixels: the clips inside the transform
     vec4 transform; // local to device pixels: a b c d
-    vec4 rest;      // x y = e f of the transform, z = corner radius of `round`, w = 1 with a transform
+    vec4 rest;      // x y = e f of the transform, z = corner radius of `round`, w = i of the transform (1 in 2D), 0 without one
     vec4 round_space; // device pixels to the pixels of `round`: a b c d
-    vec4 round_rest;  // x y = e f of `round_space`
+    vec4 round_rest;  // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
 };
 layout(std430, set = 0, binding = 0) readonly buffer Clips {
     Clip clips[];
@@ -53,6 +53,27 @@ const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits a
 
 vec4 premultiply(vec4 c) {
     return vec4(c.rgb * c.a, c.a);
+}
+
+// A corner of a shape inside a transform with perspective (a 3D transform):
+// the point on screen is (x', y') / w. The position goes out with its w, so
+// the GPU cuts what is behind the eye. `local` is the corner in local
+// pixels and `out_dir` (-1 or 1 each way) says which corner it is: every
+// edge is pushed out by one pixel on screen, as without perspective.
+vec4 perspective_corner(vec2 local, vec2 out_dir, Clip clip) {
+    vec2 ax = clip.transform.xy;
+    vec2 ay = clip.transform.zw;
+    vec2 persp = clip.round_rest.zw;
+    vec2 h = ax * local.x + ay * local.y + clip.rest.xy; // x' y'
+    float w = dot(persp, local) + clip.rest.w;
+    float safe = abs(w) < 1e-6 ? 1e-6 : w;
+    // where the local x and y axes go on screen at this corner
+    vec2 at = h / safe;
+    vec2 ux = normalize((ax - at * persp.x) / safe);
+    vec2 uy = normalize((ay - at * persp.y) / safe);
+    float k = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1);
+    h += (ux * out_dir.x + uy * out_dir.y) * (k * w);
+    return vec4(h / push.viewport * 2.0 - w, 0.0, w);
 }
 
 void main() {
@@ -90,6 +111,11 @@ void main() {
         float k = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1); // more when the axes lean together
         vec2 out_dir = corner * 2.0 - 1.0;
         pos = ax * local.x + ay * local.y + clip.rest.xy + (ux * out_dir.x + uy * out_dir.y) * k;
+        vec2 persp = clip.round_rest.zw;
+        if (persp != vec2(0.0)) {
+            gl_Position = perspective_corner(local, out_dir, clip);
+            return;
+        }
     }
     gl_Position = vec4(pos / push.viewport * 2.0 - 1.0, 0.0, 1.0);
 }

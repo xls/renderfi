@@ -69,7 +69,12 @@ fn listed(hlsl: &str) -> Vec<(String, String)> {
 /// M3: the effect layers (the `EFFECTS` variant of ui.frag) are in GLSL
 /// only so far. These functions and constants are not in the HLSL files
 /// yet. Empty this list when they are.
-const PENDING: [&str; 20] = [
+/// M3b: the same for 3D transforms with perspective (`perspective_corner`
+/// in ui.vert, `perspective_to_local` in ui.frag, and the changes in
+/// `to_local` and `transformed_clip`).
+const PENDING: [&str; 22] = [
+    "perspective_corner",
+    "perspective_to_local",
     "KIND_LAYER",
     "KIND_BLUR",
     "to_local",

@@ -435,6 +435,14 @@ impl FatmapRenderer {
                     run = i.min(cmds.len());
                     continue;
                 }
+                // what is behind the box is in the target, not in a flat picture
+                Cmd::Backdrop { rect, radius, filter } if clips == 0 => {
+                    unsafe {
+                        self.warp(pass, &cmds[run..i], &h);
+                        self.warp_backdrop(pass, rect, *radius, filter, &h);
+                    }
+                    run = i + 1;
+                }
                 Cmd::PushLayer(_) | Cmd::PushTransform { .. } | Cmd::PushTransform3d { .. } => i = crate::matching_pop(cmds, i),
                 Cmd::PushClip { .. } => clips += 1,
                 Cmd::PopClip => clips = clips.saturating_sub(1),
@@ -443,6 +451,79 @@ impl FatmapRenderer {
             i += 1;
         }
         unsafe { self.warp(pass, &cmds[run.min(cmds.len())..], &h) };
+    }
+
+    /// `Cmd::Backdrop` inside a perspective `h` (logical pixels to device
+    /// pixels): the pixels under the box's bounding box are filtered and
+    /// put back where the turned rounded box is. The box's coverage of a
+    /// pixel is counted from 4 x 4 points in it.
+    ///
+    /// # Safety
+    /// As for `draw`.
+    unsafe fn warp_backdrop(&mut self, pass: &mut Pass, rect: &Rect, radius: f32, ops: &[FilterOp], h: &effect::Homography) {
+        let Some(back) = effect::invert_homography(h) else { return };
+        let clip = *pass.clips.last().expect("the target is always there");
+        let (x0, y0, x1, y1) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+        // the box on screen: anywhere when a corner is behind the eye
+        let mut device = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+            match effect::map_point3d(h, x, y) {
+                Some(p) => device = [device[0].min(p.0), device[1].min(p.1), device[2].max(p.0), device[3].max(p.1)],
+                None => device = clip,
+            }
+            if device == clip {
+                break;
+            }
+        }
+        // how long a logical pixel is on screen at the middle of the box
+        let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        let (px, py, w) = effect::homography_point(h, cx, cy);
+        let s = if w > 1e-6 {
+            let (u, v) = (px / w, py / w);
+            ((h[0] - u * h[2]).hypot(h[1] - v * h[2]) / w).max((h[3] - u * h[5]).hypot(h[4] - v * h[5]) / w)
+        } else {
+            pass.scale
+        };
+        let Some(region) = effect_cpu::backdrop_rect(device, clip) else { return };
+        let r = clamp_radius(rect, radius);
+        // is the device point inside the turned rounded box?
+        let inside = |dx: f32, dy: f32| {
+            let (lx, ly, lw) = effect::homography_point(&back, dx, dy);
+            if lw.abs() < 1e-12 {
+                return false;
+            }
+            let (lx, ly) = (lx / lw, ly / lw);
+            if effect::homography_point(h, lx, ly).2 <= 1e-6 || lx < x0 || lx > x1 || ly < y0 || ly > y1 {
+                return false;
+            }
+            // relative to the middle of the nearest corner circle
+            let (qx, qy) = ((lx - cx).abs() - (x1 - x0) * 0.5 + r, (ly - cy).abs() - (y1 - y0) * 0.5 + r);
+            qx <= 0.0 || qy <= 0.0 || qx * qx + qy * qy <= r * r
+        };
+        unsafe {
+            let ctx = pass.ctx;
+            fm::fm2d_flush(ctx);
+            let behind = read_region(pass.target, region);
+            let filtered = effect_cpu::apply_filter(&behind, ops, s, Edge::Clamp);
+            let mut out = Pixels::new(behind.width, behind.height);
+            for y in 0..out.height {
+                for x in 0..out.width {
+                    let (dx, dy) = ((region[0] + x as i32) as f32, (region[1] + y as i32) as f32);
+                    let hits = (0..16).filter(|i| inside(dx + (i % 4) as f32 * 0.25 + 0.125, dy + (i / 4) as f32 * 0.25 + 0.125)).count();
+                    let k = hits as f32 / 16.0;
+                    let (a, b) = (effect_cpu::unpack(behind.pixel(x, y)), effect_cpu::unpack(filtered.pixel(x, y)));
+                    out.data[(y * out.width + x) as usize] = effect_cpu::pack([0, 1, 2, 3].map(|c| a[c] + (b[c] - a[c]) * k));
+                }
+            }
+            let picture = surface_of(out.width, out.height, &out.data);
+            fm::fm2d_save(ctx);
+            fm::fm2d_reset_transform(ctx);
+            fm::fm2d_set_composite_op(ctx, fm::FM_OP_COPY);
+            fm::fm2d_draw_image(ctx, picture.raw, region[0] as f32, region[1] as f32);
+            fm::fm2d_set_composite_op(ctx, fm::FM_OP_SRC_OVER);
+            fm::fm2d_restore(ctx);
+            pass.keep_images.push(picture);
+        }
     }
 
     /// Draw `cmds` flat into a picture and draw that picture through the
