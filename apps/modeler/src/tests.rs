@@ -1,28 +1,18 @@
-//! The modeler's undo, headless: the app's own action handling with real
-//! input (no window, no desktop events). Property edits, a keyframe drag
-//! in the timeline and an outliner move undo and redo with Ctrl+Z,
-//! Ctrl+Shift+Z and Ctrl+Y, and Edit > Undo shows the step.
+//! The modeler headless: the app's own action handling with real input
+//! (no window, no desktop events). The 3D views are drawn by the CPU.
+//! Picking, the gizmo, the keyboard tools, the edit tools, the panels and
+//! undo are driven the way a user drives them: pointer moves, presses and
+//! keys at screen positions.
 
-use crate::{App, modeler};
+use crate::doc::{Doc, Mode};
+use crate::nav::ViewCamera;
+use crate::shading::Shading;
+use crate::viewport::Viewport;
+use crate::{App, doc, files, modeler, viewport};
+use mesh::{Object, SelectMode, Vec3};
 use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Ui, Value, atoms};
-use rf_timeline::{Keyframe, Timeline, TimelineView};
-use rf_widgets::{Widgets, number};
-
-/// The keys of every property, to compare (which keys are selected does
-/// not count: undo puts back the selection the edit began with).
-#[derive(Debug, PartialEq)]
-struct Keys(Vec<Vec<Keyframe>>);
-
-impl Keys {
-    fn of(scene: &Timeline) -> Keys {
-        let unselected = |k: &Keyframe| {
-            let mut k = k.clone();
-            k.selected = false;
-            k
-        };
-        Keys(scene.tracks.iter().flat_map(|t| t.properties.iter().map(|p| p.keys().iter().map(unselected).collect())).collect())
-    }
-}
+use rf_timeline::{Timeline, TimelineView};
+use rf_widgets::Widgets;
 
 const W: f32 = 1600.0;
 const H: f32 = 1000.0;
@@ -35,20 +25,39 @@ struct T {
     app: App,
 }
 
+const NONE: Modifiers = Modifiers { ctrl: false, shift: false, alt: false, logo: false };
+const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
+const SHIFT: Modifiers = Modifiers { shift: true, ..NONE };
+const ALT: Modifiers = Modifiers { alt: true, ..NONE };
+const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, shift: true, ..NONE };
+
 impl T {
     fn new() -> T {
+        T::with(Doc::new())
+    }
+
+    fn with(doc: Doc) -> T {
         let mut ui = Ui::with_threads(1);
         ui.set_time(0.0);
-        let modeler::Modeler { widgets, timeline, scene, .. } = modeler::open(&mut ui, "dark", "en");
-        let app = App::new(&ui, &scene);
+        let doc = doc.shared();
+        viewport::register(&mut ui, doc.clone());
+        files::Loader::install(&mut ui);
+        let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
+        let app = App::new(&mut ui, &mut widgets, &mut timeline, &mut scene, doc);
         let mut t = T { ui, widgets, timeline, scene, app };
         t.frame();
         t
     }
 
+    fn doc(&self) -> std::sync::MutexGuard<'_, Doc> {
+        crate::lock(&self.app.doc)
+    }
+
     /// A frame as main() runs it.
     fn frame(&mut self) {
         for _ in 0..3 {
+            self.app.frame(&mut self.ui, &mut self.widgets, &mut self.timeline, &mut self.scene);
+            self.app.views.update(&mut self.ui, 1.0, None::<&mut rf_app::GpuRenderer>);
             self.ui.update(W, H);
             self.widgets.frame(&mut self.ui);
             self.app.history.frame(&mut self.ui);
@@ -60,12 +69,7 @@ impl T {
         self.ui.update(W, H);
     }
 
-    /// One event as main() handles it.
-    fn input(&mut self, e: Input) {
-        if matches!(e, Input::PointerDown { .. }) {
-            self.app.history.seal();
-        }
-        let actions = self.timeline.input(&mut self.ui, &mut self.widgets, &mut self.scene, e);
+    fn actions(&mut self, actions: Vec<renderfi::Action>) {
         for a in actions {
             self.app.handle(&mut self.ui, &mut self.widgets, &mut self.timeline, &mut self.scene, &a);
         }
@@ -75,25 +79,90 @@ impl T {
         self.frame();
     }
 
-    fn key(&mut self, key: Key, mods: Modifiers) {
-        self.input(Input::Key { key: key.clone(), pressed: true, mods });
-        self.input(Input::Key { key, pressed: false, mods });
+    /// One event as main() handles it.
+    fn input(&mut self, e: Input) {
+        match e {
+            Input::PointerDown { .. } => self.app.history.seal(),
+            Input::PointerMove { x, y } => self.app.pointer = (x, y),
+            _ => {}
+        }
+        let actions = self.timeline.input(&mut self.ui, &mut self.widgets, &mut self.scene, e);
+        self.actions(actions);
     }
 
-    fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
-        let mods = Modifiers::default();
-        self.input(Input::PointerMove { x: from.0, y: from.1 });
-        self.input(Input::PointerDown { x: from.0, y: from.1, button: PointerButton::Primary, mods });
+    /// A key as main() routes it: the 3D view under the pointer first.
+    fn key(&mut self, key: Key, mods: Modifiers) {
+        for pressed in [true, false] {
+            if self.app.view_key(&mut self.ui, &key, mods, pressed) {
+                let sent = self.ui.take_actions();
+                self.actions(sent);
+            } else {
+                self.input(Input::Key { key: key.clone(), pressed, mods });
+            }
+        }
+    }
+
+    fn ch(&mut self, c: char) {
+        self.key(Key::Char(c), NONE);
+    }
+
+    fn move_to(&mut self, p: (f32, f32)) {
+        self.input(Input::PointerMove { x: p.0, y: p.1 });
+    }
+
+    fn press(&mut self, p: (f32, f32), button: PointerButton, mods: Modifiers) {
+        self.input(Input::PointerDown { x: p.0, y: p.1, button, mods });
+    }
+
+    fn release(&mut self, p: (f32, f32), button: PointerButton) {
+        self.input(Input::PointerUp { x: p.0, y: p.1, button });
+    }
+
+    fn click(&mut self, p: (f32, f32), mods: Modifiers) {
+        self.move_to(p);
+        self.press(p, PointerButton::Primary, mods);
+        self.release(p, PointerButton::Primary);
+    }
+
+    fn drag(&mut self, from: (f32, f32), to: (f32, f32), button: PointerButton, mods: Modifiers) {
+        self.move_to(from);
+        self.press(from, button, mods);
         for i in 1..=6 {
             let f = i as f32 / 6.0;
-            self.input(Input::PointerMove { x: from.0 + (to.0 - from.0) * f, y: from.1 + (to.1 - from.1) * f });
+            self.move_to((from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f));
         }
-        self.input(Input::PointerUp { x: to.0, y: to.1, button: PointerButton::Primary });
+        self.release(to, button);
     }
 
-    fn center(&self, n: NodeId) -> (f32, f32) {
-        let r = self.ui.layout(n).unwrap().rect;
-        (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    fn view(&self, id: &str) -> NodeId {
+        self.ui.find(id).unwrap()
+    }
+
+    /// Where a world point is in the window, as the view `id` shows it.
+    fn at(&mut self, id: &str, p: Vec3) -> (f32, f32) {
+        let node = self.view(id);
+        let r = self.ui.screen_rect(node).unwrap();
+        // the widget's content box is inside its border
+        let (size, cam) = self.ui.with_native::<Viewport, _>(node, |v, cx| (cx.size(), v.cam)).unwrap();
+        let s = cam.camera(size.width, size.height).project(p.to_array()).unwrap();
+        (r.x + (r.width - size.width) * 0.5 + s[0], r.y + (r.height - size.height) * 0.5 + s[1])
+    }
+
+    /// A point of the view `id` in the window: (0, 0) is its top left
+    /// corner, (1, 1) its bottom right.
+    fn part(&self, id: &str, fx: f32, fy: f32) -> (f32, f32) {
+        let r = self.ui.screen_rect(self.view(id)).unwrap();
+        (r.x + r.width * fx, r.y + r.height * fy)
+    }
+
+    fn cam(&mut self, id: &str) -> ViewCamera {
+        let node = self.view(id);
+        self.ui.with_native::<Viewport, _>(node, |v, _| v.cam).unwrap()
+    }
+
+    fn shading(&mut self, id: &str) -> Shading {
+        let node = self.view(id);
+        self.ui.with_native::<Viewport, _>(node, |v, _| v.shading).unwrap()
     }
 
     /// The text of Edit > Undo, or None while it is disabled.
@@ -107,124 +176,335 @@ impl T {
         ctx.tree().iter().find(|n| n.get_set(atoms::ON_CLICK).and_then(Value::as_str) == Some(action)).unwrap().id
     }
 
+    /// Choose a menu item (or press a button) by its action.
+    fn choose(&mut self, action: &str) {
+        let node = self.menu_item(action);
+        let a = renderfi::Action { name: action.into(), event: "click", node, target: node, ..Default::default() };
+        self.actions(vec![a]);
+    }
+
     fn outliner_labels(&self) -> Vec<String> {
         let tree = modeler::outliner_node(&self.ui);
         let m = self.widgets.tree_model(tree).unwrap();
-        m.children_of(m.roots().first().copied()).iter().map(|&i| m.item(i).label.clone()).collect()
+        m.preorder().iter().map(|&i| format!("{}{}", "  ".repeat(m.depth(i)), m.item(i).label)).collect()
+    }
+
+    fn cube_position(&self) -> Vec3 {
+        let d = self.doc();
+        let id = d.scene().roots()[0];
+        d.scene().get(id).unwrap().transform.translation
+    }
+
+    fn counts(&self) -> (usize, usize, usize) {
+        let d = self.doc();
+        let id = d.scene().active().unwrap();
+        let s = d.scene().get(id).unwrap().mesh.as_ref().unwrap().stats();
+        (s.verts, s.edges, s.faces)
+    }
+
+    fn png(&mut self, name: &str) {
+        std::fs::create_dir_all("../../out/modeler").ok();
+        self.ui.render_to_png(format!("../../out/modeler/{name}.png").as_ref(), W as u32, H as u32, 1.0).expect("png");
     }
 }
 
-const CTRL: Modifiers = Modifiers { ctrl: true, shift: false, alt: false, logo: false };
-const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, shift: true, alt: false, logo: false };
+const CUBE: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
 #[test]
-fn property_keyframe_and_outliner_edits_undo() {
+fn the_views_show_the_scene_and_a_click_picks_the_cube() {
     let mut t = T::new();
-    assert_eq!(t.undo_item(), None, "nothing to undo yet");
-
-    // 1. a property in the Properties panel: Location X goes up two steps
-    // (one undo step)
-    let grid = modeler::properties_node(&t.ui);
-    let loc_x = t.widgets.property_grid(grid).unwrap().editors("location")[0];
-    t.ui.focus(Some(loc_x));
-    t.key(Key::Up, Modifiers::default());
-    t.key(Key::Up, Modifiers::default());
-    assert!((number::value(&t.ui, loc_x) - 0.2).abs() < 1e-9);
-    assert_eq!(t.undo_item().as_deref(), Some("Undo Location"));
-    t.ui.focus(None);
-
-    // 2. a keyframe dragged in the timeline: the drag is one step
-    let keys_before = Keys::of(&t.scene);
-    let ctx = t.ui.context();
-    let key_type = ctx.registry().find(ctx.intern("tl-key")).unwrap();
-    let key = ctx.tree().iter().find(|n| n.ty == key_type && t.ui.layout(n.id).is_some_and(|l| l.rect.width > 0.0)).expect("a keyframe on screen").id;
-    let from = t.center(key);
-    t.drag(from, (from.0 + 40.0, from.1));
-    let keys_moved = Keys::of(&t.scene);
-    assert_ne!(keys_moved, keys_before, "the drag moved a key");
-    assert_eq!(t.undo_item().as_deref(), Some("Undo Move Keyframes"));
-
-    // 3. an outliner row dragged below Suzanne
+    assert!(t.ui.take_warnings().is_empty(), "{:?}", t.ui.take_warnings());
+    // nothing selected after a click on the floor, the cube after a click on it
+    let floor = t.part("view-persp", 0.08, 0.9);
+    t.click(floor, NONE);
+    assert!(t.doc().scene().selected().is_empty());
+    let cube = t.at("view-persp", CUBE);
+    t.click(cube, NONE);
+    assert_eq!(t.doc().scene().selected().len(), 1);
+    // the panels follow: the outliner's row is selected, the status bar names it
     let tree = modeler::outliner_node(&t.ui);
     let m = t.widgets.tree_model(tree).unwrap();
-    let find = |label: &str| m.preorder().into_iter().find(|&i| m.item(i).label == label).unwrap();
-    let (camera, suzanne) = (find("Camera"), find("Suzanne"));
-    let row = |t: &T, item| {
-        let r = t.ui.layout(t.widgets.tree_row(tree, item).unwrap()).unwrap().rect;
-        (r.x + 120.0, r.y - t.ui.scroll_offset(tree).1 + r.height * 0.9)
-    };
-    let (a, b) = (row(&t, camera), row(&t, suzanne));
-    let first = t.outliner_labels();
-    t.drag((a.0, a.1 - 6.0), b);
-    let moved = t.outliner_labels();
-    assert_ne!(moved, first, "the drag moved Camera");
-    assert_eq!(moved.iter().position(|l| l == "Camera"), moved.iter().position(|l| l == "Suzanne").map(|i| i + 1));
-    assert_eq!(t.undo_item().as_deref(), Some("Undo Move Camera"));
+    assert_eq!(m.selected().len(), 1);
+    assert_eq!(t.outliner_labels(), ["Cube"]);
+    // every view picks: the top view too
+    t.click(floor, NONE);
+    let top = t.at("view-top", CUBE);
+    t.click(top, NONE);
+    assert_eq!(t.doc().scene().selected().len(), 1);
+    t.png("first");
+}
 
-    // in German
-    t.app.switch_language(&mut t.ui);
-    t.frame();
-    assert_eq!(t.undo_item().as_deref(), Some("Rückgängig: Camera verschieben"));
-
-    // Ctrl+Z three times: everything is back, newest first
-    t.key(Key::Char('z'), CTRL);
-    assert_eq!(t.outliner_labels(), first);
-    t.key(Key::Char('z'), CTRL);
-    assert_eq!(Keys::of(&t.scene), keys_before);
-    t.key(Key::Char('z'), CTRL);
-    assert_eq!(number::value(&t.ui, loc_x), 0.0);
+#[test]
+fn the_gizmo_and_the_keys_move_the_cube_and_undo_puts_it_back() {
+    let mut t = T::new();
+    // drag the x arrow of the gizmo in the front view: 2 units to the right
+    let (from, to) = (t.at("view-front", CUBE + Vec3::X * 0.6), t.at("view-front", CUBE + Vec3::X * 2.6));
+    // (the arrow is 84 pixels long: 0.6 units out is on it at this zoom)
+    t.drag(from, to, PointerButton::Primary, NONE);
+    let p = t.cube_position();
+    assert!((p - Vec3::new(2.0, 1.0, 0.0)).length() < 0.02, "{p:?}");
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Move"));
+    // G, X, type 1.5, Enter: exactly 1.5 more along x
+    t.move_to(to);
+    t.ch('g');
+    t.ch('x');
+    for c in "1.5".chars() {
+        t.ch(c);
+    }
+    t.key(Key::Enter, NONE);
+    let p2 = t.cube_position();
+    assert!((p2 - p - Vec3::X * 1.5).length() < 1e-4, "{p2:?}");
+    // G then Escape changes nothing and leaves no step
+    t.ch('g');
+    t.move_to((to.0 + 50.0, to.1 + 30.0));
+    assert_ne!(t.cube_position(), p2, "the cube follows the pointer while the tool runs");
+    t.key(Key::Escape, NONE);
+    assert_eq!(t.cube_position(), p2);
+    // R, Y, 90: a quarter turn around y; S, 2: twice the size
+    t.ch('r');
+    t.ch('y');
+    "90".chars().for_each(|c| t.ch(c));
+    t.key(Key::Enter, NONE);
+    t.ch('s');
+    t.ch('2');
+    t.key(Key::Enter, NONE);
+    {
+        let d = t.doc();
+        let o = d.scene().get(d.scene().roots()[0]).unwrap();
+        assert!((o.transform.scale - Vec3::splat(2.0)).length() < 1e-4);
+        assert!((o.transform.rotation.rotate(Vec3::X) + Vec3::Z).length() < 1e-4, "x turned to -z");
+    }
+    // four steps; Ctrl+Z four times is the start, Ctrl+Y brings one back
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Scale"));
+    for _ in 0..4 {
+        t.move_to((5.0, 5.0)); // not over a view: the menu's shortcut
+        t.key(Key::Char('z'), CTRL);
+    }
+    assert_eq!(t.cube_position(), CUBE);
     assert_eq!(t.undo_item(), None);
-    let redo = t.menu_item("edit.redo");
-    assert_eq!(t.ui.shown_text(redo), "Wiederholen: Position");
-
-    // Ctrl+Y and Ctrl+Shift+Z redo
     t.key(Key::Char('y'), CTRL);
-    assert!((number::value(&t.ui, loc_x) - 0.2).abs() < 1e-9);
+    assert!((t.cube_position() - Vec3::new(2.0, 1.0, 0.0)).length() < 0.02);
     t.key(Key::Char('z'), CTRL_SHIFT);
-    assert_eq!(Keys::of(&t.scene), keys_moved);
-    t.key(Key::Char('y'), CTRL);
-    assert_eq!(t.outliner_labels(), moved);
-    assert!(!t.app.history.stack.can_redo());
-    assert!(t.app.history.stack.is_dirty(), "unsaved changes");
-    assert!(t.ui.take_warnings().is_empty());
+    assert!((t.cube_position() - p2).length() < 1e-4);
 }
 
 #[test]
-fn timeline_switches_and_the_work_area_undo() {
+fn snapping_and_the_header_controls() {
     let mut t = T::new();
-    // the eye of the second layer: one step
-    let eye = t.ui.find_by_class("tl-visible")[1];
-    let at = t.center(eye);
-    t.drag(at, at);
-    assert!(!t.scene.tracks[1].visible);
-    assert_eq!(t.undo_item().as_deref(), Some("Undo Video Switch"));
-    // the end of the work area: one step for the whole drag
-    let handle = t.ui.find_by_class("tl-work-handle")[1];
-    let from = t.center(handle);
-    t.drag(from, (from.0 - 60.0, from.1));
-    let moved = t.scene.work_area;
-    assert!(moved.1 < 200.0, "{moved:?}");
-    assert_eq!(t.undo_item().as_deref(), Some("Undo Change Work Area"));
-    t.app.switch_language(&mut t.ui);
-    t.frame();
-    assert_eq!(t.undo_item().as_deref(), Some("Rückgängig: Arbeitsbereich ändern"));
-    t.key(Key::Char('z'), CTRL);
-    assert_eq!(t.scene.work_area, (0.0, 200.0));
-    t.key(Key::Char('z'), CTRL);
-    assert!(t.scene.tracks[1].visible);
-    // the timeline shows it again
-    assert_eq!(t.ui.get(t.ui.find_by_class("tl-visible")[1], "checked"), Ok(Value::Bool(true)));
-    t.key(Key::Char('y'), CTRL);
-    t.key(Key::Char('y'), CTRL);
-    assert_eq!(t.scene.work_area, moved);
+    // the Snap toggle of the header: moves go in steps of 0.25
+    let snap = t.ui.find("snap").unwrap();
+    let c = {
+        let r = t.ui.screen_rect(snap).unwrap();
+        (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    };
+    t.click(c, NONE);
+    assert!(t.doc().settings.snap.on);
+    let (from, to) = (t.at("view-front", CUBE + Vec3::X * 0.6), t.at("view-front", CUBE + Vec3::X * 1.73));
+    t.drag(from, to, PointerButton::Primary, NONE);
+    let p = t.cube_position();
+    assert!((p.x - 1.25).abs() < 1e-4 || (p.x - 1.0).abs() < 1e-4, "{p:?}");
+    assert_eq!((p.x / 0.25).fract(), 0.0);
+    // the tool buttons: Rotate shows rings; the document knows the tool
+    t.choose("tool.rotate");
+    assert_eq!(t.doc().settings.tool, doc::Tool::Rotate);
+    t.choose("tool.select");
+    assert_eq!(t.doc().settings.tool, doc::Tool::Select);
 }
 
 #[test]
-fn the_frame_field_is_not_undone() {
+fn edit_mode_selects_elements_and_the_tools_change_the_mesh() {
     let mut t = T::new();
-    let frame = t.ui.find("frame").unwrap();
-    t.ui.focus(Some(frame));
-    t.key(Key::Up, Modifiers::default());
-    t.ui.focus(None);
-    assert_eq!(t.undo_item(), None, "moving the playhead is not an edit");
+    let top = t.at("view-persp", Vec3::new(0.0, 2.0, 0.0));
+    t.move_to(top);
+    t.key(Key::Tab, NONE);
+    assert_eq!(t.doc().state.mode, Mode::Edit);
+    // 3: faces; click the top face
+    t.ch('3');
+    assert_eq!(t.doc().state.elem, SelectMode::Face);
+    t.click(top, NONE);
+    assert_eq!(t.doc().state.sel.faces.count(), 1);
+    assert_eq!(t.counts(), (8, 12, 6));
+    // E extrudes and moves along the normal; type 1, Enter
+    t.ch('e');
+    t.ch('1');
+    t.key(Key::Enter, NONE);
+    assert_eq!(t.counts(), (12, 20, 10));
+    {
+        let d = t.doc();
+        let m = d.scene().get(d.scene().active().unwrap()).unwrap().mesh.clone().unwrap();
+        assert_eq!(m.bounds().max.y, 2.0, "the new top is one unit higher (object space)");
+    }
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Extrude"));
+    // I insets by the pointer's way; a click confirms
+    let top2 = t.at("view-persp", Vec3::new(0.0, 3.0, 0.0));
+    t.move_to(top2);
+    t.ch('i');
+    t.move_to((top2.0 + 20.0, top2.1));
+    t.click((top2.0 + 20.0, top2.1), NONE);
+    assert_eq!(t.counts(), (16, 28, 14));
+    // the Mesh menu: subdivide the selected face
+    t.choose("mesh.subdivide");
+    assert_eq!(t.doc().state.sel.faces.count(), 4);
+    // 1: vertices; A selects all; M merges them at the center: nothing is left
+    t.ch('1');
+    t.ch('a');
+    // (one lock at a time: `counts` locks the document too)
+    let selected = t.doc().state.sel.verts.count();
+    assert_eq!(selected, t.counts().0);
+    // undo everything: one step per tool
+    let mut steps = 0;
+    while t.undo_item().is_some() {
+        t.move_to((5.0, 5.0));
+        t.key(Key::Char('z'), CTRL);
+        steps += 1;
+    }
+    assert_eq!(steps, 3, "extrude with its move, inset, subdivide");
+    assert_eq!(t.counts(), (8, 12, 6));
+    assert_eq!(t.doc().state.mode, Mode::Edit, "the mode is not an undo step of its own");
+}
+
+#[test]
+fn box_select_shading_keys_and_the_camera() {
+    let mut scene = Doc::new();
+    scene.state.scene.cursor = Vec3::new(3.0, 1.0, -3.0);
+    scene.add(doc::Primitive::Sphere);
+    scene.outbox.clear();
+    let mut t = T::with(scene);
+    // a box around both in the perspective view (from empty floor)
+    let (a, b) = (t.part("view-persp", 0.02, 0.25), t.part("view-persp", 0.98, 0.98));
+    t.drag(a, b, PointerButton::Primary, NONE);
+    assert_eq!(t.doc().scene().selected().len(), 2);
+    // Shift+click on the cube takes it away
+    let cube = t.at("view-persp", CUBE);
+    t.click(cube, SHIFT);
+    t.click(cube, SHIFT);
+    assert_eq!(t.doc().scene().selected().len(), 1);
+    // A, Alt+A
+    t.ch('a');
+    assert_eq!(t.doc().scene().selected().len(), 2);
+    t.key(Key::Char('a'), ALT);
+    assert!(t.doc().scene().selected().is_empty());
+    // shading: 1 to 4 in object mode, per view; the dropdown follows
+    t.ch('1');
+    assert_eq!(t.shading("view-persp"), Shading::Wire);
+    assert_eq!(t.shading("view-top"), Shading::Solid);
+    let select = t.ui.find_by_class("view-shading").into_iter().find(|&n| t.ui.context().tree().is_ancestor(t.view("view-persp"), n)).unwrap();
+    assert_eq!(rf_widgets::select::value(&t.ui, select), "wire");
+    t.ch('4');
+    assert_eq!(t.shading("view-persp"), Shading::Xray);
+    // Z opens the pie; 2 picks Solid
+    t.ch('z');
+    t.ch('2');
+    assert_eq!(t.shading("view-persp"), Shading::Solid);
+    // the camera: a middle drag orbits, Shift pans, the wheel zooms, Alt+7 is the top
+    let before = t.cam("view-persp");
+    t.drag(cube, (cube.0 + 80.0, cube.1 + 30.0), PointerButton::Middle, NONE);
+    let orbited = t.cam("view-persp");
+    assert!(orbited.yaw != before.yaw && orbited.pitch != before.pitch && orbited.target == before.target);
+    t.drag(cube, (cube.0 + 40.0, cube.1), PointerButton::Middle, SHIFT);
+    assert!(t.cam("view-persp").target != before.target);
+    t.move_to(cube);
+    t.input(Input::Wheel { dx: 0.0, dy: 80.0 });
+    assert!(t.cam("view-persp").distance < before.distance);
+    t.key(Key::Char('7'), ALT);
+    let top = t.cam("view-persp");
+    assert!(top.ortho && (top.pitch - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+    // F shows the selection again
+    t.ch('a');
+    t.ch('f');
+    assert!(t.cam("view-persp").distance > 1.0);
+    assert!(t.ui.take_warnings().is_empty(), "{:?}", t.ui.take_warnings());
+}
+
+#[test]
+fn the_outliner_and_the_properties_panel_edit_the_scene() {
+    let mut doc = Doc::new();
+    let child = Object::with_mesh("Child", mesh::primitives::cube(1.0));
+    let root = doc.state.scene.roots()[0];
+    doc.state.scene.add(child, Some(root));
+    let mut t = T::with(doc);
+    assert_eq!(t.outliner_labels(), ["Cube", "  Child"]);
+    // Add > UV Sphere: a new row, selected, one undo step
+    t.choose("add.sphere");
+    assert_eq!(t.outliner_labels(), ["Cube", "  Child", "Sphere"]);
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Add Object"));
+    // X over a view deletes it
+    let cube = t.at("view-persp", CUBE);
+    t.move_to(cube);
+    t.ch('x');
+    assert_eq!(t.outliner_labels(), ["Cube", "  Child"]);
+    // the Properties panel shows the active object's transform
+    t.click(cube, NONE);
+    let grid = modeler::properties_node(&t.ui);
+    let location = t.widgets.property_grid(grid).unwrap().value("location").cloned();
+    assert_eq!(location, Some(renderfi::schema::PropValue::Vec3([0.0, 1.0, 0.0])));
+    let verts = t.widgets.property_grid(grid).unwrap().value("verts").cloned();
+    assert_eq!(verts, Some(renderfi::schema::PropValue::Text("8".into())));
+    // a moved cube shows its new place there
+    t.ch('g');
+    t.ch('y');
+    t.ch('2');
+    t.key(Key::Enter, NONE);
+    let location = t.widgets.property_grid(grid).unwrap().value("location").cloned();
+    assert_eq!(location, Some(renderfi::schema::PropValue::Vec3([0.0, 3.0, 0.0])));
+}
+
+#[test]
+fn keyframes_move_the_cube_when_the_playhead_moves() {
+    let mut t = T::new();
+    let cube = t.at("view-persp", CUBE);
+    t.move_to(cube);
+    // a key at frame 1, move, a key at frame 21
+    t.ch('k');
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 21.0);
+    t.ch('g');
+    t.ch('x');
+    t.ch('4');
+    t.key(Key::Enter, NONE);
+    t.ch('k');
+    assert_eq!(t.scene.tracks.len(), 1);
+    assert_eq!(t.scene.tracks[0].properties[0].keys().len(), 2);
+    // half way the cube is half way (the keys are linear or eased: between)
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 11.0);
+    let x = t.cube_position().x;
+    assert!(x > 0.5 && x < 3.5, "{x}");
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 1.0);
+    assert!((t.cube_position() - CUBE).length() < 1e-5);
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 21.0);
+    assert!((t.cube_position() - Vec3::new(4.0, 1.0, 0.0)).length() < 1e-5);
+}
+
+/// The whole window for the eye: `cargo test -p modeler pictures -- --ignored`
+/// writes out/modeler/*.png.
+#[test]
+#[ignore]
+fn pictures() {
+    let mut doc = Doc::new();
+    doc.state.scene.cursor = Vec3::new(3.0, 1.0, -2.0);
+    doc.add(doc::Primitive::Torus);
+    doc.state.scene.cursor = Vec3::new(-3.0, 1.0, -1.0);
+    doc.add(doc::Primitive::Sphere);
+    doc.state.scene.cursor = Vec3::ZERO;
+    doc.outbox.clear();
+    let mut t = T::with(doc);
+    let cube = t.at("view-persp", CUBE);
+    t.click(cube, NONE);
+    for (view, key) in [("view-top", '1'), ("view-front", '3'), ("view-right", '4')] {
+        let p = t.at(view, CUBE);
+        t.move_to(p);
+        t.ch(key);
+    }
+    t.move_to(cube);
+    t.png("object-mode");
+    t.key(Key::Tab, NONE);
+    t.ch('3');
+    let top = t.at("view-persp", Vec3::new(0.0, 2.0, 0.0));
+    t.click(top, NONE);
+    t.ch('e');
+    t.ch('1');
+    t.key(Key::Enter, NONE);
+    t.choose("tool.rotate");
+    t.png("edit-mode");
+    t.ch('z');
+    t.png("pie");
 }

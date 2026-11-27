@@ -23,6 +23,7 @@ version = "0.1.0"
 name = "modeler"
 version = "0.1.0"
 dependencies = [
+ "modeler-mesh",
  "renderfi",
  "rf-app",
  "rf-app-kit",

@@ -54,11 +54,11 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .view { flex-grow: 1; flex-basis: 0; overflow: hidden; border-radius: 3; border-width: 1; border-color: var(--line);
         background-color: var(--view); background-gradient-to: var(--view-bottom) }
 .view.active { border-color: var(--accent) }
-.view-title { position: absolute; left: 8; top: 6; flex-direction: row; gap: 8 }
+.view-title { position: absolute; left: 8; top: 6; flex-direction: row; align-items: center; gap: 8 }
+.view-shading { width: 104; height: 20; font-size: 11 }
 .view-title > .name { font-weight: bold }
 .view-title > .mode { color: var(--muted) }
-/* the 3D picture fills the view; the title sits on top */
-.view-3d { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none }
+/* the 3D picture is the view's own drawing; the title sits on top */
 
 /* outliner and properties */
 .outliner { padding: 6 8; gap: 4; overflow: hidden }
@@ -86,7 +86,10 @@ tree-row { border-radius: 3 }
 .frame-label { margin: 0 0 0 12; color: var(--muted) }
 .frame { width: 64 }
 .frame-total { font-family: mono; color: var(--muted) }
-.shading { width: 130 }
+.mode { width: 120 }
+.short { width: 86 }
+.medium { width: 136 }
+.statusbar > .hint { flex-shrink: 1; overflow: hidden }
 /* the timeline (rf-timeline) fills the panel under the bar */
 #timeline { flex-grow: 1; min-height: 0 }
 

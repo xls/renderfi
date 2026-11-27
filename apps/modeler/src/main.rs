@@ -1,49 +1,66 @@
-//! The markup modeler in a real window: hover, click, scroll, themes, languages.
+//! The renderfi modeler: a small 3D modeler in a native window.
 //!
 //!   cargo run --release -p modeler
 //!
-//! Keys: menu shortcuts (Ctrl+N/O/S/Q, Ctrl+Z, X in a view...) as shown in
-//! the menus; Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo panel edits,
-//! timeline key edits and outliner moves (Edit > Undo names the step,
-//! see history.rs); T = switch theme, L = switch language, Esc = quit,
-//! Ctrl+Space = maximize the panel under the pointer (again: back),
-//! R = back to the first panel layout, Ctrl+Shift+P = show or hide the
-//! profiler (frame times, a flame chart of every frame, counters) where it
-//! is: over the window, a dock panel, or its own window (the View menu
-//! and its Detach button move it; `RF_PROFILE=1` records from the start,
-//! `RF_PROFILE=window` opens it in its own window).
-//! The outliner is a tree-view: click, Ctrl/Shift+click and the arrow keys
-//! select, F2 or a double-click renames, drag rows to move them, type to
-//! jump to an item, right-click for its menu; it holds a "Big collection"
-//! of 10,000 items. Click tools (or Tab to a toolbar and use the arrow
-//! keys), buttons, views and keyframes.
-//! The Properties panel is a property-grid on a schema (Transform,
-//! Material, Modifiers): click the headers to open and close them, drag or
-//! type numbers, Up/Down go from row to row, right-click a row to copy,
-//! paste or reset its value.
-//! Drag a tab to move its panel: onto an edge of an area to split it, onto
-//! the middle to add a tab. Drag the bars between areas to resize them.
-//! Drop files from a file manager on the outliner to add them as objects;
-//! drag outliner rows out of the window to drop their names as text in
-//! another app.
-//! The widgets (rf-widgets): menus in the menu bar, a right-click menu in
-//! the views, the Frame number field, the shading select and tooltips.
-//! Chosen menu items and changed values are printed.
-//! File > Open… and File > Save use the system's file dialogs (rf-services):
-//! Save writes the panel layout to a file and shows a notification whose
-//! "Show folder" button opens the folder; Open loads a saved layout.
+//! The framework gives the windows, the panels, the widgets and the 3D
+//! pipeline. Everything about modeling is app code in this folder, written
+//! on the public API as an example of an app with widgets of its own:
+//!
+//! - `crates/mesh`: the polygon mesh, the edit tools, picking, the scene,
+//!   OBJ and glTF (no renderfi in it);
+//! - `doc.rs`: the document all views share, with undo by snapshot;
+//! - `viewport.rs`: `<viewport-3d>`, a native widget: camera, picking,
+//!   tools, overlays; `gizmo.rs`: the move, rotate and scale handles;
+//!   `nav.rs`: the camera; `shading.rs`: the shading modes as draws;
+//! - `views.rs`: fills the views' pictures (GPU render targets, or the CPU);
+//! - `panels.rs`: outliner, Properties, header and status bar bound to
+//!   the document; `files.rs`: the File menu; `anim.rs`: keyframes;
+//!   `history.rs`: the undo stack.
+//!
+//! In a 3D view (keys go to the view under the pointer):
+//!
+//! - camera: middle button orbits, Shift + middle pans, Ctrl + middle or
+//!   the wheel zooms (Alt + left button also orbits; the header has a Maya
+//!   preset); two fingers on a touchpad orbit, a pinch zooms; Alt+1, 3, 7:
+//!   front, right, top (with Ctrl: the other side), Alt+5: perspective or
+//!   orthographic; F: focus on the selection; click the axes in the corner;
+//!   Shift+F: fly (W A S D Q E, the mouse looks, Esc ends);
+//! - shading: Z opens a pie (or 1 to 4 in object mode): wireframe, solid,
+//!   material, x-ray; each view has its own dropdown;
+//! - select: click, Shift+click adds or takes away, drag a box, Ctrl+drag a
+//!   lasso, A all, Alt+A none, Ctrl+I invert, L linked (edit mode);
+//! - Tab: object mode or edit mode; 1, 2, 3: vertices, edges, faces;
+//! - move, turn, scale: drag the gizmo, or G, R, S, then X, Y, Z for an
+//!   axis (Shift: the plane), Ctrl snaps, type a number, Enter or click
+//!   confirms, Esc or right click cancels;
+//! - edit mode: E extrude, I inset, Ctrl+B bevel, Ctrl+R loop cut (the
+//!   edge under the pointer), M merge, X delete, Shift+D duplicate,
+//!   Shift+N recalculate normals, Alt+N flip; more in the Mesh menu;
+//! - Shift + right click puts the 3D cursor; right click opens a menu;
+//! - K puts a keyframe on the selected objects (the timeline plays them).
+//!
+//! Elsewhere: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo every edit
+//! (Edit > Undo names the step); F5 = switch theme, F6 = switch language,
+//! F7 = back to the first panel layout, Ctrl+Space = maximize the panel
+//! under the pointer, Ctrl+Shift+P = the profiler, Ctrl+Q = quit.
+//! The outliner shows the scene: click to select, F2 or a double-click
+//! renames, drag a row onto another to make it its child, the eye and the
+//! lock switch visibility and selectability; drop OBJ or glTF files on it
+//! to add them. The Properties panel edits the transform and the material
+//! of the active object.
+//! File > Open… reads `.rfscene`, `.obj`, `.gltf` and `.glb`; Save writes a
+//! scene; Export writes an OBJ (system file dialogs, rf-services).
 //! `RF_LAYOUT=<text>` starts with a saved panel layout; the layout is
-//! printed at exit when `RF_VERBOSE` is set.
-//! `RF_RECORD=<file>` writes the input as a script that a test can play
-//! with `rf_testkit::TestApp::replay`.
+//! printed at exit when `RF_VERBOSE` is set. `RF_RECORD=<file>` writes the
+//! input as a script that a test can play with `rf_testkit::TestApp::replay`.
 //!
 //! Rendering: Vulkan when available, else the CPU reference renderer
-//! (fatmap). `RF_RENDERER=cpu` forces the CPU path. With Vulkan the four 3D
+//! (fatmap). `RF_RENDERER=cpu` forces the CPU path. With a GPU the 3D
 //! views are render targets the GPU draws (4x MSAA); on the CPU path
 //! soft3d draws the same scenes (see views.rs).
 //!
-//! This file is the app. renderfi itself has no OS code: the app maps
-//! rf-platform events to renderfi input and hands frames to a renderer.
+//! This file is the app's loop. renderfi itself has no OS code: the app
+//! maps rf-platform events to renderfi input and hands frames to a renderer.
 
 #[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
@@ -55,17 +72,25 @@ mod tests;
 // The files of examples/modeler, embedded by build.rs (rf-bundle): `static ASSETS`.
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 // endregion
+mod anim;
+mod doc;
+mod files;
+mod gizmo;
+mod nav;
+mod panels;
 mod profiler_panel;
+mod shading;
+mod viewport;
 mod views;
 
-use renderfi::{Action, Input, NodeId, Ui, Value, atoms};
+use renderfi::{Action, Input, NodeId, Ui, atoms};
 use rf_platform as pf;
 use rf_app::{Renderer, cursor_icon, map_button, map_key, map_mods};
 use rf_widgets::dock::Dock;
-use rf_widgets::tree_view::TreeEvent;
 use rf_timeline::{Timeline, TimelineView};
 use rf_widgets::property_grid::PropertyEvent;
-use rf_widgets::{Widgets, check, number, select};
+use rf_widgets::{Widgets, number, select};
+use viewport::Viewport;
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -94,11 +119,18 @@ fn main() {
     // endregion
     // the widgets (menus, fields, popups, tooltips), and the timeline
     // panel (rf-timeline) with the animation it shows
+    // the document, and the app's own widget type that shows it: registered
+    // before the markup that uses it (`<viewport-3d>`) is loaded
+    let doc = doc::Doc::new().shared();
+    viewport::register(&mut ui, doc.clone());
+    // files the user opens are read on a thread by the asset loader
+    files::Loader::install(&mut ui);
     let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
-    let mut app = App::new(&ui, &scene);
-    // file dialogs and notifications (File > Open…, File > Save): nothing
+    let mut app = App::new(&mut ui, &mut widgets, &mut timeline, &mut scene, doc);
+    ui.set_data("status.backend", format!("backend: {}", renderer.name()));
+    // file dialogs and notifications (File > Open…, Save, Export): nothing
     // runs until first used; answers wake the loop
-    app.files = Some(Files::new(rf_app::services(&platform, rf_services::Options::new("renderfi.modeler", &desc.title)), rf_app::parent_window(&window)));
+    app.files = Some(files::Dialogs::new(rf_app::services(&platform, rf_services::Options::new("renderfi.modeler", &desc.title)), rf_app::parent_window(&window)));
     // the dock moves and resizes the panels; it gets every action first
     let dock_node = modeler::dock_node(&ui);
     let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
@@ -137,6 +169,8 @@ fn main() {
             [tooltip, play, profiler.timeout(&ui), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
         };
         let _ = dirty;
+        // files on their way in are looked for often
+        let timeout = if app.loader.is_loading() { Some(timeout.map_or(Duration::from_millis(20), |t| t.min(Duration::from_millis(20)))) } else { timeout };
         let events = platform.wait_events(timeout);
         app.play(&mut ui, &widgets, &mut timeline, &mut scene);
         for event in events {
@@ -158,6 +192,7 @@ fn main() {
                     Vec::new()
                 }
                 pf::Event::PointerMoved { x, y, .. } => {
+                    app.pointer = (x, y);
                     // an outliner row dragged out of the window: its name goes
                     // to the other app as text
                     let tree = modeler::outliner_node(&ui);
@@ -178,6 +213,25 @@ fn main() {
                     }
                     input(&mut ui, &mut widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
                 }
+                // two fingers on a touchpad over a 3D view turn its camera
+                // (Shift: pan is the mouse's job; Ctrl: zoom), a pinch zooms
+                pf::Event::Wheel { dx, dy, mods, source: pf::WheelSource::Touchpad, .. } if app.view_at(&ui).is_some() && !widgets.popup_open() => {
+                    app.with_view(&mut ui, None, |v, cx| if mods.ctrl { v.pinch(cx, dy * 0.01) } else { v.touch_orbit(cx, -dx, -dy) });
+                    ui.take_actions()
+                }
+                pf::Event::Pinch { delta, .. } if app.view_at(&ui).is_some() => {
+                    app.with_view(&mut ui, None, |v, cx| v.pinch(cx, delta));
+                    ui.take_actions()
+                }
+                // fly mode: the pointer is locked and sends its motion
+                pf::Event::PointerDelta { dx, dy, .. } => {
+                    app.with_view(&mut ui, app.fly, |v, cx| v.fly_look(cx, dx, dy));
+                    Vec::new()
+                }
+                pf::Event::PointerLockChanged { locked: false, .. } => {
+                    app.with_view(&mut ui, app.fly, |v, cx| v.stop_flying(cx));
+                    ui.take_actions()
+                }
                 // wheel notches glide, touchpads follow and fling (rf_app::map_event)
                 e @ (pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. }) => rf_app::map_event(&e).map(|i| input(&mut ui, &mut widgets, i)).unwrap_or_default(),
                 pf::Event::Key { key, pressed, mods, .. } => {
@@ -195,16 +249,19 @@ fn main() {
                     // and no popup is open (Escape closes the popup then)
                     // (a focused outliner takes plain letters to find items)
                     let taken = map_key(&key).is_some_and(|k| widgets.wants_key(&ui, &k, map_mods(mods)));
-                    if pressed && !taken && !widgets.popup_open() {
+                    let free = !taken && !widgets.popup_open() && ui.editing().is_none();
+                    if pressed && free {
                         match key {
-                            pf::Key::Escape if ui.dragging().is_none() => break 'run,
-                            pf::Key::Char('t') => app.switch_theme(&mut ui),
-                            pf::Key::Char('l') => app.switch_language(&mut ui),
-                            pf::Key::Char('r') => dock.restore(&mut ui, &first_layout).expect("a saved layout loads"),
+                            pf::Key::F(5) => app.switch_theme(&mut ui),
+                            pf::Key::F(6) => app.switch_language(&mut ui),
+                            pf::Key::F(7) => dock.restore(&mut ui, &first_layout).expect("a saved layout loads"),
                             pf::Key::Space if mods.ctrl => dock.toggle_maximize_hovered(&mut ui).expect("dock"),
                             _ => {}
                         }
                     }
+                    // the 3D view under the pointer gets the key first: its
+                    // tools use plain letters (G, R, S, X, Y, Z...)
+                    let in_view = free && map_key(&key).is_some_and(|k| app.view_key(&mut ui, &k, map_mods(mods), pressed));
                     // clipboard in text fields (Cmd on macOS, Ctrl elsewhere)
                     if pressed && mods.command() && ui.editing().is_some() {
                         match key {
@@ -221,6 +278,8 @@ fn main() {
                         }
                     }
                     match map_key(&key) {
+                        // what the view sent (a new shading mode, fly mode)
+                        _ if in_view => ui.take_actions(),
                         Some(k) => input(&mut ui, &mut widgets, Input::Key { key: k, pressed, mods: map_mods(mods) }),
                         None => Vec::new(),
                     }
@@ -275,9 +334,19 @@ fn main() {
                 break 'run;
             }
         }
-        // answers of file dialogs and notifications
-        if let Some(f) = &mut app.files {
-            f.events(&mut ui, &mut dock, &mut profiler.profiler);
+        // answers of file dialogs and notifications, files that arrived,
+        // finished edits for the undo stack, the panels
+        app.dialogs(&mut ui, &mut profiler.profiler);
+        app.frame(&mut ui, &mut widgets, &mut timeline, &mut scene);
+        // fly mode locks the pointer: the mouse looks around
+        if let Some(lock) = app.want_lock.take() {
+            let locked = window.set_pointer_lock(lock);
+            if lock && !locked {
+                app.with_view(&mut ui, app.fly, |v, cx| v.stop_flying(cx));
+                for a in ui.take_actions() {
+                    app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
+                }
+            }
         }
         // what a screen reader asked for, as if the user did it
         let mut asked = access.actions(&mut ui);
@@ -350,28 +419,118 @@ struct App {
     lang: &'static str,
     /// File > Quit was chosen.
     quit: bool,
+    /// The scene, the selection and the mode: shared with the 3D views.
+    doc: doc::Shared,
     views: views::Views,
-    /// The drag offset of the last orbit step.
-    drag_last: (f32, f32),
+    panels: panels::Panels,
+    /// Files being opened.
+    loader: files::Loader,
+    /// Object transforms in the timeline.
+    anim: anim::Anim,
+    /// Where the pointer is in the window.
+    pointer: (f32, f32),
+    /// The view that menu commands go to (the last one clicked).
+    active_view: Option<NodeId>,
+    /// The view in fly mode, and a pointer lock to ask the window for.
+    fly: Option<NodeId>,
+    want_lock: Option<bool>,
     /// While the animation plays: when the next frame is due.
     playing: Option<Instant>,
-    /// Undo and redo: panel edits, timeline keys, outliner moves.
+    /// Undo and redo: document edits and timeline edits.
     history: history::History,
     /// Text to put on the clipboard ("Copy value" in the Properties panel).
     copy: Option<String>,
     /// The field "Paste value" was chosen for: it gets the clipboard text when it arrives.
     paste_into: Option<String>,
     want_paste: bool,
-    /// File > Open… and File > Save (None in tests: no system services).
-    files: Option<Files>,
+    /// File > Open…, Save and Export (None in tests: no system services).
+    files: Option<files::Dialogs>,
+}
+
+/// Lock the document. A panic in another holder does not take it down.
+fn lock(doc: &doc::Shared) -> std::sync::MutexGuard<'_, doc::Doc> {
+    doc.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl App {
-    /// The app for a loaded modeler (dark, English).
-    fn new(ui: &Ui, scene: &Timeline) -> App {
-        let mut views = views::Views::new();
-        views.set_frame(scene.playhead);
-        App { theme: "dark", lang: "en", quit: false, views, drag_last: (0.0, 0.0), playing: None, copy: None, paste_into: None, want_paste: false, history: history::History::new(ui), files: None }
+    /// The app for a loaded modeler (dark, English) that shows `doc`.
+    fn new(ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline, doc: doc::Shared) -> App {
+        let panels = panels::Panels::new(ui, widgets);
+        // the timeline shows the objects' transforms; the demo cube turns
+        let anim = anim::Anim::new(ui, widgets, timeline, scene, &lock(&doc));
+        let history = history::History::new(ui);
+        let active_view = ui.find("view-persp");
+        let mut app = App {
+            theme: "dark",
+            lang: "en",
+            quit: false,
+            doc,
+            views: views::Views::new(),
+            panels,
+            loader: files::Loader::default(),
+            anim,
+            pointer: (0.0, 0.0),
+            active_view,
+            fly: None,
+            want_lock: None,
+            playing: None,
+            copy: None,
+            paste_into: None,
+            want_paste: false,
+            history,
+            files: None,
+        };
+        app.frame_changed(ui, scene, scene.playhead);
+        app.sync(ui, widgets);
+        app
+    }
+
+    /// The 3D view under the pointer.
+    fn view_at(&self, ui: &Ui) -> Option<NodeId> {
+        let (x, y) = self.pointer;
+        views::Views::nodes(ui).into_iter().find(|&n| ui.screen_rect(n).is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height))
+    }
+
+    /// Run `f` on a view's widget: `node`, else the view under the
+    /// pointer, else the active view.
+    fn with_view<R>(&self, ui: &mut Ui, node: Option<NodeId>, f: impl FnOnce(&mut Viewport, &mut renderfi::WidgetCx) -> R) -> Option<R> {
+        let node = node.or_else(|| self.view_at(ui)).or(self.active_view)?;
+        ui.with_native::<Viewport, _>(node, f)
+    }
+
+    /// A key for the 3D view under the pointer (or the view in fly mode).
+    /// True when the view used it.
+    fn view_key(&mut self, ui: &mut Ui, key: &renderfi::Key, mods: renderfi::Modifiers, pressed: bool) -> bool {
+        let Some(node) = self.fly.or_else(|| self.view_at(ui)) else { return false };
+        ui.with_native::<Viewport, _>(node, |v, cx| v.key(cx, key, mods, pressed)).unwrap_or(false)
+    }
+
+    /// Answers of the file dialogs and notifications.
+    fn dialogs(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler) {
+        if let Some(f) = &mut self.files {
+            f.events(ui, &mut lock(&self.doc), &mut self.loader, profiler);
+        }
+    }
+
+    /// Once per turn of the loop: loaded files, undo steps, panels.
+    fn frame(&mut self, ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline) {
+        for loaded in self.loader.frame(ui, &mut lock(&self.doc)) {
+            match loaded {
+                files::Loaded::Opened(path) => println!("opened {}", path.display()),
+                files::Loaded::Failed(why) => eprintln!("cannot open {why}"),
+            }
+        }
+        self.anim.frame(ui, widgets, timeline, scene, &lock(&self.doc));
+        self.sync(ui, widgets);
+    }
+
+    /// Finished edits go to the undo stack, and the panels show the document.
+    fn sync(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
+        self.history.take_doc_steps(&self.doc);
+        let mut doc = lock(&self.doc);
+        if self.panels.sync(ui, widgets, &doc) {
+            doc.trim_caches();
+        }
     }
 
     fn switch_theme(&mut self, ui: &mut Ui) {
@@ -387,12 +546,13 @@ impl App {
     /// Show a frame of the animation: the timeline, the Frame field and the 3D views.
     fn show_frame(&mut self, ui: &mut Ui, widgets: &Widgets, timeline: &mut TimelineView, scene: &mut Timeline, frame: f64) {
         timeline.set_playhead(ui, widgets, scene, frame).expect("timeline");
-        self.frame_changed(ui, scene.playhead);
+        self.frame_changed(ui, scene, scene.playhead);
     }
 
-    /// The playhead is at `frame` now: the Frame field and the 3D views follow.
-    fn frame_changed(&mut self, ui: &mut Ui, frame: f64) {
-        self.views.set_frame(frame);
+    /// The playhead is at `frame` now: the Frame field follows, and the
+    /// objects with keyframes take their place for this frame.
+    fn frame_changed(&mut self, ui: &mut Ui, scene: &Timeline, frame: f64) {
+        self.anim.apply(scene, frame, &mut lock(&self.doc));
         if let Some(field) = ui.find("frame") {
             let _ = number::set_value(ui, field, frame);
         }
@@ -418,22 +578,37 @@ impl App {
         // every timeline edit is undoable
         self.history.timeline_event(&e);
         match e {
-            rf_timeline::Event::Playhead(frame) => self.frame_changed(ui, frame),
+            rf_timeline::Event::Playhead(frame) => self.frame_changed(ui, scene, frame),
             rf_timeline::Event::ViewChanged | rf_timeline::Event::SelectionChanged => {}
-            rf_timeline::Event::Edit(edit) => println!("timeline: {}", edit.label()),
+            // keys changed: the objects follow at once
+            rf_timeline::Event::Edit(edit) => {
+                println!("timeline: {}", edit.label());
+                self.frame_changed(ui, scene, scene.playhead);
+            }
             e => println!("timeline: {e:?} ({} keys selected)", scene.selected_keys()),
         }
     }
 
-    /// App logic: what the named actions from the markup do.
+    /// App logic: what the named actions from the markup and from the
+    /// 3D views do.
     fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline, a: &Action) {
+        self.action(ui, widgets, timeline, scene, a);
+        // what the action changed: undo steps, panels
+        self.sync(ui, widgets);
+    }
+
+    fn action(&mut self, ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline, a: &Action) {
         let name = &*a.name;
-        // Edit > Undo and Redo; panel changes are recorded and go on below
-        let mut parts = history::Parts { ui, widgets, timeline, scene };
+        // Edit > Undo and Redo
+        let doc = self.doc.clone();
+        let mut parts = history::Parts { ui, widgets, timeline, scene, doc: &doc };
         if self.history.action(&mut parts, a) {
+            // an undone timeline edit moves the objects it animates
+            let frame = parts.scene.playhead;
+            self.anim.apply(parts.scene, frame, &mut lock(&self.doc));
             return;
         }
-        let history::Parts { ui, widgets, timeline, scene } = parts;
+        let history::Parts { ui, widgets, timeline, scene, .. } = parts;
         if name == "anim.frame" && a.event == "change" {
             // the Frame field: the timeline shows the same frame
             let frame = number::value(ui, a.node);
@@ -441,49 +616,112 @@ impl App {
             return;
         }
         if name.starts_with("outliner.") {
-            self.outliner(history::Parts { ui, widgets, timeline, scene }, a);
+            self.outliner(ui, widgets, a);
             return;
         }
         if name == "props" {
             self.properties(ui, widgets);
             return;
         }
+        // what a 3D view sent
+        if a.event == "emit" {
+            match name {
+                "view.focus" => {
+                    self.active_view = Some(a.node);
+                    select_one(ui, "view", "active", a.node);
+                }
+                // a view changed its shading (keys, the pie): its dropdown follows
+                "view.shading" => {
+                    let value = a.payload.as_str().unwrap_or_default().to_string();
+                    for n in ui.find_by_class("view-shading") {
+                        if ui.context().tree().is_ancestor(a.node, n) && select::value(ui, n) != value {
+                            let _ = select::set_value(ui, n, &value);
+                        }
+                    }
+                }
+                "view.menu" => {
+                    if let Some(menu) = ui.find("view-menu") {
+                        widgets.open_context_menu(ui, menu, self.pointer.0, self.pointer.1).expect("context menu");
+                    }
+                }
+                "view.fly" => {
+                    let on = a.payload.as_str() == Some("on");
+                    self.fly = on.then_some(a.node);
+                    self.want_lock = Some(on);
+                }
+                _ => {}
+            }
+            return;
+        }
+        // the dropdown of a view: the view it is in gets the mode
+        if name == "view.shading" && a.event == "change" {
+            let value = select::value(ui, a.node);
+            if let Some(view) = views::Views::nodes(ui).into_iter().find(|&v| ui.context().tree().is_ancestor(v, a.node)) {
+                let _ = ui.set(view, "shading", value);
+            }
+            return;
+        }
+        // the header: mode, tool, pivot, orientation, snapping
+        if panels::header(ui, &mut lock(&self.doc), a) {
+            return;
+        }
         if a.event == "change" {
             self.changed(ui, a);
-            return;
-        }
-        if name == "view.drag" {
-            // drag in the perspective view: orbit
-            if a.event == "drag-start" {
-                self.drag_last = (0.0, 0.0);
-            }
-            self.views.orbit(a.dx - self.drag_last.0, a.dy - self.drag_last.1);
-            self.drag_last = (a.dx, a.dy);
-            return;
-        }
-        if name == "view.press" {
-            // right-click in a view: its context menu
-            if a.button == 1
-                && let Some(menu) = ui.find("view-menu")
-            {
-                widgets.open_context_menu(ui, menu, a.x, a.y).expect("context menu");
-            }
             return;
         }
         if a.event != "click" {
             return;
         }
-        if name.starts_with("tool.") {
-            // the toolbar checked the tool; the tool column shows it too (and the other way)
-            for class in ["tool", "button"] {
-                for n in ui.find_by_class(class) {
-                    if on_click(ui, n).as_deref() == Some(name) {
-                        let _ = rf_widgets::toolbar::set_checked(ui, n);
-                    }
-                }
+        let edit_mode = lock(&self.doc).state.mode == doc::Mode::Edit;
+        let key = |c: char, ctrl: bool, shift: bool, alt: bool| (renderfi::Key::Char(c), renderfi::Modifiers { ctrl, shift, alt, ..Default::default() });
+        // menu items that are keys of the active view
+        let view_key = match name {
+            "view.front" => Some(key('1', false, false, true)),
+            "view.right" => Some(key('3', false, false, true)),
+            "view.top" => Some(key('7', false, false, true)),
+            "view.ortho" => Some(key('5', false, false, true)),
+            "view.fly" => Some(key('f', false, true, false)),
+            "mesh.loop-cut" => Some(key('r', true, false, false)),
+            "object.duplicate" => Some(key('d', false, true, false)),
+            "object.delete" => Some(key('x', false, false, false)),
+            _ => None,
+        };
+        if let Some((k, mods)) = view_key {
+            self.with_view(ui, self.active_view, |v, cx| v.key(cx, &k, mods, true));
+            for sent in ui.take_actions() {
+                self.action(ui, widgets, timeline, scene, &sent);
             }
-        } else if name == "view.focus" {
-            select_one(ui, "view", "active", a.node);
+        } else if name.starts_with("mesh.") || name == "view.focus-selection" {
+            if edit_mode || name == "view.focus-selection" {
+                self.with_view(ui, self.active_view, |v, cx| v.command(cx, name));
+            }
+        } else if let Some(primitive) = name.strip_prefix("add.").and_then(doc::Primitive::from_name) {
+            lock(&self.doc).add(primitive);
+        } else if name == "object.smooth" {
+            let mut d = lock(&self.doc);
+            let smooth = !d.is_smooth();
+            d.set_smooth(smooth);
+        } else if name == "select.all" {
+            lock(&self.doc).select_all(true);
+        } else if name == "select.none" {
+            lock(&self.doc).select_all(false);
+        } else if name == "select.invert" {
+            lock(&self.doc).invert_selection();
+        } else if name == "select.linked" {
+            lock(&self.doc).select_linked(None);
+        } else if matches!(name, "view.hidden-line" | "view.matcap" | "view.normals") {
+            let mut d = lock(&self.doc);
+            let set = &mut d.settings;
+            match name {
+                "view.hidden-line" => set.hidden_line = !set.hidden_line,
+                "view.matcap" => set.matcap = !set.matcap,
+                _ => set.show_normals = !set.show_normals,
+            }
+            d.touch();
+        } else if name == "anim.key" {
+            if let Some(edit) = self.anim.insert_keys(ui, widgets, timeline, scene, &lock(&self.doc)) {
+                self.history.timeline_event(&rf_timeline::Event::Edit(edit));
+            }
         } else if name == "anim.start" {
             self.show_frame(ui, widgets, timeline, scene, scene.work_area.0);
         } else if name == "anim.end" {
@@ -493,24 +731,23 @@ impl App {
             let _ = ui.set_class(a.node, "active", self.playing.is_some());
         } else if name == "file.quit" {
             self.quit = true;
-        } else if name == "file.open"
-            && let Some(f) = &mut self.files
-        {
-            f.open();
-        } else if name == "file.save"
-            && let Some(f) = &mut self.files
-        {
-            f.save();
-        } else if name == "object.smooth" {
-            // a menu item with a check mark: flip it
-            let _ = check::set_checked(ui, a.node, !check::checked(ui, a.node));
+        } else if name == "file.new" {
+            lock(&self.doc).edit("undo.new", |d| {
+                d.state = doc::Doc::new().state;
+            });
+        } else if let Some(f) = &mut self.files {
+            match name {
+                "file.open" => f.open(),
+                "file.save" => f.save(),
+                "file.export" => f.export(),
+                _ => {}
+            }
         }
         println!("action: {name}");
     }
 
-    /// The outliner (a tree-view with a TreeModel) and its search box.
-    fn outliner(&mut self, parts: history::Parts, a: &Action) {
-        let history::Parts { ui, widgets, timeline, scene } = parts;
+    /// The outliner (a tree-view) and its search box.
+    fn outliner(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) {
         let tree = modeler::outliner_node(ui);
         let name = a.name.strip_prefix("outliner.").unwrap_or_default();
         match (name, a.event) {
@@ -519,32 +756,15 @@ impl App {
                 let text = ui.get(a.node, atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
                 let _ = ui.set(tree, "filter", text);
             }
-            ("select", _) => {
-                // the status bar is bound to this data path
-                let Some(m) = widgets.tree_model(tree) else { return };
-                let text = m.active().map(|i| m.item(i).label.clone()).unwrap_or_default();
-                let verts = text.len() * 4; // demo value
-                ui.set_data("status.args", format!("name={text}; verts={verts}"));
-                println!("outliner: {} selected", m.selection().len());
-            }
-            ("move", _) => {
-                // the tree only asks; the app moves the items in its model,
-                // as a step that can be undone
-                if let Some(TreeEvent::Move(m)) = widgets.tree_event(tree).cloned() {
-                    println!("outliner: moved {} item(s) {:?}", m.items.len(), m.position);
-                    self.history.move_items(&mut history::Parts { ui, widgets, timeline, scene }, tree, m);
-                }
-            }
-            ("rename" | "toggle", _) => println!("outliner: {:?}", widgets.tree_event(tree)),
-            // files dropped from another app: one object per file
+            // the tree's selection is the scene's selection
+            ("select", _) => self.panels.outliner_select(ui, widgets, &mut lock(&self.doc)),
+            // a drop makes a child, a new name, the eye and the lock: the
+            // tree only asks; the document changes, each as one undo step
+            ("move" | "rename" | "toggle", _) => self.panels.outliner_event(ui, widgets, &mut lock(&self.doc)),
+            // files dropped from another app are added to the scene
             ("files", "drop") => {
-                let Some(m) = widgets.tree_model_mut(tree) else { return };
-                let Some(&scene) = m.roots().first() else { return };
                 for path in a.payload.as_str().unwrap_or_default().lines() {
-                    let name = std::path::Path::new(path).file_name().map_or(path.into(), |n| n.to_string_lossy());
-                    let item = m.add_with_icon(Some(scene), name.to_string(), "ol-mesh");
-                    m.set_flag(item, 0, true);
-                    println!("outliner: added {path}");
+                    self.loader.open(ui, std::path::Path::new(path), true);
                 }
             }
             ("menu", _) => {
@@ -565,29 +785,22 @@ impl App {
                 }
             }
             ("delete", _) => {
-                let Some(m) = widgets.tree_model_mut(tree) else { return };
-                for item in m.selected() {
-                    m.remove(item);
-                }
+                let mut d = lock(&self.doc);
+                d.set_mode(doc::Mode::Object);
+                d.delete_objects();
             }
             _ => {}
         }
     }
 
-    /// The Properties panel (a property-grid) has news. A real app
-    /// changes its objects here: live for a preview, with an undo step for
-    /// a commit (`old` is the value before the drag).
+    /// The Properties panel (a property-grid) has news: the active object
+    /// gets the value, live while a number is dragged and as one undo
+    /// step when the drag ends.
     fn properties(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
         let grid = modeler::properties_node(ui);
         for e in widgets.property_events(grid) {
             match e {
-                PropertyEvent::Change(c) if c.commit => {
-                    if let Some(g) = widgets.property_grid(grid) {
-                        self.history.grid_change(grid, g, &c);
-                    }
-                    println!("property: {} = {:?} (was {:?}): one undo step", c.field, c.value, c.old)
-                }
-                PropertyEvent::Change(_) => {} // a live preview while dragging
+                PropertyEvent::Change(c) => self.panels.property_change(widgets, grid, &mut lock(&self.doc), &c),
                 PropertyEvent::Copy { text, .. } => self.copy = Some(text),
                 PropertyEvent::Paste { field } => {
                     self.paste_into = Some(field);
@@ -598,96 +811,10 @@ impl App {
         }
     }
 
-    /// A widget changed its value: show what the app would do with it.
+    /// A widget changed its value that the app has no use for: say so.
     fn changed(&mut self, ui: &mut Ui, a: &Action) {
-        let name = &*a.name;
         let id = ui.get(a.node, atoms::ID).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-        let value = match name {
-            "shading" => format!("{} (option {:?})", select::value(ui, a.node), select::index(ui, a.node)),
-            "snap" => format!("{}", check::checked(ui, a.node)),
-            // a toolbar's group: the target is the checked button
-            "tool" => on_click(ui, a.target).unwrap_or_default(),
-            _ => format!("{}", number::value(ui, a.node)),
-        };
-        println!("change: {name} {id} = {value}");
-    }
-}
-
-/// File > Open… and File > Save with the system's dialogs (rf-services).
-/// A "scene" here is the panel layout: Save writes it to a file and shows
-/// a notification with a button that opens the folder; Open loads it back.
-struct Files {
-    services: rf_services::Services,
-    parent: rf_services::ParentWindow,
-    open: Option<rf_services::RequestId>,
-    save: Option<rf_services::RequestId>,
-    /// The last "saved" notification and the file it is about.
-    saved: Option<(rf_services::RequestId, std::path::PathBuf)>,
-    /// The profiler's Save, Load and Export JSON.
-    profiler: Option<rf_app::ProfilerFiles>,
-}
-
-impl Files {
-    fn new(services: rf_services::Services, parent: rf_services::ParentWindow) -> Files {
-        Files { services, parent, open: None, save: None, saved: None, profiler: None }
-    }
-
-    fn dialog(&self, title: &str) -> rf_services::FileDialog {
-        rf_services::FileDialog::new(title).filter("Panel layouts", &["*.layout"]).filter("All files", &["*"]).parent(self.parent.clone())
-    }
-
-    fn open(&mut self) {
-        self.open = Some(self.services.open_files(&self.dialog("Open a layout")));
-    }
-
-    fn save(&mut self) {
-        self.save = Some(self.services.save_file(&self.dialog("Save the layout").name("modeler.layout")));
-    }
-
-    fn events(&mut self, ui: &mut Ui, dock: &mut Dock, profiler: &mut rf_profiler::Profiler) {
-        use rf_services::Event;
-        if let Some(p) = &mut self.profiler {
-            p.ask(profiler, &mut self.services);
-        }
-        for e in self.services.take_events() {
-            if self.profiler.as_mut().is_some_and(|p| p.answer(profiler, ui, &e)) {
-                continue;
-            }
-            match e {
-                Event::Files { request, paths } if Some(request) == self.open => {
-                    let Some(path) = paths.first() else { continue }; // cancelled
-                    match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| dock.restore(ui, t.trim()).map_err(|e| e.to_string())) {
-                        Ok(()) => println!("opened {}", path.display()),
-                        Err(e) => eprintln!("cannot open {}: {e}", path.display()),
-                    }
-                }
-                Event::Files { request, paths } if Some(request) == self.save => {
-                    let Some(path) = paths.first() else { continue };
-                    if let Err(e) = std::fs::write(path, dock.save(ui)) {
-                        eprintln!("cannot save {}: {e}", path.display());
-                        continue;
-                    }
-                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    let n = rf_services::Notification::new("Layout saved", &name).icon("document-save").action("show", "Show folder");
-                    self.saved = Some((self.services.notify(&n), path.clone()));
-                }
-                Event::NotificationAction { request, action } if action == "show" && self.saved.as_ref().is_some_and(|s| s.0 == request) => {
-                    let folder = self.saved.as_ref().and_then(|s| s.1.parent()).map(std::path::Path::to_path_buf).unwrap_or_default();
-                    if let Err(e) = self.services.open_path(&folder) {
-                        eprintln!("{e}");
-                    }
-                }
-                Event::Failed { error, .. } => eprintln!("{error}"),
-                _ => {}
-            }
-        }
-    }
-}
-
-fn on_click(ui: &Ui, n: NodeId) -> Option<String> {
-    match ui.context().get_set(n, atoms::ON_CLICK) {
-        Some(Value::String(s)) => Some(s.to_string()),
-        _ => None,
+        println!("change: {} {id}", a.name);
     }
 }
 
