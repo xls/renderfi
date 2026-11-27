@@ -25,6 +25,9 @@ pub struct App {
     /// The developer tools: the profiler (Ctrl+Shift+P) and, in debug mode,
     /// the inspector (Ctrl+Shift+C) and the protocol for `rf-inspect`.
     pub tools: rf_app::ToolHost,
+    /// Frames in step with the display: one per display frame while
+    /// something animates, none while nothing does.
+    pub clock: rf_app::FrameClock,
 }
 
 impl App {
@@ -34,7 +37,7 @@ impl App {
         ui.set_root(root).unwrap();
         let widgets = Widgets::new(&mut ui).unwrap(); // after the markup: it builds the widgets' parts
         let tools = rf_app::ToolHost::new(&mut ui).unwrap();
-        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools };
+        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools, clock: rf_app::FrameClock::new() };
         app.show_notes();
         app
     }
@@ -67,7 +70,11 @@ impl App {
 
     /// One window event. Returns false when the app should quit.
     pub fn event(&mut self, window: &mut pf::Window, event: pf::Event) -> bool {
-        // The tools first: their shortcuts, their own windows, input over them.
+        // The display's frame events are the clock's.
+        if self.clock.event(window.id(), &event) {
+            return true;
+        }
+        // Then the tools: their shortcuts, their own windows, input over them.
         if self.tools.event(&mut self.ui, &event) {
             return true;
         }
@@ -142,14 +149,12 @@ impl App {
         rest.iter().all(|a| self.action(a))
     }
 
-    /// How long the loop may sleep: until the next event, or until something needs a frame.
+    /// How long the loop may sleep: until the next event, or until a timer is due.
+    /// A running transition needs no timer: the display's frame events wake the loop.
     pub fn timeout(&self) -> Option<Duration> {
-        if self.ui.is_animating() {
-            return Some(Duration::from_millis(8)); // a transition is running
-        }
         // a tooltip is waiting to show, or a tool wants a turn
         let tooltip = self.widgets.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)));
-        [tooltip, self.tools.timeout(&self.ui)].into_iter().flatten().min()
+        [self.clock.timeout(), tooltip, self.tools.timeout(&self.ui)].into_iter().flatten().min()
     }
 
     /// Update, and draw only if the picture would change. Idle apps do no work.
@@ -159,10 +164,18 @@ impl App {
         let scale = window.scale();
         // The tools' turn: they answer `rf-inspect`, and draw their own windows.
         self.force |= self.tools.frame(platform, renderer, &mut self.ui);
+        // May the window draw now? Not while the last frame is on its way to the
+        // screen: then the display's next frame event wakes the loop, and the
+        // frame made then has all the input that came meanwhile.
+        if !self.clock.begin(window, renderer, &mut self.ui) {
+            return false;
+        }
+        // (the UI clock now shows the time the frame will be on the screen)
         let changed = self.ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // After the update: build the parts of new widgets, place popups and tooltips.
         let widgets_changed = self.widgets.frame(&mut self.ui);
         if !(changed || widgets_changed || self.force) {
+            self.clock.end(window, renderer, &self.ui, false);
             return false;
         }
         self.force = false;
@@ -170,6 +183,8 @@ impl App {
         if let Err(e) = self.tools.draw(renderer, &mut self.ui, window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
+        // The frame is out. While something animates, the next one is asked of the display.
+        self.clock.end(window, renderer, &self.ui, true);
         // The input method is on only while a text field is edited, and its list sits at the caret.
         window.set_ime_allowed(self.ui.editing().is_some());
         if let Some(r) = self.ui.ime_area() {

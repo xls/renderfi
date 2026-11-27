@@ -244,7 +244,7 @@ fn a_real_render_thread_draws_the_same_pixels() {
         assert!(done.error.is_none());
         (done.surface.unwrap(), done.damage)
     };
-    let cpu = || Backend::Cpu(rf_render::FatmapRenderer::new(1));
+    let cpu = || Backend::Cpu(Box::new(rf_render::FatmapRenderer::new(1)));
     let mut inline = RenderThread::start(cpu(), "cpu".into(), platform.waker(), true);
     let mut real = RenderThread::start(cpu(), "cpu".into(), platform.waker(), false);
     assert!(real.is_threaded() && !inline.is_threaded());

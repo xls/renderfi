@@ -103,7 +103,7 @@ fn main() {
             app.event(&pf::Event::PointerMoved { window: id, x: 10.0 + (step % 300) as f32, y: 100.0 });
             let ui = &mut app.ui;
             ui.set(dot, "background-color", format!("#{:06x}", 0xff8800u32 ^ (step.wrapping_mul(2654435761) & 0xffff)).as_str()).unwrap();
-            for (i, c) in cell_ids.iter().enumerate().filter(|(i, _)| (*i as u32 + step) % 3 == 0) {
+            for (i, c) in cell_ids.iter().enumerate().filter(|(i, _)| (*i as u32 + step).is_multiple_of(3)) {
                 ui.set(*c, "background-color", format!("#{:06x}", 0x303840u32 + ((i as u32 * 7 + step) & 0x3f)).as_str()).unwrap();
             }
         }

@@ -155,15 +155,32 @@ pub fn run_window() -> Result<(), pf::Error> {
     let desc = pf::WindowDesc { title: "Hello renderfi".into(), width: 480, height: 170, ..Default::default() };
     let mut window = platform.create_window(&desc)?;
     let mut app = Hello::new();
+    // The display's last frame is still on its way: its next frame event wakes us.
+    let mut waiting = false;
     loop {
-        // Sleep until an event arrives. While a transition runs, wake up every few ms.
-        let timeout = app.ui.is_animating().then(|| std::time::Duration::from_millis(8));
-        for event in platform.wait_events(timeout) {
-            if !app.event(event) {
+        // Sleep until an event arrives. No timer: while a transition runs,
+        // the display's frame events wake the loop, one per display frame.
+        for event in platform.wait_events(None) {
+            if let pf::Event::Frame { .. } = event {
+                waiting = false; // the display takes a new frame
+            } else if !app.event(event) {
                 return Ok(());
             }
         }
+        if waiting {
+            continue;
+        }
+        // Ask to draw. At once when nothing is on its way to the screen;
+        // else the answer comes as `Event::Frame`.
+        let Some(time) = window.request_frame() else {
+            waiting = true;
+            continue;
+        };
+        // Transitions show the state at the time the frame is on the screen.
+        app.ui.set_present_time(time.present);
         app.draw(&mut window)?;
+        // While something animates, ask for the next frame right away.
+        waiting = app.ui.is_animating() && window.request_frame().is_none();
     }
 }
 ```

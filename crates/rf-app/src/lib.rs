@@ -625,7 +625,7 @@ impl Renderer {
         let name = self.name();
         let backend = match self {
             Renderer::Gpu { gpu, target } => Backend::Gpu { gpu, target },
-            Renderer::Cpu(..) => Backend::Cpu(rf_render::FatmapRenderer::new(cpu_threads)),
+            Renderer::Cpu(..) => Backend::Cpu(Box::new(rf_render::FatmapRenderer::new(cpu_threads))),
             threaded @ Renderer::Threaded { .. } => return threaded,
         };
         let inline = platform.backend() == pf::Backend::Headless;
@@ -879,6 +879,7 @@ impl Renderer {
                     // the swapchain committed a frame: popups waiting for it open
                     window.frame_presented();
                 }
+                wait_on_swapchain(window, render_thread::frame_waitable(target));
                 Ok(())
             }
             Renderer::Cpu(cpu) => {
@@ -963,6 +964,15 @@ fn overlay_list<'a>(mut overlays: Vec<rf_tool::OverlayFrame<'a>>, w: f32, h: f32
     Some((list, first.lane))
 }
 
+/// Windows: the window's frame clock waits for the swapchain's waitable
+/// object (it is signaled when the display can take the next frame), so
+/// the UI thread waits in its event loop and never inside a present.
+fn wait_on_swapchain(window: &mut pf::Window, waitable: Option<usize>) {
+    if let Some(handle) = waitable {
+        window.set_frame_waitable(Some(handle as *mut std::ffi::c_void));
+    }
+}
+
 /// What the render thread finished comes home (see [`Renderer::finish`]).
 /// `overlays`: tools to draw over a CPU frame.
 fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, skipped: &mut bool, overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, scale: f32) {
@@ -970,6 +980,7 @@ fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarge
         eprintln!("render failed: {e}");
     }
     if is_gpu {
+        wait_on_swapchain(window, done.waitable);
         match done.skipped {
             true => *skipped = true,
             // the swapchain committed a frame: popups waiting for it open

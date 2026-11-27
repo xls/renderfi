@@ -99,13 +99,29 @@ pub struct FrameDone {
     pub damage: Vec<PixelRect>,
     /// When the frame was done (a GPU frame: when its present returned).
     pub at: std::time::Instant,
+    /// Windows: the swapchain's frame latency waitable object (a `HANDLE`
+    /// as a number), for the window's frame clock.
+    pub waitable: Option<usize>,
+}
+
+/// The handle that is signaled when the target's swapchain can take the
+/// next frame (Direct3D 12; `None` elsewhere and before the first frame).
+/// The window's frame clock waits for it: `Window::set_frame_waitable`.
+pub fn frame_waitable(target: &GpuTarget) -> Option<usize> {
+    #[cfg(windows)]
+    return target.frame_waitable().map(|h| h as usize);
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        None
+    }
 }
 
 /// What draws: this build's GPU renderer with the window's target, or the
 /// CPU renderer.
 pub enum Backend {
     Gpu { gpu: Box<GpuRenderer>, target: GpuTarget },
-    Cpu(FatmapRenderer),
+    Cpu(Box<FatmapRenderer>),
 }
 
 // SAFETY: the GPU renderers and their window targets are `Send` by their
@@ -128,12 +144,12 @@ impl Backend {
                 if let Err(e) = gpu.present(target, &p.list, &p.fonts, p.width, p.height, p.scale, p.clear) {
                     error = Some(e.to_string());
                 }
-                FrameDone { error, skipped: target.skipped(), surface: None, damage: Vec::new(), at: std::time::Instant::now() }
+                FrameDone { error, skipped: target.skipped(), surface: None, damage: Vec::new(), at: std::time::Instant::now(), waitable: frame_waitable(target) }
             }
             Backend::Cpu(renderer) => {
                 let mut surface = p.surface.take().unwrap_or_else(|| Surface::new(p.width.max(1), p.height.max(1)));
                 let damage = renderer.render_changes(&p.list, &p.fonts, &mut surface, p.scale, p.clear).to_vec();
-                FrameDone { error: None, skipped: false, surface: Some(surface), damage, at: std::time::Instant::now() }
+                FrameDone { error: None, skipped: false, surface: Some(surface), damage, at: std::time::Instant::now(), waitable: None }
             }
         }
     }
