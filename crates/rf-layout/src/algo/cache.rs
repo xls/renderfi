@@ -306,7 +306,7 @@ impl<N: Copy> LayoutCache<N> {
             // lays out its children), but may be hidden with its subtree
             if tree.style(parent).display == Display::Contents && tree.child_count(parent) > 0 {
                 self.show(tree.index(parent));
-                self.slot(tree.index(parent)).empty();
+                self.empty(tree.index(parent));
                 child = parent;
                 continue;
             }

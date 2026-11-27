@@ -443,7 +443,7 @@ fn display_contents_lends_its_children_to_the_grid() {
     let contents = Style { display: Display::Contents, ..s() };
     let row1 = t.node(contents.clone(), &[tall, a]);
     let row2 = t.node(contents, &[b]);
-    let grid = Style { display: Display::Grid, grid_template_columns: vec![TrackSize::Px(50.0), TrackSize::Px(50.0)], ..s() };
+    let grid = grid(vec![TrackSize::Px(50.0), TrackSize::Px(50.0)], Vec::new());
     let root = t.node(grid, &[row1, row2]);
     t.run(root, Definite(100.0), MaxContent);
     // a row gets the box around its cells; the cells count from its corner

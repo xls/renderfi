@@ -2982,6 +2982,7 @@ impl FrameState {
             },
             _ => None,
         };
+        let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| l.style.paint.transform.is_some());
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
@@ -3042,7 +3043,7 @@ impl FrameState {
         };
         // a transform came or went: the fixed nodes below have another
         // containing block (styled again in this update)
-        if !self.declared_fixed.is_empty() && old.as_ref().is_some_and(|o| o.paint.transform.is_some() != has_transform) {
+        if !self.declared_fixed.is_empty() && had_transform.is_some_and(|h| h != has_transform) {
             let below: Vec<NodeId> = self.declared_fixed.iter().copied().filter(|&f| f != id && is_under(ctx, f, id)).collect();
             self.style_dirty.extend(below);
         }
