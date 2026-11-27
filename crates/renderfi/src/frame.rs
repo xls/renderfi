@@ -621,18 +621,10 @@ struct Inherited {
     inert: bool,
 }
 
-impl Inherited {
-    /// True when children styled with `self` get the same styles as with `o`.
-    fn same(&self, o: &Inherited) -> bool {
-        self.text == o.text && self.cursor == o.cursor && self.pointer == o.pointer && self.inert == o.inert && (Arc::ptr_eq(&self.vars, &o.vars) || *self.vars == *o.vars)
-    }
-}
-
-/// What the style pass does with a node (bits, see `FrameState::update`).
-/// Compute its style again (the cascade's result is kept while its parent's
-/// variables are the same).
-const RESTYLE: u8 = 1;
-/// Match its selectors again.
+/// What the style pass does with a node (bits, see `FrameState::update`;
+/// a node that only needs its style computed again, keeping the cascade's
+/// result while its parent's variables are the same, is in
+/// `StylePass::todo`). Match its selectors again.
 const MATCH: u8 = 2;
 /// Match its selectors and those of its whole subtree again.
 const MATCH_ALL: u8 = 4;
@@ -647,9 +639,10 @@ struct StylePass<'a, 'i> {
     root: NodeId,
     fonts: &'a FontCollection,
     font_set: Option<FontSet>,
-    /// What to do with each node that changed or that a change can reach
-    /// (`RESTYLE`, `MATCH`, `MATCH_ALL`).
+    /// The nodes whose selectors are matched again (`MATCH`, `MATCH_ALL`).
     marks: FastMap<NodeId, u8>,
+    /// The nodes to style again that are not in `marks`.
+    todo: Vec<NodeId>,
     /// The ancestors of the node being styled, for the cascade (in step
     /// with `path` while `synced`).
     filter: AncestorFilter,
@@ -657,12 +650,18 @@ struct StylePass<'a, 'i> {
     /// The nodes from the top of the running walk down to the node being
     /// styled (not included).
     path: Vec<NodeId>,
+    /// The nodes in `filter`, from the root down: the ancestors of the
+    /// walk's first node (the first `base`), then the walk's path.
+    chain: Vec<NodeId>,
+    base: usize,
     /// Scratch for the cascade.
     decls: Vec<(&'a str, Cow<'a, str>)>,
     rules: Vec<(u64, u32)>,
     warnings: Vec<String>,
     /// The styled nodes with the style each had before (None: a new node).
-    restyled: Vec<(NodeId, Option<Arc<ComputedStyle>>)>,
+    /// The styled nodes, and whether a layout made with the style each had
+    /// before still holds (`same_layout`; None: a new node).
+    restyled: Vec<(NodeId, Option<bool>)>,
     any_running: bool,
     /// How many nodes had their selectors matched.
     matched: usize,
@@ -1267,6 +1266,23 @@ fn type_names(ctx: &Context) -> Vec<Arc<str>> {
     std::iter::once(Arc::<str>::from(""))
         .chain(ctx.registry().ids().map(|t| ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))))
         .collect()
+}
+
+/// One copy of a style for the nodes that have it: a node with the `key`
+/// (its type and its sheet) gets the style the last such node got, when it
+/// is the same (siblings that match the same rules nearly always are).
+fn share_style(cache: &mut FastMap<(TypeId, usize), Arc<ComputedStyle>>, key: (TypeId, usize), cs: ComputedStyle) -> Arc<ComputedStyle> {
+    if let Some(c) = cache.get(&key)
+        && **c == cs
+    {
+        return c.clone();
+    }
+    if cache.len() >= SHEET_CACHE_MAX {
+        cache.clear();
+    }
+    let c = Arc::new(cs);
+    cache.insert(key, c.clone());
+    c
 }
 
 /// Being the first child (1) and the last (2), as bits.
@@ -2231,6 +2247,7 @@ impl FrameState {
             while pass.path.len() > depth {
                 pass.path.pop();
                 if pass.synced {
+                    pass.chain.pop();
                     pass.filter.pop();
                 }
             }
@@ -2247,6 +2264,7 @@ impl FrameState {
             if all_children || (!self.inheriting.is_empty() && n.children.iter().any(|c| self.inheriting.contains(c))) {
                 pass.path.push(id);
                 if pass.synced {
+                    pass.chain.push(id);
                     pass.filter.push(El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } });
                 }
                 for &c in n.children.iter().rev().filter(|c| all_children || self.inheriting.contains(c)) {
@@ -2254,38 +2272,35 @@ impl FrameState {
                 }
             }
         }
-        pass.filter.clear();
+        // (the nodes above `node` stay: the next walk is often a sibling's)
+        if pass.synced {
+            while pass.chain.len() > pass.base {
+                pass.chain.pop();
+                pass.filter.pop();
+            }
+        }
         pass.synced = false;
     }
 
     /// Put the ancestors of the node being styled into the filter: those
-    /// of the walk's first node `top`, then the walk's path.
+    /// of the walk's first node `top`, then the walk's path. What is in
+    /// it already from the walk before (the ancestors they share) stays.
     fn sync_filter(&self, ctx: &Context, pass: &mut StylePass, top: NodeId) {
-        pass.filter.clear();
-        let above: Vec<NodeId> = std::iter::successors(ctx.node(top).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).collect();
+        let mut want: Vec<NodeId> = std::iter::successors(ctx.node(top).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).collect();
+        want.reverse();
+        pass.base = want.len();
+        want.extend_from_slice(&pass.path);
+        let keep = pass.chain.iter().zip(&want).take_while(|(a, b)| a == b).count();
+        while pass.chain.len() > keep {
+            pass.chain.pop();
+            pass.filter.pop();
+        }
         let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated };
-        for &a in above.iter().rev().chain(pass.path.iter()) {
+        for &a in &want[keep..] {
             pass.filter.push(El { ctx, id: a, env: &env });
         }
+        pass.chain = want;
         pass.synced = true;
-    }
-
-    /// One copy of a style for the nodes that have it: a node of type `ty`
-    /// with `sheet` gets the style the last such node got, when it is the
-    /// same (siblings that match the same rules nearly always are).
-    fn share_style(&mut self, ty: TypeId, sheet: Option<&Arc<Sheet>>, cs: ComputedStyle) -> Arc<ComputedStyle> {
-        let key = (ty, sheet.map_or(0, |s| Arc::as_ptr(s) as usize));
-        if let Some(c) = self.style_cache.get(&key)
-            && **c == cs
-        {
-            return c.clone();
-        }
-        if self.style_cache.len() >= SHEET_CACHE_MAX {
-            self.style_cache.clear();
-        }
-        let c = Arc::new(cs);
-        self.style_cache.insert(key, c.clone());
-        c
     }
 
     /// Mark the nodes an incremental update styles: the changed ones, and
@@ -2304,8 +2319,11 @@ impl FrameState {
         let mut invs: FastMap<NodeId, Invalidation> = FastMap::default();
         for &id in ctx.tree().changed() {
             let Some(n) = ctx.node(id).filter(|n| n.dirty != 0) else { continue };
-            let bits = if n.dirty & SELECTORS != 0 { MATCH_ALL } else { RESTYLE };
-            *pass.marks.entry(id).or_insert(0) |= bits;
+            if n.dirty & SELECTORS != 0 {
+                *pass.marks.entry(id).or_insert(0) |= MATCH_ALL;
+            } else {
+                pass.todo.push(id);
+            }
             if n.dirty & CHILDREN != 0
                 && let Some(index) = index
             {
@@ -2335,11 +2353,9 @@ impl FrameState {
             *pass.marks.entry(id).or_insert(0) |= MATCH_ALL;
         }
         if !same_size {
-            *pass.marks.entry(root).or_insert(0) |= RESTYLE;
+            pass.todo.push(root);
         }
-        for id in self.animator.active() {
-            *pass.marks.entry(id).or_insert(0) |= RESTYLE;
-        }
+        pass.todo.extend(self.animator.active());
     }
 
     /// The first and the last child of `parent` as selectors count them
@@ -2825,13 +2841,25 @@ impl FrameState {
         };
         // the scroll bar of a scroll container: from the skin's variables
         let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollbarStyle::read(|n| vars.get(n).map(String::as_str), "", ScrollbarStyle::DEFAULT) } else { ScrollbarStyle::DEFAULT };
-        let cs = self.share_style(ctx.node(id).map_or(TypeId(0), |n| n.ty), sheet.as_ref(), cs);
+        let key = (ctx.node(id).map_or(TypeId(0), |n| n.ty), sheet.as_ref().map_or(0, |s| Arc::as_ptr(s) as usize));
+        // a native widget can use every text property for its size
+        let whole_text = pass.inputs.native.is_some_and(|n| n.borrow().has(id));
         let edges = match ctx.node(id).and_then(|n| n.parent).and_then(|p| ctx.node(p)) {
-            Some(p) => edge_bits(p.children.first() == Some(&id), p.children.last() == Some(&id)),
+            Some(p) => {
+                let (first, last) = self.edge_children(p, ctx);
+                edge_bits(first == Some(id), last == Some(id))
+            }
             None => edge_bits(true, true),
         };
-        // what the children inherited before
-        let before = self.inherited(id);
+        // what the children inherit stays the same unless one of these
+        // changed (the variables are looked at below)
+        let kept = match &self.layouts[i] {
+            Some(l) if l.id == id && l.style.text == text && l.cursor == cursor && l.pointer == pointer && l.inert == inert => match self.child_vars.get(&id) {
+                Some((_, below)) => Some(below.clone()),
+                None => self.vars[i].clone(),
+            },
+            _ => None,
+        };
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
@@ -2846,7 +2874,20 @@ impl FrameState {
                 l.edges = edges;
                 (l.inert, l.modal) = (inert, modal);
                 l.transform_animating = transform_animating;
-                Some(std::mem::replace(&mut l.style, cs))
+                let equal = *l.style == cs;
+                let same = equal || same_layout(&l.style, &cs, whole_text);
+                if !equal {
+                    match self.style_cache.get(&key).filter(|c| ***c == cs) {
+                        // the style of the last node like it
+                        Some(c) => l.style = c.clone(),
+                        None => match Arc::get_mut(&mut l.style) {
+                            // no other node has the old one: change it in place
+                            Some(s) => *s = cs,
+                            None => l.style = Arc::new(cs),
+                        },
+                    }
+                }
+                Some(same)
             }
             slot => {
                 self.count += slot.is_none() as usize;
@@ -2856,7 +2897,7 @@ impl FrameState {
                     rect: zero,
                     content: zero,
                     content_size: (0.0, 0.0),
-                    style: cs,
+                    style: share_style(&mut self.style_cache, key, cs),
                     text: None,
                     cursor,
                     ignores_pointer: ignores || span,
@@ -2925,9 +2966,8 @@ impl FrameState {
         } else if !self.child_vars.is_empty() {
             self.child_vars.remove(&id);
         }
-        let below = Inherited { text, vars: below, cursor, pointer, inert };
-        let changed = before.is_none_or(|b| !b.same(&below));
-        (below, changed)
+        let changed = kept.is_none_or(|v| !(Arc::ptr_eq(&v, &below) || *v == *below));
+        (Inherited { text, vars: below, cursor, pointer, inert }, changed)
     }
 
     /// Frame boundary: bring styles, layout and text up to date with the
@@ -3055,9 +3095,12 @@ impl FrameState {
             fonts,
             font_set,
             marks: FastMap::default(),
+            todo: Vec::new(),
             filter: std::mem::take(&mut self.filter),
             synced: false,
             path: Vec::new(),
+            chain: Vec::new(),
+            base: 0,
             decls: Vec::new(),
             rules: Vec::new(),
             warnings: Vec::new(),
@@ -3071,10 +3114,13 @@ impl FrameState {
             self.style_walk(ctx, &mut pass, root, top);
         } else {
             self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states);
-            // parents first
-            let mut list: Vec<(u32, NodeId)> = pass.marks.keys().filter_map(|&id| Some((depth_under(ctx, root, id)?, id))).collect();
+            // parents first, siblings next to each other (their walks share
+            // the ancestors in the filter)
+            let parent = |id: NodeId| ctx.node(id).and_then(|n| n.parent).unwrap_or(NodeId::NULL);
+            let mut list: Vec<(u32, NodeId, NodeId)> = pass.marks.keys().chain(&pass.todo).filter_map(|&id| Some((depth_under(ctx, root, id)?, parent(id), id))).collect();
             list.sort_unstable();
-            for (_, id) in list {
+            list.dedup();
+            for (_, _, id) in list {
                 // styled already: in the walk of a node styled before
                 if self.styled_at[id.index().unwrap()] == self.epoch {
                     continue;
@@ -3088,6 +3134,7 @@ impl FrameState {
                 }
             }
         }
+        pass.filter.clear();
         self.filter = std::mem::take(&mut pass.filter);
         let StylePass { warnings, restyled, any_running, types, matched, .. } = pass;
         for w in warnings {
@@ -3143,14 +3190,12 @@ impl FrameState {
         // Which nodes need a new layout: new ones, ones with a changed
         // layout property or content, ones whose style changed in a way
         // layout can see.
-        let is_native = |id: NodeId| inputs.native.is_some_and(|n| n.borrow().has(id));
         let mut relaid: Vec<NodeId> = std::mem::take(&mut self.layout_dirty);
         relaid.retain(|&id| self.layout(id).is_some());
-        for (id, old) in &restyled {
-            let (Some(new), Some(n)) = (self.layouts[id.index().unwrap()].as_ref(), ctx.node(*id)) else { continue };
-            let same = old.as_ref().is_some_and(|old| n.dirty & rf_core::tree::dirty::LAYOUT == 0 && same_layout(old, &new.style, is_native(*id)));
-            if !same {
-                relaid.push(*id);
+        for &(id, same) in &restyled {
+            let Some(n) = ctx.node(id) else { continue };
+            if !(same == Some(true) && n.dirty & rf_core::tree::dirty::LAYOUT == 0) {
+                relaid.push(id);
             }
         }
         let styled = restyled.len();
