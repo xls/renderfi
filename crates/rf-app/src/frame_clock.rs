@@ -72,7 +72,8 @@ use crate::Renderer;
 use renderfi::Ui;
 use rf_platform as pf;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 /// What the clock measured, for the profiler and the frame rate overlay.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -8,7 +8,8 @@ use rf_inspector::Inspector;
 use rf_platform as pf;
 use rf_profiler::{Options, Profiler};
 use rf_tool::{Mode, Tool};
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 /// A tool's own UI, drawn over the app's ([`Renderer::draw_frame`]).
 pub use rf_tool::OverlayFrame;

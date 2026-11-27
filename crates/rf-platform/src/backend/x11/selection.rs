@@ -23,7 +23,7 @@
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_int, c_long, c_uchar, c_ulong};
 use std::ptr;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 use super::Conn;
 use super::ffi::*;

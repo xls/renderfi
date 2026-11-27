@@ -120,7 +120,7 @@ pub use backend::{
 pub use crate::mesh3d::{MESH_VERTEX_SIZE, MeshPush, MeshState};
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer};
 
-use crate::fatmap::clamp_radius;
+use crate::cpu::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
 use rf_text::FontCollection;
 use crate::glyph::{GlyphRun, Smoothing, TextRender, coverage_gamma, round_i32, split_subpixel};
@@ -433,7 +433,7 @@ impl Builder {
     /// so a backend can time them apart; the work for them is recorded on
     /// the overlay's lane.
     pub fn build_with_overlay(&mut self, list: &DisplayList, overlay: Option<&mut crate::Overlay>, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
-        let t0 = std::time::Instant::now();
+        let t0 = rf_util::time::Instant::now();
         rf_trace::zone!("gpu.build");
         if self.sprites.atlas().bytes() > self.options.atlas_budget {
             // Simple eviction: start over. This frame draws what it needs again.

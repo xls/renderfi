@@ -1031,7 +1031,7 @@ impl CodeEditor {
         }
         // tokenize on idle frames, a few milliseconds at a time
         if self.working {
-            let start = std::time::Instant::now();
+            let start = renderfi::time::Instant::now();
             let (r0, r1) = self.rows_in_view();
             let last_visible = self.doc.folds.line_of(r1.max(r0 + 1) - 1);
             let before = self.doc.hl.as_ref().map_or(0, |h| h.valid_lines());

@@ -7,7 +7,8 @@
 use crate::{Backend, Error, Hop, Request, Response, join, parse_url, push_body, remaining, system};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 const BUF_SIZE: usize = 16 * 1024;
 const MAX_LINE: usize = 8 * 1024;

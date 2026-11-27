@@ -72,7 +72,8 @@ use std::ptr::{null, null_mut};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 use super::pacer::Pace;
 use super::popup::popups_to_close;

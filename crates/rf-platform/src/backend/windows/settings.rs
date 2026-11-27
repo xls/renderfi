@@ -8,7 +8,8 @@
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 use super::ffi::*;
 use crate::backend::frame_clock::frame_interval;

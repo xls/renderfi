@@ -7,7 +7,7 @@
 
 use crate::{Error, Request, Response, parse_url, push_body, remaining};
 use std::ffi::c_void;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 type Handle = *mut c_void;
 type Bool = i32;

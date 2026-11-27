@@ -105,7 +105,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 use self::data_device::{DragOut, DropIn, Offer, Proto, Source};
 use self::ffi::*;

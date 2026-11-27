@@ -37,7 +37,8 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 use super::dnd::{DragOut, DropState};
 use super::ffi::*;

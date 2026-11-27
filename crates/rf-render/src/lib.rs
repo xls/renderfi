@@ -10,8 +10,12 @@ pub mod color_glyph;
 pub mod damage;
 #[cfg(test)]
 mod damage_tests;
+#[cfg(not(target_arch = "wasm32"))]
 mod fatmap;
+#[cfg(not(target_arch = "wasm32"))]
 mod fatmap_text;
+#[cfg(any(target_arch = "wasm32", test))]
+mod raster;
 pub mod glyph;
 pub mod gpu;
 pub mod mesh3d;
@@ -22,7 +26,32 @@ pub mod soft3d;
 pub mod svg;
 
 pub use damage::{DamageTracker, PixelRect};
+#[cfg(not(target_arch = "wasm32"))]
 pub use fatmap::{FatmapRenderer, Surface, cpu_info, surfaces_created};
+#[cfg(target_arch = "wasm32")]
+pub use raster::{Surface, surfaces_created};
+
+/// The CPU drawing that makes the sprites of the GPU builder (glyphs and
+/// paths): fatmap, or the rasterizer in Rust where fatmap is not built
+/// (the web).
+mod cpu {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) use crate::fatmap::{Path2D, PathSink, build_path, clamp_radius, rasterize_path};
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) use crate::raster::{Path2D, PathSink, build_path, clamp_radius, rasterize_path};
+}
+
+/// FNV-1a over rows of pixels: the fingerprint of a surface.
+pub(crate) fn hash_rows<'a>(rows: impl Iterator<Item = &'a [u32]>) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for row in rows {
+        for &p in row {
+            h ^= p as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    h
+}
 pub use glyph::{Smoothing, SubpixelOrder, TextRender};
 
 /// A tool's picture drawn over a frame (the profiler's overlay), from a UI

@@ -354,7 +354,7 @@ fn components_are_fast() {
     cards.push_str("</box>");
     trees.push_str("</box>");
     let time = |f: &mut dyn FnMut()| {
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         f();
         t.elapsed().as_secs_f64() * 1000.0
     };

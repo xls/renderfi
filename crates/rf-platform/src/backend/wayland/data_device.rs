@@ -19,7 +19,7 @@
 
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::ptr;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 use super::ffi::*;
 use super::protocol as p;

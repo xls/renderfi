@@ -21,6 +21,7 @@ accessibility = ["rf-access/bridge"]
 renderfi = { path = "../renderfi", default-features = false }
 rf-trace = { path = "../rf-trace" }
 rf-render = { path = "../rf-render" }
+rf-util = { path = "../rf-util" }
 rf-profiler = { path = "../rf-profiler", optional = true }
 rf-tool = { path = "../rf-tool", optional = true }
 rf-inspect = { path = "../rf-inspect", optional = true }

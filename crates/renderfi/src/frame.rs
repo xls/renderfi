@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
 use rf_util::{FastMap, FastSet};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {

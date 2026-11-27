@@ -11,7 +11,7 @@
 use super::{Atlas, Batch, BuildStats, Clip, EVERYTHING, Frame, Instance, NO_PAGE, Page, TARGET_PAGE, TargetPixels, TargetRenderer};
 use crate::Surface;
 use rf_trace::{Lane, LaneKind, Site};
-use std::time::Instant;
+use rf_util::time::Instant;
 use crate::mesh3d::{MeshVertex, PrimitiveKind, expand_indices, expand_vertices};
 use crate::scene3d::{Scene3d, Texture3d};
 use crate::soft3d::Mesh;

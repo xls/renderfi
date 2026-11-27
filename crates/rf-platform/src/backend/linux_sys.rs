@@ -161,13 +161,13 @@ pub const CLOCK_MONOTONIC: c_int = 1;
 /// Window systems give the times of display frames this way. `None`: the
 /// clock cannot be read, or the time is not near now (more than a minute
 /// away: not a frame time).
-pub fn instant_of(clock: c_int, sec: u64, nsec: u32) -> Option<std::time::Instant> {
+pub fn instant_of(clock: c_int, sec: u64, nsec: u32) -> Option<rf_util::time::Instant> {
     let mut now = Timespec::default();
     // SAFETY: `now` is a valid timespec to write.
     if unsafe { clock_gettime(clock, &mut now) } != 0 {
         return None;
     }
-    let here = std::time::Instant::now();
+    let here = rf_util::time::Instant::now();
     let now_ns = now.sec as i128 * 1_000_000_000 + now.nsec as i128;
     let ns = sec as i128 * 1_000_000_000 + nsec as i128 - now_ns;
     if ns.abs() > 60_000_000_000 {

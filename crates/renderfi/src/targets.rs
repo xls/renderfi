@@ -15,7 +15,7 @@
 
 use crate::{DisplayList, Error, NodeId, Ui};
 use rf_render::gpu::TargetJob;
-use rf_render::{FatmapRenderer, Image, Surface};
+use rf_render::Image;
 use std::sync::Arc;
 
 impl Ui {
@@ -92,20 +92,6 @@ impl Ui {
         std::mem::take(&mut self.target_jobs)
     }
 
-    /// The CPU path: draw the waiting lists into the pixels of their targets.
-    pub(crate) fn run_target_jobs(&mut self, renderer: &mut FatmapRenderer) {
-        // (a destroyed target has no image any more: nothing to free here)
-        for job in std::mem::take(&mut self.target_jobs).into_iter().filter(|j| !j.destroy) {
-            let Some(image) = self.images.get(&job.name).filter(|i| i.target_name().is_some()) else { continue };
-            let (width, height) = (image.width.max(1), image.height.max(1));
-            let mut surface = Surface::new(width, height);
-            renderer.render(&job.list, &self.fonts, &mut surface, job.scale, job.clear);
-            let pixels = surface.rows().flat_map(|row| row[..width as usize].iter().copied()).collect();
-            let filled = image.next(width, height, pixels);
-            self.images.insert(job.name, Arc::new(filled));
-            self.frame.repaint_outside();
-        }
-    }
 }
 
 #[cfg(test)]

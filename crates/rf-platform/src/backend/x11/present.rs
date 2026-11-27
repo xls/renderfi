@@ -19,7 +19,8 @@
 //! after a quarter of a second, never with the display's frame.
 
 use std::ffi::{c_int, c_void};
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 use super::ffi::Display;
 use crate::backend::linux_sys::{CLOCK_MONOTONIC, instant_of};

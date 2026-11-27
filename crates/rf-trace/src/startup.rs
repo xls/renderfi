@@ -23,7 +23,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 /// 0: not looked at yet, 1: off, 2: on, 3: reported (off again).
 static STATE: AtomicU8 = AtomicU8::new(0);
@@ -125,7 +125,7 @@ pub fn text() -> String {
     for (name, depth, start, end) in spans {
         let _ = writeln!(out, "{:8.1} {:7.2}  {}{name}", ms(start), ms(end.saturating_sub(start)), "  ".repeat(depth as usize));
     }
-    let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
+    let wall = rf_util::time::unix_time().as_micros();
     let _ = writeln!(out, "startup: first frame at {}.{:03} ms (wall clock, since 1970)", wall / 1000, wall % 1000);
     out
 }

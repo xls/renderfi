@@ -8,12 +8,16 @@
 //! backends written in Rust, so every [`DrawStyle`] looks the same here and
 //! there. fatmap then clips, fills and blends the triangles.
 
-use crate::fatmap::Surface;
-use crate::mesh3d::{ClipVertex, MeshPush, expand_indices, expand_vertices, vertex_stage};
-use crate::gpu::TextureCache;
-use crate::scene3d::{AMBIENT, Cull, DrawStyle, Scene3d, Texture3d};
-use std::sync::Arc;
-use fatmap_sys as fm;
+use crate::scene3d::AMBIENT;
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    crate::fatmap::Surface,
+    crate::gpu::TextureCache,
+    crate::mesh3d::{ClipVertex, MeshPush, expand_indices, expand_vertices, vertex_stage},
+    crate::scene3d::{Cull, DrawStyle, Scene3d, Texture3d},
+    fatmap_sys as fm,
+    std::sync::Arc,
+};
 
 /// Column-major 4x4 matrix (the glm layout).
 pub type Mat4 = [f32; 16];
@@ -222,6 +226,7 @@ impl Mesh {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Renders meshes into an owned color + depth buffer.
 pub struct Soft3d {
     ctx: *mut fm::fm3d_ctx,
@@ -238,9 +243,11 @@ pub struct Soft3d {
     textures: TextureCache<*mut fm::fm3d_texture>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 // The context and buffers are owned and used from one thread at a time.
 unsafe impl Send for Soft3d {}
 
+#[cfg(not(target_arch = "wasm32"))]
 /// fatmap's vertex stage: the vertices are [`ClipVertex`], already in clip
 /// space. Copy the position, and u v r g b a for fatmap's fragment stage.
 unsafe extern "C" fn copy_clip_vertices(io: *const fm::fm3d_vs_io) {
@@ -259,6 +266,7 @@ unsafe extern "C" fn copy_clip_vertices(io: *const fm::fm3d_vs_io) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Soft3d {
     pub fn new(width: u32, height: u32) -> Soft3d {
         let color = Surface::new(width.max(1), height.max(1));
@@ -405,6 +413,7 @@ impl Soft3d {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Soft3d {
     fn drop(&mut self) {
         unsafe {

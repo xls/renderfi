@@ -129,6 +129,7 @@ dependencies = [
  "rf-testkit",
  "rf-tool",
  "rf-trace",
+ "rf-util",
  "rf-vulkan",
 ]
 
@@ -224,6 +225,7 @@ version = "0.1.0"
 dependencies = [
  "rf-objc",
  "rf-syslib",
+ "rf-util",
 ]
 
 [[package]]

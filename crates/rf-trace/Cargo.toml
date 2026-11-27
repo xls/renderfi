@@ -11,6 +11,5 @@ description = "Scoped timers, counters and frame marks with near zero cost when 
 disable = []
 
 [dependencies]
-
-[dev-dependencies]
 rf-util = { path = "../rf-util" }
+

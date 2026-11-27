@@ -37,7 +37,9 @@
 //!   comes too late tells where the limit is, and the clock stays on the
 //!   safe side of it. `RF_FRAME_CLOCK=early` turns this off.
 
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+
+use std::time::Duration;
 
 use crate::{FrameSource, FrameTime};
 

@@ -795,7 +795,7 @@ fn virtual_repeat_builds_only_visible_rows() {
         .unwrap();
     ui.set_root(root).unwrap();
     let rows: Vec<Row> = (0..100_000).map(|i| Row::new(format!("r{i}")).with("name", format!("Row {i}"))).collect();
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     ui.set_list("big", rows);
     ui.update(400.0, 400.0);
     let first_frame = t.elapsed();
@@ -832,12 +832,12 @@ fn bench_virtual_scroll() {
         )
         .unwrap();
     ui.set_root(root).unwrap();
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     ui.set_list("big", (0..100_000).map(|i| Row::new(format!("r{i}")).with("name", format!("Object {i}")).with("kind", "Mesh")).collect());
     println!("set_list 100k rows: {:?}", t.elapsed());
     ui.update(800.0, 800.0);
     let s = ui.find("s").unwrap();
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     for i in 0..500 {
         ui.set_scroll_offset(s, 0.0, i as f32 * 7.0);
         ui.update(800.0, 800.0);
@@ -2922,7 +2922,7 @@ fn a_dropped_image_is_decoded_into_a_named_image() {
         let a = ui.input(Input::Drop { x: 5.0, y: 5.0, mime: mime.into(), data: qoi.clone() });
         let name = format!("drop:{n}");
         assert_eq!((a[0].event, a[0].payload.clone()), ("drop", Value::from(name.as_str())), "each drop gets a new name");
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         while ui.images_loading() > 0 {
             assert!(t.elapsed().as_secs() < 10, "decode did not finish");
             std::thread::sleep(std::time::Duration::from_millis(1));

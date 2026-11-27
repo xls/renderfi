@@ -33,7 +33,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime};
+use rf_util::time::Instant;
+use std::time::SystemTime;
 
 pub(crate) use refs::SheetSource;
 pub(crate) use watch::Use;

@@ -216,7 +216,7 @@ pub trait WindowImpl {
     /// (a GPU swapchain): tell the window's frame clock
     /// (`DisplayClock::presented`), and open popups that wait for the
     /// window's first frame (Wayland). `at`: when the present returned.
-    fn presented(&mut self, at: std::time::Instant);
+    fn presented(&mut self, at: rf_util::time::Instant);
     /// See `Window::export_handle`. `None` by default (no handle).
     fn export_handle(&self) -> Option<String> {
         None
