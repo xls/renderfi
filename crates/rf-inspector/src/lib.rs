@@ -39,6 +39,12 @@
 //!   native widget's own properties), editable.
 //! - **Changes**: the live edits as a list and as a CSS diff; take one
 //!   back, or all.
+//! - **Animations**: each node's transitions and keyframe animations with
+//!   the easing curve, the timing and the rule they come from; pause, slow
+//!   down, scrub and replay on the animation clock.
+//! - **Console**: the app's log lines (`renderfi::log`), the UI's warnings
+//!   with their places, and a line that runs protocol calls and selectors
+//!   (`$('button.primary')`).
 //!
 //! Edits apply at once: only the nodes a changed rule matches are styled
 //! again, and layout does the rest incrementally. The stylesheets keep
@@ -61,8 +67,9 @@
 //! The inspector never reaches into the `Ui`. Everything it shows and
 //! does is a method of the inspection protocol, called on the
 //! [`Agent`] it owns: the same methods a remote client calls
-//! over the socket. So a remote copy of this UI needs only another way to
-//! send the calls.
+//! over the socket ([`Link`]). [`RemoteInspector`] is the same panel for
+//! an app in another process: its calls go over the socket, and the app's
+//! picture comes beside it (the program `rf-inspect-ui`).
 //!
 //! # Three places, and what it costs
 //!
