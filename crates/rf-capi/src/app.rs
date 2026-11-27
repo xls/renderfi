@@ -723,6 +723,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
         for w in &st.windows {
             if let Some(aw) = unsafe { (**w).win.as_mut() } {
                 aw.ui.ui_mut().set_reduced_motion(look.reduced_motion);
+                aw.ui.ui_mut().set_jump_to_click(look.scroll_jump);
             }
         }
     }

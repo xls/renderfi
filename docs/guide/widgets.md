@@ -1604,7 +1604,7 @@ The tables below list the parts per widget. The columns are:
 | `property-grid` | `property-grid`, `prop-search`, `prop-category`, `prop-title`, `.prop-twirl`, `prop-body` (`.nested`), `prop-row` (`.group`, `.read-only`), `prop-label`, `prop-cells`, `.prop-input`, `.prop-browse`. the editors are the widgets above | `.closed`, `.mixed`. `prop-category:focus` | `.prop-twirl` (`rf-down`, turned when closed) | all CSS (the row height is `prop-row { height }`) | which editor a field kind gets |
 | dock | `dock`, `dock-split`, `dock-area`, `dock-panel`, `dock-tabs`, `dock-tab`, `dock-max`, `dock-handle`. while dragging `.dock-ghost`, `.dock-drop`. `.dock-enter` | `dock-tab:hover`, `.active`. `dock-area.maximized`. `dock-handle:hover`, `:active` | none (`dock-max` is a box) | all CSS (the handle's thickness is its `flex-basis`). `--dock-ghost-offset` | nothing. The default look has no rules for the dock: the skins and the app style it |
 
-Scroll bars of every scroll container (`tree-view`, `property-grid`, popups, `tab-list`): the variables `--scrollbar-color`, `--scrollbar-size` and `--scrollbar-radius`.
+Scroll bars of every scroll container (`tree-view`, `property-grid`, popups): the variables `--scrollbar-color`, `--scrollbar-size`, `--scrollbar-radius`, and for the pointer over the bar or holding it `--scrollbar-hover-size`, `--scrollbar-hover-color`, `--scrollbar-active-color`, `--scrollbar-track-color` ([skinning](skinning.md#scroll-bars)). The `tab-list` has no bar (`--scrollbar-size: 0`): its arrows and the wheel scroll it.
 
 ### Widgets that paint in code
 

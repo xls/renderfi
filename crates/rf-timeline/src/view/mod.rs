@@ -177,6 +177,8 @@ pub struct TimelineView {
     snap: bool,
     /// Images given to the UI: (track, count), so they are set once.
     images: Vec<(usize, usize)>,
+    /// How far the rows were scrolled at the last `sync_scroll`.
+    rows_y: f32,
 }
 
 const SKELETON: &str = include_str!("skeleton.rfml");
@@ -266,6 +268,7 @@ impl TimelineView {
             filter: String::new(),
             snap: true,
             images: Vec::new(),
+            rows_y: 0.0,
         };
         view.sync(ui, widgets, model)?;
         view.show_mode(ui)?;

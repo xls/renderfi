@@ -70,6 +70,7 @@ impl NativeWidget for Probe {
                 }
             }
             Event::AccessAction { id, action } => self.say(format!("access {id} {action}")),
+            Event::AccessSetValue { id, value } => self.say(format!("set value {id} {value}")),
         }
         if self.greedy && !matches!(e, Event::Key { key: Key::Tab, .. }) { Handled::Yes } else { Handled::No }
     }

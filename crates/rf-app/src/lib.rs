@@ -206,7 +206,9 @@ impl<U: WindowUi> AppWindow<U> {
     }
 
     fn assemble(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, mut ui: U) -> AppWindow<U> {
-        ui.ui_mut().set_reduced_motion(platform.appearance().reduced_motion);
+        let look = platform.appearance();
+        ui.ui_mut().set_reduced_motion(look.reduced_motion);
+        ui.ui_mut().set_jump_to_click(look.scroll_jump);
         AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), last_cursor: pf::CursorIcon::Default }
     }
 
