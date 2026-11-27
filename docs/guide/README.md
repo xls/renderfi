@@ -20,7 +20,7 @@ This guide is written for an AI model that builds apps with renderfi, and for hu
 renderfi is not on crates.io. Use path dependencies, and fetch the CPU renderer once:
 
 ```sh
-sh scripts/bootstrap.sh                # fatmap, the CPU renderer (Windows: scripts\bootstrap.ps1)
+sh scripts/bootstrap.sh                # fatmap, the CPU renderer (Windows cmd: scripts\bootstrap.cmd)
 ```
 
 ```toml
@@ -192,6 +192,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | page | read it when you need |
 |---|---|
 | [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model |
+| [showcase.md](showcase.md) | the showcase app: every CSS animation, transition and effect, live, with its CSS to edit; how to add a demo |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
 | [porting-from-the-web.md](porting-from-the-web.md) | the HTML preset (`div`, `p`, `h1`, `a`, `ul`, `table` as elements), a web page and its renderfi version side by side, what differs from a browser |
 | [components.md](components.md) | reusable markup components: `<component>`, props, `{prop}` bindings, slots, scoped style, `::part`, actions, files and hot reload |

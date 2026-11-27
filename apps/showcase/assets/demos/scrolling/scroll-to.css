@@ -1,0 +1,8 @@
+/* Smooth scrolling from code: the buttons call Ui::scroll_into_view and
+   the list glides, because its scroll-behavior is smooth. */
+.s-to .list { flex-direction: column; width: 360; height: 260; overflow: scroll; scroll-behavior: smooth;
+              border-radius: 8; background-color: var(--panel); scroll-padding: 8 0 }
+.s-to .row-item { height: 32; padding: 0 12; flex-shrink: 0; align-items: center }
+.s-to .row-item:nth-child(even) { background-color: #ffffff08 }
+.s-to .r1, .s-to .r30, .s-to .r60 { background-color: var(--accent) }
+.s-to .r1 text, .s-to .r30 text, .s-to .r60 text { color: var(--accent-fg) }

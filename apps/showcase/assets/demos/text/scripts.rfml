@@ -1,0 +1,9 @@
+<box class="demo x-scripts">
+  <text class="emoji">🎉 🚀 👩‍💻 🇯🇵 👍🏽</text>
+  <text class="mixed">English with עברית inside, and the number 2024 in it.</text>
+  <box class="rtl-card">
+    <text>טקסט בעברית עם English בפנים.</text>
+    <text>مرحبا بالعالم: النص العربي يتصل حروفه.</text>
+  </box>
+  <text class="fade">Fading 🌙 emoji ✨</text>
+</box>

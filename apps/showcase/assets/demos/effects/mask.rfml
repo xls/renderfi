@@ -1,0 +1,8 @@
+<box class="demo e-mask">
+  <box class="list">
+    <box class="line"><text>The list fades out</text></box><box class="line"><text>at its bottom edge</text></box>
+    <box class="line"><text>with a gradient mask.</text></box><box class="line"><text>Line four</text></box>
+    <box class="line"><text>Line five</text></box><box class="line"><text>Line six</text></box>
+  </box>
+  <text class="shine">Shiny title</text>
+</box>

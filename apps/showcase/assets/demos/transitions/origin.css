@@ -1,0 +1,11 @@
+/* transform-origin: the point a node turns and scales around. */
+.t-origin .cell { width: 130; height: 130; align-items: center; justify-content: center;
+                  border-radius: 8; background-color: var(--panel); flex-direction: column; gap: 10 }
+.t-origin .shape { width: 60; height: 40; border-radius: 4; background-color: var(--accent);
+                   transition: transform 700ms ease-in-out }
+.t-origin .tl { transform-origin: top left }
+.t-origin .c { transform-origin: center }
+.t-origin .br { transform-origin: bottom right }
+.t-origin .px { transform-origin: 10px 30px }
+.t-origin:has(.switch.on) .shape { transform: rotate(60deg) }
+.t-origin .cell:hover .shape { transform: rotate(60deg) }

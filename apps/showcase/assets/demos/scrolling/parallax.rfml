@@ -1,0 +1,9 @@
+<box class="demo s-parallax">
+  <text class="hint">Three layers at three speeds give depth. Speed and stress them with the controls above.</text>
+  <box class="view">
+    <box class="moon"/>
+    <box class="layer far"><box/><box/><box/><box/><box/><box/><box/><box/></box>
+    <box class="layer mid"><box/><box/><box/><box/><box/><box/><box/><box/></box>
+    <box class="layer near"><box/><box/><box/><box/><box/><box/><box/><box/></box>
+  </box>
+</box>

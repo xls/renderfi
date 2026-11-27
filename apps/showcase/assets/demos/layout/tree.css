@@ -1,0 +1,12 @@
+/* A tree whose branches slide open: each branch is height 0 to auto, and
+   its arrow turns. A branch inside a branch slides in the same way. */
+.l-tree .tree { flex-direction: column; width: 320; padding: 8; border-radius: 8; background-color: var(--panel) }
+.l-tree .node { height: 28; padding: 0 8; gap: 8; justify-content: flex-start; border-width: 0;
+                border-radius: 4; background-color: transparent }
+.l-tree .node:hover { background-color: var(--button-hover, #ffffff14) }
+.l-tree .leaf { height: 26; padding: 0 8 0 30; align-items: center; color: var(--muted) }
+.l-tree .arrow { transition: transform 220ms ease }
+.l-tree .node.on .arrow { transform: rotate(90deg) }
+.l-tree .kids { flex-direction: column; height: 0; overflow: hidden; padding: 0 0 0 16;
+                transition: height 260ms ease-in-out }
+.l-tree .node.on + .kids { height: auto }

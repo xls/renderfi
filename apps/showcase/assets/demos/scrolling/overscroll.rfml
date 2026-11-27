@@ -1,0 +1,61 @@
+<box class="demo s-over">
+  <text class="hint">Scroll the inner lists to their end, then go on: the left one hands over to the outer list, the right one does not.</text>
+  <box class="pair">
+    <box class="outer auto">
+      <text class="title">overscroll-behavior: auto</text>
+      <box class="inner try">
+        <box class="line"><text>Inner line 1</text></box>
+        <box class="line"><text>Inner line 2</text></box>
+        <box class="line"><text>Inner line 3</text></box>
+        <box class="line"><text>Inner line 4</text></box>
+        <box class="line"><text>Inner line 5</text></box>
+        <box class="line"><text>Inner line 6</text></box>
+        <box class="line"><text>Inner line 7</text></box>
+        <box class="line"><text>Inner line 8</text></box>
+        <box class="line"><text>Inner line 9</text></box>
+        <box class="line"><text>Inner line 10</text></box>
+        <box class="line"><text>Inner line 11</text></box>
+        <box class="line"><text>Inner line 12</text></box>
+        <box class="line"><text>Inner line 13</text></box>
+        <box class="line"><text>Inner line 14</text></box>
+        <box class="line"><text>Inner line 15</text></box>
+      </box>
+      <box class="line"><text>Outer line 1</text></box>
+      <box class="line"><text>Outer line 2</text></box>
+      <box class="line"><text>Outer line 3</text></box>
+      <box class="line"><text>Outer line 4</text></box>
+      <box class="line"><text>Outer line 5</text></box>
+      <box class="line"><text>Outer line 6</text></box>
+      <box class="line"><text>Outer line 7</text></box>
+      <box class="line"><text>Outer line 8</text></box>
+    </box>
+    <box class="outer contain">
+      <text class="title">overscroll-behavior: contain</text>
+      <box class="inner">
+        <box class="line"><text>Inner line 1</text></box>
+        <box class="line"><text>Inner line 2</text></box>
+        <box class="line"><text>Inner line 3</text></box>
+        <box class="line"><text>Inner line 4</text></box>
+        <box class="line"><text>Inner line 5</text></box>
+        <box class="line"><text>Inner line 6</text></box>
+        <box class="line"><text>Inner line 7</text></box>
+        <box class="line"><text>Inner line 8</text></box>
+        <box class="line"><text>Inner line 9</text></box>
+        <box class="line"><text>Inner line 10</text></box>
+        <box class="line"><text>Inner line 11</text></box>
+        <box class="line"><text>Inner line 12</text></box>
+        <box class="line"><text>Inner line 13</text></box>
+        <box class="line"><text>Inner line 14</text></box>
+        <box class="line"><text>Inner line 15</text></box>
+      </box>
+      <box class="line"><text>Outer line 1</text></box>
+      <box class="line"><text>Outer line 2</text></box>
+      <box class="line"><text>Outer line 3</text></box>
+      <box class="line"><text>Outer line 4</text></box>
+      <box class="line"><text>Outer line 5</text></box>
+      <box class="line"><text>Outer line 6</text></box>
+      <box class="line"><text>Outer line 7</text></box>
+      <box class="line"><text>Outer line 8</text></box>
+    </box>
+  </box>
+</box>

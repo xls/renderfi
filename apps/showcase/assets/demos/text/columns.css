@@ -1,0 +1,8 @@
+/* Multi-column flow with a rule between the columns and a headline that
+   spans them. The width animates, so the columns come and go. */
+.x-columns .article { display: block; width: 360; columns: 12em 4; column-gap: 2em;
+                      column-rule: 1px solid var(--line);
+                      animation: x-columns-width 6s ease-in-out infinite alternate }
+.x-columns .article > .headline { column-span: all; font-size: 20; font-weight: bold; margin: 0 0 10 0 }
+.x-columns .article > text { margin: 0 0 10 0; line-height: 1.4 }
+@keyframes x-columns-width { from { width: 360 } to { width: 760 } }

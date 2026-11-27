@@ -1,0 +1,21 @@
+<box class="demo s-snap">
+  <text class="hint">Scroll the strip with a touchpad or Shift+wheel: it snaps to a slide. The buttons glide there.</text>
+  <box class="col">
+    <box class="strip">
+      <box class="slide s1"><text>Slide 1</text></box>
+      <box class="slide s2"><text>Slide 2</text></box>
+      <box class="slide s3"><text>Slide 3</text></box>
+      <box class="slide s4"><text>Slide 4</text></box>
+      <box class="slide s5"><text>Slide 5</text></box>
+      <box class="slide s6"><text>Slide 6</text></box>
+    </box>
+  </box>
+  <box class="dots">
+    <button class="dot" on-click="scroll:.s1"><text>1</text></button>
+    <button class="dot" on-click="scroll:.s2"><text>2</text></button>
+    <button class="dot" on-click="scroll:.s3"><text>3</text></button>
+    <button class="dot try" on-click="scroll:.s4"><text>4</text></button>
+    <button class="dot" on-click="scroll:.s5"><text>5</text></button>
+    <button class="dot" on-click="scroll:.s6"><text>6</text></button>
+  </box>
+</box>

@@ -1,0 +1,11 @@
+<box class="demo e-cover">
+  <carousel mode="coverflow" index="3">
+    <box class="cover c1"><text>1</text></box>
+    <box class="cover c2"><text>2</text></box>
+    <box class="cover c3"><text>3</text></box>
+    <box class="cover c4"><text>4</text></box>
+    <box class="cover c5"><text>5</text></box>
+    <box class="cover c6"><text>6</text></box>
+    <box class="cover c7"><text>7</text></box>
+  </carousel>
+</box>
