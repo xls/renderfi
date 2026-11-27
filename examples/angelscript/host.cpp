@@ -98,7 +98,6 @@ struct Plugin {
     asIScriptModule* module = nullptr;
     RfOwner owner = 0;
     fs::file_time_type mtime{};
-    int generation = 0;
 };
 
 class Host {
@@ -150,6 +149,14 @@ public:
 
     // Load a script file as a new plugin: an owner, a module, then load().
     Plugin* load(const std::string& path) {
+        // the same file twice would register everything twice
+        std::error_code same;
+        for (auto& q : plugins) {
+            if (fs::equivalent(q->path, path, same)) {
+                log("already loaded: " + path);
+                return q.get();
+            }
+        }
         auto p = std::make_unique<Plugin>();
         p->path = path;
         p->name = fs::path(path).stem().string();
@@ -280,6 +287,7 @@ public:
 
 private:
     Plugin* compiling_ = nullptr;
+    unsigned moduleCount_ = 0;
 
     bool compile(Plugin& p, asIScriptModule** out) {
         bool ok = false;
@@ -288,8 +296,10 @@ private:
             rfas::report(ui, p.owner, RF_SEVERITY_ERROR, "cannot read " + p.path);
             return false;
         }
-        // a new module name each time: the old module runs until the new one builds
-        std::string name = p.name + "#" + std::to_string(++p.generation);
+        // a new module name each time: the old module runs until the new one
+        // builds. The number counts over the whole host, so two plugins never
+        // share a name (AngelScript would drop the first module silently).
+        std::string name = p.name + "#" + std::to_string(++moduleCount_);
         asIScriptModule* m = engine->GetModule(name.c_str(), asGM_ALWAYS_CREATE);
         compiling_ = &p;
         int r = m->AddScriptSection(p.path.c_str(), code.data(), code.size());
