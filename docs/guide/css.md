@@ -921,6 +921,26 @@ Animatable properties: `background-color`, `background-gradient-to`, `border-col
 
 A transition starts at the first `update` that sees the change. The core runs it. While it runs, `ui.is_animating()` is true and the app loop should draw again soon.
 
+#### Layout glides
+
+`layout` is not a real property. Put it in the transition list to make a node glide when the layout moves it:
+
+```css
+.card { transition: opacity 200ms ease, layout 300ms ease }
+```
+
+When a change elsewhere gives the node a new place in its parent (a sibling goes away, the list is sorted again, the window gets narrower), the node is first drawn at its old place. Then it glides to the new place over the duration, with the easing and the delay. This is often called FLIP.
+
+- The layout is done once, at the new place. Each frame only moves the drawing of the node and of everything in it, like a `translate` transform. A glide costs no layout.
+- The place is measured in the parent. When the parent moves, its children go with it. A child glides by itself only when its place in the parent changes.
+- A box that had no size before, or has none after (0 wide, 0 high or `display: none`), does not glide. There is nothing to see at its old place.
+- When the node moves again during a glide, the new glide starts from where the node is drawn now. It does not wait for the delay again.
+- When the user asks for less motion (`ui.set_reduced_motion(true)`), nodes jump to their new place.
+- Hit tests and `ui.layout()` use the new place, also during the glide.
+- `all` does not include `layout`: write it by name. Nodes without it cost nothing.
+
+To let an item leave without a jump, keep its space while it fades, then take the space away after a delay. The others then glide into it. The showcase's "Filtered grid" demo (`apps/showcase/assets/demos/layout/filter.css`) does this.
+
 ### Keyframes and animation
 
 `@keyframes name { from { ... } 50% { ... } to { ... } }` and `animation: name duration [easing] [delay] [count|infinite] [direction] [fill-mode] [play-state]`.

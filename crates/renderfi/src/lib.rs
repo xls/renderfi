@@ -691,6 +691,7 @@ impl Ui {
             ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),
             native: self.native.get_mut().active().then_some(&self.native),
             focused: self.input.focused,
+            reduced_motion: self.reduced_motion(),
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         // animated images show the frames that are due; with the new layout
@@ -1041,6 +1042,8 @@ impl Default for Ui {
 mod incremental_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(test)]
+mod glide_tests;
 #[cfg(test)]
 mod html_tests;
 #[cfg(test)]
