@@ -316,7 +316,8 @@ host of the test in the place of the page:
 - the effects gallery (`examples/web_effects`, the page of
   `examples/effects`) is drawn by Deno's WebGPU at rest, after the control
   morphs into a pill that blurs what is behind it, and after the card
-  turns over in 3D. Each picture must have the same bytes as rf-vulkan's
+  turns over in 3D, then two demos of the showcase (the cube in 3D, and
+  dashed, dotted and per-side borders). Each picture must have the same bytes as rf-vulkan's
   (`examples/web_effects/examples/reference.rs`), except inside the boxes
   of vector paths, which the two builds rasterize with different code
   (the two masks and the carousel's arrows: there less than 1% of the

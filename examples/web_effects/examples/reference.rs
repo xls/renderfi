@@ -20,7 +20,9 @@
 //!
 //! The steps: the gallery at rest ("start"), after a click on "Go" (the
 //! control morphs into a pill that blurs what is behind it: "morph"), and
-//! after a click on the card (it turns over in 3D: "flip"). Between the
+//! after a click on the card (it turns over in 3D: "flip"), then two demos
+//! of the showcase in place of the gallery (the key D: a cube in 3D and
+//! dashed, dotted and per-side borders: "demos"). Between the
 //! steps every animation runs to its end, so the pictures do not depend on
 //! the frame times.
 
@@ -58,6 +60,10 @@ fn main() {
         g.gallery.settle(&mut g.ui, 2.0);
         draw(&mut g, &dir, step);
     }
+    // two demos of the showcase: a cube in 3D, dashed and dotted borders
+    g.show_demos();
+    g.gallery.settle(&mut g.ui, 2.0);
+    draw(&mut g, &dir, "demos");
 }
 
 /// The boxes (device pixels) of the vector paths in `cmds`, the paths of

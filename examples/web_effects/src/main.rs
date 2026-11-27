@@ -1,7 +1,9 @@
 //! The effects gallery (examples/effects) in a browser: glass that blurs
 //! what is behind it, group opacity, blend modes, masks, a card that flips
 //! in 3D, a coverflow carousel, a control that morphs, and styled boxes.
-//! The same program runs in a native window.
+//! The key D shows two demos of the showcase instead (a cube in 3D, and
+//! dashed, dotted and per-side borders). The same program runs in a
+//! native window.
 //!
 //!   scripts/build_web.sh web-effects && python3 scripts/serve_web.py out/web/web-effects
 //!   cargo run --release -p web-effects        # the native window

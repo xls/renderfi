@@ -23,8 +23,9 @@
 // (glass that blurs a picture with backdrop-filter, group opacity, four
 // blend modes, two masks, styled boxes, box shadows, a carousel with 3D
 // slides), after a click on "Go" (a pill that blurs the stripes behind it),
-// and after a click on the card (it turns over in 3D). Every animation runs
-// to its end before a picture is taken.
+// after a click on the card (it turns over in 3D), and two demos of the
+// showcase (the key D: a cube in 3D, and dashed, dotted and per-side
+// borders). Every animation runs to its end before a picture is taken.
 //
 // Node has no WebGPU: there the test only says so.
 
@@ -119,6 +120,10 @@ for (const { name, x: px, y: py } of clicks) {
   await compare(name);
 }
 check(clicks.length === 2, `${clicks.length} clicks`);
+// the key D: two demos of the showcase (a cube in 3D; dashed, dotted and per-side borders)
+for (const pressed of [1, 0]) x.rf_web_key(pressed, 0, 0, ...runtime.giveText("d"), ...runtime.giveText("KeyD"));
+await host.settle(FRAMES);
+await compare("demos");
 await device.queue.onSubmittedWorkDone?.();
 check(errors.length === 0, errors.length ? `WebGPU errors: ${errors.slice(0, 4).join("; ")}` : "no WebGPU validation errors");
 const notes = host.logs.filter(([level]) => level >= 1).map(([, text]) => text);
