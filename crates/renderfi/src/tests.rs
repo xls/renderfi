@@ -3663,6 +3663,7 @@ fn text_in_a_growing_box_is_drawn_off_the_grid_until_it_rests() {
     assert_eq!(hinted(&mut ui), [false, false], "the size animates");
     ui.set_time(2.0);
     assert_eq!(hinted(&mut ui), [true, true], "at rest, sharp");
+}
 
 #[test]
 fn a_press_sets_the_press_point_in_the_nodes_own_box() {
