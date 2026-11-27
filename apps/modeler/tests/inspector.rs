@@ -52,6 +52,8 @@ fn a_value_edited_in_the_panel_changes_the_app_at_once() {
     let before = app.ui.layout(button).unwrap().rect;
 
     // add a property to the node's own style: "width: 90"
+    // (the Props tab was scrolled down to the text field)
+    app.show(|app| app.part("ins-add", None));
     let add = app.part("ins-add", None);
     let (x, y) = app.panel_point(add);
     app.click(x, y);
@@ -219,6 +221,8 @@ fn an_edit_in_the_panel_shows_in_the_app_without_more_input() {
 
     // a style in the Styles tab: the color of that text
     app.click_part("ins-tab", Some("Styles"));
+    // (the Props tab was scrolled down to the text field)
+    app.show(|app| app.part("ins-add", None));
     let add = app.part("ins-add", None);
     let (x, y) = app.panel_point(add);
     app.click(x, y);

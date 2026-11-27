@@ -280,7 +280,7 @@ fn transform_is_part_of_the_computed_style() {
     // a value that cannot be used is skipped with a warning
     ctx.set(a, "transform", "skew(10deg)").unwrap();
     let mut warnings = Vec::new();
-    let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &[], &mut warnings);
+    let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &[], &crate::LenEnv::default(), &mut warnings);
     assert!(cs.paint.transform.is_none());
     assert!(warnings.len() == 1 && warnings[0].contains("skew"), "{warnings:?}");
 }

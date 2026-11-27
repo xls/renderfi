@@ -11,6 +11,23 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
+## 0.2.8
+
+Adds (callers of 0.2.0 to 0.2.7 keep working):
+
+- `RfLengthUnit` values 13 to 15: `MIN_CONTENT`, `MAX_CONTENT` and
+  `FIT_CONTENT`, the sizes a box takes from its content.
+
+## 0.2.7
+
+Adds (callers of 0.2.0 to 0.2.6 keep working):
+
+- `RfLengthUnit` values 4 to 12 for the web's length units: `EM`, `REM`,
+  `VW`, `VH`, `VMIN`, `VMAX`, `CH`, `EX`, and `EXPR` (a math expression such
+  as `min(100%, 40rem)`; to set one, pass the CSS text as a
+  string value). A length property can now come back with one of
+  these when the app or a stylesheet set it so.
+
 ## 0.2.6
 
 Adds only (callers of 0.2.0 to 0.2.5 keep working):

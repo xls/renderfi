@@ -1,0 +1,1287 @@
+//! CSS as the web writes it: units, colors, math, shorthands.
+
+use crate::*;
+use rf_layout as L;
+
+/// A UI with `css`, a root box and one child per entry of `children`
+/// (type, style). Returns the UI, the root and the children.
+fn page(css: &str, root_style: &str, children: &[(&str, &str)]) -> (Ui, NodeId, Vec<NodeId>) {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", css).unwrap();
+    let root = ui.add(None, "box", root_style).unwrap();
+    let kids = children.iter().map(|(ty, style)| ui.add(Some(root), ty, style).unwrap()).collect();
+    ui.set_root(root).unwrap();
+    (ui, root, kids)
+}
+
+fn width(ui: &Ui, n: NodeId) -> f32 {
+    ui.layout(n).unwrap().rect.width
+}
+
+#[test]
+fn font_relative_units() {
+    let (mut ui, _, k) = page(
+        ".a { width: 2em } .b { font-size: 10px; width: 2rem; height: 3em } .c { font-size: 1.5em; width: 1em } .d { font-size: 120% } .e { width: 4ch; height: 2ex }",
+        "font-size: 20px; flex-direction: column; align-items: flex-start",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c"), ("box", "class: d"), ("box", "class: e")],
+    );
+    ui.update(800.0, 600.0);
+    assert_eq!(width(&ui, k[0]), 40.0, "em is the inherited font size");
+    assert_eq!(width(&ui, k[1]), 40.0, "rem is the root's font size");
+    assert_eq!(ui.layout(k[1]).unwrap().rect.height, 30.0, "em is the node's own font size");
+    assert_eq!(ui.layout(k[2]).unwrap().style.text.font_size, 30.0, "an em font size is of the parent's");
+    assert_eq!(width(&ui, k[2]), 30.0);
+    assert_eq!(ui.layout(k[3]).unwrap().style.text.font_size, 24.0);
+    assert_eq!((width(&ui, k[4]), ui.layout(k[4]).unwrap().rect.height), (40.0, 20.0), "ch and ex are half an em");
+    // a new root font size reaches every rem
+    let root = ui.context().root().unwrap();
+    ui.set(root, "font-size", 30).unwrap();
+    ui.update(800.0, 600.0);
+    assert_eq!(width(&ui, k[1]), 60.0);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn viewport_units_follow_the_window() {
+    let (mut ui, _, k) = page(
+        ".a { width: 10vw; height: 10vh } .b { width: 10vmin; height: 10vmax } .c { width: calc(50vw - 2em) }",
+        "font-size: 10px; flex-direction: column; align-items: flex-start",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c")],
+    );
+    ui.update(800.0, 600.0);
+    let size = |ui: &Ui, n| (width(ui, n), ui.layout(n).unwrap().rect.height);
+    assert_eq!(size(&ui, k[0]), (80.0, 60.0));
+    assert_eq!(size(&ui, k[1]), (60.0, 80.0));
+    assert_eq!(width(&ui, k[2]), 380.0);
+    ui.update(400.0, 1000.0);
+    assert_eq!(size(&ui, k[0]), (40.0, 100.0));
+    assert_eq!(size(&ui, k[1]), (40.0, 100.0));
+    assert_eq!(width(&ui, k[2]), 180.0);
+}
+
+#[test]
+fn a_resize_without_viewport_units_restyles_only_the_root() {
+    let (mut ui, _, _) = page(".a { width: 2em }", "", &[("box", "class: a"), ("box", "class: a")]);
+    ui.update(800.0, 600.0);
+    assert_eq!(ui.update(700.0, 600.0).styled, 1);
+}
+
+#[test]
+fn min_max_clamp() {
+    let (mut ui, _, k) = page(
+        ".a { width: min(100%, 600px) } .b { width: max(50%, 10em) } .c { width: clamp(100px, 50%, 300px) } .d { font-size: clamp(1rem, 2.5vw, 2rem); width: 1em }",
+        "font-size: 10px; flex-direction: column; align-items: flex-start",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c"), ("box", "class: d")],
+    );
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, k[0]), 400.0);
+    assert_eq!(width(&ui, k[1]), 200.0);
+    assert_eq!(width(&ui, k[2]), 200.0);
+    assert_eq!(width(&ui, k[3]), 10.0);
+    ui.update(1000.0, 300.0);
+    assert_eq!(width(&ui, k[0]), 600.0);
+    assert_eq!(width(&ui, k[1]), 500.0);
+    assert_eq!(width(&ui, k[2]), 300.0);
+    assert_eq!(width(&ui, k[3]), 20.0);
+    ui.update(100.0, 300.0);
+    assert_eq!(width(&ui, k[1]), 100.0);
+    assert_eq!(width(&ui, k[2]), 100.0);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn colors_of_the_web() {
+    let (mut ui, _, k) = page(
+        ".a { color: navy; background-color: hsl(210, 50%, 40%); border-color: currentColor }
+         .b { color: currentColor; background-color: hwb(120 20% 40%); border-color: color-mix(in srgb, red, blue) }
+         .c { background-color: transparent; border-color: RebeccaPurple; opacity: 50% }",
+        "color: #ff0000",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c")],
+    );
+    ui.update(400.0, 300.0);
+    let style = |n| ui.layout(n).unwrap().style.clone();
+    let a = style(k[0]);
+    assert_eq!((a.text.color, a.paint.background, a.paint.border_color), (0xFF00_0080, 0xFF33_6699, 0xFF00_0080));
+    let b = style(k[1]);
+    assert_eq!((b.text.color, b.paint.background, b.paint.border_color), (0xFFFF_0000, 0xFF33_9933, 0xFF80_0080));
+    let c = style(k[2]);
+    assert_eq!((c.paint.background, c.paint.border_color, c.paint.opacity), (0, 0xFF66_3399, 0.5));
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn number_properties_take_lengths() {
+    let (mut ui, _, k) = page(
+        ".a { font-size: 10px; line-height: 20px; letter-spacing: 0.1em; border-width: 0.2em; border-radius: 1em; gap: 1.5em }
+         .b { font-size: 10px; line-height: 150% }",
+        "",
+        &[("box", "class: a"), ("box", "class: b")],
+    );
+    ui.update(400.0, 300.0);
+    let a = ui.layout(k[0]).unwrap().style.clone();
+    assert_eq!(a.text.line_height, 2.0, "a px line height is that many px");
+    assert_eq!(a.text.letter_spacing, 1.0);
+    assert_eq!((a.paint.border_width, a.paint.border_radius, a.layout.gap.width), (2.0, 10.0, 15.0));
+    assert_eq!(ui.layout(k[1]).unwrap().style.text.line_height, 1.5);
+    assert!(ui.take_warnings().is_empty());
+}
+
+fn rect(ui: &Ui, n: NodeId) -> (f32, f32, f32, f32) {
+    let r = ui.layout(n).unwrap().rect;
+    (r.x, r.y, r.width, r.height)
+}
+
+#[test]
+fn box_shorthands_in_a_sheet() {
+    let (mut ui, _, k) = page(
+        ".a { width: 100px; height: 20px; margin: 0 auto }
+         .b { height: 20px; padding: 1em 10% 2px; margin: 5px 10px }
+         .c { height: 20px; margin: 4px; margin-left: 30px; padding-inline: 3px 6px; padding-block: 2px }
+         .d { position: absolute; inset: 10px 20px 30px 40px }
+         .e { height: 20px; margin-block-start: 7px; margin-inline: 11px 13px }",
+        "display: block; font-size: 10px",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c"), ("box", "class: d"), ("box", "class: e")],
+    );
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, k[0]), (150.0, 0.0, 100.0, 20.0), "auto margins center a block");
+    let b = &ui.layout(k[1]).unwrap().style.layout;
+    assert_eq!((b.padding.top, b.padding.right, b.padding.bottom, b.padding.left), (L::Dimension::Px(10.0), L::Dimension::Percent(10.0), L::Dimension::Px(2.0), L::Dimension::Percent(10.0)));
+    assert_eq!(rect(&ui, k[1]).0, 10.0);
+    let c = &ui.layout(k[2]).unwrap().style.layout;
+    assert_eq!((c.margin.top, c.margin.left, c.margin.right), (L::Dimension::Px(4.0), L::Dimension::Px(30.0), L::Dimension::Px(4.0)), "a longhand after the shorthand wins for its side");
+    assert_eq!((c.padding.left, c.padding.right, c.padding.top), (L::Dimension::Px(3.0), L::Dimension::Px(6.0), L::Dimension::Px(2.0)));
+    assert_eq!(rect(&ui, k[3]), (40.0, 10.0, 340.0, 260.0));
+    let e = &ui.layout(k[4]).unwrap().style.layout;
+    assert_eq!((e.margin.top, e.margin.left, e.margin.right), (L::Dimension::Px(7.0), L::Dimension::Px(11.0), L::Dimension::Px(13.0)));
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn shorthand_and_longhand_follow_the_cascade() {
+    // the longhand is in the weaker rule: the shorthand of the stronger one wins
+    let (mut ui, _, k) = page(
+        "box { margin-left: 50px; padding-top: 9px; row-gap: 4px; overflow-x: scroll }
+         .a { margin: 5px; padding: 1px; gap: 2px; overflow: hidden }",
+        "",
+        &[("box", "class: a"), ("box", "")],
+    );
+    ui.update(400.0, 300.0);
+    let a = &ui.layout(k[0]).unwrap().style.layout;
+    assert_eq!((a.margin.left, a.padding.top, a.gap.height, a.overflow), (L::Dimension::Px(5.0), L::Dimension::Px(1.0), 2.0, L::Overflow::Hidden));
+    let b = &ui.layout(k[1]).unwrap().style.layout;
+    assert_eq!((b.margin.left, b.padding.top, b.gap.height, b.gap.width, b.overflow), (L::Dimension::Px(50.0), L::Dimension::Px(9.0), 4.0, 0.0, L::Overflow::Scroll));
+}
+
+#[test]
+fn flex_grid_and_font_shorthands() {
+    let (mut ui, _, k) = page(
+        ".a { flex: 1 } .b { flex: 0 0 100px } .c { flex-flow: column wrap; place-items: center; place-content: end space-between; gap: 4px 8px }
+         .d { display: grid; grid-template: 20px 30px / 1fr 2fr; place-items: start end }
+         .e { grid-area: 2 / 2 / 3 / 3; place-self: center stretch }
+         .f { font: italic 700 20px/30px mono; font-weight: 300 }
+         .g { --f: 2 0 10px; flex: var(--f); margin: var(--m, 0 auto) }",
+        "width: 400px; height: 100px",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c"), ("box", "class: d"), ("box", "class: f"), ("box", "class: g")],
+    );
+    let cell = ui.add(Some(k[3]), "box", "class: e").unwrap();
+    ui.update(400.0, 100.0);
+    let style = |n| ui.layout(n).unwrap().style.clone();
+    let a = style(k[0]).layout;
+    assert_eq!((a.flex_grow, a.flex_shrink, a.flex_basis), (1.0, 1.0, L::Dimension::Percent(0.0)));
+    let b = style(k[1]).layout;
+    assert_eq!((b.flex_grow, b.flex_shrink, b.flex_basis), (0.0, 0.0, L::Dimension::Px(100.0)));
+    let c = style(k[2]).layout;
+    assert_eq!(
+        (c.flex_direction, c.flex_wrap, c.align_items, c.align_content, c.justify_content),
+        (L::FlexDirection::Column, L::FlexWrap::Wrap, L::AlignItems::Center, L::AlignContent::FlexEnd, L::JustifyContent::SpaceBetween)
+    );
+    assert_eq!((c.gap.height, c.gap.width), (4.0, 8.0), "row gap, then column gap");
+    let d = style(k[3]).layout;
+    assert_eq!((d.grid_template_rows.len(), d.grid_template_columns.len(), d.align_items, d.justify_items), (2, 2, L::AlignItems::FlexStart, L::AlignItems::FlexEnd));
+    let e = style(cell).layout;
+    assert_eq!((e.grid_row, e.grid_column), (L::parse_placement("2 / 3").unwrap(), L::parse_placement("2 / 3").unwrap()));
+    assert_eq!((e.align_self, e.justify_self), (L::AlignSelf::Center, L::AlignSelf::Stretch));
+    let f = style(k[4]).text;
+    assert_eq!((f.italic, f.bold, f.font_size, f.line_height, f.family), (true, false, 20.0, 1.5, rf_core::style::FontFamily::MONO));
+    let g = style(k[5]).layout;
+    assert_eq!((g.flex_grow, g.flex_shrink, g.flex_basis, g.margin.left), (2.0, 0.0, L::Dimension::Px(10.0), L::Dimension::Auto), "a shorthand with var() is split when the variable is known");
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn shorthands_in_style_attributes() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "display: block").unwrap();
+    let a = ui.add(Some(root), "box", "width: 100px; height: 10px; margin: 0 auto; flex: 2; inset: 1px; font-weight: 600; overflow: hidden scroll").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(a).unwrap().rect.x, 150.0);
+    let s = ui.layout(a).unwrap().style.clone();
+    assert_eq!((s.layout.flex_grow, s.layout.inset.left, s.text.bold, s.layout.overflow), (2.0, L::Dimension::Px(1.0), true, L::Overflow::Scroll));
+    // values the property itself holds stay one property, and the last one wins
+    ui.set_style(a, "margin-left: 20px; margin: 4 8").unwrap();
+    assert_eq!(ui.get(a, "margin").unwrap(), Value::Edges([4.0, 8.0, 4.0, 8.0]));
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(a).unwrap().style.layout.margin.left, L::Dimension::Px(8.0));
+    assert!(ui.set_style(a, "flex: 1 2 3 4").is_err());
+    assert!(ui.set_stylesheet("bad", ".x { flex: 1 2 3 4 }").is_err());
+}
+
+#[test]
+fn sides_and_gaps_animate() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    ui.set_stylesheet("main", ".a { margin-left: 0px; row-gap: 0px; transition: margin-left 1s linear, row-gap 1s linear } .a.on { margin-left: 100px; row-gap: 10px }").unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    let a = ui.add(Some(root), "box", "class: a").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    ui.add_class(a, "on").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    let s = &ui.layout(a).unwrap().style.layout;
+    assert_eq!((s.margin.left, s.gap.height), (L::Dimension::Px(50.0), 5.0));
+}
+
+// ---- selectors ------------------------------------------------------------------
+
+/// A page whose children are all `box`es with these classes.
+fn boxes(css: &str, classes: &[&str]) -> (Ui, NodeId, Vec<NodeId>) {
+    let styles: Vec<String> = classes.iter().map(|c| format!("class: {c}")).collect();
+    let kids: Vec<(&str, &str)> = styles.iter().map(|s| ("box", s.as_str())).collect();
+    let (mut ui, root, k) = page(css, "flex-direction: column; align-items: flex-start; width: 400px; height: 300px; min-height: 0", &kids);
+    ui.update(400.0, 300.0);
+    (ui, root, k)
+}
+
+#[test]
+fn sibling_selectors_follow_changes() {
+    let (mut ui, root, k) = boxes(".a + .b { width: 50px } .a ~ .c { width: 70px } .b:hover + .c { height: 33px } box { height: 10px }", &["x", "b", "c", "c"]);
+    assert_eq!((width(&ui, k[1]), width(&ui, k[2])), (0.0, 0.0));
+    ui.add_class(k[0], "a").unwrap();
+    // the changed node and the three after it
+    assert_eq!(ui.update(400.0, 300.0).styled, 4);
+    assert_eq!((width(&ui, k[1]), width(&ui, k[2]), width(&ui, k[3])), (50.0, 70.0, 70.0));
+    // a state left of `+`
+    ui.input(Input::PointerMove { x: 5.0, y: 15.0 });
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(k[2]).unwrap().rect.height, 33.0);
+    ui.input(Input::PointerLeave);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(k[2]).unwrap().rect.height, 10.0);
+    ui.remove_class(k[0], "a").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[1]), width(&ui, k[2])), (0.0, 0.0));
+    // a new node in between
+    ui.add_class(k[0], "a").unwrap();
+    let mid = ui.context_mut().create("box").unwrap();
+    ui.insert_child(root, 1, mid).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[1]), width(&ui, k[2])), (0.0, 70.0), "+ needs the very next node, ~ does not");
+}
+
+#[test]
+fn structural_selectors_follow_the_tree() {
+    let (mut ui, root, k) = boxes(
+        "box { height: 10px } box:nth-child(2) { width: 20px } box:nth-last-child(1) { width: 30px } box:nth-child(odd):not(:last-child) { width: 5px }
+         box:empty { min-height: 14px } box:only-child { width: 44px } box:nth-child(1 of .m) { width: 61px }",
+        &["x", "x", "x", "x"],
+    );
+    let widths = |ui: &Ui, k: &[NodeId]| k.iter().map(|&n| width(ui, n)).collect::<Vec<_>>();
+    assert_eq!(widths(&ui, &k), [5.0, 20.0, 5.0, 30.0]);
+    let first = ui.context_mut().create("box").unwrap();
+    ui.insert_child(root, 0, first).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(widths(&ui, &k), [20.0, 5.0, 0.0, 30.0]);
+    ui.destroy(k[3]).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(widths(&ui, &k[..3]), [20.0, 5.0, 30.0]);
+    // :nth-child(of S): a class change of one node moves the count for all
+    ui.add_class(k[2], "m").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, k[2]), 61.0);
+    ui.add_class(k[0], "m").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[0]), width(&ui, k[2])), (61.0, 30.0));
+    // :empty and :only-child
+    assert_eq!(ui.layout(k[1]).unwrap().rect.height, 14.0);
+    let inner = ui.add(Some(k[1]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((ui.layout(k[1]).unwrap().rect.height, ui.layout(inner).unwrap().rect.height), (10.0, 14.0), "the child is the empty one now");
+    let wanted = |ui: &Ui| ui.layout(inner).unwrap().style.layout.size.width;
+    assert_eq!(wanted(&ui), L::Dimension::Px(44.0));
+    ui.add(Some(k[1]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(wanted(&ui), L::Dimension::Px(44.0));
+}
+
+#[test]
+fn has_follows_changes_below_and_beside() {
+    let (mut ui, _, k) = boxes(
+        "box { height: 10px } .card:has(.on) { width: 80px } .card:has(> text:hover) { height: 40px } .head:has(+ .body) { width: 25px } .card:has(.on) + .after { width: 66px }",
+        &["card", "after", "head", "x"],
+    );
+    let wrap = ui.add(Some(k[0]), "box", "").unwrap();
+    let leaf = ui.add(Some(wrap), "box", "").unwrap();
+    let label = ui.add_text(k[0], "hover me", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[0]) == 80.0, width(&ui, k[1])), (false, 0.0));
+    // a class two levels below the subject
+    ui.add_class(leaf, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, k[0]), width(&ui, k[1])), (80.0, 66.0), "the subject and the sibling after it");
+    ui.remove_class(leaf, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(width(&ui, k[0]), 80.0);
+    // a node with the class comes and goes
+    let on = ui.add(Some(wrap), "box", "class: on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, k[0]), 80.0);
+    ui.destroy(on).unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(width(&ui, k[0]), 80.0);
+    // a state below
+    let r = ui.layout(label).unwrap().rect;
+    let at = ui.layout(k[0]).unwrap().rect;
+    ui.input(Input::PointerMove { x: at.x + r.x + 2.0, y: at.y + r.y + 2.0 });
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(k[0]).unwrap().rect.height, 40.0);
+    ui.input(Input::PointerLeave);
+    ui.update(400.0, 300.0);
+    assert_ne!(ui.layout(k[0]).unwrap().rect.height, 40.0);
+    // :has(+ x): the subject is the sibling before the changed node
+    assert_eq!(width(&ui, k[2]), 0.0);
+    ui.add_class(k[3], "body").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, k[2]), 25.0);
+}
+
+#[test]
+fn plain_sheets_restyle_only_what_changed() {
+    let (mut ui, _, k) = boxes(".a { width: 50px } box:first-child { height: 5px } .a > .b:hover { height: 6px }", &["x", "x", "x", "x"]);
+    ui.add_class(k[0], "a").unwrap();
+    assert_eq!(ui.update(400.0, 300.0).styled, 1);
+    // with :has() in the sheet: the same, when no node above fits the compound with :has()
+    let (mut ui, _, k) = boxes(".a { width: 50px } .card:has(.a) { height: 5px }", &["x", "x", "x", "x"]);
+    ui.add_class(k[0], "a").unwrap();
+    assert_eq!(ui.update(400.0, 300.0).styled, 1);
+}
+
+#[test]
+fn focus_and_placeholder_states() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "main",
+        ".form:focus-within { width: 300px } input { width: 100px } input:focus-visible { width: 120px } input:placeholder-shown { height: 40px }
+         .btn { width: 50px; height: 20px } .btn:focus { height: 22px } .btn:focus-visible { width: 77px } input:enabled { min-height: 9px } input:disabled { min-height: 3px }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let form = ui.add(Some(root), "box", "class: form; flex-direction: column; align-items: flex-start").unwrap();
+    let input = ui.add(Some(form), "input", "placeholder: Name").unwrap();
+    let btn = ui.add(Some(root), "box", "class: btn; focusable: true").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(width(&ui, form), 300.0);
+    assert_eq!(ui.layout(input).unwrap().rect.height, 40.0, "empty: the placeholder shows");
+    assert_eq!(ui.layout(input).unwrap().style.layout.min_size.height, L::Dimension::Px(9.0));
+    ui.focus(Some(input));
+    ui.update(400.0, 300.0);
+    assert_eq!((width(&ui, form), width(&ui, input)), (300.0, 120.0));
+    ui.set(input, "text", "Ada").unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(ui.layout(input).unwrap().rect.height, 40.0);
+    ui.set(input, "disabled", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(input).unwrap().style.layout.min_size.height, L::Dimension::Px(3.0));
+    // a pointer press gives :focus but not :focus-visible; Tab gives both
+    let r = ui.layout(btn).unwrap().rect;
+    ui.input(Input::PointerDown { x: r.x + 5.0, y: r.y + 5.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    ui.input(Input::PointerUp { x: r.x + 5.0, y: r.y + 5.0, button: PointerButton::Primary });
+    ui.update(400.0, 300.0);
+    assert_ne!(width(&ui, form), 300.0, "the focus left the form");
+    assert_eq!((ui.layout(btn).unwrap().rect.height, width(&ui, btn)), (22.0, 50.0));
+    ui.focus(None);
+    ui.focus(Some(btn));
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, btn), 77.0);
+}
+
+/// The fill colors of the display list's rectangles, in paint order.
+fn fills(ui: &mut Ui) -> Vec<u32> {
+    ui.display_list()
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            rf_render::Cmd::Rect { fill: rf_render::Fill::Solid(color), .. } => Some(*color),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn z_index_orders_paint_and_hits() {
+    // three boxes on the same spot: red, green, blue in tree order
+    let (mut ui, _, k) = page(
+        "box { position: absolute; left: 0; top: 0; width: 50px; height: 50px }
+         .r { background-color: #ff0000 } .g { background-color: #00ff00 } .b { background-color: #0000ff }",
+        "width: 200px; height: 200px",
+        &[("box", "class: r"), ("box", "class: g"), ("box", "class: b")],
+    );
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF], "tree order without z-index");
+    assert_eq!(ui.hit_test(10.0, 10.0), Some(k[2]));
+    ui.set_style(k[0], "z-index: 2").unwrap();
+    ui.set_style(k[2], "z-index: -1").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFF00_00FF, 0xFF00_FF00, 0xFFFF_0000], "negative first, positive last");
+    assert_eq!(ui.hit_test(10.0, 10.0), Some(k[0]), "the hit test takes the one drawn last");
+    // equal numbers keep the tree order; 0 is above nodes without a z-index
+    ui.set_style(k[0], "z-index: 0").unwrap();
+    ui.set_style(k[2], "z-index: auto").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFF00_FF00, 0xFF00_00FF, 0xFFFF_0000]);
+    ui.set_style(k[0], "z-index: auto").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF], "back to tree order");
+}
+
+#[test]
+fn z_index_lifts_out_of_the_parent_but_not_out_of_a_stacking_context() {
+    // a menu inside the header must show above the main area that comes later
+    let (mut ui, _, k) = page(
+        ".header { height: 20px } .main { height: 100px; background-color: #00ff00 }
+         .menu { position: absolute; left: 0; top: 10px; width: 50px; height: 50px; z-index: 10; background-color: #ff0000 }",
+        "display: block; width: 200px",
+        &[("box", "class: header"), ("box", "class: main")],
+    );
+    let menu = ui.add(Some(k[0]), "box", "class: menu").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(fills(&mut ui), [0xFF00_FF00, 0xFFFF_0000]);
+    assert_eq!(ui.hit_test(10.0, 40.0), Some(menu));
+    // the header clips: the menu is cut at the header, also for hit tests
+    ui.set_style(k[0], "overflow: hidden").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.hit_test(10.0, 40.0), Some(k[1]));
+    assert_eq!(ui.hit_test(10.0, 15.0), Some(menu));
+    ui.set_style(k[0], "overflow: visible").unwrap();
+    // a header that is a stacking context (opacity) keeps the menu inside its own layer
+    ui.set_style(k[0], "opacity: 0.5").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.hit_test(10.0, 40.0), Some(k[1]), "the main area is drawn after the header and all in it");
+    // a z-index on the header lifts the whole header
+    ui.set_style(k[0], "z-index: 1").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.hit_test(10.0, 40.0), Some(menu));
+}
+
+#[test]
+fn fixed_stays_in_the_window() {
+    let (mut ui, _, k) = page(
+        ".scroller { overflow: scroll; width: 100px; height: 100px; margin: 20px }
+         .tall { height: 500px }
+         .bar { position: fixed; left: 0; right: 0; bottom: 0; height: 10%; background-color: #ff0000 }
+         .corner { position: fixed; top: 5px; right: 5px; width: 10px; height: 10px }",
+        "display: block",
+        &[("box", "class: scroller")],
+    );
+    let tall = ui.add(Some(k[0]), "box", "class: tall").unwrap();
+    let bar = ui.add(Some(tall), "box", "class: bar").unwrap();
+    let corner = ui.add(Some(tall), "box", "class: corner").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, bar), (0.0, 270.0, 400.0, 30.0), "against the window, not the parent");
+    assert_eq!(rect(&ui, corner), (385.0, 5.0, 10.0, 10.0));
+    assert_eq!(ui.layout(k[0]).unwrap().content_size.1, 500.0, "it adds nothing to what its parent scrolls over");
+    // not scrolled, not clipped by the scroller
+    ui.set_scroll_offset(k[0], 0.0, 200.0);
+    ui.update(400.0, 300.0);
+    let r = ui.screen_rect(bar).unwrap();
+    assert_eq!((r.x, r.y, r.width, r.height), (0.0, 270.0, 400.0, 30.0));
+    assert_eq!(ui.hit_test(390.0, 280.0), Some(bar));
+    assert!(fills(&mut ui).contains(&0xFFFF_0000));
+    // a new window size moves it
+    ui.update(200.0, 100.0);
+    assert_eq!(rect(&ui, bar), (0.0, 90.0, 200.0, 10.0));
+    assert_eq!(rect(&ui, corner), (185.0, 5.0, 10.0, 10.0));
+    // a parent that fades takes it along; a parent that is not shown too
+    ui.set_style(tall, "display: none").unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.hit_test(150.0, 95.0), ui.context().root());
+}
+
+#[test]
+fn sticky_stays_in_view() {
+    let (mut ui, _, k) = page(
+        ".scroller { display: block; overflow: scroll; width: 100px; height: 100px }
+         .head { position: sticky; top: 0; height: 20px; background-color: #ff0000 }
+         .item { height: 60px } .foot { position: sticky; bottom: 5px; height: 10px }",
+        "display: block",
+        &[("box", "class: scroller")],
+    );
+    let first = ui.add(Some(k[0]), "box", "class: item").unwrap();
+    let section = ui.add(Some(k[0]), "box", "display: block").unwrap();
+    let head = ui.add(Some(section), "box", "class: head").unwrap();
+    for _ in 0..3 {
+        ui.add(Some(section), "box", "class: item").unwrap();
+    }
+    let foot = ui.add(Some(k[0]), "box", "class: foot").unwrap();
+    for _ in 0..3 {
+        ui.add(Some(k[0]), "box", "class: item").unwrap();
+    }
+    ui.update(300.0, 300.0);
+    let y = |ui: &Ui, n| ui.screen_rect(n).unwrap().y;
+    assert_eq!(rect(&ui, head).1, 60.0, "in the flow");
+    assert_eq!(y(&ui, head), 60.0);
+    assert_eq!(y(&ui, foot), 85.0, "a bottom distance holds it up into the view (it is at 260 in the flow)");
+    ui.set_scroll_offset(k[0], 0.0, 30.0);
+    assert_eq!(y(&ui, head), 30.0, "it scrolls until it is at its top distance");
+    ui.set_scroll_offset(k[0], 0.0, 100.0);
+    assert_eq!(y(&ui, head), 0.0, "then it stays");
+    assert_eq!(ui.hit_test(10.0, 5.0), Some(head));
+    assert_eq!(y(&ui, first), -100.0);
+    assert!(!ui.update(300.0, 300.0).relayout, "scrolling lays out nothing");
+    // it leaves with its parent (the section ends at 260)
+    ui.set_scroll_offset(k[0], 0.0, 250.0);
+    assert_eq!(y(&ui, head), -10.0);
+    assert_eq!(y(&ui, foot), 10.0, "below the view's bottom distance it scrolls as usual");
+}
+
+#[test]
+fn visibility_keeps_the_box() {
+    let (mut ui, _, k) = page(
+        ".a { visibility: hidden; height: 30px; background-color: #ff0000 } .b { visibility: visible; width: 20px; height: 10px; background-color: #00ff00 } .c { height: 30px; background-color: #0000ff }",
+        "display: block",
+        &[("box", "class: a; on-click: x"), ("box", "class: c")],
+    );
+    let inner = ui.add(Some(k[0]), "box", "").unwrap();
+    let shown = ui.add(Some(k[0]), "box", "class: b").unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(rect(&ui, k[1]).1, 30.0, "the hidden node keeps its place");
+    assert!(ui.layout(inner).unwrap().style.text.hidden, "inherited");
+    assert_eq!(fills(&mut ui), [0xFF00_FF00, 0xFF00_00FF], "not drawn; a visible child is");
+    assert_eq!(ui.hit_test(5.0, 25.0), ui.context().root(), "not hit");
+    assert_eq!(ui.hit_test(5.0, 5.0), Some(shown));
+    ui.set_style(k[0], "visibility: collapse").unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(fills(&mut ui), [0xFF00_FF00, 0xFF00_00FF]);
+    ui.set_style(k[0], "visibility: visible").unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(fills(&mut ui), [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF]);
+}
+
+#[test]
+fn overflow_auto_and_clip() {
+    let (mut ui, _, k) = page(
+        ".a { overflow: auto; height: 50px } .b { overflow: clip; height: 50px } .c { overflow-y: auto; overflow-x: hidden; height: 50px } .tall { height: 200px }",
+        "display: block",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c")],
+    );
+    for &n in &k {
+        ui.add(Some(n), "box", "class: tall").unwrap();
+    }
+    ui.update(100.0, 300.0);
+    let overflow = |n| ui.layout(n).unwrap().style.layout.overflow;
+    assert_eq!((overflow(k[0]), overflow(k[1]), overflow(k[2])), (L::Overflow::Scroll, L::Overflow::Hidden, L::Overflow::Scroll));
+    assert!(ui.layout(k[1]).unwrap().style.paint.clip);
+    // auto scrolls; clip does not
+    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 40.0 });
+    ui.update(100.0, 300.0);
+    assert!(ui.scroll_offset(k[0]).1 > 0.0);
+    ui.input(Input::PointerMove { x: 10.0, y: 60.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 40.0 });
+    ui.update(100.0, 300.0);
+    assert_eq!(ui.scroll_offset(k[1]), (0.0, 0.0));
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn baseline_alignment_follows_the_text() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "main",
+        ".row { flex-direction: row; align-items: baseline; width: 400px; height: 100px }
+         .big { font-size: 30px } .small { font-size: 10px }
+         .card { width: 80px; height: 60px; padding-top: 12px; flex-direction: column }
+         .end { align-self: flex-end }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "class: row").unwrap();
+    let big = ui.add_text(root, "Big", "class: big").unwrap();
+    let small = ui.add_text(root, "small", "class: small").unwrap();
+    let card = ui.add(Some(root), "box", "class: card").unwrap();
+    let inside = ui.add_text(card, "in a card", "class: small").unwrap();
+    let end = ui.add_text(root, "end", "class: small end").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 100.0);
+    // the first baselines are on one line (the card's is that of its text)
+    let baseline = |ui: &Ui, n: NodeId| {
+        let l = ui.layout(n).unwrap();
+        l.content.y + l.text.as_ref().unwrap().lines[0].baseline
+    };
+    let line = baseline(&ui, big);
+    assert_eq!(ui.layout(big).unwrap().rect.y, 0.0, "the tallest text is at the top");
+    assert!((baseline(&ui, small) - line).abs() < 0.01 && (baseline(&ui, inside) - line).abs() < 0.01, "{line} {} {}", baseline(&ui, small), baseline(&ui, inside));
+    assert!(ui.layout(small).unwrap().rect.y > 5.0);
+    let r = ui.layout(end).unwrap().rect;
+    assert_eq!(r.y + r.height, 100.0, "align-self wins");
+    // the text inside the card of a fixed size gets bigger: the card moves up
+    let before = ui.layout(card).unwrap().rect.y;
+    ui.set_style(inside, "font-size: 40px").unwrap();
+    ui.update(400.0, 100.0);
+    assert!(ui.layout(card).unwrap().rect.y < before, "a new baseline inside a fixed box reaches the row");
+    assert!((baseline(&ui, small) - baseline(&ui, inside)).abs() < 0.01);
+    assert_eq!(ui.layout(card).unwrap().rect.y, 0.0);
+}
+
+#[test]
+fn order_wrap_reverse_aspect_ratio_and_box_sizing() {
+    let (mut ui, _, k) = page(
+        ".a { width: 50px; height: 10px; order: 2 } .b { width: 60px; height: 10px } .c { width: 70px; height: 10px; order: -1 }
+         .ratio { width: 80px; aspect-ratio: 16 / 9; align-self: flex-start }
+         .cb { box-sizing: content-box; width: 100px; height: 20px; padding: 10px; border-width: 1; align-self: flex-start }",
+        "width: 500px; height: 200px; align-items: flex-start",
+        &[("box", "class: a"), ("box", "class: b"), ("box", "class: c"), ("box", "class: ratio"), ("box", "class: cb")],
+    );
+    ui.update(500.0, 200.0);
+    assert_eq!((rect(&ui, k[2]).0, rect(&ui, k[1]).0, rect(&ui, k[0]).0), (0.0, 70.0, 332.0), "c (-1), b, the two others (0), a (2)");
+    assert_eq!(rect(&ui, k[3]), (130.0, 0.0, 80.0, 45.0));
+    assert_eq!(rect(&ui, k[4]), (210.0, 0.0, 122.0, 42.0));
+    // the hit test and the tree stay in tree order; wrap-reverse puts the first line at the bottom
+    let root = ui.context().root().unwrap();
+    ui.set_style(root, "flex-wrap: wrap-reverse; width: 150px; align-content: flex-start").unwrap();
+    ui.update(500.0, 200.0);
+    assert_eq!(rect(&ui, k[2]).1, 190.0, "{:?}", rect(&ui, k[2]));
+    assert!(rect(&ui, k[0]).1 < 100.0);
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn sizes_from_the_content() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", ".min { width: min-content } .max { width: max-content } .fit { width: fit-content; padding: 0 5px } .col { flex-direction: column; width: 100px }").unwrap();
+    let root = ui.add(None, "box", "class: col").unwrap();
+    let text = "several words in a narrow column";
+    let min = ui.add_text(root, text, "class: min").unwrap();
+    let max = ui.add_text(root, text, "class: max").unwrap();
+    let fit = ui.add(Some(root), "box", "class: fit").unwrap();
+    let short = ui.add_text(fit, "hi", "").unwrap();
+    let plain = ui.add_text(root, text, "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 400.0);
+    let w = |ui: &Ui, n| ui.layout(n).unwrap().rect.width;
+    assert_eq!(w(&ui, plain), 100.0, "an auto width is stretched");
+    assert!(w(&ui, min) < 60.0 && w(&ui, min) > 20.0, "the longest word: {}", w(&ui, min));
+    assert!(w(&ui, max) > 150.0, "one line: {}", w(&ui, max));
+    assert_eq!(w(&ui, fit), w(&ui, short) + 10.0, "as wide as its content");
+    // more text: the box with a content width grows (it is no relayout boundary)
+    ui.set(short, "text", "hi there").unwrap();
+    ui.update(100.0, 400.0);
+    assert_eq!(w(&ui, fit), w(&ui, short) + 10.0);
+    assert!(w(&ui, fit) > 40.0);
+    assert_eq!(rf_core::Length::parse("Fit-Content").unwrap().to_string(), "fit-content");
+    let warnings = ui.take_warnings();
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// The solid rects of `color` in the display list.
+fn rects_of(ui: &mut Ui, color: u32) -> Vec<(f32, f32, f32, f32)> {
+    let mut out = Vec::new();
+    for cmd in &ui.display_list().cmds {
+        if let rf_render::Cmd::Rect { rect, fill: rf_render::Fill::Solid(c), .. } = cmd
+            && *c == color
+        {
+            out.push((rect.x, rect.y, rect.width, rect.height));
+        }
+    }
+    out
+}
+
+#[test]
+fn columns_from_count_and_width() {
+    let (mut ui, root, _) = page(
+        ".cols { display: block; columns: 3; column-gap: 10px } .cols box { height: 10px }
+         .wide { display: block; column-width: 100px; column-gap: 10px } .wide box { height: 10px }",
+        "display: block",
+        &[("box", "class: cols"), ("box", "class: wide")],
+    );
+    let kids = ui.context().node(root).unwrap().children.clone();
+    let mut cells = Vec::new();
+    for &k in &kids {
+        cells.push((0..6).map(|_| ui.add(Some(k), "box", "").unwrap()).collect::<Vec<_>>());
+    }
+    ui.update(320.0, 300.0);
+    // three balanced columns of 100, two children each
+    for (i, &c) in cells[0].iter().enumerate() {
+        assert_eq!(rect(&ui, c), ((i / 2) as f32 * 110.0, (i % 2) as f32 * 10.0, 100.0, 10.0));
+    }
+    assert_eq!(ui.layout(kids[0]).unwrap().rect.height, 20.0);
+    // as many columns of at least 100 as fit: three at 320, two at 300, one at 150
+    assert_eq!(rect(&ui, cells[1][2]), (110.0, 20.0, 100.0, 10.0));
+    ui.update(300.0, 300.0);
+    assert_eq!(rect(&ui, cells[1][3]), (155.0, 20.0, 145.0, 10.0));
+    ui.update(150.0, 300.0);
+    assert_eq!(rect(&ui, cells[1][5]), (0.0, ui.layout(kids[1]).unwrap().rect.y + 50.0, 150.0, 10.0));
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn paragraphs_flow_from_column_to_column() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", ".cols { display: block; column-count: 2; font-size: 10px } text { margin: 6px 0 } .title { column-span: all }").unwrap();
+    let root = ui.add(None, "box", "class: cols").unwrap();
+    let words = "a line of words that wraps in a narrow column of text";
+    let p: Vec<NodeId> = (0..4).map(|_| ui.add_text(root, words, "").unwrap()).collect();
+    let title = ui.add_text(root, "Title", "class: title").unwrap();
+    let after = ui.add_text(root, words, "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(210.0, 400.0);
+    // `column-gap: normal` is 1em between columns: two columns of 100
+    let r = |n| ui.layout(n).unwrap().rect;
+    let h = r(p[0]).height;
+    assert!(h > 20.0, "the text wraps to its column ({h})");
+    assert_eq!((r(p[0]).x, r(p[0]).y, r(p[0]).width), (0.0, 0.0, 100.0));
+    assert_eq!((r(p[1]).x, r(p[1]).y), (0.0, h + 6.0), "margins collapse inside a column");
+    assert_eq!((r(p[2]).x, r(p[2]).y), (110.0, 0.0), "the third paragraph starts the second column");
+    assert_eq!((r(p[3]).x, r(p[3]).y), (110.0, h + 6.0));
+    // the title takes the whole width, and the columns start again below it
+    let row = 2.0 * h + 6.0;
+    assert_eq!((r(title).x, r(title).y, r(title).width), (0.0, row + 6.0, 210.0));
+    assert_eq!((r(after).x, r(after).y), (0.0, row + 6.0 + r(title).height + 6.0));
+    // a change in one paragraph balances the row again: three short
+    // paragraphs fit beside the long one
+    for &n in &p[..3] {
+        ui.set(n, "text", "short").unwrap();
+    }
+    ui.update(210.0, 400.0);
+    let short = ui.layout(p[0]).unwrap().rect.height;
+    assert!(short < h);
+    assert_eq!(ui.layout(p[1]).unwrap().rect.y, short + 6.0);
+    assert_eq!((ui.layout(p[2]).unwrap().rect.x, ui.layout(p[2]).unwrap().rect.y), (0.0, 2.0 * (short + 6.0)), "the third paragraph moved to the first column");
+    assert_eq!((ui.layout(p[3]).unwrap().rect.x, ui.layout(p[3]).unwrap().rect.y), (110.0, 0.0));
+}
+
+#[test]
+fn a_set_height_makes_more_columns_to_the_side() {
+    let (mut ui, root, k) = page(
+        ".cols { display: block; columns: 2; column-gap: 0; width: 200px; height: 25px; overflow: auto } .cols box { height: 10px }",
+        "display: block",
+        &[("box", "class: cols")],
+    );
+    let _ = root;
+    let cells: Vec<NodeId> = (0..7).map(|_| ui.add(Some(k[0]), "box", "").unwrap()).collect();
+    ui.update(400.0, 300.0);
+    // two children per column: four columns, two of them past the right edge
+    assert_eq!(rect(&ui, cells[3]), (100.0, 10.0, 100.0, 10.0));
+    assert_eq!(rect(&ui, cells[6]), (300.0, 0.0, 100.0, 10.0));
+    assert_eq!(ui.frame.max_scroll(k[0]).0, 200.0, "the columns that do not fit can be scrolled to");
+}
+
+#[test]
+fn column_rules_are_drawn_between_columns_with_content() {
+    const RED: u32 = 0xFFFF_0000;
+    let (mut ui, _, k) = page(
+        ".cols { display: block; columns: 3; column-gap: 20px; column-rule: 2px solid red; width: 340px } .cols box { height: 10px } .span { column-span: all }
+         .plain { display: block; columns: 2; column-rule: 4px none red } .plain box { height: 10px }",
+        "display: block",
+        &[("box", "class: cols"), ("box", "class: plain")],
+    );
+    let cells: Vec<NodeId> = (0..4).map(|_| ui.add(Some(k[0]), "box", "").unwrap()).collect();
+    ui.add(Some(k[1]), "box", "").unwrap();
+    ui.add(Some(k[1]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    // 5 children in 3 columns of 100: 2 + 2 + 1; a line in the middle of each gap, as tall as the row
+    let last = ui.add(Some(k[0]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, last), (240.0, 0.0, 100.0, 10.0));
+    assert_eq!(rects_of(&mut ui, RED), vec![(109.0, 0.0, 2.0, 20.0), (229.0, 0.0, 2.0, 20.0)]);
+    // with two children only two columns have content: one line
+    for n in [last, cells[3], cells[2]] {
+        ui.destroy(n).unwrap();
+    }
+    ui.update(400.0, 300.0);
+    assert_eq!(rects_of(&mut ui, RED), vec![(109.0, 0.0, 2.0, 10.0)]);
+    // a spanning child ends the lines above it and starts them again below
+    let span = ui.add(Some(k[0]), "box", "class: span").unwrap();
+    ui.add(Some(k[0]), "box", "").unwrap();
+    ui.add(Some(k[0]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, span), (0.0, 10.0, 340.0, 10.0));
+    assert_eq!(rects_of(&mut ui, RED), vec![(109.0, 0.0, 2.0, 10.0), (109.0, 20.0, 2.0, 10.0)]);
+    let rule = ui.layout(k[0]).unwrap().style.column_rule.as_deref().copied();
+    assert_eq!(rule, Some(rf_core::style::ColumnRule { width: 2.0, color: RED }));
+    assert_eq!(ui.layout(k[1]).unwrap().style.column_rule, None, "style none: no line");
+}
+
+// ---- text ------------------------------------------------------------------------
+
+/// A UI with `css` and one text node per entry of `texts` (text, style) in a
+/// block root that is `width` wide.
+fn texts(css: &str, width: f32, texts: &[(&str, &str)]) -> (Ui, Vec<NodeId>) {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", css).unwrap();
+    let root = ui.add(None, "box", "display: block; font-size: 20px; color: #ffffff").unwrap();
+    let nodes = texts.iter().map(|(text, style)| ui.add_text(root, text, style).unwrap()).collect();
+    ui.set_root(root).unwrap();
+    ui.update(width, 400.0);
+    (ui, nodes)
+}
+
+fn glyph_ids(ui: &Ui, n: NodeId) -> Vec<u16> {
+    ui.layout(n).unwrap().text.as_ref().unwrap().glyphs.iter().map(|g| g.glyph.0).collect()
+}
+
+fn line_count(ui: &Ui, n: NodeId) -> usize {
+    ui.layout(n).unwrap().text.as_ref().unwrap().lines.len()
+}
+
+#[test]
+fn text_decoration_lines() {
+    let (mut ui, t) = texts(
+        ".u { text-decoration: underline } .all { text-decoration: underline overline line-through dotted #ff0000 3px } .off { text-decoration: none }",
+        400.0,
+        &[("plain", ""), ("under", "class: u"), ("every line", "class: all"), ("two lines of text that wrap", "class: u; width: 120px")],
+    );
+    let lines = |ui: &Ui, n| ui.layout(n).unwrap().decorations.clone().map_or(Vec::new(), Vec::from);
+    assert!(lines(&ui, t[0]).is_empty());
+    let under = lines(&ui, t[1]);
+    assert_eq!(under.len(), 1);
+    let tl = ui.layout(t[1]).unwrap().text.clone().unwrap();
+    assert!(under[0].rect.y > tl.lines[0].baseline && under[0].rect.y < tl.lines[0].top + tl.lines[0].height, "the underline is below the baseline, in the line");
+    assert!((under[0].rect.width - tl.lines[0].width).abs() < 0.5 && under[0].rect.height >= 1.0);
+    let all = lines(&ui, t[2]);
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().all(|d| d.rect.height == 3.0 && d.style == 2));
+    let (mut ys, baseline) = (all.iter().map(|d| d.rect.y).collect::<Vec<_>>(), ui.layout(t[2]).unwrap().text.as_ref().unwrap().lines[0].baseline);
+    ys.sort_by(f32::total_cmp);
+    assert!(ys[0] < ys[1] && ys[1] < baseline && ys[2] >= baseline, "over, through, under: {ys:?} around {baseline}");
+    assert_eq!(ui.layout(t[2]).unwrap().style.text.rare().decoration_color, 0xFFFF_0000);
+    assert_eq!(lines(&ui, t[3]).len(), line_count(&ui, t[3]), "one underline per text line");
+    // the lines are drawn: more rectangles than without them
+    let rects = |ui: &mut Ui| ui.display_list().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { .. })).count();
+    let with = rects(&mut ui);
+    // a class change takes them away and brings them back
+    ui.set(t[1], "class", "u off").unwrap();
+    ui.update(400.0, 400.0);
+    assert!(lines(&ui, t[1]).is_empty());
+    assert_eq!(rects(&mut ui), with - 1);
+    ui.set(t[1], "class", "u").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(lines(&ui, t[1]).len(), 1);
+    // children take the decoration over; a span can have its own
+    let span = ui.add(Some(t[0]), "span", "text: struck; text-decoration: line-through").unwrap();
+    let inherits = ui.add(Some(t[1]), "span", "text: too").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(lines(&ui, t[0]).iter().map(|d| d.node).collect::<Vec<_>>(), [span]);
+    assert_eq!(lines(&ui, t[1]).iter().map(|d| d.node).collect::<Vec<_>>(), [inherits]);
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn text_overflow_ellipsis() {
+    let long = "a long line of text that does not fit";
+    let (mut ui, t) = texts(
+        ".cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 120px } .clip { white-space: nowrap; overflow: hidden; width: 120px }",
+        400.0,
+        &[(long, "class: cut"), (long, "class: clip"), ("short", "class: cut"), ("\u{2026}", "")],
+    );
+    let dots = glyph_ids(&ui, t[3])[0];
+    let cut = ui.layout(t[0]).unwrap().text.clone().unwrap();
+    let whole = ui.layout(t[1]).unwrap().text.clone().unwrap();
+    assert!(cut.width <= 120.0 && cut.width > 80.0, "{}", cut.width);
+    assert!(cut.glyphs.len() < whole.glyphs.len());
+    // the kept glyphs are the first ones, then the dots, then the end mark
+    let n = cut.glyphs.len();
+    assert_eq!(cut.glyphs[n - 2].glyph.0, dots);
+    assert_eq!(&cut.glyphs[..n - 2], &whole.glyphs[..n - 2]);
+    assert!(whole.width > 200.0);
+    assert!(!glyph_ids(&ui, t[2]).contains(&dots), "text that fits is not cut");
+    // a wider box shows more
+    ui.set_style(t[0], "width: 200px").unwrap();
+    ui.update(400.0, 400.0);
+    let wider = ui.layout(t[0]).unwrap().text.clone().unwrap();
+    assert!(wider.glyphs.len() > n && wider.width <= 200.0);
+}
+
+#[test]
+fn text_transform() {
+    let (mut ui, t) = texts(
+        ".up { text-transform: uppercase } .low { text-transform: lowercase } .cap { text-transform: capitalize }",
+        400.0,
+        &[("Hello there", "class: up"), ("HELLO THERE", ""), ("Hello There", "class: low"), ("hello there", ""), ("hello there", "class: cap"), ("Hello There", "")],
+    );
+    assert_eq!(glyph_ids(&ui, t[0]), glyph_ids(&ui, t[1]));
+    assert_eq!(glyph_ids(&ui, t[2]), glyph_ids(&ui, t[3]));
+    assert_eq!(glyph_ids(&ui, t[4]), glyph_ids(&ui, t[5]));
+    // the property keeps the text as written; spans take the transform over
+    assert_eq!(ui.get(t[0], "text").unwrap(), Value::from("Hello there"));
+    let span = ui.add(Some(t[3]), "span", "text: abc").unwrap();
+    ui.set_style(t[3], "text-transform: uppercase").unwrap();
+    ui.update(400.0, 400.0);
+    let upper = glyph_ids(&ui, t[3]);
+    ui.set_style(t[3], "text-transform: none").unwrap();
+    ui.set(span, "text", "ABC").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(glyph_ids(&ui, t[3]), upper);
+    // a text field shows what was typed
+    let root = ui.context().root().unwrap();
+    let field = ui.add(Some(root), "input", "text: abc; text-transform: uppercase").unwrap();
+    let plain = ui.add(Some(root), "input", "text: abc").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(glyph_ids(&ui, field), glyph_ids(&ui, plain));
+}
+
+#[test]
+fn word_breaking() {
+    let word = "Pneumonoultramicroscopicsilicovolcanoconiosis";
+    let (ui, t) = texts(
+        ".n { width: 100px } .keep { overflow-wrap: normal } .any { overflow-wrap: anywhere } .all { word-break: break-all } .old { word-wrap: normal }",
+        400.0,
+        &[(word, "class: n"), (word, "class: n keep"), (word, "class: n any"), ("aaaa bbbbbbbb cc", "class: n"), ("aaaa bbbbbbbb cc", "class: n all"), (word, "class: n old"), ("a b c d e f g h i j k l m n o p", "class: n; white-space: pre-wrap")],
+    );
+    assert!(line_count(&ui, t[0]) > 1, "a long word is cut by default");
+    assert_eq!(line_count(&ui, t[1]), 1, "overflow-wrap: normal keeps it whole");
+    assert!(ui.layout(t[1]).unwrap().text.as_ref().unwrap().width > 100.0);
+    assert_eq!(line_count(&ui, t[2]), line_count(&ui, t[0]));
+    assert_eq!(line_count(&ui, t[5]), 1, "word-wrap is the old name of overflow-wrap");
+    // break-all fills each line; normal breaks at the spaces
+    let starts = |n| ui.layout(n).unwrap().text.as_ref().unwrap().lines.iter().map(|l| l.start).collect::<Vec<_>>();
+    assert_eq!(starts(t[3]), [0, 5, 14]);
+    assert!(starts(t[4])[1] > 5, "{:?}", starts(t[4]));
+    assert!(line_count(&ui, t[6]) > 1, "pre-wrap wraps");
+}
+
+#[test]
+fn text_indent_and_break_spaces() {
+    let (ui, t) = texts(
+        ".i { text-indent: 30px } .p { text-indent: 10%; width: 200px } .bs { white-space: break-spaces; width: 60px }",
+        400.0,
+        &[("indented text that goes on to a second line for sure, yes it does, it really does", "class: i; width: 200px"), ("percent", "class: p"), ("plain", ""), ("ab                    cd", "class: bs"), ("ab                    cd", "width: 60px")],
+    );
+    let tl = |n| ui.layout(n).unwrap().text.clone().unwrap();
+    let first = tl(t[0]);
+    assert_eq!(first.glyphs[0].x, 30.0);
+    assert!(first.lines.len() > 1);
+    assert_eq!(first.glyphs[first.lines[1].glyph_start].x, 0.0, "only the first line");
+    assert_eq!(tl(t[1]).glyphs[0].x, 20.0);
+    assert_eq!(tl(t[2]).glyphs[0].x, 0.0);
+    // spaces that do not fit hang out of the line; with break-spaces they wrap
+    assert!(tl(t[3]).lines.len() > tl(t[4]).lines.len(), "{} {}", tl(t[3]).lines.len(), tl(t[4]).lines.len());
+}
+
+#[test]
+fn vertical_align_and_tabular_numbers() {
+    let (mut ui, t) = texts(".tab { font-variant-numeric: tabular-nums }", 400.0, &[("x", ""), ("x", ""), ("x", ""), ("1111", "class: tab"), ("0000", "class: tab"), ("1111", ""), ("0000", "")]);
+    // (a text node with spans shows the spans, not its own text)
+    for n in &t[..3] {
+        ui.add(Some(*n), "span", "text: x").unwrap();
+    }
+    let sup = ui.add(Some(t[0]), "span", "text: 2; vertical-align: super").unwrap();
+    let sub = ui.add(Some(t[1]), "span", "text: 2; vertical-align: sub").unwrap();
+    let up = ui.add(Some(t[2]), "span", "text: 2; vertical-align: 5px").unwrap();
+    ui.update(400.0, 400.0);
+    let ys = |n: NodeId| {
+        let tl = ui.layout(n).unwrap().text.clone().unwrap();
+        (tl.glyphs[0].y, tl.glyphs[1].y)
+    };
+    let ((base, raised), (_, lowered), (_, by5)) = (ys(t[0]), ys(t[1]), ys(t[2]));
+    assert!((base - raised - 20.0 / 3.0).abs() < 0.01, "super: {base} {raised}");
+    assert!((lowered - ys(t[1]).0 - 4.0).abs() < 0.01, "sub: {lowered}");
+    assert!((ys(t[2]).0 - by5 - 5.0).abs() < 0.01);
+    assert_eq!(ui.layout(sup).unwrap().style.vertical_align, rf_core::style::VerticalAlign::Super);
+    assert!(ui.layout(sub).is_some() && ui.layout(up).is_some());
+    // a raised span makes its line taller
+    assert!(ui.layout(t[0]).unwrap().rect.height > ui.layout(t[3]).unwrap().rect.height);
+    // digits of one width
+    let w = |n| ui.layout(n).unwrap().text.as_ref().unwrap().width;
+    assert_eq!(w(t[3]), w(t[4]));
+    assert!(w(t[5]) <= w(t[6]));
+    // a box in text can be raised too
+    let boxed = ui.add(Some(t[5]), "box", "width: 10px; height: 10px; vertical-align: super").unwrap();
+    let flat = ui.add(Some(t[6]), "box", "width: 10px; height: 10px").unwrap();
+    ui.update(400.0, 400.0);
+    let bottom = |b: NodeId, t: NodeId| ui.layout(b).unwrap().rect.y + 10.0 - ui.layout(t).unwrap().rect.y - ui.layout(t).unwrap().text.as_ref().unwrap().lines[0].baseline;
+    // (boxes sit on whole pixels)
+    assert!(bottom(flat, t[6]).abs() < 1.0, "{}", bottom(flat, t[6]));
+    assert!((bottom(boxed, t[5]) + 20.0 / 3.0).abs() < 1.0, "{}", bottom(boxed, t[5]));
+}
+
+#[test]
+fn layers_order_the_cascade() {
+    let (mut ui, _, k) = page(
+        "@layer reset, theme;
+         @layer theme { .a { color: #00ff00; width: 30px !important } #x { height: 7px } }
+         @layer reset { #x.a { color: #ff0000; width: 10px !important } .a { height: 5px } }
+         @layer { .a { min-width: 3px } }
+         .a { min-height: 9px }
+         @layer theme { .a { min-height: 1px; min-width: 1px } }",
+        "",
+        &[("box", "class: a; id: x")],
+    );
+    ui.update(400.0, 300.0);
+    let s = ui.layout(k[0]).unwrap().style.clone();
+    assert_eq!(s.text.color, 0xFF00_FF00, "the later layer wins over the earlier one, whatever the specificity");
+    assert_eq!(s.layout.size.height, L::Dimension::Px(7.0));
+    assert_eq!(s.layout.size.width, L::Dimension::Px(10.0), "with !important the earlier layer wins");
+    assert_eq!(s.layout.min_size.height, L::Dimension::Px(9.0), "rules in no layer win over every layer");
+    assert_eq!(s.layout.min_size.width, L::Dimension::Px(3.0), "a layer without a name is a later layer of its own");
+}
+
+#[test]
+fn supports_asks_the_engine() {
+    let (mut ui, _, k) = page(
+        "@supports (display: grid) { .a { width: 10px } }
+         @supports (float: left) { .a { width: 20px } }
+         @supports not (float: left) { .a { height: 30px } }
+         @supports (display: grid) and (gap: 4px 8px) { .a { min-width: 3px } }
+         @supports (display: table) or (flex: 1) { .a { min-height: 4px } }
+         @supports (width: 2wibbles) { .a { max-width: 5px } }
+         @supports selector(a:has(> b)) { .a { max-height: 6px } }
+         @supports selector(a:nope) { .a { max-height: 7px } }",
+        "",
+        &[("box", "class: a")],
+    );
+    ui.update(400.0, 300.0);
+    let s = ui.layout(k[0]).unwrap().style.layout.clone();
+    assert_eq!((s.size.width, s.size.height), (L::Dimension::Px(10.0), L::Dimension::Px(30.0)));
+    assert_eq!((s.min_size.width, s.min_size.height), (L::Dimension::Px(3.0), L::Dimension::Px(4.0)));
+    assert_eq!((s.max_size.width, s.max_size.height), (L::Dimension::Auto, L::Dimension::Px(6.0)));
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn inherit_initial_unset_revert() {
+    let mut ui = Ui::with_threads(1);
+    ui.context_mut().add_type("link", "box", "", &[("color", Value::from("#0000ff")), ("font-size", Value::from(20)), ("width", Value::from("50px")), ("cursor", Value::from("pointer"))], Vec::new()).unwrap();
+    ui.set_stylesheet(
+        "main",
+        ".p { color: #ff0000; font-size: 30px; width: 200px; padding-left: 12px; cursor: text }
+         link { color: #00ff00; width: 70px }
+         .inherit { color: inherit; font-size: inherit; width: inherit; padding-left: inherit; cursor: inherit }
+         .initial { color: initial; width: initial; font-size: initial }
+         .unset { color: unset; width: unset }
+         .revert { color: revert; width: revert }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "class: p; display: block").unwrap();
+    let kids: Vec<NodeId> = ["inherit", "initial", "unset", "revert", ""].iter().map(|c| ui.add(Some(root), "link", &format!("class: {c}")).unwrap()).collect();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let get = |ui: &Ui, n: NodeId| {
+        let l = ui.layout(n).unwrap();
+        (l.style.text.color, l.style.text.font_size, l.style.layout.size.width)
+    };
+    assert_eq!(get(&ui, kids[4]), (0xFF00_FF00, 20.0, L::Dimension::Px(70.0)), "no keyword: the rule and the type");
+    assert_eq!(get(&ui, kids[0]), (0xFFFF_0000, 30.0, L::Dimension::Px(200.0)), "inherit: the parent's values");
+    assert_eq!(ui.layout(kids[0]).unwrap().style.layout.padding.left, L::Dimension::Px(12.0));
+    assert_eq!(ui.context().atom_name(ui.layout(kids[0]).unwrap().cursor).as_deref(), Some("text"));
+    assert_eq!(get(&ui, kids[1]), (0xFFE6_E6E6, 13.0, L::Dimension::Auto), "initial: the defaults of the base type");
+    assert_eq!(get(&ui, kids[2]), (0xFFFF_0000, 20.0, L::Dimension::Auto), "unset: inherit for color, initial for width");
+    assert_eq!(get(&ui, kids[3]), (0xFF00_00FF, 20.0, L::Dimension::Px(50.0)), "revert: the type's own defaults");
+    // the parent changes: what was inherited follows, with no change at the child
+    ui.set_style(root, "width: 120px; color: #123456").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(get(&ui, kids[0]), (0xFF12_3456, 30.0, L::Dimension::Px(120.0)));
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn container_queries_follow_the_container() {
+    let (mut ui, root, k) = page(
+        ".card { container-type: inline-size; container-name: card; height: 50px }
+         .item { width: 10px; height: 10px }
+         @container (min-width: 300px) { .item { width: 20px } }
+         @container card (width < 150px) { .item { height: 5px } }
+         @container other (min-width: 1px) { .item { height: 99px } }
+         @container (min-height: 1px) { .item { min-width: 7px } }",
+        "display: block",
+        &[("box", "class: card; width: 50%")],
+    );
+    let item = ui.add(Some(k[0]), "box", "class: item").unwrap();
+    let size = |ui: &Ui| {
+        let r = ui.layout(item).unwrap().rect;
+        (r.width, r.height)
+    };
+    ui.update(800.0, 300.0);
+    assert_eq!(size(&ui), (20.0, 10.0), "a 400 px container");
+    assert_eq!(ui.layout(item).unwrap().style.layout.min_size.width, L::Dimension::Auto, "the height of an inline-size container cannot be asked");
+    ui.update(500.0, 300.0);
+    assert_eq!(size(&ui), (10.0, 10.0), "250 px");
+    // a resize that crosses no threshold styles only the root
+    assert_eq!(ui.update(520.0, 300.0).styled, 1);
+    ui.update(200.0, 300.0);
+    assert_eq!(size(&ui), (10.0, 5.0), "100 px");
+    // the container is sized from outside: its content has no say
+    ui.set_style(k[0], "width: auto").unwrap();
+    ui.set_style(root, "display: flex; align-items: flex-start").unwrap();
+    ui.update(800.0, 300.0);
+    assert_eq!(ui.layout(k[0]).unwrap().rect.width, 0.0, "as wide as an empty box");
+    // not a container any more: the rules stop
+    ui.set_style(k[0], "width: 400px; container-type: normal").unwrap();
+    ui.update(800.0, 300.0);
+    assert_eq!(size(&ui), (10.0, 10.0));
+    // `size` containers answer for the height too
+    ui.set_style(k[0], "container: card / size").unwrap();
+    ui.update(800.0, 300.0);
+    assert_eq!(size(&ui), (20.0, 10.0));
+    assert_eq!(ui.layout(item).unwrap().style.layout.min_size.width, L::Dimension::Px(7.0));
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn pointer_events_auto_takes_the_pointer_back() {
+    let (mut ui, _, k) = page(".off { pointer-events: none; width: 100px; height: 100px } .on { pointer-events: auto; width: 50px; height: 50px }", "", &[("box", "class: off")]);
+    let on = ui.add(Some(k[0]), "box", "class: on").unwrap();
+    let plain = ui.add(Some(k[0]), "box", "width: 20px; height: 20px").unwrap();
+    let dead = ui.add(Some(k[0]), "box", "class: on; disabled: true").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.hit_test(10.0, 10.0), Some(on));
+    assert!(ui.layout(plain).unwrap().ignores_pointer && ui.layout(k[0]).unwrap().ignores_pointer);
+    assert!(ui.layout(dead).unwrap().ignores_pointer, "disabled stays off");
+    for name in ["col-resize", "zoom-in", "nwse-resize", "wait", "auto"] {
+        ui.set_style(on, &format!("cursor: {name}")).unwrap();
+    }
+    ui.set_style(on, "user-select: none").unwrap();
+}
+
+#[test]
+fn registered_custom_properties() {
+    let (mut ui, _, k) = page(
+        "@property --gap { syntax: '<length>'; inherits: false; initial-value: 4px }
+         @property --ink { syntax: '<color>'; inherits: true; initial-value: #ff0000 }
+         .a { --gap: 20px; --ink: #00ff00; width: var(--gap) }
+         .b { width: var(--gap); color: var(--ink) }",
+        "",
+        &[("box", "class: a"), ("box", "class: b")],
+    );
+    let inner = ui.add(Some(k[0]), "box", "class: b").unwrap();
+    let deep = ui.add(Some(inner), "box", "class: b").unwrap();
+    ui.update(400.0, 300.0);
+    let get = |ui: &Ui, n: NodeId| (ui.layout(n).unwrap().style.layout.size.width, ui.layout(n).unwrap().style.text.color);
+    assert_eq!(get(&ui, k[0]).0, L::Dimension::Px(20.0));
+    assert_eq!(get(&ui, k[1]), (L::Dimension::Px(4.0), 0xFFFF_0000), "the initial values, with nothing set");
+    assert_eq!(get(&ui, inner), (L::Dimension::Px(4.0), 0xFF00_FF00), "inherits: false stops at the node; inherits: true goes on");
+    assert_eq!(get(&ui, deep), (L::Dimension::Px(4.0), 0xFF00_FF00));
+    assert_eq!(ui.css_var(k[0], "--gap"), Some("20px"));
+    assert_eq!(ui.css_var(inner, "--gap"), Some("4px"));
+    // a change at the node that sets it reaches below only for the inheriting one
+    ui.remove_class(k[0], "a").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(get(&ui, deep), (L::Dimension::Px(4.0), 0xFFFF_0000));
+    let bad = ui.set_stylesheet("bad", "@property --x { syntax: '<length>'; inherits: false }").unwrap_err();
+    assert!(bad[0].message.contains("initial-value"), "{bad:?}");
+    let bad = ui.set_stylesheet("bad", "@property x { syntax: '*'; inherits: true }").unwrap_err();
+    assert!(bad[0].message.contains("custom property name"), "{bad:?}");
+}
+
+/// The generated children of `n`: (type name, text).
+fn generated_of(ui: &Ui, n: NodeId) -> Vec<(String, String)> {
+    let ctx = ui.context();
+    let children = &ctx.node(n).unwrap().children;
+    children
+        .iter()
+        .filter(|&&c| ui.is_generated(c))
+        .map(|&c| {
+            let ty = ctx.atom_name(ctx.registry().get(ctx.node(c).unwrap().ty).unwrap().name).unwrap().to_string();
+            (ty, ui.get(c, "text").unwrap().as_str().unwrap_or("").to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn before_and_after_make_generated_nodes() {
+    let (mut ui, _, k) = page(
+        ".q::before { content: \"\\201C\"; color: #ff0000 } .q::after { content: '\" ' attr(id) ' !'; font-size: 20px }
+         .tag:before { content: \"\" ; width: 8px; height: 8px; background-color: navy }
+         .off::before { content: none } .norm::after { content: normal }",
+        "flex-direction: column",
+        &[("box", "class: q; id: one"), ("box", "class: tag"), ("box", "class: off norm"), ("box", "")],
+    );
+    ui.update(400.0, 300.0);
+    assert_eq!(generated_of(&ui, k[0]), [("pseudo-before".to_string(), "\u{201C}".to_string()), ("pseudo-after".to_string(), "\" one !".to_string())]);
+    assert_eq!(generated_of(&ui, k[1]), [("pseudo-before".to_string(), String::new())], "an empty string still makes the node");
+    assert!(generated_of(&ui, k[2]).is_empty() && generated_of(&ui, k[3]).is_empty());
+    // the rule styles the generated node
+    let children = ui.context().node(k[0]).unwrap().children.clone();
+    assert_eq!(ui.layout(children[0]).unwrap().style.text.color, 0xFFFF_0000);
+    assert_eq!(ui.layout(children[1]).unwrap().style.text.font_size, 20.0);
+    let dot = ui.context().node(k[1]).unwrap().children[0];
+    let l = ui.layout(dot).unwrap();
+    assert_eq!((l.rect.width, l.rect.height, l.style.paint.background), (8.0, 8.0, 0xFF00_0080));
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn generated_nodes_follow_classes_attributes_and_states() {
+    let (mut ui, _, k) = page(
+        ".on::after { content: attr(id) } box:hover::before { content: \"hover\" } .a:empty { height: 30px } .a > :first-child { height: 7px }",
+        "flex-direction: column; align-items: flex-start",
+        &[("box", "class: a; id: x; width: 100px; min-height: 10px")],
+    );
+    let a = k[0];
+    ui.update(400.0, 300.0);
+    assert!(generated_of(&ui, a).is_empty());
+    ui.add_class(a, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(generated_of(&ui, a), [("pseudo-after".to_string(), "x".to_string())]);
+    // selectors do not count the generated node: the box is still :empty,
+    // and the node is nobody's :first-child
+    assert_eq!(ui.layout(a).unwrap().style.layout.size.height, L::Dimension::Px(30.0));
+    let g = ui.context().node(a).unwrap().children[0];
+    assert_eq!(ui.layout(g).unwrap().style.layout.size.height, L::Dimension::Auto);
+    // the text follows the attribute
+    ui.set(a, "id", "y").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(generated_of(&ui, a), [("pseudo-after".to_string(), "y".to_string())]);
+    // a state can bring one, before the others
+    ui.input(Input::PointerMove { x: 5.0, y: 5.0 });
+    ui.update(400.0, 300.0);
+    assert_eq!(generated_of(&ui, a).len(), 2);
+    assert_eq!(generated_of(&ui, a)[0], ("pseudo-before".to_string(), "hover".to_string()));
+    ui.input(Input::PointerLeave);
+    ui.remove_class(a, "on").unwrap();
+    ui.update(400.0, 300.0);
+    assert!(generated_of(&ui, a).is_empty());
+    // a child the app adds goes between the generated nodes
+    ui.add_class(a, "on").unwrap();
+    ui.update(400.0, 300.0);
+    let child = ui.add(Some(a), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.context().node(a).unwrap().children.first(), Some(&child));
+    assert_eq!(generated_of(&ui, a).len(), 1);
+    assert_eq!(ui.layout(child).unwrap().style.layout.size.height, L::Dimension::Px(7.0), "the app's child is the :first-child");
+    // without the sheet the nodes go
+    ui.set_stylesheet("main", ".a { width: 5px }").unwrap();
+    ui.update(400.0, 300.0);
+    assert!(generated_of(&ui, a).is_empty());
+}
+
+#[test]
+fn generated_nodes_in_a_text_node_stand_around_its_text() {
+    let (mut ui, _, k) = page(".t::before { content: \"[\" } .t::after { content: \"]\" }", "flex-direction: column; align-items: flex-start", &[("text", "class: t; text: mid")]);
+    ui.update(400.0, 300.0);
+    let children = ui.context().node(k[0]).unwrap().children.clone();
+    assert_eq!(children.len(), 2);
+    let x = |n| ui.layout(n).unwrap().rect.x;
+    let host = ui.layout(k[0]).unwrap();
+    let first_glyph = host.text.as_ref().unwrap().glyphs.first().unwrap().x + host.content.x;
+    assert!(x(children[0]) < first_glyph, "::before stands before the text ({} and {first_glyph})", x(children[0]));
+    assert!(x(children[1]) > first_glyph, "::after stands after it");
+}
+
+#[test]
+fn sheets_without_before_or_after_make_no_generated_work() {
+    let (mut ui, _, k) = page(".a { width: 10px }", "", &[("box", "class: a")]);
+    ui.update(400.0, 300.0);
+    assert!(!ui.frame.keep_styled && ui.frame.generated == 0 && ui.frame.styled_nodes.is_empty());
+    assert!(ui.context().registry().find(ui.context().intern("pseudo-before")).is_none(), "the types are not even made");
+    assert_eq!(ui.context().node(k[0]).unwrap().children.len(), 0);
+}
