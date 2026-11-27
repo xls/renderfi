@@ -185,8 +185,6 @@ fn bad_media_queries_skip_the_block() {
 
     let (_, e) = partial("@media (min-width: 1px), (max-width: 2px) {}");
     assert!(e[0].message.starts_with("comma-separated media queries are not supported"));
-    let (_, e) = partial("@media (min-width: 1px) { @media (max-width: 2px) {} }");
-    assert!(e[0].message.starts_with("nested @media is not supported"));
 }
 
 #[test]

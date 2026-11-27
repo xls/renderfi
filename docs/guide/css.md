@@ -102,6 +102,29 @@ input:user-invalid { border-color: #e5534b }
 [src$=".svg" i] { opacity: 0.8 }
 ```
 
+### Nesting
+
+A rule can hold rules, like in browsers (CSS Nesting). `&` is the selector of the rule around it. A nested selector without `&` is below it: `.b` means `& .b`, and `> .b` means `& > .b`.
+
+```css
+.card {
+  padding: 8px;
+  &:hover { background-color: #2a2d33 }
+  .title { font-weight: bold }
+  > .footer { opacity: 0.6 }
+  .dark & { color: white }
+  @media (max-width: 600px) { padding: 4px }
+  @supports (display: grid) { display: grid }
+}
+```
+
+- `&` counts as the most specific selector of the rule around it, as `:is()` does: in `.a, #b { .c { } }` both selectors have the specificity of `#b .c`.
+- `@media`, `@supports`, `@container` and `@layer` can be inside a rule. Declarations in them belong to the rule's own selectors.
+- Declarations after a nested rule keep their place: in `.a { color: red; .b { } color: blue }` the `blue` comes after the `.b` rule.
+- `@media` can be inside `@media`; both must hold.
+- A declaration whose value has a `{` (a custom property like `--x: { a: b }`) is read as a declaration, not as a rule.
+- Nested rules cost nothing extra when the styles are worked out: each is a plain rule after the sheet is read. Where `&` is not at the start of a parent selector with combinators (`.x &` inside `.a .b`), the rule matches through `:is()`.
+
 ### What selectors cost
 
 After a change, only the nodes that a rule can see the change from get a new style. The style index notes where the rules use each class, id, attribute and state (as Blink and WebKit do). A change then restyles:
@@ -168,7 +191,7 @@ How it works, and what differs from the web:
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
 
-**Not supported** (the rule is skipped and reported): pseudo-elements other than `::before`, `::after` and `::part()`, `:lang()`, `:dir()`, `:visited`, `:target`, escapes, CSS nesting.
+**Not supported** (the rule is skipped and reported): pseudo-elements other than `::before`, `::after` and `::part()`, `:lang()`, `:dir()`, `:visited`, `:target`, escapes.
 
 ```css bad
 .a:lang(en) { color: #ff0000 }
@@ -1395,7 +1418,6 @@ Each row says what you may write, what happens, and what to use.
 |---|---|---|
 | `::marker`, `::first-line`, `::first-letter`, `::placeholder`, `::selection` | the rule is skipped with an error | `::before`, `::after`, `::part(name)`; a real child |
 | `:lang()`, `:dir()`, `:visited`, `:target`, `:link` | the rule is skipped with an error | a class or an attribute selector |
-| nested rules (`.a { .b { } }`, `&`) | error | write the full selector |
 | `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings; `ol` markers of the HTML preset |
 | `@font-face`, `@namespace`, `@page`, `@scope` | the rule is skipped with an error | `ui.add_font` and system fonts (see [fonts](#fonts-emoji-and-other-scripts)) |
 | `@media` with `prefers-color-scheme`, `orientation`, `not`, `or`, comma lists | the block is skipped with an error | size queries; a theme stylesheet picked by the app |
@@ -1433,7 +1455,6 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```css bad
 .card::marker { color: red }
 .card:lang(en) { color: red }
-.card { .title { color: red } }
 @font-face { font-family: x }
 @media (prefers-color-scheme: dark) { .card { color: white } }
 ```
@@ -1441,7 +1462,6 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```text
 1:6: the pseudo-element '::marker' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped
 2:6: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
-3:9: expected a property name, found '.'
-4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
-5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (prefers-reduced-motion: reduce|no-preference), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'; the @media block was skipped
+3:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
+4:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (prefers-reduced-motion: reduce|no-preference), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'; the @media block was skipped
 ```
