@@ -415,6 +415,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "skins"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-bundle",
+ "rf-platform",
+ "rf-widgets",
+]
+
+[[package]]
 name = "vterm"
 version = "0.1.0"
 dependencies = [
