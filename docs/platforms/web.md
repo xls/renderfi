@@ -183,15 +183,15 @@ profile: LTO, one codegen unit, no symbols, `opt-level = "s"`; no
 | Build | What is in | `app.wasm` | gzipped |
 |---|---|---|---|
 | events probe (`web-events`) | the window backend and `rf_app::run`, no UI | 117 KB | 49 KB |
-| hello, font fetched (`web-hello --no-default-features`) | the core, PNG; one font file comes from the page (622 KB, 314 KB gzipped, kept in the browser's cache) | 1.88 MB | 0.73 MB |
-| hello (`web-hello`) | the core with the three bundled fonts, PNG | 3.72 MB | 1.67 MB |
-| game HUD (`game-hud`) | the core with the bundled fonts and animations, its own native widget | 3.84 MB | 1.71 MB |
-| showcase (`showcase`) | the core with the bundled fonts, bidi, components, the HTML preset, animations; rf-widgets `basic`, `skins`, `code-editor` | 4.64 MB | 1.98 MB |
+| hello, font fetched (`web-hello --no-default-features`) | the core, PNG; one font file comes from the page (622 KB, 314 KB gzipped, kept in the browser's cache) | 1.92 MB | 0.74 MB |
+| hello (`web-hello`) | the core with the three bundled fonts, PNG | 3.76 MB | 1.68 MB |
+| game HUD (`game-hud`) | the core with the bundled fonts and animations, its own native widget | 3.87 MB | 1.72 MB |
+| showcase (`showcase`) | the core with the bundled fonts, bidi, components, the HTML preset, animations; rf-widgets `basic`, `skins`, `code-editor` | 4.71 MB | 2.00 MB |
 
 What the numbers say:
 
 - **The bundled fonts are half of a small app**: three Noto faces, 1.85 MB
-  of data that gzip only halves. The hello app without them is 1.88 MB.
+  of data that gzip only halves. The hello app without them is 1.92 MB.
 - **The engine is about 1.6 MB of code** (0.6 MB gzipped) in the smallest
   app: `renderfi` 0.5 MB, the Rust standard library with its hash map
   0.9 MB, markup and CSS 0.2 MB, text 0.15 MB, layout 0.1 MB, PNG and
@@ -200,9 +200,11 @@ What the numbers say:
 - **The web parts are small**: rf-webgpu 15 KB, the window backend 17 KB,
   `fetch` 11 KB, the loader `renderfi.js` 20 KB as text.
 - **`opt-level = "s"` saves 17%**: the hello app is 4.48 MB with the
-  `dist` profile (`opt-level = 3`) and 3.72 MB with `web`.
+  `dist` profile (`opt-level = 3`) and 3.72 MB with `web` (measured
+  before the last merge; both grew a little since).
 - **Features count**: the showcase with every feature of renderfi and
-  rf-widgets is 5.33 MB (2.22 MB gzipped); with the ones it uses, 4.64 MB.
+  rf-widgets was 5.33 MB (2.22 MB gzipped), and 4.64 MB (1.98 MB) with
+  the ones it uses, at the same commit.
 
 `node web/tests/size.mjs out/web/<app>/app.wasm` lists the code by crate
 and the largest functions (build with `RF_WEB_PROFILE=release`, which
