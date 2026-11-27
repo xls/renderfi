@@ -45,6 +45,8 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    /// Insert: with Ctrl it copies, with Shift it pastes (Windows, Linux).
+    Insert,
     /// A function key: `F(1)` is F1.
     F(u8),
     Other(u32),
@@ -188,6 +190,8 @@ pub(crate) struct InputState {
     pub history: HashMap<NodeId, crate::edit::History>,
     /// A selection of plain text (select.rs).
     pub text_sel: Option<crate::select::TextSelection>,
+    /// The edit keys and what the UI asks of the clipboard (clipboard.rs).
+    pub clip: crate::clipboard::ClipState,
     /// The last press on a field or on text: (node, click count, time,
     /// position), for double and triple clicks.
     pub text_clicks: Option<(NodeId, u32, f64, (f32, f32))>,
@@ -296,6 +300,12 @@ impl Ui {
         match event {
             Input::PointerMove { x, y } => {
                 self.input.pointer = Some((x, y));
+                // a mouse drag in a `scroll-drag: mouse` container (scroll.rs)
+                let was = self.drag_scrolling();
+                if self.drag_scroll_move(x, y) && !was {
+                    // the drag took the press: nothing looks pressed
+                    self.set_state_chain(self.input.pressed, None, state::ACTIVE);
+                }
                 let hit = self.hit_test(x, y);
                 self.set_hovered(hit);
                 self.bar_hover(hit, x, y);
@@ -319,7 +329,14 @@ impl Ui {
                 if bar_took {
                     native_after = None;
                 } else if button == PointerButton::Primary {
-                    self.set_state_chain(self.input.pressed, hit, state::ACTIVE);
+                    // (before the text selection: a drag scroll does not select)
+                    self.drag_scroll_press(hit, x, y);
+                    let active = hit.filter(|_| !self.drag_scrolling());
+                    self.set_state_chain(self.input.pressed, active, state::ACTIVE);
+                    if let Some(a) = active {
+                        // `--press-x` and `--press-y` for the nodes an `:active` rule styles
+                        self.frame.press_point(&self.ctx, &self.input.scroll, a, x, y);
+                    }
                     self.input.pressed = hit;
                     // a press on inert content (outside a focus scope) keeps the focus
                     if hit.is_some() || self.input.scope.is_none() {
@@ -331,6 +348,9 @@ impl Ui {
                     self.edit_pointer_down(hit, x, y, mods);
                     self.split_start(hit, x, y);
                     self.input.press_pos = Some((x, y));
+                } else if button == PointerButton::Middle && self.input.clip.env.primary {
+                    // X11 and Wayland: a middle click pastes the primary selection
+                    self.paste_primary_at(hit, x, y);
                 }
                 if let Some(t) = hit.filter(|_| !bar_took) {
                     self.bubble(t, atoms::ON_PRESS, "press", (x, y), &mut actions);
@@ -353,11 +373,14 @@ impl Ui {
                     let pressed = self.input.pressed.take();
                     self.set_state_chain(pressed, None, state::ACTIVE);
                     let start = self.input.press_pos.take();
+                    // a drag scroll flings on and is not a click
+                    let scrolled = self.drag_scroll_release(true);
                     if let Some((node, name)) = self.input.drag.take() {
                         // a drag ends instead of clicking
                         let (dx, dy) = start.map_or((0.0, 0.0), |(sx, sy)| (x - sx, y - sy));
                         actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
-                    } else if let (Some(p), Some(t)) = (pressed, hit)
+                    } else if !scrolled
+                        && let (Some(p), Some(t)) = (pressed, hit)
                         && self.ctx.tree().is_ancestor(p, t)
                     {
                         // a click: released over the pressed node or one of its children
@@ -390,6 +413,12 @@ impl Ui {
             Input::Key { key: Key::Tab, pressed: true, mods } if !mods.shift && !mods.ctrl && self.tab_inserts() => actions.extend(self.edit_key(&Key::Tab, mods)),
             Input::Key { key: Key::Tab, pressed: true, mods } => self.focus_step(!mods.shift),
             Input::Key { key, pressed: true, mods } if self.input.edit.is_some() => actions.extend(self.edit_key(&key, mods)),
+            // copy selected plain text (fields and native widgets copy their own)
+            Input::Key { key, pressed: true, mods }
+                if self.input.clip.env.clipboard && self.edit_command_of(&key, mods) == Some(crate::EditCommand::Copy) && !self.frame.selected.is_empty() =>
+            {
+                self.copy_plain_text();
+            }
             Input::Key { key, pressed: true, mods } => {
                 // keys never reach inert nodes; with no focus they go to the focus scope
                 let from = self.input.focused.filter(|&f| self.takes_input(f)).or(self.input.scope);
@@ -536,6 +565,10 @@ impl Ui {
         // the arrow over a scroll container's bar (scrollbar.rs)
         if self.bar_active() {
             return atoms::DEFAULT;
+        }
+        // a hand that holds the content of a `scroll-drag: mouse` container (scroll.rs)
+        if self.drag_scrolling() {
+            return atoms::GRABBING;
         }
         // a native widget (native.rs) may choose the cursor by position
         if let Some(c) = self.native_cursor() {
@@ -801,15 +834,16 @@ impl Ui {
         self.frame.invalidate_states(&self.ctx, index, &self.input.states, changed, bit);
     }
 
+    /// `node` is a `splitter`.
+    pub(crate) fn is_splitter(&self, node: NodeId) -> bool {
+        let ty = self.ctx.registry().find(atoms::SPLITTER);
+        matches!((self.ctx.node(node), ty), (Some(n), Some(t)) if self.ctx.registry().is_a(n.ty, t))
+    }
+
     /// Start dragging when the pointer goes down on a splitter.
     fn split_start(&mut self, hit: Option<NodeId>, x: f32, y: f32) {
         self.input.split = None;
-        let Some(sp) = hit else { return };
-        let ty = self.ctx.registry().find(atoms::SPLITTER);
-        let is_splitter = matches!((self.ctx.node(sp), ty), (Some(n), Some(t)) if self.ctx.registry().is_a(n.ty, t));
-        if !is_splitter {
-            return;
-        }
+        let Some(sp) = hit.filter(|&h| self.is_splitter(h)) else { return };
         let Some(Value::String(id)) = self.ctx.get_set(sp, atoms::RESIZES).cloned() else { return };
         let Some(target) = self.ctx.find_by_id(&id) else { return };
         let Some(l) = self.frame.layout(target) else { return };
@@ -879,7 +913,7 @@ impl Ui {
             return;
         }
         // text selection and splitters own their drags
-        let busy = self.input.split.is_some() || self.input.edit.is_some_and(|e| e.dragging) || self.input.text_sel.is_some_and(|s| s.dragging);
+        let busy = self.input.split.is_some() || self.input.edit.is_some_and(|e| e.dragging) || self.input.text_sel.is_some_and(|s| s.dragging) || self.drag_scrolling();
         if busy || dx.hypot(dy) < DRAG_THRESHOLD {
             return;
         }
@@ -897,6 +931,7 @@ impl Ui {
     /// `Input::PointerCancel`: forget the press and its drags.
     fn pointer_cancel(&mut self, out: &mut Vec<Action>) {
         self.edit_pointer_up();
+        self.drag_scroll_release(false);
         self.input.split = None;
         let pressed = self.input.pressed.take();
         self.set_state_chain(pressed, None, state::ACTIVE);

@@ -46,7 +46,9 @@ impl WindowUi for Stage {
         self.show.frame(&mut self.ui)
     }
     fn timeout(&self) -> Option<Duration> {
-        self.show.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)))
+        let wake = self.show.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)));
+        // the frame rate line says "idle" once frames stopped
+        [wake, self.show.idle_in(Instant::now())].into_iter().flatten().min()
     }
 }
 
@@ -133,9 +135,6 @@ impl rf_app::App for App {
         show.take(ui, actions);
         for effect in show.take_effects() {
             match effect {
-                Effect::Copy(text) => win.window.set_clipboard(&text),
-                // the text comes back as Event::Clipboard; AppWindow gives it to the editor
-                Effect::Paste => win.window.request_clipboard(),
                 Effect::Profiler => {
                     // (the web build has no developer tools)
                     #[cfg(not(target_arch = "wasm32"))]

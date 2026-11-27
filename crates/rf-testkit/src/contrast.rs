@@ -312,15 +312,18 @@ mod tests {
         assert_eq!(bad(&page("", &format!(r#"<box style="{cover}"/>"#))), []);
     }
 
-    /// A sharp shadow behind a text (a focus ring drawn as a filled box) is
-    /// part of the background.
+    /// A sharp shadow behind a text is part of the background. (A shadow
+    /// shows only outside its box, as in CSS: the text here sits below
+    /// the box, on its shadow.)
     #[test]
     fn a_shadow_behind_a_text_counts() {
         let mut ui = Ui::with_threads(1);
         let root = ui
             .load_markup(
                 r##"<box style="width: 400; height: 200; background-color: #202020">
-                     <box style="width: 120; height: 40; box-shadow: 0 2px 0 4px #ffffff"><text style="color: #f5f5f5">Label</text></box>
+                     <box style="width: 120; height: 40; background-color: #202020; box-shadow: 0 30px 0 4px #ffffff">
+                       <text style="position: absolute; left: 4; top: 44; color: #f5f5f5">Label</text>
+                     </box>
                    </box>"##,
             )
             .unwrap();

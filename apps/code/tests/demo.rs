@@ -7,21 +7,23 @@ mod demo;
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
-use renderfi::{Action, Key, Ui};
+use renderfi::{Action, ClipboardRequest, Key, Ui};
 use rf_testkit::{Driver, TestApp, css, text};
 use rf_widgets::code;
 
 /// The demo's logic as a test driver; clipboard requests are kept.
 struct App {
     demo: Option<demo::Demo>,
-    effects: Vec<demo::Effect>,
+    clipboard: Vec<ClipboardRequest>,
 }
 
 impl Driver for App {
     fn handle(&mut self, ui: &mut Ui, action: &Action) {
         if let Some(d) = &mut self.demo {
-            self.effects.extend(d.handle(ui, action));
+            d.handle(ui, action);
         }
+        // (a window would serve these: rf-app's ClipboardHost)
+        self.clipboard.extend(ui.take_clipboard_requests());
     }
 
     fn frame(&mut self, ui: &mut Ui) -> bool {
@@ -33,7 +35,7 @@ fn open() -> TestApp<App> {
     let mut ui = Ui::with_threads(1);
     ui.set_assets(renderfi::BundleAssets::new(ASSETS));
     let d = demo::load(&mut ui);
-    let mut t = TestApp::new(ui, App { demo: Some(d), effects: Vec::new() }, (1100.0, 700.0));
+    let mut t = TestApp::new(ui, App { demo: Some(d), clipboard: Vec::new() }, (1100.0, 700.0));
     t.frame();
     t
 }
@@ -60,10 +62,10 @@ fn open_files_type_find_and_complete() {
     // the linter found the TODO
     let problems = code::with_doc(&mut t.ui, ed, |d| d.diagnostics.len()).unwrap();
     assert!(problems >= 1);
-    // Ctrl+C asks the window to set the clipboard
+    // Ctrl+C asks the window to set the clipboard (no app code)
     code::set_selections(&mut t.ui, ed, &[(0, 3)]);
     t.press("Ctrl+C");
-    assert_eq!(t.app.effects.last(), Some(&demo::Effect::Copy("//!".into())));
+    assert_eq!(t.app.clipboard.last(), Some(&ClipboardRequest::Set { primary: false, clip: renderfi::Clip { text: "//!".into(), html: None } }));
     // find: Ctrl+F opens the bar with the selected text
     let at = code::with_doc(&mut t.ui, ed, |d| d.search_text("spawn", 0)).unwrap().unwrap();
     code::set_selections(&mut t.ui, ed, &[(at, at + 5)]);
@@ -107,7 +109,7 @@ fn folder(name: &str) -> std::path::PathBuf {
 fn open_folder(dir: &std::path::Path, config: rf_lsp::Config) -> TestApp<App> {
     let mut ui = Ui::with_threads(1);
     let d = demo::load_folder(&mut ui, dir, config);
-    let mut t = TestApp::new(ui, App { demo: Some(d), effects: Vec::new() }, (1100.0, 700.0));
+    let mut t = TestApp::new(ui, App { demo: Some(d), clipboard: Vec::new() }, (1100.0, 700.0));
     wait_real(&mut t, "the file list", |t| t.count(&text("a.rs").within(css(".files"))) == 1);
     assert_eq!(t.count(&text("skip.rs")), 0, "build folders are left out");
     t

@@ -1,0 +1,168 @@
+//! Layout glides (`transition: layout ...`, animate.rs): a node that the
+//! layout moves is drawn at its old place and glides to the new one, by
+//! paint only.
+
+use crate::kept_tests::check;
+use crate::*;
+use rf_render::{Cmd, Fill};
+
+const CSS: &str = "
+    .row { flex-direction: row; width: 300; height: 100; align-items: flex-start }
+    .item { width: 40; height: 20; flex-shrink: 0 }
+    .dot { width: 4; height: 4; margin: 2 }
+    .glide { transition: layout 100ms linear }
+    .late { transition: layout 100ms linear 50ms }
+    .gone { display: none }
+";
+
+const RED: u32 = 0xFFFF_0000;
+const GREEN: u32 = 0xFF00_FF00;
+const BLUE: u32 = 0xFF00_00FF;
+const WHITE: u32 = 0xFFFF_FFFF;
+
+/// A row of three items (red, green, blue); the green one holds a white
+/// dot. `class` goes on the green item and the dot.
+fn row(class: &str) -> (Ui, [NodeId; 4]) {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("glide", CSS).unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    ui.set(root, "class", "row").unwrap();
+    let mut item = |parent: NodeId, color: &str, class: &str| {
+        let n = ui.add(Some(parent), "box", &format!("background-color: {color}")).unwrap();
+        ui.set(n, "class", class).unwrap();
+        n
+    };
+    let a = item(root, "#ff0000", "item");
+    let b = item(root, "#00ff00", &format!("item {class}"));
+    let c = item(root, "#0000ff", "item");
+    let dot = item(b, "#ffffff", &format!("dot {class}"));
+    ui.set_root(root).unwrap();
+    // small pieces: the kept list is checked against a flat one at its edges
+    ui.frame.keep_from(2);
+    (ui, [a, b, c, dot])
+}
+
+/// Update at time `t` and check that the kept list equals a flat one.
+fn at(ui: &mut Ui, t: f64) {
+    ui.set_time(t);
+    ui.update(400.0, 300.0);
+    check(ui, &format!("at {t}"));
+}
+
+/// Where the box with this background color is drawn (its left edge).
+fn drawn_x(ui: &mut Ui, color: u32) -> f32 {
+    let list = ui.display_list().flatten();
+    list.cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Rect { rect, fill: Fill::Solid(f), .. } if *f == color => Some(rect.x),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no box of color {color:08x}"))
+}
+
+#[track_caller]
+fn near(got: f32, want: f32) {
+    assert!((got - want).abs() < 0.01, "drawn at {got}, want {want}");
+}
+
+#[test]
+fn a_node_glides_from_its_old_place_to_the_new_one() {
+    let (mut ui, [a, b, _, dot]) = row("glide");
+    at(&mut ui, 0.0);
+    at(&mut ui, 0.5);
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    assert!(!ui.is_animating());
+
+    // the red item goes: the green one has its new place at once, but is
+    // drawn at the old one
+    ui.toggle_class(a, "gone").unwrap();
+    at(&mut ui, 1.0);
+    assert_eq!(ui.layout(b).unwrap().rect.x, 0.0, "the layout is done once, at the new place");
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    // the dot goes with its parent; its own place in the parent did not change
+    near(drawn_x(&mut ui, WHITE), 42.0);
+    assert!(ui.is_animating());
+    let blue = drawn_x(&mut ui, BLUE);
+    near(blue, 40.0);
+
+    // it glides: paint only, nothing is laid out
+    at(&mut ui, 1.05);
+    near(drawn_x(&mut ui, GREEN), 20.0);
+    near(drawn_x(&mut ui, WHITE), 22.0);
+    assert!(!ui.stats().relayout, "a glide never lays out");
+    near(drawn_x(&mut ui, BLUE), 40.0);
+
+    // it lands exactly, and stops
+    at(&mut ui, 1.1);
+    near(drawn_x(&mut ui, GREEN), 0.0);
+    near(drawn_x(&mut ui, WHITE), 2.0);
+    at(&mut ui, 1.2);
+    near(drawn_x(&mut ui, GREEN), 0.0);
+    assert!(!ui.is_animating());
+    assert!(ui.layout(dot).is_some());
+}
+
+#[test]
+fn a_move_during_a_glide_goes_on_from_where_the_node_is_drawn() {
+    let (mut ui, [a, ..]) = row("late");
+    at(&mut ui, 0.0);
+    ui.toggle_class(a, "gone").unwrap();
+    at(&mut ui, 1.0);
+    // the delay: it waits at its old place
+    at(&mut ui, 1.05);
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    at(&mut ui, 1.1);
+    near(drawn_x(&mut ui, GREEN), 20.0);
+
+    // the red item comes back half way: the green one turns around from
+    // where it is drawn, with no second delay
+    ui.toggle_class(a, "gone").unwrap();
+    at(&mut ui, 1.1);
+    near(drawn_x(&mut ui, GREEN), 20.0);
+    // (the red item had no size: it does not glide in from anywhere)
+    near(drawn_x(&mut ui, RED), 0.0);
+    at(&mut ui, 1.15);
+    near(drawn_x(&mut ui, GREEN), 30.0);
+    at(&mut ui, 1.2);
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    at(&mut ui, 1.3);
+    assert!(!ui.is_animating());
+    near(drawn_x(&mut ui, GREEN), 40.0);
+}
+
+#[test]
+fn without_the_transition_or_with_reduced_motion_a_node_jumps() {
+    for reduced in [false, true] {
+        let (mut ui, [a, ..]) = row(if reduced { "glide" } else { "" });
+        ui.set_reduced_motion(reduced);
+        at(&mut ui, 0.0);
+        ui.toggle_class(a, "gone").unwrap();
+        at(&mut ui, 1.0);
+        near(drawn_x(&mut ui, GREEN), 0.0);
+        assert!(!ui.is_animating(), "reduced motion: {reduced}");
+    }
+}
+
+#[test]
+fn a_glide_stops_when_the_transition_goes() {
+    let (mut ui, [a, b, ..]) = row("glide");
+    at(&mut ui, 0.0);
+    ui.toggle_class(a, "gone").unwrap();
+    at(&mut ui, 1.0);
+    at(&mut ui, 1.05);
+    near(drawn_x(&mut ui, GREEN), 20.0);
+    ui.set(b, "class", "item").unwrap();
+    at(&mut ui, 1.06);
+    near(drawn_x(&mut ui, GREEN), 0.0);
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn layout_is_not_part_of_all_and_reads_with_others() {
+    let mut e = Vec::new();
+    let t = crate::animate::parse("opacity 1s, layout 250ms ease 20ms", &mut e);
+    assert!(e.is_empty(), "{e:?}");
+    assert!(crate::animate::layout_glide(&t).is_some());
+    assert!(crate::animate::layout_glide(&crate::animate::parse("all 1s", &mut e)).is_none());
+}

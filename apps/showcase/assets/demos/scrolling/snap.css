@@ -1,8 +1,10 @@
 /* A carousel with scroll snapping: the strip always comes to rest with a
-   slide in the middle. The buttons glide there (scroll-behavior: smooth,
-   the app calls Ui::scroll_into_view). */
+   slide in the middle. scroll-drag: mouse lets a mouse drag it, and it
+   flings on when you let go. The buttons glide there (scroll-behavior:
+   smooth, the app calls Ui::scroll_into_view). */
 .s-snap .strip { width: 520; height: 200; overflow: scroll; gap: 16; padding: 0 110;
                  scroll-snap-type: x mandatory; scroll-behavior: smooth; overscroll-behavior: contain;
+                 scroll-drag: mouse; cursor: grab;
                  border-radius: 10; background-color: var(--panel) }
 .s-snap .slide { width: 300; height: 170; margin: 15 0; flex-shrink: 0; border-radius: 10;
                  scroll-snap-align: center; align-items: center; justify-content: center }

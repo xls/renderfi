@@ -10,3 +10,9 @@
 .k-iter .c { animation: k-iter-go 1.5s ease-in-out 2 forwards }
 .k-iter .d { animation: k-iter-go 1.5s ease-in-out 3 }
 @keyframes k-iter-go { from { left: 0% } to { left: calc(100% - 22px) } }
+@keyframes k-iter-fade { from { opacity: 1 } to { opacity: 0.15 } }
+/* with reduced motion the blocks fade in place: the counts and the
+   directions still show */
+@media (prefers-reduced-motion: reduce) {
+  .k-iter .block { animation-name: k-iter-fade }
+}

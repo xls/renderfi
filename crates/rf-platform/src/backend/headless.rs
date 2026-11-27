@@ -762,7 +762,11 @@ mod tests {
             seq = Some(got[0].seq);
             w.frame_presented();
         }
-        // The animation ends: the last frame passes, nothing is asked.
+        // The animation ends. The last frame was the request for one more
+        // (the request comes first): that frame event comes, the app
+        // draws nothing for it, and then nothing is asked.
+        ready.send(()).unwrap();
+        assert_eq!(frames(&p.wait_events(None)).len(), 1, "the frame that the last frame asked for");
         ready.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(10));
         assert!(p.wait_events(Some(Duration::from_millis(1))).is_empty(), "nobody asked: no frame event");
@@ -775,6 +779,75 @@ mod tests {
         });
         assert!(p.wait_events(None).is_empty(), "woken, with no event");
         assert!(w.request_frame().is_some(), "a frame at once after the wake-up");
+        drop(ready);
+        display.join().unwrap();
+    }
+
+    /// The bug "animations at half the display rate" (macOS): the app's
+    /// request for the next frame came after the next display frame, that
+    /// display frame found nobody waiting, and the frame after it was the
+    /// next one served. A frame shown during a run now is the request for
+    /// the next display frame, so every display frame gives a frame event,
+    /// however late the app asks. A request that comes just after a
+    /// display frame (the grace) is answered at once. An idle app gets no
+    /// frame events.
+    #[test]
+    fn an_animation_gets_a_frame_event_at_every_display_frame() {
+        let i = Duration::from_millis(10);
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 320, 200);
+        p.set_virtual_clock(i);
+        p.wait_events(None);
+        // The display ticks on another thread at a steady pace while the
+        // loop sleeps, with no timeout and no input; the app's work is a
+        // small part of a display frame.
+        let ticker = p.display_ticker().expect("the headless backend has a display");
+        let (ready, asked) = std::sync::mpsc::channel::<()>();
+        let display = std::thread::spawn(move || {
+            while asked.recv().is_ok() {
+                std::thread::sleep(Duration::from_millis(1)); // (the loop is asleep by now)
+                ticker.tick(i);
+            }
+        });
+        // the first frame of the animation, at once, and the request for the next
+        assert!(w.request_frame().is_some());
+        w.frame_presented();
+        assert!(w.request_frame().is_none());
+        let ticks = 30;
+        let mut served = 0;
+        for _ in 0..ticks {
+            ready.send(()).unwrap();
+            // (a time limit: a display frame that serves nothing must not hang the test)
+            let got = frames(&p.wait_events(Some(Duration::from_millis(500))));
+            assert!(got.len() <= 1, "never a burst: {got:?}");
+            if got.len() == 1 {
+                served += 1;
+                // the app draws and shows its frame; it asks for the next
+                // one only in its next turn, after the next display frame
+                w.frame_presented();
+            }
+        }
+        assert_eq!(served, ticks, "one frame per display frame, not every other one");
+        // The app is slow with one frame: the display frame passes before
+        // it is shown, and its request comes just after. The grace covers
+        // it: it is answered at once, for the display frame that started.
+        ready.send(()).unwrap();
+        assert_eq!(frames(&p.wait_events(None)).len(), 1);
+        ready.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(frames(&p.wait_events(Some(Duration::from_millis(1)))).is_empty(), "nothing was shown or asked");
+        assert!(w.request_frame().is_some(), "the late request is answered at once");
+        w.frame_presented();
+        // the run goes on
+        ready.send(()).unwrap();
+        assert_eq!(frames(&p.wait_events(None)).len(), 1);
+        // Idle: the app takes the last frame event and shows nothing.
+        // Display frames pass and none is served.
+        for n in 0..10 {
+            ready.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(3));
+            assert!(frames(&p.wait_events(Some(Duration::from_millis(1)))).is_empty(), "idle display frame {n}: no frame event");
+        }
         drop(ready);
         display.join().unwrap();
     }

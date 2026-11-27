@@ -132,6 +132,7 @@ dependencies = [
  "rf-util",
  "rf-vulkan",
  "rf-webgpu",
+ "rf-widgets",
 ]
 
 [[package]]

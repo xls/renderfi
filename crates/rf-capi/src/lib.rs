@@ -1628,6 +1628,7 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
             RF_KEY_END => Key::End,
             RF_KEY_PAGE_UP => Key::PageUp,
             RF_KEY_PAGE_DOWN => Key::PageDown,
+            RF_KEY_INSERT => Key::Insert,
             RF_KEY_FUNCTION => Key::F(u8::try_from(e.character).ok()?),
             other => Key::Other(other as u32),
         })
@@ -1861,6 +1862,17 @@ pub unsafe extern "C" fn rfSetTextContrast(context: RfContext, contrast: f32) ->
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetClipboardKeys(context: RfContext, enabled: RfBool32) -> RfResult {
+    guard(|| match unsafe { owner_ui(context) } {
+        Ok((_, ui)) => {
+            ui.set_clipboard_keys(enabled != 0);
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    })
+}
+
 fn mods_to_c(m: &Modifiers) -> RfModifierFlags {
     (m.shift as u32 * RF_MODIFIER_SHIFT_BIT) | (m.ctrl as u32 * RF_MODIFIER_CTRL_BIT) | (m.alt as u32 * RF_MODIFIER_ALT_BIT) | (m.logo as u32 * RF_MODIFIER_LOGO_BIT)
 }
@@ -1881,6 +1893,7 @@ fn key_to_c(k: &Key) -> RfKey {
         Key::End => RF_KEY_END,
         Key::PageUp => RF_KEY_PAGE_UP,
         Key::PageDown => RF_KEY_PAGE_DOWN,
+        Key::Insert => RF_KEY_INSERT,
         Key::F(_) => RF_KEY_FUNCTION,
         Key::Other(_) => RF_KEY_UNKNOWN,
     }

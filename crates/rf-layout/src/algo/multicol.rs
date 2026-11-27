@@ -272,7 +272,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         if inp.mode == Mode::Layout {
             // (a child that left the flow is no longer broken)
             self.frags.extend(abs.iter().chain(&hidden).map(|&c| (c, Vec::new())));
-            out.content = self.finish(ext, abs, hidden, out.size, bx);
+            out.content = self.finish(ext, abs, hidden, out.size, bx, None);
         }
         out
     }

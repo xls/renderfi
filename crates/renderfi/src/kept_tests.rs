@@ -21,6 +21,7 @@ const MORE_CSS: &str = "
     .turned { transform: rotate(8deg) }
     .moved { transform: translate(5px, 3.5px) }
     .small { transform: scale(0.8) }
+    .glide { transition: layout 300ms linear, opacity 200ms linear }
     .soft { transition: opacity 200ms linear, background-color 300ms linear, transform 250ms linear }
     .dim { opacity: 0.4; background-color: #503020 }
     .scroller { overflow: scroll; height: 70; flex-shrink: 0 }
@@ -30,7 +31,7 @@ const MORE_CSS: &str = "
     image { width: 24; height: 24 }
 ";
 
-const MORE_CLASSES: &[&str] = &["turning", "pulsing", "sliding", "turned", "moved", "small", "soft", "dim", "scroller", "tall", "shadow"];
+const MORE_CLASSES: &[&str] = &["turning", "pulsing", "sliding", "turned", "moved", "small", "glide", "soft", "dim", "scroller", "tall", "shadow"];
 
 /// A native widget that draws a counter. A press adds one and asks for a
 /// repaint; while the counter is odd it also asks for frames and counts
@@ -102,7 +103,7 @@ fn step(r: &mut Rng, ui: &mut Ui, st: &mut State) {
     let none = Modifiers::default();
     match r.below(40) {
         // the tree, styles, text, hover, the window size
-        0..=13 => change(r, &mut [ui], &mut st.size),
+        0..=13 => drop(change(r, &mut [ui], &mut st.size)),
         14..=16 => drop(ui.toggle_class(n, r.pick(MORE_CLASSES))),
         // scrolling: an offset set from code, and the wheel over a point
         17 | 18 => ui.set_scroll_offset(n, r.below(40) as f32, r.below(120) as f32 * 0.5),
@@ -165,7 +166,7 @@ fn step(r: &mut Rng, ui: &mut Ui, st: &mut State) {
 }
 
 #[track_caller]
-fn check(ui: &mut Ui, what: &str) {
+pub(crate) fn check(ui: &mut Ui, what: &str) {
     // (making a list can scroll the caret into view, which asks for one
     // more list: go on until that has settled)
     for _ in 0..4 {

@@ -1106,6 +1106,9 @@ impl rf_tool::Tool for Profiler {
     fn insert_text(&mut self, _app: &mut Ui, text: &str) {
         Profiler::insert_text(self, text)
     }
+    fn take_clipboard_requests(&mut self) -> Vec<renderfi::ClipboardRequest> {
+        self.own.as_mut().map(Ui::take_clipboard_requests).unwrap_or_default()
+    }
     fn event(&mut self, app: &mut Ui, input: &Input) -> bool {
         Profiler::event(self, app, input)
     }

@@ -36,6 +36,20 @@
 //!   limit by going a little later each frame; the one frame that then
 //!   comes too late tells where the limit is, and the clock stays on the
 //!   safe side of it. `RF_FRAME_CLOCK=early` turns this off.
+//! - **The request comes first.** While frame events come one per display
+//!   frame (a run: an animation), a frame that the app shows is also its
+//!   request for the next display frame ([`DisplayClock::commit`]). So
+//!   the next display frame always finds a request, even when the app
+//!   asks a little late (after that display frame) or not at all. A run
+//!   ends at the first display frame after a frame event that the app did
+//!   not answer with a frame (nothing animates any more): it gets that one
+//!   frame event, draws nothing, and is idle.
+//! - **A short grace.** A display frame that finds no request during a
+//!   run does not make the window idle at once. For [`grace`] after the
+//!   last frame event the source that drives the clock keeps running
+//!   ([`DisplayClock::holds`]: a display link is not paused), and a
+//!   request that comes then is answered at once, for the display frame
+//!   that just started (it is counted: `FrameCounts::late_requests`).
 
 // The web backend uses a part of the clock: a browser tells no refresh rate.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -60,6 +74,26 @@ pub const STALLED: Duration = Duration::from_millis(250);
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn frame_interval(hz: u32) -> Duration {
     if (24..=1000).contains(&hz) { Duration::from_nanos(1_000_000_000 / hz as u64) } else { DEFAULT_FRAME_INTERVAL }
+}
+
+/// How long a run of frame events goes on without a request (see the
+/// module text): three display frames, and at least 50 ms.
+pub fn grace(interval: Duration) -> Duration {
+    (interval * 3).max(Duration::from_millis(50))
+}
+
+/// Counts of the clock for the logs (`RF_PLATFORM_LOG`), since the last
+/// [`DisplayClock::take_counts`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub struct FrameCounts {
+    /// Display frames the clock was told about ([`DisplayClock::display_frame`]).
+    pub display_frames: u32,
+    /// Frame events given for a display frame.
+    pub served: u32,
+    /// Requests that came after the display frame they were meant for
+    /// (during a run): answered at once.
+    pub late_requests: u32,
 }
 
 /// What the clock knows about one frame of the app: kept by the backend
@@ -131,13 +165,19 @@ pub struct DisplayClock {
     in_flight: Option<Instant>,
     /// The number of the last frame time handed out.
     seq: u64,
+    /// When the last frame event of a run was given (see the module
+    /// text): a run goes on until [`grace`] after it.
+    served_at: Option<Instant>,
+    /// A display frame of the run found no request.
+    missed: bool,
+    counts: FrameCounts,
 }
 
 impl DisplayClock {
     /// A clock that the display drives (`FrameSource::Display`), a timer
     /// (`FrameSource::Timer`) or a test (`FrameSource::Virtual`).
     pub fn new(interval: Duration, source: FrameSource) -> DisplayClock {
-        DisplayClock { interval: sane(interval), source, phase: None, variable: false, lead: sane(interval) / 2, frame: None, pending: None, reports: false, delay: Duration::ZERO, too_late: None, suspect: None, work: Duration::ZERO, in_time: 0, late: late_frames_allowed(), requested: false, in_flight: None, seq: 0 }
+        DisplayClock { interval: sane(interval), source, phase: None, variable: false, lead: sane(interval) / 2, frame: None, pending: None, reports: false, delay: Duration::ZERO, too_late: None, suspect: None, work: Duration::ZERO, in_time: 0, late: late_frames_allowed(), requested: false, in_flight: None, seq: 0, served_at: None, missed: false, counts: FrameCounts::default() }
     }
 
     pub fn interval(&self) -> Duration {
@@ -166,9 +206,36 @@ impl DisplayClock {
     }
 
     /// True while the app waits for a frame event.
-    #[cfg(test)]
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     pub fn is_requested(&self) -> bool {
         self.requested
+    }
+
+    /// True while frame events come one per display frame: the last one
+    /// was given less than [`grace`] ago.
+    fn in_run(&self, now: Instant) -> bool {
+        self.served_at.is_some_and(|t| now.saturating_duration_since(t) <= grace(self.interval))
+    }
+
+    /// True while what drives the clock must keep running: the app waits
+    /// for a frame event, or a run goes on (see the module text). A
+    /// display link is paused only when this is false.
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    pub fn holds(&self, now: Instant) -> bool {
+        self.requested || self.pending.is_some() || self.in_run(now)
+    }
+
+    /// The counts since the last call (for the logs).
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    pub fn take_counts(&mut self) -> FrameCounts {
+        std::mem::take(&mut self.counts)
+    }
+
+    /// A frame event is given now.
+    fn serve(&mut self, now: Instant) {
+        self.served_at = Some(now);
+        self.missed = false;
+        self.counts.served = self.counts.served.saturating_add(1);
     }
 
     /// The app wants to draw. `Some`: draw now, for this time. `None`: a
@@ -187,6 +254,14 @@ impl DisplayClock {
             // has a reason to draw at once)
             self.requested = false;
             self.pending = None;
+            if self.in_run(now) {
+                // a display frame passed without a request: the grace
+                // covers this one, and the run goes on
+                if std::mem::take(&mut self.missed) {
+                    self.counts.late_requests = self.counts.late_requests.saturating_add(1);
+                }
+                self.served_at = Some(now);
+            }
             return Some(self.start(now, now, false));
         }
         self.requested = true;
@@ -203,6 +278,11 @@ impl DisplayClock {
     /// [`DisplayClock::shown`].
     pub fn commit(&mut self, now: Instant) -> FrameRecord {
         self.in_flight = Some(now);
+        // During a run, a frame is also the request for the next display
+        // frame: the request comes first (see the module text).
+        if self.in_run(now) {
+            self.requested = true;
+        }
         // (a frame that the app drew without asking starts and ends now)
         let recent = self.frame.filter(|f| now.saturating_duration_since(f.tick) < self.interval * 4);
         let mut record = recent.unwrap_or(FrameRecord { tick: now, start: now, target: now + self.interval, delayed: false, committed: now });
@@ -223,7 +303,13 @@ impl DisplayClock {
     /// [`DisplayClock::poll`] for it.
     pub fn display_frame(&mut self, now: Instant) -> Option<FrameTime> {
         self.in_flight = None;
-        if !self.requested || self.pending.is_some() {
+        self.counts.display_frames = self.counts.display_frames.saturating_add(1);
+        if !self.requested {
+            // nobody waits: during a run, the grace starts
+            self.missed |= self.in_run(now);
+            return None;
+        }
+        if self.pending.is_some() {
             return None;
         }
         let time = self.predict(now);
@@ -234,6 +320,7 @@ impl DisplayClock {
             self.frame = Some(FrameRecord { tick: now, start, target: time.present, delayed: true, committed: start });
             return None;
         }
+        self.serve(now);
         self.requested = false;
         self.frame = Some(FrameRecord { tick: now, start: now, target: time.present, delayed: false, committed: now });
         Some(time)
@@ -361,6 +448,7 @@ impl DisplayClock {
             if let Some(f) = &mut self.frame {
                 f.start = now;
             }
+            self.serve(now);
             return Some(time);
         }
         if self.deadline().is_some_and(|d| now >= d) { self.display_frame(now) } else { None }
@@ -470,14 +558,76 @@ mod tests {
         assert_eq!(next.present, t0 + ms(20));
         // one event per request
         assert!(c.display_frame(t0 + ms(20)).is_none());
-        // the display's frame came before the request: no waiting
+        // a frame shown during the run is the request for the next
+        // display frame: the request comes first
         c.presented(t0 + ms(21));
-        assert!(c.display_frame(t0 + ms(30)).is_none());
-        assert!(c.request(t0 + ms(31)).is_some());
+        assert!(c.is_requested());
+        assert!(c.display_frame(t0 + ms(30)).is_some());
+        // the app shows nothing for that one: the run ends after the grace
+        assert!(c.display_frame(t0 + ms(40)).is_none());
+        assert!(c.holds(t0 + ms(40)), "the grace");
+        assert!(!c.holds(t0 + ms(30) + grace(I) + ms(1)), "idle");
+        // after the run, the display's frame came before the request: no waiting
+        c.presented(t0 + ms(121));
+        assert!(!c.is_requested());
+        assert!(c.display_frame(t0 + ms(130)).is_none());
+        assert!(c.request(t0 + ms(131)).is_some());
         // a window with a new size draws at once
-        c.presented(t0 + ms(32));
+        c.presented(t0 + ms(132));
         c.reset();
-        assert!(c.request(t0 + ms(33)).is_some());
+        assert!(c.request(t0 + ms(133)).is_some());
+    }
+
+    /// The bug "half the display rate": an animating app whose request for
+    /// the next frame comes a little after the display frame. Without the
+    /// rule "the request comes first" that display frame finds nobody, the
+    /// app gets no frame event for it and waits for the one after: one
+    /// frame per two display frames.
+    #[test]
+    fn a_run_serves_every_display_frame_even_when_the_request_is_late() {
+        let t0 = Instant::now();
+        let mut c = DisplayClock::new(I, FrameSource::Display);
+        c.feedback(t0, Some(I), Some(0));
+        // a run starts: the app asks while a frame is on its way
+        assert!(c.request(t0 + ms(1)).is_some());
+        c.presented(t0 + ms(2));
+        assert!(c.request(t0 + ms(3)).is_none());
+        let mut served = 0;
+        for n in 1..=60u32 {
+            let tick = t0 + I * n;
+            // the frame event of this display frame
+            if c.display_frame(tick).is_some() {
+                served += 1;
+            }
+            // the app draws for 1 ms and shows its frame ...
+            c.presented(tick + ms(1));
+            // ... and asks for the next one only after the next display frame
+            // (here: it never asks; its frame is its request)
+        }
+        assert_eq!(served, 60, "one frame event per display frame");
+        let counts = c.take_counts();
+        assert_eq!((counts.display_frames, counts.served, counts.late_requests), (60, 60, 0));
+        // the frame of the last display frame asked for the next one
+        assert!(c.display_frame(t0 + I * 61).is_some());
+        // the app is slow with this one: nothing is shown before the next
+        // display frame, and the request comes just after it. The grace
+        // covers it: it is answered at once, for the display frame that
+        // just started.
+        let tick = t0 + I * 62;
+        assert!(c.display_frame(tick).is_none());
+        assert!(c.holds(tick + ms(1)), "the source keeps running");
+        assert!(c.request(tick + ms(1)).is_some(), "at once");
+        c.presented(tick + ms(2));
+        assert!(c.display_frame(t0 + I * 63).is_some(), "the run goes on");
+        let counts = c.take_counts();
+        assert_eq!((counts.display_frames, counts.served, counts.late_requests), (3, 2, 1));
+        // nothing animates any more: no frame, no request. The grace,
+        // then idle: no frame events, and the source may stop.
+        for n in 64..84u32 {
+            assert!(c.display_frame(t0 + I * n).is_none());
+            assert_eq!(c.holds(t0 + I * n), I * (n - 63) <= grace(I), "display frame {n}");
+        }
+        assert_eq!(c.take_counts().served, 0);
     }
 
     #[test]

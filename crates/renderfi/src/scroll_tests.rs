@@ -455,3 +455,166 @@ fn into_view_knows_sticky_and_fixed_nodes() {
     ui.scroll_into_view(pin, ScrollIntoView { block: ScrollAlign::Start, ..Default::default() });
     assert_eq!(ui.scroll_offset(l), (0.0, 300.0));
 }
+
+// ---- scroll-drag: mouse ----------------------------------------------------
+
+fn press(ui: &mut Ui, t: f64, x: f32, y: f32) -> Vec<Action> {
+    ui.set_time(t);
+    ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() })
+}
+
+fn drag_to(ui: &mut Ui, t: f64, x: f32, y: f32) -> Vec<Action> {
+    ui.set_time(t);
+    ui.input(Input::PointerMove { x, y })
+}
+
+fn lift(ui: &mut Ui, t: f64, x: f32, y: f32) -> Vec<Action> {
+    ui.set_time(t);
+    ui.input(Input::PointerUp { x, y, button: PointerButton::Primary })
+}
+
+fn clicks(acts: &[Action]) -> usize {
+    acts.iter().filter(|a| a.event == "click").count()
+}
+
+/// A list of 200 rows that a mouse drags; every row has an `on-click`.
+fn drag_list(ui: &mut Ui, css: &str) -> NodeId {
+    let (l, rows) = list(ui, 200, &format!("scroll-drag: mouse; {css}"), "scroll-snap-align: start");
+    for r in rows {
+        ui.set(r, "on-click", "row").unwrap();
+    }
+    ui.update(200.0, 200.0);
+    l
+}
+
+#[test]
+fn a_mouse_drag_scrolls_flings_and_snaps() {
+    let mut ui = Ui::with_threads(1);
+    let l = drag_list(&mut ui, "scroll-snap-type: y mandatory");
+    assert!(ui.layout(l).unwrap().style.scroll.mouse_drag);
+    press(&mut ui, 0.0, 50.0, 80.0);
+    // 10 px every 10 ms up: the content follows the pointer exactly
+    for i in 1..=6 {
+        drag_to(&mut ui, i as f64 * 0.01, 50.0, 80.0 - 10.0 * i as f32);
+        assert_eq!(ui.scroll_offset(l), (0.0, 10.0 * i as f32));
+    }
+    assert!(!ui.is_animating(), "nothing runs while the mouse holds it");
+    let acts = lift(&mut ui, 0.07, 50.0, 20.0);
+    assert_eq!(clicks(&acts), 0, "a drag is not a click: {acts:?}");
+    // 1000 px/s at the release: it flings on and ends on a row
+    assert!(ui.is_animating());
+    let rest = ui.scroll_target(l).1;
+    assert!(rest > 300.0 && rest % 30.0 == 0.0, "{rest}");
+    assert_eq!(at(&mut ui, 5.0, l), (0.0, rest));
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn a_press_that_hardly_moves_is_a_click() {
+    let mut ui = Ui::with_threads(1);
+    let l = drag_list(&mut ui, "");
+    press(&mut ui, 0.0, 50.0, 50.0);
+    drag_to(&mut ui, 0.05, 52.0, 51.0);
+    let acts = lift(&mut ui, 0.1, 52.0, 51.0);
+    assert_eq!(clicks(&acts), 1, "{acts:?}");
+    assert_eq!(ui.scroll_offset(l), (0.0, 0.0));
+    // a slow drag that stops before the release does not fling
+    press(&mut ui, 1.0, 50.0, 80.0);
+    drag_to(&mut ui, 1.05, 50.0, 40.0);
+    let acts = lift(&mut ui, 1.5, 50.0, 40.0);
+    assert_eq!(clicks(&acts), 0);
+    assert_eq!(ui.scroll_offset(l), (0.0, 40.0));
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn a_press_catches_a_fling() {
+    let mut ui = Ui::with_threads(1);
+    let l = drag_list(&mut ui, "");
+    press(&mut ui, 0.0, 50.0, 90.0);
+    for i in 1..=5 {
+        drag_to(&mut ui, i as f64 * 0.01, 50.0, 90.0 - 15.0 * i as f32);
+    }
+    lift(&mut ui, 0.06, 50.0, 15.0);
+    let held = at(&mut ui, 0.2, l);
+    assert!(ui.is_animating());
+    // the press stops it, and its release is no click on the row under it
+    press(&mut ui, 0.2, 50.0, 50.0);
+    assert!(!ui.is_animating());
+    let acts = lift(&mut ui, 0.25, 50.0, 50.0);
+    assert_eq!(clicks(&acts), 0);
+    assert_eq!(at(&mut ui, 1.0, l), held);
+}
+
+#[test]
+fn without_scroll_drag_a_mouse_drag_does_nothing() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 200, "scroll-drag: none", "");
+    press(&mut ui, 0.0, 50.0, 80.0);
+    drag_to(&mut ui, 0.05, 50.0, 10.0);
+    lift(&mut ui, 0.06, 50.0, 10.0);
+    assert_eq!(at(&mut ui, 1.0, l), (0.0, 0.0));
+}
+
+#[test]
+fn a_child_with_its_own_drag_keeps_it() {
+    let mut ui = Ui::with_threads(1);
+    let (l, rows) = list(&mut ui, 200, "scroll-drag: mouse", "");
+    ui.set(rows[1], "on-drag", "grip").unwrap();
+    ui.update(200.0, 200.0);
+    press(&mut ui, 0.0, 50.0, 40.0);
+    let acts = drag_to(&mut ui, 0.05, 50.0, 10.0);
+    assert!(acts.iter().any(|a| a.event == "drag-start"), "{acts:?}");
+    lift(&mut ui, 0.06, 50.0, 10.0);
+    assert_eq!(at(&mut ui, 1.0, l), (0.0, 0.0));
+}
+
+#[test]
+fn a_mouse_drag_with_reduced_motion_jumps_to_the_snap() {
+    let mut ui = Ui::with_threads(1);
+    let l = drag_list(&mut ui, "scroll-snap-type: y mandatory");
+    ui.set_reduced_motion(true);
+    press(&mut ui, 0.0, 50.0, 80.0);
+    for i in 1..=4 {
+        drag_to(&mut ui, i as f64 * 0.01, 50.0, 80.0 - 10.0 * i as f32);
+    }
+    lift(&mut ui, 0.05, 50.0, 40.0);
+    // no fling: it snaps from where it was let go
+    assert_eq!(at(&mut ui, 0.05, l), (0.0, 30.0));
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn a_mouse_drag_takes_the_container_that_scrolls_its_way() {
+    // a carousel (x) in a page (y): both drag with the mouse
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    let page = ui.add(Some(root), "box", "flex-direction: column; width: 100; height: 100; overflow: scroll; scroll-drag: mouse").unwrap();
+    let strip = ui.add(Some(page), "box", "height: 50; flex-shrink: 0; overflow: scroll; scroll-drag: mouse").unwrap();
+    ui.add(Some(strip), "box", "width: 300; flex-shrink: 0").unwrap();
+    ui.add(Some(page), "box", "height: 300; flex-shrink: 0").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(200.0, 200.0);
+    press(&mut ui, 0.0, 50.0, 25.0);
+    drag_to(&mut ui, 0.1, 20.0, 25.0);
+    lift(&mut ui, 0.5, 20.0, 25.0);
+    assert_eq!((ui.scroll_offset(strip), ui.scroll_offset(page)), ((30.0, 0.0), (0.0, 0.0)), "sideways: the strip");
+    press(&mut ui, 1.0, 50.0, 35.0);
+    drag_to(&mut ui, 1.1, 50.0, 5.0);
+    lift(&mut ui, 1.5, 50.0, 5.0);
+    assert_eq!((ui.scroll_offset(strip), ui.scroll_offset(page)), ((30.0, 0.0), (0.0, 30.0)), "up: the page");
+}
+
+#[test]
+fn a_mouse_drag_pulls_the_rubber_band() {
+    let mut ui = Ui::with_threads(1);
+    let l = drag_list(&mut ui, "");
+    rubber(&mut ui, true);
+    press(&mut ui, 0.0, 50.0, 20.0);
+    drag_to(&mut ui, 0.5, 50.0, 80.0);
+    let pulled = ui.scroll_offset(l).1;
+    assert!(pulled < 0.0 && pulled > -60.0, "past the start, with resistance: {pulled}");
+    lift(&mut ui, 1.0, 50.0, 80.0);
+    assert_eq!(at(&mut ui, 3.0, l), (0.0, 0.0), "it springs back");
+}

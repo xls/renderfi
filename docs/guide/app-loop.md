@@ -28,6 +28,8 @@ pub struct App {
     /// Frames in step with the display: one per display frame while
     /// something animates, none while nothing does.
     pub clock: rf_app::FrameClock,
+    /// Copy, cut and paste of the text fields through the window's clipboard.
+    pub clipboard: rf_app::ClipboardHost,
 }
 
 impl App {
@@ -37,7 +39,7 @@ impl App {
         ui.set_root(root).unwrap();
         let widgets = Widgets::new(&mut ui).unwrap(); // after the markup: it builds the widgets' parts
         let tools = rf_app::ToolHost::new(&mut ui).unwrap();
-        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools, clock: rf_app::FrameClock::new() };
+        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools, clock: rf_app::FrameClock::new(), clipboard: rf_app::ClipboardHost::new() };
         app.show_notes();
         app
     }
@@ -105,21 +107,6 @@ impl App {
                     _ => {}
                 }
                 ui.set_modifiers(m);
-                // The app owns the clipboard: copy and cut here, paste arrives later as Event::Clipboard.
-                if pressed && mods.command() && ui.editing().is_some() {
-                    match key {
-                        pf::Key::Char('c') | pf::Key::Char('x') => {
-                            if let Some(text) = ui.selected_text() {
-                                window.set_clipboard(&text);
-                                if key == pf::Key::Char('x') {
-                                    ui.insert_text("");
-                                }
-                            }
-                        }
-                        pf::Key::Char('v') => window.request_clipboard(),
-                        _ => {}
-                    }
-                }
                 // App shortcuts only while no text is typed and no popup is open.
                 if pressed && mods.command() && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
                     return false;
@@ -137,9 +124,12 @@ impl App {
             // Typed text and input-method results. Only a text field takes them.
             pf::Event::Text { text, .. } if ui.editing().is_some() => self.widgets.input(ui, Input::Text(text)),
             pf::Event::ImePreedit { text, .. } => self.widgets.input(ui, Input::ImePreedit(text)),
-            pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
+            // Pasted text: the answer to what the ClipboardHost asked for.
+            e @ (pf::Event::Clipboard { .. } | pf::Event::ClipboardData { .. }) => self.clipboard.answer(ui, &e).unwrap_or_default(),
             _ => Vec::new(),
         };
+        // Copy, cut and paste (Ctrl+C, Cmd+C, Shift+Insert...) are requests of the UI: the window carries them out.
+        self.clipboard.serve(window, &mut self.ui);
         actions.iter().all(|a| self.action(a))
     }
 
@@ -232,8 +222,10 @@ pub fn run() -> Result<(), pf::Error> {
             }
         }
         // What a screen reader asked for (press a button, set a field's text), handled like input.
-        let mut asked = access.actions(&mut app.ui);
-        asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut app.ui, a)); // copy, cut, paste: the app owns the clipboard
+        // (its copy, cut and paste become requests of the UI, which the window serves)
+        let asked = access.actions(&mut app.ui);
+        let asked = rf_app::clipboard_actions(&mut app.ui, asked);
+        app.clipboard.serve(&mut window, &mut app.ui);
         if !app.asked(asked) {
             return Ok(());
         }
@@ -365,7 +357,7 @@ Window events become `Input` values. The `Ui` hit-tests against the last layout,
 | `Text { text }` | `Text(text)`, only while a field is edited (`ui.editing().is_some()`) |
 | `ImePreedit { text }` | `ImePreedit(text)` |
 | `DragEnter`, `DragMove`, `DragLeave`, `Drop` | `DropEnter`, `DropMove`, `DropLeave`, `Drop` (then `rf_app::answer_drag`: see [Drag and drop](#drag-and-drop)) |
-| `Clipboard { text: Some(t) }` | `ui.insert_text(&t)` |
+| `Clipboard`, `ClipboardData` | the answer to a paste: `clipboard.answer(&mut ui, &event)` (`rf_app::ClipboardHost`, see [Clipboard](#clipboard)) |
 | `PointerDelta`, `PointerLockChanged` | no input: for your own view (a camera): see [Pointer lock](#pointer-lock) |
 | `Resized`, `RedrawRequested` | no input: draw a frame even if nothing changed |
 | `CloseRequested` | quit |
@@ -381,7 +373,8 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 | `cursor_icon(&Ui) -> pf::CursorIcon` | the `cursor` of the hovered node as a window cursor |
 | `auto_close()` | `RF_AUTOCLOSE_MS`: close the app after that long, to check a window without a person |
 | `AppWindow::open(&mut platform, &desc, ui, share)`, `event`, `draw` | a window with its own `Ui` and renderer, for apps with [several windows](#several-windows-and-popups) |
-| `accessibility`, `update_access`, `clipboard_action`, `AppWindow::update_access` | the [screen reader](#screen-readers) bridge of the app, the window's place on the screen, copy and paste a screen reader asks for, and one frame per window |
+| `ClipboardHost`, `has_primary_selection`, `is_edit_key` | copy, cut and paste of the UI through the window's [clipboard](#clipboard). `AppWindow` has one |
+| `accessibility`, `update_access`, `clipboard_actions`, `AppWindow::update_access` | the [screen reader](#screen-readers) bridge of the app, the window's place on the screen, copy and paste a screen reader asks for, and one frame per window |
 | `answer_drag`, `start_drag_out`, `outside`, `encode_png` | [drag and drop](#drag-and-drop) and [clipboard formats](#other-formats-and-the-primary-selection) |
 
 Add `rf-app = { path = "path/to/renderfi/crates/rf-app" }` to your dependencies.
@@ -449,10 +442,12 @@ loop {
 | `begin` is false while a frame is on its way | nothing is updated then. Input that comes meanwhile is handled first, and the frame that the display's next frame event starts has all of it |
 | animations show the time of their frame | `begin` sets the UI clock to the time the frame will be on the screen (`FrameTime::present`), so motion moves by the same amount every frame |
 | a late app does not catch up | after a stall there is one frame, for the next display frame. The animation is where the time is |
+| the request comes first | while an animation runs, `end` asks for the next display frame right after the frame, and the platform also takes a shown frame as that request. So every display frame finds a request, and a request that is a little late never halves the frame rate. A timeout of the UI (`Ui::next_frame_in`) that ends within one display frame is not a timer: it waits for the next display frame |
+| a short grace | a display frame that finds no request during an animation does not stop the display's events at once: for three display frames (at least 50 ms) a request is answered at once. Then the window is idle |
 | idle is idle | nothing animates: no frame events, no timer, no wake-ups |
 | frames start late | where the window system reports shown frames (Wayland), a frame starts as late as it still gets into its display frame, so its input is as new as it can be |
 
-`clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.
+`clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. The rate is measured over the frames that come one after the other; half a second after the last frame the line says `idle (no frames needed)` (an `AppWindow` draws one frame for that; a loop of its own shows it with its next frame). In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.
 
 | variable | effect |
 |---|---|
@@ -523,13 +518,36 @@ renderer.draw(&mut ui, &mut window, pw, ph, scale)?;
 
 ## Clipboard
 
-The app owns the clipboard. The UI gives you the selected text and takes inserted text.
+Copy, cut and paste work by themselves in text fields, text areas, rich text, the code editor and the data grid. An app with an `AppWindow` (and a C app in `rfRun`) needs no code for it.
 
-- **Copy and cut** (Ctrl+C, Ctrl+X while `ui.editing().is_some()`): `ui.selected_text()` gives the text, `window.set_clipboard(&text)` stores it. For cut, then `ui.insert_text("")`.
-- **Paste** (Ctrl+V): `window.request_clipboard()`. The text comes later as `Event::Clipboard { text }` (another app has to send it). Then `ui.insert_text(&text)`. Waiting never blocks the loop. `text` is `None` when the clipboard is empty or holds no text.
-- On Wayland, `set_clipboard` works only right after user input (a key press or a click in your window).
+How it works: renderfi has no OS code, so a key press does not touch the clipboard. The UI keeps a request (`renderfi::ClipboardRequest`): put this text (and HTML for rich text) on the clipboard, or read the clipboard and give it to me. `rf_app::ClipboardHost` moves the requests to the window and gives the answer back (`Ui::paste`). `AppWindow` has one, and `AppWindow::event` and `AppWindow::draw` use it. An app with a loop of its own keeps one per window, as the `guide_app` listing above does:
 
-The `guide_app` `app` listing above has all three.
+- after each event given to the UI: `clipboard.serve(&mut window, &mut ui)`;
+- for `Event::Clipboard` and `Event::ClipboardData`: `clipboard.answer(&mut ui, &event)` pastes the text (it gives `None` for data the app asked for itself).
+
+**The keys.** One table (`renderfi::EditKeys`) serves every editable widget:
+
+| | macOS | Windows and Linux |
+|---|---|---|
+| copy | Cmd+C | Ctrl+C, Ctrl+Insert |
+| cut | Cmd+X | Ctrl+X, Shift+Delete |
+| paste | Cmd+V | Ctrl+V, Shift+Insert |
+| select all | Cmd+A | Ctrl+A |
+| undo | Cmd+Z | Ctrl+Z |
+| redo | Cmd+Shift+Z, Cmd+Y | Ctrl+Shift+Z, Ctrl+Y |
+
+On Windows and Linux, Super works in place of Ctrl (Super+C, Super+V, Super+X), for desktops that pass these keys to the app. Omarchy (Hyprland) has a copy and paste for all apps on Super+C, Super+V and Super+X: it sends Ctrl+C, Ctrl+V and Ctrl+X (Ctrl+Insert and Shift+Insert in a terminal), sometimes with Super still held. All of these work. `ui.set_edit_keys(EditKeys::Mac)` picks a table by hand (tests check both tables on any OS); `ui.edit_command_of(&key, mods)` looks a key up. A native widget looks keys up with `WidgetCx::edit_command`, so its keys are the same.
+
+**The primary selection** (Linux: X11 and Wayland). `AppWindow` turns it on (`ui.set_primary_selection(true)`). Text selected in a field, the code editor or the page goes to the primary selection once the mouse button is up. A middle click in a text field or the code editor pastes it there.
+
+**The edit menu.** A right click on a text field, a text area or the code editor opens Undo, Redo, Cut, Copy, Paste and Select All (rf-widgets; see [widgets](widgets.md#the-edit-menu)).
+
+**Keeping the keys.** An app that wants the clipboard for itself calls `ui.set_clipboard_keys(false)` (C: `rfSetClipboardKeys(ctx, 0)`). Then fields do nothing with the copy, cut and paste keys, the code editor and the data grid only send their `Copy`, `Cut` and `Paste` events, and the app does the work: `ui.selected_text()` or `ui.copy_selection()` (text and HTML) give the selection, `window.set_clipboard(&text)` stores it, and `window.request_clipboard()` asks for the text, which comes later as `Event::Clipboard { text }`; then `ui.paste(Some(&text), None)`. `rf_app::is_edit_key(&ui, &event)` says when a key press is the focused field's, so not an app shortcut.
+
+Notes:
+- `ui.edit_command(EditCommand::Copy)` runs a command on what has the focus, as the menu does (an app's own Edit menu can call it).
+- Waiting for a paste never blocks the loop. A big paste (megabytes) goes into a field or the code editor as one step.
+- On Wayland, the clipboard takes new data only right after user input (a key press or a click in your window): a copy from a key or the menu is such input.
 
 ### Other formats and the primary selection
 
@@ -793,7 +811,7 @@ Input methods write Chinese, Japanese, Korean and more. They are off until a tex
 - It is **off until a screen reader runs**: the AT-SPI bus says so (`org.a11y.Status`), even when Orca starts after the app. While off, `access.update` is one atomic load. `RF_ACCESSIBILITY=1` turns it on anyway (for tools like Accerciser), `RF_ACCESSIBILITY=0` turns it off.
 - All D-Bus work runs on its own threads. The UI thread never waits for it.
 - Three calls in the loop (the `app` listing above has them): `access.set_window(title, focused)` on `Event::Focused`; `access.actions(&mut ui)` gives what the screen reader asked for as normal actions, so handle them like input (with widgets: `widgets.handle_all` first); `rf_app::update_access(&mut access, &window, &ui, drew)` after each turn (it is `access.update` plus the window's place on the screen). While a screen reader runs, it sends the tree after drawn frames, and only the changes are announced (focus, names, descriptions, values, states, text, caret, added and removed nodes).
-- What a screen reader can ask for: press and toggle (`Ui::activate(node)` is that click: the node gets the focus and its `on-click` action comes back), focus, set a field's text, move the caret or the selection (`Ui::select_text`), insert and delete text, set a slider's or number field's value (an action with the event `set-value` for the node's `on-key` handler: rf-widgets sets the value and sends `on-change`), and copy, cut and paste. The clipboard is the app's: copy, cut and paste come as an action named `rf_access::CLIPBOARD` (event `copy`, `cut` or `paste`) with the text already selected; `rf_app::clipboard_action(&mut window, &mut ui, &action)` does what the keys do.
+- What a screen reader can ask for: press and toggle (`Ui::activate(node)` is that click: the node gets the focus and its `on-click` action comes back), focus, set a field's text, move the caret or the selection (`Ui::select_text`), insert and delete text, set a slider's or number field's value (an action with the event `set-value` for the node's `on-key` handler: rf-widgets sets the value and sends `on-change`), and copy, cut and paste. Copy, cut and paste come as an action named `rf_access::CLIPBOARD` (event `copy`, `cut` or `paste`) with the text already selected; `AppWindow::access_actions` does them through the window's clipboard. With a loop of your own, `rf_app::clipboard_actions(&mut ui, actions)` does them (then `clipboard.serve`).
 - What the screen reader gets comes from the same tree as `ui.dump_accessibility()`: roles, `label`, `value-text`, `checked`, `expanded`, `selected`, `level`, relations (`labelled-by`, `described-by`, `controls`, and radio groups), tables (`row-count`, `col-count`, `row-index`, `col-index`), and the `on-click` handlers as actions. So the markup rules in [accessibility attributes](markup.md#accessibility-attributes) are all you need. The data grid and the tree-view with columns are tables; a node with the role `terminal` is a text with a caret (vterm).
 - Text: each character has its box from the glyphs, lines are the lines as drawn (also where text wraps), and the screen reader can ask which character is at a point.
 - Positions: on X11 they are screen positions (in device pixels). Wayland does not tell a window where it is, so there they are relative to the window.

@@ -264,7 +264,7 @@ impl Ui {
     /// it is the end of a wrapped line (see `EditState::upstream`). The
     /// scrolling and transforms of the field and of the nodes above it are
     /// undone first.
-    fn offset_at(&self, node: NodeId, x: f32, y: f32) -> (usize, bool) {
+    pub(crate) fn offset_at(&self, node: NodeId, x: f32, y: f32) -> (usize, bool) {
         let Some(b) = self.field_text(node) else { return (0, false) };
         let (px, py) = self.frame.point_in(&self.ctx, &self.input.scroll, node, x, y);
         let (sx, sy) = self.scroll_offset(node);
@@ -499,11 +499,11 @@ impl Ui {
         self.frame.repaint();
     }
 
-    /// The selected text, for copy (the app owns the clipboard): of the
-    /// edited field, else of plain text (see [`Ui::text_selection`]; the
-    /// text nodes are joined by line breaks).
+    /// The selected text: of the edited field, else of the focused native
+    /// widget (the code editor), else of plain text (see
+    /// [`Ui::text_selection`]; the text nodes are joined by line breaks).
     pub fn selected_text(&self) -> Option<String> {
-        let Some((n, a, b)) = self.selection() else { return self.selected_plain_text() };
+        let Some((n, a, b)) = self.selection() else { return self.native_selected_text().unwrap_or_else(|| self.selected_plain_text()) };
         // a password is never copied
         (a < b && !self.is_password(n)).then(|| self.doc_view(n).slice(a, b))
     }
@@ -620,8 +620,8 @@ impl Ui {
         h.sealed = false;
     }
 
-    /// Ctrl+Z: take back the last step.
-    fn undo(&mut self, redo: bool) -> Vec<Action> {
+    /// Undo (Ctrl+Z) or redo: take back the last step, or do it again.
+    pub(crate) fn undo(&mut self, redo: bool) -> Vec<Action> {
         let Some(e) = self.edit_state() else { return Vec::new() };
         let version = self.field(e.node).version;
         let Some(h) = self.input.history.get_mut(&e.node).filter(|h| h.version == version) else { return Vec::new() };
@@ -648,11 +648,15 @@ impl Ui {
         let prev_word = |t: &str, i| if password { 0 } else { prev_word(t, i) };
         let next_word = |t: &str, i| if password { t.len() } else { next_word(t, i) };
         let ctrl = |c: char| mods.ctrl && matches!(key, Key::Char(k) if k.eq_ignore_ascii_case(&c));
-        if ctrl('z') {
-            return self.undo(mods.shift);
-        }
-        if ctrl('y') {
-            return self.undo(true);
+        // copy, cut, paste, select all, undo and redo: the keys of the
+        // platform (clipboard.rs); the clipboard keys only when the UI
+        // serves them (else they are the app's)
+        // (Shift+Delete with nothing selected deletes, as Delete does)
+        if let Some(cmd) = self.edit_command_of(key, mods).filter(|_| !(*key == Key::Delete && a == b)) {
+            if cmd.uses_clipboard() && !self.clipboard_keys() {
+                return Vec::new();
+            }
+            return self.field_command(cmd);
         }
         if self.field(e.node).rich {
             let style = [('b', FieldStyle::Bold), ('i', FieldStyle::Italic), ('u', FieldStyle::Underline)].into_iter().find(|&(c, _)| ctrl(c));
@@ -700,7 +704,6 @@ impl Ui {
         let mut goal_x = None;
         let mut upstream = false;
         let (caret, anchor) = match key {
-            _ if ctrl('a') => (len, 0),
             Key::Left if a != b && !mods.shift => (a, a),
             Key::Right if a != b && !mods.shift => (b, b),
             Key::Left => (if word { near1(&self.doc_view(e.node), e.caret, prev_word) } else { near1(&self.doc_view(e.node), e.caret, prev) }, e.anchor),
@@ -720,7 +723,7 @@ impl Ui {
             }
             _ => return Vec::new(),
         };
-        let anchor = if mods.shift || ctrl('a') { anchor } else { caret };
+        let anchor = if mods.shift { anchor } else { caret };
         let s = EditState { caret, anchor, goal_x, upstream, unit: Unit::Char, reveal: true, ..e };
         self.seal_history(e.node);
         if s != e {

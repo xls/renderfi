@@ -587,7 +587,9 @@ pub trait LayoutTree {
 ///   came from its own content (auto height of a row, flexed size inside an
 ///   auto-sized container) makes child percentages behave as `Auto`.
 /// - Absolutely positioned children with neither inset set on an axis are
-///   placed at the parent's content-box start.
+///   placed at their static position: the parent's content-box start, or
+///   in a flex container where it would put the child as its only item
+///   (`justify-content`, `align-self`/`align-items`, as in CSS).
 /// - Measurements are cached, so each node is measured a bounded number of
 ///   times regardless of nesting depth. [`compute_layout_cached`] keeps the
 ///   cache between calls and lays out only what changed.

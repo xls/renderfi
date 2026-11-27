@@ -3,6 +3,9 @@
 .t-box .tile {
   width: 130; height: 110; flex-shrink: 0; padding: 6; border-radius: 4; border-width: 1;
   border-color: var(--accent); background-color: var(--panel);
+  /* the inside follows the rounded corners (without it, a square inner
+     box shows inside a round border, as in browsers) */
+  overflow: hidden;
   transition: padding 400ms ease, border-radius 400ms ease, border-width 400ms ease, opacity 400ms ease;
 }
 .t-box .inner { flex-grow: 1; border-radius: 3; background-color: var(--accent); align-items: center; justify-content: center }

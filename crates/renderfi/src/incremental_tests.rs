@@ -140,6 +140,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("column-count", &["auto", "2", "4"]),
     ("column-width", &["auto", "50px", "8em"]),
     ("column-span", &["none", "all"]),
+    ("break-inside", &["auto", "avoid"]),
     ("column-fill", &["balance", "auto"]),
     ("column-rule", &["none", "1px solid red", "thick dotted"]),
     ("columns", &["auto", "3", "40px 2"]),
@@ -257,25 +258,38 @@ pub(crate) fn type_name(ui: &Ui, node: NodeId) -> String {
     ui.context().atom_name(ui.context().registry().get(n.ty).unwrap().name).unwrap().to_string()
 }
 
-/// One random change, made the same way in every UI given.
-pub(crate) fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
-    let nodes = live(uis[0]);
+/// One change to a UI. The random tests pick one with [`random_op`] and
+/// make it in every UI; the shrinker keeps a list of them and makes them
+/// again without some.
+#[derive(Clone, Debug)]
+pub(crate) enum Op {
+    Scroll(NodeId, f32, f32),
+    Focus(Option<NodeId>),
+    /// A new node `made` (its id in the first run) under `parent`.
+    Add { parent: NodeId, at: usize, kind: &'static str, class: &'static str, word: &'static str, made: NodeId },
+    Toggle(NodeId, &'static str),
+    Style(NodeId, String),
+    Text(NodeId, &'static str),
+    Destroy(NodeId),
+    Move { n: NodeId, to: NodeId, at: usize },
+    Size(f32, f32),
+    Pointer(f32, f32),
+    Leave,
+}
+
+/// A random change for the tree of `ui`. [`apply`] gives the id of a new
+/// node.
+pub(crate) fn random_op(r: &mut Rng, ui: &Ui, size: (f32, f32)) -> Option<Op> {
+    let nodes = live(ui);
     let n = *r.pick(&nodes);
-    let ty = type_name(uis[0], n);
+    let ty = type_name(ui, n);
     let to = *r.pick(&nodes);
-    let can_move = n != nodes[0] && !uis[0].context().tree().is_ancestor(n, to);
-    let mut all = |f: &dyn Fn(&mut Ui)| uis.iter_mut().for_each(|ui| f(ui));
-    match r.below(18) {
+    let can_move = n != nodes[0] && !ui.context().tree().is_ancestor(n, to);
+    Some(match r.below(18) {
         // a scroll offset (sticky nodes follow it)
-        17 => {
-            let (x, y) = (r.below(40) as f32, r.below(80) as f32);
-            all(&|ui| ui.set_scroll_offset(n, x, y));
-        }
+        17 => Op::Scroll(n, r.below(40) as f32, r.below(80) as f32),
         // the focus
-        16 => {
-            let to = if r.below(4) == 0 { None } else { Some(n) };
-            all(&|ui| ui.focus(to));
-        }
+        16 => Op::Focus(if r.below(4) == 0 { None } else { Some(n) }),
         // a new node: what can go where follows the types
         0..=3 => {
             let kinds: &[&str] = match ty.as_str() {
@@ -284,49 +298,100 @@ pub(crate) fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
                 _ => &["box", "box", "tagged", "text", "text", "input", "textarea", "meter", "pile"],
             };
             let (kind, class, word) = (*r.pick(kinds), *r.pick(CLASSES), *r.pick(WORDS));
-            let at = r.below(8);
-            all(&|ui| {
-                let c = ui.context_mut().create(kind).unwrap();
-                ui.set(c, "class", class).unwrap();
-                if matches!(kind, "text" | "span" | "i" | "b" | "input" | "textarea") {
-                    ui.set(c, "text", word).unwrap();
-                }
-                ui.insert_child(n, at, c).unwrap();
-            });
+            Op::Add { parent: n, at: r.below(8), kind, class, word, made: n }
         }
-        4 | 5 => {
-            let class = *r.pick(CLASSES);
-            all(&|ui| drop(ui.toggle_class(n, class)));
-        }
+        4 | 5 => Op::Toggle(n, r.pick(CLASSES)),
         6..=8 => {
             let (name, values) = *r.pick(PROPS);
-            let value = *r.pick(values);
-            // a property the type does not have is an error in every UI alike
-            all(&|ui| drop(ui.set_style(n, &format!("{name}: {value}"))));
+            Op::Style(n, format!("{name}: {}", r.pick(values)))
         }
-        9 | 10 => {
-            let word = *r.pick(WORDS);
-            all(&|ui| drop(ui.set(n, "text", word)));
-        }
-        11 => {
-            if n != nodes[0] {
-                all(&|ui| ui.destroy(n).unwrap());
-            }
-        }
+        9 | 10 => Op::Text(n, r.pick(WORDS)),
+        11 if n != nodes[0] => Op::Destroy(n),
+        11 => return None,
         12 => {
             let at = r.below(8);
-            if can_move {
-                all(&|ui| ui.insert_child(to, at, n).unwrap());
+            if !can_move {
+                return None;
+            }
+            Op::Move { n, to, at }
+        }
+        13 => Op::Size(*r.pick(&[300.0, 480.0, 520.0, 800.0]), *r.pick(&[200.0, 600.0])),
+        // the pointer: hover styles
+        14 => Op::Pointer(r.below(size.0 as usize) as f32, r.below(size.1 as usize) as f32),
+        _ => Op::Leave,
+    })
+}
+
+/// Make `op` in `ui`. `ids` maps the ids of the first run to the ids of
+/// this one (`None`: the ids are the same). A change to a node this run
+/// does not have is left out. Gives the id of a new node.
+pub(crate) fn apply(op: &Op, ui: &mut Ui, size: &mut (f32, f32), mut ids: Option<&mut std::collections::HashMap<NodeId, NodeId>>) -> Option<NodeId> {
+    let map = |ui: &Ui, ids: &Option<&mut std::collections::HashMap<NodeId, NodeId>>, n: NodeId| match ids {
+        None => Some(n),
+        Some(m) => m.get(&n).copied().filter(|&n| ui.context().node(n).is_some()),
+    };
+    let m = |ui: &Ui, n: NodeId| map(ui, &ids, n);
+    match op {
+        Op::Scroll(n, x, y) => ui.set_scroll_offset(m(ui, *n)?, *x, *y),
+        Op::Focus(n) => {
+            let to = match n {
+                Some(n) => Some(m(ui, *n)?),
+                None => None,
+            };
+            ui.focus(to)
+        }
+        Op::Add { parent, at, kind, class, word, made } => {
+            let parent = m(ui, *parent)?;
+            let c = ui.context_mut().create(*kind).unwrap();
+            ui.set(c, "class", *class).unwrap();
+            if matches!(*kind, "text" | "span" | "i" | "b" | "input" | "textarea") {
+                ui.set(c, "text", *word).unwrap();
+            }
+            // (a shrunk run may put a node where its type may not go)
+            if ui.insert_child(parent, *at, c).is_err() {
+                ui.destroy(c).unwrap();
+                return None;
+            }
+            if let Some(ids) = ids.as_mut() {
+                ids.insert(*made, c);
+            }
+            return Some(c);
+        }
+        Op::Toggle(n, class) => drop(ui.toggle_class(m(ui, *n)?, class)),
+        // a property the type does not have is an error in every UI alike
+        Op::Style(n, decl) => drop(ui.set_style(m(ui, *n)?, decl)),
+        Op::Text(n, word) => drop(ui.set(m(ui, *n)?, "text", *word)),
+        Op::Destroy(n) => {
+            let n = m(ui, *n)?;
+            if Some(n) != ui.context().root() {
+                ui.destroy(n).unwrap();
             }
         }
-        13 => *size = (*r.pick(&[300.0, 480.0, 520.0, 800.0]), *r.pick(&[200.0, 600.0])),
-        // the pointer: hover styles
-        14 => {
-            let (x, y) = (r.below(size.0 as usize) as f32, r.below(size.1 as usize) as f32);
-            all(&|ui| drop(ui.input(Input::PointerMove { x, y })));
+        Op::Move { n, to, at } => {
+            let (n, to) = (m(ui, *n)?, m(ui, *to)?);
+            if Some(n) != ui.context().root() && n != to && !ui.context().tree().is_ancestor(n, to) {
+                drop(ui.insert_child(to, *at, n));
+            }
         }
-        _ => all(&|ui| drop(ui.input(Input::PointerLeave))),
+        Op::Size(w, h) => *size = (*w, *h),
+        Op::Pointer(x, y) => drop(ui.input(Input::PointerMove { x: *x, y: *y })),
+        Op::Leave => drop(ui.input(Input::PointerLeave)),
     }
+    None
+}
+
+/// One random change, made the same way in every UI given. Gives the
+/// change, with the id of a new node.
+pub(crate) fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) -> Option<Op> {
+    let mut op = random_op(r, uis[0], *size)?;
+    let start = *size;
+    for ui in uis.iter_mut() {
+        *size = start;
+        if let (Some(c), Op::Add { made, .. }) = (apply(&op, ui, size, None), &mut op) {
+            *made = c;
+        }
+    }
+    Some(op)
 }
 
 /// What a text layout shows, without the colors (those are read from the
@@ -376,27 +441,147 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     }
 }
 
+/// A step of a recorded run: a change, or an update of both UIs (and the
+/// check that they agree).
+#[derive(Clone, Debug)]
+enum Step {
+    Op(Op),
+    Update,
+}
+
+/// The message of a panic.
+fn panic_message(e: Box<dyn std::any::Any + Send>) -> String {
+    e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
+}
+
+/// Make `steps` again in two new UIs. Gives the first difference found
+/// (or the first panic).
+fn replay(steps: &[Step]) -> Option<String> {
+    let run = || {
+        let (mut inc, mut full) = (new_ui(), new_ui());
+        let root = inc.context().root().unwrap();
+        let (mut a, mut b) = (std::collections::HashMap::from([(root, root)]), std::collections::HashMap::from([(root, root)]));
+        let mut size = (480.0, 600.0);
+        for (i, step) in steps.iter().enumerate() {
+            match step {
+                Step::Op(op) => {
+                    let start = size;
+                    apply(op, &mut inc, &mut size, Some(&mut a));
+                    size = start;
+                    apply(op, &mut full, &mut size, Some(&mut b));
+                }
+                Step::Update => {
+                    inc.update(size.0, size.1);
+                    full.frame.invalidate();
+                    full.update(size.0, size.1);
+                    assert_same(&mut inc, &mut full, &format!("step {i}"));
+                }
+            }
+        }
+    };
+    std::panic::catch_unwind(run).err().map(panic_message)
+}
+
+/// The shortest list of steps found that still fails, by leaving out
+/// pieces of `steps` while the run still fails.
+fn shrink(mut steps: Vec<Step>) -> Vec<Step> {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut chunk = steps.len() / 2;
+    while chunk > 0 {
+        let mut at = 0;
+        let mut less = false;
+        while at < steps.len() {
+            let mut shorter = steps.clone();
+            shorter.drain(at..(at + chunk).min(steps.len()));
+            if replay(&shorter).is_some() {
+                steps = shorter;
+                less = true;
+            } else {
+                at += chunk;
+            }
+        }
+        if !less {
+            chunk /= 2;
+        }
+    }
+    std::panic::set_hook(hook);
+    steps
+}
+
+/// A number from the environment, for long runs of the random tests:
+/// `RF_SEED`, `RF_CASES`.
+fn env_number(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+/// A node that becomes a `@container` is the nearest container of the
+/// nodes inside from then on. They must be styled again against it, even
+/// when no selector sees the change (here a class only the container
+/// rule reads), and even when its first state is the same as for an
+/// unknown size. (Found by the random test: a meter inside a text.)
+#[test]
+fn a_new_container_styles_the_nodes_inside_again() {
+    let css = ".outer { container-type: inline-size; width: 200px } .inner { container-type: inline-size; width: 60px }
+        .meter-gap { gap: 3px } @container (min-width: 150px) { .meter-gap { gap: 9px } }";
+    let gap = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.layout.gap.width;
+    for parent in ["text", "box"] {
+        let mut ui = Ui::with_threads(1);
+        ui.register_native("meter", "box", Vec::new(), &[], |_| Box::new(Meter)).unwrap();
+        ui.set_stylesheet("main", css).unwrap();
+        let root = ui.add(None, "box", "flex-direction: column").unwrap();
+        ui.set_root(root).unwrap();
+        let outer = ui.add(Some(root), "box", "").unwrap();
+        ui.set(outer, "class", "outer").unwrap();
+        let mid = ui.add(Some(outer), parent, "").unwrap();
+        let meter = ui.add(Some(mid), "meter", "").unwrap();
+        ui.set(meter, "class", "meter-gap").unwrap();
+        ui.update(480.0, 600.0);
+        assert_eq!(gap(&ui, meter), 9.0, "{parent}: inside the 200px container");
+        // the node between becomes a container 60px wide
+        ui.set(mid, "class", "inner").unwrap();
+        ui.update(480.0, 600.0);
+        assert_eq!(gap(&ui, meter), 3.0, "{parent}: inside the 60px container");
+        ui.frame.invalidate();
+        ui.update(480.0, 600.0);
+        assert_eq!(gap(&ui, meter), 3.0, "{parent}: after a full update");
+    }
+}
+
 #[test]
 fn random_changes_match_a_full_update() {
-    let mut r = Rng::new(0x9E37_79B9_7F4A_7C15);
+    let mut r = Rng::new(env_number("RF_SEED", 0x9E37_79B9_7F4A_7C15));
+    let cases = env_number("RF_CASES", 150);
     let mut relayouts = 0;
     let mut generated = 0;
-    for case in 0..150 {
+    for case in 0..cases {
         let (mut inc, mut full) = (new_ui(), new_ui());
         let mut size = (480.0, 600.0);
+        let mut steps = Vec::new();
         for round in 0..80 {
-            for _ in 0..1 + r.below(if round < 10 { 6 } else { 3 }) {
-                change(&mut r, &mut [&mut inc, &mut full], &mut size);
+            let what = format!("case {case}, round {round}");
+            let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for _ in 0..1 + r.below(if round < 10 { 6 } else { 3 }) {
+                    steps.extend(change(&mut r, &mut [&mut inc, &mut full], &mut size).map(Step::Op));
+                }
+                steps.push(Step::Update);
+                relayouts += inc.update(size.0, size.1).relayout as u32;
+                full.frame.invalidate();
+                full.update(size.0, size.1);
+                assert_same(&mut inc, &mut full, &what);
+            }));
+            if step.is_err() {
+                // the shortest run that fails, to debug it
+                let steps = shrink(std::mem::take(&mut steps));
+                panic!("{what} fails; the shortest run found:\n{steps:#?}\n{}", replay(&steps).unwrap_or_default());
             }
-            relayouts += inc.update(size.0, size.1).relayout as u32;
-            full.frame.invalidate();
-            full.update(size.0, size.1);
-            assert_same(&mut inc, &mut full, &format!("case {case}, round {round}"));
             generated += inc.context().tree().iter().filter(|n| inc.is_generated(n.id)).count();
         }
     }
-    assert!(relayouts > 5000, "the changes must lay out often ({relayouts})");
-    assert!(generated > 5000, "::before and ::after nodes must be there often ({generated})");
+    if cases >= 150 {
+        assert!(relayouts > 5000, "the changes must lay out often ({relayouts})");
+        assert!(generated > 5000, "::before and ::after nodes must be there often ({generated})");
+    }
 }
 
 // ---- selectors: classes, ids, attributes and states on deep trees ------------------
@@ -550,9 +735,9 @@ fn selector_change(r: &mut Rng, uis: &mut [&mut Ui], size: (f32, f32)) {
 /// same styles, boxes and pictures as restyling everything.
 #[test]
 fn selector_changes_match_a_full_restyle() {
-    let mut r = Rng::new(0x51EC_7012_A11C_E5ED);
+    let mut r = Rng::new(env_number("RF_SEED", 0x51EC_7012_A11C_E5ED));
     let (mut matched, mut styled) = (0, 0);
-    for case in 0..60 {
+    for case in 0..env_number("RF_CASES", 60) {
         let css = selector_sheet(&mut r);
         let (mut inc, mut full) = (selector_ui(&css), selector_ui(&css));
         let size = (420.0, 900.0);
@@ -669,4 +854,122 @@ fn a_native_widget_asks_for_its_own_layout() {
         full.update(400.0, 2000.0);
         assert_same(&mut ui, &mut full, "after a press");
     }
+}
+
+/// A node of a hand-written run: 1 is the root, the others are names for
+/// the nodes the run makes.
+fn node(i: u64) -> NodeId {
+    NodeId::new(i as u32 - 1, 1)
+}
+
+/// A hand-written run of steps must give the same as a full update after
+/// each update.
+#[track_caller]
+fn same_as_full(steps: &[Step]) {
+    if let Some(e) = replay(steps) {
+        panic!("{e}");
+    }
+}
+
+/// A new font size on the root is a new `rem`. A node that uses it gets
+/// a new style even below a node whose own font size keeps what its
+/// children inherit the same.
+#[test]
+fn a_new_rem_styles_the_nodes_that_use_it() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "pile", class: "auto", word: "", made: node(2) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "tagged", class: "span", word: "", made: node(3) }),
+        Step::Op(Op::Style(node(2), "font-size: 16".into())),
+        Step::Op(Op::Style(node(3), "font-size: 1.1rem".into())),
+        Step::Update,
+        Step::Op(Op::Style(node(1), "font-size: 1.1rem".into())),
+        Step::Update,
+    ]);
+}
+
+/// A textarea lays out its text again when `word-break` (or another text
+/// value kept in the packed bits) changes, not only for a new font or
+/// width.
+#[test]
+fn a_textarea_follows_a_new_word_break() {
+    same_as_full(&[
+        Step::Op(Op::Toggle(node(1), "brk")),
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "text", class: "cbox", word: WORDS[5], made: node(2) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "box", class: "over", word: "", made: node(3) }),
+        Step::Op(Op::Toggle(node(2), "cq")),
+        Step::Op(Op::Add { parent: node(3), at: 0, kind: "textarea", class: "cols", word: WORDS[4], made: node(4) }),
+        Step::Update,
+        Step::Op(Op::Style(node(4), "word-break: normal".into())),
+        Step::Update,
+    ]);
+}
+
+/// A text broken across columns, then hidden with its box: its pieces
+/// go, as a full update never makes them.
+#[test]
+fn a_hidden_text_is_in_one_piece() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "box", class: "", word: "", made: node(2) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "meter", class: "cols3", word: "", made: node(3) }),
+        Step::Op(Op::Add { parent: node(3), at: 0, kind: "text", class: "", word: WORDS[5], made: node(4) }),
+        Step::Update,
+        Step::Op(Op::Toggle(node(2), "hide")),
+        Step::Update,
+    ]);
+}
+
+/// A hidden node that leaves a widget that places its children loses the
+/// clip the widget gave it, also when it becomes a span in a text (a span
+/// has no box, and is not placed the way a box is).
+#[test]
+fn a_hidden_node_leaves_the_clip_of_a_placing_widget() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "text", class: "", word: "fi ffl 0123", made: node(2) }),
+        Step::Op(Op::Add { parent: node(1), at: 1, kind: "pile", class: "", word: "", made: node(3) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "b", class: "hide", word: "render", made: node(4) }),
+        Step::Op(Op::Move { n: node(4), to: node(3), at: 0 }),
+        Step::Update,
+        Step::Op(Op::Move { n: node(4), to: node(2), at: 0 }),
+        Step::Update,
+    ]);
+}
+
+/// A focused password field whose text is set from the app: the caret
+/// kept from the old text may sit inside a character of the new one.
+#[test]
+fn a_password_field_gets_a_new_text_while_focused() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "input", class: "", word: "x y z", made: node(2) }),
+        Step::Op(Op::Focus(Some(node(2)))),
+        Step::Op(Op::Style(node(2), "password: true".into())),
+        Step::Op(Op::Text(node(2), WORDS[9])),
+        Step::Update,
+    ]);
+}
+
+/// A text broken across the columns of a box, then moved into another
+/// text or a widget that places its children (both with columns in their
+/// style): it is in one piece there. Its old pieces
+/// could also point past its lines (a panic in `fragmented`).
+#[test]
+fn a_moved_text_leaves_its_column_pieces() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "text", class: "col", word: WORDS[5], made: node(2) }),
+        Step::Op(Op::Add { parent: node(1), at: 1, kind: "text", class: "var", word: "two words", made: node(3) }),
+        Step::Op(Op::Toggle(node(1), "cols")),
+        Step::Update,
+        Step::Op(Op::Move { n: node(2), to: node(3), at: 0 }),
+        Step::Op(Op::Toggle(node(3), "cols3")),
+        Step::Update,
+    ]);
+    // the same into a widget that places its children (with columns in
+    // its style, which it does not use)
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "pile", class: "cols3", word: "", made: node(2) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "box", class: "cols", word: "", made: node(3) }),
+        Step::Op(Op::Add { parent: node(3), at: 0, kind: "text", class: "wide", word: WORDS[4], made: node(4) }),
+        Step::Update,
+        Step::Op(Op::Move { n: node(4), to: node(2), at: 4 }),
+        Step::Update,
+    ]);
 }
