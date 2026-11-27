@@ -227,7 +227,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | property | values | default |
 |---|---|---|
 | `background-color` | color | transparent |
-| `background-gradient-to` | color. With it, the background is a vertical gradient from `background-color` (top) to this color (bottom) | transparent |
+| `background-gradient-to` | color, or `none`. With a color, the background is a vertical gradient from `background-color` (top) to this color (bottom). `transparent` (or any color with no alpha) fades the top color out. `none` turns the gradient off | none |
 | `border-width` | number (all four sides) | `0` |
 | `border-color` | color | transparent |
 | `border-radius` | one number | `0` |

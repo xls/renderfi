@@ -3572,9 +3572,62 @@ fn a_gradient_to_transparent_fades_out() {
         assert!(red(97) < 16, "{end}: clear at the bottom ({:#x})", s.pixel(20, 97));
         assert!((100..160).contains(&red(50)) && green(50) == 0, "{end}: half red in the middle ({:#x})", s.pixel(20, 50));
     }
-    // no gradient set: one color
+    // no gradient set, or `none`: one color
+    for style in ["", "background-gradient-to: none"] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&format!(r##"<box style="width: 40; height: 100; background-color: #ff0000; {style}"/>"##)).unwrap();
+        ui.set_root(root).unwrap();
+        assert_eq!(ui.render(40, 100, 1.0).pixel(20, 97), 0xFFFF_0000, "{style}");
+    }
+}
+
+/// The game HUD's inventory: a panel that came in with a transform
+/// animation, slots with text in it (one scaled), and an opaque tooltip
+/// with a z-index over the slots. During and after the animation the
+/// tooltip covers the slots' text, and the list made from kept pieces
+/// draws what a list made from scratch draws.
+#[test]
+fn an_opaque_tooltip_covers_a_panel_that_ran_a_transform_animation() {
     let mut ui = Ui::with_threads(1);
-    let root = ui.load_markup(r##"<box style="width: 40; height: 100; background-color: #ff0000"/>"##).unwrap();
+    ui.set_stylesheet(
+        "hud",
+        r##"
+        .overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; align-items: center; justify-content: center;
+                   background-color: #02050ab8; animation: fade 180ms ease-out }
+        .panel { position: relative; flex-direction: row; flex-wrap: wrap; gap: 4; width: 200; padding: 10;
+                 background-color: #101820; animation: rise 240ms ease-out }
+        .slot { width: 40; height: 40; align-items: center; justify-content: center; background-color: #ffffff06;
+                transition: transform 120ms ease-out }
+        .slot text { color: #ffffff; font-size: 14 }
+        .slot.selected { transform: scale(1.04) }
+        .tip { position: absolute; z-index: 10; left: 10; top: 10; width: 200; height: 120; background-color: #0d151e }
+        @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+        @keyframes rise { from { transform: translateY(12px); opacity: 0 } to { transform: translateY(0px); opacity: 1 } }
+        "##,
+    )
+    .unwrap();
+    let slots: String = (0..8).map(|i| format!(r#"<box class="slot{}"><text>S{i}</text></box>"#, if i == 1 { " selected" } else { "" })).collect();
+    let root = ui.load_markup(&format!(r#"<box style="width: 300; height: 200"><box class="overlay"><box class="panel">{slots}</box><box class="tip"/></box></box>"#)).unwrap();
     ui.set_root(root).unwrap();
-    assert_eq!(ui.render(40, 100, 1.0).pixel(20, 97), 0xFFFF_0000);
+    let tip = ui.select(".tip").unwrap()[0];
+    let mut window = Surface::new(300, 200);
+    let mut damage = Vec::new();
+    for step in 0..40 {
+        ui.set_time(step as f64 * 0.016);
+        if step == 20 {
+            // the selection moves (a transition of the scale)
+            let all = ui.select(".slot").unwrap();
+            ui.set_class(all[1], "selected", false).unwrap();
+            ui.set_class(all[2], "selected", true).unwrap();
+        }
+        ui.render_changes_into(&mut window, 1.0, &mut damage);
+        let r = ui.screen_rect(tip).unwrap();
+        let (px, stride) = window.pixels();
+        let colors: std::collections::HashSet<u32> =
+            ((r.y + 2.0) as u32..(r.y + r.height - 2.0) as u32).flat_map(|y| ((r.x + 2.0) as u32..(r.x + r.width - 2.0) as u32).map(move |x| (x, y))).map(|(x, y)| px[(y * stride + x) as usize]).collect();
+        // (while the overlay fades in, the tooltip fades with it)
+        assert!(step < 16 || colors.len() == 1, "step {step}: something shows through the tooltip: {:x?}", colors.iter().take(6).collect::<Vec<_>>());
+        let kept = ui.display_list().clone();
+        assert_eq!(kept.flatten().cmds, ui.flat_display_list().flatten().cmds, "step {step}: kept pieces differ");
+    }
 }
