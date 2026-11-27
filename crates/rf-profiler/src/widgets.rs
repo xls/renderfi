@@ -779,12 +779,15 @@ impl NativeWidget for Counters {
             // the value under the pointer, and when it was
             if let Some((name, t, v)) = m.counter_hover.filter(|h| h.0 == track.name) {
                 let col = ((t - grid.from) as f64 / (grid.to - grid.from) as f64 * gw as f64) as f32 - 1.0;
-                p.rect(Rect::new(gx + col.clamp(0.0, gw - 1.0), gy - 2.0, 1.0, gh + 3.0), c.fg);
+                // (max before min: f32::clamp panics when the graph is under a pixel wide)
+                p.rect(Rect::new(gx + col.min(gw - 1.0).max(0.0), gy - 2.0, 1.0, gh + 3.0), c.fg);
                 let frame = m.bars.iter().find(|f| f.start <= t && t < f.end).map(|f| format!(" · frame {}", f.index)).unwrap_or_default();
                 let text = format!("{} at {}{frame}", value_text(v), duration_text(t - grid.from));
                 let layout = p.text_layout(&text, &fg, None);
                 let w = layout.width() + 10.0;
-                let tx = (gx + col - w / 2.0).clamp(x + 2.0, x + grid.cell - w - 2.0).max(x);
+                // a tip wider than the cell starts at its left edge (f32::clamp
+                // panics when the right limit is left of the left one)
+                let tx = (gx + col - w / 2.0).min(x + grid.cell - w - 2.0).max(x + 2.0);
                 p.rounded_rect(Rect::new(tx, y + 2.0, w, 16.0), 3.0, c.tip);
                 p.border(Rect::new(tx, y + 2.0, w, 16.0), 3.0, 1.0, c.line);
                 p.draw_text(&layout, tx + 5.0, y + 3.0, c.fg);
