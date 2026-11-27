@@ -57,6 +57,10 @@ impl FrameState {
     /// and moves above it). `None`: no transform.
     #[inline]
     pub(crate) fn placement(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<Placement> {
+        // a native widget placed it with a transform (placing.rs)
+        if l.placing.is_some() {
+            return self.placement_placed(ctx, scroll, id, l, off);
+        }
         let t = l.style.paint.transform.as_deref()?;
         // (`spaces`: some node is `preserve-3d`, so a parent may be)
         if t.preserve_3d || t.backface_hidden || self.spaces || t.list.is_3d() {

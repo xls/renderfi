@@ -382,8 +382,9 @@ impl Ui {
         self.loader.players.get(name).map(|p| (p.shown, p.frames))
     }
 
-    /// Seconds until an animated image shows its next frame, or a scroll
-    /// snaps at the end of a wheel burst; `None` when nothing waits. An
+    /// Seconds until an animated image shows its next frame, a scroll
+    /// snaps at the end of a wheel burst, or a timer of a native widget is
+    /// due (`WidgetCx::request_tick_at`); `None` when nothing waits. An
     /// event loop that sleeps until the next event wakes up after this long
     /// and calls `update` (rf-app's `AppWindow::timeout` does). Paused,
     /// finished and off-screen animations do not count.
@@ -393,7 +394,7 @@ impl Ui {
             // a late frame that is still decoding: look again soon
             if now + EPSILON >= p.due && p.stalled() { 0.01 } else { (p.due - now).max(0.0) }
         });
-        waits.chain(self.scroll_wait()).reduce(f64::min)
+        waits.chain(self.scroll_wait()).chain(self.native_wait()).reduce(f64::min)
     }
 
     fn finish_load(&mut self, name: &str, r: Result<Decoded, Error>) -> Result<(), Error> {

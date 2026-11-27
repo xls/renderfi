@@ -59,7 +59,7 @@ use rf_core::style::{ComputedStyle, TextStyle};
 use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
 use rf_markup::Vars;
-use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
+use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Matrix3d, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
 use rf_text::{FontCollection, FontId, GlyphId};
 use std::any::Any;
 use std::cell::RefCell;
@@ -67,6 +67,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub use rf_render::Rect;
+/// 4 x 4 matrices for [`Children::place_with`]: `translate`, `scale`,
+/// `rotate` (around an axis, in degrees), `perspective`, `mul` (the second
+/// one is applied first) and `from_2d`.
+pub use rf_core::transform3d as matrix;
 
 /// A width and a height in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -175,6 +179,14 @@ pub trait NativeWidget: Any + Send {
         let _ = (cx, size, children);
     }
 
+    /// True: pointer events over the widget's child nodes come to the
+    /// widget too (after the child handled them), and the widget counts as
+    /// under the pointer while a child is: for gestures over the children,
+    /// like the swipe of a carousel. Asked once, when the instance is made.
+    fn sees_child_pointers(&self) -> bool {
+        false
+    }
+
     /// For a widget inside a `text`: how far below the top of its content
     /// box the baseline of the text goes (a formula, a chip with a label).
     /// Asked after `measure`. `None`: the bottom of the box sits on the
@@ -191,14 +203,55 @@ pub(crate) trait ChildSizer {
 }
 
 /// Where a widget put a child: its border box and its clip, in local
-/// coordinates.
-pub(crate) type Placed = (Rect, Option<Rect>);
+/// coordinates, and how it is drawn there ([`Children::place_with`]).
+pub(crate) type Placed = (Rect, Option<Rect>, Option<Placing>);
+
+/// How a placed child is drawn: see [`Children::place_with`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Placing {
+    /// Around the middle of the child's box.
+    pub matrix: Matrix3d,
+    pub opacity: f32,
+}
+
+/// How the children a widget placed are drawn together: one eye for all
+/// of them, their order, and whether they are moving. Set it with
+/// [`Children::set_space`] in `layout`, or with [`WidgetCx::set_child_space`]
+/// between layouts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChildSpace {
+    /// CSS `perspective` for the placed children: the distance of the eye
+    /// from the widget's plane in pixels. `None`: no perspective.
+    pub perspective: Option<f32>,
+    /// Where the eye looks at, in local coordinates. `None`: the middle
+    /// of the content box.
+    pub origin: Option<(f32, f32)>,
+    /// The children share one 3D space, like the children of a CSS
+    /// `transform-style: preserve-3d` node: they are painted from back to
+    /// front by the depth of the middle of each box, and the front one
+    /// gets the pointer. Planes that cross are not split.
+    pub shared: bool,
+    /// A child that shows its back is not drawn and not hit (CSS
+    /// `backface-visibility: hidden`).
+    pub backface_hidden: bool,
+    /// The paint order: child indices from back to front. Children that
+    /// are not listed come first, in tree order. It wins over `shared`.
+    /// `None`: tree order.
+    pub order: Option<Vec<usize>>,
+    /// The transforms change from frame to frame. The engine then keeps
+    /// the picture of each moving child and only moves it (text in it is
+    /// gray while it moves, as under an animated CSS transform). Set it
+    /// back to false when the motion ends: the children are drawn sharp
+    /// again.
+    pub animating: bool,
+}
 
 /// The child nodes of a widget during [`NativeWidget::layout`].
 pub struct Children<'a> {
     nodes: &'a [NodeId],
     sizer: &'a dyn ChildSizer,
     rects: Vec<Option<Placed>>,
+    space: Option<ChildSpace>,
 }
 
 impl Children<'_> {
@@ -227,8 +280,33 @@ impl Children<'_> {
     /// coordinates. The size given wins over the child's CSS size.
     pub fn place(&mut self, index: usize, rect: Rect) {
         if let Some(r) = self.rects.get_mut(index) {
-            *r = Some((rect, None));
+            *r = Some((rect, None, None));
         }
+    }
+
+    /// Like [`Children::place`], and draw the child through `transform`
+    /// with `opacity` (0 to 1). The transform is a 4 x 4 matrix in the CSS
+    /// `matrix3d()` order ([`matrix`] has the functions to make one). It
+    /// works around the middle of `rect`, like a CSS `transform` with the
+    /// default `transform-origin`, and comes on top of the child's own CSS
+    /// `transform` and `opacity`.
+    ///
+    /// Nothing is styled or laid out for it: the values go straight to
+    /// painting and hit testing, and `Ui::node_to_screen` follows. A matrix
+    /// that stays in the plane takes the 2D path. A child with opacity 0 is
+    /// not drawn and does not get the pointer. To change the values without
+    /// a new layout use [`WidgetCx::move_child`]; see [`ChildSpace`] for
+    /// perspective, depth order and moving children.
+    pub fn place_with(&mut self, index: usize, rect: Rect, transform: Matrix3d, opacity: f32) {
+        if let Some(r) = self.rects.get_mut(index) {
+            *r = Some((rect, None, Some(Placing { matrix: transform, opacity: opacity.clamp(0.0, 1.0) })));
+        }
+    }
+
+    /// How the placed children are drawn together (perspective, order,
+    /// moving): see [`ChildSpace`]. It stays until it is set again.
+    pub fn set_space(&mut self, space: ChildSpace) {
+        self.space = Some(space);
     }
 
     /// Like [`Children::place`], and cut the child (and what is inside it)
@@ -237,7 +315,7 @@ impl Children<'_> {
     /// pointer goes to the widget where the child is cut away.
     pub fn place_clipped(&mut self, index: usize, rect: Rect, clip: Rect) {
         if let Some(r) = self.rects.get_mut(index) {
-            *r = Some((rect, Some(clip)));
+            *r = Some((rect, Some(clip), None));
         }
     }
 }
@@ -348,11 +426,18 @@ pub(crate) struct Outbox {
     sets: Vec<(Atom, Value)>,
     /// The caret area for the input method: set (Some(Some)) or cleared.
     ime: Option<Option<Rect>>,
+    /// `request_tick` and `request_tick_at`: when the next tick is due
+    /// (0: with the next frame).
+    tick: Option<f64>,
+    /// `move_child`: (child index, how it is drawn).
+    moves: Vec<(usize, Placing)>,
+    /// `set_child_space`.
+    space: Option<ChildSpace>,
 }
 
 impl Outbox {
     fn is_empty(&self) -> bool {
-        !(self.repaint || self.relayout || self.frame) && self.focus.is_none() && self.capture.is_none() && self.actions.is_empty() && self.sets.is_empty() && self.ime.is_none()
+        !(self.repaint || self.relayout || self.frame) && self.focus.is_none() && self.capture.is_none() && self.actions.is_empty() && self.sets.is_empty() && self.ime.is_none() && self.tick.is_none() && self.moves.is_empty() && self.space.is_none()
     }
 }
 
@@ -371,6 +456,8 @@ pub struct WidgetCx<'a> {
     scale: f32,
     now: f64,
     focused: bool,
+    focus_within: bool,
+    reduced: bool,
     /// Measures child nodes; only while measuring and laying out.
     sizer: Option<&'a dyn ChildSizer>,
     out: &'a mut Outbox,
@@ -556,6 +643,47 @@ impl WidgetCx<'_> {
     /// again from that event to keep going; `Ui::is_animating` stays true.
     pub fn request_frame(&mut self) {
         self.out.frame = true;
+    }
+
+    /// Ask for an [`Event::Frame`] with the next frame, like
+    /// [`WidgetCx::request_frame`], but the widget is not painted again
+    /// for it. For a widget that only moves its children
+    /// ([`WidgetCx::move_child`]): what it drew itself stays.
+    pub fn request_tick(&mut self) {
+        self.out.tick = Some(0.0);
+    }
+
+    /// Ask for an [`Event::Frame`] when the UI clock ([`WidgetCx::time`])
+    /// reaches `time`: a timer. Nothing is painted for it and the app can
+    /// sleep until then (`Ui::next_frame_in`). A widget has one timer: a
+    /// new request replaces the old one.
+    pub fn request_tick_at(&mut self, time: f64) {
+        self.out.tick = Some(time.max(f64::MIN_POSITIVE));
+    }
+
+    /// Change how a child placed with [`Children::place_with`] is drawn:
+    /// its transform and opacity, with the same meaning as there. No
+    /// layout and no style work follows, and neither the widget nor the
+    /// child is painted again: with [`ChildSpace::animating`] the kept
+    /// picture of the child is moved. The child keeps its rectangle; one
+    /// that is not placed stays hidden.
+    pub fn move_child(&mut self, index: usize, transform: Matrix3d, opacity: f32) {
+        self.out.moves.push((index, Placing { matrix: transform, opacity: opacity.clamp(0.0, 1.0) }));
+    }
+
+    /// [`Children::set_space`] between layouts.
+    pub fn set_child_space(&mut self, space: ChildSpace) {
+        self.out.space = Some(space);
+    }
+
+    /// The user asked for less motion (`Ui::set_reduced_motion`).
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced
+    }
+
+    /// The keyboard focus is on the node or on a node inside it.
+    pub fn focus_within(&self) -> bool {
+        self.focus_within
     }
 
     /// Take the keyboard focus.
@@ -1090,6 +1218,8 @@ struct Slot {
     measured_text: Option<TextStyle>,
     /// The widget places its children itself (`NativeWidget::places_children`).
     places: bool,
+    /// `NativeWidget::sees_child_pointers`.
+    child_pointers: bool,
     /// The layout pass (`LayoutHook::pass`) the results in `measured` are
     /// from. Used when the size depends on the children.
     measured_pass: u64,
@@ -1111,12 +1241,19 @@ pub(crate) struct NativeStore {
     count: usize,
     /// How many instances place their children themselves.
     placing: usize,
+    /// How many instances see the pointer over their children.
+    watching: usize,
     /// `Context::layout_version` when instances were last matched to the tree.
     tree_seen: u64,
     /// `Context::paint_version` when properties were last compared.
     props_seen: u64,
     /// Widgets that want an `Event::Frame`.
     frames: Vec<NodeId>,
+    /// Widgets that want an `Event::Frame` without a repaint, and when
+    /// (0: with the next frame): `request_tick`, `request_tick_at`.
+    ticks: Vec<(NodeId, f64)>,
+    /// The user asked for less motion (`Ui::set_reduced_motion`).
+    reduced: bool,
     /// A frame was built since the last `Event::Frame` round.
     shown: bool,
     /// Requests made during layout and paint, applied at the next update.
@@ -1255,10 +1392,14 @@ impl<'a> LayoutHook<'a> {
     /// sizes of children that are native widgets too.
     #[allow(clippy::too_many_arguments)]
     fn call<R>(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, size: Size, sizer: Option<&dyn ChildSizer>, f: impl FnOnce(&mut Slot, &mut WidgetCx) -> R) -> Option<(R, Outbox)> {
-        let mut slot = self.store.borrow_mut().take(node)?;
+        let (mut slot, reduced) = {
+            let mut store = self.store.borrow_mut();
+            (store.take(node)?, store.reduced)
+        };
         let mut out = Outbox::default();
         let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
-        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), sizer, out: &mut out };
+        let focus_within = focus_within(ctx, self.focused, node);
+        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, reduced, sizer, out: &mut out };
         let r = f(&mut slot, &mut cx);
         self.store.borrow_mut().put(slot);
         Some((r, out))
@@ -1314,13 +1455,13 @@ impl<'a> LayoutHook<'a> {
     /// Ask the widget of `node` (one that places its children) where its
     /// children go: one rectangle (and maybe a clip) per child of the node,
     /// None for a child to hide. `size` is the content box.
-    pub(crate) fn layout(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, sizer: &dyn ChildSizer, size: Size) -> Option<Vec<Option<Placed>>> {
+    pub(crate) fn layout(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, sizer: &dyn ChildSizer, size: Size) -> Option<(Vec<Option<Placed>>, Option<ChildSpace>)> {
         let nodes: &[NodeId] = ctx.node(node).map_or(&[], |n| &n.children);
         let (rects, mut out) = self.call(ctx, node, style, text, size, Some(sizer), |slot, cx| {
-            let mut children = Children { nodes, sizer, rects: vec![None; nodes.len()] };
+            let mut children = Children { nodes, sizer, rects: vec![None; nodes.len()], space: None };
             slot.widget.layout(cx, size, &mut children);
             slot.stats.layouts += 1;
-            children.rects
+            (children.rects, children.space)
         })?;
         out.relayout = false;
         self.keep(node, out);
@@ -1333,6 +1474,18 @@ impl<'a> LayoutHook<'a> {
             self.store.borrow_mut().pending.push((node, out));
         }
     }
+}
+
+/// True when `focused` is `node` or a node inside it.
+fn focus_within(ctx: &Context, focused: Option<NodeId>, node: NodeId) -> bool {
+    let mut cur = focused;
+    while let Some(n) = cur {
+        if n == node {
+            return true;
+        }
+        cur = ctx.node(n).and_then(|n| n.parent);
+    }
+    false
 }
 
 /// Painting's way to native widgets (see `display_list` in frame.rs).
@@ -1379,6 +1532,7 @@ impl<'a> PaintHook<'a> {
     pub(crate) fn paint(&self, dl: &mut DisplayList, a: PaintArgs) {
         let id = a.layout.id;
         let mut store = self.store.borrow_mut();
+        let reduced = store.reduced;
         let NativeStore { slots, pending, .. } = &mut *store;
         let Some(slot) = id.index().and_then(|i| slots.get_mut(i)).and_then(|s| s.as_deref_mut()).filter(|s| s.id == id) else { return };
         let l = a.layout;
@@ -1409,6 +1563,8 @@ impl<'a> PaintHook<'a> {
                 scale: a.scale,
                 now: self.now,
                 focused: self.focused == Some(id),
+                focus_within: focus_within(a.ctx, self.focused, id),
+                reduced,
                 sizer: None,
                 out: &mut out,
             };
@@ -1522,7 +1678,15 @@ impl Ui {
 
     /// True while a native widget waits for an `Event::Frame`.
     pub(crate) fn native_animating(&self) -> bool {
-        !self.native.borrow().frames.is_empty()
+        let store = self.native.borrow();
+        !store.frames.is_empty() || store.ticks.iter().any(|(_, due)| *due == 0.0)
+    }
+
+    /// Seconds until the next timer of a native widget
+    /// (`WidgetCx::request_tick_at`) is due.
+    pub(crate) fn native_wait(&self) -> Option<f64> {
+        let now = self.now();
+        self.native.borrow().ticks.iter().filter(|(_, due)| *due > 0.0).map(|(_, due)| (due - now).max(0.0)).reduce(f64::min)
     }
 
     /// A window point in the local coordinates of `node` (its content box;
@@ -1547,6 +1711,8 @@ impl Ui {
                 scale: self.frame.pixel_scale,
                 now: self.now(),
                 focused: self.input.focused == Some(node),
+                focus_within: focus_within(&self.ctx, self.input.focused, node),
+                reduced: self.input.physics.config.reduced_motion,
                 sizer: None,
                 out: &mut out,
             };
@@ -1581,6 +1747,13 @@ impl Ui {
         if out.frame && !store.frames.contains(&node) {
             store.frames.push(node);
         }
+        if let Some(due) = out.tick {
+            store.ticks.retain(|(n, _)| *n != node);
+            store.ticks.push((node, due));
+        }
+        if !out.moves.is_empty() || out.space.is_some() {
+            self.frame.move_children(&self.ctx, node, &out.moves, out.space);
+        }
         match out.capture {
             Some(true) => store.capture = Some(node),
             Some(false) if store.capture == Some(node) => store.capture = None,
@@ -1612,6 +1785,7 @@ impl Ui {
         if !self.native.get_mut().active() {
             return;
         }
+        self.native.get_mut().reduced = self.input.physics.config.reduced_motion;
         // requests made while measuring and painting
         for (node, out) in std::mem::take(&mut self.native.get_mut().pending) {
             self.native_apply(node, out);
@@ -1636,16 +1810,29 @@ impl Ui {
             self.native.get_mut().props_seen = self.ctx.paint_version();
             self.native_props();
         }
+        let time = self.now();
         let store = self.native.get_mut();
-        if store.shown && !store.frames.is_empty() {
-            store.shown = false;
+        let shown = std::mem::take(&mut store.shown);
+        // ticks: frames without a repaint, and timers that are due
+        if !store.ticks.is_empty() {
+            let due = |d: f64| if d == 0.0 { shown } else { time >= d };
+            let now: Vec<NodeId> = store.ticks.iter().filter(|(_, d)| due(*d)).map(|(n, _)| *n).collect();
+            store.ticks.retain(|(_, d)| !due(*d));
+            for node in now {
+                self.native_event(node, &Event::Frame { time });
+            }
+        }
+        let store = self.native.get_mut();
+        if shown && !store.frames.is_empty() {
             let frames = std::mem::take(&mut store.frames);
-            let time = self.now();
             for node in frames {
                 self.native.get_mut().mark_dirty(node);
                 self.frame.invalidate_paint();
                 self.native_event(node, &Event::Frame { time });
             }
+        } else if shown && store.ticks.iter().all(|(_, d)| *d != 0.0) {
+            // nobody used the frame: the next request still finds it
+            store.shown = true;
         }
     }
 
@@ -1662,6 +1849,8 @@ impl Ui {
                 scale: self.frame.pixel_scale,
                 now: self.now(),
                 focused: false,
+                focus_within: false,
+                reduced: self.input.physics.config.reduced_motion,
                 sizer: None,
                 out: &mut out,
             };
@@ -1669,6 +1858,7 @@ impl Ui {
         };
         let props = self.ctx.node(node).map(|n| n.props.clone()).unwrap_or_default();
         let places = widget.places_children();
+        let child_pointers = widget.sees_child_pointers();
         let slot = Box::new(Slot {
             id: node,
             widget,
@@ -1679,6 +1869,7 @@ impl Ui {
             measured: Vec::new(),
             measured_text: None,
             places,
+            child_pointers,
             measured_pass: 0,
             ime: None,
             stats: NativeStats::default(),
@@ -1690,10 +1881,14 @@ impl Ui {
         }
         // a slot index reused by a new node: the old instance goes first
         match store.slots[i].take() {
-            Some(old) => store.placing -= old.places as usize,
+            Some(old) => {
+                store.placing -= old.places as usize;
+                store.watching -= old.child_pointers as usize;
+            }
             None => store.count += 1,
         }
         store.placing += places as usize;
+        store.watching += child_pointers as usize;
         store.slots[i] = Some(slot);
         self.native_apply(node, out);
     }
@@ -1707,12 +1902,15 @@ impl Ui {
         let ctx = &self.ctx;
         for s in store.slots.iter_mut() {
             if s.as_ref().is_some_and(|s| ctx.node(s.id).is_none()) {
-                store.placing -= s.take().is_some_and(|s| s.places) as usize; // drops the widget
+                let old = s.take(); // drops the widget
+                store.placing -= old.as_ref().is_some_and(|s| s.places) as usize;
+                store.watching -= old.as_ref().is_some_and(|s| s.child_pointers) as usize;
                 store.count -= 1;
             }
         }
         let alive = |n: &NodeId| ctx.node(*n).is_some();
         store.frames.retain(alive);
+        store.ticks.retain(|(n, _)| alive(n));
         store.capture = store.capture.filter(alive);
         store.hovered = store.hovered.filter(alive);
     }
@@ -1851,7 +2049,7 @@ impl Ui {
     /// After the engine handled a pointer event (hover, focus and `on-*`
     /// actions are done): enter and leave, moves, presses and releases.
     pub(crate) fn native_after(&mut self, event: Input) {
-        let under = self.input.hovered.filter(|&h| self.native.get_mut().has(h));
+        let under = self.native_under();
         match event {
             Input::PointerMove { x, y } => {
                 self.native_hover(under);
@@ -1895,6 +2093,27 @@ impl Ui {
             }
             _ => {}
         }
+    }
+
+    /// The native widget under the pointer: the hovered node, or a widget
+    /// above it that sees the pointer over its children.
+    fn native_under(&mut self) -> Option<NodeId> {
+        let hovered = self.input.hovered?;
+        let store = self.native.get_mut();
+        if store.has(hovered) {
+            return Some(hovered);
+        }
+        if store.watching == 0 {
+            return None;
+        }
+        let mut cur = self.ctx.node(hovered).and_then(|n| n.parent);
+        while let Some(n) = cur {
+            if store.slot(n).is_some_and(|s| s.child_pointers) {
+                return Some(n);
+            }
+            cur = self.ctx.node(n).and_then(|n| n.parent);
+        }
+        None
     }
 
     /// The pointer is over another widget (or none): leave, then enter.
@@ -1988,6 +2207,8 @@ impl Ui {
             scale: self.frame.pixel_scale,
             now: self.now(),
             focused: self.input.focused == Some(node),
+            focus_within: focus_within(&self.ctx, self.input.focused, node),
+            reduced: self.input.physics.config.reduced_motion,
             sizer: None,
             out: &mut out,
         };

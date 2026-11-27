@@ -30,6 +30,7 @@ mod sandbox;
 mod frame;
 mod input;
 mod layers;
+mod placing;
 mod space3d;
 mod inspect;
 mod images;
@@ -898,6 +899,8 @@ impl Default for Ui {
 mod incremental_tests;
 #[cfg(test)]
 mod layer_tests;
+#[cfg(test)]
+mod placing_tests;
 #[cfg(test)]
 mod space3d_tests;
 #[cfg(test)]

@@ -88,6 +88,12 @@ pub struct NodeLayout {
     /// it). Paint and hit tests stop at its edges; a node cut away whole
     /// is not in the accessibility tree.
     pub clip: Option<Rect>,
+    /// A native widget placed the node with `Children::place_with`: the
+    /// transform and opacity it is drawn with (placing.rs).
+    pub(crate) placing: Option<Box<crate::native::Placing>>,
+    /// For a native widget that places its children: how they are drawn
+    /// together (`native::ChildSpace`).
+    pub(crate) child_space: Option<Box<crate::native::ChildSpace>>,
 }
 
 /// How a CSS `transform` places a node and its children.
@@ -274,8 +280,11 @@ struct Local {
     /// are asked again in every layout.
     unplaced: FastSet<NodeId>,
     /// The clips the widgets that placed children gave them in this
-    /// layout, from each child's own top left corner (None: no clip).
-    clips: Vec<(NodeId, Option<Rect>)>,
+    /// layout, from each child's own top left corner (None: no clip),
+    /// and how each child is drawn (`Children::place_with`).
+    clips: Vec<(NodeId, Option<Rect>, Option<crate::native::Placing>)>,
+    /// The `ChildSpace` each placing widget set in this layout.
+    spaces: Vec<(NodeId, crate::native::ChildSpace)>,
     /// Nodes in this layout pass that hold a changed node inside a widget
     /// that places its children (the child itself too). A placed child not
     /// in it, at the size it had, keeps its layout and only moves.
@@ -1217,7 +1226,10 @@ impl Adapter<'_> {
         // the content box, from the corner of the border box
         let content = content_box(Rect::new(0.0, 0.0, r.width, r.height), &cs.layout);
         let size = crate::native::Size::new(content.width, content.height);
-        let Some(rects) = hook.layout(self.ctx, node, Some(cs), self.text_env(), self, size) else { return self.drop_boxes(node) };
+        let Some((rects, space)) = hook.layout(self.ctx, node, Some(cs), self.text_env(), self, size) else { return self.drop_boxes(node) };
+        if let Some(space) = space {
+            self.out.borrow_mut().spaces.push((node, space));
+        }
         self.out.borrow_mut().unplaced.remove(&node);
         // the same room as before: children that did not change only move
         let same_room = self.out.borrow_mut().placer_sizes.insert(node, (content.width, content.height)) == Some((content.width, content.height));
@@ -1225,15 +1237,15 @@ impl Adapter<'_> {
         let children = self.ctx.node(node).map_or(&[][..], |n| &n.children);
         for (&child, placed) in children.iter().zip(rects) {
             let shown = self.computed(child).is_some_and(|c| c.layout.display != L::Display::None);
-            let Some((rc, clip)) = placed.filter(|(rc, _)| shown && rc.x.is_finite() && rc.y.is_finite()) else {
+            let Some((rc, clip, placing)) = placed.filter(|(rc, ..)| shown && rc.x.is_finite() && rc.y.is_finite()) else {
                 self.side(|_| self.hide(child));
                 // nothing of it shows: not for hit tests, not for screen readers
-                self.out.borrow_mut().clips.push((child, Some(Rect::new(0.0, 0.0, 0.0, 0.0))));
+                self.out.borrow_mut().clips.push((child, Some(Rect::new(0.0, 0.0, 0.0, 0.0)), None));
                 continue;
             };
             // the clip from the child's own corner: it moves with the child
             let clip = clip.map(|c| Rect::new(c.x - rc.x, c.y - rc.y, c.width.max(0.0), c.height.max(0.0)));
-            self.out.borrow_mut().clips.push((child, clip));
+            self.out.borrow_mut().clips.push((child, clip, placing));
             let kept = same_room && {
                 let out = self.out.borrow();
                 let had = out.rects.get(child.index().unwrap()).copied().flatten();
@@ -1509,6 +1521,19 @@ impl FrameState {
     /// The CSS variables in effect at `node`.
     pub(crate) fn vars_of(&self, node: NodeId) -> Option<&Arc<Vars>> {
         self.vars.get(node.index()?)?.as_ref()
+    }
+
+    /// The layout of a placed node, to change how it is drawn (placing.rs).
+    pub(crate) fn layout_mut(&mut self, id: NodeId) -> Option<&mut NodeLayout> {
+        self.layouts.get_mut(id.index()?)?.as_mut().filter(|l| l.id == id && l.placed)
+    }
+
+    /// Children of `node` are drawn in other places (placing.rs): a new
+    /// display list. The kept pictures of `node` and of the layers above
+    /// it hold the old places; the children's own pictures stay.
+    pub(crate) fn children_moved(&mut self, ctx: &Context, node: NodeId) {
+        self.visual_version += 1;
+        self.touch(ctx, node, true);
     }
 
     /// Force a new display list (for paint-only changes such as scrolling).
@@ -1863,6 +1888,8 @@ impl FrameState {
                     placed: false,
                     inlines: Vec::new(),
                     clip: None,
+                    placing: None,
+                    child_space: None,
                 });
                 None
             }
@@ -2230,9 +2257,21 @@ impl FrameState {
             }
         }
         // the clips of children placed by native widgets in this layout
-        for (id, clip) in std::mem::take(&mut self.local.get_mut().clips) {
+        for (id, clip, placing) in std::mem::take(&mut self.local.get_mut().clips) {
             if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
                 l.clip = clip;
+                // (most children: no placing before, none now)
+                if l.placing.as_deref() != placing.as_ref() {
+                    l.placing = placing.map(Box::new);
+                    // the pictures of the layers above hold the old place
+                    self.touch(ctx, id, false);
+                }
+            }
+        }
+        for (id, space) in std::mem::take(&mut self.local.get_mut().spaces) {
+            if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
+                l.child_space = Some(Box::new(space));
+                self.touch(ctx, id, true);
             }
         }
         // a changed node that has no place (it is inside a span, say) gives
@@ -2676,8 +2715,18 @@ impl FrameState {
                     continue;
                 }
                 let ps = &l.style.paint;
+                // the node's opacity, and whether its transform changes from
+                // frame to frame: from CSS, or from the widget that placed
+                // it (placing.rs)
+                let (own_opacity, animating, moving) = match &l.placing {
+                    None => (ps.opacity, l.transform_animating, false),
+                    Some(p) => {
+                        let moving = self.placed_animating(ctx, id);
+                        (ps.opacity * p.opacity, l.transform_animating || moving, moving)
+                    }
+                };
                 // (a node with a layer is drawn as it is; the layer fades)
-                let mut op = parent_opacity * ps.opacity;
+                let mut op = parent_opacity * own_opacity;
                 if op <= 0.0 {
                     continue;
                 }
@@ -2686,13 +2735,13 @@ impl FrameState {
                     None => {}
                     Some(Placement::Offset(moved)) => off = moved,
                     Some(Placement::Matrix(m)) => {
-                        dl.push_transform(m, l.transform_animating);
+                        dl.push_transform(m, animating);
                         leave |= POP_TRANSFORM;
                         // turned or scaled: there is no pixel grid to snap to
                         snapping = false;
                     }
                     Some(Placement::Space { matrix, flatten, backface_hidden }) => {
-                        dl.push_transform3d(matrix, flatten, backface_hidden, l.transform_animating);
+                        dl.push_transform3d(matrix, flatten, backface_hidden, animating);
                         leave |= POP_TRANSFORM;
                         snapping = false;
                         // a `preserve-3d` node: its children are sorted by depth
@@ -2710,7 +2759,7 @@ impl FrameState {
                     leave |= POP_OWN_CLIP;
                 }
                 // nearly no node: an effect, or a fade
-                if ps.opacity < 1.0 || ps.effects.is_some() {
+                if own_opacity < 1.0 || ps.effects.is_some() || moving {
                     if let Some(e) = ps.effects.as_deref() {
                         if !e.backdrop.is_none() {
                             dl.backdrop(r, ps.border_radius, crate::layers::to_filter(&e.backdrop));
@@ -2723,13 +2772,14 @@ impl FrameState {
                     }
                     // group opacity: with more than one child that is drawn,
                     // the children fade as one picture
-                    let group = ps.opacity < 1.0 && ctx.node(id).is_some_and(|n| n.children.iter().filter(|c| self.layout(**c).is_some_and(|c| !c.is_span && c.style.layout.display != L::Display::None && c.style.paint.opacity > 0.0)).nth(1).is_some());
-                    if group || ps.effects.as_deref().is_some_and(|e| crate::layers::effect_layer(e, None)) {
+                    let group = own_opacity < 1.0 && ctx.node(id).is_some_and(|n| n.children.iter().filter(|c| self.layout(**c).is_some_and(|c| !c.is_span && c.style.layout.display != L::Display::None && c.style.paint.opacity > 0.0)).nth(1).is_some());
+                    // (a child its widget moves: the kept picture is moved)
+                    if group || moving || ps.effects.as_deref().is_some_and(|e| crate::layers::effect_layer(e, None)) {
                         let at = (r.x, r.y);
                         let grid = if snapping { self.pixel_scale } else { 0.0 };
                         // where the node's true corner is inside its pixel
                         let phase = (l.rect.x - off.0 - at.0, l.rect.y - off.1 - at.1);
-                        let same_phase = |c: &crate::layers::Chunk| l.transform_animating || ((c.phase.0 - phase.0).abs() < 1e-3 && (c.phase.1 - phase.1).abs() < 1e-3);
+                        let same_phase = |c: &crate::layers::Chunk| animating || ((c.phase.0 - phase.0).abs() < 1e-3 && (c.phase.1 - phase.1).abs() < 1e-3);
                         let changed = self.content_at.get(id.index().unwrap_or(usize::MAX)).copied().unwrap_or(u64::MAX).max(self.content_all);
                         if let Some(chunk) = chunks.get_mut(&id).filter(|c| c.recorded >= changed && c.grid == grid && same_phase(c)) {
                             // nothing inside changed: the kept picture, and the
@@ -2818,6 +2868,15 @@ impl FrameState {
                     stack.push((id, op, off, leave, snapping));
                 }
                 let Some(n) = ctx.node(id) else { continue };
+                if l.child_space.is_some()
+                    && let Some(order) = self.placed_order(ctx, scroll, id, l, child_off)
+                {
+                    // the order the widget that placed them asked for
+                    for c in order.into_iter().rev() {
+                        stack.push((c, op, child_off, 0, snapping));
+                    }
+                    continue;
+                }
                 if let Some((_, space)) = spaces.last().filter(|(node, _)| *node == id && n.children.len() > 1) {
                     // in a 3D space: from back to front
                     for c in self.depth_order(ctx, scroll, id, space, child_off).into_iter().rev() {
@@ -2993,6 +3052,10 @@ impl FrameState {
         if l.style.layout.display == L::Display::None || l.is_span {
             return None;
         }
+        // a child its widget placed with opacity 0 is not there
+        if l.placing.as_deref().is_some_and(|p| p.opacity <= 0.0) {
+            return None;
+        }
         // a transformed node is hit by the shape it is drawn with: look at
         // the point from inside the transform
         let (mut x, mut y, mut off) = (x, y, off);
@@ -3044,6 +3107,17 @@ impl FrameState {
             }
         // children paint after their parent, so the last child is on top
         let children = &ctx.node(id)?.children;
+        if l.child_space.is_some()
+            && let Some(order) = self.placed_order(ctx, scroll, id, l, child_off)
+        {
+            // the child painted last is on top
+            for c in order.into_iter().rev() {
+                if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, inner.as_ref()) {
+                    return Some(h);
+                }
+            }
+            return (inside && (all || !l.ignores_pointer)).then_some(id);
+        }
         if let Some(s) = inner.as_ref().filter(|_| children.len() > 1) {
             // in a 3D space the front child is painted last
             for c in self.depth_order(ctx, scroll, id, &s.matrix, child_off).into_iter().rev() {

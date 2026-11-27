@@ -155,8 +155,9 @@ pub const UNKNOWN_NOTCH: f32 = 24.0;
 const SETTLED: f32 = 0.5;
 
 /// One axis of a motion: a position as a function of time.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Curve {
+    #[default]
     Still,
     /// Ease-out (cubic) from `from` to `to` in `time` seconds.
     Glide { from: f32, to: f32, start: f64, time: f64 },
@@ -211,6 +212,96 @@ impl Curve {
     fn spring(to: f32, pos: f32, speed: f32, now: f64) -> Curve {
         let a = pos - to;
         Curve::Spring { to, a, b: speed + SPRING * a, start: now }
+    }
+}
+
+/// The scroll physics for a native widget that moves its own content
+/// along one line (a carousel, a picker wheel): the same drag speed, fling
+/// and spring curves scroll containers use. Positions are in pixels and
+/// times are the UI clock (`WidgetCx::time`), so the motion does not
+/// depend on the frame rate.
+///
+/// The widget keeps the position. While the pointer drags it adds each
+/// move itself and tells [`Kinetic::drag`]. On release it calls
+/// [`Kinetic::release`], and then reads [`Kinetic::at`] in every frame
+/// until the motion has ended.
+#[derive(Clone, Debug, Default)]
+pub struct Kinetic {
+    /// Moves of the last `SAMPLE_TIME`: (time, delta, 0).
+    samples: VecDeque<(f64, f32, f32)>,
+    curve: Curve,
+}
+
+impl Kinetic {
+    /// The content was dragged by `delta` at `now`. Stops a running motion.
+    pub fn drag(&mut self, now: f64, delta: f32) {
+        self.curve = Curve::Still;
+        self.samples.push_back((now, delta, 0.0));
+        while self.samples.front().is_some_and(|s| now - s.0 > SAMPLE_TIME * 2.0) {
+            self.samples.pop_front();
+        }
+    }
+
+    /// The drag ended at `pos`. `snap` gets the place a fling from here
+    /// would come to rest at and returns the place to rest at (a snap
+    /// point). Returns that place: the motion goes there, as a fling when
+    /// the drag was fast and as a spring when not. With `reduced` (the
+    /// user asked for less motion) nothing moves: jump to the result.
+    pub fn release(&mut self, now: f64, pos: f32, reduced: bool, snap: impl FnOnce(f32) -> f32) -> f32 {
+        let speed = velocity(&self.samples, now).0;
+        self.samples.clear();
+        let fling = speed.abs() >= MIN_FLING;
+        let to = snap(if fling { Curve::fling(pos, speed, now).rest().unwrap_or(pos) } else { pos });
+        self.curve = if reduced || (to - pos).abs() < SETTLED {
+            Curve::Still
+        } else if fling && (to - pos) * speed > 0.0 {
+            // a fling that ends on the snap point
+            Curve::Fling { to, speed: (to - pos) / FLING_TAU as f32, start: now }
+        } else {
+            Curve::spring(to, pos, speed, now)
+        };
+        to
+    }
+
+    /// Glide from `pos` to `to` (a key, a button, the index set from
+    /// code). With `reduced` nothing moves: jump to `to`.
+    pub fn glide(&mut self, now: f64, pos: f32, to: f32, reduced: bool) {
+        self.samples.clear();
+        self.curve = if reduced || (to - pos).abs() < SETTLED { Curve::Still } else { Curve::Glide { from: pos, to, start: now, time: glide_time((to - pos).abs()) } };
+    }
+
+    /// The position at `now` and whether the motion has ended (then the
+    /// position is where it rests). `None`: nothing moves.
+    pub fn at(&mut self, now: f64) -> Option<(f32, bool)> {
+        let (pos, _, ended) = self.curve.at(now)?;
+        if ended {
+            self.curve = Curve::Still;
+        }
+        Some((pos, ended))
+    }
+
+    /// Where the running motion comes to rest. `None`: nothing moves.
+    pub fn target(&self) -> Option<f32> {
+        self.curve.rest()
+    }
+
+    /// Move the running motion and its target by `delta` (the content
+    /// wrapped around: a carousel that loops).
+    pub fn shift(&mut self, delta: f32) {
+        match &mut self.curve {
+            Curve::Still => {}
+            Curve::Glide { from, to, .. } => (*from, *to) = (*from + delta, *to + delta),
+            Curve::Fling { to, .. } | Curve::Spring { to, .. } => *to += delta,
+        }
+    }
+
+    pub fn is_moving(&self) -> bool {
+        self.curve != Curve::Still
+    }
+
+    pub fn stop(&mut self) {
+        self.curve = Curve::Still;
+        self.samples.clear();
     }
 }
 
