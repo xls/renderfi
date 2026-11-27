@@ -207,6 +207,8 @@ export function domHost(canvas, gpu) {
   field.autocapitalize = "off";
   field.autocomplete = "off";
   field.spellcheck = false;
+  // no on-screen keyboard until the app says that text can be typed
+  field.inputMode = "none";
   field.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;resize:none;font-size:16px";
   document.body.appendChild(field);
 
