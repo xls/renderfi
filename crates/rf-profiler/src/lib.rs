@@ -107,7 +107,7 @@ use model::Model;
 use renderfi::{Action, Error, Input, Key, Modifiers, NodeId, Ui, atoms};
 use rf_tool::Placement;
 use rf_trace::{Capture, Lane, LaneKind};
-use rf_widgets::Widgets;
+use rf_widgets::Syncer;
 use rf_widgets::tree::{find_class, show};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -291,9 +291,9 @@ struct View {
     status: String,
     /// The lost-record count on show.
     lost: u64,
-    /// Keeps the ruler's ticks in line (`Widgets::sync`), for the UI the
+    /// Keeps the ruler's ticks in line (`Syncer`), for the UI the
     /// nodes are in.
-    ruler_sync: Option<Widgets>,
+    ruler_sync: Option<Syncer>,
     /// The ruler's width when its labels were last made.
     ruler_width: Option<f32>,
     /// Over the app: who has the pointer and the keys.
@@ -858,7 +858,7 @@ impl View {
         let filter = self.shared.model().filter.clone();
         ui.set(nodes.filter, atoms::TEXT, filter)?;
         show(ui, nodes.path, !self.options.ask_for_files)?;
-        let ruler_sync = Widgets::new(ui)?;
+        let ruler_sync = Syncer::new(ui)?;
         ruler_sync.sync(ui, nodes.ruler)?;
         self.ruler_sync = Some(ruler_sync);
         self.ruler_width = None;
