@@ -4695,9 +4695,9 @@ impl FrameState {
                             continue;
                         }
                         // record the subtree with this node's corner at 0,0
-                        // (the recording is a list of its own: no kept pieces inside it)
+                        // (the recording is a list of its own; kept pieces of the
+                        // nodes inside it are parts of that list)
                         open.push(OpenChunk { parent: std::mem::take(&mut dl), at, phase, opacity: op });
-                        quiet = true;
                         leave |= POP_LAYER;
                         op = 1.0;
                         off = (off.0 + at.0, off.1 + at.1);
