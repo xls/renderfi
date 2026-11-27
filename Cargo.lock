@@ -126,6 +126,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-bench"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-bundle"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>bench form</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { padding: 10px 16px; }
+  h1 { margin: 0 0 8px; font-size: 18px; font-weight: bold; }
+  #cols { display: flex; gap: 40px; }
+  .col { display: flex; flex-direction: column; gap: 3px; }
+  .field { display: flex; align-items: center; height: 24px; }
+  .field label { width: 90px; }
+  .field input { width: 200px; height: 24px; }
+  .field input.bad { border-color: var(--error); }
+  .field .err { width: 150px; padding-left: 8px; color: var(--error); white-space: nowrap; overflow: hidden; }
+  #submit { margin-top: 10px; }
+</style>
+</head>
+<body>
+<h1>Form</h1>
+<div id="cols"><div class="col" id="left"></div><div class="col" id="right"></div></div>
+<button id="submit">Submit</button>
+<script src="bench.js"></script>
+<script>
+  const RULES = [
+    { ok: (v) => v.length > 0, msg: 'Required', good: 'Alice', bad: '' },
+    { ok: (v) => /@.*\./.test(v), msg: 'Invalid email', good: 'a@b.co', bad: 'nope' },
+    { ok: (v) => /^\d+$/.test(v) && Number(v) <= 120, msg: '0 to 120', good: '42', bad: '500' },
+    { ok: (v) => v.length >= 3, msg: 'At least 3 characters', good: 'abcd', bad: 'ab' },
+    { ok: (v) => v.length <= 10, msg: 'At most 10 characters', good: 'short', bad: 'this is far too long' },
+  ];
+  const N = 50;
+  const submit = document.getElementById('submit');
+  const fields = [];
+  let invalid = 0;
+
+  for (let j = 0; j < N; j++) {
+    const row = document.createElement('div');
+    row.className = 'field';
+    row.innerHTML = '<label></label><input type="text" spellcheck="false"><span class="err"></span>';
+    const [label, input, err] = row.children;
+    label.textContent = 'Field ' + (j + 1);
+    input.value = RULES[j % 5].good;
+    input.addEventListener('input', () => validate(j));
+    document.getElementById(j < 25 ? 'left' : 'right').appendChild(row);
+    fields.push({ input, err, valid: true });
+  }
+
+  // What the input's change handler does: check one field, then the button.
+  function validate(j) {
+    const f = fields[j];
+    const rule = RULES[j % 5];
+    const valid = rule.ok(f.input.value);
+    if (valid !== f.valid) {
+      f.valid = valid;
+      invalid += valid ? -1 : 1;
+      f.err.textContent = valid ? '' : rule.msg;
+      f.input.classList.toggle('bad', !valid);
+    }
+    submit.disabled = invalid > 0;
+  }
+
+  bench.run(600, (k) => {
+    const j = k % N;
+    const rule = RULES[j % 5];
+    fields[j].input.value = Math.floor(k / N) % 2 === 0 ? rule.bad : rule.good;
+    validate(j);
+  });
+</script>
+</body>
+</html>
