@@ -15,13 +15,13 @@ rf-bundle = { path = "../../crates/rf-bundle" }
 # of the system and colour emoji (a page cannot read the machine's fonts),
 # the image decoders but PNG (the demos have no pictures), documents that
 # are not trusted, the tools' source positions, the screen reader tree, the
-# widget groups the showcase has no demo of (tree, grids, dock, pickers,
+# widget groups the showcase has no demo of (grids, dock, pickers,
 # node graph), and in rf-app the developer tools and the screen reader
 # bridge (threads, sockets, D-Bus). Native builds have everything: the
 # second table adds it.
 [dependencies]
 renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "components", "html-preset", "animations"] }
-rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic", "skins", "code-editor"] }
+rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic", "skins", "code-editor", "tree-view"] }
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
 
