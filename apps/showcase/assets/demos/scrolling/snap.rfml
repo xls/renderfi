@@ -1,5 +1,5 @@
 <box class="demo s-snap">
-  <text class="hint">Scroll the strip with a touchpad or Shift+wheel: it snaps to a slide. The buttons glide there.</text>
+  <text class="hint">Drag the strip with the mouse, or scroll it with a touchpad or Shift+wheel: it snaps to a slide. The buttons glide there.</text>
   <box class="col">
     <box class="strip">
       <box class="slide s1"><text>Slide 1</text></box>

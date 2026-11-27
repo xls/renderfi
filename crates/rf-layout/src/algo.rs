@@ -879,9 +879,11 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         hidden: Vec<T::NodeId>,
         size: Size<f32>,
         bx: &Bx,
+        flex: Option<&Style>,
     ) -> Size<f32> {
         for c in abs {
-            self.absolute(c, size, bx, &mut ext);
+            let align = flex.map_or((0.0, 0.0), |f| static_align(f, self.tree.style(c)));
+            self.absolute(c, size, bx, align, &mut ext);
         }
         let mut contents = Vec::new();
         for c in hidden {
@@ -1614,12 +1616,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let margin_end = if row { (it.me, it.ce) } else { (it.ce, it.me) };
             self.place(it.node, x, y, out, margin_end, &mut ext);
         }
-        let content = self.finish(ext, abs, hidden, size, bx);
+        let content = self.finish(ext, abs, hidden, size, bx, Some(style));
         Output { size, content, baseline: if inp.baseline { baseline } else { 0.0 }, ..Output::ZERO }
     }
 
     /// Lay out an absolutely positioned child against the parent's padding box.
-    fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, ext: &mut Extent) {
+    /// `align`: where the static position is in the content box on each
+    /// axis, 0 (start) to 1 (end) (see [`static_align`]).
+    fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, align: (f32, f32), ext: &mut Extent) {
         let cs = self.tree.style(c);
         // a fixed child: against the root's space, as a box with no edges
         let fixed = cs.position == Position::Fixed;
@@ -1668,21 +1672,26 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             h = Some(h.unwrap_or(out.size.height));
         }
         let (w, h) = (w.unwrap_or(0.0), h.unwrap_or(0.0));
-        // Unset insets on both sides: static position = parent content-box start.
+        // Unset insets on both sides: the static position, in the parent's
+        // content box: its start, or where a flex parent would put the
+        // child as its only item (`align`).
         // (right to left: `right` wins over `left`, and the static
         // position is the right edge of the content box)
         let rtl = cs.rtl;
+        let free = |content: f32, outer: f32| content - outer;
+        let content_w = psize.width - pbx.pb.width;
+        let content_h = psize.height - pbx.pb.height;
         let x = match (l, r) {
             (Some(l), None) => pbor.left + l + ml,
             (Some(l), Some(_)) if !rtl => pbor.left + l + ml,
             (_, Some(r)) => psize.width - pbor.right - r - mr - w,
-            (None, None) if rtl => psize.width - pbor.right - pbx.pad.right - mr - w,
-            (None, None) => pbx.left() + ml,
+            (None, None) if rtl => psize.width - pbor.right - pbx.pad.right - mr - w - align.0 * free(content_w, w + ml + mr),
+            (None, None) => pbx.left() + ml + align.0 * free(content_w, w + ml + mr),
         };
         let y = match (t, b) {
             (Some(t), _) => pbor.top + t + mt,
             (None, Some(b)) => psize.height - pbor.bottom - b - mb - h,
-            (None, None) => pbx.top() + mt,
+            (None, None) => pbx.top() + mt + align.1 * free(content_h, h + mt + mb),
         };
         let known = Size { width: Some(w), height: Some(h) };
         let avail = Size { width: Definite(w), height: Definite(h) };
@@ -1694,5 +1703,37 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         } else {
             self.place(c, x, y, out, (mr, mb), ext);
         }
+    }
+}
+
+/// Where a flex container puts an absolutely positioned child with no
+/// insets (its static position, CSS Flexbox 4.1): as if it were the only
+/// flex item, by `justify-content` on the main axis and `align-self` (or
+/// the parent's `align-items`) on the cross axis. 0 is the start of the
+/// content box, 1 its end, per physical axis (x, y); in right to left
+/// x counts from the right.
+fn static_align(parent: &Style, child: &Style) -> (f32, f32) {
+    use FlexDirection::*;
+    let main = match parent.justify_content {
+        JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
+        JustifyContent::FlexEnd => 1.0,
+        JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => 0.5,
+    };
+    let cross = match child.align_self {
+        AlignSelf::FlexEnd => 1.0,
+        AlignSelf::Center => 0.5,
+        AlignSelf::Auto => match parent.align_items {
+            AlignItems::FlexEnd => 1.0,
+            AlignItems::Center => 0.5,
+            _ => 0.0,
+        },
+        _ => 0.0,
+    };
+    let cross = if parent.flex_wrap == FlexWrap::WrapReverse { 1.0 - cross } else { cross };
+    match parent.flex_direction {
+        Row => (main, cross),
+        RowReverse => (1.0 - main, cross),
+        Column => (cross, main),
+        ColumnReverse => (cross, 1.0 - main),
     }
 }

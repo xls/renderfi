@@ -283,14 +283,25 @@ fn reduced_motion_stops_the_demos() {
     open_demo(&mut t, "transitions/easings");
     t.click(text("Reduced motion"));
     t.frame();
+    assert!(t.ui.reduced_motion());
+    // the easings demo stops its balls in `@media (prefers-reduced-motion: reduce)`
     let a = stage_hash(&mut t);
     t.advance(0.4);
     let b = stage_hash(&mut t);
-    assert_eq!(a, b, "nothing moves with reduced motion");
-    assert!(t.ui.reduced_motion());
+    assert_eq!(a, b, "the balls stand still with reduced motion");
+    // the spinners say nothing to stop: they keep turning, like on the web
+    open_demo(&mut t, "keyframes/spinner");
+    t.frame();
+    let a = stage_hash(&mut t);
+    t.advance(0.3);
+    assert_ne!(stage_hash(&mut t), a, "the spinners still move with reduced motion");
+    // without reduced motion the balls move again
+    open_demo(&mut t, "transitions/easings");
     t.click(text("Reduced motion"));
+    t.frame();
+    let a = stage_hash(&mut t);
     t.advance(0.4);
-    assert_ne!(stage_hash(&mut t), b, "it moves again");
+    assert_ne!(stage_hash(&mut t), a, "it moves again");
 }
 
 #[test]
@@ -320,4 +331,145 @@ fn pictures() {
     t.click(text("x200"));
     t.advance(0.3);
     t.save_png(&out.join("stress.png"));
+}
+
+/// Transforms in the frame's list that are marked as moving (their text is
+/// drawn as a scaled picture, not sharp).
+fn moving_transforms(t: &mut TestApp<App>) -> usize {
+    let (w, h) = showcase::SIZE;
+    let (dl, _) = t.ui.prepare_frame(w, h);
+    dl.flatten().cmds.iter().filter(|c| matches!(c, renderfi::Cmd::PushTransform { animating: true, .. })).count()
+}
+
+/// The card component under the pointer grows to scale(1.02) and stays:
+/// when the transition ends, its transform is still, so its text is drawn
+/// sharp at the new scale again.
+#[test]
+fn a_transform_at_rest_is_drawn_sharp() {
+    let mut t = open_app();
+    open_demo(&mut t, "components/card");
+    t.advance(1.0);
+    t.hover(css(".copy promo-card.try"));
+    t.advance(0.1);
+    assert!(moving_transforms(&mut t) > 0, "the card grows");
+    t.advance(1.0);
+    t.frame();
+    assert_eq!(moving_transforms(&mut t), 0, "the card is still");
+}
+
+/// The heights of the first accordion body while it opens: they only grow,
+/// and the last is the height it rests at (it does not open too far and
+/// shrink back).
+#[test]
+fn the_accordion_opens_without_overshoot() {
+    let mut t = open_app();
+    open_demo(&mut t, "transitions/accordion");
+    let body = t.ui.select(".copy .body").unwrap()[0];
+    t.click(css(".copy .head.try"));
+    let mut heights = Vec::new();
+    for _ in 0..40 {
+        t.advance(1.0 / 60.0);
+        heights.push(t.ui.layout(body).unwrap().rect.height);
+    }
+    let rest = *heights.last().unwrap();
+    for w in heights.windows(2) {
+        assert!(w[1] >= w[0] - 0.01, "the body shrinks while it opens: {heights:?}");
+    }
+    assert!(heights.iter().all(|&h| h <= rest + 0.01), "the body opens past its height {rest}: {heights:?}");
+}
+
+/// The top left corners of the boxes drawn with this background color, in
+/// reading order.
+fn drawn_boxes(t: &mut TestApp<App>, color: u32) -> Vec<(f32, f32)> {
+    let (w, h) = showcase::SIZE;
+    let (dl, _) = t.ui.prepare_frame(w, h);
+    let mut out: Vec<(f32, f32)> = dl
+        .flatten()
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            renderfi::Cmd::Rect { rect, fill: renderfi::Fill::Solid(f), .. } if *f == color => Some((rect.x, rect.y)),
+            _ => None,
+        })
+        .collect();
+    out.sort_by(|a, b| (a.1, a.0).partial_cmp(&(b.1, b.0)).unwrap());
+    out
+}
+
+/// The filtered grid: the cards that leave fade out first while nothing
+/// else moves; then they give up their space and the red cards glide from
+/// their old places to the new ones (the layout jumps, the drawing does
+/// not).
+#[test]
+fn the_filtered_grid_fades_then_glides() {
+    const RED: u32 = 0xFFC9_483F;
+    let mut t = open_app();
+    open_demo(&mut t, "layout/filter");
+    t.advance(0.5);
+    let reds = t.ui.select(".copy .card.red").unwrap();
+    let laid = |t: &TestApp<App>| -> Vec<(f32, f32)> {
+        let mut v: Vec<(f32, f32)> = reds.iter().map(|&n| t.ui.layout(n).unwrap().rect).map(|r| (r.x, r.y)).collect();
+        v.sort_by(|a, b| (a.1, a.0).partial_cmp(&(b.1, b.0)).unwrap());
+        v
+    };
+    let near = |a: &[(f32, f32)], b: &[(f32, f32)]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p.0 - q.0).abs() < 1.0 && (p.1 - q.1).abs() < 1.0);
+    let before = drawn_boxes(&mut t, RED);
+    assert_eq!(before.len(), 4);
+    assert!(near(&before, &laid(&t)));
+
+    let start = t.now();
+    t.click(text("Red").within(css(".copy")));
+    // frames at 60 per second, up to `at` seconds after the click
+    let run_to = |t: &mut TestApp<App>, at: f64| {
+        while t.now() < start + at - 1e-9 {
+            t.advance((1.0f64 / 60.0).min(start + at - t.now()));
+        }
+    };
+    run_to(&mut t, 0.15);
+    assert!(near(&drawn_boxes(&mut t, RED), &before), "the others fade out first: the red cards stay");
+    let blue = t.ui.select(".copy .card.blue").unwrap()[0];
+    let fading = t.ui.layout(blue).unwrap().style.paint.opacity;
+    assert!(fading < 1.0, "a blue card fades: {fading}");
+
+    // the space goes: the layout has the new places, the cards glide there
+    run_to(&mut t, 0.4);
+    let (drawn, target) = (drawn_boxes(&mut t, RED), laid(&t));
+    assert!(!near(&target, &before), "the red cards have new places");
+    assert!(!near(&drawn, &target) && !near(&drawn, &before), "half way: {drawn:?} from {before:?} to {target:?}");
+
+    run_to(&mut t, 1.5);
+    assert!(near(&drawn_boxes(&mut t, RED), &laid(&t)), "landed");
+}
+
+/// The ripple button: a press at its left side starts the ripple there
+/// (`--press-x`), not in the middle. It grows while held, and after the
+/// release it fades out at the same place.
+#[test]
+fn the_ripple_starts_at_the_press_point() {
+    let mut t = open_app();
+    open_demo(&mut t, "interaction/buttons");
+    t.advance(1.0);
+    let button = t.ui.select(".copy .ripple").unwrap()[0];
+    let ripple = t.ui.context().node(button).unwrap().children.iter().copied().find(|&c| t.ui.is_generated(c)).expect("the ::after node");
+    let b = t.ui.screen_rect(button).unwrap();
+    let (x, y) = (b.x + 8.0, b.y + b.height / 2.0);
+    let center = |t: &TestApp<App>| {
+        let r = t.ui.screen_rect(ripple).unwrap();
+        (r.x + r.width / 2.0, r.y + r.height / 2.0, r.width)
+    };
+    t.mouse_down((x, y));
+    t.advance(0.05);
+    let (cx, cy, small) = center(&t);
+    assert!(cx < b.x + b.width / 2.0, "the ripple is left of the middle: {cx} in {b:?}");
+    assert!((cx - x).abs() < 1.0 && (cy - y).abs() < 1.0, "it is centered on the press point {x},{y}: {cx},{cy}");
+    t.advance(0.5);
+    let (_, _, big) = center(&t);
+    assert!(big > small && big > b.width, "it grows to cover the button: {small} -> {big}");
+    let shown = t.ui.layout(ripple).unwrap().style.paint.opacity;
+    t.mouse_up((x, y));
+    t.advance(0.2);
+    let (after, _, _) = center(&t);
+    let fading = t.ui.layout(ripple).unwrap().style.paint.opacity;
+    assert!(fading < shown && fading > 0.0, "it fades after the release: {shown} -> {fading}");
+    assert!((after - x).abs() < 1.0, "it fades where it started: {after}");
 }

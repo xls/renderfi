@@ -248,7 +248,8 @@ pub fn check_demo(css: &str, markup: &str) -> Check {
 /// The declarations of a stylesheet that a box can take by itself: the
 /// innermost `{ ... }` blocks, without custom properties, values with
 /// `var()`, and the properties that only some nodes have (`content`) or
-/// that the styling pass checks (`transition`, `animation`).
+/// that the styling pass checks (`transition`, `animation`), and `icon`
+/// (an `svg` node takes it, a box does not).
 fn declarations(css: &str) -> Vec<(String, String)> {
     let mut text = String::new();
     let mut rest = css;
@@ -257,7 +258,7 @@ fn declarations(css: &str) -> Vec<(String, String)> {
         rest = rest[start..].find("*/").map_or("", |end| &rest[start + end + 2..]);
     }
     text.push_str(rest);
-    let skip = ["content", "transition", "animation"];
+    let skip = ["content", "transition", "animation", "icon"];
     let mut out = Vec::new();
     for block in text.split('{').skip(1) {
         let Some(end) = block.find('}') else { continue };
@@ -462,12 +463,12 @@ impl Showcase {
         }
     }
 
-    /// The reduced motion switch: scrolls jump, and the demos' animations
-    /// and transitions stop (the class `reduce-motion` on the stage).
+    /// The reduced motion switch: scrolls jump, and the rules in the demos'
+    /// `@media (prefers-reduced-motion: reduce)` blocks hold (large motion
+    /// fades or stops, spinners keep turning).
     fn set_reduced(&mut self, ui: &mut Ui, on: bool) {
         self.reduced = on;
         ui.set_reduced_motion(on);
-        let _ = ui.set_class(self.nodes.stage, "reduce-motion", on);
     }
 
     fn set_speed(&mut self, ui: &mut Ui, speed: f64) {
