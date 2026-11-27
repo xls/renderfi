@@ -78,6 +78,7 @@ const check = (ok, text) => {
     check(lines[i] === want, lines[i] === want ? lines[i] : `${lines[i]}\n     want ${want}`);
   }
   check(lines.length === reference.length, `${lines.length} steps`);
+  if (lines.length !== reference.length) console.log(lines.map((l) => `     ${l}`).join("\n"));
   check([gpu.width, gpu.height].join() === [WIDTH, HEIGHT].join(), `the canvas is ${gpu.width} x ${gpu.height}`);
   check(host.title === "Hello renderfi", `the title is "${host.title}"`);
   check(host.cursor === "default", `the cursor after the pointer left is "${host.cursor}"`);

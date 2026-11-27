@@ -923,7 +923,7 @@ impl Renderer {
                 }
                 // the display is told that a frame comes (the frame clock)
                 window.will_present();
-                let started = std::time::Instant::now();
+                let started = rf_util::time::Instant::now();
                 match overlay_list(overlays, w, h, scale) {
                     None => gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string()),
                     Some((over, mut lane)) => present_with_overlay(gpu, target, list, &over, &mut lane, fonts, pw, ph, scale),
@@ -1049,7 +1049,8 @@ fn wait_on_swapchain(window: &mut pf::Window, waitable: Option<usize>) {
 /// not at the frame clock.
 fn log_present(window: &pf::Window, took: std::time::Duration) {
     use std::cell::Cell;
-    use std::time::{Duration, Instant};
+    use rf_util::time::Instant;
+    use std::time::Duration;
     /// Since when, presents, slow ones, the longest.
     type Counts = (Option<Instant>, u32, u32, Duration);
     thread_local!(static COUNTS: Cell<Counts> = const { Cell::new((None, 0, 0, Duration::ZERO)) });

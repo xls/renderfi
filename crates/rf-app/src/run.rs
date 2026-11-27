@@ -89,7 +89,12 @@ pub fn run(app: impl App + 'static) -> Result<(), pf::Error> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_on(mut platform: pf::Platform, mut app: impl App + 'static) -> Result<(), pf::Error> {
     app.init(&mut platform)?;
-    while turn(&mut app, &mut platform, app.timeout()) == Flow::Continue {}
+    loop {
+        let wait = app.timeout();
+        if turn(&mut app, &mut platform, wait) == Flow::Exit {
+            break;
+        }
+    }
     app.exit(&mut platform);
     Ok(())
 }

@@ -109,7 +109,7 @@ pub(crate) fn max_fps() -> Option<u32> {
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub(crate) struct Tally<const N: usize> {
-    since: Option<std::time::Instant>,
+    since: Option<rf_util::time::Instant>,
     counts: [u32; N],
 }
 
@@ -121,7 +121,7 @@ impl<const N: usize> Tally<N> {
 
     /// Counts one of kind `kind`. Once a second has passed since the
     /// first count, gives the seconds and the counts, and starts again.
-    pub fn add(&mut self, kind: usize, now: std::time::Instant) -> Option<(f64, [u32; N])> {
+    pub fn add(&mut self, kind: usize, now: rf_util::time::Instant) -> Option<(f64, [u32; N])> {
         let since = *self.since.get_or_insert(now);
         self.counts[kind] += 1;
         let secs = now.saturating_duration_since(since).as_secs_f64();
