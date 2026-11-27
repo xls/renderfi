@@ -62,6 +62,8 @@ fn window_info(ctx: RfContext, title: &str) -> RfWindowCreateInfo {
         minHeight: 0,
         resizable: 1,
         decorations: 1,
+        transparent: 0,
+        material: RF_WINDOW_MATERIAL_NONE,
         quitOnClose: 1,
         acceptFileDrops: 1,
         parent: std::ptr::null_mut(),
@@ -185,6 +187,41 @@ fn a_window_shows_a_context_and_its_input_becomes_actions() {
         // destroying the context closes the window; the handle stays until rfDestroyWindow
         rfDestroyContext(ctx);
         assert_eq!(rfRenderWindow(win), RF_ERROR_INVALID_HANDLE);
+        rfDestroyWindow(win);
+        rfDestroyApp(app);
+    }
+}
+
+#[test]
+fn a_transparent_window_asks_for_a_material() {
+    unsafe {
+        let app = app();
+        let ctx = context(MARKUP);
+        let mut win: RfWindow = std::ptr::null_mut();
+        // a material that is no value of the enum
+        let bad = RfWindowCreateInfo { transparent: 1, material: 99, ..window_info(ctx, "Glass") };
+        assert_eq!(rfCreateWindow(app, &bad, &mut win), RF_ERROR_INVALID_ARGUMENT);
+        let info = RfWindowCreateInfo { transparent: 1, material: RF_WINDOW_MATERIAL_BLUR, ..window_info(ctx, "Glass") };
+        assert_eq!(rfCreateWindow(app, &info, &mut win), RF_SUCCESS);
+        let mut state: RfWindowState = std::mem::zeroed();
+        assert_eq!(rfGetWindowState(win, &mut state), RF_SUCCESS);
+        // the headless window system has no material to give
+        assert_eq!((state.transparent, state.material), (1, RF_WINDOW_MATERIAL_NONE));
+        assert_eq!(rfSetWindowMaterial(win, RF_WINDOW_MATERIAL_MICA), RF_SUCCESS);
+        assert_eq!(rfSetWindowMaterial(win, -1), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfSetWindowMaterial(win, RF_WINDOW_MATERIAL_VIBRANCY + 1), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfGetWindowState(win, &mut state), RF_SUCCESS);
+        assert_eq!((state.transparent, state.material), (1, RF_WINDOW_MATERIAL_NONE));
+        assert_eq!(rfRenderWindow(win), RF_SUCCESS, "a transparent window draws");
+        rfDestroyContext(ctx);
+        rfDestroyWindow(win);
+
+        // an opaque window (the default) says so
+        let ctx = context(MARKUP);
+        assert_eq!(rfCreateWindow(app, &window_info(ctx, "Plain"), &mut win), RF_SUCCESS);
+        assert_eq!(rfGetWindowState(win, &mut state), RF_SUCCESS);
+        assert_eq!((state.transparent, state.material), (0, RF_WINDOW_MATERIAL_NONE));
+        rfDestroyContext(ctx);
         rfDestroyWindow(win);
         rfDestroyApp(app);
     }

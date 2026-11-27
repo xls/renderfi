@@ -1568,6 +1568,13 @@
       {"name": "renderer", "type": "RfRendererPreference", "array": null, "len": null, "doc": ""},
       {"name": "flags", "type": "RfAppFlags", "array": null, "len": null, "doc": ""}
     ]},
+    {"kind": "enum", "name": "RfWindowMaterial", "type": "int32_t", "doc": "What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none.", "values": [
+      {"name": "RF_WINDOW_MATERIAL_NONE", "value": 0, "doc": "Nothing: the window shows the desktop as it is."},
+      {"name": "RF_WINDOW_MATERIAL_BLUR", "value": 1, "doc": "The desktop behind the window, blurred: Wayland compositors with a blur protocol, macOS."},
+      {"name": "RF_WINDOW_MATERIAL_MICA", "value": 2, "doc": "The Mica backdrop of Windows 11."},
+      {"name": "RF_WINDOW_MATERIAL_ACRYLIC", "value": 3, "doc": "The Acrylic backdrop of Windows 11."},
+      {"name": "RF_WINDOW_MATERIAL_VIBRANCY", "value": 4, "doc": "The macOS material of windows and sidebars."}
+    ]},
     {"kind": "struct", "name": "RfWindowCreateInfo", "sType": "RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO", "doc": "Parameters for rfCreateWindow.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
@@ -1580,6 +1587,8 @@
       {"name": "minHeight", "type": "uint32_t", "array": null, "len": null, "doc": ""},
       {"name": "resizable", "type": "RfBool32", "array": null, "len": null, "doc": ""},
       {"name": "decorations", "type": "RfBool32", "array": null, "len": null, "doc": "A title bar and a frame from the window system."},
+      {"name": "transparent", "type": "RfBool32", "array": null, "len": null, "doc": "The parts of the window the UI leaves clear show the desktop (give the root a background with alpha). It cannot be changed later. RfWindowState.transparent says if the window system could do it."},
+      {"name": "material", "type": "RfWindowMaterial", "array": null, "len": null, "doc": "What the OS draws behind the clear parts. Needs transparent. See rfSetWindowMaterial."},
       {"name": "quitOnClose", "type": "RfBool32", "array": null, "len": null, "doc": "A close request (the close button) ends rfRun. The event still comes."},
       {"name": "acceptFileDrops", "type": "RfBool32", "array": null, "len": null, "doc": "Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP."},
       {"name": "parent", "type": "RfWindow", "array": null, "len": null, "doc": "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."},
@@ -1598,7 +1607,9 @@
       {"name": "visible", "type": "RfBool32", "array": null, "len": null, "doc": ""},
       {"name": "focused", "type": "RfBool32", "array": null, "len": null, "doc": "It has the keyboard."},
       {"name": "fullscreen", "type": "RfBool32", "array": null, "len": null, "doc": ""},
-      {"name": "gpu", "type": "RfBool32", "array": null, "len": null, "doc": "It is drawn by the GPU (else by the CPU renderer)."}
+      {"name": "gpu", "type": "RfBool32", "array": null, "len": null, "doc": "It is drawn by the GPU (else by the CPU renderer)."},
+      {"name": "transparent", "type": "RfBool32", "array": null, "len": null, "doc": "The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager)."},
+      {"name": "material", "type": "RfWindowMaterial", "array": null, "len": null, "doc": "The material the window shows now: what the window system gave. It can be another one than the app asked for, or none."}
     ]},
     {"kind": "enum", "name": "RfAppEventType", "type": "int32_t", "doc": "What an RfAppEvent says.", "values": [
       {"name": "RF_APP_EVENT_CLOSE_REQUESTED", "value": 0, "doc": "window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns."},
@@ -1719,6 +1730,10 @@
     {"kind": "function", "name": "rfSetWindowFullscreen", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.", "params": [
       {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "fullscreen", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetWindowMaterial", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "material", "type": "RfWindowMaterial", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetClipboardText", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves.", "params": [
       {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},

@@ -598,6 +598,24 @@ public struct AppFlags: OptionSet {
     public static let headless = AppFlags(rawValue: 4)
 }
 
+/// What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none.
+public enum WindowMaterial: Int32 {
+    /// Nothing: the window shows the desktop as it is.
+    case none = 0
+    /// The desktop behind the window, blurred: Wayland compositors with a blur protocol, macOS.
+    case blur = 1
+    /// The Mica backdrop of Windows 11.
+    case mica = 2
+    /// The Acrylic backdrop of Windows 11.
+    case acrylic = 3
+    /// The macOS material of windows and sidebars.
+    case vibrancy = 4
+    /// The C value, for the C functions.
+    public var c: RfWindowMaterial { RfWindowMaterial(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfWindowMaterial) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// What an RfAppEvent says.
 public enum AppEventType: Int32 {
     /// window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns.
@@ -1809,6 +1827,12 @@ public final class Window {
     /// Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.
     @discardableResult public func setFullscreen(_ fullscreen: RfBool32) throws -> Int32 {
         let res__ = try check(rfSetWindowFullscreen(handle, fullscreen), "rfSetWindowFullscreen")
+        return res__
+    }
+
+    /// Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes.
+    @discardableResult public func setMaterial(_ material: WindowMaterial) throws -> Int32 {
+        let res__ = try check(rfSetWindowMaterial(handle, material.c), "rfSetWindowMaterial")
         return res__
     }
 

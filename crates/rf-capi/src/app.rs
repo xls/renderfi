@@ -216,6 +216,11 @@ fn with_window(window: RfWindow, f: impl FnOnce(&mut AppWindow<CtxUi>, &mut CWin
     })
 }
 
+/// The material of a C enum value. `None`: not a value of the enum.
+fn material_of(material: RfWindowMaterial) -> Option<pf::Material> {
+    usize::try_from(material).ok().and_then(|i| pf::Material::ALL.get(i).copied())
+}
+
 fn text_of(p: *const c_char, n: usize) -> Option<String> {
     unsafe { str_arg(p, n) }.map(str::to_string)
 }
@@ -376,6 +381,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             }
             Some(_) => return fail(RF_ERROR_INVALID_HANDLE, "rfCreateWindow: the parent window is closed"),
         };
+        let Some(material) = material_of(info.material) else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfCreateWindow: material is not a value of RfWindowMaterial") };
         let size = |v: u32, default: u32| if v == 0 { default } else { v };
         let desc = pf::WindowDesc {
             title,
@@ -387,6 +393,8 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             position: None,
             min_size: (info.minWidth > 0 || info.minHeight > 0).then_some((info.minWidth.max(1), info.minHeight.max(1))),
             decorations: info.decorations != 0,
+            transparent: info.transparent != 0,
+            material,
             ..pf::WindowDesc::default()
         };
         let window = match st.platform.create_window(&desc) {
@@ -500,6 +508,8 @@ pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindo
             focused: aw.focused as RfBool32,
             fullscreen: aw.window.is_fullscreen() as RfBool32,
             gpu: aw.renderer.is_gpu() as RfBool32,
+            transparent: aw.window.is_transparent() as RfBool32,
+            material: aw.window.material() as RfWindowMaterial,
         };
         RF_SUCCESS
     })
@@ -559,6 +569,15 @@ pub unsafe extern "C" fn rfFocusWindow(window: RfWindow) -> RfResult {
 pub unsafe extern "C" fn rfSetWindowFullscreen(window: RfWindow, fullscreen: RfBool32) -> RfResult {
     with_window(window, |aw, _| {
         aw.window.set_fullscreen(fullscreen != 0);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetWindowMaterial(window: RfWindow, material: RfWindowMaterial) -> RfResult {
+    let Some(material) = material_of(material) else { return RF_ERROR_INVALID_ARGUMENT };
+    with_window(window, |aw, _| {
+        aw.window.set_material(material);
         RF_SUCCESS
     })
 }

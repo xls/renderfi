@@ -804,7 +804,13 @@ struct RfAppCreateInfo size=72 align=8
   version offset=56 size=4
   renderer offset=60 size=4
   flags offset=64 size=4
-struct RfWindowCreateInfo size=104 align=8
+enum RfWindowMaterial
+  RF_WINDOW_MATERIAL_NONE 0
+  RF_WINDOW_MATERIAL_BLUR 1
+  RF_WINDOW_MATERIAL_MICA 2
+  RF_WINDOW_MATERIAL_ACRYLIC 3
+  RF_WINDOW_MATERIAL_VIBRANCY 4
+struct RfWindowCreateInfo size=112 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   context offset=16 size=8
@@ -816,12 +822,14 @@ struct RfWindowCreateInfo size=104 align=8
   minHeight offset=52 size=4
   resizable offset=56 size=4
   decorations offset=60 size=4
-  quitOnClose offset=64 size=4
-  acceptFileDrops offset=68 size=4
-  parent offset=72 size=8
-  anchor offset=80 size=16
-  grab offset=96 size=4
-struct RfWindowState size=56 align=8
+  transparent offset=64 size=4
+  material offset=68 size=4
+  quitOnClose offset=72 size=4
+  acceptFileDrops offset=76 size=4
+  parent offset=80 size=8
+  anchor offset=88 size=16
+  grab offset=104 size=4
+struct RfWindowState size=64 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   width offset=16 size=4
@@ -834,6 +842,8 @@ struct RfWindowState size=56 align=8
   focused offset=44 size=4
   fullscreen offset=48 size=4
   gpu offset=52 size=4
+  transparent offset=56 size=4
+  material offset=60 size=4
 enum RfAppEventType
   RF_APP_EVENT_CLOSE_REQUESTED 0
   RF_APP_EVENT_RESIZED 1
@@ -899,6 +909,7 @@ fn rfSetWindowPosition(RfWindow, int32_t, int32_t) -> RfResult
 fn rfSetWindowVisible(RfWindow, RfBool32) -> RfResult
 fn rfFocusWindow(RfWindow) -> RfResult
 fn rfSetWindowFullscreen(RfWindow, RfBool32) -> RfResult
+fn rfSetWindowMaterial(RfWindow, RfWindowMaterial) -> RfResult
 fn rfSetClipboardText(RfWindow, const char*, size_t) -> RfResult
 fn rfRequestClipboardText(RfWindow) -> RfResult
 fn rfShowFileDialog(RfApp, const RfFileDialogInfo*, uint64_t*) -> RfResult

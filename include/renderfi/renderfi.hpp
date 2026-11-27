@@ -476,6 +476,8 @@ public:
     RfResult focus() { return check(nullptr, rfFocusWindow(h_), "rfFocusWindow"); }
     /// Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.
     RfResult setFullscreen(RfBool32 fullscreen) { return check(nullptr, rfSetWindowFullscreen(h_, fullscreen), "rfSetWindowFullscreen"); }
+    /// Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes.
+    RfResult setMaterial(RfWindowMaterial material) { return check(nullptr, rfSetWindowMaterial(h_, material), "rfSetWindowMaterial"); }
     /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves.
     RfResult setClipboardText(std::string_view text) { return check(nullptr, rfSetClipboardText(h_, text.data(), text.size()), "rfSetClipboardText"); }
     /// Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it).

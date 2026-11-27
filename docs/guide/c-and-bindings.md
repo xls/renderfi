@@ -45,7 +45,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea`, `rfAcceptDrop` |
 | debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfDumpParts`, `rfSetPartProperty`, `rfSetDebugOverlay`, `rfGetLastError` |
 | threads | `rfBeginTransaction`, `rfCommitTransaction` |
-| apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen` |
+| apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen`, `rfSetWindowMaterial` |
 | the run loop | `rfRun` (a callback per turn), `rfPollEvents` and `rfRenderWindow` (for hosts with their own loop), `rfWakeApp`, `rfQuit`, `rfNextAppEvent` |
 | widgets | `rfEnableWidgets`: rf-widgets (button, select, slider, menus, tree-view, property-grid, dialogs, code-editor...) in a context |
 | services | `rfSetClipboardText`, `rfRequestClipboardText`, `rfShowFileDialog`, `rfOpenUrl` |
@@ -980,7 +980,9 @@ Build and run it: `scripts/build_c_example.sh window` (`RF_AUTOCLOSE_MS=2000` cl
 | create info | what |
 |---|---|
 | `RfAppCreateInfo` | `name`, `id` (the Wayland app id, the X11 class), `version`, `renderer` (`RF_RENDERER_PREFERENCE_AUTO`, `GPU` or `CPU`), `flags`: `RF_APP_PROFILER_BIT` (Ctrl+Shift+P opens the profiler over the first window), `RF_APP_HEADLESS_BIT` (invisible windows for tests), `RF_APP_INSPECTOR_BIT` (kept for the inspector) |
-| `RfWindowCreateInfo` | `context`, `title`, `width`, `height`, `minWidth`, `minHeight`, `resizable`, `decorations`, `quitOnClose` (the close button ends `rfRun`), `acceptFileDrops`, and for a popup (a menu that may reach out of its window) `parent`, `anchor` and `grab` |
+| `RfWindowCreateInfo` | `context`, `title`, `width`, `height`, `minWidth`, `minHeight`, `resizable`, `decorations`, `transparent` and `material` (see below), `quitOnClose` (the close button ends `rfRun`), `acceptFileDrops`, and for a popup (a menu that may reach out of its window) `parent`, `anchor` and `grab` |
+
+**Transparent windows.** With `transparent` the parts of the window that the UI leaves clear show the desktop: give the root a background with alpha. `material` (an `RfWindowMaterial`: `NONE`, `BLUR`, `MICA`, `ACRYLIC`, `VIBRANCY`) asks the OS to draw something behind those parts, and `rfSetWindowMaterial` changes it later. Each system has only some materials and gives the closest one, or none. `rfGetWindowState` tells what the window got: `transparent` and `material`. A root node with the CSS property `window-material` asks for a material too.
 
 **Window events** come from `rfNextAppEvent` as `RfAppEvent`s, in the frame callback or after `rfPollEvents`: `RF_APP_EVENT_CLOSE_REQUESTED` (the window stays until `rfDestroyWindow`), `RESIZED`, `SCALE_CHANGED`, `FOCUS_CHANGED`, `APPEARANCE_CHANGED` (dark mode, accent colour, reduced motion, high contrast), `FILE_DROP` (files dropped where no node takes them, with `acceptFileDrops`), `OPEN_URLS` and `REOPEN` (what the OS asks of the app), `CLIPBOARD_TEXT`, `FILES_CHOSEN` and `REQUEST_FAILED`. `text` holds the paths, URLs or clipboard text, one per line; it is valid until the next call.
 

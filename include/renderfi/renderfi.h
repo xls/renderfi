@@ -952,6 +952,16 @@ typedef struct RfAppCreateInfo {
     RfAppFlags flags;
 } RfAppCreateInfo;
 
+/* What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none. */
+typedef enum RfWindowMaterial {
+    RF_WINDOW_MATERIAL_NONE = 0, /* Nothing: the window shows the desktop as it is. */
+    RF_WINDOW_MATERIAL_BLUR = 1, /* The desktop behind the window, blurred: Wayland compositors with a blur protocol, macOS. */
+    RF_WINDOW_MATERIAL_MICA = 2, /* The Mica backdrop of Windows 11. */
+    RF_WINDOW_MATERIAL_ACRYLIC = 3, /* The Acrylic backdrop of Windows 11. */
+    RF_WINDOW_MATERIAL_VIBRANCY = 4, /* The macOS material of windows and sidebars. */
+    RF_WINDOW_MATERIAL_MAX_ENUM = 0x7FFFFFFF
+} RfWindowMaterial;
+
 /* Parameters for rfCreateWindow. */
 typedef struct RfWindowCreateInfo {
     RfStructureType sType;
@@ -965,6 +975,8 @@ typedef struct RfWindowCreateInfo {
     uint32_t minHeight;
     RfBool32 resizable;
     RfBool32 decorations; /* A title bar and a frame from the window system. */
+    RfBool32 transparent; /* The parts of the window the UI leaves clear show the desktop (give the root a background with alpha). It cannot be changed later. RfWindowState.transparent says if the window system could do it. */
+    RfWindowMaterial material; /* What the OS draws behind the clear parts. Needs transparent. See rfSetWindowMaterial. */
     RfBool32 quitOnClose; /* A close request (the close button) ends rfRun. The event still comes. */
     RfBool32 acceptFileDrops; /* Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP. */
     RfWindow parent; /* NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere. */
@@ -986,6 +998,8 @@ typedef struct RfWindowState {
     RfBool32 focused; /* It has the keyboard. */
     RfBool32 fullscreen;
     RfBool32 gpu; /* It is drawn by the GPU (else by the CPU renderer). */
+    RfBool32 transparent; /* The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager). */
+    RfWindowMaterial material; /* The material the window shows now: what the window system gave. It can be another one than the app asked for, or none. */
 } RfWindowState;
 
 /* What an RfAppEvent says. */
@@ -1328,6 +1342,7 @@ typedef RfResult (RF_CALL *PFN_rfSetWindowPosition)(RfWindow window, int32_t x, 
 typedef RfResult (RF_CALL *PFN_rfSetWindowVisible)(RfWindow window, RfBool32 visible);
 typedef RfResult (RF_CALL *PFN_rfFocusWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfSetWindowFullscreen)(RfWindow window, RfBool32 fullscreen);
+typedef RfResult (RF_CALL *PFN_rfSetWindowMaterial)(RfWindow window, RfWindowMaterial material);
 typedef RfResult (RF_CALL *PFN_rfSetClipboardText)(RfWindow window, const char* text, size_t textLength);
 typedef RfResult (RF_CALL *PFN_rfRequestClipboardText)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfShowFileDialog)(RfApp app, const RfFileDialogInfo* pInfo, uint64_t* pRequest);
@@ -2157,6 +2172,9 @@ RF_API RfResult RF_CALL rfFocusWindow(RfWindow window);
 
 /* Fill the screen, or go back. RF_APP_EVENT_RESIZED follows. [thread: owner] */
 RF_API RfResult RF_CALL rfSetWindowFullscreen(RfWindow window, RfBool32 fullscreen);
+
+/* Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes. [thread: owner] */
+RF_API RfResult RF_CALL rfSetWindowMaterial(RfWindow window, RfWindowMaterial material);
 
 /* Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves. [thread: owner]
  * text (in, len=textLength)

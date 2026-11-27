@@ -1314,6 +1314,19 @@ pub struct RfAppCreateInfo {
     pub flags: RfAppFlags,
 }
 
+/// What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none.
+pub type RfWindowMaterial = i32;
+/// Nothing: the window shows the desktop as it is.
+pub const RF_WINDOW_MATERIAL_NONE: RfWindowMaterial = 0;
+/// The desktop behind the window, blurred: Wayland compositors with a blur protocol, macOS.
+pub const RF_WINDOW_MATERIAL_BLUR: RfWindowMaterial = 1;
+/// The Mica backdrop of Windows 11.
+pub const RF_WINDOW_MATERIAL_MICA: RfWindowMaterial = 2;
+/// The Acrylic backdrop of Windows 11.
+pub const RF_WINDOW_MATERIAL_ACRYLIC: RfWindowMaterial = 3;
+/// The macOS material of windows and sidebars.
+pub const RF_WINDOW_MATERIAL_VIBRANCY: RfWindowMaterial = 4;
+
 /// Parameters for rfCreateWindow.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1333,6 +1346,10 @@ pub struct RfWindowCreateInfo {
     pub resizable: RfBool32,
     /// A title bar and a frame from the window system.
     pub decorations: RfBool32,
+    /// The parts of the window the UI leaves clear show the desktop (give the root a background with alpha). It cannot be changed later. RfWindowState.transparent says if the window system could do it.
+    pub transparent: RfBool32,
+    /// What the OS draws behind the clear parts. Needs transparent. See rfSetWindowMaterial.
+    pub material: RfWindowMaterial,
     /// A close request (the close button) ends rfRun. The event still comes.
     pub quitOnClose: RfBool32,
     /// Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP.
@@ -1367,6 +1384,10 @@ pub struct RfWindowState {
     pub fullscreen: RfBool32,
     /// It is drawn by the GPU (else by the CPU renderer).
     pub gpu: RfBool32,
+    /// The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager).
+    pub transparent: RfBool32,
+    /// The material the window shows now: what the window system gave. It can be another one than the app asked for, or none.
+    pub material: RfWindowMaterial,
 }
 
 /// What an RfAppEvent says.
@@ -1771,6 +1792,7 @@ pub type PFN_rfSetWindowPosition = unsafe extern "C" fn(RfWindow, i32, i32) -> R
 pub type PFN_rfSetWindowVisible = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
+pub type PFN_rfSetWindowMaterial = unsafe extern "C" fn(RfWindow, RfWindowMaterial) -> RfResult;
 pub type PFN_rfSetClipboardText = unsafe extern "C" fn(RfWindow, *const c_char, usize) -> RfResult;
 pub type PFN_rfRequestClipboardText = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfShowFileDialog = unsafe extern "C" fn(RfApp, *const RfFileDialogInfo, *mut u64) -> RfResult;
@@ -2149,6 +2171,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetWindowVisible = rfSetWindowVisible;
         const _: $crate::generated::PFN_rfFocusWindow = rfFocusWindow;
         const _: $crate::generated::PFN_rfSetWindowFullscreen = rfSetWindowFullscreen;
+        const _: $crate::generated::PFN_rfSetWindowMaterial = rfSetWindowMaterial;
         const _: $crate::generated::PFN_rfSetClipboardText = rfSetClipboardText;
         const _: $crate::generated::PFN_rfRequestClipboardText = rfRequestClipboardText;
         const _: $crate::generated::PFN_rfShowFileDialog = rfShowFileDialog;
@@ -2339,6 +2362,7 @@ macro_rules! rf_proc_table {
             ("rfSetSubpixelOrder", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSubpixelOrder, unsafe extern "C" fn()>(rfSetSubpixelOrder) })),
             ("rfSetTextContrast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTextContrast, unsafe extern "C" fn()>(rfSetTextContrast) })),
             ("rfSetWindowFullscreen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowFullscreen, unsafe extern "C" fn()>(rfSetWindowFullscreen) })),
+            ("rfSetWindowMaterial", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMaterial, unsafe extern "C" fn()>(rfSetWindowMaterial) })),
             ("rfSetWindowMinSize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMinSize, unsafe extern "C" fn()>(rfSetWindowMinSize) })),
             ("rfSetWindowPosition", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowPosition, unsafe extern "C" fn()>(rfSetWindowPosition) })),
             ("rfSetWindowSize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowSize, unsafe extern "C" fn()>(rfSetWindowSize) })),
@@ -2555,6 +2579,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetWindowVisible", "owner"),
     ("rfFocusWindow", "owner"),
     ("rfSetWindowFullscreen", "owner"),
+    ("rfSetWindowMaterial", "owner"),
     ("rfSetClipboardText", "owner"),
     ("rfRequestClipboardText", "owner"),
     ("rfShowFileDialog", "owner"),
@@ -2928,7 +2953,7 @@ const _: () = {
     assert!(offset_of!(RfAppCreateInfo, version) == 56);
     assert!(offset_of!(RfAppCreateInfo, renderer) == 60);
     assert!(offset_of!(RfAppCreateInfo, flags) == 64);
-    assert!(size_of::<RfWindowCreateInfo>() == 104 && align_of::<RfWindowCreateInfo>() == 8);
+    assert!(size_of::<RfWindowCreateInfo>() == 112 && align_of::<RfWindowCreateInfo>() == 8);
     assert!(offset_of!(RfWindowCreateInfo, sType) == 0);
     assert!(offset_of!(RfWindowCreateInfo, pNext) == 8);
     assert!(offset_of!(RfWindowCreateInfo, context) == 16);
@@ -2940,12 +2965,14 @@ const _: () = {
     assert!(offset_of!(RfWindowCreateInfo, minHeight) == 52);
     assert!(offset_of!(RfWindowCreateInfo, resizable) == 56);
     assert!(offset_of!(RfWindowCreateInfo, decorations) == 60);
-    assert!(offset_of!(RfWindowCreateInfo, quitOnClose) == 64);
-    assert!(offset_of!(RfWindowCreateInfo, acceptFileDrops) == 68);
-    assert!(offset_of!(RfWindowCreateInfo, parent) == 72);
-    assert!(offset_of!(RfWindowCreateInfo, anchor) == 80);
-    assert!(offset_of!(RfWindowCreateInfo, grab) == 96);
-    assert!(size_of::<RfWindowState>() == 56 && align_of::<RfWindowState>() == 8);
+    assert!(offset_of!(RfWindowCreateInfo, transparent) == 64);
+    assert!(offset_of!(RfWindowCreateInfo, material) == 68);
+    assert!(offset_of!(RfWindowCreateInfo, quitOnClose) == 72);
+    assert!(offset_of!(RfWindowCreateInfo, acceptFileDrops) == 76);
+    assert!(offset_of!(RfWindowCreateInfo, parent) == 80);
+    assert!(offset_of!(RfWindowCreateInfo, anchor) == 88);
+    assert!(offset_of!(RfWindowCreateInfo, grab) == 104);
+    assert!(size_of::<RfWindowState>() == 64 && align_of::<RfWindowState>() == 8);
     assert!(offset_of!(RfWindowState, sType) == 0);
     assert!(offset_of!(RfWindowState, pNext) == 8);
     assert!(offset_of!(RfWindowState, width) == 16);
@@ -2958,6 +2985,8 @@ const _: () = {
     assert!(offset_of!(RfWindowState, focused) == 44);
     assert!(offset_of!(RfWindowState, fullscreen) == 48);
     assert!(offset_of!(RfWindowState, gpu) == 52);
+    assert!(offset_of!(RfWindowState, transparent) == 56);
+    assert!(offset_of!(RfWindowState, material) == 60);
     assert!(size_of::<RfAppEvent>() == 96 && align_of::<RfAppEvent>() == 8);
     assert!(offset_of!(RfAppEvent, sType) == 0);
     assert!(offset_of!(RfAppEvent, pNext) == 8);

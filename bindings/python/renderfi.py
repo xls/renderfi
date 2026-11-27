@@ -983,6 +983,13 @@ class RfAppCreateInfo(ctypes.Structure):
         if not args and "sType" not in kwargs:
             self.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO
 
+RfWindowMaterial = ctypes.c_int32
+RF_WINDOW_MATERIAL_NONE = 0
+RF_WINDOW_MATERIAL_BLUR = 1
+RF_WINDOW_MATERIAL_MICA = 2
+RF_WINDOW_MATERIAL_ACRYLIC = 3
+RF_WINDOW_MATERIAL_VIBRANCY = 4
+
 
 class RfWindowCreateInfo(ctypes.Structure):
     """Parameters for rfCreateWindow."""
@@ -998,6 +1005,8 @@ class RfWindowCreateInfo(ctypes.Structure):
         ("minHeight", ctypes.c_uint32),
         ("resizable", RfBool32),
         ("decorations", RfBool32),
+        ("transparent", RfBool32),
+        ("material", RfWindowMaterial),
         ("quitOnClose", RfBool32),
         ("acceptFileDrops", RfBool32),
         ("parent", RfWindow),
@@ -1026,6 +1035,8 @@ class RfWindowState(ctypes.Structure):
         ("focused", RfBool32),
         ("fullscreen", RfBool32),
         ("gpu", RfBool32),
+        ("transparent", RfBool32),
+        ("material", RfWindowMaterial),
     ]
 
     def __init__(self, *args, **kwargs):
@@ -1395,6 +1406,7 @@ _SIGNATURES = {
     "rfSetWindowVisible": (RfResult, [RfWindow, RfBool32]),
     "rfFocusWindow": (RfResult, [RfWindow]),
     "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
+    "rfSetWindowMaterial": (RfResult, [RfWindow, RfWindowMaterial]),
     "rfSetClipboardText": (RfResult, [RfWindow, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfRequestClipboardText": (RfResult, [RfWindow]),
     "rfShowFileDialog": (RfResult, [RfApp, ctypes.POINTER(RfFileDialogInfo), ctypes.POINTER(ctypes.c_uint64)]),
