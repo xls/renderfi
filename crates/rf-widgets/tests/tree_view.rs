@@ -602,3 +602,4 @@ fn opening_ten_thousand_children_moves_only_the_rows_on_screen() {
     assert_eq!(t.app.tree_visible(tree).len(), 2);
     assert!(drawn(&t, tree, b).is_some_and(|d| d.1 == 1.0), "B is back, as it was");
 }
+

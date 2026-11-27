@@ -1,12 +1,20 @@
-/* A tree whose branches slide open: each branch is height 0 to auto, and
-   its arrow turns. A branch inside a branch slides in the same way. */
-.l-tree .tree { flex-direction: column; width: 320; padding: 8; border-radius: 8; background-color: var(--panel) }
-.l-tree .node { height: 28; padding: 0 8; gap: 8; justify-content: flex-start; border-width: 0;
-                border-radius: 4; background-color: transparent }
-.l-tree .node:hover { background-color: var(--button-hover, #ffffff14) }
-.l-tree .leaf { height: 26; padding: 0 8 0 30; align-items: center; color: var(--muted) }
-.l-tree .arrow { transition: transform 220ms ease }
-.l-tree .node.on .arrow { transform: rotate(90deg) }
-.l-tree .kids { flex-direction: column; height: 0; overflow: hidden; padding: 0 0 0 16;
-                transition: height 260ms ease-in-out }
-.l-tree .node.on + .kids { height: auto }
+/* The tree-view widget: a row template per kind (folders with a check box,
+   files with a size and an upload bar, a loading row for lazy folders),
+   guides, the filter mark, and a slide when a folder opens or closes. */
+.l-tree .pane { flex-direction: column; gap: 6; width: 400; padding: 8; border-radius: 8; background-color: var(--panel) }
+.l-tree .filter { height: 26 }
+.l-tree .files { height: 300; border-radius: 6; --tree-expand-time: 220ms; --tree-guide: #8890a040 }
+/* chevrons instead of triangles, turned by the row's state */
+.l-tree tree-twirl { width: 14; height: 14;
+  icon: '<svg viewBox="0 0 16 16"><path d="M6 4 L10 8 L6 12" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>' }
+.l-tree tree-row.open tree-twirl {
+  icon: '<svg viewBox="0 0 16 16"><path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>' }
+.l-tree .folder-icon { width: 16; height: 16; margin: 0 4 0 0; color: #e0b050;
+  icon: '<svg viewBox="0 0 16 16"><path d="M1.5 4 H6 L7.5 5.5 H14.5 V13 H1.5 Z" fill="currentColor"/></svg>' }
+.l-tree tree-row.selected { border-radius: 4 }
+.l-tree tree-match { color: #ffd24a }
+.l-tree .size { width: 44; color: var(--muted) }
+.l-tree .upload { width: 44; height: 4 }
+.l-tree .count { color: var(--muted) }
+.l-tree tree-row.loading tree-label { color: var(--muted) }
+.l-tree .busy { width: 60; height: 4; margin: 0 0 0 8 }

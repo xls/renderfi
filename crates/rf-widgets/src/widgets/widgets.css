@@ -100,6 +100,10 @@ tree-twirl:hover { color: var(--fg, #d8dbe0) }
 tree-row.leaf tree-twirl { opacity: 0 }
 tree-icon { margin: 0 4 0 0; color: var(--tree-icon, var(--muted, #9aa0aa)) }
 tree-row.selected tree-icon, tree-row.active tree-icon { color: var(--selection-fg, #ffffff) }
+tree-guide { background-color: var(--tree-guide, #ffffff1c) }
+tree-match { color: var(--tree-match, var(--accent, #4a8cff)) }
+tree-row.selected tree-match, tree-row.active tree-match { color: inherit }
+tree-row.loading tree-label { color: var(--muted, #9aa0aa) }
 tree-toggle { color: var(--muted, #9aa0aa) }
 tree-toggle.off { opacity: 0.45 }
 tree-toggle:hover { color: var(--fg, #d8dbe0); opacity: 1 }

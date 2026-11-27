@@ -600,8 +600,13 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 |---|---|---|
 | `row-height` | 20 | height of every row |
 | `indent` | 16 | indent per level |
-| `filter` | empty | show only items whose label contains this text (any case), with their parents |
+| `filter` | empty | show only items whose label contains this text (any case), with their parents. The matching part of each label is a `tree-match` span |
+| `guides` | `false` | draw indentation guides: one `tree-guide` line per level |
+| `loading-text` | `Loading…` | the text of the loading row of a lazy item |
 | `on-change` | | action when the selection or the active item changes (`change`) |
+| `on-expand` | | the user opened (`expand`) or closed (`collapse`) an item; the payload is the item id |
+| `on-activate` | | Enter or a double-click on an item (`activate`); the payload is the item id. When it is set, a double-click does not rename |
+| `on-load` | | a lazy item was opened and needs its children (`load`); the payload is the item id |
 | `on-toggle` | | a toggle icon was switched (`toggle`) |
 | `on-rename` | | an item was renamed (`rename`) |
 | `on-move` | | items were dropped (`move`). The app applies the move |
@@ -614,11 +619,13 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `TreeModel` | what it does |
 |---|---|
 | `TreeModel::new()`, `with_toggles(vec![Toggle::visible(), Toggle::lock(), Toggle::new(name, on_icon, off_icon)])` | a model, with icons at the right of every row that switch a flag |
-| `add(parent, label)`, `add_with_icon(parent, label, svg_name)` | add an item as the last child (`None`: a root). Returns its `ItemId` |
+| `add(parent, label)`, `add_with_icon(parent, label, svg_name)`, `add_kind(parent, label, kind)`, `add_lazy(parent, label)` | add an item as the last child (`None`: a root). Returns its `ItemId` |
+| `item_mut(id).kind` | the kind of an item (`"folder"`): its row is built from the template of that kind, and has the kind as a class |
+| `item_mut(id).lazy`, `set_loaded(id)` | the children come later (below) |
 | `remove(id)` | remove an item and everything inside it |
 | `item(id)`, `item_mut(id)` | read it, or change `label`, `icon`, `expanded`, `flags` and `data` (a number of yours, like an object id) |
 | `set_field(id, name, value)`, `item(id).field(name)` | named values of an item, for the bindings of a row template (below) |
-| `sort_by(\|a, b\| ...)` | sort the children of every item (for a click on a column) |
+| `sort_by(\|a, b\| ...)`, `sort_by_label(descending, folders_first)` | sort the children of every item (for a click on a column). `sort_by_label` compares as people read: any case, "Item 9" before "Item 10" (`natural_cmp`) |
 | `roots()`, `children_of(parent)`, `parent(id)`, `depth(id)`, `preorder()`, `len()` | read the structure |
 | `set_expanded(id, on)`, `set_expanded_all(id, on)` | open or close one item, or a whole subtree |
 | `selected()`, `is_selected(id)`, `set_selected(id, on)`, `select_only(id)`, `clear_selection()`, `active()`, `set_active(id)` | the selection and the active item |
@@ -629,15 +636,17 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 
 - Click selects, Ctrl+click adds or removes, Shift+click selects a range.
 - Click the twirl (arrow) to open or close. Shift+click does the whole subtree.
-- Keys: Up/Down, Home/End, PageUp/PageDown (Shift extends the selection, Ctrl moves without selecting, Space then selects). Left closes or goes to the parent, Right opens or goes to the first child. Ctrl+A selects all. Typing letters finds the next item that starts with them.
-- Double-click or F2 renames in place. Enter keeps the name, Escape throws it away.
+- Keys, as in the WAI-ARIA tree pattern: Up/Down, Home/End, PageUp/PageDown (Shift extends the selection, Ctrl moves without selecting, Space then selects). Left closes or goes to the parent, Right opens or goes to the first child. `*` opens every sibling of the active item. Enter activates it (`on-activate`). Ctrl+A selects all. Typing letters finds the next item that starts with them.
+- F2 renames in place. Enter keeps the name, Escape throws it away. A double-click renames too, unless `on-activate` is set: then it activates.
 - Drag items above, below or into another item. A line or a highlight shows where they go, a closed item opens when the pointer rests on it, and the view scrolls near its edges.
 - The toggle icons switch a flag of the row.
 
-**Opening and closing slide.** When an item opens or closes (a click, Left or Right, Shift for the whole subtree, or a drag that rests on it), a gap opens or shuts below it. The rows after the item move with the edge of the gap, and the item's rows fade in or out as the edge passes them. The model changes at once: `tree_visible` and the events see the new rows in the first frame; only the picture slides.
+**Opening and closing slide.** When an item opens or closes, a gap opens or shuts below it. That is so however it happens: a click, Left, Right or `*`, Shift for the whole subtree, a drag that rests on it, `widgets.tree_expand`, `tree_reveal`, or your code changing `expanded` in `tree_model_mut` (for the items whose rows are on screen). The rows after the item move with the edge of the gap, and the item's rows fade in or out as the edge passes them. The model changes at once: `tree_visible` and the events see the new rows in the first frame; only the picture slides.
 
 - Only the rows on screen move, by a CSS `transform` and an `opacity`. No row is laid out again, but the rows that come into view. Opening an item with 10,000 children costs no more per frame than opening one with ten: the gap is at most as tall as the view.
-- Opened or closed again while it slides, it turns where it is.
+- Opened or closed again while it slides, it turns where it is. Slides that overlap (a second folder opened while the first one slides, a parent closed while a child opens) add up: every slide starts from the picture of the last frame, so nothing jumps.
+- At the end of a scrolled view, a closing gap shrinks the scroll height with it: the view follows down smoothly.
+- Under a `filter`, an item you close stays closed when the model changes, until the filter text changes.
 - `--tree-expand-time` (default `150ms`) and `--tree-expand-easing` (default `ease-out`) on the tree-view, or on `:root`, set the slide. `0` turns it off. With reduced motion (`ui.set_reduced_motion(true)`) it does not slide. It does not slide while rows are dragged.
 - Measured with `cargo run --release -p rf-widgets --example tree_bench` (100,000 items, 90,000 inside the first one): a frame of the slide takes about 65 µs with the built-in rows and 200 µs with a row template of four widgets.
 
@@ -646,6 +655,9 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `TreeEvent` | meaning |
 |---|---|
 | `Select` | the selection or the active item changed: read them from the model |
+| `Expand { item, open }` | the user opened or closed `item` |
+| `Activate { item }` | Enter or a double-click on `item` |
+| `Load { item }` | the lazy `item` was opened: add its children |
 | `Toggle { item, toggle, on }` | toggle `toggle` of `item` is now `on` |
 | `Rename { item, old }` | `item` has its new label. `old` was the label before |
 | `Move(TreeMove)` | items were dropped (`items`, `target`, `position`: `Before`, `After` or `Into`). **Nothing changed yet**: call `model.apply_move(&m)` |
@@ -653,7 +665,31 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `Edit { item, field }` | a widget in a template row was changed: `field` of `item` has the new value |
 | `Sort { column, key, descending }` | a click on column number `column`. **Nothing is sorted yet**: sort the model, for example with `sort_by` |
 
-Style it with CSS: `tree-body`, `tree-row` (classes `selected`, `active`, `open`, `leaf`, `odd`, `drop-into`), `tree-indent`, `tree-twirl`, `tree-icon`, `tree-label`, `tree-toggle` (class `off`), `tree-drop-line`, `tree-rename`. Rows have the role `treeitem` with `level`, `expanded` and `selected`. Register item icons with `ui.add_svg`.
+Style it with CSS (each part is also `tree-view::part(name)`, for example `tree-view::part(twirl)`):
+
+| part | what it is | states and variables |
+|---|---|---|
+| `tree-row` | a row | classes `selected`, `active`, `open`, `leaf`, `odd`, `drop-into`, `loading`, and the item's kind. `--tree-odd`, `--tree-hover`, `--tree-active`, `--selection`, `--selection-fg` |
+| `tree-indent` | the space before the twirl, as wide as the level | |
+| `tree-guide` | an indentation line, one per level, in `tree-indent` (with `guides="true"`) | its `background-color` is the line (`--tree-guide`). `--tree-guide-width` (1) and `--tree-guide-offset` (7: under the middle of the parent's twirl) on the tree-view |
+| `tree-twirl` | the arrow | replace it with the CSS `icon` property; `tree-row.open tree-twirl` for the open one |
+| `tree-icon` | the item's icon | `--tree-icon` |
+| `tree-label` | the label | |
+| `tree-match` | the part of a label that matches the filter | `--tree-match` |
+| `tree-toggle` | a toggle icon | class `off` |
+| `tree-drop-line` | where dropped rows go | class `before` or `after`. A drop into an item is `tree-row.drop-into` |
+| `tree-rename` | the field for renaming | |
+
+Rows have the role `treeitem` with `level`, `expanded` and `selected`. Register item icons with `ui.add_svg`.
+
+```css
+/* a skin for the tree: chevrons, guides, a rounded selection */
+tree-view { --tree-guide: #ffffff18; --tree-expand-time: 180ms }
+tree-twirl { icon: '<svg viewBox="0 0 16 16"><path d="M6 4 L10 8 L6 12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' }
+tree-row.open tree-twirl { icon: '<svg viewBox="0 0 16 16"><path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' }
+tree-row.selected { border-radius: 4 }
+tree-match { color: #ffd24a; font-weight: 700 }
+```
 
 ```rust
 // from: crates/renderfi/examples/guide_tree.rs#tree-view
@@ -807,6 +843,30 @@ pub fn layer_action(widgets: &mut Widgets, tree: NodeId, a: &Action) -> Option<S
 | | `order` | `asc` or `desc` while the rows are sorted by this column. Set by the view on a click |
 
 Style them with CSS: `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-column-grip`, `tree-cell`, and `tree-template` (never shown). Give `tree-columns` the padding and gap of `tree-row` so the header lines up with the cells; the default look does.
+
+**A template per kind.** Give `tree-template` a `kind` to build the rows of items of that `Item::kind` from it; the template without a kind builds the other rows (with no such template they get the built-in row). `kind="loading"` builds the loading row of lazy items. Each kind has its own pooled rows, so a folder row with a checkbox and a file row with a size and a progress bar can sit in one tree. Templates can hold any widget or component (`<component>` from `ui.load_components`, with slots).
+
+```html
+<tree-view id="files" guides="true" on-load="files.load" on-activate="files.open">
+  <tree-template kind="folder">
+    <tree-indent/><tree-twirl/><tree-icon/><tree-label/><checkbox checked={item.synced}/>
+  </tree-template>
+  <tree-template>
+    <tree-indent/><tree-twirl/><tree-icon/><tree-label/><text class="badge" text={item.size}/>
+    <progress style="width: 40" value={item.upload}/>
+  </tree-template>
+  <tree-template kind="loading"><tree-indent/><tree-label/><spinner/></tree-template>
+</tree-view>
+```
+
+**Lazy children.** An item with `lazy` set (`model.add_lazy(parent, label)`) has a twirl before it has children. When it opens, a loading row shows (class `loading`, the text of `loading-text`) and the view asks for the children once:
+
+- `widgets.set_tree_loader(tree, |model, item| { ...; model.set_loaded(item) })`: the loader adds them at once (from your data);
+- else the view sends `on-load` (payload: the item id). Add the children through `tree_model_mut` and call `set_loaded(item)` when they come, from a file or the network. They replace the loading row. No children: just `set_loaded`.
+
+**From code.** `widgets.tree_expand(&mut ui, tree, item, open, all)` opens or closes an item as the user does (it slides and sends `on-expand`); `tree_reveal(&mut ui, tree, item)` opens its closed parents and scrolls to it. `tree_rename(&mut ui, tree, item)` starts renaming.
+
+From C, the same model is reached with the `rfTree*` functions (`rfTreeAddItem`, `rfTreeSetItem`, `rfTreeGetEvent`, ... in [C and bindings](c-and-bindings.md)).
 
 Speed: with 100 000 items and four widgets per row a wheel step costs about 0.8 ms (0.15 ms with the built-in rows); nearly all of it is the style and layout pass over the row nodes (`cargo run --release -p rf-widgets --example tree_bench`).
 ## toolbar

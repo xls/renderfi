@@ -17,6 +17,7 @@
 //! headless.
 
 pub mod demos;
+mod tree_demo;
 
 use demos::{DEMOS, Demo, GROUPS};
 use renderfi::{Action, Input, NodeId, Row, ScrollAlign, ScrollBehavior, ScrollIntoView, Ui};
@@ -122,6 +123,8 @@ pub struct Showcase {
     effects: Vec<Effect>,
     /// Problems of the last apply, shown in the status line.
     problems: Vec<String>,
+    /// The data of the tree-views in a demo.
+    trees: tree_demo::TreeDemo,
 }
 
 /// A `Ui` with the showcase's files as its assets, for the window and the tests.
@@ -182,6 +185,7 @@ pub fn load(ui: &mut Ui, skin: Skin, scheme: Scheme) -> Showcase {
         perf: Perf::default(),
         effects: Vec::new(),
         problems: Vec::new(),
+        trees: tree_demo::TreeDemo::default(),
     };
     show.set_reduced(ui, reduced);
     // what this build has: the demos that wait for work are checked once
@@ -388,6 +392,7 @@ impl Showcase {
             Ok(root) => {
                 let _ = ui.insert_child(self.nodes.stage, 0, root);
                 self.copies = Some(root);
+                self.trees.fill(ui, &mut self.widgets, root);
                 self.nodes_per_copy = first_child(ui, root).map_or(0, |c| count_nodes(ui, c));
             }
             Err(errors) => {
@@ -506,7 +511,7 @@ impl Showcase {
 
     /// When the loop must run without input: a waiting edit, a tooltip.
     pub fn wake_at(&self) -> Option<f64> {
-        [self.pending.map(|(_, at)| at), self.widgets.wake_at()].into_iter().flatten().reduce(f64::min)
+        [self.pending.map(|(_, at)| at), self.widgets.wake_at(), self.trees.wake_at()].into_iter().flatten().reduce(f64::min)
     }
 
     /// One input event; the showcase's own actions are handled here, the
@@ -527,7 +532,8 @@ impl Showcase {
     /// After every `Ui::update`: the widgets, and a waiting edit whose
     /// time has come. True: something changed, update again.
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
-        let mut changed = self.widgets.frame(ui);
+        let mut changed = self.trees.frame(ui, &mut self.widgets);
+        changed |= self.widgets.frame(ui);
         let made = self.widgets.take_actions();
         let made: Vec<Action> = made.into_iter().chain(ui.take_actions()).collect();
         if !made.is_empty() {
@@ -558,6 +564,9 @@ impl Showcase {
             if let Some(i) = demos::find(id) {
                 self.open(ui, i);
             }
+            return true;
+        }
+        if self.trees.handle(ui, &mut self.widgets, a) {
             return true;
         }
         if let Some(selector) = name.strip_prefix("scroll:") {
