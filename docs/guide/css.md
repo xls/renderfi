@@ -182,15 +182,29 @@ The handler properties (`on-click` ...) and the accessibility properties (`role`
 
 | form | where | examples |
 |---|---|---|
-| number | lengths, floats | `8`, `8px`, `0.5` |
-| length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `calc(100% - 24px)` |
+| number | lengths, floats | `8`, `8px`, `0.5`, `1.5em`, `50%` (for `opacity`, `font-size`, `line-height`) |
+| length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `2em`, `1.5rem`, `10vw`, `calc(100% - 2rem)`, `min(100%, 40rem)`, `clamp(1rem, 2.5vw, 2rem)` |
 | edges | `margin`, `padding` | `8`, `4 8`, `4 8 2`, `4 8 2 1` |
-| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `transparent`, `black`, `white`, `red`, `green`, `blue`, `gray`, `grey`, `orange`, `yellow` |
+| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `color-mix(in srgb, red 30%, blue)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
 | keyword | enums | `column`, `space-between` |
 | `var()` | any value | `var(--accent)`, `var(--accent, #4a8cff)` |
 
-Units are pixels (logical pixels, the same on every screen) and percent. A bare number is pixels.
-Percent is of the containing block. `em`, `rem`, `vw`, `vh` and `ch` are not supported.
+A bare number is pixels (logical pixels, the same on every screen). Percent is of the containing block.
+The other units are the web's:
+
+| unit | means |
+|---|---|
+| `em` | the node's font size (for `font-size` itself: the parent's) |
+| `rem` | the root node's font size |
+| `vw`, `vh` | 1% of the window's width, height |
+| `vmin`, `vmax` | 1% of the window's smaller, larger side |
+| `ch`, `ex` | half an em (the font is not measured for them) |
+
+These units become pixels when the style is computed, so layout pays nothing for them.
+A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
+
+`currentColor` is the node's text color (for `color` itself: the parent's). `color-mix()` mixes in sRGB only.
+`line-height: 1.4` is a multiple of the font size; `line-height: 20px` is 20 pixels.
 
 Sizes are **border-box** everywhere: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
 The root fills the window unless it is sized.
@@ -218,8 +232,12 @@ The root fills the window unless it is sized.
 
 ### calc()
 
-`calc()` takes pixels, percents and plain numbers with `+ - * /` and parentheses. `*` and `/` need a plain number on one side.
+`calc()` takes lengths in any unit and plain numbers with `+ - * /` and parentheses. `*` and `/` need a plain number on one side.
 The result is kept as percent plus pixels, so it costs nothing extra in layout, and `px`, `%` and `calc()` animate into each other.
+
+`min()`, `max()` and `clamp(min, value, max)` take two or more lengths (three for `clamp`) and nest with `calc()`.
+Without a percentage inside they are a plain number of pixels when the style is computed.
+With one (`min(100%, 600px)`) layout works the value out where it uses it; such a length does not animate smoothly (it jumps at the end).
 
 ```css
 .calc {
@@ -227,6 +245,9 @@ The result is kept as percent plus pixels, so it costs nothing extra in layout, 
   height: calc((50% + 10px) * 2);
   margin: 0 8;
   flex-basis: calc(100% / 3);
+  max-width: min(100%, 40rem);
+  font-size: clamp(1rem, 2.5vw, 2rem);
+  min-height: calc(100vh - 3em);
 }
 ```
 
@@ -519,12 +540,9 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `flex-flow`, `inset`, `overflow-x`, `overflow-y` | unknown property | the longhand properties |
 | `margin: 0 auto`, `margin-left` | error / unknown | `align-self`, `justify-content`, a spacer `box` with `flex-grow: 1` |
 | `padding-left` and other per-side forms | unknown property | `padding: t r b l`, or `padding-inline-start` and `padding-inline-end` |
-| `em`, `rem`, `vw`, `vh`, `calc()` with other units | error | `px`, `%` |
 | `font-weight: 600` | error | `normal` or `bold` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
 | `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | not supported |
-| `color: navy`, `hsl()`, `currentColor` | error | hex or `rgb()` |
-| `opacity: 50%` | error | `0.5` |
 | `position: fixed`, `sticky` | error | `absolute` in the root |
 | `z-index` | unknown property | paint order is tree order: a later node paints on top |
 | `visibility` | unknown property | `display: none` or `opacity: 0` |
@@ -534,19 +552,16 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `filter`, `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
 
 ```css bad
-.card { border: 1px solid #3a3d44; width: 2em; color: navy; margin: 0 auto; flex: 1; font-weight: 600; opacity: 50% }
+.card { border: 1px solid #3a3d44; margin: 0 auto; flex: 1; font-weight: 600 }
 ```
 
 ```text
 CSS: unknown property 'border'
-CSS: width: 2em: expected a length value, got string
-CSS: color: navy: expected a color value, got string
 CSS: margin: 0 auto: expected a edges value, got string
 CSS: unknown property 'flex'
 CSS: font-weight: 600: expected a enum value, got string
-CSS: opacity: 50%: expected a float value, got string
 ```
 
 (`flex: 1` in a real stylesheet gives no warning at all. The check above is stricter on purpose.)
 
-Two traps with numbers: `line-height: 20px` is read as `20` times the font size. `gap` takes one number, not two.
+A trap with numbers: `gap` takes one number, not two.

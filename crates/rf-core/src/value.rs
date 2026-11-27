@@ -12,6 +12,25 @@ pub enum LengthUnit {
     Auto,
     /// `calc()`: `value` percent plus `offset` px.
     Calc,
+    /// Times the font size of the node (of its parent, for `font-size`).
+    Em,
+    /// Times the font size of the root node.
+    Rem,
+    /// Percent of the window's width.
+    Vw,
+    /// Percent of the window's height.
+    Vh,
+    /// Percent of the smaller side of the window.
+    Vmin,
+    /// Percent of the larger side of the window.
+    Vmax,
+    /// The width of a `0`: taken as half an em.
+    Ch,
+    /// The height of an `x`: taken as half an em.
+    Ex,
+    /// A math expression (`calc()` with other units, `min()`, `max()`,
+    /// `clamp()`): `value` is its number in the expression table.
+    Expr,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,23 +57,24 @@ impl Length {
             _ => Length { value: percent, unit: LengthUnit::Calc, offset: px },
         }
     }
-    /// "auto", "12", "12px", "-4px", "50%", "calc(100% - 24px)"
+    /// "auto", "12", "12px", "-4px", "50%", "2em", "10vw",
+    /// "calc(100% - 24px)", "min(100%, 40rem)", "clamp(1rem, 2.5vw, 2rem)"
     pub fn parse(s: &str) -> Option<Length> {
         let s = s.trim();
         if s.eq_ignore_ascii_case("auto") {
             return Some(Length::AUTO);
         }
-        if let Some(inner) = s.strip_prefix("calc(").and_then(|r| r.strip_suffix(')')) {
-            let mut p = Calc { s: inner.as_bytes(), i: 0 };
-            let (pct, px) = p.sum()?;
-            p.ws();
-            return (p.i == p.s.len() && pct.is_finite() && px.is_finite()).then(|| Length::calc(pct, px));
-        }
-        if let Some(p) = s.strip_suffix('%') {
-            return p.trim().parse().ok().map(Length::percent);
+        // the common forms first: a number, px, percent
+        if let Some(p) = s.strip_suffix('%')
+            && let Ok(v) = p.trim().parse()
+        {
+            return Some(Length::percent(v));
         }
         let n = s.strip_suffix("px").unwrap_or(s).trim();
-        n.parse().ok().filter(|v: &f32| v.is_finite()).map(Length::px)
+        if let Ok(v) = n.parse::<f32>() {
+            return v.is_finite().then(|| Length::px(v));
+        }
+        crate::math::parse(s)
     }
 }
 
@@ -66,85 +86,18 @@ impl fmt::Display for Length {
             LengthUnit::Percent => write!(f, "{}%", self.value),
             LengthUnit::Calc if self.offset < 0.0 => write!(f, "calc({}% - {}px)", self.value, -self.offset),
             LengthUnit::Calc => write!(f, "calc({}% + {}px)", self.value, self.offset),
-        }
-    }
-}
-
-/// A `calc()` expression reduced to (percent, px). Terms are px, % or plain
-/// numbers; `*` and `/` need a plain number on one side (as in CSS).
-struct Calc<'a> {
-    s: &'a [u8],
-    i: usize,
-}
-
-/// (percent, px, is a plain number)
-type Term = (f32, f32, bool);
-
-impl Calc<'_> {
-    fn ws(&mut self) {
-        while self.s.get(self.i).is_some_and(|c| c.is_ascii_whitespace()) {
-            self.i += 1;
-        }
-    }
-    fn sum(&mut self) -> Option<(f32, f32)> {
-        let (mut p, mut v, _) = self.product()?;
-        loop {
-            self.ws();
-            let sign = match self.s.get(self.i) {
-                Some(b'+') => 1.0,
-                Some(b'-') => -1.0,
-                _ => return Some((p, v)),
-            };
-            self.i += 1;
-            let (q, w, _) = self.product()?;
-            p += sign * q;
-            v += sign * w;
-        }
-    }
-    fn product(&mut self) -> Option<Term> {
-        let mut a = self.term()?;
-        loop {
-            self.ws();
-            let op = match self.s.get(self.i) {
-                Some(&c @ (b'*' | b'/')) => c,
-                _ => return Some(a),
-            };
-            self.i += 1;
-            let b = self.term()?;
-            a = match (op, a.2, b.2) {
-                (b'*', true, _) => (b.0 * a.1, b.1 * a.1, b.2),
-                (b'*', _, true) => (a.0 * b.1, a.1 * b.1, a.2),
-                (b'/', _, true) if b.1 != 0.0 => (a.0 / b.1, a.1 / b.1, a.2),
-                _ => return None,
-            };
-        }
-    }
-    fn term(&mut self) -> Option<Term> {
-        self.ws();
-        if self.s.get(self.i) == Some(&b'(') {
-            self.i += 1;
-            let (p, v) = self.sum()?;
-            self.ws();
-            (self.s.get(self.i) == Some(&b')')).then_some(())?;
-            self.i += 1;
-            return Some((p, v, false));
-        }
-        let start = self.i;
-        if matches!(self.s.get(self.i), Some(b'-' | b'+')) {
-            self.i += 1;
-        }
-        while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == b'.') {
-            self.i += 1;
-        }
-        let n: f32 = std::str::from_utf8(&self.s[start..self.i]).ok()?.parse().ok()?;
-        if self.s.get(self.i) == Some(&b'%') {
-            self.i += 1;
-            Some((n, 0.0, false))
-        } else if self.s[self.i..].starts_with(b"px") {
-            self.i += 2;
-            Some((0.0, n, false))
-        } else {
-            Some((0.0, n, true))
+            LengthUnit::Em => write!(f, "{}em", self.value),
+            LengthUnit::Rem => write!(f, "{}rem", self.value),
+            LengthUnit::Vw => write!(f, "{}vw", self.value),
+            LengthUnit::Vh => write!(f, "{}vh", self.value),
+            LengthUnit::Vmin => write!(f, "{}vmin", self.value),
+            LengthUnit::Vmax => write!(f, "{}vmax", self.value),
+            LengthUnit::Ch => write!(f, "{}ch", self.value),
+            LengthUnit::Ex => write!(f, "{}ex", self.value),
+            LengthUnit::Expr => match crate::math::expr(self.value as u32) {
+                Some(e) => f.write_str(&e.text),
+                None => write!(f, "auto"),
+            },
         }
     }
 }
@@ -262,13 +215,12 @@ impl From<Color> for Value {
     }
 }
 
-/// "#rgb", "#rgba", "#rrggbb", "#rrggbbaa", "rgb()", "rgba()", "transparent",
-/// a few named colors. Returns straight alpha 0xAARRGGBB.
+/// "#rgb", "#rgba", "#rrggbb", "#rrggbbaa", "rgb()", "rgba()", "hsl()",
+/// "hsla()", "hwb()", "color-mix(in srgb, ...)", "transparent" and every
+/// CSS named color. Returns straight alpha 0xAARRGGBB. (`currentColor` is
+/// not a color by itself: see [`crate::types::coerce`].)
 pub fn parse_color(s: &str) -> Option<u32> {
     let s = s.trim();
-    if let Some(c) = parse_rgb_function(s) {
-        return Some(c);
-    }
     if let Some(h) = s.strip_prefix('#') {
         if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
@@ -284,24 +236,16 @@ pub fn parse_color(s: &str) -> Option<u32> {
         };
         return Some((a << 24) | (r << 16) | (g << 8) | b);
     }
-    Some(match s.to_ascii_lowercase().as_str() {
-        "transparent" => 0x0000_0000,
-        "black" => 0xFF00_0000,
-        "white" => 0xFFFF_FFFF,
-        "red" => 0xFFFF_0000,
-        "green" => 0xFF00_8000,
-        "blue" => 0xFF00_00FF,
-        "gray" | "grey" => 0xFF80_8080,
-        "orange" => 0xFFFF_A500,
-        "yellow" => 0xFFFF_FF00,
-        _ => return None,
-    })
+    let lower = s.to_ascii_lowercase();
+    if !lower.ends_with(')') {
+        return crate::color::named(&lower);
+    }
+    parse_rgb_function(&lower).or_else(|| crate::color::function(&lower))
 }
 
 /// `rgb(255, 0, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 0 0 / 40%)`, channels as
 /// 0..255 or percentages, alpha as 0..1 or a percentage.
-fn parse_rgb_function(s: &str) -> Option<u32> {
-    let lower = s.to_ascii_lowercase();
+fn parse_rgb_function(lower: &str) -> Option<u32> {
     let inner = lower.strip_prefix("rgba(").or_else(|| lower.strip_prefix("rgb("))?.strip_suffix(')')?;
     let (channels, alpha) = match inner.split_once('/') {
         Some((c, a)) => (c, Some(a.trim())),

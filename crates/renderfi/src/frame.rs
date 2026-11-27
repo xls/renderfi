@@ -165,6 +165,10 @@ pub(crate) struct FrameState {
     sheets: Vec<Option<Sheet>>,
     /// How many nodes got another box in the last layout (for tests).
     pub(crate) last_changed: usize,
+    /// The root node's font size: what `rem` means.
+    root_font: f32,
+    /// Which relative units the styles use (`LenEnv::VIEWPORT`, `LenEnv::REM`).
+    units_used: u8,
     /// Which `@media` rules held in the last update (`StyleIndex::media_state`).
     media: u64,
     /// How many nodes are under the root (the ones with a style).
@@ -1564,7 +1568,14 @@ impl FrameState {
         };
         let values: &[(Atom, Value)] = values.as_deref().unwrap_or(&[]);
         let lookup = |a: Atom| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
-        let mut cs = style::compute_layered(ctx, id, &parent.text, values, &mut pass.warnings);
+        // (the root's own font size is its `rem`: see `compute_layered`)
+        let rem = if id == pass.root { f32::NAN } else { self.root_font };
+        let env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        let mut cs = style::compute_layered(ctx, id, &parent.text, values, &env, &mut pass.warnings);
+        self.units_used |= env.used.get();
+        if id == pass.root {
+            self.root_font = cs.text.font_size;
+        }
         if let Some(set) = &pass.font_set {
             remember_family(ctx, pass.fonts, set, &cs.text);
         }
@@ -1720,7 +1731,13 @@ impl FrameState {
         // changed through the API, nodes whose state changed, running
         // animations; after a plain resize the root, which fills the window.
         let media = inputs.index.map_or(0, |i| i.media_state((width, height)));
-        let all = fresh || self.restyle || media != self.media;
+        // (also a new size when some style uses vw, vh, vmin or vmax)
+        let viewport_units = !same_size && self.units_used & rf_core::LenEnv::VIEWPORT != 0;
+        let all = fresh || self.restyle || media != self.media || viewport_units;
+        if all {
+            // what the styles use is found again
+            self.units_used = 0;
+        }
         self.media = media;
         let dirty = std::mem::take(&mut self.style_dirty);
         self.force = false;

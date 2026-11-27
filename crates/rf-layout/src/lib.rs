@@ -53,13 +53,16 @@ pub enum Dimension {
     Percent(f32),
     /// `calc()` reduced to percent + px: `Calc(100.0, -24.0)` == `calc(100% - 24px)`.
     Calc(f32, f32),
+    /// `min()`, `max()` or `clamp()` with a percentage inside: the number of
+    /// a [`DimExpr`] in the shared table (made by [`DimExpr::dimension`]).
+    Expr(u32),
 }
 
 impl Dimension {
     /// Percent and px parts (`None` for auto). Used to mix units, e.g. in animations.
     pub fn linear(self) -> Option<(f32, f32)> {
         match self {
-            Dimension::Auto => None,
+            Dimension::Auto | Dimension::Expr(_) => None,
             Dimension::Px(v) => Some((0.0, v)),
             Dimension::Percent(p) => Some((p, 0.0)),
             Dimension::Calc(p, v) => Some((p, v)),
@@ -471,6 +474,8 @@ pub use parse::{parse_placement, parse_track, parse_tracks};
 const MAX_TRACKS: usize = 1000;
 
 mod algo;
+mod expr;
 mod parse;
+pub use expr::DimExpr;
 #[cfg(test)]
 mod tests;

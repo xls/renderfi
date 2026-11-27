@@ -286,6 +286,7 @@ pub const ATOMS: &[&str] = &[
     "playing",
     "include",
     "canvas",
+    "currentcolor",
 ];
 
 /// Atom constants for every built-in name.
@@ -570,6 +571,7 @@ pub mod atoms {
     pub const PLAYING: Atom = Atom(277);
     pub const INCLUDE: Atom = Atom(278);
     pub const CANVAS: Atom = Atom(279);
+    pub const CURRENTCOLOR: Atom = Atom(280);
 }
 
 pub static TYPES: &[BuiltinType] = &[

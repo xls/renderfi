@@ -73,7 +73,7 @@ An unknown property **inside** `style="..."` is reported as `unknown attribute '
 ### wrong value
 
 ```html bad
-<box style="width: 2em; flex-direction: diagonal"/>
+<box style="width: wide; flex-direction: row"/>
 ```
 
 ```text
@@ -151,12 +151,12 @@ pub fn braces_in_text_are_text() {
 A bad value is skipped and reported once. The rest of the rule still works.
 
 ```css bad
-.card { border: 1px solid #3a3d44; width: 2em; gap: 4 8 }
+.card { border: 1px solid #3a3d44; width: wide; gap: 4 8 }
 ```
 
 ```text
 CSS: unknown property 'border'
-CSS: width: 2em: expected a length value, got string
+CSS: width: wide: expected a length value, got string
 CSS: gap: 4 8: expected a float value, got string
 ```
 

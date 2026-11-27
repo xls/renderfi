@@ -171,6 +171,7 @@ fn resolve(d: Dimension, base: Option<f32>) -> Option<f32> {
         Dimension::Px(v) => finite(v),
         Dimension::Percent(p) => base.and_then(|b| finite(b * p / 100.0)),
         Dimension::Calc(p, v) => base.and_then(|b| finite(b * p / 100.0 + v)),
+        Dimension::Expr(id) => base.and_then(|b| crate::expr::eval(id, b)).and_then(finite),
         Dimension::Auto => None,
     }
 }
@@ -323,7 +324,7 @@ fn item_cross_avail(row: bool, cross_avail: AvailableSpace, margins: f32) -> Ava
 /// Which containing-block axes a node's own style resolves percentages against
 /// (size/min/max per axis; padding always against the width).
 fn percent_bases(style: &Style) -> (bool, bool) {
-    let p = |d: Dimension| matches!(d, Dimension::Percent(_) | Dimension::Calc(..));
+    let p = |d: Dimension| matches!(d, Dimension::Percent(_) | Dimension::Calc(..) | Dimension::Expr(_));
     let pad = &style.padding;
     let w = p(style.size.width)
         || p(style.min_size.width)

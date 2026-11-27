@@ -1,6 +1,6 @@
 {
   "api": "renderfi",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "items": [
     {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
     {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
@@ -159,7 +159,16 @@
       {"name": "RF_LENGTH_UNIT_PX", "value": 0, "doc": "Logical pixels."},
       {"name": "RF_LENGTH_UNIT_PERCENT", "value": 1, "doc": "Percent of the containing block (50 = 50%)."},
       {"name": "RF_LENGTH_UNIT_AUTO", "value": 2, "doc": "Automatic (number ignored)."},
-      {"name": "RF_LENGTH_UNIT_CALC", "value": 3, "doc": "calc(): number[0] percent plus number[1] px."}
+      {"name": "RF_LENGTH_UNIT_CALC", "value": 3, "doc": "calc(): number[0] percent plus number[1] px."},
+      {"name": "RF_LENGTH_UNIT_EM", "value": 4, "doc": "Times the node's font size."},
+      {"name": "RF_LENGTH_UNIT_REM", "value": 5, "doc": "Times the root node's font size."},
+      {"name": "RF_LENGTH_UNIT_VW", "value": 6, "doc": "Percent of the window's width."},
+      {"name": "RF_LENGTH_UNIT_VH", "value": 7, "doc": "Percent of the window's height."},
+      {"name": "RF_LENGTH_UNIT_VMIN", "value": 8, "doc": "Percent of the smaller side of the window."},
+      {"name": "RF_LENGTH_UNIT_VMAX", "value": 9, "doc": "Percent of the larger side of the window."},
+      {"name": "RF_LENGTH_UNIT_CH", "value": 10, "doc": "The width of a '0' (taken as half an em)."},
+      {"name": "RF_LENGTH_UNIT_EX", "value": 11, "doc": "The height of an 'x' (taken as half an em)."},
+      {"name": "RF_LENGTH_UNIT_EXPR", "value": 12, "doc": "A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value."}
     ]},
     {"kind": "enum", "name": "RfSubpixelOrder", "type": "int32_t", "doc": "How the color stripes of the screen's pixels are laid out (for LCD text).", "values": [
       {"name": "RF_SUBPIXEL_ORDER_UNKNOWN", "value": 0, "doc": "Not known: text uses gray smoothing."},

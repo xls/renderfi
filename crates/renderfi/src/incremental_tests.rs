@@ -29,14 +29,16 @@ const CSS: &str = "
     [kind=note] { border-width: 2 }
     span.em { font-weight: bold }
     @media (min-width: 500px) { .wide { width: 40% } .col { gap: 6 } }
+    .units { width: calc(10vw + 2em); min-height: 2rem; max-width: min(100%, 300px); font-size: 1.2em; gap: 0.5em }
+    .units text { color: navy; border-color: currentColor; letter-spacing: 0.05em }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em"];
+const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
-    ("width", &["auto", "30", "120", "50%"]),
-    ("height", &["auto", "20", "75"]),
+    ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)"]),
+    ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)"]),
     ("min-width", &["auto", "40"]),
     ("max-height", &["auto", "50"]),
     ("margin", &["0", "3", "5 1 0 8"]),
@@ -50,7 +52,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("overflow", &["visible", "hidden", "scroll"]),
     ("color", &["#ff0000", "#00ff00", "#8080ff"]),
     ("background-color", &["#202020", "#404060"]),
-    ("font-size", &["11", "16"]),
+    ("font-size", &["11", "16", "1.5em", "90%", "1.1rem"]),
     ("font-family", &["sans", "mono", "\"Noto Serif\", serif", "monospace", "no-such-font, sans-serif"]),
     ("font-style", &["normal", "italic", "oblique"]),
     ("font-weight", &["normal", "bold"]),

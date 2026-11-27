@@ -12,7 +12,7 @@ use crate::atom::{Atom, Interner};
 use crate::builtin::atoms;
 use crate::error::Error;
 use crate::tree::{HandleAllocator, Node, NodeId, Tree, dirty};
-use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce, flags};
+use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce_prop, flags};
 use crate::value::Value;
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::ThreadId;
@@ -407,7 +407,7 @@ impl Context {
         }
         let v = {
             let mut interner = self.shared.interner.write().unwrap();
-            coerce(&value, &pinfo.kind, &mut interner)?
+            coerce_prop(prop, &value, &pinfo.kind, &mut interner)?
         };
         let pflags = pinfo.flags;
         // can stylesheet selectors see the change?
@@ -439,7 +439,7 @@ impl Context {
         let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
         let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
         let mut interner = self.shared.interner.write().unwrap();
-        coerce(value, &pinfo.kind, &mut interner)
+        coerce_prop(prop, value, &pinfo.kind, &mut interner)
     }
 
     /// All atom strings, indexed by atom id (a snapshot; cheap Arc clones).

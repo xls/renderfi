@@ -838,6 +838,8 @@ impl Default for Ui {
 #[cfg(test)]
 mod incremental_tests;
 #[cfg(test)]
+mod web_tests;
+#[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]
 mod scroll_tests;

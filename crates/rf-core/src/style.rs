@@ -6,6 +6,7 @@ use crate::builtin::atoms as a;
 use crate::context::Context;
 use crate::tree::NodeId;
 use crate::types::TypeInfo;
+use crate::math::LenEnv;
 use crate::value::{Length, LengthUnit, Value};
 use rf_layout as L;
 
@@ -524,20 +525,35 @@ pub enum Overscroll {
     None,
 }
 
-fn len(v: Value) -> L::Dimension {
+fn len(v: &Value, env: &LenEnv) -> L::Dimension {
     match v {
-        Value::Length(l) => dimension(l),
+        Value::Length(l) => l.resolve(env),
         _ => L::Dimension::Auto,
     }
 }
 
-/// A reflected length as a layout dimension.
+/// A reflected length as a layout dimension. Units that depend on the font
+/// or the window are measured with the defaults (see [`Length::resolve`]
+/// for the real thing).
 pub fn dimension(l: Length) -> L::Dimension {
-    match l.unit {
-        LengthUnit::Px => L::Dimension::Px(l.value),
-        LengthUnit::Percent => L::Dimension::Percent(l.value),
-        LengthUnit::Calc => L::Dimension::Calc(l.value, l.offset),
-        LengthUnit::Auto => L::Dimension::Auto,
+    l.resolve(&LenEnv::default())
+}
+
+/// A number property: a plain number, or a length without a percentage
+/// (`2em`, `calc(1rem + 2px)`) in px.
+fn num(v: &Value, env: &LenEnv) -> Option<f32> {
+    match v {
+        Value::Length(l) => l.resolve_px(env),
+        v => v.as_f32(),
+    }
+}
+
+/// A number property where a percentage means that share of `whole`
+/// (`opacity: 50%`, `font-size: 120%`).
+fn num_or_percent(v: &Value, env: &LenEnv, whole: f32) -> Option<f32> {
+    match v {
+        Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => Some(whole * value / 100.0),
+        v => num(v, env),
     }
 }
 
@@ -545,9 +561,11 @@ fn f(v: Value, d: f32) -> f32 {
     v.as_f32().unwrap_or(d)
 }
 
-fn color(v: Value) -> u32 {
+/// A color value; `currentColor` is the text color `current`.
+fn color(v: &Value, current: u32) -> u32 {
     match v {
-        Value::Color(c) => c,
+        Value::Color(c) => *c,
+        Value::Atom(a::CURRENTCOLOR) => current,
         _ => 0,
     }
 }
@@ -605,7 +623,7 @@ impl TextStyle {
 
 /// Compute the style of `node` given its parent's text style.
 pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> ComputedStyle {
-    compute_layered(ctx, node, parent_text, &[], &mut Vec::new())
+    compute_layered(ctx, node, parent_text, &[], &LenEnv::default(), &mut Vec::new())
 }
 
 /// Like [`compute`], with a stylesheet layer. A value comes from, in order:
@@ -615,10 +633,16 @@ pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> Computed
 /// Values that cannot be used (an unsupported `transform`) are skipped and
 /// reported in `warnings`.
 ///
+/// `env` says what `rem` and the viewport units measure (its `em` is not
+/// read: `em` is the font size of the parent for `font-size`, of the node
+/// for the rest). A `rem` that is not a number means "this node is the
+/// root": `rem` is then its own font size. What was used is noted in
+/// `env.used`.
+///
 /// The work follows what is declared: the style starts as the type's
 /// defaults (made once per type, see [`StyleBase`]) and only the values of
 /// the sheet and of the node are applied on top.
-pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], warnings: &mut Vec<String>) -> ComputedStyle {
+pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], env: &LenEnv, warnings: &mut Vec<String>) -> ComputedStyle {
     let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
     let mut late = Late::default();
     let mut cs = match base {
@@ -635,9 +659,22 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
     let inherited = base.map_or(&[][..], |b| &b.text);
     let own = ctx.node(node).map_or(&[][..], |n| &n.props);
     // later values win: type defaults, then the sheet, then the node
-    for (name, value) in inherited.iter().chain(sheet).chain(own) {
-        apply(ctx, &mut cs, &mut late, *name, value);
+    let all = || inherited.iter().chain(sheet).chain(own);
+    // The font size and the text color first: `em` lengths and
+    // `currentColor` in the other values read them.
+    let is_root = env.rem.is_nan();
+    let mut local = LenEnv::new(parent_text.font_size, if is_root { TextStyle::ROOT.font_size } else { env.rem }, env.viewport);
+    for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR)) {
+        apply(ctx, &mut cs, &mut late, &local, *name, value);
     }
+    local.em = cs.text.font_size;
+    if is_root {
+        local.rem = cs.text.font_size;
+    }
+    for (name, value) in all().filter(|(name, _)| !matches!(*name, a::FONT_SIZE | a::COLOR)) {
+        apply(ctx, &mut cs, &mut late, &local, *name, value);
+    }
+    env.used.set(env.used.get() | local.used.get());
     finish(&mut cs, late, warnings);
     cs
 }
@@ -672,7 +709,7 @@ impl StyleBase {
                 // a transform also when a derived type declares one
                 a::GRID_COLUMN | a::GRID_ROW => {}
                 a::TRANSFORM | a::TRANSFORM_ORIGIN if !declared => {}
-                _ => apply(ctx, &mut style, &mut late, p.name, &p.default),
+                _ => apply(ctx, &mut style, &mut late, &LenEnv::default(), p.name, &p.default),
             }
         }
         StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned() }
@@ -721,7 +758,8 @@ fn blank(text: TextStyle) -> ComputedStyle {
 
 /// Apply one declared value (already of the property's kind) to a style.
 /// Properties that are not style properties do nothing.
-fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: Atom, value: &'v Value) {
+fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &LenEnv, name: Atom, value: &'v Value) {
+    let current = cs.text.color;
     let s = &mut cs.layout;
     let v = || value.clone();
     let px = |e: [f32; 4]| L::Edges { top: L::Dimension::Px(e[0]), right: L::Dimension::Px(e[1]), bottom: L::Dimension::Px(e[2]), left: L::Dimension::Px(e[3]) };
@@ -750,24 +788,24 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
             }
         }
         a::POSITION => s.position = if atom(v()) == a::ABSOLUTE { L::Position::Absolute } else { L::Position::Relative },
-        a::TOP => s.inset.top = len(v()),
-        a::RIGHT => s.inset.right = len(v()),
-        a::BOTTOM => s.inset.bottom = len(v()),
-        a::LEFT => s.inset.left = len(v()),
-        a::WIDTH => s.size.width = len(v()),
-        a::HEIGHT => s.size.height = len(v()),
-        a::MIN_WIDTH => s.min_size.width = len(v()),
-        a::MIN_HEIGHT => s.min_size.height = len(v()),
-        a::MAX_WIDTH => s.max_size.width = len(v()),
-        a::MAX_HEIGHT => s.max_size.height = len(v()),
+        a::TOP => s.inset.top = len(value, env),
+        a::RIGHT => s.inset.right = len(value, env),
+        a::BOTTOM => s.inset.bottom = len(value, env),
+        a::LEFT => s.inset.left = len(value, env),
+        a::WIDTH => s.size.width = len(value, env),
+        a::HEIGHT => s.size.height = len(value, env),
+        a::MIN_WIDTH => s.min_size.width = len(value, env),
+        a::MIN_HEIGHT => s.min_size.height = len(value, env),
+        a::MAX_WIDTH => s.max_size.width = len(value, env),
+        a::MAX_HEIGHT => s.max_size.height = len(value, env),
         a::FLEX_GROW => s.flex_grow = f(v(), 0.0),
         a::FLEX_SHRINK => s.flex_shrink = f(v(), 1.0),
-        a::FLEX_BASIS => s.flex_basis = len(v()),
+        a::FLEX_BASIS => s.flex_basis = len(value, env),
         a::MARGIN => s.margin = px(edges(v())),
         a::PADDING => s.padding = px(edges(v())),
         a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END => {
             // (auto: not set; a later value that is auto takes an earlier one back)
-            let d = Some(len(v())).filter(|d| *d != L::Dimension::Auto);
+            let d = Some(len(value, env)).filter(|d| *d != L::Dimension::Auto);
             if d.is_some() || late.logical.is_some() {
                 let l = late.logical.get_or_insert_default();
                 match name {
@@ -779,12 +817,12 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
             }
         }
         a::BORDER_WIDTH => {
-            let bw = f(v(), 0.0).max(0.0);
+            let bw = num(value, env).unwrap_or(0.0).max(0.0);
             s.border = L::Edges::all(bw);
             cs.paint.border_width = bw;
         }
         a::GAP => {
-            let gap = f(v(), 0.0).max(0.0);
+            let gap = num(value, env).unwrap_or(0.0).max(0.0);
             s.gap = L::Size { width: gap, height: gap };
         }
         a::FLEX_DIRECTION => {
@@ -847,22 +885,24 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
         }
         a::TRANSFORM => late.transform = Some(value),
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
-        a::BACKGROUND_COLOR => cs.paint.background = color(v()),
-        a::BACKGROUND_GRADIENT_TO => cs.paint.gradient_to = color(v()),
-        a::BORDER_COLOR => cs.paint.border_color = color(v()),
-        a::BORDER_RADIUS => cs.paint.border_radius = f(v(), 0.0).max(0.0),
-        a::OPACITY => cs.paint.opacity = f(v(), 1.0).clamp(0.0, 1.0),
+        a::BACKGROUND_COLOR => cs.paint.background = color(value, current),
+        a::BACKGROUND_GRADIENT_TO => cs.paint.gradient_to = color(value, current),
+        a::BORDER_COLOR => cs.paint.border_color = color(value, current),
+        a::BORDER_RADIUS => cs.paint.border_radius = num(value, env).unwrap_or(0.0).max(0.0),
+        a::OPACITY => cs.paint.opacity = num_or_percent(value, env, 1.0).unwrap_or(1.0).clamp(0.0, 1.0),
         a::BOX_SHADOW => cs.paint.shadow = value.as_str().and_then(Shadow::parse),
-        a::COLOR => cs.text.color = color(v()),
+        // (`currentColor` here is the parent's color: the value so far)
+        a::COLOR => cs.text.color = color(value, current),
+        // (`em` and a percentage are of the parent's font size: `env.em` here)
         a::FONT_SIZE => {
-            if let Some(size) = value.as_f32() {
+            if let Some(size) = num_or_percent(value, env, env.em) {
                 cs.text.font_size = size.max(1.0);
             }
         }
         a::FONT_WEIGHT => cs.text.bold = atom(v()) == a::BOLD,
         a::FONT_STYLE => cs.text.italic = atom(v()) != a::NORMAL,
         a::LETTER_SPACING => {
-            if let Some(space) = value.as_f32().filter(|v| v.is_finite()) {
+            if let Some(space) = num(value, env).filter(|v| v.is_finite()) {
                 cs.text.letter_spacing = space;
             }
         }
@@ -874,7 +914,14 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
             }
         }
         a::LINE_HEIGHT => {
-            if let Some(h) = value.as_f32() {
+            // a number is a multiple of the font size; so is a percentage;
+            // a length (`20px`, `1.5em`) is divided by the font size
+            let h = match value {
+                Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => Some(value / 100.0),
+                Value::Length(l) => l.resolve_px(env).map(|px| px / cs.text.font_size),
+                v => v.as_f32(),
+            };
+            if let Some(h) = h {
                 cs.text.line_height = h.max(0.1);
             }
         }

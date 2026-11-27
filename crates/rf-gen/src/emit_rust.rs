@@ -171,10 +171,11 @@ pub fn builtin(spec: &Spec) -> String {
             add(&e.name, &mut atoms);
         }
     }
-    // keywords used by length values
+    // keywords used by length and color values
     {
-        let kw = "auto";
-        add(kw, &mut atoms);
+        for kw in ["auto", "currentcolor"] {
+            add(kw, &mut atoms);
+        }
     }
 
     let mut o = String::new();

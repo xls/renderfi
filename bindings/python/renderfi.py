@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 4
+RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 5
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch
@@ -173,6 +173,15 @@ RF_LENGTH_UNIT_PX = 0
 RF_LENGTH_UNIT_PERCENT = 1
 RF_LENGTH_UNIT_AUTO = 2
 RF_LENGTH_UNIT_CALC = 3
+RF_LENGTH_UNIT_EM = 4
+RF_LENGTH_UNIT_REM = 5
+RF_LENGTH_UNIT_VW = 6
+RF_LENGTH_UNIT_VH = 7
+RF_LENGTH_UNIT_VMIN = 8
+RF_LENGTH_UNIT_VMAX = 9
+RF_LENGTH_UNIT_CH = 10
+RF_LENGTH_UNIT_EX = 11
+RF_LENGTH_UNIT_EXPR = 12
 
 RfSubpixelOrder = ctypes.c_int32
 RF_SUBPIXEL_ORDER_UNKNOWN = 0
