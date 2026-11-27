@@ -152,6 +152,7 @@ fn main() {
     }
     for f in [
         "src/core/fm_cpu.c",
+        "src/core/fm_alloc.c",
         "src/core/fm_color.c",
         "src/core/fm_surface.c",
         "src/core/fm_profile.c",
