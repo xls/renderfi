@@ -67,6 +67,14 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_DOCUMENT_POLICY 30
   RF_STRUCTURE_TYPE_DOCUMENT_INFO 31
   RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO 32
+  RF_STRUCTURE_TYPE_DIAGNOSTIC 33
+  RF_STRUCTURE_TYPE_PROPERTY_EVENT 34
+  RF_STRUCTURE_TYPE_DOCK_INFO 35
+  RF_STRUCTURE_TYPE_SCENE_3D 37
+  RF_STRUCTURE_TYPE_DRAW_3D 38
+  RF_STRUCTURE_TYPE_TARGET_PASS 39
+  RF_STRUCTURE_TYPE_UNDO_STATE 40
+  RF_STRUCTURE_TYPE_GRID_EVENT 41
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -141,6 +149,7 @@ enum RfActionEvent
   RF_ACTION_DROP 17
   RF_ACTION_LOAD 18
   RF_ACTION_ERROR 19
+  RF_ACTION_TIMER 20
 enum RfValueType
   RF_VALUE_TYPE_NULL 0
   RF_VALUE_TYPE_BOOL 1
@@ -261,7 +270,7 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
-struct RfAction size=152 align=8
+struct RfAction size=168 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   event offset=16 size=4
@@ -278,6 +287,8 @@ struct RfAction size=152 align=8
   character offset=80 size=4
   modifiers offset=84 size=4
   payload offset=88 size=64
+  eventName offset=152 size=8
+  eventNameLength offset=160 size=8
 struct RfField size=80 align=8
   name offset=0 size=8
   nameLength offset=8 size=8
@@ -1039,3 +1050,100 @@ fn rfLanguageServerSetWakeCallback(RfContext, RfWakeFn, void*) -> RfResult
 fn rfCodeEditorStartLanguageServer(RfContext, RfNode, const char*, size_t) -> RfResult
 fn rfCodeEditorStopLanguageServer(RfContext, RfNode) -> RfResult
 fn rfCodeEditorGetLanguageServerStatus(RfContext, RfNode, const char**, size_t*) -> RfResult
+handle RfOwner uint64_t
+enum RfSeverity
+  RF_SEVERITY_INFO 0
+  RF_SEVERITY_WARNING 1
+  RF_SEVERITY_ERROR 2
+struct RfDiagnostic size=64 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  severity offset=16 size=4
+  owner offset=24 size=8
+  node offset=32 size=8
+  type offset=40 size=4
+  message offset=48 size=8
+  messageLength offset=56 size=8
+fn rfCreateOwner(RfContext, const char*, size_t, RfOwner*) -> RfResult
+fn rfDestroyOwner(RfContext, RfOwner) -> RfResult
+fn rfSetCurrentOwner(RfContext, RfOwner, RfOwner*) -> RfResult
+fn rfBeginOwnerReload(RfContext, RfOwner) -> RfResult
+fn rfEndOwnerReload(RfContext, RfOwner) -> RfResult
+fn rfSetOwnerBudget(RfContext, RfOwner, uint32_t) -> RfResult
+fn rfReportDiagnostic(RfContext, const RfDiagnostic*) -> RfResult
+fn rfNextDiagnostic(RfContext, RfDiagnostic*) -> RfResult
+fn rfWidgetFail(RfWidget, const char*, size_t) -> RfResult
+fn rfSetTimer(RfContext, const char*, size_t, uint32_t, RfBool32) -> RfResult
+fn rfCancelTimer(RfContext, const char*, size_t) -> RfResult
+struct RfMeshVertex size=36 align=4
+  position offset=0 size=12
+  normal offset=12 size=12
+  uv offset=24 size=8
+  color offset=32 size=4
+enum RfShade
+  RF_SHADE_FLAT 0
+  RF_SHADE_LIT 1
+  RF_SHADE_STUDIO 2
+  RF_SHADE_MATCAP 3
+enum RfPrimitive
+  RF_PRIMITIVE_TRIANGLES 0
+  RF_PRIMITIVE_LINES 1
+  RF_PRIMITIVE_POINTS 2
+enum RfCull
+  RF_CULL_NONE 0
+  RF_CULL_BACK 1
+  RF_CULL_FRONT 2
+struct RfDraw3d size=136 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  mesh offset=16 size=8
+  meshLength offset=24 size=8
+  model offset=32 size=64
+  color offset=96 size=4
+  shade offset=100 size=4
+  primitive offset=104 size=4
+  size offset=108 size=4
+  cull offset=112 size=4
+  depthTest offset=116 size=4
+  depthWrite offset=120 size=4
+  depthBias offset=124 size=4
+  inflate offset=128 size=4
+  specular offset=132 size=4
+struct RfScene3d size=176 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  clearColor offset=16 size=4
+  view offset=20 size=64
+  projection offset=84 size=64
+  light offset=148 size=12
+  lightInView offset=160 size=4
+  ambient offset=164 size=4
+  samples offset=168 size=4
+fn rfCreateMesh(RfContext, const char*, size_t, const RfMeshVertex*, uint32_t, const uint32_t*, uint32_t) -> RfResult
+fn rfDestroyMesh(RfContext, const char*, size_t) -> RfResult
+fn rfSetTargetScene(RfContext, const char*, size_t, const RfScene3d*, const RfDraw3d*, uint32_t) -> RfResult
+enum RfGpuApi
+  RF_GPU_API_VULKAN 1
+  RF_GPU_API_D3D12 2
+  RF_GPU_API_METAL 3
+  RF_GPU_API_WEBGPU 4
+struct RfTargetPass size=112 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  api offset=16 size=4
+  instance offset=24 size=8
+  physicalDevice offset=32 size=8
+  queueFamily offset=40 size=4
+  device offset=48 size=8
+  queue offset=56 size=8
+  commandBuffer offset=64 size=8
+  image offset=72 size=8
+  view offset=80 size=8
+  format offset=88 size=8
+  width offset=96 size=4
+  height offset=100 size=4
+  frameIndex offset=104 size=4
+  framesInFlight offset=108 size=4
+callback RfTargetRenderFn(void*, const RfTargetPass*) -> void
+fn rfSetTargetRenderer(RfContext, const char*, size_t, RfTargetRenderFn, void*) -> RfResult
+fn rfMarkTargetDirty(RfContext, const char*, size_t) -> RfResult

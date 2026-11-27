@@ -84,6 +84,14 @@ public enum StructureType: Int32 {
     case documentPolicy = 30
     case documentInfo = 31
     case nativeWidgetInspectInfo = 32
+    case diagnostic = 33
+    case propertyEvent = 34
+    case dockInfo = 35
+    case scene3d = 37
+    case draw3d = 38
+    case targetPass = 39
+    case undoState = 40
+    case gridEvent = 41
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -246,6 +254,8 @@ public enum ActionEvent: Int32 {
     case load = 18
     /// on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)
     case error = 19
+    /// A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)
+    case timer = 20
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -784,6 +794,74 @@ public enum CodeEventType: Int32 {
     public init?(_ c: RfCodeEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// How bad a diagnostic is.
+public enum Severity: Int32 {
+    /// For the log.
+    case info = 0
+    /// Slow or odd, but it works: a callback took longer than its owner's budget.
+    case warning = 1
+    /// Something failed: a widget gave up (rfWidgetFail), or a host reported a script error.
+    case error = 2
+    /// The C value, for the C functions.
+    public var c: RfSeverity { RfSeverity(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfSeverity) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How a draw is lit.
+public enum Shade: Int32 {
+    /// The color as it is.
+    case flat = 0
+    /// Ambient light plus the scene's light.
+    case lit = 1
+    /// The ambient color, the key light, a fill light and a highlight of strength specular.
+    case studio = 2
+    /// A fixed clay look from the normal in the view; no light.
+    case matcap = 3
+    /// The C value, for the C functions.
+    public var c: RfShade { RfShade(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfShade) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What the indices of a draw make.
+public enum Primitive: Int32 {
+    /// Three indices per triangle.
+    case triangles = 0
+    /// Two indices per segment; RfDraw3d.size is the width in device pixels.
+    case lines = 1
+    /// One dot per index; RfDraw3d.size is its size in device pixels.
+    case points = 2
+    /// The C value, for the C functions.
+    public var c: RfPrimitive { RfPrimitive(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfPrimitive) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Which side of triangles is not drawn.
+public enum Cull: Int32 {
+    case none = 0
+    case back = 1
+    /// With inflate and one color: an outline around a mesh.
+    case front = 2
+    /// The C value, for the C functions.
+    public var c: RfCull { RfCull(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfCull) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The GPU API behind a render target pass.
+public enum GpuApi: Int32 {
+    case vulkan = 1
+    case d3d12 = 2
+    case metal = 3
+    case webgpu = 4
+    /// The C value, for the C functions.
+    public var c: RfGpuApi { RfGpuApi(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfGpuApi) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// A failed call: the RfResult code and the message of rfGetLastError.
 public struct RenderFiError: Error, CustomStringConvertible {
     public let code: Int32
@@ -851,6 +929,9 @@ public typealias FrameHandler = (OpaquePointer?) -> RfBool32
 
 /// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it.
 public typealias WakeHandler = () -> Void
+
+/// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it.
+public typealias TargetRenderHandler = (UnsafePointer<RfTargetPass>?) -> Void
 
 /// One UI runtime (an RfContext). Made on the thread that owns it.
 public final class Context {
@@ -1746,6 +1827,109 @@ public final class Context {
         let res__ = try check(rfCodeEditorGetLanguageServerStatus(handle, node.handle, &pText_, &pText_n), "rfCodeEditorGetLanguageServerStatus")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner.
+    public func createOwner(_ name: String) throws -> RfOwner {
+        let name_ = Array(name.utf8CString)
+        var pOwner_ = RfOwner()
+        let res__ = try check(rfCreateOwner(handle, name_, name_.count - 1, &pOwner_), "rfCreateOwner")
+        _ = res__
+        return pOwner_
+    }
+
+    /// Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.
+    @discardableResult public func destroyOwner(_ owner: RfOwner) throws -> Int32 {
+        let res__ = try check(rfDestroyOwner(handle, owner), "rfDestroyOwner")
+        return res__
+    }
+
+    // rfSetCurrentOwner: not wrapped by the rules, call the C function.
+    /// Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById).
+    @discardableResult public func beginOwnerReload(_ owner: RfOwner) throws -> Int32 {
+        let res__ = try check(rfBeginOwnerReload(handle, owner), "rfBeginOwnerReload")
+        return res__
+    }
+
+    /// Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again.
+    @discardableResult public func endOwnerReload(_ owner: RfOwner) throws -> Int32 {
+        let res__ = try check(rfEndOwnerReload(handle, owner), "rfEndOwnerReload")
+        return res__
+    }
+
+    /// A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself.
+    @discardableResult public func setOwnerBudget(_ owner: RfOwner, _ microseconds: UInt32) throws -> Int32 {
+        let res__ = try check(rfSetOwnerBudget(handle, owner, microseconds), "rfSetOwnerBudget")
+        return res__
+    }
+
+    /// Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped.
+    @discardableResult public func reportDiagnostic(_ pDiagnostic: RfDiagnostic) throws -> Int32 {
+        var pDiagnostic_ = pDiagnostic
+        let res__ = try check(rfReportDiagnostic(handle, &pDiagnostic_), "rfReportDiagnostic")
+        return res__
+    }
+
+    /// Take the oldest diagnostic, or RF_EMPTY when there is none.
+    public func nextDiagnostic() throws -> RfDiagnostic {
+        var pDiagnostic_ = RfDiagnostic()
+        pDiagnostic_.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
+        let res__ = try check(rfNextDiagnostic(handle, &pDiagnostic_), "rfNextDiagnostic")
+        _ = res__
+        return pDiagnostic_
+    }
+
+    /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
+    @discardableResult public func setTimer(_ name: String, _ intervalMs: UInt32, _ `repeat`: RfBool32) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfSetTimer(handle, name_, name_.count - 1, intervalMs, `repeat`), "rfSetTimer")
+        return res__
+    }
+
+    /// Stop the timer with this name. RF_EMPTY when there is none.
+    @discardableResult public func cancelTimer(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfCancelTimer(handle, name_, name_.count - 1), "rfCancelTimer")
+        return res__
+    }
+
+    /// Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
+    @discardableResult public func createMesh(_ name: String, _ pVertices: [RfMeshVertex], _ pIndices: [UInt32]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfCreateMesh(handle, name_, name_.count - 1, pVertices, UInt32(truncatingIfNeeded: pVertices.count), pIndices, UInt32(truncatingIfNeeded: pIndices.count)), "rfCreateMesh")
+        return res__
+    }
+
+    /// Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
+    @discardableResult public func destroyMesh(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfDestroyMesh(handle, name_, name_.count - 1), "rfDestroyMesh")
+        return res__
+    }
+
+    /// Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes.
+    @discardableResult public func setTargetScene(_ name: String, _ pScene: RfScene3d, _ pDraws: [RfDraw3d]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        var pScene_ = pScene
+        let res__ = try check(rfSetTargetScene(handle, name_, name_.count - 1, &pScene_, pDraws, UInt32(truncatingIfNeeded: pDraws.count)), "rfSetTargetScene")
+        return res__
+    }
+
+    /// Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead).
+    @discardableResult public func setTargetRenderer(_ name: String, _ renderer: TargetRenderHandler?) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let renderer_box = renderer.map { CallbackBox($0) }
+        let renderer_c: RfTargetRenderFn = { u, a0 in Unmanaged<CallbackBox<TargetRenderHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0) }
+        let res__ = try check(rfSetTargetRenderer(handle, name_, name_.count - 1, renderer_box == nil ? nil : renderer_c, renderer_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfSetTargetRenderer")
+        callbacks["rfSetTargetRenderer"] = renderer_box
+        return res__
+    }
+
+    /// The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
+    @discardableResult public func markTargetDirty(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfMarkTargetDirty(handle, name_, name_.count - 1), "rfMarkTargetDirty")
+        return res__
     }
 
 }

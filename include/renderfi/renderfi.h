@@ -135,6 +135,14 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_DOCUMENT_POLICY = 30,
     RF_STRUCTURE_TYPE_DOCUMENT_INFO = 31,
     RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO = 32,
+    RF_STRUCTURE_TYPE_DIAGNOSTIC = 33,
+    RF_STRUCTURE_TYPE_PROPERTY_EVENT = 34,
+    RF_STRUCTURE_TYPE_DOCK_INFO = 35,
+    RF_STRUCTURE_TYPE_SCENE_3D = 37,
+    RF_STRUCTURE_TYPE_DRAW_3D = 38,
+    RF_STRUCTURE_TYPE_TARGET_PASS = 39,
+    RF_STRUCTURE_TYPE_UNDO_STATE = 40,
+    RF_STRUCTURE_TYPE_GRID_EVENT = 41,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -234,6 +242,7 @@ typedef enum RfActionEvent {
     RF_ACTION_DROP = 17, /* on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...) */
     RF_ACTION_LOAD = 18, /* on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it) */
     RF_ACTION_ERROR = 19, /* on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it) */
+    RF_ACTION_TIMER = 20, /* A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -433,6 +442,8 @@ typedef struct RfAction {
     uint32_t character; /* RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */
     RfModifierFlags modifiers; /* Modifier keys held (key and pointer actions). */
     RfValue payload; /* RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name. */
+    const char* eventName; /* The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime. */
+    size_t eventNameLength;
 } RfAction;
 
 /* One named value of a data list row. */
@@ -1206,6 +1217,126 @@ typedef struct RfCodeEvent {
 /* Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it. */
 typedef void (RF_CALL *RfWakeFn)(void* userData);
 
+/* A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. */
+typedef uint64_t RfOwner;
+
+/* How bad a diagnostic is. */
+typedef enum RfSeverity {
+    RF_SEVERITY_INFO = 0, /* For the log. */
+    RF_SEVERITY_WARNING = 1, /* Slow or odd, but it works: a callback took longer than its owner's budget. */
+    RF_SEVERITY_ERROR = 2, /* Something failed: a widget gave up (rfWidgetFail), or a host reported a script error. */
+    RF_SEVERITY_MAX_ENUM = 0x7FFFFFFF
+} RfSeverity;
+
+/* An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic. */
+typedef struct RfDiagnostic {
+    RfStructureType sType;
+    const void* pNext;
+    RfSeverity severity;
+    RfOwner owner; /* Whose code it is about (0: the app). */
+    RfNode node; /* The node it is about, or 0. */
+    RfTypeId type; /* The native widget type whose callback it is about, or 0. */
+    const char* message; /* UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic. */
+    size_t messageLength;
+} RfDiagnostic;
+
+/* One vertex of a mesh (rfCreateMesh). */
+typedef struct RfMeshVertex {
+    float position[3];
+    float normal[3]; /* For lighting. Not used by lines and points. */
+    float uv[2]; /* Texture coordinates (kept for later). */
+    uint32_t color; /* Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white). */
+} RfMeshVertex;
+
+/* How a draw is lit. */
+typedef enum RfShade {
+    RF_SHADE_FLAT = 0, /* The color as it is. */
+    RF_SHADE_LIT = 1, /* Ambient light plus the scene's light. */
+    RF_SHADE_STUDIO = 2, /* The ambient color, the key light, a fill light and a highlight of strength specular. */
+    RF_SHADE_MATCAP = 3, /* A fixed clay look from the normal in the view; no light. */
+    RF_SHADE_MAX_ENUM = 0x7FFFFFFF
+} RfShade;
+
+/* What the indices of a draw make. */
+typedef enum RfPrimitive {
+    RF_PRIMITIVE_TRIANGLES = 0, /* Three indices per triangle. */
+    RF_PRIMITIVE_LINES = 1, /* Two indices per segment; RfDraw3d.size is the width in device pixels. */
+    RF_PRIMITIVE_POINTS = 2, /* One dot per index; RfDraw3d.size is its size in device pixels. */
+    RF_PRIMITIVE_MAX_ENUM = 0x7FFFFFFF
+} RfPrimitive;
+
+/* Which side of triangles is not drawn. */
+typedef enum RfCull {
+    RF_CULL_NONE = 0,
+    RF_CULL_BACK = 1,
+    RF_CULL_FRONT = 2, /* With inflate and one color: an outline around a mesh. */
+    RF_CULL_MAX_ENUM = 0x7FFFFFFF
+} RfCull;
+
+/* One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off. */
+typedef struct RfDraw3d {
+    RfStructureType sType;
+    const void* pNext;
+    const char* mesh; /* The name given to rfCreateMesh. */
+    size_t meshLength;
+    float model[16]; /* Model matrix, column-major (the glm layout). */
+    uint32_t color; /* Straight alpha 0xAARRGGBB. */
+    RfShade shade;
+    RfPrimitive primitive;
+    float size; /* Lines: the width; points: the size (device pixels). */
+    RfCull cull;
+    RfBool32 depthTest;
+    RfBool32 depthWrite;
+    float depthBias; /* z -= depthBias * w in clip space (lines in faces: a small positive bias). */
+    float inflate; /* Moves each vertex this many pixels along its normal on the screen. */
+    float specular; /* Strength of the highlight of RF_SHADE_STUDIO. */
+} RfDraw3d;
+
+/* The camera and the light of a scene (rfSetTargetScene). */
+typedef struct RfScene3d {
+    RfStructureType sType;
+    const void* pNext;
+    uint32_t clearColor; /* Straight alpha 0xAARRGGBB. */
+    float view[16]; /* View matrix, column-major. */
+    float projection[16]; /* Projection matrix, column-major, depth 0..1 (Vulkan style). */
+    float light[3]; /* Direction of the light in the world (or in the view with lightInView). */
+    RfBool32 lightInView;
+    uint32_t ambient; /* Ambient color, 0xAARRGGBB. */
+    uint32_t samples; /* 4 smooths edges; 1 gives exact colors (object ids for picking). 0 means 4. */
+} RfScene3d;
+
+/* The GPU API behind a render target pass. */
+typedef enum RfGpuApi {
+    RF_GPU_API_VULKAN = 1,
+    RF_GPU_API_D3D12 = 2,
+    RF_GPU_API_METAL = 3,
+    RF_GPU_API_WEBGPU = 4,
+    RF_GPU_API_MAX_ENUM = 0x7FFFFFFF
+} RfGpuApi;
+
+/* The native handles for one fill of a render target by app code (RfTargetRenderFn). A field the API does not have is 0. Record into commandBuffer only (do not begin, end or submit it); leave the image in the layout it came in (Vulkan: COLOR_ATTACHMENT_OPTIMAL); write premultiplied alpha; keep framesInFlight copies of data that changes per frame. */
+typedef struct RfTargetPass {
+    RfStructureType sType;
+    const void* pNext;
+    RfGpuApi api;
+    void* instance; /* Vulkan: VkInstance. */
+    void* physicalDevice; /* Vulkan: VkPhysicalDevice. */
+    uint32_t queueFamily; /* Vulkan: the family of the queue the frame goes to. */
+    void* device; /* VkDevice, ID3D12Device* or id<MTLDevice>. */
+    void* queue; /* Direct3D 12: ID3D12CommandQueue*. */
+    void* commandBuffer; /* VkCommandBuffer (recording), ID3D12GraphicsCommandList* or id<MTLCommandBuffer>. */
+    uint64_t image; /* VkImage, ID3D12Resource*, id<MTLTexture> or the WebGPU texture's handle. */
+    uint64_t view; /* VkImageView of the first mip level, the Direct3D 12 render target view (CPU descriptor handle), or the WebGPU view's handle. */
+    int64_t format; /* VkFormat, DXGI_FORMAT or MTLPixelFormat. */
+    uint32_t width; /* Size in device pixels. */
+    uint32_t height;
+    uint32_t frameIndex; /* Which frame in flight this is: 0 to framesInFlight - 1. */
+    uint32_t framesInFlight;
+} RfTargetPass;
+
+/* Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. */
+typedef void (RF_CALL *RfTargetRenderFn)(void* userData, const RfTargetPass* pPass);
+
 /* ---- functions ---------------------------------------------------------- */
 
 typedef uint32_t (RF_CALL *PFN_rfGetApiVersion)(void);
@@ -1413,6 +1544,22 @@ typedef RfResult (RF_CALL *PFN_rfLanguageServerSetWakeCallback)(RfContext contex
 typedef RfResult (RF_CALL *PFN_rfCodeEditorStartLanguageServer)(RfContext context, RfNode node, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfCodeEditorStopLanguageServer)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfCodeEditorGetLanguageServerStatus)(RfContext context, RfNode node, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfCreateOwner)(RfContext context, const char* name, size_t nameLength, RfOwner* pOwner);
+typedef RfResult (RF_CALL *PFN_rfDestroyOwner)(RfContext context, RfOwner owner);
+typedef RfResult (RF_CALL *PFN_rfSetCurrentOwner)(RfContext context, RfOwner owner, RfOwner* pPrevious);
+typedef RfResult (RF_CALL *PFN_rfBeginOwnerReload)(RfContext context, RfOwner owner);
+typedef RfResult (RF_CALL *PFN_rfEndOwnerReload)(RfContext context, RfOwner owner);
+typedef RfResult (RF_CALL *PFN_rfSetOwnerBudget)(RfContext context, RfOwner owner, uint32_t microseconds);
+typedef RfResult (RF_CALL *PFN_rfReportDiagnostic)(RfContext context, const RfDiagnostic* pDiagnostic);
+typedef RfResult (RF_CALL *PFN_rfNextDiagnostic)(RfContext context, RfDiagnostic* pDiagnostic);
+typedef RfResult (RF_CALL *PFN_rfWidgetFail)(RfWidget widget, const char* message, size_t messageLength);
+typedef RfResult (RF_CALL *PFN_rfSetTimer)(RfContext context, const char* name, size_t nameLength, uint32_t intervalMs, RfBool32 repeat);
+typedef RfResult (RF_CALL *PFN_rfCancelTimer)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfCreateMesh)(RfContext context, const char* name, size_t nameLength, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount);
+typedef RfResult (RF_CALL *PFN_rfDestroyMesh)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfSetTargetScene)(RfContext context, const char* name, size_t nameLength, const RfScene3d* pScene, const RfDraw3d* pDraws, uint32_t drawCount);
+typedef RfResult (RF_CALL *PFN_rfSetTargetRenderer)(RfContext context, const char* name, size_t nameLength, RfTargetRenderFn renderer, void* userData);
+typedef RfResult (RF_CALL *PFN_rfMarkTargetDirty)(RfContext context, const char* name, size_t nameLength);
 
 /* Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works. [thread: free, read] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -2384,6 +2531,82 @@ RF_API RfResult RF_CALL rfCodeEditorStopLanguageServer(RfContext context, RfNode
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfCodeEditorGetLanguageServerStatus(RfContext context, RfNode node, const char** pText, size_t* pLength);
+
+/* Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner. [thread: owner]
+ * name (in, len=nameLength): Shown in diagnostics, e.g. 'terrain-tools'.
+ * pOwner (out)
+ */
+RF_API RfResult RF_CALL rfCreateOwner(RfContext context, const char* name, size_t nameLength, RfOwner* pOwner);
+
+/* Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid. [thread: owner] */
+RF_API RfResult RF_CALL rfDestroyOwner(RfContext context, RfOwner owner);
+
+/* From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted. [thread: owner]
+ * pPrevious (out, optional): The owner that was current, to set it back.
+ */
+RF_API RfResult RF_CALL rfSetCurrentOwner(RfContext context, RfOwner owner, RfOwner* pPrevious);
+
+/* Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById). [thread: owner] */
+RF_API RfResult RF_CALL rfBeginOwnerReload(RfContext context, RfOwner owner);
+
+/* Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again. [thread: owner] */
+RF_API RfResult RF_CALL rfEndOwnerReload(RfContext context, RfOwner owner);
+
+/* A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself. [thread: owner] */
+RF_API RfResult RF_CALL rfSetOwnerBudget(RfContext context, RfOwner owner, uint32_t microseconds);
+
+/* Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped. [thread: owner] */
+RF_API RfResult RF_CALL rfReportDiagnostic(RfContext context, const RfDiagnostic* pDiagnostic);
+
+/* Take the oldest diagnostic, or RF_EMPTY when there is none. [thread: owner]
+ * pDiagnostic (out)
+ */
+RF_API RfResult RF_CALL rfNextDiagnostic(RfContext context, RfDiagnostic* pDiagnostic);
+
+/* Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it. [thread: owner]
+ * message (in, len=messageLength)
+ */
+RF_API RfResult RF_CALL rfWidgetFail(RfWidget widget, const char* message, size_t messageLength);
+
+/* Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfSetTimer(RfContext context, const char* name, size_t nameLength, uint32_t intervalMs, RfBool32 repeat);
+
+/* Stop the timer with this name. RF_EMPTY when there is none. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfCancelTimer(RfContext context, const char* name, size_t nameLength);
+
+/* Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied. [thread: owner]
+ * name (in, len=nameLength)
+ * pVertices (in, len=vertexCount)
+ * pIndices (in, len=indexCount): Indices into pVertices.
+ */
+RF_API RfResult RF_CALL rfCreateMesh(RfContext context, const char* name, size_t nameLength, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount);
+
+/* Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfDestroyMesh(RfContext context, const char* name, size_t nameLength);
+
+/* Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes. [thread: owner]
+ * name (in, len=nameLength): A target made with rfCreateTarget.
+ * pDraws (in, len=drawCount)
+ */
+RF_API RfResult RF_CALL rfSetTargetScene(RfContext context, const char* name, size_t nameLength, const RfScene3d* pScene, const RfDraw3d* pDraws, uint32_t drawCount);
+
+/* Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead). [thread: owner]
+ * name (in, len=nameLength): A target made with rfCreateTarget.
+ * renderer (in, optional): NULL: no renderer any more.
+ * userData (in, optional): Passed to renderer.
+ */
+RF_API RfResult RF_CALL rfSetTargetRenderer(RfContext context, const char* name, size_t nameLength, RfTargetRenderFn renderer, void* userData);
+
+/* The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfMarkTargetDirty(RfContext context, const char* name, size_t nameLength);
 
 #ifdef __cplusplus
 }

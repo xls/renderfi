@@ -180,6 +180,7 @@ dependencies = [
  "rf-bundle",
  "rf-lsp",
  "rf-platform",
+ "rf-render",
  "rf-trace",
  "rf-util",
  "rf-widgets",

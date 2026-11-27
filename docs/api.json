@@ -67,7 +67,15 @@
       {"name": "RF_STRUCTURE_TYPE_FILE_DIALOG_INFO", "value": 29, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_DOCUMENT_POLICY", "value": 30, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_DOCUMENT_INFO", "value": 31, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO", "value": 32, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO", "value": 32, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_DIAGNOSTIC", "value": 33, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PROPERTY_EVENT", "value": 34, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_DOCK_INFO", "value": 35, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCENE_3D", "value": 37, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_DRAW_3D", "value": 38, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TARGET_PASS", "value": 39, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_UNDO_STATE", "value": 40, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_GRID_EVENT", "value": 41, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -147,7 +155,8 @@
       {"name": "RF_ACTION_DROP_LEAVE", "value": 16, "doc": "on-drop: the drag moved off the node, left the window or was dropped elsewhere"},
       {"name": "RF_ACTION_DROP", "value": 17, "doc": "on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...)"},
       {"name": "RF_ACTION_LOAD", "value": 18, "doc": "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"},
-      {"name": "RF_ACTION_ERROR", "value": 19, "doc": "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"}
+      {"name": "RF_ACTION_ERROR", "value": 19, "doc": "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"},
+      {"name": "RF_ACTION_TIMER", "value": 20, "doc": "A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -301,7 +310,9 @@
       {"name": "key", "type": "RfKey", "array": null, "len": null, "doc": "RF_ACTION_KEY: the key."},
       {"name": "character", "type": "uint32_t", "array": null, "len": null, "doc": "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."},
       {"name": "modifiers", "type": "RfModifierFlags", "array": null, "len": null, "doc": "Modifier keys held (key and pointer actions)."},
-      {"name": "payload", "type": "RfValue", "array": null, "len": null, "doc": "RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name."}
+      {"name": "payload", "type": "RfValue", "array": null, "len": null, "doc": "RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name."},
+      {"name": "eventName", "type": "const char*", "array": null, "len": null, "doc": "The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime."},
+      {"name": "eventNameLength", "type": "size_t", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfField", "sType": null, "doc": "One named value of a data list row.", "fields": [
       {"name": "name", "type": "const char*", "array": null, "len": null, "doc": ""},
@@ -2024,6 +2035,187 @@
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "handle", "name": "RfOwner", "dispatchable": false, "doc": "A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed."},
+    {"kind": "enum", "name": "RfSeverity", "type": "int32_t", "doc": "How bad a diagnostic is.", "values": [
+      {"name": "RF_SEVERITY_INFO", "value": 0, "doc": "For the log."},
+      {"name": "RF_SEVERITY_WARNING", "value": 1, "doc": "Slow or odd, but it works: a callback took longer than its owner's budget."},
+      {"name": "RF_SEVERITY_ERROR", "value": 2, "doc": "Something failed: a widget gave up (rfWidgetFail), or a host reported a script error."}
+    ]},
+    {"kind": "struct", "name": "RfDiagnostic", "sType": "RF_STRUCTURE_TYPE_DIAGNOSTIC", "doc": "An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "severity", "type": "RfSeverity", "array": null, "len": null, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "array": null, "len": null, "doc": "Whose code it is about (0: the app)."},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "doc": "The node it is about, or 0."},
+      {"name": "type", "type": "RfTypeId", "array": null, "len": null, "doc": "The native widget type whose callback it is about, or 0."},
+      {"name": "message", "type": "const char*", "array": null, "len": null, "doc": "UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic."},
+      {"name": "messageLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCreateOwner", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "Shown in diagnostics, e.g. 'terrain-tools'."},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pOwner", "type": "RfOwner*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyOwner", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetCurrentOwner", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pPrevious", "type": "RfOwner*", "dir": "out", "len": null, "optional": true, "doc": "The owner that was current, to set it back."}
+    ]},
+    {"kind": "function", "name": "rfBeginOwnerReload", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfEndOwnerReload", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetOwnerBudget", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "microseconds", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfReportDiagnostic", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pDiagnostic", "type": "const RfDiagnostic*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNextDiagnostic", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Take the oldest diagnostic, or RF_EMPTY when there is none.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pDiagnostic", "type": "RfDiagnostic*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetFail", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "message", "type": "const char*", "dir": "in", "len": "messageLength", "optional": false, "doc": ""},
+      {"name": "messageLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetTimer", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "intervalMs", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "repeat", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCancelTimer", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Stop the timer with this name. RF_EMPTY when there is none.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfMeshVertex", "sType": null, "doc": "One vertex of a mesh (rfCreateMesh).", "fields": [
+      {"name": "position", "type": "float", "array": 3, "len": null, "doc": ""},
+      {"name": "normal", "type": "float", "array": 3, "len": null, "doc": "For lighting. Not used by lines and points."},
+      {"name": "uv", "type": "float", "array": 2, "len": null, "doc": "Texture coordinates (kept for later)."},
+      {"name": "color", "type": "uint32_t", "array": null, "len": null, "doc": "Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white)."}
+    ]},
+    {"kind": "enum", "name": "RfShade", "type": "int32_t", "doc": "How a draw is lit.", "values": [
+      {"name": "RF_SHADE_FLAT", "value": 0, "doc": "The color as it is."},
+      {"name": "RF_SHADE_LIT", "value": 1, "doc": "Ambient light plus the scene's light."},
+      {"name": "RF_SHADE_STUDIO", "value": 2, "doc": "The ambient color, the key light, a fill light and a highlight of strength specular."},
+      {"name": "RF_SHADE_MATCAP", "value": 3, "doc": "A fixed clay look from the normal in the view; no light."}
+    ]},
+    {"kind": "enum", "name": "RfPrimitive", "type": "int32_t", "doc": "What the indices of a draw make.", "values": [
+      {"name": "RF_PRIMITIVE_TRIANGLES", "value": 0, "doc": "Three indices per triangle."},
+      {"name": "RF_PRIMITIVE_LINES", "value": 1, "doc": "Two indices per segment; RfDraw3d.size is the width in device pixels."},
+      {"name": "RF_PRIMITIVE_POINTS", "value": 2, "doc": "One dot per index; RfDraw3d.size is its size in device pixels."}
+    ]},
+    {"kind": "enum", "name": "RfCull", "type": "int32_t", "doc": "Which side of triangles is not drawn.", "values": [
+      {"name": "RF_CULL_NONE", "value": 0, "doc": ""},
+      {"name": "RF_CULL_BACK", "value": 1, "doc": ""},
+      {"name": "RF_CULL_FRONT", "value": 2, "doc": "With inflate and one color: an outline around a mesh."}
+    ]},
+    {"kind": "struct", "name": "RfDraw3d", "sType": "RF_STRUCTURE_TYPE_DRAW_3D", "doc": "One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "mesh", "type": "const char*", "array": null, "len": null, "doc": "The name given to rfCreateMesh."},
+      {"name": "meshLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "model", "type": "float", "array": 16, "len": null, "doc": "Model matrix, column-major (the glm layout)."},
+      {"name": "color", "type": "uint32_t", "array": null, "len": null, "doc": "Straight alpha 0xAARRGGBB."},
+      {"name": "shade", "type": "RfShade", "array": null, "len": null, "doc": ""},
+      {"name": "primitive", "type": "RfPrimitive", "array": null, "len": null, "doc": ""},
+      {"name": "size", "type": "float", "array": null, "len": null, "doc": "Lines: the width; points: the size (device pixels)."},
+      {"name": "cull", "type": "RfCull", "array": null, "len": null, "doc": ""},
+      {"name": "depthTest", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "depthWrite", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "depthBias", "type": "float", "array": null, "len": null, "doc": "z -= depthBias * w in clip space (lines in faces: a small positive bias)."},
+      {"name": "inflate", "type": "float", "array": null, "len": null, "doc": "Moves each vertex this many pixels along its normal on the screen."},
+      {"name": "specular", "type": "float", "array": null, "len": null, "doc": "Strength of the highlight of RF_SHADE_STUDIO."}
+    ]},
+    {"kind": "struct", "name": "RfScene3d", "sType": "RF_STRUCTURE_TYPE_SCENE_3D", "doc": "The camera and the light of a scene (rfSetTargetScene).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "clearColor", "type": "uint32_t", "array": null, "len": null, "doc": "Straight alpha 0xAARRGGBB."},
+      {"name": "view", "type": "float", "array": 16, "len": null, "doc": "View matrix, column-major."},
+      {"name": "projection", "type": "float", "array": 16, "len": null, "doc": "Projection matrix, column-major, depth 0..1 (Vulkan style)."},
+      {"name": "light", "type": "float", "array": 3, "len": null, "doc": "Direction of the light in the world (or in the view with lightInView)."},
+      {"name": "lightInView", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "ambient", "type": "uint32_t", "array": null, "len": null, "doc": "Ambient color, 0xAARRGGBB."},
+      {"name": "samples", "type": "uint32_t", "array": null, "len": null, "doc": "4 smooths edges; 1 gives exact colors (object ids for picking). 0 means 4."}
+    ]},
+    {"kind": "function", "name": "rfCreateMesh", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pVertices", "type": "const RfMeshVertex*", "dir": "in", "len": "vertexCount", "optional": false, "doc": ""},
+      {"name": "vertexCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pIndices", "type": "const uint32_t*", "dir": "in", "len": "indexCount", "optional": false, "doc": "Indices into pVertices."},
+      {"name": "indexCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyMesh", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetTargetScene", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "A target made with rfCreateTarget."},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pScene", "type": "const RfScene3d*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pDraws", "type": "const RfDraw3d*", "dir": "in", "len": "drawCount", "optional": false, "doc": ""},
+      {"name": "drawCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfGpuApi", "type": "int32_t", "doc": "The GPU API behind a render target pass.", "values": [
+      {"name": "RF_GPU_API_VULKAN", "value": 1, "doc": ""},
+      {"name": "RF_GPU_API_D3D12", "value": 2, "doc": ""},
+      {"name": "RF_GPU_API_METAL", "value": 3, "doc": ""},
+      {"name": "RF_GPU_API_WEBGPU", "value": 4, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfTargetPass", "sType": "RF_STRUCTURE_TYPE_TARGET_PASS", "doc": "The native handles for one fill of a render target by app code (RfTargetRenderFn). A field the API does not have is 0. Record into commandBuffer only (do not begin, end or submit it); leave the image in the layout it came in (Vulkan: COLOR_ATTACHMENT_OPTIMAL); write premultiplied alpha; keep framesInFlight copies of data that changes per frame.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "api", "type": "RfGpuApi", "array": null, "len": null, "doc": ""},
+      {"name": "instance", "type": "void*", "array": null, "len": null, "doc": "Vulkan: VkInstance."},
+      {"name": "physicalDevice", "type": "void*", "array": null, "len": null, "doc": "Vulkan: VkPhysicalDevice."},
+      {"name": "queueFamily", "type": "uint32_t", "array": null, "len": null, "doc": "Vulkan: the family of the queue the frame goes to."},
+      {"name": "device", "type": "void*", "array": null, "len": null, "doc": "VkDevice, ID3D12Device* or id<MTLDevice>."},
+      {"name": "queue", "type": "void*", "array": null, "len": null, "doc": "Direct3D 12: ID3D12CommandQueue*."},
+      {"name": "commandBuffer", "type": "void*", "array": null, "len": null, "doc": "VkCommandBuffer (recording), ID3D12GraphicsCommandList* or id<MTLCommandBuffer>."},
+      {"name": "image", "type": "uint64_t", "array": null, "len": null, "doc": "VkImage, ID3D12Resource*, id<MTLTexture> or the WebGPU texture's handle."},
+      {"name": "view", "type": "uint64_t", "array": null, "len": null, "doc": "VkImageView of the first mip level, the Direct3D 12 render target view (CPU descriptor handle), or the WebGPU view's handle."},
+      {"name": "format", "type": "int64_t", "array": null, "len": null, "doc": "VkFormat, DXGI_FORMAT or MTLPixelFormat."},
+      {"name": "width", "type": "uint32_t", "array": null, "len": null, "doc": "Size in device pixels."},
+      {"name": "height", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "frameIndex", "type": "uint32_t", "array": null, "len": null, "doc": "Which frame in flight this is: 0 to framesInFlight - 1."},
+      {"name": "framesInFlight", "type": "uint32_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfTargetRenderFn", "returns": "void", "doc": "Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pPass", "type": "const RfTargetPass*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetTargetRenderer", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "A target made with rfCreateTarget."},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "renderer", "type": "RfTargetRenderFn", "dir": "in", "len": null, "optional": true, "doc": "NULL: no renderer any more."},
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": true, "doc": "Passed to renderer."}
+    ]},
+    {"kind": "function", "name": "rfMarkTargetDirty", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
       {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex", "inline-grid", "contents"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex, inline-grid like grid. contents: the children are laid out as children of the parent (a grid item can be inside it); the node gets the box around them, which shows its background and takes hover, but adds no padding, border or margin. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},

@@ -61,6 +61,10 @@ template <> inline RfFileDialogInfo init<RfFileDialogInfo>() { RfFileDialogInfo 
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
 template <> inline RfCodeMarker init<RfCodeMarker>() { RfCodeMarker v{}; v.sType = RF_STRUCTURE_TYPE_CODE_MARKER; return v; }
 template <> inline RfCodeEvent init<RfCodeEvent>() { RfCodeEvent v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EVENT; return v; }
+template <> inline RfDiagnostic init<RfDiagnostic>() { RfDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; return v; }
+template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCTURE_TYPE_DRAW_3D; return v; }
+template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
+template <> inline RfTargetPass init<RfTargetPass>() { RfTargetPass v{}; v.sType = RF_STRUCTURE_TYPE_TARGET_PASS; return v; }
 
 /// An RfValue holding a string view (the view must outlive the call).
 inline RfValue value(std::string_view s) { RfValue v{}; v.type = RF_VALUE_TYPE_STRING; v.string = s.data(); v.stringLength = s.size(); return v; }
@@ -314,6 +318,36 @@ public:
     RfResult codeEditorStopLanguageServer(RfNode node) { return check(ctx_, rfCodeEditorStopLanguageServer(ctx_, node), "rfCodeEditorStopLanguageServer"); }
     /// The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function.
     std::string_view codeEditorGetLanguageServerStatus(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfCodeEditorGetLanguageServerStatus(ctx_, node, &pText, &pTextLength), "rfCodeEditorGetLanguageServerStatus"); return std::string_view(pText, pTextLength); }
+    /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner.
+    RfOwner createOwner(std::string_view name) { RfOwner pOwner{}; check(ctx_, rfCreateOwner(ctx_, name.data(), name.size(), &pOwner), "rfCreateOwner"); return pOwner; }
+    /// Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.
+    RfResult destroyOwner(RfOwner owner) { return check(ctx_, rfDestroyOwner(ctx_, owner), "rfDestroyOwner"); }
+    /// From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted.
+    RfResult setCurrentOwner(RfOwner owner, RfOwner* pPrevious) { return check(ctx_, rfSetCurrentOwner(ctx_, owner, pPrevious), "rfSetCurrentOwner"); }
+    /// Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById).
+    RfResult beginOwnerReload(RfOwner owner) { return check(ctx_, rfBeginOwnerReload(ctx_, owner), "rfBeginOwnerReload"); }
+    /// Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again.
+    RfResult endOwnerReload(RfOwner owner) { return check(ctx_, rfEndOwnerReload(ctx_, owner), "rfEndOwnerReload"); }
+    /// A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself.
+    RfResult setOwnerBudget(RfOwner owner, uint32_t microseconds) { return check(ctx_, rfSetOwnerBudget(ctx_, owner, microseconds), "rfSetOwnerBudget"); }
+    /// Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped.
+    RfResult reportDiagnostic(const RfDiagnostic* pDiagnostic) { return check(ctx_, rfReportDiagnostic(ctx_, pDiagnostic), "rfReportDiagnostic"); }
+    /// Take the oldest diagnostic, or RF_EMPTY when there is none.
+    RfDiagnostic nextDiagnostic() { RfDiagnostic pDiagnostic{}; pDiagnostic.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; check(ctx_, rfNextDiagnostic(ctx_, &pDiagnostic), "rfNextDiagnostic"); return pDiagnostic; }
+    /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
+    RfResult setTimer(std::string_view name, uint32_t intervalMs, RfBool32 repeat) { return check(ctx_, rfSetTimer(ctx_, name.data(), name.size(), intervalMs, repeat), "rfSetTimer"); }
+    /// Stop the timer with this name. RF_EMPTY when there is none.
+    RfResult cancelTimer(std::string_view name) { return check(ctx_, rfCancelTimer(ctx_, name.data(), name.size()), "rfCancelTimer"); }
+    /// Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
+    RfResult createMesh(std::string_view name, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount) { return check(ctx_, rfCreateMesh(ctx_, name.data(), name.size(), pVertices, vertexCount, pIndices, indexCount), "rfCreateMesh"); }
+    /// Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
+    RfResult destroyMesh(std::string_view name) { return check(ctx_, rfDestroyMesh(ctx_, name.data(), name.size()), "rfDestroyMesh"); }
+    /// Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes.
+    RfResult setTargetScene(std::string_view name, const RfScene3d* pScene, const RfDraw3d* pDraws, uint32_t drawCount) { return check(ctx_, rfSetTargetScene(ctx_, name.data(), name.size(), pScene, pDraws, drawCount), "rfSetTargetScene"); }
+    /// Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead).
+    RfResult setTargetRenderer(std::string_view name, RfTargetRenderFn renderer, void* userData) { return check(ctx_, rfSetTargetRenderer(ctx_, name.data(), name.size(), renderer, userData), "rfSetTargetRenderer"); }
+    /// The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
+    RfResult markTargetDirty(std::string_view name) { return check(ctx_, rfMarkTargetDirty(ctx_, name.data(), name.size()), "rfMarkTargetDirty"); }
 
 private:
     RfContext ctx_ = nullptr;
@@ -410,6 +444,8 @@ public:
     TextLayout layoutText(std::string_view text, const RfTextStyle* pStyle, float maxWidth) { RfTextLayout pLayout{}; check(nullptr, rfWidgetLayoutText(h_, text.data(), text.size(), pStyle, maxWidth, &pLayout), "rfWidgetLayoutText"); return TextLayout(pLayout); }
     /// In the setPart callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied.
     RfResult setPartError(std::string_view message) { return check(nullptr, rfWidgetSetPartError(h_, message.data(), message.size()), "rfWidgetSetPartError"); }
+    /// Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it.
+    RfResult fail(std::string_view message) { return check(nullptr, rfWidgetFail(h_, message.data(), message.size()), "rfWidgetFail"); }
 
 private:
     RfWidget h_;

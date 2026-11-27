@@ -58,6 +58,7 @@ rf-util = { path = "../rf-util" }
 rf-lsp = { path = "../rf-lsp", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
 rf-platform = { path = "../rf-platform" }
+rf-render = { path = "../rf-render" }
 
 [dev-dependencies]
 # The document tests sign a bundle.

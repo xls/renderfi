@@ -130,7 +130,7 @@ fn schema_from_c(fields: &[RfPropertyField]) -> Result<PropertySchema, &'static 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetPropertySchema(context: RfContext, name: *const c_char, nameLength: usize, pFields: *const RfPropertyField, fieldCount: u32) -> RfResult {
     guard(|| {
-        let (_, ui) = match unsafe { owner_ui(context) } {
+        let (c, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
         };
@@ -139,6 +139,7 @@ pub unsafe extern "C" fn rfSetPropertySchema(context: RfContext, name: *const c_
         match schema_from_c(fields) {
             Ok(schema) => {
                 ui.set_schema(name, schema);
+                crate::owner::track(c, || crate::owner::Reg::Schema(name.to_string()));
                 RF_SUCCESS
             }
             Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, why),
