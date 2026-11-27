@@ -821,19 +821,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
         // grid: track lists and placements are CSS strings parsed by rf-layout
         // (an invalid value falls back to the default, like an invalid CSS
         // declaration). `finish` drops them from boxes that are no grid.
-        a::GRID_TEMPLATE_COLUMNS => s.grid_template_columns = L::parse_tracks(text()).unwrap_or_default(),
-        a::GRID_TEMPLATE_ROWS => s.grid_template_rows = L::parse_tracks(text()).unwrap_or_default(),
-        a::GRID_AUTO_COLUMNS => s.grid_auto_columns = L::parse_track(text()).unwrap_or_default(),
-        a::GRID_AUTO_ROWS => s.grid_auto_rows = L::parse_track(text()).unwrap_or_default(),
+        a::GRID_TEMPLATE_COLUMNS => s.grid_mut().columns = L::parse_tracks(text()).unwrap_or_default(),
+        a::GRID_TEMPLATE_ROWS => s.grid_mut().rows = L::parse_tracks(text()).unwrap_or_default(),
+        a::GRID_AUTO_COLUMNS => s.grid_mut().auto_columns = L::parse_track(text()).unwrap_or_default(),
+        a::GRID_AUTO_ROWS => s.grid_mut().auto_rows = L::parse_track(text()).unwrap_or_default(),
         a::GRID_AUTO_FLOW => {
-            s.grid_auto_flow = match atom(v()) {
+            s.grid_mut().auto_flow = match atom(v()) {
                 x if x == a::COLUMN => L::GridAutoFlow::Column,
                 x if x == a::ROW_DENSE => L::GridAutoFlow::RowDense,
                 x if x == a::COLUMN_DENSE => L::GridAutoFlow::ColumnDense,
                 _ => L::GridAutoFlow::Row,
             }
         }
-        a::JUSTIFY_ITEMS => s.justify_items = items(atom(v())),
+        a::JUSTIFY_ITEMS => s.grid_mut().justify_items = items(atom(v())),
         // placement is kept on every node: its parent may be a grid
         a::GRID_COLUMN => s.grid_column = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
         a::GRID_ROW => s.grid_row = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
@@ -952,12 +952,10 @@ fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
         logical.apply(s);
     }
     if s.display != L::Display::Grid {
-        s.grid_template_columns = Vec::new();
-        s.grid_template_rows = Vec::new();
-        s.grid_auto_columns = L::TrackSize::Auto;
-        s.grid_auto_rows = L::TrackSize::Auto;
-        s.grid_auto_flow = L::GridAutoFlow::Row;
-        s.justify_items = L::AlignItems::Stretch;
+        s.grid = None;
+    } else if s.grid.as_deref() == Some(&L::GridTemplate::DEFAULT) {
+        // (all at their defaults: the same as none, so styles compare equal)
+        s.grid = None;
     }
     cs.paint.clip = s.overflow != L::Overflow::Visible;
     // nearly no node has a transform; the origin only matters with one

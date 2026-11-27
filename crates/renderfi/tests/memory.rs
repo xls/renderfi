@@ -91,6 +91,12 @@ fn bytes_per_node() {
         },
     );
     println!("bytes per node: plain box {plain:.0}, text {text:.0}, checkbox {widget:.0}");
+    // Before the work on memory: 1,516, 1,540 and 1,364 bytes. Now: about
+    // 356, 612 and 324 (styles shared by Arc, rare fields boxed, a compact
+    // layout cache, shared class strings).
+    assert!(plain < 400.0, "a plain box costs {plain:.0} bytes (budget 400)");
+    assert!(text < 700.0, "a text node costs {text:.0} bytes (budget 700)");
+    assert!(widget < 400.0, "a checkbox costs {widget:.0} bytes (budget 400)");
     println!(
         "sizes: Node {}, NodeLayout {}, ComputedStyle {}, layout Style {}",
         std::mem::size_of::<rf_core::Node>(),

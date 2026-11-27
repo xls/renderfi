@@ -438,7 +438,7 @@ fn paint_underlines(dl: &mut DisplayList, b: &TextBlock, doc: &TextBuffer, band:
 #[allow(clippy::too_many_arguments)]
 fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], (x, y): (f32, f32), base: usize, colored: bool, op: f32) {
     let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: x + g.x, y: y + g.y, size: g.size };
-    if l.spans.is_empty() && !colored {
+    if l.spans().is_empty() && !colored {
         // one style: its current color (no new layout needed when it changes)
         let color = with_opacity(l.style.text.color, op);
         dl.glyphs_with(color, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color));
@@ -448,8 +448,9 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
         if colored {
             return if g.color == 0 { l.style.text.color } else { g.color };
         }
-        let i = l.spans.partition_point(|&(end, _)| end <= base + g.cluster).min(l.spans.len() - 1);
-        frame.layout(l.spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
+        let spans = l.spans();
+        let i = spans.partition_point(|&(end, _)| end <= base + g.cluster).min(spans.len() - 1);
+        frame.layout(spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
     };
     let flush = |dl: &mut DisplayList, color: u32, run: Vec<GlyphInstance>| dl.glyphs_with(color, run, frame.text_render(&l.style.text, color));
     let mut run = Vec::new();

@@ -148,6 +148,9 @@ pub struct Context {
     /// Containers of sandboxed documents: (style scope, app styles reach in).
     /// See `set_document_scope`. Empty in apps without such documents.
     document_scopes: std::collections::HashMap<NodeId, (u32, bool)>,
+    /// Class lists in use: nodes with the same `class` share one string
+    /// (the rows of a list have the same few).
+    class_lists: rf_util::FastSet<Arc<str>>,
 }
 
 impl Context {
@@ -174,6 +177,7 @@ impl Context {
             mode: rf_util::Mode::from_env(cfg!(debug_assertions)),
             destroyed: None,
             document_scopes: Default::default(),
+            class_lists: Default::default(),
         }
     }
 
@@ -494,6 +498,7 @@ impl Context {
             coerce(&value, &pinfo.kind, &mut interner)?
         };
         let pflags = pinfo.flags;
+        let v = if prop == atoms::CLASS { self.shared_class_list(v) } else { v };
         // can stylesheet selectors see the change?
         let selectors = matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::VALIDITY) || self.selector_props.contains(&prop);
         // can the change reach the styles of the nodes below?
@@ -517,6 +522,19 @@ impl Context {
             self.paint_version += 1;
         }
         Ok(())
+    }
+
+    /// The same class list as a string some node already has, if there is one.
+    fn shared_class_list(&mut self, v: Value) -> Value {
+        let Value::String(s) = v else { return v };
+        if let Some(have) = self.class_lists.get(&*s) {
+            return Value::String(have.clone());
+        }
+        if self.class_lists.len() >= 4096 {
+            self.class_lists.clear();
+        }
+        self.class_lists.insert(s.clone());
+        Value::String(s)
     }
 
     /// Convert `value` to the kind of `prop` on `node`'s type, without setting it.

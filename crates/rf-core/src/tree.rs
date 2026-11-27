@@ -351,7 +351,8 @@ impl Tree {
             }
         }
         self.detached.clear();
-        self.selector_changes.clear();
+        // (a frame after a big change must not keep the list's memory)
+        self.selector_changes = Vec::new();
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Node> {

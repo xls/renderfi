@@ -151,12 +151,13 @@ fn style(r: &mut Rng) -> Style {
         s.inset = Edges { top: dim(r), right: dim(r), bottom: dim(r), left: dim(r) };
     }
     if s.display == Display::Grid {
-        s.grid_template_columns = (0..r.below(4)).map(|_| track(r)).collect();
-        s.grid_template_rows = (0..r.below(3)).map(|_| track(r)).collect();
-        s.grid_auto_rows = track(r);
-        s.grid_auto_columns = track(r);
-        s.grid_auto_flow = *r.pick(&[GridAutoFlow::Row, GridAutoFlow::Column, GridAutoFlow::RowDense]);
-        s.justify_items = *r.pick(&[AlignItems::Stretch, AlignItems::Center, AlignItems::FlexStart]);
+        let g = s.grid_mut();
+        g.columns = (0..r.below(4)).map(|_| track(r)).collect();
+        g.rows = (0..r.below(3)).map(|_| track(r)).collect();
+        g.auto_rows = track(r);
+        g.auto_columns = track(r);
+        g.auto_flow = *r.pick(&[GridAutoFlow::Row, GridAutoFlow::Column, GridAutoFlow::RowDense]);
+        g.justify_items = *r.pick(&[AlignItems::Stretch, AlignItems::Center, AlignItems::FlexStart]);
     }
     if r.one_in(3) {
         s.grid_column = placement(r);

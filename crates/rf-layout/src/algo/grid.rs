@@ -132,7 +132,7 @@ impl<N> GridItem<N> {
             msum: [m.v.left + m.v.right, m.v.top + m.v.bottom],
             m,
             pb: box_edges(cs, base_w).pb,
-            align: [self_align(cs.justify_self, grid.justify_items), self_align(cs.align_self, grid.align_items)],
+            align: [self_align(cs.justify_self, grid.grid().justify_items), self_align(cs.align_self, grid.align_items)],
             size: [0.0; 2],
             area: [0.0; 2],
         }
@@ -466,15 +466,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             return out;
         }
         let bx = &f.bx;
-        let explicit = [style.grid_template_columns.len(), style.grid_template_rows.len()];
+        let gt = style.grid();
+        let explicit = [gt.columns.len(), gt.rows.len()];
         let mut items = Vec::with_capacity(self.tree.child_count(node));
         let (abs, hidden) = self.split(node, |c, cs| items.push(GridItem::new(c, cs, style, f.pct.width, explicit)));
-        let (count, off) = place_items(&mut items, explicit, style.grid_auto_flow);
+        let (count, off) = place_items(&mut items, explicit, gt.auto_flow);
         let mut g = Grid {
-            tracks: [
-                make_tracks(&style.grid_template_columns, &style.grid_auto_columns, off[0], count[0], f.pct.width),
-                make_tracks(&style.grid_template_rows, &style.grid_auto_rows, off[1], count[1], f.pct.height),
-            ],
+            tracks: [make_tracks(&gt.columns, &gt.auto_columns, off[0], count[0], f.pct.width), make_tracks(&gt.rows, &gt.auto_rows, off[1], count[1], f.pct.height)],
             items,
             gap: [san(style.gap.width).max(0.0), san(style.gap.height).max(0.0)],
         };

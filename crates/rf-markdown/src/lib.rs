@@ -449,7 +449,7 @@ impl Markdown {
         // the character under the point: the one before the nearest boundary when the point is left of it
         let (cx, _, _) = t.caret(at);
         let at = if lx < cx && at > 0 { at - 1 } else { at };
-        let span = l.spans.iter().find(|(end, _)| *end > at)?.1;
+        let span = l.spans().iter().find(|(end, _)| *end > at)?.1;
         let href = ui.get(span, "href").ok()?;
         href.as_str().filter(|h| !h.is_empty()).map(str::to_string)
     }

@@ -51,7 +51,9 @@ pub struct NodeLayout {
     pub content: Rect,
     /// Size of the children's area, for scrolling.
     pub content_size: (f32, f32),
-    pub style: ComputedStyle,
+    /// Shared by nodes with the same style (see `FrameState::share_style`):
+    /// rows and cells of a list keep one copy.
+    pub style: Arc<ComputedStyle>,
     /// Laid-out text of text nodes; positions are relative to `content`.
     pub text: Option<Arc<TextLayout>>,
     /// The `cursor` property (inherited).
@@ -69,19 +71,11 @@ pub struct NodeLayout {
     pub inert: bool,
     /// `modal`: the node is a focus scope (see `Ui::modal_scope`).
     pub modal: bool,
-    /// The image of an `svg` node.
-    pub image: Option<Graphic>,
-    /// CSS `icon` of an `svg` node: shown in place of its `src`.
-    pub(crate) icon: Option<Arc<str>>,
-    /// The look of the scroll bar of a scroll container.
-    pub(crate) bar: ScrollBar,
     /// An empty `input` showing its placeholder.
     pub placeholder: bool,
     /// Text fields (`input`, `textarea`): the text by paragraph, for
     /// editing and painting. A textarea has only this, not `text`.
     pub field: Option<Arc<rf_text::TextBlock>>,
-    /// Rich text: (end byte, span node) per piece, for per-span colors.
-    pub spans: Vec<(usize, NodeId)>,
     /// This node is a span inside a text node: it has no box of its own.
     pub is_span: bool,
     /// A transition or animation is changing the `transform` in this frame.
@@ -89,14 +83,71 @@ pub struct NodeLayout {
     /// The node has a place in the layout. False for a node that only has
     /// a style so far (`FrameState::layout` does not show it).
     pub(crate) placed: bool,
-    /// The boxes that flow in this node's text, in the order of `text.inlines`.
-    pub(crate) inlines: Vec<NodeId>,
+    /// What few nodes have (images, rich text, clips, scroll bars): kept
+    /// apart, so that a plain box stays small. `None`: all of it empty.
+    rare: Option<Box<Rare>>,
+}
+
+/// The parts of a `NodeLayout` few nodes use.
+#[derive(Clone, Debug)]
+struct Rare {
+    image: Option<Graphic>,
+    icon: Option<Arc<str>>,
+    bar: ScrollBar,
+    spans: Vec<(usize, NodeId)>,
+    inlines: Vec<NodeId>,
+    clip: Option<Rect>,
+}
+
+impl Default for Rare {
+    fn default() -> Self {
+        Rare { image: None, icon: None, bar: ScrollBar::DEFAULT, spans: Vec::new(), inlines: Vec::new(), clip: None }
+    }
+}
+
+impl NodeLayout {
+    /// The image of an `svg` or `image` node.
+    pub fn image(&self) -> Option<&Graphic> {
+        self.rare.as_ref()?.image.as_ref()
+    }
+
+    /// Rich text: (end byte, span node) per piece, for per-span colors.
+    pub fn spans(&self) -> &[(usize, NodeId)] {
+        self.rare.as_ref().map_or(&[], |r| &r.spans)
+    }
+
     /// A clip around the node and what is inside it, from its border box's
     /// top left corner: a native widget placed it with
     /// `Children::place_clipped` (an empty one: the widget did not place
     /// it). Paint and hit tests stop at its edges; a node cut away whole
     /// is not in the accessibility tree.
-    pub clip: Option<Rect>,
+    pub fn clip(&self) -> Option<Rect> {
+        self.rare.as_ref()?.clip
+    }
+
+    /// CSS `icon` of an `svg` node: shown in place of its `src`.
+    pub(crate) fn icon(&self) -> Option<&Arc<str>> {
+        self.rare.as_ref()?.icon.as_ref()
+    }
+
+    /// The look of the scroll bar of a scroll container.
+    pub(crate) fn bar(&self) -> ScrollBar {
+        self.rare.as_ref().map_or(ScrollBar::DEFAULT, |r| r.bar)
+    }
+
+    /// The boxes that flow in this node's text, in the order of `text.inlines`.
+    pub(crate) fn inlines(&self) -> &[NodeId] {
+        self.rare.as_ref().map_or(&[], |r| &r.inlines)
+    }
+
+    /// Change the rare parts; `empty`: the change only empties them (then
+    /// nothing is made for a node that has none).
+    fn edit_rare(&mut self, empty: bool, f: impl FnOnce(&mut Rare)) {
+        if empty && self.rare.is_none() {
+            return;
+        }
+        f(self.rare.get_or_insert_default());
+    }
 }
 
 /// How a CSS `transform` places a node and its children.
@@ -229,6 +280,8 @@ pub(crate) struct FrameState {
     sheet_cache_len: usize,
     /// `StyleIndex::id` of the index the shared sheets were made with.
     sheet_cache_index: u64,
+    /// The last style made per node type and sheet (`share_style`).
+    style_cache: FastMap<(TypeId, usize), Arc<ComputedStyle>>,
     /// The variables above the root (none), kept so that the root's sheet
     /// stays valid from one update to the next.
     top_vars: Arc<Vars>,
@@ -378,7 +431,7 @@ struct StylePass<'a, 'i> {
     rules: Vec<u32>,
     warnings: Vec<String>,
     /// The styled nodes with the style each had before (None: a new node).
-    restyled: Vec<(NodeId, Option<ComputedStyle>)>,
+    restyled: Vec<(NodeId, Option<Arc<ComputedStyle>>)>,
     any_running: bool,
     /// How many nodes had their selectors matched.
     matched: usize,
@@ -1155,12 +1208,12 @@ impl<'a> Adapter<'a> {
     }
 
     fn computed(&self, node: NodeId) -> Option<&'a ComputedStyle> {
-        self.styles.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &l.style)
+        self.styles.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &*l.style)
     }
 
     /// The CSS `icon` of an svg node.
     fn computed_icon(&self, node: NodeId) -> Option<&'a str> {
-        self.styles.get(node.index()?)?.as_ref().filter(|l| l.id == node)?.icon.as_deref()
+        self.styles.get(node.index()?)?.as_ref().filter(|l| l.id == node)?.icon().map(|s| &**s)
     }
 
     fn rect(&self, node: NodeId) -> Option<L::Rect> {
@@ -1496,6 +1549,15 @@ impl L::LayoutTree for &Adapter<'_> {
     fn style(&self, node: NodeId) -> &L::Style {
         &self.styles[node.index().unwrap()].as_ref().unwrap().style.layout
     }
+    /// Text, an image or svg, or a native widget: `measure` can have
+    /// something to say. A plain box never has.
+    fn has_content(&self, node: NodeId) -> bool {
+        is_kind(self.ctx, node, self.types.text)
+            || is_kind(self.ctx, node, self.svg_type)
+            || self.native.as_ref().is_some_and(|n| n.store.borrow().has(node))
+            || is_kind(self.ctx, node, self.ctx.registry().find(atoms::IMAGE))
+    }
+
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
         if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
@@ -1686,6 +1748,7 @@ impl FrameState {
         self.sheets.clear();
         self.sheet_cache.clear();
         self.sheet_cache_len = 0;
+        self.style_cache.clear();
         self.vars.clear();
         self.styled_at.clear();
         self.root = None;
@@ -1834,6 +1897,24 @@ impl FrameState {
         for id in self.animator.active() {
             *pass.marks.entry(id).or_insert(0) |= RESTYLE;
         }
+    }
+
+    /// One copy of a style for the nodes that have it: a node of type `ty`
+    /// with `sheet` gets the style the last such node got, when it is the
+    /// same (siblings that match the same rules nearly always are).
+    fn share_style(&mut self, ty: TypeId, sheet: Option<&Arc<Sheet>>, cs: ComputedStyle) -> Arc<ComputedStyle> {
+        let key = (ty, sheet.map_or(0, |s| Arc::as_ptr(s) as usize));
+        if let Some(c) = self.style_cache.get(&key)
+            && **c == cs
+        {
+            return c.clone();
+        }
+        if self.style_cache.len() >= SHEET_CACHE_MAX {
+            self.style_cache.clear();
+        }
+        let c = Arc::new(cs);
+        self.style_cache.insert(key, c.clone());
+        c
     }
 
     /// Mark what `inv` (a change at `node`) restyles.
@@ -2097,6 +2178,7 @@ impl FrameState {
         };
         // the scroll bar of a scroll container: from the skin's variables
         let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollBar::read(&vars) } else { ScrollBar::DEFAULT };
+        let cs = self.share_style(ctx.node(id).map_or(TypeId(0), |n| n.ty), sheet.as_ref(), cs);
         let edges = match ctx.node(id).and_then(|n| n.parent).and_then(|p| ctx.node(p)) {
             Some(p) => edge_bits(p.children.first() == Some(&id), p.children.last() == Some(&id)),
             None => edge_bits(true, true),
@@ -2108,10 +2190,10 @@ impl FrameState {
         };
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
-                l.bar = bar;
-                if l.icon != icon {
+                l.edit_rare(bar == ScrollBar::DEFAULT, |r| r.bar = bar);
+                if l.icon() != icon.as_ref() {
                     // another graphic: another size, another picture
-                    l.icon = icon;
+                    l.edit_rare(icon.is_none(), |r| r.icon = icon);
                     self.layout_dirty.push(id);
                 }
                 l.cursor = cursor;
@@ -2125,7 +2207,7 @@ impl FrameState {
             slot => {
                 self.count += slot.is_none() as usize;
                 let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
-                *slot = Some(NodeLayout {
+                let mut l = NodeLayout {
                     id,
                     rect: zero,
                     content: zero,
@@ -2138,18 +2220,15 @@ impl FrameState {
                     edges,
                     inert,
                     modal,
-                    image: None,
-                    icon,
-                    bar,
                     placeholder: false,
                     field: None,
-                    spans: Vec::new(),
                     is_span: false,
                     transform_animating,
                     placed: false,
-                    inlines: Vec::new(),
-                    clip: None,
-                });
+                    rare: None,
+                };
+                l.edit_rare(bar == ScrollBar::DEFAULT && icon.is_none(), |r| (r.bar, r.icon) = (bar, icon));
+                *slot = Some(l);
                 None
             }
         };
@@ -2327,12 +2406,12 @@ impl FrameState {
         let pending = self.animator.take_pending();
         if !pending.is_empty() {
             // every moving node is measured at its end, not where it is now
-            let mut now_styles: Vec<(usize, ComputedStyle)> = Vec::new();
+            let mut now_styles: Vec<(usize, Arc<ComputedStyle>)> = Vec::new();
             for (id, end) in self.animator.ends() {
                 if let Some(i) = id.index()
                     && let Some(Some(nl)) = self.layouts.get_mut(i)
                 {
-                    now_styles.push((i, std::mem::replace(&mut nl.style, end.clone())));
+                    now_styles.push((i, std::mem::replace(&mut nl.style, Arc::new(end.clone()))));
                 }
             }
             let side = RefCell::new(Local::default());
@@ -2353,7 +2432,7 @@ impl FrameState {
             for id in pending {
                 let i = id.index().unwrap();
                 if let (Some(Some(l)), Some(Some(nl))) = (side.rects.get(i), self.layouts.get_mut(i)) {
-                    self.animator.resolve(id, (l.rect.width, l.rect.height), &mut nl.style, inputs.now);
+                    self.animator.resolve(id, (l.rect.width, l.rect.height), Arc::make_mut(&mut nl.style), inputs.now);
                 }
             }
         }
@@ -2503,7 +2582,7 @@ impl FrameState {
         // the clips of children placed by native widgets in this layout
         for (id, clip) in std::mem::take(&mut self.local.get_mut().clips) {
             if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
-                l.clip = clip;
+                l.edit_rare(clip.is_none(), |r| r.clip = clip);
             }
         }
         // a changed node that has no place (it is inside a span, say) gives
@@ -2582,8 +2661,8 @@ impl FrameState {
                 }
                 _ => None,
             };
-            let icon = nl.icon.clone();
-            nl.image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images) {
+            let icon = nl.icon().cloned();
+            let image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
                 Some(Err(NoImage::Bad(e))) => {
                     self.warn(e);
@@ -2601,23 +2680,27 @@ impl FrameState {
                 Some(b) => (rect.width - content.width + b.width + 2.0, rect.height - content.height + b.height),
                 None => (l.content_size.width, l.content_size.height),
             };
-            (nl.text, nl.placeholder, nl.field, nl.spans, nl.inlines) = (text, placeholder, field, spans, inlines);
+            (nl.text, nl.placeholder, nl.field) = (text, placeholder, field);
+            nl.edit_rare(image.is_none() && spans.is_empty() && inlines.is_empty(), |r| (r.image, r.spans, r.inlines) = (image, spans, inlines));
         }
         if is_text {
             // span children: no box, but they keep their style (live colors)
-            for &(_, sp) in &nl.spans {
+            for &(_, sp) in nl.spans() {
                 if let Some(s) = self.layouts.get_mut(sp.index().unwrap()).and_then(|s| s.as_mut()).filter(|s| s.id == sp) {
                     (s.rect, s.content, s.placed, s.is_span, s.ignores_pointer) = (rect, content, true, true, true);
                     // nothing of a box (it may have been one, elsewhere)
-                    (s.content_size, s.text, s.image, s.placeholder, s.field, s.transform_animating) = ((0.0, 0.0), None, None, false, None, false);
-                    s.spans.clear();
-                    s.inlines.clear();
+                    (s.content_size, s.text, s.placeholder, s.field, s.transform_animating) = ((0.0, 0.0), None, false, None, false);
+                    s.edit_rare(true, |r| {
+                        r.image = None;
+                        r.spans.clear();
+                        r.inlines.clear();
+                    });
                 }
             }
             // the boxes in the text go where the text layout put them
             // (on whole pixels, so text inside a box stays sharp)
             if let Some(tl) = &nl.text {
-                for (&c, at) in nl.inlines.iter().zip(&tl.inlines) {
+                for (&c, at) in nl.inlines().iter().zip(&tl.inlines) {
                     let m = self.inline.get(&c).map_or((0.0, 0.0), |b| b.margin);
                     stack.push((c, content.x + (at.x + m.0).round(), content.y + (at.y + m.1).round()));
                 }
@@ -2626,10 +2709,10 @@ impl FrameState {
                 // what is in a text node but not part of its text has no place:
                 // the children of spans, and the children of a text field
                 for &c in &n.children {
-                    if nl.spans.iter().any(|s| s.1 == c) {
+                    if nl.spans().iter().any(|s| s.1 == c) {
                         let below = ctx.node(c).map_or(&[][..], |n| &n.children);
                         below.iter().for_each(|&c| self.unplace(ctx, c));
-                    } else if !nl.inlines.contains(&c) {
+                    } else if !nl.inlines().contains(&c) {
                         self.unplace(ctx, c);
                     }
                 }
@@ -2660,7 +2743,7 @@ impl FrameState {
 
     /// The style of a node, placed or not.
     fn layout_style(&self, node: NodeId) -> Option<&ComputedStyle> {
-        self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &l.style)
+        self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &*l.style)
     }
 
     /// The margin, border, padding and content boxes of `node` on screen.
@@ -2949,7 +3032,7 @@ impl FrameState {
                 let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
                 let r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
                 // a clip from the native widget that placed the node
-                if let Some(c) = l.clip {
+                if let Some(c) = l.clip() {
                     dl.push_clip(Rect::new(r.x + c.x, r.y + c.y, c.width, c.height), 0.0);
                     leave |= POP_OWN_CLIP;
                 }
@@ -2985,7 +3068,7 @@ impl FrameState {
                 if let Some(n) = &native {
                     n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), images });
                 }
-                if let Some(img) = &l.image {
+                if let Some(img) = l.image() {
                     let c = l.content;
                     let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
                     match img {
@@ -3058,7 +3141,7 @@ impl FrameState {
         let thumb = ((h * h / l.content_size.1).max(24.0).min(h) - over).max(8.0);
         let y = l.rect.y - off.1 + (h - thumb) * (sy / max_y);
         // at the end of the lines: the left edge in a right-to-left node
-        let bar = l.bar;
+        let bar = l.bar();
         if bar.size <= 0.0 {
             return;
         }
@@ -3129,7 +3212,7 @@ impl FrameState {
     pub(crate) fn playing_images(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, viewport: (f32, f32)) -> HashSet<String> {
         let mut out = HashSet::new();
         for l in self.layouts.iter().flatten() {
-            if !matches!(l.image, Some(Graphic::Pixels(_))) || ctx.get(l.id, atoms::PLAYING) == Ok(Value::Bool(false)) {
+            if !matches!(l.image(), Some(Graphic::Pixels(_))) || ctx.get(l.id, atoms::PLAYING) == Ok(Value::Bool(false)) {
                 continue;
             }
             let Some(name) = ctx.node(l.id).and_then(|n| n.get_set(atoms::SRC)).and_then(Value::as_str) else { continue };
@@ -3170,7 +3253,7 @@ impl FrameState {
             return None;
         }
         // the clip of a node placed by a native widget: nothing outside it is hit
-        if let Some(c) = l.clip
+        if let Some(c) = l.clip()
             && !(x >= r.x + c.x && y >= r.y + c.y && x < r.x + c.x + c.width && y < r.y + c.y + c.height)
         {
             return None;

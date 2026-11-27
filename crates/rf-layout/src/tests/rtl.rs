@@ -108,8 +108,7 @@ fn grid_columns_run_right_to_left() {
     let root = t.node(
         rtl(Style {
             display: Display::Grid,
-            grid_template_columns: vec![TrackSize::Px(100.0), TrackSize::Px(50.0)],
-            grid_template_rows: vec![TrackSize::Px(40.0), TrackSize::Px(40.0)],
+            grid: Some(Box::new(GridTemplate { columns: vec![TrackSize::Px(100.0), TrackSize::Px(50.0)], rows: vec![TrackSize::Px(40.0), TrackSize::Px(40.0)], ..GridTemplate::DEFAULT })),
             ..sized(300.0, 80.0)
         }),
         &[a, b, c],
