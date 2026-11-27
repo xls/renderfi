@@ -143,6 +143,9 @@ struct Times {
     allocs: u64,
     bytes: u64,
     surfaces: u64,
+    /// Page faults of the process during the renders: fresh memory pages
+    /// the OS had to give (a big allocation per frame shows up here).
+    faults: u64,
 }
 
 impl Times {
@@ -155,14 +158,15 @@ impl Times {
         let n = t.len() as f64;
         let drawn = self.drawn.iter().sum::<f64>() / n * 100.0;
         format!(
-            "  {name:<12} {:>4} frames  render median {:>8.3} ms  worst {:>8.3} ms  drawn {:>5.1}%  allocs/frame {:>6.0} ({:>7.1} KB)  surfaces/frame {:>5.1}",
+            "  {name:<12} {:>4} frames  render median {:>8.3} ms  worst {:>8.3} ms  drawn {:>5.1}%  allocs/frame {:>6.0} ({:>7.1} KB)  surfaces/frame {:>5.1}  page faults/frame {:>7.0}",
             t.len(),
             t[t.len() / 2] / 1000.0,
             t[t.len() - 1] / 1000.0,
             drawn,
             self.allocs as f64 / n,
             self.bytes as f64 / n / 1024.0,
-            self.surfaces as f64 / n
+            self.surfaces as f64 / n,
+            self.faults as f64 / n
         )
     }
 }
@@ -190,6 +194,7 @@ impl Bench {
         ui.set_pixel_scale(self.scale);
         let (list, fonts) = ui.prepare_frame(w, h);
         let (allocs, bytes, surfaces) = (ALLOCS.load(Ordering::Relaxed), BYTES.load(Ordering::Relaxed), rf_render::surfaces_created());
+        let faults = page_faults();
         let t = Instant::now();
         let pixels = (self.surface.width() * self.surface.height()) as f64;
         let drawn = if self.full {
@@ -203,6 +208,7 @@ impl Bench {
         into.allocs += ALLOCS.load(Ordering::Relaxed) - allocs;
         into.bytes += BYTES.load(Ordering::Relaxed) - bytes;
         into.surfaces += rf_render::surfaces_created() - surfaces;
+        into.faults += page_faults().saturating_sub(faults);
     }
 
     fn send(&mut self, e: Input, into: &mut Times) {
@@ -404,5 +410,54 @@ fn main() {
                 b.settle();
             }
         }
+    }
+}
+
+/// Page faults of this process so far (minor and major), or 0 where the
+/// count is not known. Linux: getrusage; Windows: GetProcessMemoryInfo.
+fn page_faults() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        #[repr(C)]
+        struct Rusage {
+            utime: [i64; 2],
+            stime: [i64; 2],
+            /// maxrss, ixrss, idrss, isrss, minflt, majflt, and the rest
+            fields: [i64; 14],
+        }
+        unsafe extern "C" {
+            fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+        }
+        let mut u = Rusage { utime: [0; 2], stime: [0; 2], fields: [0; 14] };
+        // SAFETY: RUSAGE_SELF (0) fills the struct.
+        if unsafe { getrusage(0, &mut u) } == 0 {
+            return (u.fields[4] + u.fields[5]) as u64;
+        }
+        0
+    }
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        #[derive(Default)]
+        struct Counters {
+            cb: u32,
+            page_fault_count: u32,
+            rest: [usize; 8],
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, counters: *mut Counters, cb: u32) -> i32;
+        }
+        let mut c = Counters { cb: size_of::<Counters>() as u32, ..Default::default() };
+        // SAFETY: the struct is PROCESS_MEMORY_COUNTERS, with its size in cb.
+        if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) } != 0 {
+            return c.page_fault_count as u64;
+        }
+        0
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        0
     }
 }
