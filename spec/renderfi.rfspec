@@ -1952,6 +1952,92 @@ fn rfDataGridSetColumnTemplate -> RfResult thread=owner feature=widgets "Show a 
   in size_t propsLength ""
 end
 
+# ---- tree view (rf_widgets::tree_view) --------------------------------------------
+
+enum RfTreeEventType int32_t "What happened in a tree-view, for the action it just sent (rfTreeGetEvent)."
+  RF_TREE_EVENT_NONE 0 "No event yet."
+  RF_TREE_EVENT_SELECT 1 "The selection or the active item changed (rfTreeGetSelection)."
+  RF_TREE_EVENT_EXPAND 2 "The user opened (on true) or closed item."
+  RF_TREE_EVENT_ACTIVATE 3 "Enter or a double-click on item."
+  RF_TREE_EVENT_TOGGLE 4 "Toggle number index of item is now on."
+  RF_TREE_EVENT_RENAME 5 "item has a new label."
+  RF_TREE_EVENT_MOVE 6 "Items were dropped on target at position (rfTreeGetMovedItems). Nothing moved yet: rfTreeApplyMove."
+  RF_TREE_EVENT_LOAD 7 "The lazy item was opened: add its children, then set its 'lazy' to false."
+  RF_TREE_EVENT_CONTEXT_MENU 8 "A right-click on item (RF_TREE_NO_ITEM: on empty space)."
+  RF_TREE_EVENT_EDIT 9 "The user changed a widget in a template row of item."
+  RF_TREE_EVENT_SORT 10 "A click on column number index; on: descending. Nothing is sorted yet."
+end
+
+enum RfTreeDropPosition int32_t "Where dropped items go, next to the target item."
+  RF_TREE_DROP_BEFORE 0 "Before the target, under the same parent."
+  RF_TREE_DROP_AFTER 1 "After the target, under the same parent."
+  RF_TREE_DROP_INTO 2 "Into the target, as its last children."
+end
+
+struct RfTreeEvent "The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none."
+  RfTreeEventType type ""
+  uint32_t item "The item the event is about."
+  uint32_t target "RF_TREE_EVENT_MOVE: the item the others were dropped on."
+  RfTreeDropPosition position "RF_TREE_EVENT_MOVE: where."
+  uint32_t index "The toggle (RF_TREE_EVENT_TOGGLE) or the column (RF_TREE_EVENT_SORT)."
+  RfBool32 on "EXPAND: opened; TOGGLE: on; SORT: descending."
+end
+
+fn rfTreeClear -> RfResult thread=owner feature=widgets "Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust."
+  in RfContext context ""
+  in RfNode tree "A tree-view node."
+  in uint32_t toggleCount "0 to 2."
+end
+
+fn rfTreeAddItem -> RfResult thread=owner feature=widgets "Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update."
+  in RfContext context ""
+  in RfNode tree ""
+  in uint32_t parent ""
+  in const char* label len=labelLength ""
+  in size_t labelLength ""
+  out uint32_t* pItem "The new item's id. It stays valid until the item is removed."
+end
+
+fn rfTreeRemoveItem -> RfResult thread=owner feature=widgets "Remove an item of a tree-view and everything inside it."
+  in RfContext context ""
+  in RfNode tree ""
+  in uint32_t item ""
+end
+
+fn rfTreeSetItem -> RfResult thread=owner feature=widgets "Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates."
+  in RfContext context ""
+  in RfNode tree ""
+  in uint32_t item ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in const RfValue* pValue "String data is copied."
+end
+
+fn rfTreeGetEvent -> RfResult thread=owner read feature=widgets "What the tree-view's last action was about (call it while handling the action)."
+  in RfContext context ""
+  in RfNode tree ""
+  out RfTreeEvent* pEvent ""
+end
+
+fn rfTreeGetSelection -> RfResult thread=owner read feature=widgets "The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array."
+  in RfContext context ""
+  in RfNode tree ""
+  inout uint32_t* pCount ""
+  out uint32_t* pItems len=pCount optional ""
+end
+
+fn rfTreeGetMovedItems -> RfResult thread=owner read feature=widgets "The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom."
+  in RfContext context ""
+  in RfNode tree ""
+  inout uint32_t* pCount ""
+  out uint32_t* pItems len=pCount optional ""
+end
+
+fn rfTreeApplyMove -> RfResult thread=owner feature=widgets "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items)."
+  in RfContext context ""
+  in RfNode tree ""
+end
+
 fn rfCreateWindow -> RfResult thread=owner "Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing."
   in RfApp app ""
   in const RfWindowCreateInfo* pCreateInfo ""

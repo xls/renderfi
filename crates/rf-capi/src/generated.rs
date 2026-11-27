@@ -1426,6 +1426,57 @@ pub struct RfFileDialogInfo {
 /// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun.
 pub type RfFrameFn = Option<unsafe extern "C" fn(*mut c_void, RfApp) -> RfBool32>;
 
+/// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
+pub type RfTreeEventType = i32;
+/// No event yet.
+pub const RF_TREE_EVENT_NONE: RfTreeEventType = 0;
+/// The selection or the active item changed (rfTreeGetSelection).
+pub const RF_TREE_EVENT_SELECT: RfTreeEventType = 1;
+/// The user opened (on true) or closed item.
+pub const RF_TREE_EVENT_EXPAND: RfTreeEventType = 2;
+/// Enter or a double-click on item.
+pub const RF_TREE_EVENT_ACTIVATE: RfTreeEventType = 3;
+/// Toggle number index of item is now on.
+pub const RF_TREE_EVENT_TOGGLE: RfTreeEventType = 4;
+/// item has a new label.
+pub const RF_TREE_EVENT_RENAME: RfTreeEventType = 5;
+/// Items were dropped on target at position (rfTreeGetMovedItems). Nothing moved yet: rfTreeApplyMove.
+pub const RF_TREE_EVENT_MOVE: RfTreeEventType = 6;
+/// The lazy item was opened: add its children, then set its 'lazy' to false.
+pub const RF_TREE_EVENT_LOAD: RfTreeEventType = 7;
+/// A right-click on item (RF_TREE_NO_ITEM: on empty space).
+pub const RF_TREE_EVENT_CONTEXT_MENU: RfTreeEventType = 8;
+/// The user changed a widget in a template row of item.
+pub const RF_TREE_EVENT_EDIT: RfTreeEventType = 9;
+/// A click on column number index; on: descending. Nothing is sorted yet.
+pub const RF_TREE_EVENT_SORT: RfTreeEventType = 10;
+
+/// Where dropped items go, next to the target item.
+pub type RfTreeDropPosition = i32;
+/// Before the target, under the same parent.
+pub const RF_TREE_DROP_BEFORE: RfTreeDropPosition = 0;
+/// After the target, under the same parent.
+pub const RF_TREE_DROP_AFTER: RfTreeDropPosition = 1;
+/// Into the target, as its last children.
+pub const RF_TREE_DROP_INTO: RfTreeDropPosition = 2;
+
+/// The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTreeEvent {
+    pub r#type: RfTreeEventType,
+    /// The item the event is about.
+    pub item: u32,
+    /// RF_TREE_EVENT_MOVE: the item the others were dropped on.
+    pub target: u32,
+    /// RF_TREE_EVENT_MOVE: where.
+    pub position: RfTreeDropPosition,
+    /// The toggle (RF_TREE_EVENT_TOGGLE) or the column (RF_TREE_EVENT_SORT).
+    pub index: u32,
+    /// EXPAND: opened; TOGGLE: on; SORT: descending.
+    pub on: RfBool32,
+}
+
 /// How bad a diagnostic is.
 pub type RfCodeSeverity = i32;
 /// A red squiggle.
@@ -1722,6 +1773,14 @@ pub type PFN_rfCreateApp = unsafe extern "C" fn(*const RfAppCreateInfo, *mut RfA
 pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
 pub type PFN_rfEnableWidgets = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfTreeClear = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
+pub type PFN_rfTreeAddItem = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *mut u32) -> RfResult;
+pub type PFN_rfTreeRemoveItem = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
+pub type PFN_rfTreeSetItem = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const RfValue) -> RfResult;
+pub type PFN_rfTreeGetEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfTreeEvent) -> RfResult;
+pub type PFN_rfTreeGetSelection = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
+pub type PFN_rfTreeGetMovedItems = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
+pub type PFN_rfTreeApplyMove = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfCreateWindow = unsafe extern "C" fn(RfApp, *const RfWindowCreateInfo, *mut RfWindow) -> RfResult;
 pub type PFN_rfDestroyWindow = unsafe extern "C" fn(RfWindow);
 pub type PFN_rfGetWindowState = unsafe extern "C" fn(RfWindow, *mut RfWindowState) -> RfResult;
@@ -1821,6 +1880,62 @@ pub unsafe extern "C" fn rfEnableWidgets(_: RfContext) -> RfResult {
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDataGridSetColumnTemplate(_: RfContext, _: RfNode, _: u32, _: *const c_char, _: usize, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeClear(_: RfContext, _: RfNode, _: u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeAddItem(_: RfContext, _: RfNode, _: u32, _: *const c_char, _: usize, _: *mut u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeRemoveItem(_: RfContext, _: RfNode, _: u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeSetItem(_: RfContext, _: RfNode, _: u32, _: *const c_char, _: usize, _: *const RfValue) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeGetEvent(_: RfContext, _: RfNode, _: *mut RfTreeEvent) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeGetSelection(_: RfContext, _: RfNode, _: *mut u32, _: *mut u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeGetMovedItems(_: RfContext, _: RfNode, _: *mut u32, _: *mut u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeApplyMove(_: RfContext, _: RfNode) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -2094,6 +2209,14 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfDestroyApp = rfDestroyApp;
         const _: $crate::generated::PFN_rfEnableWidgets = rfEnableWidgets;
         const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
+        const _: $crate::generated::PFN_rfTreeClear = rfTreeClear;
+        const _: $crate::generated::PFN_rfTreeAddItem = rfTreeAddItem;
+        const _: $crate::generated::PFN_rfTreeRemoveItem = rfTreeRemoveItem;
+        const _: $crate::generated::PFN_rfTreeSetItem = rfTreeSetItem;
+        const _: $crate::generated::PFN_rfTreeGetEvent = rfTreeGetEvent;
+        const _: $crate::generated::PFN_rfTreeGetSelection = rfTreeGetSelection;
+        const _: $crate::generated::PFN_rfTreeGetMovedItems = rfTreeGetMovedItems;
+        const _: $crate::generated::PFN_rfTreeApplyMove = rfTreeApplyMove;
         const _: $crate::generated::PFN_rfCreateWindow = rfCreateWindow;
         const _: $crate::generated::PFN_rfDestroyWindow = rfDestroyWindow;
         const _: $crate::generated::PFN_rfGetWindowState = rfGetWindowState;
@@ -2310,6 +2433,14 @@ macro_rules! rf_proc_table {
             ("rfTraceName", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTraceName, unsafe extern "C" fn()>(rfTraceName) })),
             ("rfTraceSave", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTraceSave, unsafe extern "C" fn()>(rfTraceSave) })),
             ("rfTraceSetEnabled", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTraceSetEnabled, unsafe extern "C" fn()>(rfTraceSetEnabled) })),
+            ("rfTreeAddItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeAddItem, unsafe extern "C" fn()>(rfTreeAddItem) })),
+            ("rfTreeApplyMove", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeApplyMove, unsafe extern "C" fn()>(rfTreeApplyMove) })),
+            ("rfTreeClear", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeClear, unsafe extern "C" fn()>(rfTreeClear) })),
+            ("rfTreeGetEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeGetEvent, unsafe extern "C" fn()>(rfTreeGetEvent) })),
+            ("rfTreeGetMovedItems", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeGetMovedItems, unsafe extern "C" fn()>(rfTreeGetMovedItems) })),
+            ("rfTreeGetSelection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeGetSelection, unsafe extern "C" fn()>(rfTreeGetSelection) })),
+            ("rfTreeRemoveItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeRemoveItem, unsafe extern "C" fn()>(rfTreeRemoveItem) })),
+            ("rfTreeSetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeSetItem, unsafe extern "C" fn()>(rfTreeSetItem) })),
             ("rfUnloadDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnloadDocument, unsafe extern "C" fn()>(rfUnloadDocument) })),
             ("rfUpdate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUpdate, unsafe extern "C" fn()>(rfUpdate) })),
             ("rfWakeApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWakeApp, unsafe extern "C" fn()>(rfWakeApp) })),
@@ -2488,6 +2619,14 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfDestroyApp", "owner"),
     ("rfEnableWidgets", "owner"),
     ("rfDataGridSetColumnTemplate", "owner"),
+    ("rfTreeClear", "owner"),
+    ("rfTreeAddItem", "owner"),
+    ("rfTreeRemoveItem", "owner"),
+    ("rfTreeSetItem", "owner"),
+    ("rfTreeGetEvent", "owner"),
+    ("rfTreeGetSelection", "owner"),
+    ("rfTreeGetMovedItems", "owner"),
+    ("rfTreeApplyMove", "owner"),
     ("rfCreateWindow", "owner"),
     ("rfDestroyWindow", "owner"),
     ("rfGetWindowState", "owner"),
@@ -2926,6 +3065,13 @@ const _: () = {
     assert!(offset_of!(RfFileDialogInfo, nameLength) == 88);
     assert!(offset_of!(RfFileDialogInfo, acceptLabel) == 96);
     assert!(offset_of!(RfFileDialogInfo, acceptLabelLength) == 104);
+    assert!(size_of::<RfTreeEvent>() == 24 && align_of::<RfTreeEvent>() == 4);
+    assert!(offset_of!(RfTreeEvent, r#type) == 0);
+    assert!(offset_of!(RfTreeEvent, item) == 4);
+    assert!(offset_of!(RfTreeEvent, target) == 8);
+    assert!(offset_of!(RfTreeEvent, position) == 12);
+    assert!(offset_of!(RfTreeEvent, index) == 16);
+    assert!(offset_of!(RfTreeEvent, on) == 20);
     assert!(size_of::<RfCodePosition>() == 8 && align_of::<RfCodePosition>() == 4);
     assert!(offset_of!(RfCodePosition, line) == 0);
     assert!(offset_of!(RfCodePosition, column) == 4);

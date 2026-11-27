@@ -91,6 +91,9 @@ struct Run {
     trees: [NodeId; 2],
     skin: Skin,
     filter: String,
+    /// Items were opened or closed under the filter: that state is the
+    /// view's own (not in the model), so a new UI cannot have it.
+    view_only: bool,
     kept: Surface,
     damage: Vec<PixelRect>,
 }
@@ -115,7 +118,7 @@ impl Run {
             t.app.set_tree_model(&mut t.ui, tree, m).unwrap();
         }
         t.frame();
-        Run { t, trees, skin: Skin::default(), filter: String::new(), kept: Surface::new(SIZE.0 as u32, SIZE.1 as u32), damage: Vec::new() }
+        Run { t, trees, skin: Skin::default(), filter: String::new(), view_only: false, kept: Surface::new(SIZE.0 as u32, SIZE.1 as u32), damage: Vec::new() }
     }
 
     /// The rows on screen of a tree: (item, row node).
@@ -157,6 +160,7 @@ impl Run {
     fn step(&mut self, rng: &mut Rng) -> String {
         let tree = self.trees[rng.below(2)];
         let what = rng.below(20);
+        self.view_only |= !self.filter.is_empty() && what < 8;
         let mut actions = Vec::new();
         let done = match what {
             // a twirl or a row
@@ -195,6 +199,7 @@ impl Run {
             }
             10 => {
                 self.filter = ["", "", "1", "Fold", "file 2", "zzz"][rng.below(6)].to_string();
+                self.view_only = false;
                 for tr in self.trees {
                     self.t.ui.set(tr, "filter", self.filter.as_str()).unwrap();
                 }
@@ -329,6 +334,7 @@ fn run(seed: u64, steps: usize) {
             panic!("seed {seed}, step {n}: {e}\nsteps: {log:?}");
         }
         if n % 6 == 5
+            && !r.view_only
             && let Err(e) = r.check_fresh()
         {
             panic!("seed {seed}, step {n}: {e}\nsteps: {log:?}");
@@ -338,7 +344,7 @@ fn run(seed: u64, steps: usize) {
 
 #[test]
 fn pictures_match_a_new_ui_after_random_runs() {
-    for seed in 1..=6 {
-        run(seed, 60);
+    for seed in 1..=16 {
+        run(seed, 80);
     }
 }

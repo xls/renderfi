@@ -124,13 +124,20 @@ fn a_toggle_after_a_scroll_and_under_a_filter_slides() {
     t.click_with((r.x + 10.0, r.y + 10.0), PointerButton::Primary, Modifiers::default());
     let ys = frames(&mut t, 30, |t| y(t, tree, c).unwrap());
     assert!(ys.iter().any(|&v| v > top + 1.0 && v < top + 59.0), "C slides after a scroll: {ys:?}");
-    // and closing it at the end of the view: the rows come down smoothly
-    // while the view gets shorter (no jump when the scroll position clamps)
-    let before = y(&t, tree, b).unwrap();
+    // and closing it at the very end of the view
+    frames(&mut t, 40, |_| ());
+    t.ui.set_scroll_offset(tree, 0.0, 1.0e6);
+    t.update();
+    let (before, c_at) = (y(&t, tree, b).unwrap(), y(&t, tree, c).unwrap());
     let r = t.ui.screen_rect(t.app.tree_row(tree, b).unwrap()).unwrap();
-    t.click_with((r.x + 10.0, r.y + 10.0), PointerButton::Primary, Modifiers::default());
-    let ys = frames(&mut t, 30, |t| y(t, tree, b).unwrap());
-    assert_smooth(&ys, before, before + 60.0, 15.0, "B as the view shrinks at its end");
+    // (a press and a release: `click_with` moves the clock)
+    t.mouse_down((r.x + 10.0, r.y + 10.0));
+    t.mouse_up((r.x + 10.0, r.y + 10.0));
+    let ys = frames(&mut t, 30, |t| (y(t, tree, b).unwrap(), y(t, tree, c).unwrap()));
+    // the view gets shorter with the gap: it scrolls back as the gap shuts
+    // (B comes down, C stays), no jump when the scroll position must clamp
+    assert!(ys.iter().all(|v| (v.1 - c_at).abs() < 0.5), "C stays: {ys:?}");
+    assert_smooth(&ys.iter().map(|v| v.0).collect::<Vec<_>>(), before, before + 60.0, 30.0, "B at the end of the view");
     // under a filter an item the user closes stays closed when the model changes
     t.ui.set(tree, "filter", "A1").unwrap();
     t.update();
@@ -184,9 +191,9 @@ fn lazy_items_show_a_loading_row_and_ask_once() {
     let log = t.take_log();
     assert!(log.iter().any(|a| &*a.name == "load" && a.payload == Value::Int(disk.0 as i64)), "{log:?}");
     assert_eq!(t.app.tree_visible(tree).len(), 2, "a loading row is not an item");
+    frames(&mut t, 30, |_| ());
     let loading = t.ui.find_by_class("loading");
     assert_eq!(loading.len(), 1);
-    frames(&mut t, 10, |_| ());
     assert!(t.take_log().iter().all(|a| &*a.name != "load"), "asked once");
     // Down skips the loading row
     t.key(Key::Down);
@@ -279,4 +286,43 @@ fn of_type(t: &Test, ty: &str) -> Vec<NodeId> {
         stack.extend(node.children.iter().copied());
     }
     out
+}
+
+/// A pooled row that gets an item whose field a property cannot take (a
+/// text for a check box) shows the property's default, not the value of
+/// the item it showed before.
+#[test]
+fn a_field_a_widget_cannot_take_does_not_keep_the_last_rows_value() {
+    let markup = r#"
+<box id="root" style="padding: 10">
+  <tree-view id="tree" style="width: 300; height: 100" row-height="20">
+    <tree-template><tree-label/><checkbox checked={item.on}/><image src={item.thumb} style="width: 16; height: 16"/></tree-template>
+  </tree-view>
+</box>"#;
+    let mut t = Test::open(markup);
+    let tree = t.by_id("tree");
+    let mut m = TreeModel::new();
+    let ids: Vec<ItemId> = (0..200).map(|i| m.add(None, format!("Item {i}"))).collect();
+    for (i, &id) in ids.iter().enumerate() {
+        if i % 2 == 0 {
+            m.set_field(id, "on", true);
+            m.set_field(id, "thumb", "pic");
+        } else {
+            m.set_field(id, "on", "maybe");
+        }
+    }
+    t.app.set_tree_model(&mut t.ui, tree, m).unwrap();
+    t.update();
+    for y in [400.0, 1220.0, 20.0, 2000.0] {
+        t.ui.set_scroll_offset(tree, 0.0, y);
+        t.update();
+        for (i, &id) in ids.iter().enumerate() {
+            let Some(row) = t.app.tree_row(tree, id) else { continue };
+            let kids = t.ui.context().node(row).unwrap().children.clone();
+            let checked = rf_widgets::check::checked(&t.ui, kids[1]);
+            let src = t.ui.get(kids[2], "src").unwrap();
+            assert_eq!(checked, i % 2 == 0, "item {i} at {y}");
+            assert_eq!(src.as_str().unwrap_or(""), if i % 2 == 0 { "pic" } else { "" }, "item {i} at {y}");
+        }
+    }
 }

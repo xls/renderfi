@@ -943,8 +943,6 @@ impl TreeView {
             self.dirty = true;
         }
         if self.dirty {
-            // (a new skin may have changed the row height)
-            self.metrics.0 = self.row_height(ui, tn);
             self.flatten();
         }
         self.refresh(ui, tn)
@@ -981,8 +979,8 @@ impl TreeView {
         self.clock = now;
         let geo = if sliding { self.geometry(now, rh) } else { Geo::default() };
         let count = self.rows.len();
-        // while a closing gap shuts the body shrinks with it: a view
-        // scrolled to the end follows it down without a jump
+        // while a closing gap shuts, the body is as tall as the rows are
+        // drawn: at the end of the view it scrolls back with the gap
         let height = count as f32 * rh + geo.extra();
         if height != self.body_h {
             self.body_h = height;
@@ -990,6 +988,16 @@ impl TreeView {
         }
         self.scroll_into_view(ui, rh);
         self.view_h = ui.layout(self.node).map_or(0.0, |l| l.rect.height);
+        // fewer rows (a filter, a collapse, a closing gap that shuts): the
+        // view may not be scrolled past them (the layout learns the new
+        // height only at the next update)
+        let (sx, sy) = ui.scroll_offset(self.node);
+        if let (Some(view), Some(body)) = (ui.layout(self.node), ui.layout(self.body)) {
+            let most = (view.content_size.1 + (height - body.rect.height) - view.rect.height).max(0.0);
+            if sy > most {
+                ui.set_scroll_offset(self.node, sx, most);
+            }
+        }
         let sy = ui.scroll_offset(self.node).1;
         if sy != self.scroll_seen {
             self.scroll_seen = sy;
@@ -1008,6 +1016,13 @@ impl TreeView {
         }
         self.stale = false;
         self.window = (first, last);
+        // lazy items whose loading rows are in view ask for their children
+        // (once per opening; while a slide runs too, under its gap)
+        for v in &self.rows[first..last] {
+            if v.loading && self.asked.insert(v.id) {
+                self.loads.push(v.id);
+            }
+        }
         self.was_sliding = sliding;
         let toggles = self.model.toggles.len();
         let builtin = self.templates.len();
@@ -1113,7 +1128,12 @@ impl TreeView {
     /// built-in row).
     fn add_slot(&mut self, ui: &mut Ui, tn: &TreeNames, kind: usize) -> Result<(), Error> {
         let slot = match self.templates.get(kind) {
-            Some(&(_, t)) => template_slot(ui, tn, self.node, self.body, t, kind, self.slots.len())?,
+            Some(&(_, t)) => {
+                let slot = template_slot(ui, tn, self.node, self.body, t, kind, self.slots.len())?;
+                // its widgets get their parts now, also those with no binding
+                self.touched.push((slot.row, false));
+                slot
+            }
             None => new_slot(ui, self.body, kind, self.model.toggles.len())?,
         };
         size_cells(ui, &slot, &self.columns)?;
@@ -1126,10 +1146,6 @@ impl TreeView {
     #[allow(clippy::too_many_arguments)]
     fn fill(&mut self, ui: &mut Ui, tn: &TreeNames, si: usize, index: usize, vis: Vis, ghost: bool, rh: f32) -> Result<bool, Error> {
         let Vis { id, depth, loading } = vis;
-        if loading && !ghost && self.asked.insert(id) {
-            // a lazy item's loading row came on screen: ask for the children
-            self.loads.push(id);
-        }
         let item = self.model.item(id);
         let open = !loading && self.is_open(id);
         let leaf = loading || !self.has_children(id);

@@ -1082,6 +1082,36 @@ class RfFileDialogInfo(ctypes.Structure):
             self.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO
 
 RfFrameFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfApp)
+RfTreeEventType = ctypes.c_int32
+RF_TREE_EVENT_NONE = 0
+RF_TREE_EVENT_SELECT = 1
+RF_TREE_EVENT_EXPAND = 2
+RF_TREE_EVENT_ACTIVATE = 3
+RF_TREE_EVENT_TOGGLE = 4
+RF_TREE_EVENT_RENAME = 5
+RF_TREE_EVENT_MOVE = 6
+RF_TREE_EVENT_LOAD = 7
+RF_TREE_EVENT_CONTEXT_MENU = 8
+RF_TREE_EVENT_EDIT = 9
+RF_TREE_EVENT_SORT = 10
+
+RfTreeDropPosition = ctypes.c_int32
+RF_TREE_DROP_BEFORE = 0
+RF_TREE_DROP_AFTER = 1
+RF_TREE_DROP_INTO = 2
+
+
+class RfTreeEvent(ctypes.Structure):
+    """The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none."""
+    _fields_ = [
+        ("type", RfTreeEventType),
+        ("item", ctypes.c_uint32),
+        ("target", ctypes.c_uint32),
+        ("position", RfTreeDropPosition),
+        ("index", ctypes.c_uint32),
+        ("on", RfBool32),
+    ]
+
 RfCodeSeverity = ctypes.c_int32
 RF_CODE_SEVERITY_ERROR = 0
 RF_CODE_SEVERITY_WARNING = 1
@@ -1355,6 +1385,14 @@ _SIGNATURES = {
     "rfDestroyApp": (None, [RfApp]),
     "rfEnableWidgets": (RfResult, [RfContext]),
     "rfDataGridSetColumnTemplate": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfTreeClear": (RfResult, [RfContext, RfNode, ctypes.c_uint32]),
+    "rfTreeAddItem": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32)]),
+    "rfTreeRemoveItem": (RfResult, [RfContext, RfNode, ctypes.c_uint32]),
+    "rfTreeSetItem": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
+    "rfTreeGetEvent": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfTreeEvent)]),
+    "rfTreeGetSelection": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
+    "rfTreeGetMovedItems": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
+    "rfTreeApplyMove": (RfResult, [RfContext, RfNode]),
     "rfCreateWindow": (RfResult, [RfApp, ctypes.POINTER(RfWindowCreateInfo), ctypes.POINTER(RfWindow)]),
     "rfDestroyWindow": (None, [RfWindow]),
     "rfGetWindowState": (RfResult, [RfWindow, ctypes.POINTER(RfWindowState)]),

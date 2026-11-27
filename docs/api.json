@@ -1635,6 +1635,79 @@
       {"name": "props", "type": "const char*", "dir": "in", "len": "propsLength", "optional": true, "doc": "Where the props come from."},
       {"name": "propsLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "enum", "name": "RfTreeEventType", "type": "int32_t", "doc": "What happened in a tree-view, for the action it just sent (rfTreeGetEvent).", "values": [
+      {"name": "RF_TREE_EVENT_NONE", "value": 0, "doc": "No event yet."},
+      {"name": "RF_TREE_EVENT_SELECT", "value": 1, "doc": "The selection or the active item changed (rfTreeGetSelection)."},
+      {"name": "RF_TREE_EVENT_EXPAND", "value": 2, "doc": "The user opened (on true) or closed item."},
+      {"name": "RF_TREE_EVENT_ACTIVATE", "value": 3, "doc": "Enter or a double-click on item."},
+      {"name": "RF_TREE_EVENT_TOGGLE", "value": 4, "doc": "Toggle number index of item is now on."},
+      {"name": "RF_TREE_EVENT_RENAME", "value": 5, "doc": "item has a new label."},
+      {"name": "RF_TREE_EVENT_MOVE", "value": 6, "doc": "Items were dropped on target at position (rfTreeGetMovedItems). Nothing moved yet: rfTreeApplyMove."},
+      {"name": "RF_TREE_EVENT_LOAD", "value": 7, "doc": "The lazy item was opened: add its children, then set its 'lazy' to false."},
+      {"name": "RF_TREE_EVENT_CONTEXT_MENU", "value": 8, "doc": "A right-click on item (RF_TREE_NO_ITEM: on empty space)."},
+      {"name": "RF_TREE_EVENT_EDIT", "value": 9, "doc": "The user changed a widget in a template row of item."},
+      {"name": "RF_TREE_EVENT_SORT", "value": 10, "doc": "A click on column number index; on: descending. Nothing is sorted yet."}
+    ]},
+    {"kind": "enum", "name": "RfTreeDropPosition", "type": "int32_t", "doc": "Where dropped items go, next to the target item.", "values": [
+      {"name": "RF_TREE_DROP_BEFORE", "value": 0, "doc": "Before the target, under the same parent."},
+      {"name": "RF_TREE_DROP_AFTER", "value": 1, "doc": "After the target, under the same parent."},
+      {"name": "RF_TREE_DROP_INTO", "value": 2, "doc": "Into the target, as its last children."}
+    ]},
+    {"kind": "struct", "name": "RfTreeEvent", "sType": null, "doc": "The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none.", "fields": [
+      {"name": "type", "type": "RfTreeEventType", "array": null, "len": null, "doc": ""},
+      {"name": "item", "type": "uint32_t", "array": null, "len": null, "doc": "The item the event is about."},
+      {"name": "target", "type": "uint32_t", "array": null, "len": null, "doc": "RF_TREE_EVENT_MOVE: the item the others were dropped on."},
+      {"name": "position", "type": "RfTreeDropPosition", "array": null, "len": null, "doc": "RF_TREE_EVENT_MOVE: where."},
+      {"name": "index", "type": "uint32_t", "array": null, "len": null, "doc": "The toggle (RF_TREE_EVENT_TOGGLE) or the column (RF_TREE_EVENT_SORT)."},
+      {"name": "on", "type": "RfBool32", "array": null, "len": null, "doc": "EXPAND: opened; TOGGLE: on; SORT: descending."}
+    ]},
+    {"kind": "function", "name": "rfTreeClear", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": "A tree-view node."},
+      {"name": "toggleCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "0 to 2."}
+    ]},
+    {"kind": "function", "name": "rfTreeAddItem", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "parent", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "label", "type": "const char*", "dir": "in", "len": "labelLength", "optional": false, "doc": ""},
+      {"name": "labelLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pItem", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "doc": "The new item's id. It stays valid until the item is removed."}
+    ]},
+    {"kind": "function", "name": "rfTreeRemoveItem", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Remove an item of a tree-view and everything inside it.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "item", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTreeSetItem", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "item", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": "String data is copied."}
+    ]},
+    {"kind": "function", "name": "rfTreeGetEvent", "returns": "RfResult", "thread": "owner", "read": true, "feature": "widgets", "doc": "What the tree-view's last action was about (call it while handling the action).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pEvent", "type": "RfTreeEvent*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTreeGetSelection", "returns": "RfResult", "thread": "owner", "read": true, "feature": "widgets", "doc": "The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pItems", "type": "uint32_t*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTreeGetMovedItems", "returns": "RfResult", "thread": "owner", "read": true, "feature": "widgets", "doc": "The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pItems", "type": "uint32_t*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTreeApplyMove", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfCreateWindow", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCreateInfo", "type": "const RfWindowCreateInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
