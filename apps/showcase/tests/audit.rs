@@ -77,8 +77,8 @@ impl Watch {
                 let dir = out_dir().join("stale");
                 let _ = std::fs::create_dir_all(&dir);
                 let n = self.problems.len();
-                let _ = full.write_png(&dir.join(format!("{n}-kept.png")));
-                let _ = fresh.write_png(&dir.join(format!("{n}-fresh.png")));
+                let _ = full.save(&dir.join(format!("{n}-kept.png")));
+                let _ = fresh.save(&dir.join(format!("{n}-fresh.png")));
             }
         }
     }
@@ -125,7 +125,7 @@ impl Sheet {
 
     fn add(&mut self, s: &Surface) {
         if let Some(name) = &self.full {
-            let _ = s.write_png(&out_dir().join(format!("{name}-{}.png", self.n)));
+            let _ = s.save(&out_dir().join(format!("{name}-{}.png", self.n)));
         }
         let (w, h) = (self.cell.0 / 2, self.cell.1 / 2);
         let (cx, cy) = ((self.n % self.cols) * (w + 1), (self.n / self.cols) * (h + 1));
@@ -240,7 +240,7 @@ fn audit() {
             t.frame();
             let dir = out_dir();
             let _ = std::fs::create_dir_all(&dir);
-            sheet.surface.write_png(&dir.join(format!("{name}.png"))).unwrap();
+            sheet.surface.save(&dir.join(format!("{name}.png"))).unwrap();
             let problems: Vec<String> = t.app.0.problems().to_vec();
             report.push(format!("{name}: {} frames; problems {problems:?}", watch.frames));
             for p in watch.problems.iter().take(8) {

@@ -410,5 +410,5 @@ The test `display_frames_wake_the_loop_without_input` (in `crates/rf-platform/sr
 1. Print `ui.take_warnings()` and `ui.take_errors()` every frame while you build.
 2. `println!("{}", ui.dump_tree())` and look at the rects. A node of `0x0` or `Nx0` explains most "it is not there" problems.
 3. `println!("{}", ui.dump_accessibility())` shows which nodes take input and what they are called.
-4. Make the smallest markup that shows the problem and load it with `Ui::new()` and `render_to_png`.
+4. Make the smallest markup that shows the problem and load it with `Ui::new()` and `render_to_image`.
 5. Compare with a recipe in [the cookbook](cookbook.md). They are tested and render without warnings.

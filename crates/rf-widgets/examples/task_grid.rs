@@ -189,7 +189,7 @@ fn main() {
     let done = datagrid::source::<Tasks, _>(&mut ui, grid, |s| s.cell(500_003, 1)).unwrap();
     println!("row 500,004 done: was {was:?}, is {done:?}");
 
-    ui.render_to_png("out/task-grid.png".as_ref(), W as u32, H as u32, 1.0).unwrap();
+    ui.render_to_image("out/task-grid.png", &renderfi::ImageOptions::new(W as u32, H as u32)).unwrap();
 
     // the same flings with the grid's own paint in every column, to compare
     datagrid::set_column_template(&mut ui, grid, 1, None);

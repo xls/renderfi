@@ -56,6 +56,12 @@ do {
         print("\(try ui.getText(node)) at y \(try ui.getNodeBox(node).borderBox.y), row object: \(row?.title ?? "none")")
     }
 
+    // a picture without a window: the struct's init takes keyword arguments
+    // with defaults, sets sType, and copies the path for the call
+    try ui.renderToImage(RenderToImageInfo(path: "out/swift_demo.png", width: 480, height: 360))
+    let jpeg = try ui.renderToImage(RenderToImageInfo(format: .jpeg, quality: 85, width: 480, height: 360))
+    print("wrote out/swift_demo.png and a JPEG of \(jpeg.count) bytes in memory")
+
     let window = try app.window(ui, title: "renderfi from Swift", width: 480, height: 360)
     print("window open, drawn by the \(try window.getState().gpu != 0 ? "GPU" : "CPU")")
 

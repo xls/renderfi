@@ -207,7 +207,7 @@ impl Harness {
 
     pub fn png(&mut self, path: &str) {
         self.settle();
-        self.ui.render_to_png(path.as_ref(), self.size.0 as u32, self.size.1 as u32, 1.0).unwrap();
+        self.ui.render_to_image(&path, &renderfi::ImageOptions::new(self.size.0 as u32, self.size.1 as u32)).unwrap();
         for w in self.ui.take_warnings() {
             eprintln!("{path}: {w}");
         }

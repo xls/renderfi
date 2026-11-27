@@ -28,8 +28,12 @@ int main() {
     ui.update(560, 180);
     std::string_view tree = ui.dumpAccessibility();
     std::printf("%.*s", (int)tree.size(), tree.data());
+    // a C++ struct for RfRenderToImageInfo: sType is set, the rest is zero,
+    // the path is a std::string_view; the format comes from the extension
     const char* out = "out/hello_cpp.png";
-    RfRenderToPngInfo png{RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, nullptr, out, std::char_traits<char>::length(out), 560, 180, 1.0f};
-    ui.renderToPng(&png);
+    ui.renderToImage({.path = out, .width = 560, .height = 180});
     std::printf("wrote %s\n", out);
+    // the same picture as JPEG bytes in memory
+    rf::Bytes jpeg = ui.renderToImage({.format = RF_IMAGE_FORMAT_JPEG, .quality = 85, .width = 560, .height = 180});
+    std::printf("a JPEG of %zu bytes\n", jpeg.size);
 }

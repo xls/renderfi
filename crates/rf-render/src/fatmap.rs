@@ -9,8 +9,6 @@ use crate::{Cmd, DisplayList, Fill, FillRule, GlyphInstance, LineCap, LineJoin, 
 use fatmap_sys as fm;
 use rf_text::{FontCollection, OutlineSink};
 use std::collections::HashMap;
-use std::ffi::CString;
-use std::path::Path;
 
 /// An owned ARGB32 (premultiplied) pixel buffer.
 pub struct Surface {
@@ -111,26 +109,6 @@ impl Surface {
     /// FNV-1a over the pixels: a cheap fingerprint for golden tests.
     pub fn hash(&self) -> u64 {
         crate::hash_rows(self.rows())
-    }
-    pub fn write_png(&self, path: &Path) -> std::io::Result<()> {
-        let c = CString::new(path.to_string_lossy().as_bytes())
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
-        if unsafe { fm::fm_surface_write_png(self.raw, c.as_ptr()) } == 1 {
-            Ok(())
-        } else {
-            Err(std::io::Error::other("fm_surface_write_png failed"))
-        }
-    }
-
-    /// The surface as the bytes of a PNG file. fatmap writes PNG files, so
-    /// this goes through a file in the temp directory.
-    pub fn png_bytes(&self) -> std::io::Result<Vec<u8>> {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!("rf-png-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let result = self.write_png(&path).and_then(|_| std::fs::read(&path));
-        let _ = std::fs::remove_file(&path);
-        result
     }
     /// All pixels, writable (premultiplied 0xAARRGGBB), and the row stride in
     /// pixels. GPU backends copy their read-back image into this.

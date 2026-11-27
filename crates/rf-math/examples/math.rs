@@ -259,7 +259,7 @@ pub fn guide() -> (String, Option<Clip>, (f32, f32, f32, usize)) {
     ui.set_root(root).unwrap();
     ui.update(640.0, 240.0);
     std::fs::create_dir_all("out/guide").ok();
-    ui.render_to_png("out/guide/math.png".as_ref(), 640, 240, 1.0).expect("png");
+    ui.render_to_image("out/guide/math.png", &renderfi::ImageOptions::new(640, 240)).expect("png");
     assert!(ui.take_warnings().is_empty());
     let spoken = set_radius_formula(&mut ui, r"A = \frac{\pi d^2}{4}");
     // a press on the formula selects it
@@ -278,7 +278,7 @@ fn main() {
     for theme in ["dark", "light"] {
         let mut ui = sheet_ui(theme);
         let path = format!("out/math-{theme}.png");
-        ui.render_to_png(path.as_ref(), SHEET_SIZE.0 as u32, SHEET_SIZE.1 as u32, 1.0).unwrap();
+        ui.render_to_image(&path, &renderfi::ImageOptions::new(SHEET_SIZE.0 as u32, SHEET_SIZE.1 as u32)).unwrap();
         for w in ui.take_warnings() {
             eprintln!("warning: {w}");
         }

@@ -31,7 +31,7 @@ fn main() {
 
 fn shot(ui: &mut Ui, path: &str) {
     let (w, h) = demo::SIZE;
-    ui.render_to_png(path.as_ref(), w as u32, h as u32, 1.0).unwrap();
+    ui.render_to_image(&path, &renderfi::ImageOptions::new(w as u32, h as u32)).unwrap();
     for warning in ui.take_warnings() {
         eprintln!("{path}: {warning}");
     }

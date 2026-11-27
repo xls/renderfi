@@ -13,7 +13,8 @@
  * It works with the slimmest library too (no widgets, no tools):
  *   cargo build --release -p rf-capi --no-default-features --features default-fonts,animations
  * RF_AUTOCLOSE_MS=3000 closes it; RF_PLATFORM=headless runs it without a screen;
- * out/game_hud_c --png out/game_hud_c.png saves one picture and ends.
+ * out/game_hud_c --image out/game_hud_c.png saves one picture (any format
+ * rfRenderToImage knows: .png, .jpg, .bmp) and ends.
  *
  * Keys: Escape pauses (Up, Down and Enter work the menu), Q E R use the
  * abilities, Space fires. To stay short, the C version drives the shield,
@@ -375,14 +376,14 @@ int main(int argc, char** argv) {
 
     Game g;
     new_game(&g);
-    /* `game_hud_c --png FILE`: play 3 seconds on the CPU and save a picture */
-    if (argc == 3 && strcmp(argv[1], "--png") == 0) {
+    /* `game_hud_c --image FILE`: play 3 seconds on the CPU and save a picture */
+    if (argc == 3 && strcmp(argv[1], "--image") == 0) {
         for (int i = 0; i < 180; i++) tick(&g);
         g.since_used[1] = 2.0;
         draw_scene(ctx, 1280, 720, g.time);
         update_hud(ctx, &hud, &g);
-        RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, argv[2], strlen(argv[2]), 1280, 720, 1.0f };
-        CHECK(rfRenderToPng(ctx, &ri));
+        RfRenderToImageInfo ri = { .sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, .path = argv[2], .pathLength = strlen(argv[2]), .width = 1280, .height = 720 };
+        CHECK(rfRenderToImage(ctx, &ri, NULL, NULL));
         rfDestroyContext(ctx);
         rfDestroyApp(app);
         return 0;

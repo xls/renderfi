@@ -48,12 +48,10 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
 static int click(rf::Context& ui, RfNode node, std::string_view expect) {
     ui.update(480, 300);  // input needs a layout
     RfRect r = ui.getLayout(node);  // out parameters became return values
-    RfInputEvent e = rf::init<RfInputEvent>();
-    e.x = r.x + r.width / 2;
-    e.y = r.y + r.height / 2;
-    e.type = RF_INPUT_POINTER_MOVE; ui.input(&e);
-    e.type = RF_INPUT_POINTER_DOWN; e.button = 0; ui.input(&e);
-    e.type = RF_INPUT_POINTER_UP; ui.input(&e);
+    float x = r.x + r.width / 2, y = r.y + r.height / 2;
+    ui.input({.type = RF_INPUT_POINTER_MOVE, .x = x, .y = y});
+    ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = 0});
+    ui.input({.type = RF_INPUT_POINTER_UP, .x = x, .y = y});
 
     int found = 0;
     for (;;) {
@@ -143,8 +141,7 @@ int main() {
         if (read_tree(ui) != 2) { std::fprintf(stderr, "expected 2 rows\n"); return 1; }
         add_from_thread(ui, root);
         const char* out = "out/guide_cpp.png";
-        RfRenderToPngInfo png{RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, nullptr, out, std::strlen(out), 480, 300, 1.0f};
-        ui.renderToPng(&png);
+        ui.renderToImage({.path = out, .width = 480, .height = 300});
         std::printf("wrote %s\n", out);
         traced_frames(ui, "out/guide_cpp_trace.json");
         std::printf("wrote out/guide_cpp_trace.json\n");

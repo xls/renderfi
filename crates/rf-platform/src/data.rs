@@ -119,7 +119,7 @@ impl MimeData {
         self.with(mime::HTML, html)
     }
 
-    /// A PNG file in memory (see `rf_app::encode_png`).
+    /// A PNG file in memory (see `rf_app::encode_image`).
     pub fn with_png(self, png: Vec<u8>) -> MimeData {
         self.with(mime::PNG, png)
     }

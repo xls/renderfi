@@ -7,6 +7,30 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
+class _Struct(ctypes.Structure):
+    # A C struct. Fields left out are zero; an extensible struct gets its
+    # sType; a str for a string field sets the pointer and the length.
+    _stype_ = None
+    _strings_ = ()
+
+    def __init__(self, *args, **kwargs):
+        strings = {k: kwargs.pop(k) for k in list(kwargs) if k in self._strings_ and isinstance(kwargs[k], str)}
+        super().__init__(*args, **kwargs)
+        if self._stype_ is not None and not args and "sType" not in kwargs:
+            self.sType = self._stype_
+        for k, v in strings.items():
+            setattr(self, k, v)
+
+    def _set_field(self, name, value):
+        if name in self._strings_ and isinstance(value, str):
+            b = value.encode("utf-8")
+            # the struct keeps the bytes alive: the pointer stays valid
+            object.__setattr__(self, "_keep_" + name, b)
+            ctypes.Structure.__setattr__(self, name, ctypes.cast(ctypes.c_char_p(b), ctypes.POINTER(ctypes.c_char)))
+            ctypes.Structure.__setattr__(self, name + "Length", len(b))
+        else:
+            ctypes.Structure.__setattr__(self, name, value)
+
 RF_HEADER_VERSION = (0 << 22) | (1 << 12) | 0
 
 def RF_MAKE_VERSION(major, minor, patch):
@@ -52,7 +76,7 @@ RfStructureType = ctypes.c_int32
 RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO = 1
 RF_STRUCTURE_TYPE_TYPE_INFO = 2
 RF_STRUCTURE_TYPE_PROPERTY_INFO = 3
-RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4
+RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO = 4
 RF_STRUCTURE_TYPE_TYPE_CREATE_INFO = 5
 RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO = 6
 RF_STRUCTURE_TYPE_INPUT_EVENT = 7
@@ -222,7 +246,7 @@ RF_PROPERTY_ANIMATABLE_BIT = 8
 RF_PROPERTY_READ_ONLY_BIT = 16
 
 
-class RfValue(ctypes.Structure):
+class RfValue(_Struct):
     """A tagged value. Deliberately not a union so every FFI can bind it."""
     _fields_ = [
         ("type", RfValueType),
@@ -232,6 +256,8 @@ class RfValue(ctypes.Structure):
         ("string", ctypes.POINTER(ctypes.c_char)),
         ("stringLength", ctypes.c_size_t),
     ]
+    _strings_ = ("string",)
+    __setattr__ = _Struct._set_field
 
 RfDrawVerb = ctypes.c_int32
 RF_DRAW_VERB_MOVE_TO = 0
@@ -244,7 +270,7 @@ RF_DRAW_VERB_STROKE = 6
 RF_DRAW_VERB_FILL_RECT = 7
 
 
-class RfDrawCommand(ctypes.Structure):
+class RfDrawCommand(_Struct):
     """One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box."""
     _fields_ = [
         ("verb", RfDrawVerb),
@@ -253,7 +279,7 @@ class RfDrawCommand(ctypes.Structure):
     ]
 
 
-class RfChildPlacement(ctypes.Structure):
+class RfChildPlacement(_Struct):
     """How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild)."""
     _fields_ = [
         ("transform", ctypes.c_float * 16),
@@ -267,7 +293,7 @@ RF_CHILD_SPACE_ANIMATING_BIT = 4
 RF_CHILD_SPACE_ORIGIN_BIT = 8
 
 
-class RfChildSpace(ctypes.Structure):
+class RfChildSpace(_Struct):
     """How the placed children of a native widget are drawn together (rfChildrenSetSpace, rfWidgetSetChildSpace)."""
     _fields_ = [
         ("perspective", ctypes.c_float),
@@ -277,7 +303,7 @@ class RfChildSpace(ctypes.Structure):
     ]
 
 
-class RfRect(ctypes.Structure):
+class RfRect(_Struct):
     """Axis aligned rectangle in logical pixels."""
     _fields_ = [
         ("x", ctypes.c_float),
@@ -287,7 +313,7 @@ class RfRect(ctypes.Structure):
     ]
 
 
-class RfSize(ctypes.Structure):
+class RfSize(_Struct):
     """A width and a height in logical pixels."""
     _fields_ = [
         ("width", ctypes.c_float),
@@ -300,7 +326,7 @@ RF_POINTER_KIND_PEN = 1
 RF_POINTER_KIND_TOUCH = 2
 
 
-class RfInputEvent(ctypes.Structure):
+class RfInputEvent(_Struct):
     """One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -325,14 +351,12 @@ class RfInputEvent(ctypes.Structure):
         ("data", ctypes.c_void_p),
         ("dataLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_INPUT_EVENT
+    _stype_ = RF_STRUCTURE_TYPE_INPUT_EVENT
+    _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
 
 
-class RfScrollToInfo(ctypes.Structure):
+class RfScrollToInfo(_Struct):
     """Where rfScrollTo scrolls a scroll container."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -343,14 +367,10 @@ class RfScrollToInfo(ctypes.Structure):
         ("setY", RfBool32),
         ("behavior", RfScrollBehavior),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO
+    _stype_ = RF_STRUCTURE_TYPE_SCROLL_TO_INFO
 
 
-class RfAction(ctypes.Structure):
+class RfAction(_Struct):
     """Something the user did that the app may act on (see the on-* properties)."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -372,23 +392,23 @@ class RfAction(ctypes.Structure):
         ("eventName", ctypes.POINTER(ctypes.c_char)),
         ("eventNameLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_ACTION
+    _stype_ = RF_STRUCTURE_TYPE_ACTION
+    _strings_ = ("name", "eventName",)
+    __setattr__ = _Struct._set_field
 
 
-class RfField(ctypes.Structure):
+class RfField(_Struct):
     """One named value of a data list row."""
     _fields_ = [
         ("name", ctypes.POINTER(ctypes.c_char)),
         ("nameLength", ctypes.c_size_t),
         ("value", RfValue),
     ]
+    _strings_ = ("name",)
+    __setattr__ = _Struct._set_field
 
 
-class RfPropertyDesc(ctypes.Structure):
+class RfPropertyDesc(_Struct):
     """A new property of a type made with rfRegisterType."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -405,14 +425,12 @@ class RfPropertyDesc(ctypes.Structure):
         ("category", ctypes.POINTER(ctypes.c_char)),
         ("categoryLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_PROPERTY_DESC
+    _stype_ = RF_STRUCTURE_TYPE_PROPERTY_DESC
+    _strings_ = ("name", "keywords", "doc", "category",)
+    __setattr__ = _Struct._set_field
 
 
-class RfEventDesc(ctypes.Structure):
+class RfEventDesc(_Struct):
     """An event a type made with rfRegisterType sends, for tools and script hosts (rfGetEventInfo lists it). A native widget sends it with rfWidgetEmit."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -425,14 +443,12 @@ class RfEventDesc(ctypes.Structure):
         ("doc", ctypes.POINTER(ctypes.c_char)),
         ("docLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_EVENT_DESC
+    _stype_ = RF_STRUCTURE_TYPE_EVENT_DESC
+    _strings_ = ("name", "handler", "doc",)
+    __setattr__ = _Struct._set_field
 
 
-class RfTypeCreateInfo(ctypes.Structure):
+class RfTypeCreateInfo(_Struct):
     """A new node type for markup (a widget): new properties plus new defaults for the base type's properties."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -450,11 +466,9 @@ class RfTypeCreateInfo(ctypes.Structure):
         ("pEvents", ctypes.POINTER(RfEventDesc)),
         ("eventCount", ctypes.c_uint32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO
+    _stype_ = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO
+    _strings_ = ("name", "base", "doc",)
+    __setattr__ = _Struct._set_field
 
 RfWidgetEventType = ctypes.c_int32
 RF_WIDGET_EVENT_POINTER_DOWN = 0
@@ -473,7 +487,7 @@ RF_WIDGET_EVENT_FRAME = 12
 RF_WIDGET_EVENT_ACCESS_ACTION = 13
 
 
-class RfWidgetEvent(ctypes.Structure):
+class RfWidgetEvent(_Struct):
     """One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -493,14 +507,12 @@ class RfWidgetEvent(ctypes.Structure):
         ("time", ctypes.c_double),
         ("accessId", ctypes.c_uint64),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_WIDGET_EVENT
+    _stype_ = RF_STRUCTURE_TYPE_WIDGET_EVENT
+    _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
 
 
-class RfWidgetState(ctypes.Structure):
+class RfWidgetState(_Struct):
     """What a native widget can ask about its node."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -517,14 +529,10 @@ class RfWidgetState(ctypes.Structure):
         ("bold", RfBool32),
         ("monospace", RfBool32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_WIDGET_STATE
+    _stype_ = RF_STRUCTURE_TYPE_WIDGET_STATE
 
 
-class RfTextStyle(ctypes.Structure):
+class RfTextStyle(_Struct):
     """How to draw or measure text in a native widget. Start from the RfWidgetState values."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -534,14 +542,10 @@ class RfTextStyle(ctypes.Structure):
         ("bold", RfBool32),
         ("monospace", RfBool32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_TEXT_STYLE
+    _stype_ = RF_STRUCTURE_TYPE_TEXT_STYLE
 
 
-class RfTextMetrics(ctypes.Structure):
+class RfTextMetrics(_Struct):
     """The size of a text layout."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -551,14 +555,10 @@ class RfTextMetrics(ctypes.Structure):
         ("lineCount", ctypes.c_uint32),
         ("textLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_TEXT_METRICS
+    _stype_ = RF_STRUCTURE_TYPE_TEXT_METRICS
 
 
-class RfTextLine(ctypes.Structure):
+class RfTextLine(_Struct):
     """One line of a text layout. Positions are relative to the top left of the text."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -570,11 +570,7 @@ class RfTextLine(ctypes.Structure):
         ("baseline", ctypes.c_float),
         ("width", ctypes.c_float),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_TEXT_LINE
+    _stype_ = RF_STRUCTURE_TYPE_TEXT_LINE
 
 RfWidgetCreateFn = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, RfWidget)
 RfWidgetDestroyFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
@@ -586,7 +582,7 @@ RfWidgetPropsChangedFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, ctype
 RfWidgetAccessFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, RfAccessBuilder)
 RfWidgetLayoutFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, ctypes.c_float, ctypes.c_float, RfChildren)
 
-class RfNativeWidgetInfo(ctypes.Structure):
+class RfNativeWidgetInfo(_Struct):
     """Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -602,16 +598,12 @@ class RfNativeWidgetInfo(ctypes.Structure):
         ("access", RfWidgetAccessFn),
         ("layout", RfWidgetLayoutFn),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
+    _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
 
 RfWidgetInspectFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, RfInspectBuilder)
 RfWidgetSetPartFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue))
 
-class RfNativeWidgetInspectInfo(ctypes.Structure):
+class RfNativeWidgetInspectInfo(_Struct):
     """Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -619,11 +611,7 @@ class RfNativeWidgetInspectInfo(ctypes.Structure):
         ("inspect", RfWidgetInspectFn),
         ("setPart", RfWidgetSetPartFn),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO
+    _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO
 
 RfPartStateFlags = ctypes.c_uint32
 RF_PART_STATE_SELECTED_BIT = 1
@@ -632,7 +620,7 @@ RF_PART_STATE_FOCUSED_BIT = 4
 RF_PART_STATE_DISABLED_BIT = 8
 
 
-class RfRow(ctypes.Structure):
+class RfRow(_Struct):
     """One row of a data list: a key unique in the list, and its fields."""
     _fields_ = [
         ("key", ctypes.POINTER(ctypes.c_char)),
@@ -640,6 +628,8 @@ class RfRow(ctypes.Structure):
         ("pFields", ctypes.POINTER(RfField)),
         ("fieldCount", ctypes.c_uint32),
     ]
+    _strings_ = ("key",)
+    __setattr__ = _Struct._set_field
 
 RfPropertyFieldKind = ctypes.c_int32
 RF_PROPERTY_FIELD_NUMBER = 0
@@ -663,7 +653,7 @@ RF_PROPERTY_FIELD_INLINE_BIT = 8
 RF_PROPERTY_FIELD_COLLAPSED_BIT = 16
 
 
-class RfPropertyField(ctypes.Structure):
+class RfPropertyField(_Struct):
     """One field of a property schema (see rfSetPropertySchema). Zero the struct, set sType, then set what the field needs."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -697,14 +687,12 @@ class RfPropertyField(ctypes.Structure):
         ("editor", ctypes.POINTER(ctypes.c_char)),
         ("editorLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_PROPERTY_FIELD
+    _stype_ = RF_STRUCTURE_TYPE_PROPERTY_FIELD
+    _strings_ = ("id", "label", "labelKey", "category", "parent", "unit", "options", "visibleWhen", "doc", "editor",)
+    __setattr__ = _Struct._set_field
 
 
-class RfContextCreateInfo(ctypes.Structure):
+class RfContextCreateInfo(_Struct):
     """Parameters for rfCreateContext."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -713,14 +701,10 @@ class RfContextCreateInfo(ctypes.Structure):
         ("workerThreads", ctypes.c_uint32),
         ("loadDefaultFonts", RfBool32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO
+    _stype_ = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO
 
 
-class RfTypeInfo(ctypes.Structure):
+class RfTypeInfo(_Struct):
     """Reflection data of a node type."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -731,14 +715,10 @@ class RfTypeInfo(ctypes.Structure):
         ("doc", ctypes.POINTER(ctypes.c_char)),
         ("eventCount", ctypes.c_uint32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_TYPE_INFO
+    _stype_ = RF_STRUCTURE_TYPE_TYPE_INFO
 
 
-class RfPropertyInfo(ctypes.Structure):
+class RfPropertyInfo(_Struct):
     """Reflection data of a property."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -752,29 +732,35 @@ class RfPropertyInfo(ctypes.Structure):
         ("doc", ctypes.POINTER(ctypes.c_char)),
         ("category", RfAtom),
     ]
+    _stype_ = RF_STRUCTURE_TYPE_PROPERTY_INFO
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO
+RfImageFormat = ctypes.c_int32
+RF_IMAGE_FORMAT_AUTO = 0
+RF_IMAGE_FORMAT_PNG = 1
+RF_IMAGE_FORMAT_JPEG = 2
+RF_IMAGE_FORMAT_BMP = 3
+RF_IMAGE_FORMAT_RAW_RGBA8 = 4
 
 
-class RfRenderToPngInfo(ctypes.Structure):
-    """Headless rendering into a PNG file."""
+class RfRenderToImageInfo(_Struct):
+    """Headless rendering into an image file or into memory. Zero means the default for every field but width and height."""
     _fields_ = [
         ("sType", RfStructureType),
         ("pNext", ctypes.c_void_p),
+        ("format", RfImageFormat),
+        ("quality", ctypes.c_uint32),
         ("path", ctypes.POINTER(ctypes.c_char)),
         ("pathLength", ctypes.c_size_t),
         ("width", ctypes.c_uint32),
         ("height", ctypes.c_uint32),
         ("scale", ctypes.c_float),
+        ("node", RfNode),
+        ("useBackground", RfBool32),
+        ("background", ctypes.c_uint32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO
+    _stype_ = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO
+    _strings_ = ("path",)
+    __setattr__ = _Struct._set_field
 
 RfDocumentFlags = ctypes.c_uint32
 RF_DOCUMENT_POPUPS_BIT = 1
@@ -790,7 +776,7 @@ RF_DOCUMENT_SOURCE_FILE = 1
 RF_DOCUMENT_SOURCE_BUNDLE = 2
 
 
-class RfDocumentPolicy(ctypes.Structure):
+class RfDocumentPolicy(_Struct):
     """What a document that is not trusted may do. Zero it and set sType for the strict policy: built-in elements only, no action reaches the app, no data bindings, its CSS styles only itself, default limits. Lists are UTF-8 text with the items separated by spaces."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -822,14 +808,12 @@ class RfDocumentPolicy(ctypes.Structure):
         ("maxSelectorParts", ctypes.c_uint32),
         ("reserved", ctypes.c_uint32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_DOCUMENT_POLICY
+    _stype_ = RF_STRUCTURE_TYPE_DOCUMENT_POLICY
+    _strings_ = ("elements", "actions", "dataPaths", "origins", "schemes", "badge", "capabilities",)
+    __setattr__ = _Struct._set_field
 
 
-class RfDocumentInfo(ctypes.Structure):
+class RfDocumentInfo(_Struct):
     """What rfLoadDocument loads, and under which policy."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -841,14 +825,12 @@ class RfDocumentInfo(ctypes.Structure):
         ("baseLength", ctypes.c_size_t),
         ("pPolicy", ctypes.POINTER(RfDocumentPolicy)),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO
+    _stype_ = RF_STRUCTURE_TYPE_DOCUMENT_INFO
+    _strings_ = ("base",)
+    __setattr__ = _Struct._set_field
 
 
-class RfNodeBox(ctypes.Structure):
+class RfNodeBox(_Struct):
     """Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -859,14 +841,10 @@ class RfNodeBox(ctypes.Structure):
         ("screenBox", RfRect),
         ("toScreen", ctypes.c_float * 6),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_NODE_BOX
+    _stype_ = RF_STRUCTURE_TYPE_NODE_BOX
 
 
-class RfEventInfo(ctypes.Structure):
+class RfEventInfo(_Struct):
     """Reflection data of an event a node type sends as an action."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -877,14 +855,10 @@ class RfEventInfo(ctypes.Structure):
         ("payloadType", RfValueType),
         ("doc", ctypes.POINTER(ctypes.c_char)),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_EVENT_INFO
+    _stype_ = RF_STRUCTURE_TYPE_EVENT_INFO
 
 
-class RfDestroyedNode(ctypes.Structure):
+class RfDestroyedNode(_Struct):
     """A node that was destroyed, with the user data it had."""
     _fields_ = [
         ("node", RfNode),
@@ -902,7 +876,7 @@ RF_COMMAND_SET_ROOT = 5
 RF_COMMAND_SET_PROPERTY = 6
 
 
-class RfCommand(ctypes.Structure):
+class RfCommand(_Struct):
     """One change for rfApplyCommands. Zero it, set sType, then the fields its type uses."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -916,15 +890,11 @@ class RfCommand(ctypes.Structure):
         ("index", ctypes.c_uint32),
         ("value", RfValue),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_COMMAND
+    _stype_ = RF_STRUCTURE_TYPE_COMMAND
 
 RfVoidFunction = ctypes.CFUNCTYPE(None)
 
-class RfExtensionProperties(ctypes.Structure):
+class RfExtensionProperties(_Struct):
     """An extension the library has."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -933,11 +903,9 @@ class RfExtensionProperties(ctypes.Structure):
         ("nameLength", ctypes.c_size_t),
         ("specVersion", ctypes.c_uint32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES
+    _stype_ = RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES
+    _strings_ = ("name",)
+    __setattr__ = _Struct._set_field
 
 RfFeatureFlags = ctypes.c_uint32
 RF_FEATURE_WIDGETS_BIT = 1
@@ -977,7 +945,7 @@ RF_APP_INSPECTOR_BIT = 2
 RF_APP_HEADLESS_BIT = 4
 
 
-class RfAppCreateInfo(ctypes.Structure):
+class RfAppCreateInfo(_Struct):
     """Parameters for rfCreateApp."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -991,11 +959,9 @@ class RfAppCreateInfo(ctypes.Structure):
         ("renderer", RfRendererPreference),
         ("flags", RfAppFlags),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO
+    _stype_ = RF_STRUCTURE_TYPE_APP_CREATE_INFO
+    _strings_ = ("name", "id",)
+    __setattr__ = _Struct._set_field
 
 RfWindowMaterial = ctypes.c_int32
 RF_WINDOW_MATERIAL_NONE = 0
@@ -1005,7 +971,7 @@ RF_WINDOW_MATERIAL_ACRYLIC = 3
 RF_WINDOW_MATERIAL_VIBRANCY = 4
 
 
-class RfWindowCreateInfo(ctypes.Structure):
+class RfWindowCreateInfo(_Struct):
     """Parameters for rfCreateWindow."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1027,14 +993,12 @@ class RfWindowCreateInfo(ctypes.Structure):
         ("anchor", RfRect),
         ("grab", RfBool32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO
+    _stype_ = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO
+    _strings_ = ("title",)
+    __setattr__ = _Struct._set_field
 
 
-class RfWindowState(ctypes.Structure):
+class RfWindowState(_Struct):
     """What rfGetWindowState tells about a window."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1052,11 +1016,7 @@ class RfWindowState(ctypes.Structure):
         ("transparent", RfBool32),
         ("material", RfWindowMaterial),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_WINDOW_STATE
+    _stype_ = RF_STRUCTURE_TYPE_WINDOW_STATE
 
 RfAppEventType = ctypes.c_int32
 RF_APP_EVENT_CLOSE_REQUESTED = 0
@@ -1072,7 +1032,7 @@ RF_APP_EVENT_FILES_CHOSEN = 9
 RF_APP_EVENT_REQUEST_FAILED = 10
 
 
-class RfAppEvent(ctypes.Structure):
+class RfAppEvent(_Struct):
     """Something that happened to the app or a window. Fields not used by the type are 0."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1093,11 +1053,9 @@ class RfAppEvent(ctypes.Structure):
         ("text", ctypes.POINTER(ctypes.c_char)),
         ("textLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_APP_EVENT
+    _stype_ = RF_STRUCTURE_TYPE_APP_EVENT
+    _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
 
 RfFileDialogType = ctypes.c_int32
 RF_FILE_DIALOG_OPEN = 0
@@ -1106,7 +1064,7 @@ RF_FILE_DIALOG_SAVE = 2
 RF_FILE_DIALOG_FOLDER = 3
 
 
-class RfFileDialogInfo(ctypes.Structure):
+class RfFileDialogInfo(_Struct):
     """Parameters for rfShowFileDialog. Empty strings take the system's default."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1124,11 +1082,9 @@ class RfFileDialogInfo(ctypes.Structure):
         ("acceptLabel", ctypes.POINTER(ctypes.c_char)),
         ("acceptLabelLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO
+    _stype_ = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO
+    _strings_ = ("title", "filters", "folder", "name", "acceptLabel",)
+    __setattr__ = _Struct._set_field
 
 RfFrameFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfApp)
 RfTreeEventType = ctypes.c_int32
@@ -1150,7 +1106,7 @@ RF_TREE_DROP_AFTER = 1
 RF_TREE_DROP_INTO = 2
 
 
-class RfTreeEvent(ctypes.Structure):
+class RfTreeEvent(_Struct):
     """The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none."""
     _fields_ = [
         ("type", RfTreeEventType),
@@ -1175,7 +1131,7 @@ RF_PROPERTY_EVENT_COPY = 2
 RF_PROPERTY_EVENT_PASTE = 3
 
 
-class RfPropertyEvent(ctypes.Structure):
+class RfPropertyEvent(_Struct):
     """What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1190,11 +1146,9 @@ class RfPropertyEvent(ctypes.Structure):
         ("text", ctypes.POINTER(ctypes.c_char)),
         ("textLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT
+    _stype_ = RF_STRUCTURE_TYPE_PROPERTY_EVENT
+    _strings_ = ("field", "text",)
+    __setattr__ = _Struct._set_field
 
 RfToastKind = ctypes.c_int32
 RF_TOAST_INFO = 0
@@ -1235,7 +1189,7 @@ RF_CODE_EVENT_GUTTER_CLICK = 13
 RF_CODE_EVENT_COMPLETION_ACCEPTED = 14
 
 
-class RfCodePosition(ctypes.Structure):
+class RfCodePosition(_Struct):
     """A place in a code editor's text: line (from 0) and byte column."""
     _fields_ = [
         ("line", ctypes.c_uint32),
@@ -1243,7 +1197,7 @@ class RfCodePosition(ctypes.Structure):
     ]
 
 
-class RfCodeDiagnostic(ctypes.Structure):
+class RfCodeDiagnostic(_Struct):
     """A problem in the text: a squiggly line with a message on hover."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1256,14 +1210,12 @@ class RfCodeDiagnostic(ctypes.Structure):
         ("source", ctypes.POINTER(ctypes.c_char)),
         ("sourceLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC
+    _stype_ = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC
+    _strings_ = ("message", "source",)
+    __setattr__ = _Struct._set_field
 
 
-class RfCodeMarker(ctypes.Structure):
+class RfCodeMarker(_Struct):
     """A gutter marker."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1271,14 +1223,10 @@ class RfCodeMarker(ctypes.Structure):
         ("line", ctypes.c_uint32),
         ("kind", RfCodeMarkerKind),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_CODE_MARKER
+    _stype_ = RF_STRUCTURE_TYPE_CODE_MARKER
 
 
-class RfCodeFoldRange(ctypes.Structure):
+class RfCodeFoldRange(_Struct):
     """Lines that can fold: the first stays visible, the rest up to the last hide."""
     _fields_ = [
         ("firstLine", ctypes.c_uint32),
@@ -1286,7 +1234,7 @@ class RfCodeFoldRange(ctypes.Structure):
     ]
 
 
-class RfCodeTextEdit(ctypes.Structure):
+class RfCodeTextEdit(_Struct):
     """Replace the bytes start..end of the text with new text."""
     _fields_ = [
         ("start", ctypes.c_uint64),
@@ -1294,9 +1242,11 @@ class RfCodeTextEdit(ctypes.Structure):
         ("text", ctypes.POINTER(ctypes.c_char)),
         ("textLength", ctypes.c_size_t),
     ]
+    _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
 
 
-class RfCodeEvent(ctypes.Structure):
+class RfCodeEvent(_Struct):
     """One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1313,11 +1263,9 @@ class RfCodeEvent(ctypes.Structure):
         ("text", ctypes.POINTER(ctypes.c_char)),
         ("textLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_CODE_EVENT
+    _stype_ = RF_STRUCTURE_TYPE_CODE_EVENT
+    _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
 
 RfWakeFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
 RfGridColumnKind = ctypes.c_int32
@@ -1333,7 +1281,7 @@ RF_GRID_COLUMN_NOT_SORTABLE_BIT = 2
 RF_GRID_COLUMN_THOUSANDS_BIT = 4
 
 
-class RfGridColumn(ctypes.Structure):
+class RfGridColumn(_Struct):
     """One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1353,11 +1301,9 @@ class RfGridColumn(ctypes.Structure):
         ("suffix", ctypes.POINTER(ctypes.c_char)),
         ("suffixLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_GRID_COLUMN
+    _stype_ = RF_STRUCTURE_TYPE_GRID_COLUMN
+    _strings_ = ("key", "title", "options", "prefix", "suffix",)
+    __setattr__ = _Struct._set_field
 
 RfGridEventType = ctypes.c_int32
 RF_GRID_EVENT_SELECT = 0
@@ -1378,7 +1324,7 @@ RF_GRID_SORT_ASCENDING = 1
 RF_GRID_SORT_DESCENDING = 2
 
 
-class RfGridEvent(ctypes.Structure):
+class RfGridEvent(_Struct):
     """One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1395,14 +1341,12 @@ class RfGridEvent(ctypes.Structure):
         ("name", ctypes.POINTER(ctypes.c_char)),
         ("nameLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_GRID_EVENT
+    _stype_ = RF_STRUCTURE_TYPE_GRID_EVENT
+    _strings_ = ("name",)
+    __setattr__ = _Struct._set_field
 
 
-class RfGridRange(ctypes.Structure):
+class RfGridRange(_Struct):
     """A block of cells of a data grid, both ends included: grid rows and column positions on screen."""
     _fields_ = [
         ("row0", ctypes.c_uint32),
@@ -1414,7 +1358,7 @@ class RfGridRange(ctypes.Structure):
 RfUndoFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfBool32)
 RfUndoFreeFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
 
-class RfUndoState(ctypes.Structure):
+class RfUndoState(_Struct):
     """What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1429,11 +1373,9 @@ class RfUndoState(ctypes.Structure):
         ("undoCount", ctypes.c_uint32),
         ("redoCount", ctypes.c_uint32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_UNDO_STATE
+    _stype_ = RF_STRUCTURE_TYPE_UNDO_STATE
+    _strings_ = ("undoLabel", "redoLabel",)
+    __setattr__ = _Struct._set_field
 
 RfOwner = ctypes.c_uint64
 RfSeverity = ctypes.c_int32
@@ -1442,7 +1384,7 @@ RF_SEVERITY_WARNING = 1
 RF_SEVERITY_ERROR = 2
 
 
-class RfDiagnostic(ctypes.Structure):
+class RfDiagnostic(_Struct):
     """An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1454,14 +1396,12 @@ class RfDiagnostic(ctypes.Structure):
         ("message", ctypes.POINTER(ctypes.c_char)),
         ("messageLength", ctypes.c_size_t),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
+    _stype_ = RF_STRUCTURE_TYPE_DIAGNOSTIC
+    _strings_ = ("message",)
+    __setattr__ = _Struct._set_field
 
 
-class RfMeshVertex(ctypes.Structure):
+class RfMeshVertex(_Struct):
     """One vertex of a mesh (rfCreateMesh)."""
     _fields_ = [
         ("position", ctypes.c_float * 3),
@@ -1487,7 +1427,7 @@ RF_CULL_BACK = 1
 RF_CULL_FRONT = 2
 
 
-class RfDraw3d(ctypes.Structure):
+class RfDraw3d(_Struct):
     """One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1506,14 +1446,12 @@ class RfDraw3d(ctypes.Structure):
         ("inflate", ctypes.c_float),
         ("specular", ctypes.c_float),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_DRAW_3D
+    _stype_ = RF_STRUCTURE_TYPE_DRAW_3D
+    _strings_ = ("mesh",)
+    __setattr__ = _Struct._set_field
 
 
-class RfScene3d(ctypes.Structure):
+class RfScene3d(_Struct):
     """The camera and the light of a scene (rfSetTargetScene)."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1526,11 +1464,7 @@ class RfScene3d(ctypes.Structure):
         ("ambient", ctypes.c_uint32),
         ("samples", ctypes.c_uint32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_SCENE_3D
+    _stype_ = RF_STRUCTURE_TYPE_SCENE_3D
 
 RfGpuApi = ctypes.c_int32
 RF_GPU_API_VULKAN = 1
@@ -1539,7 +1473,7 @@ RF_GPU_API_METAL = 3
 RF_GPU_API_WEBGPU = 4
 
 
-class RfTargetPass(ctypes.Structure):
+class RfTargetPass(_Struct):
     """The native handles for one fill of a render target by app code (RfTargetRenderFn). A field the API does not have is 0. Record into commandBuffer only (do not begin, end or submit it); leave the image in the layout it came in (Vulkan: COLOR_ATTACHMENT_OPTIMAL); write premultiplied alpha; keep framesInFlight copies of data that changes per frame."""
     _fields_ = [
         ("sType", RfStructureType),
@@ -1559,11 +1493,7 @@ class RfTargetPass(ctypes.Structure):
         ("frameIndex", ctypes.c_uint32),
         ("framesInFlight", ctypes.c_uint32),
     ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not args and "sType" not in kwargs:
-            self.sType = RF_STRUCTURE_TYPE_TARGET_PASS
+    _stype_ = RF_STRUCTURE_TYPE_TARGET_PASS
 
 RfTargetRenderFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfTargetPass))
 
@@ -1694,7 +1624,7 @@ _SIGNATURES = {
     "rfSetClipboardKeys": (RfResult, [RfContext, RfBool32]),
     "rfFocus": (RfResult, [RfContext, RfNode]),
     "rfNextAction": (RfResult, [RfContext, ctypes.POINTER(RfAction)]),
-    "rfRenderToPng": (RfResult, [RfContext, ctypes.POINTER(RfRenderToPngInfo)]),
+    "rfRenderToImage": (RfResult, [RfContext, ctypes.POINTER(RfRenderToImageInfo), ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfTraceSetEnabled": (None, [ctypes.c_uint32]),
     "rfTraceName": (ctypes.c_uint32, [ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfTraceBegin": (None, [ctypes.c_uint32]),

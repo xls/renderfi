@@ -140,9 +140,20 @@ int main(void) {
     if (rfResizeTarget(ctx, "nope", 4, 8, 8) != RF_ERROR_INVALID_ARGUMENT) return 1;
 
     const char* out = "out/hello_c.png";
-    RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 640, 300, 1.0f };
-    CHECK(rfRenderToPng(ctx, &ri));
+    /* the format comes from the extension; fields left out are 0 (scale 1, quality 90) */
+    RfRenderToImageInfo ri = { .sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, .path = out, .pathLength = strlen(out), .width = 640, .height = 300 };
+    CHECK(rfRenderToImage(ctx, &ri, NULL, NULL));
     printf("wrote %s\n", out);
+    /* no path: the bytes come back, valid until the next rfRenderToImage */
+    RfRenderToImageInfo mem = { .sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, .format = RF_IMAGE_FORMAT_JPEG, .quality = 80, .width = 640, .height = 300 };
+    const uint8_t* bytes = NULL;
+    size_t size = 0;
+    CHECK(rfRenderToImage(ctx, &mem, &bytes, &size));
+    printf("a JPEG of %zu bytes in memory\n", size);
+    if (size < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) {
+        fprintf(stderr, "not a JPEG\n");
+        return 1;
+    }
     CHECK(rfDestroyTarget(ctx, "thumb", 5));
 
     /* A widget type of our own, usable in markup by name: a "knob" with a

@@ -12,7 +12,7 @@
 //!     <text text-key="hello">Hello</text>
 //!   </box>"#).unwrap();
 //! ui.set_root(root).unwrap();
-//! ui.render_to_png("hello.png".as_ref(), 640, 360, 1.0).unwrap();
+//! ui.render_to_image("hello.png", &renderfi::ImageOptions::new(640, 360)).unwrap();
 //! ```
 
 mod access;
@@ -91,6 +91,9 @@ pub use rf_util::time;
 pub use rf_util::{log, log_debug, log_error, log_info, log_warn};
 #[cfg(not(target_arch = "wasm32"))]
 pub use rf_render::FatmapRenderer;
+#[cfg(not(target_arch = "wasm32"))]
+pub use cpu_render::{ImageOptions, ImageTarget};
+pub use rf_image::ImageFormat;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};

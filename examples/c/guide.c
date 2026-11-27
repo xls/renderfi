@@ -353,8 +353,8 @@ int main(void) {
     if (!queued) { fprintf(stderr, "the worker was not queued\n"); return 1; }
 
     const char* out = "out/guide_c.png";
-    RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 480, 300, 1.0f };
-    CHECK(rfRenderToPng(ctx, &ri)); /* updates first: the worker's node is in the picture */
+    RfRenderToImageInfo ri = { .sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, .path = out, .pathLength = strlen(out), .width = 480, .height = 300 };
+    CHECK(rfRenderToImage(ctx, &ri, NULL, NULL)); /* updates first: the worker's node is in the picture */
     printf("wrote %s\n", out);
     if (thumbnail(ctx, root)) return 1;
     if (load_image_file(ctx, "snap", out)) return 1; /* the PNG we just wrote */

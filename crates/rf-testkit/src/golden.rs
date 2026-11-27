@@ -106,7 +106,7 @@ impl Check<'_> {
             return self;
         }
         if std::fs::read_to_string(&path).unwrap_or_default() != actual {
-            self.golden.write_out(&format!("{}.png", self.name), |p| surface.write_png(p));
+            self.golden.write_out(&format!("{}.png", self.name), |p| surface.save(p));
             self.problems.push("hash: the pixels changed".into());
         }
         self
@@ -121,7 +121,7 @@ impl Check<'_> {
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            surface.write_png(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            surface.save(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             return self;
         }
         let problem = match std::fs::read(&path) {
@@ -130,14 +130,14 @@ impl Check<'_> {
                 Err(e) => Some(format!("png: cannot decode {}: {e}", path.display())),
                 Ok(want) => compare(surface, &want, tolerance).map(|(diff, problem)| {
                     if let Some(diff) = diff {
-                        self.golden.write_out(&format!("{}.diff.png", self.name), |p| diff.write_png(p));
+                        self.golden.write_out(&format!("{}.diff.png", self.name), |p| diff.save(p));
                     }
                     problem
                 }),
             },
         };
         if let Some(p) = problem {
-            self.golden.write_out(&format!("{}.png", self.name), |p| surface.write_png(p));
+            self.golden.write_out(&format!("{}.png", self.name), |p| surface.save(p));
             self.problems.push(p);
         }
         self
@@ -227,12 +227,13 @@ impl<D: Driver> TestApp<D> {
         crop(&self.screenshot(), r)
     }
 
-    /// Write a screenshot of the window to a PNG file.
-    pub fn save_png(&mut self, path: &Path) {
+    /// Write a screenshot of the window to a file, in the format of its
+    /// extension (`.png`, `.jpg`, `.bmp`).
+    pub fn save_screenshot(&mut self, path: &Path) {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        self.screenshot().write_png(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        self.screenshot().save(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }
 
     /// Compare a screenshot of the window with the golden PNG `name`.

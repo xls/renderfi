@@ -124,7 +124,7 @@ pub type RfStructureType = i32;
 pub const RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO: RfStructureType = 1;
 pub const RF_STRUCTURE_TYPE_TYPE_INFO: RfStructureType = 2;
 pub const RF_STRUCTURE_TYPE_PROPERTY_INFO: RfStructureType = 3;
-pub const RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO: RfStructureType = 4;
+pub const RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO: RfStructureType = 4;
 pub const RF_STRUCTURE_TYPE_TYPE_CREATE_INFO: RfStructureType = 5;
 pub const RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO: RfStructureType = 6;
 pub const RF_STRUCTURE_TYPE_INPUT_EVENT: RfStructureType = 7;
@@ -1026,21 +1026,44 @@ pub struct RfPropertyInfo {
     pub category: RfAtom,
 }
 
-/// Headless rendering into a PNG file.
+/// The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value.
+pub type RfImageFormat = i32;
+/// From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output.
+pub const RF_IMAGE_FORMAT_AUTO: RfImageFormat = 0;
+/// PNG, lossless, with alpha.
+pub const RF_IMAGE_FORMAT_PNG: RfImageFormat = 1;
+/// JPEG, lossy (quality applies), no alpha. Needs the jpeg feature.
+pub const RF_IMAGE_FORMAT_JPEG: RfImageFormat = 2;
+/// BMP, lossless, with alpha. Needs the bmp feature.
+pub const RF_IMAGE_FORMAT_BMP: RfImageFormat = 3;
+/// Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header.
+pub const RF_IMAGE_FORMAT_RAW_RGBA8: RfImageFormat = 4;
+
+/// Headless rendering into an image file or into memory. Zero means the default for every field but width and height.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct RfRenderToPngInfo {
+pub struct RfRenderToImageInfo {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
-    /// UTF-8 file path.
+    /// RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output.
+    pub format: RfImageFormat,
+    /// 1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90.
+    pub quality: u32,
+    /// UTF-8 file path. Empty: the bytes come back through ppData and pSize instead.
     pub path: *const c_char,
     pub pathLength: usize,
-    /// Logical width.
+    /// Logical width the root is laid out in; also the width of the picture without a node.
     pub width: u32,
-    /// Logical height.
+    /// Logical height, as width.
     pub height: u32,
-    /// Device pixels per logical pixel (e.g. 2.0 for HiDPI).
+    /// Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1.
     pub scale: f32,
+    /// 0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box.
+    pub node: RfNode,
+    /// 1: the picture starts from background. 0: from the clear color of the context (opaque black).
+    pub useBackground: RfBool32,
+    /// The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB.
+    pub background: u32,
 }
 
 /// What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags).
@@ -2178,7 +2201,7 @@ pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResul
 pub type PFN_rfSetClipboardKeys = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfFocus = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
-pub type PFN_rfRenderToPng = unsafe extern "C" fn(RfContext, *const RfRenderToPngInfo) -> RfResult;
+pub type PFN_rfRenderToImage = unsafe extern "C" fn(RfContext, *const RfRenderToImageInfo, *mut *const u8, *mut usize) -> RfResult;
 pub type PFN_rfTraceSetEnabled = unsafe extern "C" fn(u32);
 pub type PFN_rfTraceName = unsafe extern "C" fn(*const c_char, usize) -> u32;
 pub type PFN_rfTraceBegin = unsafe extern "C" fn(u32);
@@ -2810,7 +2833,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetClipboardKeys = rfSetClipboardKeys;
         const _: $crate::generated::PFN_rfFocus = rfFocus;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
-        const _: $crate::generated::PFN_rfRenderToPng = rfRenderToPng;
+        const _: $crate::generated::PFN_rfRenderToImage = rfRenderToImage;
         const _: $crate::generated::PFN_rfTraceSetEnabled = rfTraceSetEnabled;
         const _: $crate::generated::PFN_rfTraceName = rfTraceName;
         const _: $crate::generated::PFN_rfTraceBegin = rfTraceBegin;
@@ -3102,7 +3125,7 @@ macro_rules! rf_proc_table {
             ("rfRedo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRedo, unsafe extern "C" fn()>(rfRedo) })),
             ("rfRegisterType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterType, unsafe extern "C" fn()>(rfRegisterType) })),
             ("rfRenderNodeToTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderNodeToTarget, unsafe extern "C" fn()>(rfRenderNodeToTarget) })),
-            ("rfRenderToPng", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderToPng, unsafe extern "C" fn()>(rfRenderToPng) })),
+            ("rfRenderToImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderToImage, unsafe extern "C" fn()>(rfRenderToImage) })),
             ("rfRenderWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderWindow, unsafe extern "C" fn()>(rfRenderWindow) })),
             ("rfReportDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReportDiagnostic, unsafe extern "C" fn()>(rfReportDiagnostic) })),
             ("rfRequestClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRequestClipboardText, unsafe extern "C" fn()>(rfRequestClipboardText) })),
@@ -3332,7 +3355,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetClipboardKeys", "owner"),
     ("rfFocus", "owner"),
     ("rfNextAction", "owner"),
-    ("rfRenderToPng", "owner"),
+    ("rfRenderToImage", "owner"),
     ("rfTraceSetEnabled", "free"),
     ("rfTraceName", "free"),
     ("rfTraceBegin", "free"),
@@ -3717,14 +3740,19 @@ const _: () = {
     assert!(offset_of!(RfPropertyInfo, enumValueCount) == 104);
     assert!(offset_of!(RfPropertyInfo, doc) == 112);
     assert!(offset_of!(RfPropertyInfo, category) == 120);
-    assert!(size_of::<RfRenderToPngInfo>() == 48 && align_of::<RfRenderToPngInfo>() == 8);
-    assert!(offset_of!(RfRenderToPngInfo, sType) == 0);
-    assert!(offset_of!(RfRenderToPngInfo, pNext) == 8);
-    assert!(offset_of!(RfRenderToPngInfo, path) == 16);
-    assert!(offset_of!(RfRenderToPngInfo, pathLength) == 24);
-    assert!(offset_of!(RfRenderToPngInfo, width) == 32);
-    assert!(offset_of!(RfRenderToPngInfo, height) == 36);
-    assert!(offset_of!(RfRenderToPngInfo, scale) == 40);
+    assert!(size_of::<RfRenderToImageInfo>() == 72 && align_of::<RfRenderToImageInfo>() == 8);
+    assert!(offset_of!(RfRenderToImageInfo, sType) == 0);
+    assert!(offset_of!(RfRenderToImageInfo, pNext) == 8);
+    assert!(offset_of!(RfRenderToImageInfo, format) == 16);
+    assert!(offset_of!(RfRenderToImageInfo, quality) == 20);
+    assert!(offset_of!(RfRenderToImageInfo, path) == 24);
+    assert!(offset_of!(RfRenderToImageInfo, pathLength) == 32);
+    assert!(offset_of!(RfRenderToImageInfo, width) == 40);
+    assert!(offset_of!(RfRenderToImageInfo, height) == 44);
+    assert!(offset_of!(RfRenderToImageInfo, scale) == 48);
+    assert!(offset_of!(RfRenderToImageInfo, node) == 56);
+    assert!(offset_of!(RfRenderToImageInfo, useBackground) == 64);
+    assert!(offset_of!(RfRenderToImageInfo, background) == 68);
     assert!(size_of::<RfDocumentPolicy>() == 200 && align_of::<RfDocumentPolicy>() == 8);
     assert!(offset_of!(RfDocumentPolicy, sType) == 0);
     assert!(offset_of!(RfDocumentPolicy, pNext) == 8);

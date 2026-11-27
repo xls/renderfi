@@ -85,7 +85,7 @@ let mut ui = renderfi::Ui::new();
 let root = ui.add(None, "box", "flex-direction: column; padding: 16; gap: 8; background-color: #1d1f23")?;
 ui.add_text(root, "Hello renderfi", "font-size: 24; font-weight: bold")?;
 ui.set_root(root)?;
-ui.render_to_png("hello.png".as_ref(), 640, 360, 2.0)?;
+ui.render_to_image("hello.png", &renderfi::ImageOptions { scale: 2.0, ..renderfi::ImageOptions::new(640, 360) })?;
 println!("{}", ui.dump_tree());   // layout as text, for tests and AI agents
 ```
 
@@ -97,7 +97,7 @@ at the next frame boundary.
 `include/renderfi/renderfi.h` is generated from the spec. See [examples/c/hello.c](examples/c/hello.c).
 
 ```c
-RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
+RfContextCreateInfo ci = { .sType = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, .apiVersion = RF_API_VERSION_0_1, .loadDefaultFonts = 1 };
 RfContext ctx;
 rfCreateContext(&ci, &ctx);
 RfNode box;
@@ -156,7 +156,7 @@ image appears at the next `update`. Errors are returned and also reported by
 The decoders are in `rf-image` (no dependencies): PNG, JPEG (baseline,
 progressive, lossless), BMP, ICO, TGA, QOI, PSD, HDR and DDS. Each format is
 a `DecoderProvider`; apps add their own with
-`ui.decoders_mut().add_decoder_first(...)`. A 4000 x 3000 JPEG decodes in
+`ui.image_codecs_mut().add_decoder_first(...)`. A 4000 x 3000 JPEG decodes in
 about 55 ms (progressive: about 170 ms).
 
     cargo run --release -p renderfi --example photo -- path/to/file.jpg

@@ -1345,7 +1345,7 @@ impl Agent {
             Some(c) => rf_testkit::crop(&full, Rect::new(c.x * scale, c.y * scale, c.width * scale, c.height * scale)),
             None => full,
         };
-        let png = shot.png_bytes().map_err(|e| Error::failed(format!("the PNG could not be made: {e}")))?;
+        let png = shot.encode(renderfi::rf_image::ImageFormat::Png).map_err(|e| Error::failed(format!("the PNG could not be made: {e}")))?;
         Ok(Json::obj([("data", rf_util::json::base64(&png).into()), ("width", shot.width().into()), ("height", shot.height().into())]))
     }
 }

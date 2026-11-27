@@ -419,7 +419,7 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 | `AppWindow::open(&mut platform, &desc, ui, share)`, `event`, `draw` | a window with its own `Ui` and renderer, for apps with [several windows](#several-windows-and-popups) |
 | `ClipboardHost`, `has_primary_selection`, `is_edit_key` | copy, cut and paste of the UI through the window's [clipboard](#clipboard). `AppWindow` has one |
 | `accessibility`, `update_access`, `clipboard_actions`, `AppWindow::update_access` | the [screen reader](#screen-readers) bridge of the app, the window's place on the screen, copy and paste a screen reader asks for, and one frame per window |
-| `answer_drag`, `start_drag_out`, `outside`, `encode_png` | [drag and drop](#drag-and-drop) and [clipboard formats](#other-formats-and-the-primary-selection) |
+| `answer_drag`, `start_drag_out`, `outside`, `encode_image` | [drag and drop](#drag-and-drop) and [clipboard formats](#other-formats-and-the-primary-selection) |
 
 Add `rf-app = { path = "path/to/renderfi/crates/rf-app" }` to your dependencies.
 
@@ -441,7 +441,7 @@ Notes:
 | `ui.is_animating()` | a transition or animation is running: draw again soon |
 | `ui.prepare_frame(w, h)` | `update`, then the display list and fonts for a GPU renderer. Counts as rendered |
 | `ui.render_into(&mut surface, scale)` | `update` and draw with the CPU renderer into a `Surface` (`surface size / scale` is the viewport) |
-| `ui.render(w, h, scale) -> Surface`, `render_to_png(path, w, h, scale)` | the same into a new surface, headless |
+| `ui.render(w, h, scale) -> Surface`, `render_to_image(target, &ImageOptions)` | the same into a new surface, headless |
 | `ui.set_pixel_scale(scale)` | box edges snap to this pixel grid. `render_into` sets it. GPU apps set it before `prepare_frame` |
 | `ui.set_subpixel_order(order)` | the color stripes of the screen (`window.subpixel()` knows them), for LCD text: see [Crisp text](css.md#crisp-text). `rf_app::Renderer::draw` sets it |
 | `ui.set_text_contrast(c)` | 0 to 1: how much light text and small strokes are strengthened (default 0.5) |
@@ -541,7 +541,7 @@ pub fn frames_and_layout() {
 | renderer | use | how |
 |---|---|---|
 | Vulkan | windows on Linux (and Android later) | `rf_vulkan::VulkanRenderer`. Needs a Vulkan 1.3 driver. The library is loaded at run time |
-| CPU (fatmap) | headless PNGs, tests, golden images, machines without a GPU, and the fallback | `ui.render_into` / `ui.render_to_png`. Deterministic on every machine and thread count |
+| CPU (fatmap) | headless PNGs, tests, golden images, machines without a GPU, and the fallback | `ui.render_into` / `ui.render_to_image`. Deterministic on every machine and thread count |
 
 D3D12 (Windows) and Metal (macOS, iOS) will plug into the same shared GPU code. Both renderers consume the same display list and blend in sRGB, so screenshots match.
 
@@ -603,7 +603,7 @@ Notes:
 | `window.request_clipboard_data(selection, &[mimes])` | ask for the first of these formats that is offered. The answer comes as `Event::ClipboardData { selection, data }`; `data` is a `DataItem { mime, bytes }`, or `None` |
 | `pf::mime::TEXT`, `HTML`, `PNG`, `URI_LIST` | the common types. Asking for `TEXT` finds any text and gives UTF-8 |
 | `item.text()`, `item.paths()`, `item.uris()` | the text, or the files of a `text/uri-list` |
-| `rf_app::encode_png(pixels, w, h)`, `renderfi::rf_image::decode(&bytes)` | images to and from PNG files in memory |
+| `rf_app::encode_image(pixels, w, h, format)`, `renderfi::rf_image::decode(&bytes)` | images to and from image files in memory |
 
 `Selection::Primary` is the primary selection of Linux: set it whenever the user selects text, and paste it on a middle click. Wayland (`zwp_primary_selection`) and X11 (`PRIMARY`) have it.
 
@@ -614,7 +614,7 @@ Notes:
 pub fn clipboard_formats() {
     let mut platform = pf::Platform::headless(); // its clipboard is not the desktop's
     let mut window = platform.create_window(&pf::WindowDesc::default()).unwrap();
-    let png = rf_app::encode_png(&[0xff4a_8cff; 4], 2, 2).unwrap(); // a 2x2 blue image
+    let png = rf_app::encode_image(&[0xff4a_8cff; 4], 2, 2, renderfi::rf_image::ImageFormat::Png).unwrap(); // a 2x2 blue image
     let data = pf::MimeData::from_text("blue").with_html("<b>blue</b>").with_png(png);
     window.set_clipboard_data(pf::Selection::Clipboard, data);
     window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text("selected words"));
