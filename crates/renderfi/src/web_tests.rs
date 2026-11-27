@@ -186,7 +186,7 @@ fn flex_grid_and_font_shorthands() {
     );
     let cell = ui.add(Some(k[3]), "box", "class: e").unwrap();
     ui.update(400.0, 100.0);
-    let style = |n| ui.layout(n).unwrap().style.clone();
+    let style = |n| (*ui.layout(n).unwrap().style).clone();
     let a = style(k[0]).layout;
     assert_eq!((a.flex_grow, a.flex_shrink, a.flex_basis), (1.0, 1.0, L::Dimension::Percent(0.0)));
     let b = style(k[1]).layout;
@@ -198,7 +198,7 @@ fn flex_grid_and_font_shorthands() {
     );
     assert_eq!((c.gap.height, c.gap.width), (4.0, 8.0), "row gap, then column gap");
     let d = style(k[3]).layout;
-    assert_eq!((d.grid_template_rows.len(), d.grid_template_columns.len(), d.align_items, d.justify_items), (2, 2, L::AlignItems::FlexStart, L::AlignItems::FlexEnd));
+    assert_eq!((d.grid().rows.len(), d.grid().columns.len(), d.align_items, d.grid().justify_items), (2, 2, L::AlignItems::FlexStart, L::AlignItems::FlexEnd));
     let e = style(cell).layout;
     assert_eq!((e.grid_row, e.grid_column), (L::parse_placement("2 / 3").unwrap(), L::parse_placement("2 / 3").unwrap()));
     assert_eq!((e.align_self, e.justify_self), (L::AlignSelf::Center, L::AlignSelf::Stretch));
@@ -413,6 +413,7 @@ fn focus_and_placeholder_states() {
 /// The fill colors of the display list's rectangles, in paint order.
 fn fills(ui: &mut Ui) -> Vec<u32> {
     ui.display_list()
+        .flatten()
         .cmds
         .iter()
         .filter_map(|c| match c {
@@ -692,7 +693,7 @@ fn sizes_from_the_content() {
 /// The solid rects of `color` in the display list.
 fn rects_of(ui: &mut Ui, color: u32) -> Vec<(f32, f32, f32, f32)> {
     let mut out = Vec::new();
-    for cmd in &ui.display_list().cmds {
+    for cmd in &ui.display_list().flatten().cmds {
         if let rf_render::Cmd::Rect { rect, fill: rf_render::Fill::Solid(c), .. } = cmd
             && *c == color
         {
@@ -864,7 +865,7 @@ fn text_decoration_lines() {
     assert_eq!(ui.layout(t[2]).unwrap().style.text.rare().decoration_color, 0xFFFF_0000);
     assert_eq!(lines(&ui, t[3]).len(), line_count(&ui, t[3]), "one underline per text line");
     // the lines are drawn: more rectangles than without them
-    let rects = |ui: &mut Ui| ui.display_list().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { .. })).count();
+    let rects = |ui: &mut Ui| ui.display_list().flatten().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { .. })).count();
     let with = rects(&mut ui);
     // a class change takes them away and brings them back
     ui.set(t[1], "class", "u off").unwrap();

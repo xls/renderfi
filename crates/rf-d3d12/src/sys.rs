@@ -173,6 +173,7 @@ pub const DXGI_FORMAT_R32G32B32A32_FLOAT: i32 = 2;
 pub const DXGI_FORMAT_R32G32B32_FLOAT: i32 = 6;
 pub const DXGI_FORMAT_R32G32_FLOAT: i32 = 16;
 pub const DXGI_FORMAT_R32G32_UINT: i32 = 17;
+pub const DXGI_FORMAT_R8G8B8A8_UNORM: i32 = 28;
 pub const DXGI_FORMAT_R16G16_UINT: i32 = 36;
 pub const DXGI_FORMAT_D32_FLOAT: i32 = 40;
 pub const DXGI_FORMAT_R32_UINT: i32 = 42;
@@ -258,7 +259,9 @@ pub const D3D12_BLEND_OP_ADD: i32 = 1;
 pub const D3D12_COLOR_WRITE_ENABLE_ALL: u8 = 15;
 pub const D3D12_FILL_MODE_SOLID: i32 = 3;
 pub const D3D12_CULL_MODE_NONE: i32 = 1;
+pub const D3D12_CULL_MODE_FRONT: i32 = 2;
 pub const D3D12_CULL_MODE_BACK: i32 = 3;
+pub const D3D12_DEPTH_WRITE_MASK_ZERO: i32 = 0;
 pub const D3D12_DEPTH_WRITE_MASK_ALL: i32 = 1;
 pub const D3D12_CLEAR_FLAG_DEPTH: u32 = 1;
 
@@ -892,6 +895,8 @@ com_interface!(IDXGISwapChain3(0x94d99bdb_f1f8_4ab0_b236_7da0170edab1) {
     8 Present(sync_interval: u32, flags: u32) -> HRESULT;
     9 GetBuffer(index: u32, riid: *const GUID, surface: *mut *mut c_void) -> HRESULT;
     13 ResizeBuffers(count: u32, width: u32, height: u32, format: i32, flags: u32) -> HRESULT;
+    31 SetMaximumFrameLatency(frames: u32) -> HRESULT;
+    33 GetFrameLatencyWaitableObject() -> *mut c_void;
     36 GetCurrentBackBufferIndex() -> u32;
 });
 
@@ -900,5 +905,11 @@ com_interface!(IDXGISwapChain3(0x94d99bdb_f1f8_4ab0_b236_7da0170edab1) {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     pub fn QueryPerformanceCounter(count: *mut i64) -> BOOL;
+    pub fn CloseHandle(handle: *mut c_void) -> BOOL;
     pub fn QueryPerformanceFrequency(frequency: *mut i64) -> BOOL;
 }
+
+/// The swapchain has a handle that is signaled when it can take a new
+/// frame (`GetFrameLatencyWaitableObject`). Needed at creation and at
+/// every `ResizeBuffers`.
+pub const DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT: u32 = 0x40;

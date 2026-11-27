@@ -377,7 +377,13 @@ fn env_on(name: &str) -> bool {
 
 impl FatmapRenderer {
     /// `threads`: 0 = one per CPU core, 1 = render on the calling thread.
+    /// `RF_CPU_THREADS=<n>` overrides 0 (for comparing machines and
+    /// finding thread pool costs).
     pub fn new(threads: u32) -> FatmapRenderer {
+        let threads = match std::env::var("RF_CPU_THREADS").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
+            Some(n) if threads == 0 => n,
+            _ => threads,
+        };
         unsafe { fm::fm_init() };
         let executor = if threads == 1 { std::ptr::null_mut() } else { unsafe { fm::fm_executor_create(threads as i32) } };
         static LOGGED: std::sync::Once = std::sync::Once::new();

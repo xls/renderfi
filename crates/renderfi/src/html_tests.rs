@@ -213,6 +213,6 @@ fn incremental_updates_of_a_page_match_full_ones() {
             }
         }
         assert_eq!(inc.dump_tree(), full.dump_tree(), "step {k}: dump");
-        assert!(inc.display_list() == full.display_list(), "step {k}: display lists differ");
+        assert!(inc.display_list().flatten() == full.display_list().flatten(), "step {k}: display lists differ");
     }
 }

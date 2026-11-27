@@ -9,6 +9,7 @@ use crate::mtl::Error;
 use rf_objc::{Id, Obj, Pool, class, msg};
 use crate::{Attachment, Destination, MetalRenderer, TARGET_FORMAT};
 use rf_render::DisplayList;
+use rf_render::gpu::PresentMode;
 use rf_text::FontCollection;
 use std::ffi::c_void;
 
@@ -39,11 +40,17 @@ pub struct LayerTarget {
     height: u32,
     scale: f32,
     opaque: bool,
+    mode: PresentMode,
     /// The layer was put into the host's view as a sublayer (iOS): its
     /// frame follows the size of each frame.
     #[cfg(not(target_os = "macos"))]
     sublayer: bool,
 }
+
+// SAFETY: as for the renderer: Metal objects may be used from any thread,
+// and a target is used through `&mut` by one thread at a time (the render
+// thread of rf-app, when there is one).
+unsafe impl Send for LayerTarget {}
 
 impl MetalRenderer {
     /// A target for a `CAMetalLayer` the host made and put into its view.
@@ -69,10 +76,11 @@ impl MetalRenderer {
             height: 0,
             scale: 0.0,
             opaque: true,
+            mode: PresentMode::default(),
             #[cfg(not(target_os = "macos"))]
             sublayer: false,
         };
-        target.set_vsync(true);
+        target.set_present_mode(PresentMode::default());
         Ok(target)
     }
 
@@ -150,15 +158,26 @@ impl LayerTarget {
         self.layer.id()
     }
 
-    /// Show frames in step with the display (the default) or as soon as
-    /// they are drawn. macOS only; iOS always waits for the display.
-    pub fn set_vsync(&mut self, on: bool) {
+    /// How frames go to the display (see [`PresentMode`]). Core Animation
+    /// shows the newest drawable at the display's next frame, so `Vsync`
+    /// and `LowLatency` are the same here; `Immediate` shows frames as
+    /// soon as they are drawn (macOS only; iOS always waits).
+    pub fn set_present_mode(&mut self, mode: PresentMode) {
+        self.mode = mode;
         #[cfg(target_os = "macos")]
         unsafe {
-            msg![(): self.layer.id(), "setDisplaySyncEnabled:", on => bool];
+            msg![(): self.layer.id(), "setDisplaySyncEnabled:", mode != PresentMode::Immediate => bool];
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = on;
+    }
+
+    pub fn present_mode(&self) -> PresentMode {
+        self.mode
+    }
+
+    /// Always false: a frame without a drawable (a hidden window) is not
+    /// drawn again, the next frame of the display link shows the UI.
+    pub fn skipped(&self) -> bool {
+        false
     }
 
     /// Give the drawables the size of the next frame.

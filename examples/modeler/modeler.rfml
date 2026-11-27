@@ -10,32 +10,63 @@
       <menu-item on-click="file.new" shortcut="Ctrl+N" text-key="file.new">New</menu-item>
       <menu-item on-click="file.open" shortcut="Ctrl+O" text-key="file.open">Open…</menu-item>
       <menu-item on-click="file.save" shortcut="Ctrl+S" text-key="file.save">Save</menu-item>
+      <menu-item on-click="file.export" shortcut="Shift+Ctrl+E" text-key="file.export">Export OBJ…</menu-item>
       <menu-separator/>
       <menu-item on-click="file.quit" shortcut="Ctrl+Q" text-key="file.quit">Quit</menu-item>
     </menu>
     <menu title="Edit" title-key="menu.edit">
       <menu-item on-click="edit.undo" shortcut="Ctrl+Z" text-key="edit.undo">Undo</menu-item>
       <menu-item on-click="edit.redo" shortcut="Shift+Ctrl+Z, Ctrl+Y" text-key="edit.redo">Redo</menu-item>
-      <menu-separator/>
-      <menu-item on-click="edit.prefs" text-key="edit.prefs">Preferences…</menu-item>
     </menu>
     <menu title="Add" title-key="menu.add">
       <menu-item on-click="add.cube" text-key="add.cube">Cube</menu-item>
+      <menu-item on-click="add.plane" text-key="add.plane">Plane</menu-item>
       <menu-item on-click="add.sphere" text-key="add.sphere">UV Sphere</menu-item>
-      <menu-item on-click="add.camera" text-key="add.camera">Camera</menu-item>
-      <menu-item on-click="add.light" text-key="add.light">Light</menu-item>
+      <menu-item on-click="add.cylinder" text-key="add.cylinder">Cylinder</menu-item>
+      <menu-item on-click="add.torus" text-key="add.torus">Torus</menu-item>
+      <menu-item on-click="add.grid" text-key="add.grid">Grid</menu-item>
+      <menu-separator/>
+      <menu-item on-click="add.dense" text-key="add.dense">Dense Sphere (100 000 triangles)</menu-item>
     </menu>
     <menu title="Object" title-key="menu.object">
       <menu-item on-click="object.duplicate" shortcut="Shift+D" text-key="object.duplicate">Duplicate</menu-item>
       <menu-item on-click="object.delete" shortcut="X" text-key="object.delete">Delete</menu-item>
       <menu-separator/>
-      <menu-item id="shade-smooth" on-click="object.smooth" checked text-key="object.smooth">Shade Smooth</menu-item>
+      <menu-item id="shade-smooth" on-click="object.smooth" text-key="object.smooth">Shade Smooth</menu-item>
+      <menu-item on-click="anim.key" shortcut="K" text-key="object.key">Insert Keyframe</menu-item>
     </menu>
-    <menu title="Render" title-key="menu.render">
-      <menu-item on-click="render.image" shortcut="F12" text-key="render.image">Render Image</menu-item>
-      <menu-item on-click="render.animation" shortcut="Ctrl+F12" text-key="render.animation">Render Animation</menu-item>
+    <menu title="Mesh" title-key="menu.mesh">
+      <menu-item on-click="mesh.extrude" shortcut="E" text-key="tool.extrude">Extrude</menu-item>
+      <menu-item on-click="mesh.inset" shortcut="I" text-key="mesh.inset">Inset Faces</menu-item>
+      <menu-item on-click="mesh.bevel" shortcut="Ctrl+B" text-key="mesh.bevel">Bevel Edges</menu-item>
+      <menu-item on-click="mesh.loop-cut" shortcut="Ctrl+R" text-key="mesh.loop-cut">Loop Cut (edge under the pointer)</menu-item>
+      <menu-item on-click="mesh.subdivide" text-key="mesh.subdivide">Subdivide</menu-item>
+      <menu-separator/>
+      <menu-item on-click="mesh.merge" shortcut="M" text-key="mesh.merge">Merge at Center</menu-item>
+      <menu-item on-click="mesh.merge-distance" text-key="mesh.merge-distance">Merge by Distance</menu-item>
+      <menu-item on-click="mesh.dissolve" text-key="mesh.dissolve">Dissolve Edges</menu-item>
+      <menu-separator/>
+      <menu-item on-click="mesh.flip" shortcut="Alt+N" text-key="mesh.flip">Flip Normals</menu-item>
+      <menu-item on-click="mesh.recalc" shortcut="Shift+N" text-key="mesh.recalc">Recalculate Normals</menu-item>
+    </menu>
+    <menu title="Select" title-key="menu.select">
+      <menu-item on-click="select.all" shortcut="A" text-key="select.all">All</menu-item>
+      <menu-item on-click="select.none" shortcut="Alt+A" text-key="select.none">None</menu-item>
+      <menu-item on-click="select.invert" shortcut="Ctrl+I" text-key="select.invert">Invert</menu-item>
+      <menu-item on-click="select.linked" shortcut="Ctrl+L" text-key="select.linked">Linked</menu-item>
     </menu>
     <menu title="View" title-key="menu.view">
+      <menu-item on-click="view.front" shortcut="Alt+1" text-key="view.front">Front</menu-item>
+      <menu-item on-click="view.right" shortcut="Alt+3" text-key="view.right">Right</menu-item>
+      <menu-item on-click="view.top" shortcut="Alt+7" text-key="view.top">Top</menu-item>
+      <menu-item on-click="view.ortho" shortcut="Alt+5" text-key="view.ortho">Perspective or Orthographic</menu-item>
+      <menu-item on-click="view.focus-selection" shortcut="F" text-key="view.focus-selection">Focus on the Selection</menu-item>
+      <menu-item on-click="view.fly" shortcut="Shift+F" text-key="view.fly">Fly (W A S D, Esc ends)</menu-item>
+      <menu-separator/>
+      <menu-item id="opt-hidden-line" on-click="view.hidden-line" text-key="view.hidden-line">Wireframe Hides Back Edges</menu-item>
+      <menu-item id="opt-matcap" on-click="view.matcap" text-key="view.matcap">Solid Uses a Matcap</menu-item>
+      <menu-item id="opt-normals" on-click="view.normals" text-key="view.normals">Face Normals in Edit Mode</menu-item>
+      <menu-separator/>
       <menu-item on-click="profiler.toggle" shortcut="Shift+Ctrl+P" text-key="view.profiler">Show or Hide the Profiler</menu-item>
       <menu-separator/>
       <menu-item id="profiler-overlay" on-click="profiler.overlay" text-key="view.profiler_overlay">Profiler over the Window</menu-item>
@@ -59,13 +90,34 @@
     <button class="button" group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"><text text-key="tool.rotate">Rotate</text></button>
     <button class="button" group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"><text text-key="tool.scale">Scale</text></button>
     <toolbar-separator class="separator"/>
-    <toggle id="snap" on-change="snap" text-key="tool.snap" tooltip="Snap to the grid while moving" tooltip-key="tip.snap">Snap</toggle>
+    <select id="mode" class="mode" value="object" on-change="mode" tooltip="Object mode or edit mode (Tab)" tooltip-key="tip.mode">
+      <option value="object" text-key="mode.object">Object Mode</option>
+      <option value="edit" text-key="mode.edit">Edit Mode</option>
+    </select>
+    <button class="button" group="elem" checked on-click="elem.vert" tooltip="Select vertices (1)" tooltip-key="tip.vert"><text text-key="elem.vert">Vertex</text></button>
+    <button class="button" group="elem" on-click="elem.edge" tooltip="Select edges (2)" tooltip-key="tip.edge"><text text-key="elem.edge">Edge</text></button>
+    <button class="button" group="elem" on-click="elem.face" tooltip="Select faces (3)" tooltip-key="tip.face"><text text-key="elem.face">Face</text></button>
+    <toolbar-separator class="separator"/>
+    <toggle id="snap" on-change="snap" text-key="tool.snap" tooltip="Snap while moving, turning and scaling (Ctrl flips it)" tooltip-key="tip.snap">Snap</toggle>
+    <select id="snap-to" class="short" value="grid" on-change="snap-to" tooltip="What a move snaps to" tooltip-key="tip.snap-to">
+      <option value="grid" text-key="snap.grid">Grid</option>
+      <option value="vertex" text-key="snap.vertex">Vertex</option>
+    </select>
+    <select id="pivot" class="medium" value="median" on-change="pivot" tooltip="The point a turn or a scale goes around" tooltip-key="tip.pivot">
+      <option value="median" text-key="pivot.median">Median Point</option>
+      <option value="active" text-key="pivot.active">Active Element</option>
+      <option value="individual" text-key="pivot.individual">Individual Origins</option>
+      <option value="cursor" text-key="pivot.cursor">3D Cursor</option>
+    </select>
+    <select id="orientation" class="short" value="global" on-change="orientation" tooltip="The axes of the gizmo" tooltip-key="tip.orientation">
+      <option value="global" text-key="orient.global">Global</option>
+      <option value="local" text-key="orient.local">Local</option>
+      <option value="view" text-key="orient.view">View</option>
+    </select>
     <box class="spacer"/>
-    <select id="shading" class="shading" value="solid" on-change="shading" tooltip="Viewport shading" tooltip-key="tip.shading">
-      <option value="solid" text-key="shading.solid">Solid</option>
-      <option value="wire" text-key="shading.wire">Wireframe</option>
-      <option value="material" text-key="shading.material">Material</option>
-      <option value="rendered" text-key="shading.rendered">Rendered</option>
+    <select id="nav" class="medium" value="blender" on-change="nav" tooltip="Which mouse buttons move the camera" tooltip-key="tip.nav">
+      <option value="blender" text-key="nav.blender">Blender Mouse</option>
+      <option value="maya" text-key="nav.maya">Maya Mouse</option>
     </select>
   </toolbar>
 
@@ -82,8 +134,8 @@
               <button class="tool" group="tool" checked on-click="tool.move" tooltip="Move" tooltip-key="tool.move" label-key="tool.move"><svg class="icon" src="move"/></button>
               <button class="tool" group="tool" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate" label-key="tool.rotate"><svg class="icon" src="rotate"/></button>
               <button class="tool" group="tool" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale" label-key="tool.scale"><svg class="icon" src="scale"/></button>
-              <button class="tool" group="tool" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude" label-key="tool.extrude"><svg class="icon" src="extrude"/></button>
-              <button class="tool" group="tool" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife" label-key="tool.knife"><svg class="icon" src="knife"/></button>
+              <button class="tool" on-click="mesh.extrude" tooltip="Extrude (E)" tooltip-key="tip.extrude" label-key="tool.extrude"><svg class="icon" src="extrude"/></button>
+              <button class="tool" on-click="mesh.loop-cut" tooltip="Loop Cut (Ctrl+R)" tooltip-key="tip.loop-cut" label-key="mesh.loop-cut"><svg class="icon" src="knife"/></button>
             </toolbar>
           </dock-panel>
         </dock-area>
@@ -91,12 +143,56 @@
         <dock-area>
           <dock-panel id="viewport" class="views" title="Viewport" title-key="panel.viewport">
             <box class="views-row">
-              <view-pane class="view" id="view-top" title="Top" mode="Orthographic" picture="view-top-3d"/>
-              <view-pane class="view" id="view-front" title="Front" mode="Orthographic" picture="view-front-3d"/>
+              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
+              <viewport-3d class="view" id="view-top" view="top">
+                <box class="view-title">
+                  <text class="name" text-key="view.top">Top</text>
+                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
+                    <option value="wire" text-key="shading.wire">Wireframe</option>
+                    <option value="solid" text-key="shading.solid">Solid</option>
+                    <option value="material" text-key="shading.material">Material</option>
+                    <option value="xray" text-key="shading.xray">X-Ray</option>
+                  </select>
+                </box>
+              </viewport-3d>
+              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
+              <viewport-3d class="view" id="view-front" view="front">
+                <box class="view-title">
+                  <text class="name" text-key="view.front">Front</text>
+                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
+                    <option value="wire" text-key="shading.wire">Wireframe</option>
+                    <option value="solid" text-key="shading.solid">Solid</option>
+                    <option value="material" text-key="shading.material">Material</option>
+                    <option value="xray" text-key="shading.xray">X-Ray</option>
+                  </select>
+                </box>
+              </viewport-3d>
             </box>
             <box class="views-row">
-              <view-pane class="view" id="view-right" title="Right" mode="Orthographic" picture="view-right-3d"/>
-              <view-pane class="view active" id="view-persp" title="Perspective" mode="User Persp · Solid" picture="view-persp-3d" on-drag="view.drag"/>
+              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
+              <viewport-3d class="view" id="view-right" view="right">
+                <box class="view-title">
+                  <text class="name" text-key="view.right">Right</text>
+                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
+                    <option value="wire" text-key="shading.wire">Wireframe</option>
+                    <option value="solid" text-key="shading.solid">Solid</option>
+                    <option value="material" text-key="shading.material">Material</option>
+                    <option value="xray" text-key="shading.xray">X-Ray</option>
+                  </select>
+                </box>
+              </viewport-3d>
+              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
+              <viewport-3d class="view active" id="view-persp" view="persp">
+                <box class="view-title">
+                  <text class="name" text-key="view.persp">Perspective</text>
+                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
+                    <option value="wire" text-key="shading.wire">Wireframe</option>
+                    <option value="solid" text-key="shading.solid">Solid</option>
+                    <option value="material" text-key="shading.material">Material</option>
+                    <option value="xray" text-key="shading.xray">X-Ray</option>
+                  </select>
+                </box>
+              </viewport-3d>
             </box>
           </dock-panel>
         </dock-area>
@@ -144,8 +240,14 @@
   <context-menu id="view-menu">
     <menu-item on-click="add.cube" text-key="add.cube">Cube</menu-item>
     <menu-item on-click="add.sphere" text-key="add.sphere">UV Sphere</menu-item>
-    <menu-item on-click="add.camera" text-key="add.camera">Camera</menu-item>
+    <menu-item on-click="add.cylinder" text-key="add.cylinder">Cylinder</menu-item>
     <menu-separator/>
+    <menu-item on-click="mesh.extrude" shortcut="E" text-key="tool.extrude">Extrude</menu-item>
+    <menu-item on-click="mesh.inset" shortcut="I" text-key="mesh.inset">Inset Faces</menu-item>
+    <menu-item on-click="mesh.subdivide" text-key="mesh.subdivide">Subdivide</menu-item>
+    <menu-item on-click="mesh.merge" shortcut="M" text-key="mesh.merge">Merge at Center</menu-item>
+    <menu-separator/>
+    <menu-item on-click="object.duplicate" shortcut="Shift+D" text-key="object.duplicate">Duplicate</menu-item>
     <menu-item on-click="object.delete" shortcut="X" text-key="object.delete">Delete</menu-item>
   </context-menu>
 
@@ -160,7 +262,8 @@
 
   <box class="statusbar">
     <text text-key="status.selection" text-args={status.args}>Cube selected · 8 vertices</text>
+    <text class="hint" text={status.hint}></text>
     <box class="spacer"/>
-    <text style="font-family: mono">backend: fatmap (CPU)</text>
+    <text style="font-family: mono" text={status.backend}>backend: fatmap (CPU)</text>
   </box>
 </box>

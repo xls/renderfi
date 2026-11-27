@@ -1,6 +1,7 @@
-//! C types and the function tables for libX11, libXrandr and libXext
-//! (all loaded at run time; the last two are optional). Struct layouts
-//! follow `X11/Xlib.h`, `X11/Xutil.h` and `X11/extensions/Xrandr.h`.
+//! C types and the function tables for libX11, libXrandr, libXext and
+//! libXi (all loaded at run time; the last three are optional). Struct
+//! layouts follow `X11/Xlib.h`, `X11/Xutil.h`, `X11/extensions/Xrandr.h`
+//! and `X11/extensions/XInput2.h`.
 
 #![allow(non_snake_case, non_camel_case_types, clippy::upper_case_acronyms)]
 
@@ -37,6 +38,8 @@ pub const SELECTION_REQUEST: c_int = 30;
 pub const SELECTION_NOTIFY: c_int = 31;
 pub const CLIENT_MESSAGE: c_int = 33;
 pub const MAPPING_NOTIFY: c_int = 34;
+/// An event of an extension; its data is fetched with `XGetEventData`.
+pub const GENERIC_EVENT: c_int = 35;
 
 // Event masks.
 pub const KEY_PRESS_MASK: c_long = 1 << 0;
@@ -81,6 +84,11 @@ pub const XK_SHIFT_L: KeySym = 0xffe1;
 pub const XK_SHIFT_R: KeySym = 0xffe2;
 pub const XK_CONTROL_L: KeySym = 0xffe3;
 pub const XK_CONTROL_R: KeySym = 0xffe4;
+/// XInput2: the event of raw (not accelerated) pointer motion.
+pub const XI_RAW_MOTION: c_int = 17;
+/// XInput2: every master pointer and keyboard (what the user sees as
+/// "the" pointer), each move once.
+pub const XI_ALL_MASTER_DEVICES: c_int = 1;
 /// SHAPE extension: the input shape (where the window takes the pointer).
 pub const SHAPE_INPUT: c_int = 2;
 pub const SHAPE_SET: c_int = 0;
@@ -242,11 +250,79 @@ pub struct XSelectionEvent {
     pub time: c_ulong,
 }
 
+/// `XGenericEventCookie`: an extension event. `data` is null until
+/// `XGetEventData` fills it; `XFreeEventData` frees it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct XGenericEventCookie {
+    pub type_: c_int,
+    pub serial: c_ulong,
+    pub send_event: c_int,
+    pub display: *mut Display,
+    /// The major opcode of the extension.
+    pub extension: c_int,
+    pub evtype: c_int,
+    pub cookie: c_uint,
+    pub data: *mut c_void,
+}
+
+/// `XIEventMask`: which XInput2 events a window wants from a device.
+#[repr(C)]
+pub struct XIEventMask {
+    pub deviceid: c_int,
+    /// Bytes in `mask`.
+    pub mask_len: c_int,
+    /// One bit per event type.
+    pub mask: *mut c_uchar,
+}
+
+/// `XIValuatorState`: the axes of an event. `mask` has one bit per axis;
+/// `values` holds one number per set bit.
+#[repr(C)]
+pub struct XIValuatorState {
+    pub mask_len: c_int,
+    pub mask: *mut c_uchar,
+    pub values: *mut f64,
+}
+
+/// `XIRawEvent`: the data of `XI_RAW_MOTION`.
+#[repr(C)]
+pub struct XIRawEvent {
+    pub type_: c_int,
+    pub serial: c_ulong,
+    pub send_event: c_int,
+    pub display: *mut Display,
+    pub extension: c_int,
+    pub evtype: c_int,
+    pub time: c_ulong,
+    pub deviceid: c_int,
+    pub sourceid: c_int,
+    pub detail: c_int,
+    pub flags: c_int,
+    pub valuators: XIValuatorState,
+    /// The values as the device sent them (no acceleration), laid out
+    /// like `valuators.values`.
+    pub raw_values: *mut f64,
+}
+
+/// `XColor`.
+#[repr(C)]
+#[derive(Default)]
+pub struct XColor {
+    pub pixel: c_ulong,
+    pub red: c_ushort,
+    pub green: c_ushort,
+    pub blue: c_ushort,
+    pub flags: c_char,
+    pub pad: c_char,
+}
+
 /// `XEvent`: a union of all event structs, padded to 24 longs.
 #[repr(C)]
 pub union XEvent {
     pub type_: c_int,
     pub any: XAnyEvent,
+    pub cookie: XGenericEventCookie,
     pub key: XKeyEvent,
     pub crossing: XCrossingEvent,
     pub expose: XExposeEvent,
@@ -416,6 +492,10 @@ dylib! {
         fn XRRQueryVersion(*mut Display, *mut c_int, *mut c_int) -> c_int;
         fn XRRGetMonitors(*mut Display, XID, c_int, *mut c_int) -> *mut XRRMonitorInfo;
         fn XRRFreeMonitors(*mut XRRMonitorInfo);
+        // the screen configuration (freed with XRRFreeScreenConfigInfo), and its rate in Hz
+        fn XRRGetScreenInfo(*mut Display, XID) -> *mut std::ffi::c_void;
+        fn XRRConfigCurrentRate(*mut std::ffi::c_void) -> std::ffi::c_short;
+        fn XRRFreeScreenConfigInfo(*mut std::ffi::c_void);
     }
 }
 
@@ -425,6 +505,14 @@ dylib! {
         fn XShapeQueryExtension(*mut Display, *mut c_int, *mut c_int) -> c_int;
         fn XShapeQueryVersion(*mut Display, *mut c_int, *mut c_int) -> c_int;
         fn XShapeCombineRectangles(*mut Display, XID, c_int, c_int, c_int, *mut XRectangle, c_int, c_int, c_int);
+    }
+}
+
+dylib! {
+    /// libXi: XInput2, for raw pointer motion while the pointer is locked.
+    pub struct Xi {
+        fn XIQueryVersion(*mut Display, *mut c_int, *mut c_int) -> c_int;
+        fn XISelectEvents(*mut Display, XID, *mut XIEventMask, c_int) -> c_int;
     }
 }
 
@@ -503,5 +591,13 @@ dylib! {
         fn XSetErrorHandler(XErrorHandler) -> XErrorHandler;
         fn XDisplayWidth(*mut Display, c_int) -> c_int;
         fn XDisplayHeight(*mut Display, c_int) -> c_int;
+        fn XQueryExtension(*mut Display, *const c_char, *mut c_int, *mut c_int, *mut c_int) -> c_int;
+        fn XGetEventData(*mut Display, *mut XGenericEventCookie) -> c_int;
+        fn XFreeEventData(*mut Display, *mut XGenericEventCookie);
+        fn XQueryPointer(*mut Display, XID, *mut XID, *mut XID, *mut c_int, *mut c_int, *mut c_int, *mut c_int,
+            *mut c_uint) -> c_int;
+        fn XWarpPointer(*mut Display, XID, XID, c_int, c_int, c_uint, c_uint, c_int, c_int) -> c_int;
+        fn XCreateBitmapFromData(*mut Display, XID, *const c_char, c_uint, c_uint) -> XID;
+        fn XCreatePixmapCursor(*mut Display, XID, XID, *mut XColor, *mut XColor, c_uint, c_uint) -> XID;
     }
 }

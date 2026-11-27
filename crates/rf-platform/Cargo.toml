@@ -11,6 +11,8 @@ rf-trace = { path = "../rf-trace" }
 # The settings portal (dark mode, accent color) is on the session bus.
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-dbus = { path = "../rf-dbus" }
+# libxcb and libxcb-present, loaded at run time (the X11 frame clock).
+rf-syslib = { path = "../rf-syslib" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rf-objc = { path = "../rf-objc" }

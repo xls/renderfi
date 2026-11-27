@@ -149,6 +149,11 @@ fn main() {
     tools.set_app_name("vterm");
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
+    // the render thread and the present mode, as the environment asks
+    renderer = renderer.with_options(&platform, ui.render_threads(), &rf_app::AppOptions::default());
+    // frames follow the display; the program's output between two frames
+    // is fed at once and shown in one frame
+    let mut clock = rf_app::FrameClock::new();
     let mut force = true;
     let mut blink_at = Instant::now() + BLINK;
     let mut blink_on = true;
@@ -164,10 +169,16 @@ fn main() {
         let timeout = if pending {
             Some(Duration::ZERO)
         } else {
-            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), tools.timeout(&ui)].into_iter().flatten().min()
+            [clock.timeout(), blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), tools.timeout(&ui)]
+                .into_iter()
+                .flatten()
+                .min()
         };
         // (input sent by tools such as rf-inspect comes with the events)
         for event in tools.events(&window, platform.wait_events(timeout)) {
+            if clock.event(window.id(), &event) {
+                continue; // the display's frame events
+            }
             if tools.event(&mut ui, &event) {
                 // (a tool's own window never makes the terminal draw)
                 force |= event.window() == window.id();
@@ -319,6 +330,14 @@ fn main() {
         }
         vt.view.set_blink(blink_on || !blinking);
 
+        // (the profiler's own window draws by itself)
+        force |= tools.frame(&mut platform, &renderer, &mut ui);
+        // May the window draw now? While a frame is on its way to the
+        // screen, the output is only fed (above); the display's next frame
+        // event wakes the loop and one frame shows all of it.
+        if !clock.begin(&mut window, &mut renderer, &mut ui) {
+            continue;
+        }
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let (lw, lh) = (pw as f32 / scale, ph as f32 / scale);
@@ -331,10 +350,10 @@ fn main() {
         let synced = vt.sync(&mut ui);
         vt.update_access(&mut ui, access.is_active()); // the screen as text for screen readers (nothing while none runs)
         let sync_us = t_sync.elapsed().as_micros();
-        let profiler_changed = tools.frame(&mut platform, &renderer, &mut ui);
-        let drew = ui.needs_render(lw, lh) || profiler_changed || force;
+        let drew = ui.needs_render(lw, lh) || force;
         rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
+            clock.end(&mut window, &mut renderer, &ui, false);
             continue;
         }
         let layout = ui.stats();
@@ -343,6 +362,8 @@ fn main() {
         if let Err(e) = tools.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
+        clock.end(&mut window, &mut renderer, &ui, true);
+        force |= renderer.take_skipped();
         // the input method's candidate list goes next to the cursor
         if let Some(r) = ui.ime_area() {
             window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
@@ -392,7 +413,7 @@ fn map_button(b: pf::MouseButton) -> Option<MouseButton> {
 
 fn map_key(k: &pf::Key) -> Option<Key> {
     Some(match k {
-        pf::Key::Char(c) => Key::Char(*c),
+        pf::Key::Char(c) | pf::Key::Numpad(c) => Key::Char(*c),
         pf::Key::Space => Key::Char(' '),
         pf::Key::Enter => Key::Enter,
         pf::Key::Tab => Key::Tab,

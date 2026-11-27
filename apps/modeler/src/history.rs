@@ -1,27 +1,25 @@
 //! Undo in the modeler: one stack (rf-app-kit) for
 //!
-//! - property edits: the Properties panel (a property grid; each commit,
-//!   one per drag or typed value, is one step) and the toolbar's widgets
-//!   (the shading select, the snap toggle), recorded by a `ValueTracker`
-//!   with no code per widget;
+//! - every edit of the document (doc.rs): moves, turns and scales in the
+//!   3D views, the edit mode tools, new and deleted objects, parenting and
+//!   names in the outliner, values of the Properties panel. Each is a
+//!   `DocStep` that holds the document's state before and after;
 //! - every edit in the timeline (keys, handles, interpolation, values,
 //!   clips, the work area, markers, switches, parents): rf-timeline sends
 //!   each as an `Event::Edit` that can revert and apply itself, one per
-//!   drag;
-//! - outliner moves (rows dragged in the tree-view).
+//!   drag.
 //!
 //! Edit > Undo and Redo show the step ("Undo Location") and work with
 //! Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y (their menu-item shortcuts). Labels are
 //! language keys (`undo.move-item = Move {name}`), so the menu follows a
 //! language switch.
 
-use renderfi::{Action, NodeId, Ui};
+use crate::doc::{Shared, Step};
+use renderfi::{Action, Ui};
 use rf_app_kit::history::{self, HasUi, UndoMenu, ValueTracker};
 use rf_app_kit::{Command, Context, UndoStack};
 use rf_timeline::{Edit, Part, Timeline, TimelineView};
 use rf_widgets::Widgets;
-use rf_widgets::property_grid::{PropValue, PropertyChange, PropertyGrid};
-use rf_widgets::tree_view::{ItemId, TreeMove};
 use std::any::Any;
 
 /// The parts of the modeler that commands change, borrowed for one call.
@@ -30,6 +28,7 @@ pub struct Parts<'a> {
     pub widgets: &'a mut Widgets,
     pub timeline: &'a mut TimelineView,
     pub scene: &'a mut Timeline,
+    pub doc: &'a Shared,
 }
 
 impl HasUi for Parts<'_> {
@@ -88,81 +87,35 @@ impl Command<Modeler> for TimelineEdit {
     }
 }
 
-/// Items moved in the outliner. Undo puts them back where they were.
-pub struct MoveItems {
-    tree: NodeId,
-    mv: TreeMove,
-    before: Vec<(ItemId, Option<ItemId>, usize)>,
-    label: &'static str,
-    args: String,
-}
+// region: doc-step
+/// An edit of the document (doc.rs): the state before and after it.
+/// Undo and redo show one of the two. The states share their meshes, so
+/// a step costs only what the edit changed.
+pub struct DocStep(pub Step);
 
-impl Command<Modeler> for MoveItems {
+impl Command<Modeler> for DocStep {
     fn apply(&mut self, p: &mut Parts) {
-        if let Some(m) = p.widgets.tree_model_mut(self.tree) {
-            m.apply_move(&self.mv);
-        }
+        p.doc.lock().unwrap_or_else(|e| e.into_inner()).restore(&self.0.after);
     }
     fn revert(&mut self, p: &mut Parts) {
-        if let Some(m) = p.widgets.tree_model_mut(self.tree) {
-            m.restore_positions(&self.before);
-        }
+        p.doc.lock().unwrap_or_else(|e| e.into_inner()).restore(&self.0.before);
     }
     fn label(&self) -> &str {
-        self.label
+        self.0.label
     }
-    fn label_args(&self) -> &str {
-        &self.args
-    }
-}
-
-/// A value set in the Properties panel (a property grid).
-pub struct GridValue {
-    grid: NodeId,
-    field: String,
-    before: PropValue,
-    after: PropValue,
-    /// The field's language key, or its label.
-    label: String,
-}
-
-impl GridValue {
-    fn set(&self, p: &mut Parts, v: &PropValue) {
-        if let Some(g) = p.widgets.property_grid_mut(self.grid) {
-            g.set_value(&self.field, v.clone());
-        }
+    fn size(&self) -> usize {
+        // the meshes the edit made new: the ones the two states do not share
+        let (before, after) = (&self.0.before.scene, &self.0.after.scene);
+        let mesh_bytes = |m: &mesh::PolyMesh| m.vertex_count() * 12 + m.corner_count() * 12;
+        let changed = after.iter().filter_map(|(id, o)| {
+            let m = o.mesh.as_ref()?;
+            let same = before.get(id).and_then(|b| b.mesh.as_ref()).is_some_and(|b| std::sync::Arc::ptr_eq(b, m));
+            (!same).then(|| mesh_bytes(m))
+        });
+        std::mem::size_of::<Self>() + (before.len() + after.len()) * 256 + changed.sum::<usize>()
     }
 }
-
-impl Command<Modeler> for GridValue {
-    fn apply(&mut self, p: &mut Parts) {
-        self.set(p, &self.after);
-    }
-    fn revert(&mut self, p: &mut Parts) {
-        self.set(p, &self.before);
-    }
-    fn label(&self) -> &str {
-        &self.label
-    }
-    // steps of one field in a row (arrow keys) merge, like other values
-    fn merge_key(&self) -> Option<u64> {
-        let mut h = std::hash::DefaultHasher::new();
-        std::hash::Hash::hash(&(self.grid, &self.field), &mut h);
-        Some(std::hash::Hasher::finish(&h))
-    }
-    fn merge(&mut self, next: &dyn Any) -> bool {
-        match next.downcast_ref::<GridValue>() {
-            Some(n) if (n.grid, &n.field) == (self.grid, &self.field) => {
-                self.after = n.after.clone();
-                true
-            }
-            _ => false,
-        }
-    }
-    fn is_noop(&self) -> bool {
-        self.before == self.after
-    }
-}
+// endregion
 
 /// The modeler's undo history and its Edit menu.
 pub struct History {
@@ -179,7 +132,8 @@ impl History {
         if let Some(root) = ui.context().root() {
             tracker.watch(ui, root);
         }
-        for n in ui.find("frame").into_iter().chain(ui.find_by_class("search")) {
+        let settings = ["frame", "mode", "pivot", "orientation", "snap-to", "snap", "nav"].into_iter().filter_map(|id| ui.find(id));
+        for n in settings.chain(["search", "view-shading", "toolbar", "tool-column"].into_iter().flat_map(|c| ui.find_by_class(c))) {
             tracker.unwatch(ui, n);
         }
         History { stack: UndoStack::new(), tracker, menu: UndoMenu::new(ui) }
@@ -199,36 +153,23 @@ impl History {
         false
     }
 
-    /// A property grid's change. Only commits count: a drag sends previews
-    /// while it runs and one commit at its end, which is one step.
-    pub fn grid_change(&mut self, grid: NodeId, g: &PropertyGrid, c: &PropertyChange) {
-        // the value before is None when several objects had different values
-        let (true, Some(before), Some(after)) = (c.commit, c.old.clone(), g.value(&c.field).cloned()) else { return };
-        let label = g.field(&c.field).map(|f| if f.label_key.is_empty() { f.label.clone() } else { f.label_key.clone() }).unwrap_or_else(|| c.field.clone());
-        self.stack.record(GridValue { grid, field: c.field.clone(), before, after, label });
+    // region: take-doc-steps
+    /// Take the document's finished edits: each becomes one step.
+    pub fn take_doc_steps(&mut self, doc: &Shared) {
+        let steps = std::mem::take(&mut doc.lock().unwrap_or_else(|e| e.into_inner()).outbox);
+        for step in steps {
+            self.stack.seal();
+            self.stack.record(DocStep(step));
+            self.stack.seal();
+        }
     }
+    // endregion
 
     /// The timeline changed the scene itself and sent the change for undo.
     pub fn timeline_event(&mut self, e: &rf_timeline::Event) {
         if let rf_timeline::Event::Edit(edit) = e {
             self.stack.record(TimelineEdit(edit.clone()));
         }
-    }
-
-    /// Move outliner items (the tree-view asked for it) as an undoable step.
-    pub fn move_items(&mut self, p: &mut Parts, tree: NodeId, mv: TreeMove) {
-        let Some(m) = p.widgets.tree_model(tree) else { return };
-        if !m.can_move(&mv) {
-            return;
-        }
-        let before = mv.items.iter().map(|&i| (i, m.position(i).0, m.position(i).1)).collect();
-        let (label, args) = match mv.items.as_slice() {
-            [one] => ("undo.move-item", format!("name={}", m.item(*one).label.replace([';', '='], " "))),
-            many => ("undo.move-items", format!("n={}", many.len())),
-        };
-        self.stack.seal();
-        self.stack.push(p, MoveItems { tree, mv, before, label, args });
-        self.stack.seal();
     }
 
     /// A new press: the next change is a new step (a drag ended).
@@ -246,9 +187,6 @@ impl History {
 
 /// The label of a toolbar widget's step: a language key. None: the
 /// widget's own accessible name.
-fn field_label(action: &str) -> Option<&'static str> {
-    match action {
-        "shading" => Some("tip.shading"),
-        _ => None,
-    }
+fn field_label(_action: &str) -> Option<&'static str> {
+    None
 }

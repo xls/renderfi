@@ -27,11 +27,16 @@ unsafe extern "C" {
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {
     pub static NSDefaultRunLoopMode: Id;
+    /// The default mode and the modes of AppKit's own loops (a window is
+    /// resized, a menu is open).
+    pub static NSRunLoopCommonModes: Id;
 }
 
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {
     pub static kCAGravityTopLeft: Id;
+    /// The clock of `CADisplayLink` times, in seconds.
+    pub fn CACurrentMediaTime() -> f64;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -61,6 +66,10 @@ unsafe extern "C" {
         intent: i32,
     ) -> *const c_void;
     pub fn CGImageRelease(image: *const c_void);
+    /// 0 stops the cursor from following the mouse (mouse events and
+    /// their deltas still come), 1 lets it follow again. Returns 0
+    /// (`kCGErrorSuccess`) when it worked.
+    pub fn CGAssociateMouseAndMouseCursorPosition(connected: i32) -> i32;
 }
 
 /// `kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little`: the

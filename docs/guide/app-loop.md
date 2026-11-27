@@ -25,6 +25,9 @@ pub struct App {
     /// The developer tools: the profiler (Ctrl+Shift+P) and, in debug mode,
     /// the inspector (Ctrl+Shift+C) and the protocol for `rf-inspect`.
     pub tools: rf_app::ToolHost,
+    /// Frames in step with the display: one per display frame while
+    /// something animates, none while nothing does.
+    pub clock: rf_app::FrameClock,
 }
 
 impl App {
@@ -34,7 +37,7 @@ impl App {
         ui.set_root(root).unwrap();
         let widgets = Widgets::new(&mut ui).unwrap(); // after the markup: it builds the widgets' parts
         let tools = rf_app::ToolHost::new(&mut ui).unwrap();
-        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools };
+        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools, clock: rf_app::FrameClock::new() };
         app.show_notes();
         app
     }
@@ -67,7 +70,11 @@ impl App {
 
     /// One window event. Returns false when the app should quit.
     pub fn event(&mut self, window: &mut pf::Window, event: pf::Event) -> bool {
-        // The tools first: their shortcuts, their own windows, input over them.
+        // The display's frame events are the clock's.
+        if self.clock.event(window.id(), &event) {
+            return true;
+        }
+        // Then the tools: their shortcuts, their own windows, input over them.
         if self.tools.event(&mut self.ui, &event) {
             return true;
         }
@@ -142,14 +149,12 @@ impl App {
         rest.iter().all(|a| self.action(a))
     }
 
-    /// How long the loop may sleep: until the next event, or until something needs a frame.
+    /// How long the loop may sleep: until the next event, or until a timer is due.
+    /// A running transition needs no timer: the display's frame events wake the loop.
     pub fn timeout(&self) -> Option<Duration> {
-        if self.ui.is_animating() {
-            return Some(Duration::from_millis(8)); // a transition is running
-        }
         // a tooltip is waiting to show, or a tool wants a turn
         let tooltip = self.widgets.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)));
-        [tooltip, self.tools.timeout(&self.ui)].into_iter().flatten().min()
+        [self.clock.timeout(), tooltip, self.tools.timeout(&self.ui)].into_iter().flatten().min()
     }
 
     /// Update, and draw only if the picture would change. Idle apps do no work.
@@ -159,10 +164,18 @@ impl App {
         let scale = window.scale();
         // The tools' turn: they answer `rf-inspect`, and draw their own windows.
         self.force |= self.tools.frame(platform, renderer, &mut self.ui);
+        // May the window draw now? Not while the last frame is on its way to the
+        // screen: then the display's next frame event wakes the loop, and the
+        // frame made then has all the input that came meanwhile.
+        if !self.clock.begin(window, renderer, &mut self.ui) {
+            return false;
+        }
+        // (the UI clock now shows the time the frame will be on the screen)
         let changed = self.ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // After the update: build the parts of new widgets, place popups and tooltips.
         let widgets_changed = self.widgets.frame(&mut self.ui);
         if !(changed || widgets_changed || self.force) {
+            self.clock.end(window, renderer, &self.ui, false);
             return false;
         }
         self.force = false;
@@ -170,6 +183,8 @@ impl App {
         if let Err(e) = self.tools.draw(renderer, &mut self.ui, window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
+        // The frame is out. While something animates, the next one is asked of the display.
+        self.clock.end(window, renderer, &self.ui, true);
         // The input method is on only while a text field is edited, and its list sits at the caret.
         window.set_ime_allowed(self.ui.editing().is_some());
         if let Some(r) = self.ui.ime_area() {
@@ -246,6 +261,7 @@ The same `App` runs on the headless backend in the tests (`guide_app::headless_d
 | `platform.appearance()` | the desktop settings: `dark`, `accent`, `reduced_motion`, `high_contrast`. Cheap. When the user changes one, every window gets `RedrawRequested`: ask again when drawing |
 | `window.present(pixels, w, h, stride)` | show a frame of premultiplied `0xAARRGGBB` pixels (the CPU path) |
 | `window.set_cursor(CursorIcon)`, `set_title`, `request_redraw` | |
+| `window.set_pointer_lock(bool)`, `pointer_locked()` | hide and hold the pointer and get the raw motion of the mouse (`PointerDelta`): see [Pointer lock](#pointer-lock) |
 | `window.screen_position()` | the window's top left corner on the screen in device pixels: X11 only (Wayland does not tell; `None`). Screen readers use it |
 | `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, `Win32`, `AppKit`, `UiKit` or `Headless`) |
 | `window.is_ready()`, `frame_presented()` | false while a Wayland popup waits for its parent's first frame (do not draw yet); tell the window that a GPU swapchain showed a frame (`rf_app::Renderer` does both for you) |
@@ -271,6 +287,7 @@ Window events become `Input` values. The `Ui` hit-tests against the last layout,
 | `ImePreedit { text }` | `ImePreedit(text)` |
 | `DragEnter`, `DragMove`, `DragLeave`, `Drop` | `DropEnter`, `DropMove`, `DropLeave`, `Drop` (then `rf_app::answer_drag`: see [Drag and drop](#drag-and-drop)) |
 | `Clipboard { text: Some(t) }` | `ui.insert_text(&t)` |
+| `PointerDelta`, `PointerLockChanged` | no input: for your own view (a camera): see [Pointer lock](#pointer-lock) |
 | `Resized`, `RedrawRequested` | no input: draw a frame even if nothing changed |
 | `CloseRequested` | quit |
 
@@ -281,7 +298,7 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 | `Renderer::new(&window)` | the GPU renderer of the system on the window's surface (Vulkan on Linux; on Windows D3D12 when it exists, else Vulkan; Metal on macOS), else the CPU renderer. `RF_RENDERER=cpu` forces the CPU one; `vulkan`, `d3d12` or `metal` asks for one GPU renderer. `RendererKind::order` is the rule |
 | `renderer.draw(&mut ui, &mut window, pw, ph, scale)` | draw one frame with whichever renderer runs |
 | `renderer.name()`, `renderer.gpu()` | a name for logs, and the GPU renderer (for [render targets](drawing.md#render-targets)) when Vulkan runs |
-| `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know |
+| `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know. A digit or the decimal key of the number pad is `pf::Key::Numpad(c)` (NumLock on); `map_key` makes it `Key::Char(c)`, so an app that wants the number pad for its own shortcuts looks at the window event first |
 | `cursor_icon(&Ui) -> pf::CursorIcon` | the `cursor` of the hovered node as a window cursor |
 | `auto_close()` | `RF_AUTOCLOSE_MS`: close the app after that long, to check a window without a person |
 | `AppWindow::open(&mut platform, &desc, ui, share)`, `event`, `draw` | a window with its own `Ui` and renderer, for apps with [several windows](#several-windows-and-popups) |
@@ -313,16 +330,59 @@ Notes:
 | `ui.set_subpixel_order(order)` | the color stripes of the screen (`window.subpixel()` knows them), for LCD text: see [Crisp text](css.md#crisp-text). `rf_app::Renderer::draw` sets it |
 | `ui.set_text_contrast(c)` | 0 to 1: how much light text and small strokes are strengthened (default 0.5) |
 | `ui.now()`, `ui.set_time(secs)`, `ui.use_real_time()` | the clock of transitions, animations and tooltips. A fixed clock makes tests and recordings repeatable |
+| `ui.set_present_time(instant)` | the frame made next will be on the screen at this time: the clock shows it until the real time gets there. `rf_app::FrameClock` calls it |
 
 Hover, press and focus changes only restyle. Paint-only changes (colors, opacity, shadows, theme variables) keep the layout. An unchanged frame costs about nothing.
 
 The sleep rule of the loop:
 
 ```text
-timeout = 8 ms           if ui.is_animating()
-        = until tooltip  if widgets.wake_at() is set
-        = None (forever) otherwise
+timeout = clock.timeout()  a timer only when nothing paces the window (see below)
+        = until tooltip    if widgets.wake_at() is set
+        = None (forever)   otherwise
 ```
+
+There is no timer for animations. The display wakes the loop: see the next section.
+
+## The frame clock
+
+A window draws in step with its display. `rf_app::FrameClock` does it (one per window; `AppWindow` has one inside, and `rfRun` and `rfRenderWindow` of the C API use that):
+
+```text
+let mut clock = rf_app::FrameClock::new();
+loop {
+    for event in platform.wait_events(clock.timeout()) {
+        if clock.event(window.id(), &event) { continue; }   // Event::Frame, Event::Presented
+        // ... input ...
+    }
+    if clock.begin(&mut window, &mut renderer, &mut ui) {   // may the window draw now?
+        let drew = ui.needs_render(w, h);
+        if drew { renderer.draw(&mut ui, &mut window, pw, ph, scale)?; }
+        clock.end(&mut window, &mut renderer, &ui, drew);   // asks for the next frame while something animates
+    }
+}
+```
+
+| rule | what it means |
+|---|---|
+| one frame per display frame | at 60, 120, 144 or 240 Hz alike. The window system says when the display takes a frame: Wayland frame callbacks, the X11 Present extension, the swapchain's waitable object on Windows, a display link on macOS (a timer at the refresh rate where there is none) |
+| the first frame after a pause starts at once | `begin` is true right away when no frame is on its way to the screen |
+| `begin` is false while a frame is on its way | nothing is updated then. Input that comes meanwhile is handled first, and the frame that the display's next frame event starts has all of it |
+| animations show the time of their frame | `begin` sets the UI clock to the time the frame will be on the screen (`FrameTime::present`), so motion moves by the same amount every frame |
+| a late app does not catch up | after a stall there is one frame, for the next display frame. The animation is where the time is |
+| idle is idle | nothing animates: no frame events, no timer, no wake-ups |
+| frames start late | where the window system reports shown frames (Wayland), a frame starts as late as it still gets into its display frame, so its input is as new as it can be |
+
+`clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.
+
+| variable | effect |
+|---|---|
+| `RF_PRESENT_MODE` | `low-latency` (the default: the newest frame goes out at once; Vulkan mailbox), `vsync` (FIFO: least power for a loop that draws without the clock), `immediate` |
+| `RF_FRAME_CLOCK` | `timer`: a timer at the refresh rate instead of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing, a timer of 8 ms while something animates (the loop before the frame clock) |
+| `RF_RENDER_THREAD` | `1`: record and present on a render thread (`AppOptions::render_thread`); see [Threads](#threads) |
+| `RF_SHOW_FPS` | `1`: the frame rate line |
+
+A loop of your own without rf-app asks the window itself: `window.request_frame()` gives a `FrameTime` at once or `None`, and then one `Event::Frame` comes (the hello window in the [README](README.md) does that). In tests the headless backend has a virtual clock: `platform.set_virtual_clock(interval)` and `platform.advance_clock(by)`; nothing sleeps, and every run is the same ([`crates/rf-app/tests/frame_clock.rs`](../../crates/rf-app/tests/frame_clock.rs)).
 
 If you call `ui.set_data` or `ui.set` from an event, no extra call is needed: the next `needs_render` sees it.
 If a change comes from another thread, wake the loop with `waker.wake()` (see [Threads](#threads)).
@@ -377,7 +437,8 @@ renderer.draw(&mut ui, &mut window, pw, ph, scale)?;
 
 - The GPU path calls `ui.prepare_frame` and hands the display list to `gpu.present`. The CPU path calls `ui.render_into` and `window.present`.
 - Declare the renderer **after** the window, so it is dropped (and its GPU surface freed) first.
-- Do not render on every loop turn. Ask `needs_render`.
+- Do not render on every loop turn. Ask `needs_render`, inside `clock.begin` and `clock.end` (see [The frame clock](#the-frame-clock)).
+- For 3D views and custom renderers use `renderer.targets()` (it is `RenderTargets`), not `renderer.gpu()`: it also works when the renderer runs on a render thread.
 - `Ui::new()` uses one render worker per core for the CPU renderer. `Ui::with_threads(1)` renders on the calling thread.
 
 ## Clipboard
@@ -555,6 +616,86 @@ A popup is a window with `WindowDesc { popup: Some(Popup { parent, anchor, grab 
 - **When to open.** Open a grabbing popup right after the click or key press that asked for it: Wayland refuses a grab later (the popup then works without one). You may open a popup before its parent has drawn: on Wayland it waits for the parent's first frame (`window.is_ready()` is false and `AppWindow::draw` skips it), then `Resized` comes and it draws.
 - **Order.** Drop popups before their parent, the newest first (Wayland requires it).
 
+## Pointer lock
+
+A camera that looks around with the mouse, and a drag that must not stop at the screen edge, need how far the mouse moved, not where the pointer is. `window.set_pointer_lock(true)` gives that: the cursor is hidden and held in its place, `PointerMoved` stops, and every move of the mouse comes as `PointerDelta { dx, dy }` (positive to the right and down). `set_pointer_lock(false)` shows the cursor again where it was.
+
+```rust
+// from: crates/rf-platform/tests/pointer_lock.rs#fly-camera
+/// A camera that looks around while the right mouse button is held.
+#[derive(Default)]
+struct FlyCamera {
+    yaw: f32,
+    pitch: f32,
+    /// The pointer is locked and turns the camera.
+    looking: bool,
+}
+
+impl FlyCamera {
+    /// Radians per unit of `PointerDelta`. The unit is the system's (mouse
+    /// counts on Linux and Windows, points on macOS): let the user set it.
+    const SENSITIVITY: f32 = 0.002;
+
+    /// Takes every event of the window. True when the view changed.
+    fn event(&mut self, window: &mut Window, event: &Event) -> bool {
+        if event.window() != window.id() {
+            return false;
+        }
+        match *event {
+            // Lock at the press, free at the release. False from a press:
+            // this system cannot lock, so the camera stays as it is.
+            Event::PointerButton { button: MouseButton::Right, pressed, .. } => {
+                self.looking = window.set_pointer_lock(pressed);
+            }
+            // No position and no screen edge: only how far the mouse moved.
+            Event::PointerDelta { dx, dy, .. } if self.looking => {
+                self.yaw += dx * Self::SENSITIVITY;
+                self.pitch = (self.pitch - dy * Self::SENSITIVITY).clamp(-1.5, 1.5);
+                return true;
+            }
+            // The window lost the focus, or the system took the pointer
+            // back. The release of the button may never come.
+            Event::PointerLockChanged { locked: false, .. } => self.looking = false,
+            _ => {}
+        }
+        false
+    }
+}
+```
+
+The same code runs on the headless backend in the tests of `rf-platform` (`tests/pointer_lock.rs`). Try it by hand with `cargo run --release -p rf-platform --example window`: L locks and frees the pointer.
+
+| item | what it does |
+|---|---|
+| `window.set_pointer_lock(lock) -> bool` | lock or free the pointer. True: locked now (on Wayland: asked for; the compositor confirms). False: this system cannot lock, or the pointer is free |
+| `window.pointer_locked()` | true from a lock that returned true until the app or the system ends it |
+| `Event::PointerDelta { window, dx, dy }` | the mouse moved while locked. No position, no limit |
+| `Event::PointerLockChanged { window, locked }` | the lock changed without a call of yours. `false`: the system ended it (the window lost the focus, the compositor took the pointer back): stop the tool. `true`: Wayland only, the compositor confirmed the lock |
+
+Rules:
+
+- **Lock from a click or a key press in the window.** Windows and macOS only lock the active window; Wayland locks when the window has the focus.
+- **A lost focus ends the lock** on every system, with `PointerLockChanged { locked: false }`. The lock does not come back by itself: lock again at the next press.
+- **Buttons, the wheel and keys still come** while locked. The `x`, `y` of a button event are the place where the pointer is held.
+- **The UI does not see deltas.** `rf_app::map_event` gives no `Input` for them: they are for your own view. If a drag of the UI was running when you lock, end it (`Input::PointerCancel`).
+- **The unit of `dx`, `dy` is the system's**, and it is not scaled by the window scale. Multiply by a sensitivity that the user can set.
+
+| system | how | unit of `dx`, `dy` |
+|---|---|---|
+| Wayland | `zwp_pointer_constraints_v1` (a lock for one focus: `oneshot`) and `zwp_relative_pointer_v1` | counts of the mouse, no pointer acceleration |
+| X11 | a pointer grab that holds the pointer in the window, the pointer put back to the middle; XInput2 raw motion | counts of the mouse, no acceleration. Without XInput2: logical pixels, with acceleration |
+| Windows | `ClipCursor` on one pixel, raw input (`WM_INPUT`) | counts of the mouse, no acceleration. Device pixels for a tablet or a remote desktop |
+| macOS | `CGAssociateMouseAndMouseCursorPosition`, the deltas of the mouse events | points, with the system's acceleration |
+| headless | always locks; inject `PointerDelta` | what the test injects |
+
+Limits:
+
+- Wayland: `false` when the compositor lacks one of the two protocols. The lock waits until the window has the focus and the pointer; no deltas come before `PointerLockChanged { locked: true }`. Without `wp_cursor_shape_v1` the cursor stays visible (it still does not move).
+- X11: `false` while a menu popup with a grab is open or a drag out runs (they hold the pointer). Tablets that report positions give no useful deltas.
+- macOS: `false` unless the window is the key window and the pointer is over it (or a button is held from a press in it). The deltas have the system's acceleration.
+- Windows: `false` unless the window has the keyboard focus.
+- The headless backend drops an injected `PointerDelta` for a window that is not locked, and an injected `PointerMoved` for one that is. In a test, inject the press first, let the app handle it, then inject the deltas.
+
 ## Input methods (IME)
 
 Input methods write Chinese, Japanese, Korean and more. They are off until a text field is edited:
@@ -691,6 +832,13 @@ The modeler uses it: File > Open… and File > Save show the system's dialogs, a
 
 ## Threads
 
+- **The render thread** (optional: `AppOptions { render_thread: true, .. }` for `AppWindow::open_with`, `Renderer::with_options` for a loop of your own, or `RF_RENDER_THREAD=1`). The UI thread makes the display list and hands the frame over as one owned packet; the GPU work and the present (or the CPU rasterizer) run on the other thread. The rules, in full in [`rf_app::render_thread`](../../crates/rf-app/src/render_thread.rs):
+  - the UI thread may be one frame ahead, not more (`renderer.busy()`; the frame clock waits);
+  - render targets and custom renderers run on the render thread: ask through `renderer.targets()`. A custom renderer is a `Send` closure; it gets the backend's pass and what it captured, and must not touch the `Ui`;
+  - the window stays on the UI thread; CPU pixels come back and are shown there;
+  - another window of the app gets a GPU device of its own;
+  - on the headless backend the same packets run on the calling thread, so tests are the same every time.
+  It is off by default: on the machines measured so far it changes the latency by nothing (the UI thread's part of a GPU frame is small). Turn it on when the renderer's part of a frame is large (a big CPU-rendered window, heavy custom renderers).
 - **The owner thread** is the thread that made the `Ui`. Keep the `Ui`, the platform and the renderer there. Reads (`get`, `layout`, `find`) are on this thread only.
 - **Other threads** change the UI through queues. Changes are applied in order, at the next `ui.update` (a frame boundary).
   - `ui.remote()` gives a `Remote` (`Clone + Send + Sync`). `remote.transaction()` makes a `Transaction`: `create`, `set`, `append_child`, `insert_child`, `detach`, `destroy`, `set_root`. `commit()` queues all of it as one unit, so no frame shows half a panel. A node's handle is valid as soon as `create` returns, even before it exists. A `Remote` sees every type registered so far, also those registered at runtime (`remote.find_type(name)`, `remote.registry()`); registering is for the owner thread.

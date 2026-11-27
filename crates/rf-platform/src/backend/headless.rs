@@ -9,11 +9,22 @@
 //! are only recorded (see `Window::ime_state` and `Window::drag_state`);
 //! drags into a window are injected (`DragEnter`..., `Platform::inject_drop`).
 //!
+//! Frames: without a virtual clock every `request_frame` is answered at
+//! once (nothing paces a test that does not care). With one
+//! (`Platform::set_virtual_clock`), frames follow the rules of a real
+//! display, and only `Platform::advance_clock` moves the time: a test says
+//! when each display frame happens, and nothing ever sleeps.
+//!
 //! Popups follow the rules of the real backends, so app tests see them: a
 //! popup is not ready (`Window::is_ready`) and gets no first `Resized`
 //! until its parent showed a frame (`present` or `frame_presented`), as on
 //! Wayland; an injected button press closes the popups it is not in
 //! (`popup::popups_to_close`), with `CloseRequested` before the press.
+//!
+//! The pointer lock (`Window::set_pointer_lock`) always works and follows
+//! the rules of the real backends for injected events: `PointerDelta`
+//! only reaches a locked window, `PointerMoved` only one that is not
+//! locked, and a lost focus ends the lock with `PointerLockChanged`.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -22,11 +33,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::clipboard::{Want, answer_from};
+use super::frame_clock::DisplayClock;
 use super::popup;
 use super::{BackendImpl, WakeImpl, WindowImpl};
 use crate::{
-    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, Subpixel,
-    WindowDesc, WindowId,
+    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, FrameSource, FrameTime, ImeState, MimeData, RawHandle,
+    Selection, Subpixel, WindowDesc, WindowId,
 };
 
 struct WindowState {
@@ -50,10 +62,43 @@ struct WindowState {
     position: (i32, i32),
     /// `CloseRequested` was sent by a press outside.
     close_sent: bool,
+    /// `Window::set_pointer_lock` is on.
+    pointer_locked: bool,
     visible: bool,
     min_size: Option<(u32, u32)>,
     /// While fullscreen: the size to go back to.
     windowed: Option<(u32, u32)>,
+    /// The frame clock, while the backend has a virtual clock.
+    clock: Option<DisplayClock>,
+}
+
+/// The virtual clock: see `Platform::set_virtual_clock`.
+#[derive(Clone, Copy)]
+struct VirtualClock {
+    /// The real time that stands for the virtual time zero.
+    start: Instant,
+    /// The virtual time.
+    now: Duration,
+    interval: Duration,
+}
+
+impl VirtualClock {
+    fn now(&self) -> Instant {
+        self.start + self.now
+    }
+
+    /// The clock of a window: display frames at whole intervals from zero.
+    fn window_clock(&self) -> DisplayClock {
+        let mut c = DisplayClock::new(self.interval, FrameSource::Virtual(Duration::ZERO));
+        c.feedback(self.start, Some(self.interval), Some(0));
+        c
+    }
+
+    /// `time` as the app gets it: with its virtual time.
+    fn stamp(&self, mut time: FrameTime) -> FrameTime {
+        time.source = FrameSource::Virtual(time.present.saturating_duration_since(self.start));
+        time
+    }
 }
 
 /// The size of the one screen of the headless backend (for fullscreen).
@@ -68,6 +113,7 @@ struct State {
     appearance: Appearance,
     /// The window `Window::focus` gave the keyboard to.
     focused: Option<WindowId>,
+    virtual_clock: Option<VirtualClock>,
 }
 
 impl State {
@@ -108,6 +154,21 @@ impl State {
             {
                 self.events.push_back(Event::CloseRequested { window: id });
             }
+        }
+    }
+
+    fn set_pointer_lock(&mut self, id: WindowId, lock: bool) {
+        if let Some(w) = self.windows.get_mut(&id.0) {
+            w.pointer_locked = lock;
+        }
+    }
+
+    /// Window `id` showed a frame: its clock waits for the next display frame.
+    fn presented(&mut self, id: WindowId) {
+        if let (Some(v), Some(w)) = (self.virtual_clock, self.windows.get_mut(&id.0))
+            && let Some(c) = &mut w.clock
+        {
+            c.presented(v.now());
         }
     }
 
@@ -184,6 +245,7 @@ impl BackendImpl for HeadlessBackend {
             },
             None => false,
         };
+        let clock = st.virtual_clock.map(|v| v.window_clock());
         st.windows.insert(id.0, WindowState {
             width,
             height,
@@ -197,10 +259,12 @@ impl BackendImpl for HeadlessBackend {
             mapped: false,
             waiting,
             close_sent: false,
+            pointer_locked: false,
             position: desc.position.unwrap_or_default(),
             visible: true,
             min_size: desc.min_size,
             windowed: None,
+            clock,
         });
         if !waiting {
             st.announce(id);
@@ -238,11 +302,57 @@ impl BackendImpl for HeadlessBackend {
             && let Some(w) = st.windows.get_mut(&window.0)
         {
             (w.width, w.height, w.scale) = (width, height, scale);
+            // a new size shows at once, as on the real backends
+            w.clock.iter_mut().for_each(DisplayClock::reset);
         }
         if let Event::PointerButton { window, pressed: true, .. } = event {
             st.close_popups_outside(window);
         }
+        // The pointer lock, as the real backends do it.
+        let locked = st.windows.get(&event.window().0).is_some_and(|w| w.pointer_locked);
+        let mut lock_ended = false;
+        match event {
+            // no raw motion without a lock, no positions with one
+            Event::PointerDelta { .. } if !locked => return,
+            Event::PointerMoved { .. } if locked => return,
+            // the system took the pointer back
+            Event::PointerLockChanged { window, locked: false } => st.set_pointer_lock(window, false),
+            // a lost focus ends the lock, and the app is told
+            Event::Focused { window, focused: false } if locked => {
+                st.set_pointer_lock(window, false);
+                lock_ended = true;
+            }
+            _ => {}
+        }
+        let window = event.window();
         st.events.push_back(event);
+        if lock_ended {
+            st.events.push_back(Event::PointerLockChanged { window, locked: false });
+        }
+    }
+
+    fn set_virtual_clock(&mut self, interval: Duration) {
+        let mut st = self.state.borrow_mut();
+        let v = VirtualClock { start: Instant::now(), now: Duration::ZERO, interval };
+        st.virtual_clock = Some(v);
+        st.windows.values_mut().for_each(|w| w.clock = Some(v.window_clock()));
+    }
+
+    fn advance_clock(&mut self, by: Duration) {
+        let mut st = self.state.borrow_mut();
+        let st = &mut *st;
+        let Some(v) = &mut st.virtual_clock else { return };
+        v.now += by;
+        let v = *v;
+        // (in the order of the ids: the same events in every run)
+        let mut ids: Vec<u64> = st.windows.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let frame = st.windows.get_mut(&id).and_then(|w| w.clock.as_mut()).and_then(|c| c.poll(v.now()));
+            if let Some(time) = frame {
+                st.events.push_back(Event::Frame { window: WindowId(id), time: v.stamp(time) });
+            }
+        }
     }
 
     fn inject_drop(&mut self, window: WindowId, x: f32, y: f32, data: &MimeData) {
@@ -384,6 +494,15 @@ impl WindowImpl for HeadlessWindow {
 
     fn set_cursor(&mut self, _cursor: CursorIcon) {}
 
+    fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        self.state.borrow_mut().set_pointer_lock(self.id, lock);
+        self.pointer_locked()
+    }
+
+    fn pointer_locked(&self) -> bool {
+        self.state.borrow().windows.get(&self.id.0).is_some_and(|w| w.pointer_locked)
+    }
+
     fn request_redraw(&mut self) {
         let mut st = self.state.borrow_mut();
         let Some(w) = st.windows.get_mut(&self.id.0) else { return };
@@ -391,6 +510,21 @@ impl WindowImpl for HeadlessWindow {
             w.redraw_queued = true;
             st.events.push_back(Event::RedrawRequested { window: self.id });
         }
+    }
+
+    fn request_frame(&mut self) -> Option<FrameTime> {
+        let mut st = self.state.borrow_mut();
+        let Some(v) = st.virtual_clock else { return Some(FrameTime::unpaced()) };
+        let clock = st.windows.get_mut(&self.id.0)?.clock.as_mut()?;
+        clock.request(v.now()).map(|t| v.stamp(t))
+    }
+
+    fn will_present(&mut self) {
+        self.state.borrow_mut().presented(self.id);
+    }
+
+    fn frame_interval(&self) -> Duration {
+        self.state.borrow().virtual_clock.map_or(super::frame_clock::DEFAULT_FRAME_INTERVAL, |v| v.interval)
     }
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
@@ -406,6 +540,7 @@ impl WindowImpl for HeadlessWindow {
         if let Some(win) = st.windows.get_mut(&self.id.0) {
             win.last_frame = Some((frame, width, height));
         }
+        st.presented(self.id);
         st.mapped(self.id);
         Ok(())
     }
@@ -418,9 +553,11 @@ impl WindowImpl for HeadlessWindow {
         self.state.borrow().windows.get(&self.id.0).is_some_and(|w| !w.waiting)
     }
 
-    fn presented(&mut self) {
+    fn presented(&mut self, _at: Instant) {
         if self.ready() {
-            self.state.borrow_mut().mapped(self.id);
+            let mut st = self.state.borrow_mut();
+            st.presented(self.id);
+            st.mapped(self.id);
         }
     }
 
@@ -491,6 +628,99 @@ mod tests {
 
     fn open(p: &mut Platform, w: u32, h: u32) -> Window {
         p.create_window(&WindowDesc { width: w, height: h, ..WindowDesc::default() }).unwrap()
+    }
+
+    /// The frame events in `events`.
+    fn frames(events: &[Event]) -> Vec<FrameTime> {
+        events.iter().filter_map(|e| if let Event::Frame { time, .. } = e { Some(*time) } else { None }).collect()
+    }
+
+    #[test]
+    fn without_a_virtual_clock_frames_are_not_paced() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 320, 200);
+        p.wait_events(None);
+        for _ in 0..3 {
+            let t = w.request_frame().expect("at once");
+            assert_eq!(t.source, FrameSource::Unpaced);
+            w.frame_presented();
+        }
+        assert!(p.wait_events(None).is_empty(), "no frame events");
+    }
+
+    #[test]
+    fn the_virtual_clock_gives_one_frame_per_display_frame() {
+        let i = Duration::from_millis(10);
+        let virt = |t: FrameTime| match t.source {
+            FrameSource::Virtual(at) => at,
+            other => panic!("not virtual: {other:?}"),
+        };
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 320, 200);
+        p.set_virtual_clock(i);
+        p.wait_events(None);
+        assert_eq!(w.frame_interval(), i);
+        // nothing asked: time passes without events (an idle app is never woken)
+        p.advance_clock(i * 20);
+        assert!(p.wait_events(None).is_empty());
+        // the first frame after a pause comes at once, for the next display frame
+        let first = w.request_frame().expect("no frame is on its way");
+        assert_eq!((virt(first), first.seq, first.interval), (i * 21, 21, i));
+        w.frame_presented();
+        // the next one waits for the display
+        assert!(w.request_frame().is_none());
+        assert!(w.request_frame().is_none(), "asking twice changes nothing");
+        p.advance_clock(i / 2);
+        assert!(frames(&p.wait_events(None)).is_empty(), "the display frame has not come yet");
+        p.advance_clock(i / 2);
+        let next = frames(&p.wait_events(None));
+        assert_eq!(next.len(), 1);
+        assert_eq!((virt(next[0]), next[0].seq), (i * 22, 22));
+        // the frame time is a real time too: the same distance apart
+        assert_eq!(next[0].present - first.present, i);
+        // one request, one event
+        p.advance_clock(i * 3);
+        assert!(frames(&p.wait_events(None)).is_empty());
+    }
+
+    #[test]
+    fn missed_display_frames_give_one_frame_event() {
+        let i = Duration::from_millis(10);
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 320, 200);
+        p.set_virtual_clock(i);
+        p.wait_events(None);
+        let first = w.request_frame().unwrap();
+        w.present(&[0; 4], 2, 2, 2).unwrap();
+        assert!(w.request_frame().is_none());
+        // the app (or the display) was stuck for seven display frames
+        p.advance_clock(i * 7);
+        let got = frames(&p.wait_events(None));
+        assert_eq!(got.len(), 1, "one frame, not seven: {got:?}");
+        assert_eq!(got[0].seq - first.seq, 7, "the count says how many passed");
+        assert_eq!(got[0].present - first.present, i * 7);
+        // a resize shows at once
+        w.frame_presented();
+        p.inject(Event::Resized { window: w.id(), width: 100, height: 100, scale: 1.0 });
+        assert!(w.request_frame().is_some());
+    }
+
+    #[test]
+    fn each_window_has_its_own_virtual_frames() {
+        let i = Duration::from_millis(10);
+        let mut p = Platform::headless();
+        p.set_virtual_clock(i);
+        let (mut a, mut b) = (open(&mut p, 10, 10), open(&mut p, 10, 10));
+        p.wait_events(None);
+        a.request_frame().unwrap();
+        a.frame_presented();
+        assert!(a.request_frame().is_none());
+        // b never showed a frame: it is not held back by a
+        assert!(b.request_frame().is_some());
+        p.advance_clock(i);
+        let events = p.wait_events(None);
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0], Event::Frame { window, .. } if window == a.id()));
     }
 
     #[test]
@@ -839,6 +1069,70 @@ mod tests {
         p.inject(press(main.id()));
         let closed = Event::CloseRequested { window: m };
         assert_eq!(p.wait_events(None), [closed, Event::CloseRequested { window: s }, press(main.id()), press(main.id())]);
+    }
+
+    #[test]
+    fn pointer_lock_gives_deltas_until_the_focus_goes() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 400, 300);
+        let other = open(&mut p, 100, 100);
+        let id = w.id();
+        p.wait_events(None);
+        let delta = |dx, dy| Event::PointerDelta { window: id, dx, dy };
+        let moved = Event::PointerMoved { window: id, x: 10.0, y: 20.0 };
+        // not locked: positions come, raw motion does not
+        assert!(!w.pointer_locked());
+        p.inject(delta(3.0, -1.0));
+        p.inject(moved.clone());
+        assert_eq!(p.wait_events(None), std::slice::from_ref(&moved));
+        // locked: the other way round; buttons and keys still come
+        assert!(w.set_pointer_lock(true));
+        assert!(w.set_pointer_lock(true), "locking twice is fine");
+        assert!(w.pointer_locked() && !other.pointer_locked());
+        let press = Event::PointerButton { window: id, x: 10.0, y: 20.0, button: MouseButton::Right, pressed: true, mods: Modifiers::default() };
+        p.inject(moved.clone());
+        p.inject(delta(3.0, -1.0));
+        p.inject(press.clone());
+        p.inject(delta(-250.5, 40.0));
+        assert_eq!(p.wait_events(None), [delta(3.0, -1.0), press, delta(-250.5, 40.0)]);
+        // another window losing the focus changes nothing
+        let blur = |window| Event::Focused { window, focused: false };
+        p.inject(blur(other.id()));
+        assert_eq!(p.wait_events(None), [blur(other.id())]);
+        assert!(w.pointer_locked());
+        // this window losing it ends the lock; the app is told, once
+        p.inject(blur(id));
+        p.inject(delta(1.0, 1.0));
+        p.inject(blur(id));
+        assert_eq!(p.wait_events(None), [blur(id), Event::PointerLockChanged { window: id, locked: false }, blur(id)]);
+        assert!(!w.pointer_locked());
+        p.inject(moved.clone());
+        assert_eq!(p.wait_events(None), [moved]);
+    }
+
+    #[test]
+    fn pointer_lock_ends_by_the_app_or_the_system() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 400, 300);
+        let id = w.id();
+        p.wait_events(None);
+        // the app unlocks: no event about it
+        assert!(w.set_pointer_lock(true));
+        assert!(!w.set_pointer_lock(false));
+        assert!(!w.pointer_locked());
+        assert!(!w.set_pointer_lock(false), "unlocking twice is fine");
+        assert!(p.wait_events(None).is_empty());
+        // the system takes the pointer back (a compositor may at any time)
+        assert!(w.set_pointer_lock(true));
+        let ended = Event::PointerLockChanged { window: id, locked: false };
+        p.inject(ended.clone());
+        assert_eq!(p.wait_events(None), [ended]);
+        assert!(!w.pointer_locked());
+        // a closed window has no lock
+        assert!(w.set_pointer_lock(true));
+        drop(w);
+        p.inject(Event::PointerDelta { window: id, dx: 1.0, dy: 1.0 });
+        assert!(p.wait_events(None).is_empty());
     }
 
     #[test]

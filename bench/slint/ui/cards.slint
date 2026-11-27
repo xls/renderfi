@@ -1,0 +1,30 @@
+import { BenchWindow } from "common.slint";
+
+export struct Card {
+    x: length,
+    y: length,
+    color: color,
+    label: string,
+}
+
+export component App inherits BenchWindow {
+    title: "bench cards";
+    in property <[Card]> cards;
+
+    for c in root.cards: Rectangle {
+        x: c.x;
+        y: c.y;
+        width: 120px;
+        height: 64px;
+        border-radius: 8px;
+        background: c.color;
+        drop-shadow-offset-x: 0px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: rgba(0, 0, 0, 0.4);
+        Text {
+            text: c.label;
+            color: white;
+        }
+    }
+}

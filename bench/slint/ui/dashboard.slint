@@ -1,0 +1,75 @@
+import { Theme, BenchWindow } from "common.slint";
+
+export struct Series {
+    // The latest value, one decimal.
+    value: string,
+    // SVG path commands for the last 200 samples, in a 199 x 100 view box.
+    cmds: string,
+}
+
+component Tile inherits Rectangle {
+    in property <int> index;
+    in property <string> value;
+    background: Theme.panel;
+    border-radius: 4px;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 4px;
+        Text { text: "Series \{root.index + 1}"; color: Theme.text; }
+        Text { text: root.value; color: Theme.text; font-size: 24px; }
+    }
+}
+
+component Chart inherits Rectangle {
+    in property <string> cmds;
+    background: Theme.panel;
+    border-radius: 4px;
+    // Grid lines at 25, 50 and 75.
+    for g in [0.25, 0.5, 0.75]: Rectangle {
+        x: 0px;
+        y: root.height * g;
+        width: root.width;
+        height: 1px;
+        background: Theme.line;
+    }
+    Path {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 199;
+        viewbox-height: 100;
+        clip: true;
+        commands: root.cmds;
+        stroke: Theme.accent;
+        stroke-width: 2px;
+        fill: transparent;
+    }
+}
+
+export component App inherits BenchWindow {
+    title: "bench dashboard";
+    in property <[Series]> series;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 12px;
+        HorizontalLayout {
+            height: 72px;
+            spacing: 12px;
+            for s[i] in root.series: Tile { index: i; value: s.value; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Chart { cmds: root.series[0].cmds; }
+            Chart { cmds: root.series[1].cmds; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Chart { cmds: root.series[2].cmds; }
+            Chart { cmds: root.series[3].cmds; }
+        }
+    }
+}

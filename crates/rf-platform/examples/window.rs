@@ -7,8 +7,13 @@
 //! the text is (not the text
 //! itself, which may be private).
 //!
+//! L locks the pointer to the window and frees it again: while locked the
+//! cursor is hidden and the mouse moves the gradient (`PointerDelta`).
+//!
 //! Environment:
 //! - `RF_AUTOCLOSE_MS=3000`: quit after that many milliseconds.
+//! - `RF_POINTER_LOCK=1`: lock the pointer at the start (with
+//!   `RF_AUTOCLOSE_MS`, a check without a person).
 //! - `RF_PLATFORM=x11|wayland|macos|headless`: force a backend.
 //! - `RF_PLATFORM_LOG=1`: also print what the backend does.
 //!
@@ -39,6 +44,9 @@ fn run() -> Result<(), rf_platform::Error> {
     let mut window = platform.create_window(&desc)?;
     println!("window {:?}: size {:?}, handle {:?}", window.id(), window.size(), window.raw_handle());
     window.set_ime_allowed(true);
+    if std::env::var_os("RF_POINTER_LOCK").is_some() {
+        println!("pointer lock at the start: {}", window.set_pointer_lock(true));
+    }
 
     let start = Instant::now();
     let mut pixels: Vec<u32> = Vec::new();
@@ -47,6 +55,9 @@ fn run() -> Result<(), rf_platform::Error> {
     let mut frames = 0u32;
     let mut redraw_events = 0u32;
     let mut pointer_events = 0u32;
+    // Raw motion while the pointer is locked: how many events, and their sum.
+    let mut deltas = 0u32;
+    let mut travel = (0.0f32, 0.0f32);
 
     'main: loop {
         // With an auto-close time we must wake up for it. Else sleep until
@@ -64,6 +75,12 @@ fn run() -> Result<(), rf_platform::Error> {
                 Event::PointerMoved { .. } => {
                     pointer_events += 1;
                     if pointer_events <= 3 {
+                        println!("{event:?}");
+                    }
+                }
+                Event::PointerDelta { .. } => {
+                    deltas += 1;
+                    if deltas <= 3 {
                         println!("{event:?}");
                     }
                 }
@@ -87,6 +104,11 @@ fn run() -> Result<(), rf_platform::Error> {
                     window.set_ime_cursor_area(x, y, 1.0, 20.0);
                 }
                 Event::PointerLeft { .. } => pointer = None,
+                Event::Key { key: Key::Char('l'), pressed: true, repeat: false, .. } => {
+                    let lock = !window.pointer_locked();
+                    println!("pointer lock {lock}: {}", window.set_pointer_lock(lock));
+                }
+                Event::PointerDelta { dx, dy, .. } => travel = (travel.0 + dx, travel.1 + dy),
                 Event::PointerButton { button: MouseButton::Left, pressed: down, .. } => {
                     pressed = down;
                     window.set_cursor(if down { CursorIcon::Grabbing } else { CursorIcon::Crosshair });
@@ -95,7 +117,9 @@ fn run() -> Result<(), rf_platform::Error> {
                 Event::RedrawRequested { .. } => {
                     let (w, h, scale) = window.size();
                     let (pw, ph) = physical_size(w, h, scale);
-                    draw(&mut pixels, pw, ph, scale, start.elapsed().as_secs_f32(), pointer, pressed);
+                    // a locked pointer has no place: the mouse moves the gradient
+                    let pointer = pointer.filter(|_| !window.pointer_locked());
+                    draw(&mut pixels, pw, ph, scale, start.elapsed().as_secs_f32() + travel.0 / 60.0, pointer, pressed);
                     window.present(&pixels, pw, ph, pw)?;
                     frames += 1;
                     if frames <= 3 || frames.is_multiple_of(60) {
@@ -113,6 +137,10 @@ fn run() -> Result<(), rf_platform::Error> {
             break;
         }
     }
+    if window.pointer_locked() {
+        window.set_pointer_lock(false);
+    }
+    println!("{deltas} pointer deltas, sum ({}, {})", travel.0, travel.1);
     let secs = start.elapsed().as_secs_f32();
     println!("{frames} frames in {secs:.2} s ({:.1} fps), {redraw_events} redraw events", frames as f32 / secs);
     Ok(())

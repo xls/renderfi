@@ -14,8 +14,9 @@
 //! What can change a node's commands:
 //! - its style, box, text or image: `update` touches the node;
 //! - a scroll offset: compared with the offsets of the last list;
-//! - the edited text field (caret, selection) and sticky nodes (their
-//!   place follows the scrolling): recorded for every list;
+//! - the edited text field (caret, selection), the container whose scroll
+//!   bar is hovered or held, and sticky nodes (their place follows the
+//!   scrolling): recorded for every list;
 //! - pixels or a drawing replaced from outside (`Ui::set_image`,
 //!   `Ui::set_drawing`): the nodes that show such things are remembered;
 //! - a native widget that asks for a repaint: touched;
@@ -64,8 +65,8 @@ pub(crate) struct Kept {
     /// The scroll offsets of the last list.
     scroll: HashMap<NodeId, (f32, f32)>,
     /// The nodes that were recorded for the last list whatever changed:
-    /// the edited text field (its caret, selection and composition are not
-    /// in the tree) and sticky nodes.
+    /// the edited text field and the container of the active scroll bar
+    /// (their looks are not in the tree) and sticky nodes.
     always: Vec<NodeId>,
     /// Commands in the pieces the list being built refers to, less one for
     /// each reference.

@@ -109,14 +109,16 @@ mod target;
 
 pub use atlas::{Atlas, Page, PageFormat, Region};
 pub use backend::{
-    Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, draw_count, draws, mipmap_quads,
+    Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, PresentMode, draw_count, draws,
+    mipmap_quads,
     plan_uploads, read_back,
 };
 pub use backend::{
-    CachedMesh, FrameStats, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, mesh_vertices,
-    premultiplied_rgba, straight_rgba,
+    ArcCache, CachedMesh, TextureCache, FrameStats, MeshCache, PipelineKind, ReadSource, TargetFill, TargetRead, TargetReads, TargetState, TargetTable, TargetWork, premultiplied_rgba, straight_pixels,
+    straight_rgba,
 };
-pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
+pub use crate::mesh3d::{MESH_VERTEX_SIZE, MeshPush, MeshState};
+pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer};
 
 use crate::fatmap::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
@@ -285,7 +287,7 @@ pub struct Frame<'a> {
 
 /// View plain `repr(C)` data as bytes for an upload.
 pub fn as_bytes<T: Copy>(data: &[T]) -> &[u8] {
-    // SAFETY: only used with `Instance` and `Clip`, which have no padding.
+    // SAFETY: only used with plain data without padding (`Instance`, `Clip`, `MeshVertex`, indices).
     unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, std::mem::size_of_val(data)) }
 }
 

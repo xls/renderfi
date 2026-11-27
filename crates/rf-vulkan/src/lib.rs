@@ -330,6 +330,11 @@ impl VulkanRenderer {
         self.gpu.validation
     }
 
+    /// See [`gpu::validation_message_count`].
+    pub fn validation_message_count() -> u64 {
+        gpu::validation_message_count()
+    }
+
     pub fn stats(&self) -> FrameStats {
         self.stats
     }
@@ -487,6 +492,8 @@ impl VulkanRenderer {
     fn begin_frame(&mut self) -> Result<usize, Error> {
         let slot = self.ring.advance();
         self.wait(slot)?;
+        // the reads of the slot's last frame are done
+        self.targets.slot_free(&self.gpu, slot);
         self.timing.collect(&self.gpu);
         Ok(slot)
     }
@@ -524,7 +531,9 @@ impl VulkanRenderer {
         }
         let t0 = Instant::now();
         let shows_targets = !self.builder.targets().is_empty();
-        if shows_targets {
+        // pixels of targets the app asked for: this frame copies them
+        let reads_targets = self.targets.reads.has_waiting();
+        if shows_targets || reads_targets {
             self.prepare_targets()?;
         }
         let begin = VkCommandBufferBeginInfo { flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, ..Default::default() };
@@ -533,7 +542,10 @@ impl VulkanRenderer {
         self.timing.begin(&gpu, slot, cmd, rf_trace::site!("gpu.upload"));
         let atlas_bytes = self.upload_atlas(slot)?;
         self.timing.end(&gpu, slot, cmd);
-        let target_fills = if shows_targets { self.fill_targets(slot, cmd, target.image)? } else { 0 };
+        let mut target_fills = if shows_targets { self.fill_targets(slot, cmd, target.image)? } else { 0 };
+        if reads_targets {
+            target_fills += self.read_targets(slot, cmd, target.image)?;
+        }
 
         // The frame borrows the builder; it was built above, so this is only a view.
         let frame = self.builder.frame();
@@ -642,6 +654,7 @@ impl VulkanRenderer {
             }
             submitted?;
         }
+        self.targets.reads.submitted(slot);
         self.timing.submitted(slot, submit_ns);
         self.stats.submit_micros = t0.elapsed().as_micros();
         Ok(())

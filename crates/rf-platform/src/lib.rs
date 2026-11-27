@@ -68,6 +68,13 @@
 //!
 //! - `RF_PLATFORM_LOG=1`: print backend activity (configure, present, frame
 //!   callbacks) to stderr.
+//!
+//! # Pointer lock
+//!
+//! [`Window::set_pointer_lock`] hides the cursor, holds it in place and
+//! sends the raw motion of the mouse as [`Event::PointerDelta`]: for a
+//! camera that turns as far as the hand moves, and for drags without an
+//! end. [`Event::PointerLockChanged`] tells when the system ends the lock.
 
 use std::fmt;
 use std::sync::Arc;
@@ -244,6 +251,13 @@ pub struct Appearance {
 pub enum Key {
     /// The key's character on the current layout (lowercase for letters).
     Char(char),
+    /// A key of the number pad that types this character while NumLock is
+    /// on: a digit `0`..`9`, or the decimal key (`.`, or `,` on layouts
+    /// that have a comma there). The typed character still arrives as
+    /// [`Event::Text`]. With NumLock off these keys are `Home`, `End`, the
+    /// arrows and so on. The other keys of the number pad (`+`, `-`, `*`,
+    /// `/`, Enter) are the same as on the main block.
+    Numpad(char),
     Enter,
     Tab,
     Backspace,
@@ -388,6 +402,88 @@ pub enum Event {
     /// is the change in zoom since the last event: multiply your zoom by
     /// `1.0 + delta`.
     Pinch { window: WindowId, x: f32, y: f32, delta: f32, phase: GesturePhase },
+    /// The mouse moved while the pointer is locked
+    /// ([`Window::set_pointer_lock`]). `dx` and `dy` are how far, positive
+    /// to the right and down. There is no position and no limit: the
+    /// values keep coming when the cursor would be at the screen edge.
+    ///
+    /// The unit is the system's, and is not scaled by the window scale:
+    ///
+    /// - Wayland: the mouse's own counts, without pointer acceleration
+    ///   (`dx_unaccel` of `zwp_relative_pointer_v1`).
+    /// - X11: the mouse's own counts, without acceleration (XInput2 raw
+    ///   motion). Without XInput2: logical pixels, with acceleration.
+    /// - Windows: the mouse's own counts, without acceleration (raw
+    ///   input). Device pixels for devices that report positions (a
+    ///   tablet, a remote desktop).
+    /// - macOS: points, with the system's acceleration (`NSEvent` deltas).
+    ///
+    /// A mouse sends about 400 to 1600 counts per inch of hand motion, so
+    /// multiply by a sensitivity the user can set.
+    PointerDelta { window: WindowId, dx: f32, dy: f32 },
+    /// The pointer lock of the window changed without a call of
+    /// [`Window::set_pointer_lock`]. `locked: false`: the system ended
+    /// the lock (the window lost the focus, or the compositor took the
+    /// pointer back): stop the tool that used it. `locked: true` comes on
+    /// Wayland only, when the compositor has confirmed a lock: deltas
+    /// come from then on. The other backends lock at once and send
+    /// nothing for it.
+    PointerLockChanged { window: WindowId, locked: bool },
+    /// The display takes a new frame: draw now, for `time`. Comes once
+    /// after [`Window::request_frame`] gave `None`. See [`FrameTime`].
+    Frame { window: WindowId, time: FrameTime },
+    /// A frame of the window is on the screen at `time` (the display's
+    /// own report: Wayland with presentation-time; the time can be a
+    /// little ahead). `frame` says which frame: the value that
+    /// [`Window::frame_count`] had right after the frame was shown. For
+    /// measuring; window systems that do not tell send nothing.
+    Presented { window: WindowId, time: std::time::Instant, frame: u64 },
+}
+
+/// What drives a window's frame events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameSource {
+    /// The display or the compositor (Wayland frame callbacks, the X11
+    /// Present extension, the swapchain's waitable object on Windows, a
+    /// display link on macOS).
+    Display,
+    /// A timer at the display's refresh rate: the fallback.
+    Timer,
+    /// The virtual clock of the headless backend
+    /// ([`Platform::set_virtual_clock`]). The value is the frame's time
+    /// since the clock started.
+    Virtual(std::time::Duration),
+    /// Nothing: every request is answered at once and `present` is "now"
+    /// (the headless backend without a virtual clock).
+    Unpaced,
+}
+
+/// The time of a frame: when the picture that is drawn now will be on the
+/// screen. Animations should show the state of that time, not of "now":
+/// then they move by the same amount in every frame, at any refresh rate.
+///
+/// A window gets frame times from [`Window::request_frame`] (at once, when
+/// no frame is on its way to the screen) or as [`Event::Frame`] (with the
+/// display's next frame). Nothing is sent to a window that did not ask:
+/// an idle app has no wake-ups.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameTime {
+    /// When the frame will be on the screen (predicted).
+    pub present: std::time::Instant,
+    /// The time between two frames of the display (1 / refresh rate).
+    pub interval: std::time::Duration,
+    /// The number of the display frame that `present` is. An app that
+    /// draws every frame sees it grow by one; a step of `n` means `n - 1`
+    /// display frames passed without a frame of the app.
+    pub seq: u64,
+    pub source: FrameSource,
+}
+
+impl FrameTime {
+    /// A frame time for "now" that nothing paces.
+    pub fn unpaced() -> FrameTime {
+        FrameTime { present: std::time::Instant::now(), interval: backend::frame_clock::DEFAULT_FRAME_INTERVAL, seq: 0, source: FrameSource::Unpaced }
+    }
 }
 
 impl Event {
@@ -413,7 +509,11 @@ impl Event {
             | Event::Drop { window, .. }
             | Event::DragEnded { window, .. }
             | Event::ScrollPhase { window, .. }
-            | Event::Pinch { window, .. } => *window,
+            | Event::Pinch { window, .. }
+            | Event::PointerDelta { window, .. }
+            | Event::PointerLockChanged { window, .. }
+            | Event::Frame { window, .. }
+            | Event::Presented { window, .. } => *window,
         }
     }
 }
@@ -560,8 +660,12 @@ impl Platform {
     /// Headless only: queue an event as if the system produced it.
     ///
     /// The headless backend also applies `Resized` to the window, so
-    /// [`Window::size`] follows. Real backends accept the call too and return
-    /// the event from the next `wait_events`.
+    /// [`Window::size`] follows. It follows the rules of the pointer lock
+    /// too: `PointerDelta` is dropped for a window that is not locked,
+    /// `PointerMoved` for one that is, and `Focused { focused: false }` or
+    /// `PointerLockChanged { locked: false }` ends the lock (the first
+    /// adds the `PointerLockChanged` event). Real backends accept the
+    /// call too and return the event from the next `wait_events`.
     pub fn inject(&mut self, event: Event) {
         self.backend.inject(event);
     }
@@ -601,6 +705,20 @@ impl Platform {
     /// without such requests drop the handler.
     pub fn set_app_handler(&self, handler: impl Fn(AppEvent) + 'static) {
         self.backend.set_app_handler(Box::new(handler));
+    }
+    /// Headless only: frames follow a virtual clock from now on, with one
+    /// display frame every `interval`. The clock starts at zero and only
+    /// [`Platform::advance_clock`] moves it, so tests decide when the
+    /// display's frames happen. Frame times have
+    /// [`FrameSource::Virtual`]. Real backends ignore the call.
+    pub fn set_virtual_clock(&mut self, interval: std::time::Duration) {
+        self.backend.set_virtual_clock(interval);
+    }
+    /// Headless only: move the virtual clock forward by `by`. Windows that
+    /// wait for a frame ([`Window::request_frame`]) get one
+    /// [`Event::Frame`] when a display frame passed, however many passed.
+    pub fn advance_clock(&mut self, by: std::time::Duration) {
+        self.backend.advance_clock(by);
     }
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {
@@ -703,9 +821,82 @@ impl Window {
     pub fn set_cursor(&mut self, cursor: CursorIcon) {
         self.imp.set_cursor(cursor);
     }
+    /// Locks the pointer to the window (`true`) or frees it (`false`).
+    /// For a camera that looks around with the mouse, and for drags that
+    /// must not stop at the screen edge.
+    ///
+    /// While locked, the cursor is hidden and stays in its place, no
+    /// [`Event::PointerMoved`] comes, and every move of the mouse comes as
+    /// [`Event::PointerDelta`]. Buttons, the wheel and keys work as
+    /// before. Unlocking shows the cursor again where it was when the
+    /// lock started.
+    ///
+    /// Returns true when the pointer is locked now, or will be: Wayland
+    /// locks when the compositor agrees (at once when the window has the
+    /// focus and the pointer is over it; [`Event::PointerLockChanged`]
+    /// with `locked: true` says when). False when the system cannot lock
+    /// (no such protocol, the window is not the active one on Windows and
+    /// macOS, a failed grab on X11). Unlocking always returns false.
+    ///
+    /// The lock ends by itself when the window loses the focus or the
+    /// system takes the pointer back; the window then gets
+    /// `PointerLockChanged { locked: false }`. Lock again after the next
+    /// click or key press if the tool should go on. Call it from a click
+    /// or a key press in the window.
+    pub fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        self.imp.set_pointer_lock(lock)
+    }
+    /// True from a [`Window::set_pointer_lock`] that returned true until
+    /// the app or the system ends the lock.
+    pub fn pointer_locked(&self) -> bool {
+        self.imp.pointer_locked()
+    }
     /// Ask for a `RedrawRequested` event (coalesced; at most one per frame).
     pub fn request_redraw(&mut self) {
         self.imp.request_redraw();
+    }
+    /// Ask to draw a frame. `Some`: draw now, for that time (no frame of
+    /// this window is on its way to the screen, so nothing is gained by
+    /// waiting). `None`: the display is still busy with the last frame;
+    /// one [`Event::Frame`] comes when it takes the next one. Asking again
+    /// before that changes nothing. A frame that was asked for need not be
+    /// drawn.
+    ///
+    /// This is the frame clock: an app that draws only on these answers
+    /// draws at the display's refresh rate (60 to 240 Hz and more), and an
+    /// app that asks for nothing is never woken. `RF_FRAME_CLOCK=timer`
+    /// makes every backend use a plain timer at the refresh rate instead of
+    /// the display's own events (for finding problems with those).
+    pub fn request_frame(&mut self) -> Option<FrameTime> {
+        self.imp.request_frame()
+    }
+    /// Call right before a GPU frame is shown on [`Window::raw_handle`]
+    /// (`rf_app::Renderer` does): the window asks the display to report
+    /// that frame (Wayland: the frame callback and the presentation time
+    /// go with the swapchain's commit). [`Window::present`] does this by
+    /// itself.
+    pub fn will_present(&mut self) {
+        self.imp.will_present();
+    }
+    /// The number of frames the window was told about so far
+    /// ([`Window::will_present`], [`Window::present`]), on window systems
+    /// that report shown frames ([`Event::Presented`] names a frame by
+    /// this number); 0 elsewhere.
+    pub fn frame_count(&self) -> u64 {
+        self.imp.frame_count()
+    }
+    /// The time between two frames of the display the window is on, as
+    /// far as known (else 1/60 s).
+    pub fn frame_interval(&self) -> std::time::Duration {
+        self.imp.frame_interval()
+    }
+    /// Windows: a handle that is signaled when the display can take the
+    /// next frame of this window: the frame latency waitable object of
+    /// its swapchain (`rf_app::Renderer` gives it). The frame clock then
+    /// waits for it instead of a timer. `None`: no such handle any more.
+    /// Other backends ignore the call.
+    pub fn set_frame_waitable(&mut self, handle: Option<*mut std::ffi::c_void>) {
+        self.imp.set_frame_waitable(handle);
     }
     /// Show a frame. `pixels`: premultiplied 0xAARRGGBB rows (`stride` in
     /// pixels), physical size `width x height`, normally `ceil(logical * scale)`.
@@ -742,10 +933,17 @@ impl Window {
     }
     /// Tells the window that a frame was shown without [`Window::present`]
     /// (a GPU swapchain on [`Window::raw_handle`]). Call it after the GPU
-    /// presents (`rf_app::Renderer` does): popups of this window that wait
-    /// for its first frame open then. Cheap; does nothing on most backends.
+    /// presents (`rf_app::Renderer` does): the frame clock then waits for
+    /// the display before the next frame, and popups of this window that
+    /// wait for its first frame open. Cheap.
     pub fn frame_presented(&mut self) {
-        self.imp.presented();
+        self.imp.presented(std::time::Instant::now());
+    }
+    /// [`Window::frame_presented`] for a present that returned at `at`
+    /// (on a render thread: the UI thread hears of it later). The frame
+    /// clock learns from the true time how late a frame can start.
+    pub fn frame_presented_at(&mut self, at: std::time::Instant) {
+        self.imp.presented(at);
     }
     /// The window's name for other processes, in the form the
     /// xdg-desktop-portal takes as a parent window: `wayland:<handle>`

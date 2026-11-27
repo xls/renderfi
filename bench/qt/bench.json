@@ -1,0 +1,11 @@
+{
+  "toolkit": "qt-quick",
+  "version": ["/usr/bin/qml6", "--version"],
+  "check": ["/usr/bin/qml6"],
+  "build": [],
+  "run": ["/usr/bin/qml6", "{scenario}.qml", "--", "{mode}", "{frames}", "{vsync}", "{idle}"],
+  "env": {"QT_FORCE_STDERR_LOGGING": "1"},
+  "env_vsync_off": {"QSG_NO_VSYNC": "1", "vblank_mode": "0", "QT_QPA_PLATFORM": "xcb"},
+  "size": ["{scenario}.qml", "Bench.qml"],
+  "scenarios": ["hello", "list", "form", "dashboard", "editor", "cards", "app"]
+}

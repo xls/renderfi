@@ -15,4 +15,6 @@ for shader in ui.vert ui.frag mesh3d.vert mesh3d.frag; do
 done
 # the UI fragment shader for batches with a transform (see ui.frag)
 compile ui.frag ui.transform.frag.spv -DTRANSFORMS
+# the 3D fragment shader for draws with a base color texture (see mesh3d.frag)
+compile mesh3d.frag mesh3d.textured.frag.spv -DTEXTURED
 ls -l ./*.spv

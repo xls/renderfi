@@ -591,7 +591,7 @@ impl crate::Ui {
     fn container_bar_geom(&self, node: NodeId, axis: Axis) -> Option<(BarGeom, ScrollbarStyle)> {
         let l = self.frame.layout(node)?;
         let i = (axis == Axis::Horizontal) as usize;
-        Some((self.frame.bars(l, self.scroll_offset(node))[i]?, l.bar))
+        Some((self.frame.bars(l, self.scroll_offset(node))[i]?, l.bar()))
     }
 
     /// A window point in the coordinates of the border box of `node`
@@ -621,7 +621,7 @@ impl crate::Ui {
         });
         if new != self.frame.bar {
             self.frame.bar = new;
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 
@@ -640,7 +640,7 @@ impl crate::Ui {
         let jump = self.input.physics.config.jump_to_click != shift;
         let Some(mv) = cb.bar.press(&g, &style, lx, ly, jump, self.now()) else { return false };
         self.frame.bar = Some(cb);
-        self.frame.invalidate_paint();
+        self.frame.repaint();
         self.bar_move(cb.node, cb.axis, mv);
         true
     }
@@ -665,7 +665,7 @@ impl crate::Ui {
         let Some(mut cb) = self.frame.bar.filter(|b| b.bar.is_pressed()) else { return false };
         let dragged = cb.bar.release();
         self.frame.bar = Some(cb);
-        self.frame.invalidate_paint();
+        self.frame.repaint();
         if dragged {
             self.scroll_settle(cb.node);
         }
@@ -682,7 +682,7 @@ impl crate::Ui {
     pub(crate) fn bar_leave(&mut self) {
         if self.frame.bar.is_some_and(|b| !b.bar.is_pressed()) {
             self.frame.bar = None;
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 

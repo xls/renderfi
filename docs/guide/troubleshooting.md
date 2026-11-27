@@ -358,6 +358,23 @@ The CPU renderer (`RF_RENDERER=cpu`, or a machine without a usable GPU) draws on
 - **The app's frame times jump when it opens.** They should not: its work is on the "profiler" lane. If your own zones show the viewer's work, check that you draw with `profiler.draw` (or `Renderer::draw_profiled`), not by hand, and that `profiler.frame` runs once per loop turn.
 - **It does not update.** It is paused (the dot is yellow), or the app's loop does not wake: add `profiler.timeout(&ui)` to the loop's timeout.
 
+## Motion stutters, or input feels late
+
+Look first: `RF_SHOW_FPS=1` shows the frame rate, the time between the last two frames, the frames the display took without a new frame of the app ("missed") and the time from input to the screen. The profiler has the lane "frame clock" and the counters `frame work ms`, `frame slack ms`, `present error ms` and `input latency ms`.
+
+| what you see | likely cause | what to do |
+|---|---|---|
+| "missed" grows while something animates, `frame work ms` is near the frame interval | a frame costs more than the display gives (4 ms at 240 Hz) | look at the frame in the profiler; on the CPU renderer see [the CPU renderer is slow](#the-cpu-renderer-is-slow); try `RF_RENDER_THREAD=1` when the renderer's part is the large one |
+| motion is uneven but nothing is missed | the animation is driven by your own time (`Instant::now()` in app code) | use `ui.now()`: inside a frame it is the time the frame is on the screen |
+| the frame rate is half the display's | the loop draws without the clock and with FIFO, or the app asks for a frame only every second display frame | use `FrameClock` (or `AppWindow`); do not sleep in the loop |
+| animations run at about 4 frames per second | the window system sends no frame events (a hidden or covered window gets none; that is right), or its events never come | `RF_FRAME_CLOCK=timer` uses a timer instead: if that fixes a visible window, report the window system and its version |
+| a frame is late now and then, right after the app started to animate | the clock finds how late a frame can start (one or two late frames, once) | nothing; `RF_FRAME_CLOCK=early` turns late starts off |
+| input feels a frame late on a slow display (60 Hz) | the compositor adds a frame; the clock already starts frames as late as it can where the window system reports (Wayland) | check `input to screen ms` in the profiler; compare with `RF_FRAME_CLOCK=off` and `RF_PRESENT_MODE=vsync` |
+| the picture tears | `RF_PRESENT_MODE=immediate` is set | use `low-latency` (the default) or `vsync` |
+| an idle app wakes up | something asks for frames: an animation that never ends (`animation: ... infinite` on a hidden node counts), a timer of your own | `ui.is_animating()` in the loop says so; the frame clock itself asks for nothing while it is false |
+
+To measure on your machine: `cargo run --release -p rf-app --example latency_bench` (it opens a window for three seconds), with the variables of [The frame clock](app-loop.md#the-frame-clock) to compare.
+
 ## Still stuck
 
 1. Print `ui.take_warnings()` and `ui.take_errors()` every frame while you build.
