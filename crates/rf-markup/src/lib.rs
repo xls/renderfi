@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
+mod atrule;
 mod cascade;
 mod css;
 mod cursor;
@@ -548,12 +549,64 @@ pub struct MediaQuery {
     pub mode: Option<Mode>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rule {
     pub selectors: Vec<Selector>,
     pub declarations: Vec<Declaration>,
     /// Set for rules inside an `@media` block.
     pub media: Option<MediaQuery>,
+    pub pos: Pos,
+    /// Set for rules inside `@layer`, `@supports` or `@container` blocks
+    /// (shared by the rules of one block).
+    pub at: Option<std::sync::Arc<AtRules>>,
+}
+
+/// The `@layer`, `@supports` and `@container` blocks a rule is in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AtRules {
+    /// The cascade layer: `a`, or `a.b` for a layer inside a layer. A
+    /// layer without a name has a made-up one that starts with a NUL char.
+    pub layer: Option<String>,
+    /// The `@supports` condition (nested blocks are joined with `and`).
+    pub supports: Option<Supports>,
+    /// The `@container` query.
+    pub container: Option<ContainerQuery>,
+}
+
+/// The condition of an `@supports` block.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Supports {
+    /// `(property: value)`: name in lowercase, value as written.
+    Decl(String, String),
+    /// `selector(a > b)`
+    Selector(String),
+    Not(Box<Supports>),
+    And(Vec<Supports>),
+    Or(Vec<Supports>),
+    /// Something this engine does not know: false.
+    Unknown,
+}
+
+/// `@container [name] (min-width: 400px)`: holds for an element whose
+/// nearest container (with that name, when there is one) fits the sizes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContainerQuery {
+    pub name: Option<String>,
+    /// The bounds, for the container's content box (`mode` is not used).
+    pub size: MediaQuery,
+}
+
+/// `@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }`
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PropertyRule {
+    /// With its `--`.
+    pub name: String,
+    /// In lowercase, without quotes: `<length>`, `<color>`, `<number>`,
+    /// `<percentage>`, `<length-percentage>`, `<integer>`, `<angle>`,
+    /// `<time>` or `*`.
+    pub syntax: String,
+    pub inherits: bool,
+    pub initial: Option<String>,
     pub pos: Pos,
 }
 
@@ -573,6 +626,11 @@ pub struct Stylesheet {
     /// Byte spans of the rules and declarations ([`ParseOptions::spans`]),
     /// and the files the rules came from.
     pub spans: Option<Box<SheetSpans>>,
+    /// The names of the cascade layers (`@layer`), in the order the sheet
+    /// first names them (a later layer wins over an earlier one).
+    pub layers: Vec<String>,
+    /// `@property` rules, in source order.
+    pub properties: Vec<PropertyRule>,
 }
 
 impl Stylesheet {
@@ -606,6 +664,12 @@ impl Stylesheet {
         }
         self.rules.extend(part.rules.iter().cloned());
         self.keyframes.extend(part.keyframes.iter().cloned());
+        for layer in &part.layers {
+            if !self.layers.contains(layer) {
+                self.layers.push(layer.clone());
+            }
+        }
+        self.properties.extend(part.properties.iter().cloned());
     }
 }
 
@@ -762,6 +826,13 @@ pub trait Element: Copy {
     fn outer_rules(&self) -> bool {
         false
     }
+    /// For `@container` rules: the content size of the nearest container
+    /// above this element (the nearest with `name`, when one is given).
+    /// `None`: there is none, or its size is not known yet; the rules
+    /// then do not match. Default: `None`.
+    fn container_size(&self, _name: Option<&str>) -> Option<(f32, f32)> {
+        None
+    }
 }
 
 /// Match right to left; descendant combinators try every ancestor. This
@@ -840,7 +911,28 @@ impl StyleIndex {
     /// (renderfi-mode: ...)` blocks that do not fit the mode are left out
     /// here, so they cost nothing afterwards.
     pub fn for_mode(sheets: &[Stylesheet], mode: Mode) -> StyleIndex {
-        StyleIndex { inner: cascade::Index::new(sheets, mode) }
+        // without the engine's property tables: every declaration counts as known
+        StyleIndex::with_supports(sheets, mode, &|_, _| true)
+    }
+
+    /// [`StyleIndex::for_mode`] with the answer to `@supports (name:
+    /// value)`: `supports(name, value)` says if the engine takes that
+    /// declaration. Rules in `@supports` blocks whose condition fails are
+    /// left out here. (`selector(...)` is answered by this crate's parser.)
+    pub fn with_supports(sheets: &[Stylesheet], mode: Mode, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
+        StyleIndex { inner: cascade::Index::new(sheets, mode, supports) }
+    }
+
+    /// True when some rule is in an `@container` block.
+    pub fn has_container_queries(&self) -> bool {
+        !self.inner.containers.is_empty()
+    }
+
+    /// Which `@container` queries a container with these names (space
+    /// separated) and this content size fits, as one number: while it
+    /// stays the same, a new size changes no element's cascade.
+    pub fn container_state(&self, names: &str, size: (f32, f32)) -> u64 {
+        self.inner.container_state(names, size)
     }
 
     /// The rules that match `element` in a `viewport`, in cascade order

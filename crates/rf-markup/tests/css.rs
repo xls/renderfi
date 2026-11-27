@@ -153,7 +153,7 @@ fn unknown_at_rules_are_skipped() {
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 2);
     assert_eq!(e[0].pos, pos(1, 1));
-    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import");
+    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property");
     assert_eq!(e[1].pos, pos(2, 1));
     assert!(e[1].message.starts_with("unsupported at-rule '@font-face' was skipped"));
 }

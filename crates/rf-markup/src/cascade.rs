@@ -16,6 +16,8 @@ pub(crate) struct IndexedRule {
     origin: (u32, u32),
     /// `Stylesheet::scope` of the rule's sheet.
     scope: u32,
+    /// The rule's `@container` query: its number in `Index::containers`.
+    container: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +53,51 @@ pub(crate) struct Index {
     /// Every compound with a state that stands left of a `+` or `~`, cut
     /// down like `state_parts`.
     sibling_sources: Vec<Compound>,
+    /// The `@container` queries of the rules.
+    pub(crate) containers: Vec<crate::ContainerQuery>,
+    /// Some rule is in an `@layer`.
+    has_layers: bool,
+}
+
+/// The bits of a sort key that hold the cascade layer (`@layer`): above
+/// everything else. Rules in no layer have all of them set.
+const LAYER_SHIFT: u32 = 58;
+const NO_LAYER: u64 = 63;
+
+/// The name of a layer of sheet number `sheet` among all sheets: a layer
+/// without a name is its sheet's own.
+fn layer_key(name: &str, sheet: usize) -> String {
+    if name.contains('\0') { format!("{name}#{sheet}") } else { name.to_string() }
+}
+
+/// The place of every `@layer` of `sheets` in the cascade (0 is the
+/// weakest). Layers are ordered as they are first named; the layers
+/// inside a layer come before that layer's own rules.
+fn layer_ranks(sheets: &[Stylesheet]) -> FxMap<String, u64> {
+    fn add(name: &str, names: &mut Vec<String>) {
+        if let Some((parent, _)) = name.rsplit_once('.') {
+            add(parent, names);
+        }
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+        }
+    }
+    fn emit(parent: Option<&str>, names: &[String], out: &mut FxMap<String, u64>) {
+        for n in names.iter().filter(|n| n.rsplit_once('.').map(|p| p.0) == parent) {
+            emit(Some(n), names, out);
+            out.insert(n.clone(), (out.len() as u64).min(NO_LAYER - 1));
+        }
+    }
+    let mut names = Vec::new();
+    for (s, sheet) in sheets.iter().enumerate() {
+        let used = sheet.rules.iter().filter_map(|r| r.at.as_ref()?.layer.as_ref());
+        for l in sheet.layers.iter().chain(used) {
+            add(&layer_key(l, s), &mut names);
+        }
+    }
+    let mut out = FxMap::default();
+    emit(None, &names, &mut out);
+    out
 }
 
 /// The state bit of a dynamic pseudo-class (0 for structural ones).
@@ -179,8 +226,12 @@ fn layer(sel: &Selector) -> u64 {
 }
 
 impl Index {
-    pub(crate) fn new(sheets: &[Stylesheet], mode: Mode) -> Index {
+    pub(crate) fn new(sheets: &[Stylesheet], mode: Mode, supports: &dyn Fn(&str, &str) -> bool) -> Index {
         let mut ix = Index::default();
+        let reads_selector = |text: &str| crate::selector::parse_selector_list(text, crate::Pos::default()).is_ok();
+        // (most sheets have no layers: nothing is worked out then)
+        let ranks = if sheets.iter().any(|s| !s.layers.is_empty() || s.rules.iter().any(|r| r.at.as_ref().is_some_and(|a| a.layer.is_some()))) { layer_ranks(sheets) } else { FxMap::default() };
+        ix.has_layers = !ranks.is_empty();
         // `margin`, `padding`, `gap` and `overflow` stay whole unless a
         // sheet needs their longhands (see `shorthand::families`)
         let split = crate::shorthand::families(sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.declarations));
@@ -190,6 +241,19 @@ impl Index {
             if rule.media.and_then(|m| m.mode).is_some_and(|wanted| !mode.fits(wanted)) {
                 continue;
             }
+            // nor are rules in an `@supports` block that does not hold
+            let at = rule.at.as_deref();
+            if at.and_then(|a| a.supports.as_ref()).is_some_and(|c| !c.eval(supports, &reads_selector)) {
+                continue;
+            }
+            let layer_rank = at.and_then(|a| a.layer.as_ref()).and_then(|l| ranks.get(&layer_key(l, origin.0 as usize))).copied().unwrap_or(NO_LAYER);
+            let container = at.and_then(|a| a.container.as_ref()).map(|q| {
+                let at = ix.containers.iter().position(|c| c == q).unwrap_or_else(|| {
+                    ix.containers.push(q.clone());
+                    ix.containers.len() - 1
+                });
+                at as u32
+            });
             let r = ix.rules.len() as u32;
             let mut declarations = Vec::with_capacity(rule.declarations.len());
             for d in &rule.declarations {
@@ -205,6 +269,7 @@ impl Index {
                 has_important: rule.declarations.iter().any(|d| d.important),
                 origin,
                 scope,
+                container,
             });
             for sel in &rule.selectors {
                 let Some(last) = sel.parts.last() else { continue };
@@ -221,11 +286,28 @@ impl Index {
                     &mut ix.universal
                 };
                 bucket.push(e);
-                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer(sel) << 56) | pack(sel.specificity, r) });
+                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r) });
                 ix.note_selector(sel, false);
             }
         }
         ix
+    }
+
+    /// Does the nearest container of `el` fit query number `c`?
+    fn container_fits<E: Element>(&self, c: u32, el: E) -> bool {
+        let q = &self.containers[c as usize];
+        el.container_size(q.name.as_deref()).is_some_and(|size| q.matches(size))
+    }
+
+    /// Which container queries a container with `names` and `size` fits.
+    pub(crate) fn container_state(&self, names: &str, size: (f32, f32)) -> u64 {
+        use std::hash::Hasher;
+        let mut h = rf_util::FastHasher::default();
+        for q in &self.containers {
+            let named = q.name.as_deref().is_none_or(|n| names.split_ascii_whitespace().any(|x| x == n));
+            h.write_u8((named && q.matches(size)) as u8);
+        }
+        h.finish()
     }
 
     /// Which `@media` rules hold for `viewport`, as one number. Two
@@ -244,6 +326,7 @@ impl Index {
             let entry = &self.entries[e as usize];
             let rule = &self.rules[entry.rule as usize];
             if rule.media.is_none_or(|m| m.matches(viewport))
+                && rule.container.is_none_or(|c| self.container_fits(c, el))
                 && (matches(&entry.selector, el, Some(rule.scope)) || (rule.scope == 0 && el.outer_rules() && matches(&entry.selector, el, None)))
             {
                 out.push((entry.key, entry.rule));
@@ -288,10 +371,20 @@ impl Index {
             props.apply(&self.rules[r as usize].declarations, false);
         }
         props.apply(inline, false);
-        for &(_, r) in &matched {
-            let rule = &self.rules[r as usize];
-            if rule.has_important {
-                props.apply(&rule.declarations, true);
+        if self.has_layers && matched.iter().any(|&(_, r)| self.rules[r as usize].has_important) {
+            // for `!important` the layers count the other way round: the
+            // first layer wins, and rules in no layer lose to all of them
+            let mut important: Vec<(u64, u32)> = matched.iter().map(|&(k, r)| (k ^ (NO_LAYER << LAYER_SHIFT), r)).collect();
+            important.sort_unstable();
+            for &(_, r) in &important {
+                props.apply(&self.rules[r as usize].declarations, true);
+            }
+        } else {
+            for &(_, r) in &matched {
+                let rule = &self.rules[r as usize];
+                if rule.has_important {
+                    props.apply(&rule.declarations, true);
+                }
             }
         }
         props.apply(inline, true);

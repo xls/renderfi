@@ -55,6 +55,8 @@ pub struct NodeLayout {
     pub cursor: Atom,
     /// `pointer-events: none`, `disabled` or `inert` (inherited down the tree).
     pub ignores_pointer: bool,
+    /// Why (`POINTER_NONE`, `POINTER_OFF`): what the children inherit.
+    pub(crate) pointer: u8,
     /// `inert` here or above: no pointer, no keys, no focus, not in the
     /// accessibility tree.
     pub inert: bool,
@@ -248,8 +250,39 @@ pub(crate) struct EditView {
     pub upstream: bool,
 }
 
+/// The custom properties the sheets register with `@property`.
+#[derive(Default)]
+pub(crate) struct Registered {
+    /// The initial values: the variables of the root's parent.
+    pub top: Arc<Vars>,
+    /// The properties with `inherits: false`, each with its initial value.
+    pub no_inherit: Vec<(String, Option<String>)>,
+}
+
+impl Registered {
+    pub fn new(rules: &[&rf_markup::PropertyRule]) -> Registered {
+        let mut r = Registered::default();
+        let mut top = Vars::new();
+        // (a later rule for the same name wins)
+        for rule in rules {
+            r.no_inherit.retain(|(n, _)| *n != rule.name);
+            match &rule.initial {
+                Some(v) => top.insert(rule.name.clone(), v.clone()),
+                None => top.remove(&rule.name),
+            };
+            if !rule.inherits {
+                r.no_inherit.push((rule.name.clone(), rule.initial.clone()));
+            }
+        }
+        r.top = Arc::new(top);
+        r
+    }
+}
+
 /// What styling needs besides the tree.
 pub(crate) struct StyleInputs<'a> {
+    /// `@property` rules.
+    pub registered: &'a Registered,
     pub index: Option<&'a StyleIndex>,
     /// Interaction state bits per node (`rf_markup::state`).
     pub states: &'a HashMap<NodeId, u32>,
@@ -347,6 +380,14 @@ pub(crate) struct FrameState {
     /// Nodes whose own state changed (hover, focus...): restyle them and
     /// their subtrees only.
     style_dirty: FastSet<NodeId>,
+    /// The nodes with a `container-type`.
+    pub(crate) containers: Containers,
+    /// Nodes with an `inherit` that reads a declared value of a node
+    /// above: they are styled again whenever their parent is.
+    inheriting: FastSet<NodeId>,
+    /// Nodes that set a custom property registered with `inherits:
+    /// false`: (their own variables, the variables their children get).
+    child_vars: FastMap<NodeId, (Arc<Vars>, Arc<Vars>)>,
     /// CSS variables in effect at each node (by node index), for reuse.
     vars: Vec<Option<Arc<Vars>>>,
     /// CSS text -> typed value, per node type and property. The same few
@@ -447,14 +488,19 @@ struct Sheet {
     vars: Arc<Vars>,
 }
 
+/// `pointer-events: none` is in effect (a child can set `auto` again).
+const POINTER_NONE: u8 = 1;
+/// `disabled` or `inert` here or above (nothing below takes it back).
+const POINTER_OFF: u8 = 2;
+
 /// What a node hands down to its children when styles are computed.
 #[derive(Clone)]
 struct Inherited {
     text: TextStyle,
     vars: Arc<Vars>,
     cursor: Atom,
-    /// Ignores the pointer.
-    ignores: bool,
+    /// Why it ignores the pointer (`POINTER_NONE`, `POINTER_OFF`); 0: it does not.
+    pointer: u8,
     inert: bool,
 }
 
@@ -1073,7 +1119,7 @@ pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, stat
         .iter()
         .copied()
         .filter(|&id| ctx.node(id).is_some())
-        .filter(|&id| index.reacts_to_state(El { ctx, id, type_names: &type_names, atom_names: &atom_names, states }, bits))
+        .filter(|&id| index.reacts_to_state(El { ctx, id, type_names: &type_names, atom_names: &atom_names, states, containers: &NO_CONTAINERS }, bits))
         .collect()
 }
 
@@ -1145,6 +1191,41 @@ pub(crate) struct El<'a> {
     pub type_names: &'a [Arc<str>],
     pub atom_names: &'a [Arc<str>],
     pub states: &'a HashMap<NodeId, u32>,
+    /// The nodes with a `container-type` (for `@container` rules).
+    pub containers: &'a Containers,
+}
+
+/// A node with a `container-type`: what `@container` rules ask about.
+#[derive(Clone, Debug)]
+pub(crate) struct Container {
+    /// `container-name`: names, space separated.
+    names: Arc<str>,
+    /// `container-type: inline-size`: only the width can be asked.
+    inline_only: bool,
+    /// Its content size in the last layout (not a number: not known, or
+    /// not to be asked). The styles below it were made with this size.
+    size: (f32, f32),
+    /// Which queries fit `size` (`StyleIndex::container_state`).
+    state: u64,
+}
+
+pub(crate) type Containers = FastMap<NodeId, Container>;
+
+/// For matching where container sizes do not matter (state parts).
+pub(crate) static NO_CONTAINERS: std::sync::LazyLock<Containers> = std::sync::LazyLock::new(Containers::default);
+
+/// How often one update styles and lays out again because a container's
+/// new size changed what a `@container` rule says.
+const CONTAINER_PASSES: usize = 8;
+
+/// A keyword every property takes: 0 `inherit`, 1 `initial`, 2 `unset`,
+/// 3 `revert` (and `revert-layer`).
+fn css_wide(v: &str) -> Option<u8> {
+    let b = v.as_bytes();
+    if !(5..=12).contains(&b.len()) || !matches!(b[0] | 0x20, b'i' | b'u' | b'r') {
+        return None;
+    }
+    ["inherit", "initial", "unset", "revert", "revert-layer"].iter().position(|k| v.eq_ignore_ascii_case(k)).map(|i| i.min(3) as u8)
 }
 
 impl<'a> El<'a> {
@@ -1208,6 +1289,21 @@ impl Element for El<'_> {
     fn type_scope(&self) -> u32 {
         let ty = self.node().ty;
         if self.ctx.registry().get(ty).is_some_and(|t| t.component) { ty.0 } else { self.ctx.document_scope(self.id).map_or(0, |s| s.0) }
+    }
+    fn container_size(&self, name: Option<&str>) -> Option<(f32, f32)> {
+        if self.containers.is_empty() {
+            return None;
+        }
+        let mut cur = self.node().parent;
+        while let Some(p) = cur {
+            if let Some(c) = self.containers.get(&p)
+                && name.is_none_or(|n| c.names.split_ascii_whitespace().any(|x| x == n))
+            {
+                return Some(c.size);
+            }
+            cur = self.ctx.node(p)?.parent;
+        }
+        None
     }
     fn scope(&self) -> u32 {
         let h = self.node().host;
@@ -1862,6 +1958,9 @@ impl FrameState {
         self.layers.clear();
         self.modal_set.clear();
         self.modals.clear();
+        self.containers.clear();
+        self.inheriting.clear();
+        self.child_vars.clear();
         self.sheets.clear();
         self.vars.clear();
         self.styled_at.clear();
@@ -1894,6 +1993,15 @@ impl FrameState {
                 self.inline.remove(&n);
                 self.boxed.remove(&n);
                 self.placing.remove(&n);
+                if !self.containers.is_empty() {
+                    self.containers.remove(&n);
+                }
+                if !self.inheriting.is_empty() {
+                    self.inheriting.remove(&n);
+                }
+                if !self.child_vars.is_empty() {
+                    self.child_vars.remove(&n);
+                }
                 self.modal_set.remove(&n);
                 if !self.lifted.is_empty() {
                     self.lifted.remove(&n);
@@ -1911,7 +2019,11 @@ impl FrameState {
     fn inherited(&self, node: NodeId) -> Option<Inherited> {
         let i = node.index()?;
         let l = self.layouts.get(i)?.as_ref().filter(|l| l.id == node)?;
-        Some(Inherited { text: l.style.text, vars: self.vars.get(i)?.clone()?, cursor: l.cursor, ignores: l.ignores_pointer, inert: l.inert })
+        let vars = match self.child_vars.get(&node) {
+            Some((_, below)) => below.clone(),
+            None => self.vars.get(i)?.clone()?,
+        };
+        Some(Inherited { text: l.style.text, vars, cursor: l.cursor, pointer: l.pointer, inert: l.inert })
     }
 
     /// Compute the style of `node`, and of its whole subtree when `deep`
@@ -1929,6 +2041,11 @@ impl FrameState {
                 for &c in n.children.iter().rev() {
                     stack.push((c, below.clone(), unseen));
                 }
+            } else if !self.inheriting.is_empty() {
+                // children that inherit a value this node declares
+                for &c in n.children.iter().rev().filter(|c| self.inheriting.contains(c)) {
+                    stack.push((c, below.clone(), false));
+                }
             }
         }
     }
@@ -1936,11 +2053,12 @@ impl FrameState {
     /// What the stylesheets give `node`: the cascade's winning values,
     /// converted to their property kinds, and the node's variables.
     fn cascade<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, parent_vars: &Arc<Vars>) -> Sheet {
-        let el = El { ctx, id: node, type_names: &pass.type_names, atom_names: &pass.atom_names, states: pass.inputs.states };
+        let el = El { ctx, id: node, type_names: &pass.type_names, atom_names: &pass.atom_names, states: pass.inputs.states, containers: &self.containers };
         let mut decls = std::mem::take(&mut pass.decls);
         let own_vars = index.cascade_into(el, pass.viewport, &[], parent_vars, &mut decls);
         let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
         let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
+        let mut inherits = false;
         for (name, value) in decls.drain(..) {
             let atom = match self.names.get(name) {
                 Some(a) => *a,
@@ -1954,6 +2072,13 @@ impl FrameState {
                 pass.warnings.push(format!("CSS: unknown property '{name}'"));
                 continue;
             };
+            // inherit, initial, unset, revert
+            if let Some(keyword) = css_wide(&value) {
+                if let Some(v) = self.wide_value(ctx, node, a, keyword, &mut inherits) {
+                    vals.push((a, v));
+                }
+                continue;
+            }
             let per_prop = self.converted.entry((ty, a)).or_default();
             let v = match per_prop.get(value.as_ref()) {
                 Some(v) => v.clone(),
@@ -1984,8 +2109,92 @@ impl FrameState {
             }
         }
         pass.decls = decls;
+        if inherits {
+            self.inheriting.insert(node);
+        } else if !self.inheriting.is_empty() {
+            self.inheriting.remove(&node);
+        }
         // a node without its own variables shares its parent's map
         Sheet { values: vals.into(), parent_vars: parent_vars.clone(), vars: own_vars.map_or_else(|| parent_vars.clone(), Arc::new) }
+    }
+
+    /// The value a CSS-wide keyword (see `css_wide`) stands for at `node`.
+    /// `None`: as if nothing were declared (`revert`: the type's default
+    /// and what is inherited). `inherits` is set when the value was read
+    /// from a node above.
+    fn wide_value(&self, ctx: &Context, node: NodeId, prop: Atom, keyword: u8, inherits: &mut bool) -> Option<Value> {
+        // (a rule may match node types without the property)
+        let info = ctx.type_info(node)?.property(prop)?;
+        let inherited = info.flags & rf_core::flags::INHERITED != 0;
+        // the default of the base type `node`: what CSS calls the initial value
+        let initial = || {
+            let base = ctx.registry().node_type().and_then(|t| ctx.registry().get(t)).and_then(|t| t.property(prop));
+            Some(base.unwrap_or(info).default.clone())
+        };
+        match keyword {
+            3 => None,
+            1 => initial(),
+            2 if !inherited => initial(),
+            // the parent's computed value
+            _ if style::inherits_computed(prop) => Some(Value::Null),
+            // what the nearest node above declares, read again here
+            _ => {
+                *inherits = true;
+                let Some(parent) = ctx.node(node)?.parent else { return initial() };
+                self.declared_above(ctx, parent, prop, inherited).or_else(initial)
+            }
+        }
+    }
+
+    /// The value `node` declares for `prop` (set on it, from the sheets, or
+    /// its type's default); for an inherited property that it does not
+    /// declare, what the nearest node above declares.
+    fn declared_above(&self, ctx: &Context, mut node: NodeId, prop: Atom, inherited: bool) -> Option<Value> {
+        let node_type = ctx.registry().node_type();
+        loop {
+            if let Some(v) = ctx.get_set(node, prop) {
+                return Some(v.clone());
+            }
+            let sheet = node.index().and_then(|i| self.sheets.get(i)).and_then(Option::as_ref);
+            if let Some((_, v)) = sheet.and_then(|s| s.values.iter().find(|(x, _)| *x == prop)) {
+                return Some(v.clone());
+            }
+            if !inherited {
+                return ctx.type_default(node, prop);
+            }
+            // a type that sets the inherited property itself
+            if let Some(info) = ctx.type_info(node).and_then(|t| t.property(prop)).filter(|i| Some(i.declared_by) != node_type) {
+                return Some(info.default.clone());
+            }
+            node = ctx.node(node)?.parent?;
+        }
+    }
+
+    /// After a layout: note the new sizes of the containers. True when a
+    /// size changed what a `@container` rule says; the nodes inside such a
+    /// container are then marked for a new style.
+    fn settle_containers(&mut self, index: &StyleIndex) -> bool {
+        let mut changed = false;
+        for (&id, c) in self.containers.iter_mut() {
+            let placed = id.index().and_then(|i| self.layouts.get(i)).and_then(Option::as_ref).filter(|l| l.id == id && l.placed);
+            let size = match placed {
+                Some(l) if c.inline_only => (l.content.width, f32::NAN),
+                Some(l) => (l.content.width, l.content.height),
+                None => (f32::NAN, f32::NAN),
+            };
+            let same = (size.0.to_bits(), size.1.to_bits()) == (c.size.0.to_bits(), c.size.1.to_bits());
+            if same && c.state != u64::MAX {
+                continue;
+            }
+            c.size = size;
+            let state = index.container_state(&c.names, size);
+            if state != c.state {
+                c.state = state;
+                self.style_dirty.insert(id);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Compute the style of one node from what its parent hands down.
@@ -1996,6 +2205,8 @@ impl FrameState {
         let i = id.index().unwrap();
         let (values, vars) = match pass.inputs.index {
             Some(index) => {
+                // (a node that inherits a declared value reads it again)
+                let unseen = unseen && (self.inheriting.is_empty() || !self.inheriting.contains(&id));
                 let kept = self.sheets[i].as_ref().filter(|s| unseen && Arc::ptr_eq(&s.parent_vars, &parent.vars));
                 let sheet = match kept {
                     Some(s) => s,
@@ -2072,15 +2283,46 @@ impl FrameState {
                 _ => !self.code_moves.is_empty() && self.code_moves.is_moving(id, now),
             };
         }
+        // a container for `@container` rules (nearly no node is one)
+        if cs.layout.contain != 0 {
+            let names = match explicit(atoms::CONTAINER_NAME) {
+                Some(Value::String(s)) => s,
+                _ => Arc::from(""),
+            };
+            let inline_only = cs.layout.contain & 2 == 0;
+            match self.containers.get_mut(&id) {
+                Some(c) if c.names == names && c.inline_only == inline_only => {}
+                // (the next look at the sizes styles the nodes inside again)
+                Some(c) => (c.names, c.inline_only, c.state) = (names, inline_only, u64::MAX),
+                None => {
+                    let unknown = (f32::NAN, f32::NAN);
+                    let state = pass.inputs.index.map_or(0, |i| i.container_state(&names, unknown));
+                    self.containers.insert(id, Container { names, inline_only, size: unknown, state });
+                }
+            }
+        } else if !self.containers.is_empty() && self.containers.remove(&id).is_some() && pass.inputs.index.is_some_and(|i| i.has_container_queries()) {
+            // the rules that asked for it no longer hold for the nodes inside
+            self.style_dirty.insert(id);
+        }
         let cursor = match explicit(atoms::CURSOR) {
             Some(Value::Atom(c)) => c,
             _ => parent.cursor,
         };
         let inert = parent.inert || matches!(explicit(atoms::INERT), Some(Value::Bool(true)));
-        let ignores = parent.ignores
-            || inert
-            || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
-            || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
+        // `pointer-events` is inherited, and a node can set `auto` again;
+        // `disabled` and `inert` hold for everything below
+        let mut pointer = parent.pointer;
+        match ctx.get_set(id, atoms::POINTER_EVENTS).cloned().or_else(|| lookup(atoms::POINTER_EVENTS)) {
+            Some(Value::Atom(atoms::NONE)) => pointer |= POINTER_NONE,
+            Some(Value::Atom(_)) => pointer &= !POINTER_NONE,
+            // (a type whose default is `none`)
+            _ if parent.pointer & POINTER_NONE == 0 && matches!(ctx.type_default(id, atoms::POINTER_EVENTS), Some(Value::Atom(atoms::NONE))) => pointer |= POINTER_NONE,
+            _ => {}
+        }
+        if inert || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true))) {
+            pointer |= POINTER_OFF;
+        }
+        let ignores = pointer != 0;
         let text = cs.text;
         // drawn out of tree order, or moved by scrolling (nearly no node is)
         // (the root is where it is: it is the window)
@@ -2117,6 +2359,7 @@ impl FrameState {
                 }
                 l.cursor = cursor;
                 l.ignores_pointer = ignores || span;
+                l.pointer = pointer;
                 (l.inert, l.modal) = (inert, modal);
                 l.transform_animating = transform_animating;
                 Some(std::mem::replace(&mut l.style, cs))
@@ -2133,6 +2376,7 @@ impl FrameState {
                     text: None,
                     cursor,
                     ignores_pointer: ignores || span,
+                    pointer,
                     inert,
                     modal,
                     image: None,
@@ -2175,7 +2419,31 @@ impl FrameState {
         } else if !self.placing.is_empty() {
             self.placing.remove(&id);
         }
-        Inherited { text, vars, cursor, ignores, inert }
+        // registered properties that do not inherit go back to their
+        // initial values for the children (only a node that sets one)
+        let registered = pass.inputs.registered;
+        let mut below = vars;
+        let sets = |vars: &Vars| registered.no_inherit.iter().any(|(name, initial)| vars.get(name) != initial.as_ref());
+        if !registered.no_inherit.is_empty() && !Arc::ptr_eq(&below, &parent.vars) && sets(&below) {
+            below = match self.child_vars.get(&id) {
+                Some((own, kept)) if Arc::ptr_eq(own, &below) => kept.clone(),
+                _ => {
+                    let mut map = (*below).clone();
+                    for (name, initial) in &registered.no_inherit {
+                        match initial {
+                            Some(v) => map.insert(name.clone(), v.clone()),
+                            None => map.remove(name),
+                        };
+                    }
+                    let map = Arc::new(map);
+                    self.child_vars.insert(id, (below, map.clone()));
+                    map
+                }
+            };
+        } else if !self.child_vars.is_empty() {
+            self.child_vars.remove(&id);
+        }
+        Inherited { text, vars: below, cursor, pointer, inert }
     }
 
     /// Frame boundary: bring styles, layout and text up to date with the
@@ -2187,6 +2455,33 @@ impl FrameState {
     /// 3. places and text: only nodes with a new box are placed again;
     ///    subtrees that only moved get new positions, nothing else.
     pub fn update(&mut self, ctx: &mut Context, fonts: &FontCollection, font_set: Option<FontSet>, inputs: &StyleInputs, width: f32, height: f32) -> FrameStats {
+        let mut stats = self.update_once(ctx, fonts, font_set, inputs, width, height);
+        // `@container` rules read sizes the layout made: when a container's
+        // new size changes what a rule says, style and lay out again
+        if let Some(index) = inputs.index.filter(|i| i.has_container_queries()) {
+            for _ in 0..CONTAINER_PASSES {
+                let changed = !self.containers.is_empty() && self.settle_containers(index);
+                // (a node that stopped being a container also asks for it)
+                if !changed && self.style_dirty.is_empty() {
+                    break;
+                }
+                let more = self.update_once(ctx, fonts, font_set, inputs, width, height);
+                stats = FrameStats {
+                    layout_micros: stats.layout_micros + more.layout_micros,
+                    style_micros: stats.style_micros + more.style_micros,
+                    flex_micros: stats.flex_micros + more.flex_micros,
+                    text_micros: stats.text_micros + more.text_micros,
+                    relayout: stats.relayout || more.relayout,
+                    styled: stats.styled + more.styled,
+                    ..more
+                };
+            }
+        }
+        stats
+    }
+
+    /// One round of [`Frame::update`]: styles, then layout, then places.
+    fn update_once(&mut self, ctx: &mut Context, fonts: &FontCollection, font_set: Option<FontSet>, inputs: &StyleInputs, width: f32, height: f32) -> FrameStats {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
         let same_tree = key == self.layout_key && !self.force;
         let paint_same = ctx.paint_version() == self.styled_paint;
@@ -2216,6 +2511,12 @@ impl FrameState {
         if all {
             // what the styles use is found again
             self.units_used = 0;
+            // (the sheets may be new: what the containers' sizes fit is asked again)
+            if let Some(index) = inputs.index.filter(|_| !self.containers.is_empty()) {
+                for c in self.containers.values_mut() {
+                    c.state = index.container_state(&c.names, c.size);
+                }
+            }
         }
         self.media = media;
         let dirty = std::mem::take(&mut self.style_dirty);
@@ -2271,7 +2572,7 @@ impl FrameState {
             restyled: Vec::new(),
             any_running: false,
         };
-        let top = Inherited { text: TextStyle::ROOT, vars: Arc::new(Vars::new()), cursor: atoms::DEFAULT, ignores: false, inert: false };
+        let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::DEFAULT, pointer: 0, inert: false };
         if all {
             self.style_subtree(ctx, &mut pass, root, top, true, false);
         } else {
@@ -2287,7 +2588,7 @@ impl FrameState {
             // selectors that look past a node's subtree widen the restyle
             // (sheets without `+`, `~`, `:has()`, `:nth-child(of)`: nothing)
             if let Some(index) = inputs.index.filter(|i| i.reach().siblings || i.reach().nth_of || i.reach().has) {
-                let el = El { ctx, id: root, type_names: &pass.type_names, atom_names: &pass.atom_names, states: inputs.states };
+                let el = El { ctx, id: root, type_names: &pass.type_names, atom_names: &pass.atom_names, states: inputs.states, containers: &self.containers };
                 let by_props = ctx.tree().changed().iter().filter(|&&id| ctx.node(id).is_some_and(|n| n.dirty & rf_core::tree::dirty::SELECTORS != 0)).map(|&id| (id, true));
                 let wider = wider_restyle(el, index, by_props.chain(pass.states.iter().map(|&id| (id, false))));
                 pass.states.extend(wider);

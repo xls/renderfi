@@ -815,19 +815,53 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
     // `currentColor` in the other values read them.
     let is_root = env.rem.is_nan();
     let mut local = LenEnv::new(parent_text.font_size, if is_root { TextStyle::ROOT.font_size } else { env.rem }, env.viewport);
+    // (a value of `Null` in the sheet is CSS `inherit` for a text property)
     for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR)) {
-        apply(ctx, &mut cs, &mut late, &local, *name, value);
+        match value {
+            Value::Null => inherit_text(&mut cs.text, parent_text, *name),
+            _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
+        }
     }
     local.em = cs.text.font_size;
     if is_root {
         local.rem = cs.text.font_size;
     }
     for (name, value) in all().filter(|(name, _)| !matches!(*name, a::FONT_SIZE | a::COLOR)) {
-        apply(ctx, &mut cs, &mut late, &local, *name, value);
+        match value {
+            Value::Null => inherit_text(&mut cs.text, parent_text, *name),
+            _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
+        }
     }
     env.used.set(env.used.get() | local.used.get());
     finish(&mut cs, late, warnings);
     cs
+}
+
+/// The text properties CSS `inherit` copies from the parent's computed
+/// style ([`inherits_computed`]).
+const INHERIT_COMPUTED: [Atom; 9] = [a::COLOR, a::FONT_SIZE, a::FONT_WEIGHT, a::FONT_STYLE, a::FONT_FAMILY, a::LINE_HEIGHT, a::LETTER_SPACING, a::TEXT_ALIGN, a::VISIBILITY];
+
+/// True for the properties whose `inherit` is a `Value::Null` in the sheet
+/// values of [`compute_layered`]: the parent's computed value is copied.
+pub fn inherits_computed(name: Atom) -> bool {
+    INHERIT_COMPUTED.contains(&name)
+}
+
+/// CSS `inherit` for one text property: the parent's computed value, also
+/// where the node's type has a default of its own.
+fn inherit_text(t: &mut TextStyle, parent: &TextStyle, name: Atom) {
+    match name {
+        a::COLOR => t.color = parent.color,
+        a::FONT_SIZE => t.font_size = parent.font_size,
+        a::FONT_WEIGHT => t.bold = parent.bold,
+        a::FONT_STYLE => t.italic = parent.italic,
+        a::FONT_FAMILY => t.family = parent.family,
+        a::LINE_HEIGHT => t.line_height = parent.line_height,
+        a::LETTER_SPACING => t.letter_spacing = parent.letter_spacing,
+        a::TEXT_ALIGN => t.align = parent.align,
+        a::VISIBILITY => t.hidden = parent.hidden,
+        _ => {}
+    }
 }
 
 /// The style every node of one type starts from: the type's defaults for
@@ -998,6 +1032,13 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::COLUMN_WIDTH => s.columns.width = if let L::Dimension::Px(w) = len(value, env) { w.max(0.0) } else { 0.0 },
         a::COLUMN_FILL => s.columns.fill_auto = atom(v()) == a::AUTO,
         a::COLUMN_SPAN => s.column_span = atom(v()) == a::ALL,
+        a::CONTAINER_TYPE => {
+            s.contain = match atom(v()) {
+                a::INLINE_SIZE => 1,
+                a::SIZE => 3,
+                _ => 0,
+            }
+        }
         a::COLUMN_RULE_WIDTH => late.rule.0 = num(value, env),
         a::COLUMN_RULE_STYLE => late.rule.1 = !matches!(atom(v()), a::NONE | a::HIDDEN),
         a::COLUMN_RULE_COLOR => late.rule.2 = Some(color(value, current)),

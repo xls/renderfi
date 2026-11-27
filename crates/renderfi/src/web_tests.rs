@@ -1012,3 +1012,171 @@ fn vertical_align_and_tabular_numbers() {
     assert!(bottom(flat, t[6]).abs() < 1.0, "{}", bottom(flat, t[6]));
     assert!((bottom(boxed, t[5]) + 20.0 / 3.0).abs() < 1.0, "{}", bottom(boxed, t[5]));
 }
+
+#[test]
+fn layers_order_the_cascade() {
+    let (mut ui, _, k) = page(
+        "@layer reset, theme;
+         @layer theme { .a { color: #00ff00; width: 30px !important } #x { height: 7px } }
+         @layer reset { #x.a { color: #ff0000; width: 10px !important } .a { height: 5px } }
+         @layer { .a { min-width: 3px } }
+         .a { min-height: 9px }
+         @layer theme { .a { min-height: 1px; min-width: 1px } }",
+        "",
+        &[("box", "class: a; id: x")],
+    );
+    ui.update(400.0, 300.0);
+    let s = ui.layout(k[0]).unwrap().style.clone();
+    assert_eq!(s.text.color, 0xFF00_FF00, "the later layer wins over the earlier one, whatever the specificity");
+    assert_eq!(s.layout.size.height, L::Dimension::Px(7.0));
+    assert_eq!(s.layout.size.width, L::Dimension::Px(10.0), "with !important the earlier layer wins");
+    assert_eq!(s.layout.min_size.height, L::Dimension::Px(9.0), "rules in no layer win over every layer");
+    assert_eq!(s.layout.min_size.width, L::Dimension::Px(3.0), "a layer without a name is a later layer of its own");
+}
+
+#[test]
+fn supports_asks_the_engine() {
+    let (mut ui, _, k) = page(
+        "@supports (display: grid) { .a { width: 10px } }
+         @supports (float: left) { .a { width: 20px } }
+         @supports not (float: left) { .a { height: 30px } }
+         @supports (display: grid) and (gap: 4px 8px) { .a { min-width: 3px } }
+         @supports (display: table) or (flex: 1) { .a { min-height: 4px } }
+         @supports (width: 2wibbles) { .a { max-width: 5px } }
+         @supports selector(a:has(> b)) { .a { max-height: 6px } }
+         @supports selector(a:nope) { .a { max-height: 7px } }",
+        "",
+        &[("box", "class: a")],
+    );
+    ui.update(400.0, 300.0);
+    let s = ui.layout(k[0]).unwrap().style.layout.clone();
+    assert_eq!((s.size.width, s.size.height), (L::Dimension::Px(10.0), L::Dimension::Px(30.0)));
+    assert_eq!((s.min_size.width, s.min_size.height), (L::Dimension::Px(3.0), L::Dimension::Px(4.0)));
+    assert_eq!((s.max_size.width, s.max_size.height), (L::Dimension::Auto, L::Dimension::Px(6.0)));
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn inherit_initial_unset_revert() {
+    let mut ui = Ui::with_threads(1);
+    ui.context_mut().add_type("link", "box", "", &[("color", Value::from("#0000ff")), ("font-size", Value::from(20)), ("width", Value::from("50px")), ("cursor", Value::from("pointer"))], Vec::new()).unwrap();
+    ui.set_stylesheet(
+        "main",
+        ".p { color: #ff0000; font-size: 30px; width: 200px; padding-left: 12px; cursor: text }
+         link { color: #00ff00; width: 70px }
+         .inherit { color: inherit; font-size: inherit; width: inherit; padding-left: inherit; cursor: inherit }
+         .initial { color: initial; width: initial; font-size: initial }
+         .unset { color: unset; width: unset }
+         .revert { color: revert; width: revert }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "class: p; display: block").unwrap();
+    let kids: Vec<NodeId> = ["inherit", "initial", "unset", "revert", ""].iter().map(|c| ui.add(Some(root), "link", &format!("class: {c}")).unwrap()).collect();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let get = |ui: &Ui, n: NodeId| {
+        let l = ui.layout(n).unwrap();
+        (l.style.text.color, l.style.text.font_size, l.style.layout.size.width)
+    };
+    assert_eq!(get(&ui, kids[4]), (0xFF00_FF00, 20.0, L::Dimension::Px(70.0)), "no keyword: the rule and the type");
+    assert_eq!(get(&ui, kids[0]), (0xFFFF_0000, 30.0, L::Dimension::Px(200.0)), "inherit: the parent's values");
+    assert_eq!(ui.layout(kids[0]).unwrap().style.layout.padding.left, L::Dimension::Px(12.0));
+    assert_eq!(ui.context().atom_name(ui.layout(kids[0]).unwrap().cursor).as_deref(), Some("text"));
+    assert_eq!(get(&ui, kids[1]), (0xFFE6_E6E6, 13.0, L::Dimension::Auto), "initial: the defaults of the base type");
+    assert_eq!(get(&ui, kids[2]), (0xFFFF_0000, 20.0, L::Dimension::Auto), "unset: inherit for color, initial for width");
+    assert_eq!(get(&ui, kids[3]), (0xFF00_00FF, 20.0, L::Dimension::Px(50.0)), "revert: the type's own defaults");
+    // the parent changes: what was inherited follows, with no change at the child
+    ui.set_style(root, "width: 120px; color: #123456").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(get(&ui, kids[0]), (0xFF12_3456, 30.0, L::Dimension::Px(120.0)));
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn container_queries_follow_the_container() {
+    let (mut ui, root, k) = page(
+        ".card { container-type: inline-size; container-name: card; height: 50px }
+         .item { width: 10px; height: 10px }
+         @container (min-width: 300px) { .item { width: 20px } }
+         @container card (width < 150px) { .item { height: 5px } }
+         @container other (min-width: 1px) { .item { height: 99px } }
+         @container (min-height: 1px) { .item { min-width: 7px } }",
+        "display: block",
+        &[("box", "class: card; width: 50%")],
+    );
+    let item = ui.add(Some(k[0]), "box", "class: item").unwrap();
+    let size = |ui: &Ui| {
+        let r = ui.layout(item).unwrap().rect;
+        (r.width, r.height)
+    };
+    ui.update(800.0, 300.0);
+    assert_eq!(size(&ui), (20.0, 10.0), "a 400 px container");
+    assert_eq!(ui.layout(item).unwrap().style.layout.min_size.width, L::Dimension::Auto, "the height of an inline-size container cannot be asked");
+    ui.update(500.0, 300.0);
+    assert_eq!(size(&ui), (10.0, 10.0), "250 px");
+    // a resize that crosses no threshold styles only the root
+    assert_eq!(ui.update(520.0, 300.0).styled, 1);
+    ui.update(200.0, 300.0);
+    assert_eq!(size(&ui), (10.0, 5.0), "100 px");
+    // the container is sized from outside: its content has no say
+    ui.set_style(k[0], "width: auto").unwrap();
+    ui.set_style(root, "display: flex; align-items: flex-start").unwrap();
+    ui.update(800.0, 300.0);
+    assert_eq!(ui.layout(k[0]).unwrap().rect.width, 0.0, "as wide as an empty box");
+    // not a container any more: the rules stop
+    ui.set_style(k[0], "width: 400px; container-type: normal").unwrap();
+    ui.update(800.0, 300.0);
+    assert_eq!(size(&ui), (10.0, 10.0));
+    // `size` containers answer for the height too
+    ui.set_style(k[0], "container: card / size").unwrap();
+    ui.update(800.0, 300.0);
+    assert_eq!(size(&ui), (20.0, 10.0));
+    assert_eq!(ui.layout(item).unwrap().style.layout.min_size.width, L::Dimension::Px(7.0));
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn pointer_events_auto_takes_the_pointer_back() {
+    let (mut ui, _, k) = page(".off { pointer-events: none; width: 100px; height: 100px } .on { pointer-events: auto; width: 50px; height: 50px }", "", &[("box", "class: off")]);
+    let on = ui.add(Some(k[0]), "box", "class: on").unwrap();
+    let plain = ui.add(Some(k[0]), "box", "width: 20px; height: 20px").unwrap();
+    let dead = ui.add(Some(k[0]), "box", "class: on; disabled: true").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.hit_test(10.0, 10.0), Some(on));
+    assert!(ui.layout(plain).unwrap().ignores_pointer && ui.layout(k[0]).unwrap().ignores_pointer);
+    assert!(ui.layout(dead).unwrap().ignores_pointer, "disabled stays off");
+    for name in ["col-resize", "zoom-in", "nwse-resize", "wait", "auto"] {
+        ui.set_style(on, &format!("cursor: {name}")).unwrap();
+    }
+    ui.set_style(on, "user-select: none").unwrap();
+}
+
+#[test]
+fn registered_custom_properties() {
+    let (mut ui, _, k) = page(
+        "@property --gap { syntax: '<length>'; inherits: false; initial-value: 4px }
+         @property --ink { syntax: '<color>'; inherits: true; initial-value: #ff0000 }
+         .a { --gap: 20px; --ink: #00ff00; width: var(--gap) }
+         .b { width: var(--gap); color: var(--ink) }",
+        "",
+        &[("box", "class: a"), ("box", "class: b")],
+    );
+    let inner = ui.add(Some(k[0]), "box", "class: b").unwrap();
+    let deep = ui.add(Some(inner), "box", "class: b").unwrap();
+    ui.update(400.0, 300.0);
+    let get = |ui: &Ui, n: NodeId| (ui.layout(n).unwrap().style.layout.size.width, ui.layout(n).unwrap().style.text.color);
+    assert_eq!(get(&ui, k[0]).0, L::Dimension::Px(20.0));
+    assert_eq!(get(&ui, k[1]), (L::Dimension::Px(4.0), 0xFFFF_0000), "the initial values, with nothing set");
+    assert_eq!(get(&ui, inner), (L::Dimension::Px(4.0), 0xFF00_FF00), "inherits: false stops at the node; inherits: true goes on");
+    assert_eq!(get(&ui, deep), (L::Dimension::Px(4.0), 0xFF00_FF00));
+    assert_eq!(ui.css_var(k[0], "--gap"), Some("20px"));
+    assert_eq!(ui.css_var(inner, "--gap"), Some("4px"));
+    // a change at the node that sets it reaches below only for the inheriting one
+    ui.remove_class(k[0], "a").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(get(&ui, deep), (L::Dimension::Px(4.0), 0xFFFF_0000));
+    let bad = ui.set_stylesheet("bad", "@property --x { syntax: '<length>'; inherits: false }").unwrap_err();
+    assert!(bad[0].message.contains("initial-value"), "{bad:?}");
+    let bad = ui.set_stylesheet("bad", "@property x { syntax: '*'; inherits: true }").unwrap_err();
+    assert!(bad[0].message.contains("custom property name"), "{bad:?}");
+}

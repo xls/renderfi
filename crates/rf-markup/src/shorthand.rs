@@ -149,6 +149,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family"]),
         "list-style" => list(&["list-style-type"]),
         "columns" => list(&["column-width", "column-count"]),
+        "container" => list(&["container-name", "container-type"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
         "text-decoration" => list(&["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]),
         _ => return None,
@@ -356,6 +357,18 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             // (`normal` is the default of 1.25)
             set(3, if line == "normal" { "1.25" } else { line });
             set(4, &family);
+        }
+        // name [/ type]
+        "container" => {
+            let (name, kind) = match value.split_once('/') {
+                Some((n, k)) => (n.trim(), k.trim()),
+                None => (value, "normal"),
+            };
+            if name.is_empty() || kind.is_empty() {
+                return None;
+            }
+            set(0, if name == "none" { "" } else { name });
+            set(1, kind);
         }
         // a width and a count, in any order; a whole number is the count
         "columns" => {

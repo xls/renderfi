@@ -864,6 +864,21 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         if intrinsic {
             inp = self.intrinsic_sizes(node, style, inp);
         }
+        // size containment: where the content would give a size, the size
+        // of the empty box is the known size
+        if style.contain != 0 {
+            let f = Frame::new(style, &inp);
+            if style.contain & 1 != 0 && f.s.size.width.is_none() {
+                let w = clamp(f.bx.pb.width, f.s.min.width, f.s.max.width);
+                inp.known.width = Some(w);
+                inp.avail.width = Definite(w);
+            }
+            if style.contain & 2 != 0 && f.s.size.height.is_none() {
+                let h = clamp(f.bx.pb.height, f.s.min.height, f.s.max.height);
+                inp.known.height = Some(h);
+                inp.avail.height = Definite(h);
+            }
+        }
         // A node only uses its containing block for its own percentages; drop
         // the axes it does not use so the cache hits across passes.
         let (uses_w, uses_h) = percent_bases(style);

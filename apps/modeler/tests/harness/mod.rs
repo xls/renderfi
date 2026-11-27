@@ -95,6 +95,7 @@ impl App {
     }
 
     pub fn click_part(&mut self, class: &str, text: Option<&str>) {
+        self.show(|app| app.part(class, text));
         let (x, y) = self.panel_point(self.part(class, text));
         self.click(x, y);
     }
@@ -125,18 +126,27 @@ impl App {
     }
 
     /// Type `value` into the field of `name` and press Enter, as a user does.
-    pub fn edit_value(&mut self, name: &str, value: &str) {
-        // turn the wheel over the panel's content until the field shows
+    /// Turn the wheel over the panel's content until `node` shows (the
+    /// panel keeps its scroll place from one tab to the next).
+    pub fn show(&mut self, node: impl Fn(&Self) -> NodeId) {
         let content = self.inspector.node("content").expect("the panel is open");
         for _ in 0..80 {
             let ui = self.inspector.ui().unwrap_or(&self.ui);
-            let (area, field) = (ui.box_model(content).unwrap().border, ui.box_model(self.value_field(name)).unwrap().border);
+            // (only what is inside the content scrolls)
+            if !ui.context().tree().is_ancestor(content, node(self)) {
+                break;
+            }
+            let (area, field) = (ui.box_model(content).unwrap().border, ui.box_model(node(self)).unwrap().border);
             if field.y + field.height <= area.y + area.height && field.y >= area.y {
                 break;
             }
             self.send(Input::PointerMove { x: area.x + 20.0, y: area.y + 20.0 });
             self.send(Input::Wheel { dx: 0.0, dy: if field.y < area.y { -60.0 } else { 60.0 } });
         }
+    }
+
+    pub fn edit_value(&mut self, name: &str, value: &str) {
+        self.show(|app| app.value_field(name));
         let (x, y) = self.panel_point(self.value_field(name));
         self.click(x, y);
         self.send(Input::Key { key: Key::Char('a'), pressed: true, mods: Modifiers { ctrl: true, ..Modifiers::default() } });

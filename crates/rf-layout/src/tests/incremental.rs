@@ -161,6 +161,9 @@ fn style(r: &mut Rng) -> Style {
         s.columns = Columns { count: *r.pick(&[0, 2, 3]), width: *r.pick(&[0.0, 0.0, 30.0, 70.0]), fill_auto: r.one_in(4) };
     }
     s.column_span = r.one_in(8);
+    if r.one_in(10) {
+        s.contain = *r.pick(&[1, 3]);
+    }
     if s.position.out_of_flow() {
         s.inset = Edges { top: dim(r), right: dim(r), bottom: dim(r), left: dim(r) };
     }

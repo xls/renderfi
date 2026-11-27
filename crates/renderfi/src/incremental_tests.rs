@@ -84,12 +84,31 @@ const CSS: &str = "
     .dots { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70px; font-variant-numeric: tabular-nums }
     .brk { word-break: break-all; overflow-wrap: normal; white-space: break-spaces; text-indent: 10% }
     .brk > box { vertical-align: sub }
+    @layer low, high;
+    @layer high { .row { min-height: 3px } .grow { color: #aabbcc } }
+    @layer low { .row.col, .grow { min-height: 6px; color: #ccbbaa !important } }
+    @supports (display: grid) { .wide { min-height: 4px } }
+    @supports (float: left) { .wide { min-height: 40px } }
+    .cq { container-type: inline-size; container-name: box }
+    .cqs { container: side / size; width: 40% }
+    @container (min-width: 150px) { text { letter-spacing: 1px } .row { gap: 9px } }
+    @container box (max-width: 100px) { box { padding: 1 } }
+    @container side (min-height: 60px) { .col { flex-direction: row } }
+    .inh > box { width: inherit; color: inherit; padding-left: inherit; cursor: inherit }
+    .inh text { font-size: initial; color: unset; white-space: inherit }
+    .rev { margin: revert; color: revert }
+    @property --pad2 { syntax: '<length>'; inherits: false; initial-value: 2px }
+    @property --tint { syntax: '<color>'; inherits: true; initial-value: #808080 }
+    .reg { --pad2: 7px; --tint: #204060; padding-top: var(--pad2) }
+    .regc { padding-bottom: var(--pad2); border-color: var(--tint) }
 ";
 
-const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk"];
+const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
+    ("container-type", &["normal", "inline-size", "size"]),
+    ("pointer-events", &["auto", "none"]),
     ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)", "min-content", "max-content", "fit-content"]),
     ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)", "max-content"]),
     ("align-items", &["stretch", "baseline", "center", "flex-start"]),

@@ -451,7 +451,7 @@ impl Ui {
     fn rules_of(&self, node: NodeId, keep: &dyn Fn(&str) -> bool) -> Vec<StyleRule> {
         let Some(index) = self.style_index.as_ref() else { return Vec::new() };
         let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
-        let el = El { ctx: &self.ctx, id: node, type_names: &types, atom_names: &names, states: &self.input.states };
+        let el = El { ctx: &self.ctx, id: node, type_names: &types, atom_names: &names, states: &self.input.states, containers: &self.frame.containers };
         index.matched_rules(el, self.viewport).iter().filter_map(|m| self.style_rule(m.sheet as usize, m.rule as usize, keep)).collect()
     }
 
@@ -660,7 +660,7 @@ impl Ui {
     pub fn add_style_rule(&mut self, selectors: &str) -> Result<StyleTarget, Diagnostic> {
         let parsed = rf_markup::parse_selectors(selectors)?;
         let mut sheet = self.sheets.iter().find(|(n, _)| n == TOOL_SHEET).map(|(_, s)| s.clone()).unwrap_or_default();
-        sheet.rules.push(Rule { selectors: parsed, declarations: Vec::new(), media: None, pos: Pos::default() });
+        sheet.rules.push(Rule { selectors: parsed, ..Rule::default() });
         let index = sheet.rules.len() - 1;
         // (the tool sheet stays the last one: it is made when first used)
         self.sheets.retain(|(n, _)| n != TOOL_SHEET);

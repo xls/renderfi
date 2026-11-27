@@ -318,6 +318,11 @@ pub struct Style {
     /// `column-span: all` on a child of a multi-column box: it takes the
     /// whole width, and the columns start again below it.
     pub column_span: bool,
+    /// Size containment (CSS `container-type`): bit 1, the width never
+    /// comes from the content; bit 2, nor does the height. Where the
+    /// content would give the size, the box is sized as if it were empty.
+    /// The size of such a box does not depend on anything inside it.
+    pub contain: u8,
 
     // --- Grid (used when `display` is `Grid`) ---------------------------------
     /// Explicit column tracks (`grid-template-columns`), see [`parse_tracks`].
@@ -400,6 +405,7 @@ impl Default for Style {
             content_box: false,
             columns: Columns::default(),
             column_span: false,
+            contain: 0,
             grid_template_columns: Vec::new(),
             grid_template_rows: Vec::new(),
             grid_auto_columns: TrackSize::Auto,

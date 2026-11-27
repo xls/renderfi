@@ -460,6 +460,15 @@ impl Context {
         Ok(())
     }
 
+    /// True when some node type has a property `name` that takes `value`
+    /// (CSS text). For `@supports`.
+    pub fn accepts(&self, name: &str, value: &str) -> bool {
+        let Some(prop) = self.lookup_atom(name) else { return false };
+        let value = Value::from(value);
+        let mut interner = self.shared.interner.write().unwrap();
+        self.registry.ids().filter_map(|t| self.registry.get(t)?.property(prop)).any(|p| coerce_prop(prop, &value, &p.kind, &mut interner).is_ok())
+    }
+
     /// Convert `value` to the kind of `prop` on `node`'s type, without setting it.
     /// Used by the CSS cascade.
     pub fn convert(&self, node: NodeId, prop: Atom, value: &Value) -> Result<Value, Error> {

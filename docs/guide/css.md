@@ -14,7 +14,7 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 | `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
 | `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
 
-Inside the sheets, the normal cascade applies: `!important`, then specificity (ids, then classes/attributes/states, then types), then source order.
+Inside the sheets, the normal cascade applies: `!important`, then the [`@layer`](#layer), then specificity (ids, then classes/attributes/states, then types), then source order.
 Values set on the node itself (inline style, attributes, code) beat all sheet rules and cannot use `var()`.
 
 `ui.set_stylesheet` returns `Err(Vec<Diagnostic>)` for a bad sheet and changes nothing. `ui.remove_stylesheet(name)` removes one.
@@ -119,7 +119,7 @@ Matching `:has()` itself searches the subtree of the node, so a `:has()` on a no
 ```text
 1:3: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :host; the rule was skipped
 2:3: pseudo-elements like '::before' are not supported (only ::part(name)); use a real child element; the rule was skipped
-4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import; it is not supported yet
+4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
 ```
 
 ## Properties
@@ -134,6 +134,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex` | `flex` |
 | `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
 | `left`, `top`, `right`, `bottom` | length | `auto` |
+| `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
+| `container-name` | names for `@container name (...)`, space separated | empty |
 | `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length; `width`, `height` and `flex-basis` also `min-content`, `max-content`, `fit-content` (see [Sizes](#sizes)) | `auto` |
 | `box-sizing` | `border-box`, `content-box` | `border-box` |
 | `aspect-ratio` | `auto`, a number, `16 / 9` | `auto` |
@@ -207,8 +209,9 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 |---|---|---|
 | `id`, `class` | text | empty |
 | `dir` | `auto` (no effect), `ltr`, `rtl`: sets `direction` for the node and all below it, like the HTML attribute | `auto` |
-| `cursor` | `default`, `pointer`, `text`, `move`, `ew-resize`, `ns-resize`, `grab`, `grabbing`, `not-allowed`, `crosshair` (inherited) | `default` |
-| `pointer-events` | `auto`, `none` (the node and its children ignore the pointer) | `auto` |
+| `cursor` | every CSS cursor keyword (inherited): `default`, `pointer`, `text`, `move`, `grab`, `grabbing`, `not-allowed`, `crosshair`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `col-resize`, `row-resize`, `help`, `wait`, `zoom-in` ... A keyword the platform has no cursor for shows the nearest one (`col-resize` the horizontal arrows, `wait` the default arrow); `rf_app::cursor_for` has the table | `default` |
+| `pointer-events` | `auto`, `none` (the node and its children ignore the pointer; a child with `pointer-events: auto` takes it again, as on the web). `disabled` and `inert` switch the pointer off for everything below, whatever `pointer-events` says | `auto` |
+| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited). Accepted for sheets from the web: only text fields select text, whatever the value | `auto` |
 | `disabled`, `checked` | true or false | false |
 | `focusable` | true or false | false |
 | `transition` | see below | none |
@@ -353,7 +356,91 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 ```
 
-Not supported: comma lists, `not`, `or`, `orientation`, `prefers-color-scheme`, nested `@media`, `@supports`, `@import`, `@font-face`, `@container`.
+The range form works too: `(width >= 600px)`, `(height < 400px)`, with `<`, `<=`, `>`, `>=` and `=`.
+
+`@media` can stand inside `@layer`, `@supports` and `@container` blocks, and they inside it.
+
+Not supported: comma lists, `not`, `or`, `orientation`, `prefers-color-scheme`, `@media` inside `@media`, `@font-face`.
+
+### inherit, initial, unset, revert
+
+Every property takes the four keywords in a stylesheet rule.
+
+| keyword | the value is |
+|---|---|
+| `inherit` | the parent's value |
+| `initial` | the default of the base type `node` (the property's initial value) |
+| `unset` | `inherit` for an inherited property, else `initial` |
+| `revert`, `revert-layer` | as if no rule had set it: the node type's own default, or what is inherited |
+
+For `color`, `font-size`, `font-weight`, `font-style`, `font-family`, `line-height`, `letter-spacing`, `text-align` and `visibility`, `inherit` copies the parent's computed value, also where the node's type has a default of its own (a link type with its own color).
+For every other property, `inherit` reads what the parent declares (set on it, from a rule, or its type's default) and applies that value at the node. A parent width of `50%` or `2em` is then worked out again at the child, where the web would copy the parent's result. The child is styled again whenever its parent is.
+
+On a node (`set_style`, the `style` attribute), `initial`, `unset` and `revert` take the node's own value away; `inherit` there is an error: write it in a rule.
+
+```css
+.field { font: inherit; color: inherit }
+.plain { margin: revert; width: initial }
+```
+
+### @layer
+
+`@layer reset, base, theme;` names cascade layers in their order; `@layer base { ... }` puts rules in one. A later layer wins over an earlier one, whatever the specificity. Rules in no layer win over every layer. With `!important` the order is the other way round, as in CSS.
+`@layer a { @layer b { ... } }` and `@layer a.b { ... }` are the layer `b` inside `a`: it comes before `a`'s own rules. `@layer { ... }` without a name is a layer of its own.
+Layers are the same across all stylesheets of the UI. They cost nothing when rules are matched: the layer is part of the number rules are sorted by.
+
+```css
+@layer reset, theme;
+@layer theme { .btn { background-color: #2b6cb0 } }
+@layer reset { box.btn#main { background-color: transparent } }
+.btn.danger { background-color: #c53030 }
+```
+
+### @supports
+
+`@supports (property: value) { ... }` keeps its rules only when the engine takes the declaration: some node type has the property and the value is valid for it (a shorthand: all its longhands). `not`, `and`, `or` and parentheses work; `selector(a:has(> b))` asks if a selector can be read.
+The answer is found once, when the sheets are indexed. Rules that fail are dropped there and cost nothing afterwards.
+
+```css
+@supports (display: grid) and (not (float: left)) {
+  .gallery { display: grid; grid-template-columns: repeat(3, 1fr) }
+}
+```
+
+### @container
+
+`container-type: inline-size` (or `size`) makes a node a container. `@container (min-width: 400px) { ... }` rules then hold for the nodes inside it while its content box fits; `@container card (...)` asks the nearest container named `card` (`container-name: card`, or the shorthand `container: card / inline-size`).
+The conditions are those of `@media` for the size: `min-width`, `max-width`, `min-height`, `max-height`, the range form, `inline-size` and `block-size`, joined with `and`. An `inline-size` container answers only for its width.
+
+A container's asked sizes never come from its content: where the content would give the width (the height too for `size`), the box is sized as if it were empty. Give a container a width, or let its parent stretch it. This is what makes the queries safe: the size of a container does not depend on the styles inside it.
+
+How it works, and what it costs:
+- Styles are computed with the container sizes of the last layout. After a layout the engine looks at the containers. When a new size changes what some `@container` rule says, the nodes inside that container are styled again and the layout runs again, in the same `update`. A container inside a container can need one more round; after 8 rounds the update stops and keeps what it has.
+- A size change that crosses no threshold costs one comparison per container. A sheet without `@container` rules pays nothing, and neither does a UI without containers.
+- A new container knows its size only after its first layout, so the first `update` of a UI with containers lays out twice.
+
+Not supported: `@container` inside `@container`, `not`, `or`, style queries, and the units `cqw`, `cqh`.
+
+```css
+.card { container: card / inline-size }
+.card .body { flex-direction: column }
+@container card (min-width: 400px) {
+  .card .body { flex-direction: row }
+}
+```
+
+### @property
+
+`@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }` registers a custom property. It then has its initial value everywhere it is not set, and with `inherits: false` a value set on a node does not reach the node's children.
+`syntax` can be `"<length>"`, `"<color>"`, `"<number>"`, `"<integer>"`, `"<percentage>"`, `"<length-percentage>"`, `"<angle>"`, `"<time>"` or `"*"`; `initial-value` is needed unless the syntax is `"*"`.
+
+Limits: the syntax is noted but values are not checked against it, and registered properties do not animate yet (a transition of `--name` is not run; animate the property that uses it).
+
+```css
+@property --card-gap { syntax: "<length>"; inherits: false; initial-value: 8px }
+.card { gap: var(--card-gap) }
+.card.roomy { --card-gap: 24px }
+```
 
 ### Grid
 
@@ -786,7 +873,7 @@ A stylesheet that uses none of their longhands pays nothing for the split.
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
 | `line-clamp`, `hyphens`, `word-spacing`, `text-align: justify`, `text-shadow`, `font-feature-settings` | unknown property / error | not supported |
 | `transform: matrix(...)`, `skew(...)`, 3D functions | warning, no transform | `translate`, `rotate`, `scale` |
-| `filter`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
+| `filter` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
 
 ```css bad
 .card { border: 1px solid #3a3d44; grid-row-start: 2; font-weight: heavy }

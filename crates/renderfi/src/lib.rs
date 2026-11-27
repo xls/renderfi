@@ -109,6 +109,8 @@ pub struct Ui {
     style_index: Option<rf_markup::StyleIndex>,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
+    /// `@property` rules of all stylesheets.
+    registered: frame::Registered,
     /// Language tables and the active one (lang.rs).
     languages: lang::Languages,
     input: input::InputState,
@@ -161,6 +163,7 @@ impl Ui {
             sheets: Vec::new(),
             style_index: None,
             keyframes: HashMap::new(),
+            registered: frame::Registered::default(),
             languages: lang::Languages::default(),
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
@@ -327,6 +330,11 @@ impl Ui {
             Err(e) => {
                 let mut result = Ok(());
                 let mut any = false;
+                // initial, unset and revert take the node's own value away
+                // (inherit needs a stylesheet rule)
+                if ["initial", "unset", "revert"].iter().any(|w| v.eq_ignore_ascii_case(w)) && !matches!(e, Error::UnknownProperty) {
+                    return self.ctx.set(node, k, Value::Null);
+                }
                 let expanded = rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |name, value| {
                     any = true;
                     if result.is_ok() {
@@ -488,13 +496,31 @@ impl Ui {
         let is_doc = |s: &&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
         self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
         // properties the selectors read: a change of one restyles the subtree
         // (also the ones inside :not(), :is(), :has() ...)
         let mut props: Vec<Atom> = Vec::new();
         for selector in sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors) {
             selector.visit(&mut |c| props.extend(c.attrs.iter().map(|a| self.ctx.intern(a.name()))));
         }
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_mode(&sheets, self.ctx.mode()));
+        // `@supports (name: value)`: a property some node type has, with
+        // a value it takes; or a shorthand whose longhands all do
+        let ctx = &self.ctx;
+        let takes = |name: &str, value: &str| {
+            let wide = ["inherit", "initial", "unset", "revert"].iter().any(|k| value.eq_ignore_ascii_case(k));
+            ((wide || value.contains("var(")) && ctx.lookup_atom(name).is_some()) || ctx.accepts(name, value)
+        };
+        let supports = |name: &str, value: &str| {
+            let (mut any, mut all) = (false, true);
+            takes(name, value)
+                || (rf_markup::expand_shorthand(name, value, &mut |n, v| {
+                    any = true;
+                    all &= takes(n, &v);
+                }) == rf_markup::Expanded::Yes
+                    && any
+                    && all)
+        };
+        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports));
         // (a new sheet may be the first that uses :focus-within)
         self.sync_focus_within();
         // :placeholder-shown reads the text of a field
@@ -588,6 +614,7 @@ impl Ui {
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
+            registered: &self.registered,
             index: self.style_index.as_ref(),
             states: &self.input.states,
             language: self.languages.active_table(),
