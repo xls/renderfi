@@ -82,6 +82,7 @@ impl PropertyGrid {
         let n = kind.components();
         let number = || number::value(ui, e);
         let (value, component) = match kind {
+            _ if !row.field.editor.is_empty() => (super::custom_read(ui, kind, e)?, None),
             FieldKind::Number | FieldKind::Angle => (PropValue::Number(number()), None),
             FieldKind::Int => (PropValue::Int(number().round() as i64), None),
             FieldKind::Vec2 | FieldKind::Vec3 | FieldKind::Vec4 => {

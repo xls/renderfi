@@ -568,7 +568,7 @@ pub(crate) struct FrameState {
     /// Image nodes laid out since the image cache last looked: their `src`
     /// may be new.
     pub(crate) image_touched: Vec<NodeId>,
-    animator: Animator,
+    pub(crate) animator: Animator,
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
     /// Nodes that glide to a new place (`transition: layout ...`).
@@ -2447,6 +2447,12 @@ impl FrameState {
         self.animating
     }
 
+    /// The animation clock was moved (a tool): the next update styles the
+    /// animated nodes again, also when nothing else changed.
+    pub(crate) fn animations_moved(&mut self) {
+        self.animating = true;
+    }
+
     pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.warnings)
     }
@@ -2458,6 +2464,8 @@ impl FrameState {
             self.warned.clear();
         }
         if self.warned.insert(w.clone()) {
+            // (tools that listen see it at once: the inspector's console)
+            rf_util::log_warn!("ui", "{w}");
             if self.warnings.len() >= 4096 {
                 self.warnings.drain(..2048);
             }

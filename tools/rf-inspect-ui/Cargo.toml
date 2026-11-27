@@ -1,0 +1,18 @@
+[package]
+name = "rf-inspect-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "rf-inspect-ui: the renderfi inspector as a program of its own, for an app in another process (over the local inspection socket)"
+publish = false
+
+[[bin]]
+name = "rf-inspect-ui"
+path = "src/main.rs"
+
+[dependencies]
+rf-inspect = { path = "../../crates/rf-inspect" }
+rf-inspector = { path = "../../crates/rf-inspector" }
+# a window and a renderer; not the developer tools (the tool is not inspected itself)
+rf-app = { path = "../../crates/rf-app", default-features = false }
+rf-platform = { path = "../../crates/rf-platform" }

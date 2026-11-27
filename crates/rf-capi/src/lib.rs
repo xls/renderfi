@@ -19,6 +19,10 @@ mod code;
 mod grid;
 #[cfg(feature = "widgets")]
 mod tree;
+#[cfg(feature = "widgets")]
+mod dock;
+#[cfg(feature = "widgets")]
+mod kit;
 pub mod generated;
 mod lifecycle;
 #[cfg(feature = "lsp")]
@@ -27,8 +31,11 @@ mod lsp;
 #[path = "no_lsp.rs"]
 mod lsp;
 mod native;
+mod owner;
 mod reads;
+mod scene;
 mod schema;
+mod undo;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
@@ -133,6 +140,19 @@ struct CContext {
     widgets: UnsafeCell<Option<Box<Widgets>>>,
     /// The window that shows this context (app.rs), or null.
     window: std::cell::Cell<*mut app::CWindow>,
+    /// Owners, diagnostics and timers (owner.rs). Owner thread only, and
+    /// never touched through `ui`, so engine callbacks may use it.
+    plugins: UnsafeCell<owner::Plugins>,
+    /// Meshes and CPU-drawn 3D targets (scene.rs). Owner thread only.
+    scenes: UnsafeCell<scene::Scenes>,
+    /// Docks and property grid events (dock.rs, kit.rs). Owner thread only.
+    #[cfg(feature = "widgets")]
+    kit: UnsafeCell<kit::Kit>,
+    /// The undo stack (undo.rs). Owner thread only.
+    undo: UnsafeCell<undo::Undo>,
+    /// Events and kept values of the data grids (grid.rs). Owner thread only.
+    #[cfg(feature = "widgets")]
+    grids: UnsafeCell<grid::Grids>,
 }
 
 // Only the owner thread touches `ui`; everything else is thread safe.
@@ -422,7 +442,13 @@ fn submit_ops(c: &CContext, ops: impl IntoIterator<Item = Op>) -> Result<RfResul
 /// (rfEnableWidgets), else straight to the UI. Returns the app's actions.
 fn ui_input(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
     match unsafe { &mut *c.widgets.get() } {
-        Some(w) => w.input(ui, input),
+        Some(w) => {
+            #[allow(unused_mut)]
+            let mut actions = w.input(ui, input);
+            #[cfg(feature = "widgets")]
+            dock::handle(c, ui, &mut actions); // the docks take their own actions
+            actions
+        }
         None => ui.input(input),
     }
 }
@@ -442,12 +468,15 @@ fn after_update(c: &CContext, ui: &mut Ui) -> bool {
         Some(w) => {
             let changed = w.frame(ui);
             queue.extend(w.take_actions()); // a search field's late change
+            #[cfg(feature = "widgets")]
+            let changed = dock::frame(c, ui) | changed;
             changed
         }
         None => false,
     };
     // actions made by the update (on-load / on-error of asset files)
     queue.extend(ui.take_actions());
+    owner::plugins(c).fire_timers(ui.now(), queue);
     lifecycle::deliver(c, ui);
     changed
 }
@@ -506,6 +535,13 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             busy: Default::default(),
             widgets: UnsafeCell::new(None),
             window: std::cell::Cell::new(std::ptr::null_mut()),
+            plugins: Default::default(),
+            scenes: Default::default(),
+            #[cfg(feature = "widgets")]
+            kit: Default::default(),
+            undo: Default::default(),
+            #[cfg(feature = "widgets")]
+            grids: Default::default(),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
         RF_SUCCESS
@@ -656,9 +692,10 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
                 if let Some(out) = unsafe { pType.as_mut() } {
                     *out = t.0 as RfTypeId;
                 }
+                owner::track(c, || owner::Reg::Type(t));
                 // callbacks chained to pNext: a native widget
                 match unsafe { native::find_in_chain::<RfNativeWidgetInfo>(ci.pNext, RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO) } {
-                    Some(info) => native::make_native(ui, t, info, c.busy.clone(), context),
+                    Some(info) => native::make_native(c, ui, t, name, info),
                     None => RF_SUCCESS,
                 }
             }
@@ -780,6 +817,7 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "drop-enter" => RF_ACTION_DROP_ENTER,
         "drop-leave" => RF_ACTION_DROP_LEAVE,
         "drop" => RF_ACTION_DROP,
+        "timer" => RF_ACTION_TIMER,
         _ => RF_ACTION_EMIT,
     }
 }
@@ -840,6 +878,7 @@ pub unsafe extern "C" fn rfCreateNode(context: RfContext, typeName: RfAtom, pNod
         let id = tmp.create(Atom(typeName));
         let op = tmp.into_ops().pop().unwrap();
         unsafe { *pNode = id.0 };
+        owner::track(c, || owner::Reg::Node(id));
         submit(c, op)
     })
 }
@@ -1015,7 +1054,7 @@ pub unsafe extern "C" fn rfGetLastError(_context: RfContext, pMessage: *mut *con
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadMarkup(context: RfContext, source: *const c_char, sourceLength: usize, pRoot: *mut RfNode) -> RfResult {
     guard(|| {
-        let (_, ui) = match unsafe { owner_ui(context) } {
+        let (c, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
         };
@@ -1023,6 +1062,7 @@ pub unsafe extern "C" fn rfLoadMarkup(context: RfContext, source: *const c_char,
         match ui.load_markup(src) {
             Ok(root) => {
                 unsafe { *pRoot = root.0 };
+                owner::track(c, || owner::Reg::Node(root));
                 RF_SUCCESS
             }
             Err(d) => fail_diags(&d),
@@ -1242,7 +1282,7 @@ pub unsafe extern "C" fn rfSetAssetDirectory(context: RfContext, path: *const c_
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadMarkupFile(context: RfContext, path: *const c_char, pathLength: usize, pRoot: *mut RfNode) -> RfResult {
     guard(|| {
-        let (_, ui) = match unsafe { owner_ui(context) } {
+        let (c, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
         };
@@ -1250,6 +1290,7 @@ pub unsafe extern "C" fn rfLoadMarkupFile(context: RfContext, path: *const c_cha
         match ui.load_markup_file(p) {
             Ok(root) => {
                 unsafe { *pRoot = root.0 };
+                owner::track(c, || owner::Reg::Node(root));
                 RF_SUCCESS
             }
             Err(d) if d.len() == 1 && d[0].message.ends_with("not found in the assets") => fail(RF_ERROR_IO, d[0].message.clone()),
@@ -1265,7 +1306,10 @@ pub unsafe extern "C" fn rfLoadMarkupFile(context: RfContext, path: *const c_cha
 pub unsafe extern "C" fn rfLoadComponents(context: RfContext, source: *const c_char, sourceLength: usize) -> RfResult {
     unsafe {
         two_strings(context, (source, sourceLength), (source, sourceLength), |ui, src, _| match ui.load_components(src) {
-            Ok(_) => RF_SUCCESS,
+            Ok(types) => {
+                types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
+                RF_SUCCESS
+            }
             Err(d) => fail_diags(&d),
         })
     }
@@ -1276,7 +1320,10 @@ pub unsafe extern "C" fn rfLoadComponents(context: RfContext, source: *const c_c
 pub unsafe extern "C" fn rfLoadComponentsFile(context: RfContext, path: *const c_char, pathLength: usize) -> RfResult {
     unsafe {
         two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| match ui.load_components_file(p) {
-            Ok(_) => RF_SUCCESS,
+            Ok(types) => {
+                types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
+                RF_SUCCESS
+            }
             Err(d) if d.len() == 1 && d[0].message.ends_with("not found in the assets") => fail(RF_ERROR_IO, d[0].message.clone()),
             Err(d) => fail_diags(&d),
         })
@@ -1301,7 +1348,10 @@ pub unsafe extern "C" fn rfEnumerateComponents(context: RfContext, pCount: *mut 
 pub unsafe extern "C" fn rfSetStylesheetFile(context: RfContext, name: *const c_char, nameLength: usize, path: *const c_char, pathLength: usize) -> RfResult {
     unsafe {
         two_strings(context, (name, nameLength), (path, pathLength), |ui, n, p| match ui.set_stylesheet_file(n, p) {
-            Ok(()) => RF_SUCCESS,
+            Ok(()) => {
+                owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
+                RF_SUCCESS
+            }
             Err(e) => fail(RF_ERROR_IO, e),
         })
     }
@@ -1379,7 +1429,10 @@ unsafe fn two_strings(context: RfContext, a: (*const c_char, usize), b: (*const 
 pub unsafe extern "C" fn rfSetStylesheet(context: RfContext, name: *const c_char, nameLength: usize, css: *const c_char, cssLength: usize) -> RfResult {
     unsafe {
         two_strings(context, (name, nameLength), (css, cssLength), |ui, n, c| match ui.set_stylesheet(n, c) {
-            Ok(()) => RF_SUCCESS,
+            Ok(()) => {
+                owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
+                RF_SUCCESS
+            }
             Err(d) => fail_diags(&d),
         })
     }
@@ -1391,6 +1444,16 @@ pub unsafe extern "C" fn rfSetLanguageText(context: RfContext, code: *const c_ch
         two_strings(context, (code, codeLength), (table, tableLength), |ui, c, t| {
             ui.set_language_text(c, t);
             RF_SUCCESS
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfUseLanguage(context: RfContext, code: *const c_char, codeLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (code, codeLength), (code, codeLength), |ui, code, _| match ui.use_language(code) {
+            Ok(()) => RF_SUCCESS,
+            Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfUseLanguage: {why}")),
         })
     }
 }
@@ -1426,6 +1489,7 @@ pub unsafe extern "C" fn rfSetImage(
         }
         let px = if pixelCount == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(pPixels, pixelCount) }.to_vec() };
         ui.set_image(n, width, height, px);
+        owner::track_in(context, || owner::Reg::Image(n.to_string()));
         RF_SUCCESS
     })
 }
@@ -1451,6 +1515,7 @@ unsafe fn size_target(context: RfContext, name: *const c_char, name_length: usiz
             return fail(RF_ERROR_INVALID_ARGUMENT, format!("no render target named '{name}'"));
         }
         ui.create_target(name, width, height);
+        owner::track_in(context, || owner::Reg::Target(name.to_string()));
         RF_SUCCESS
     })
 }
@@ -1520,7 +1585,10 @@ pub unsafe extern "C" fn rfLoadImage(context: RfContext, name: *const c_char, na
         }
         let bytes = if byteCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(pBytes, byteCount) } };
         match ui.load_image(n, bytes) {
-            Ok(()) => RF_SUCCESS,
+            Ok(()) => {
+                owner::track_in(context, || owner::Reg::Image(n.to_string()));
+                RF_SUCCESS
+            }
             Err(e) => fail(RF_ERROR_PARSE, format!("rfLoadImage: {e}")),
         }
     })
@@ -1536,6 +1604,7 @@ pub unsafe extern "C" fn rfSetDrawing(context: RfContext, name: *const c_char, n
         let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
         let Some(drawing) = (unsafe { drawing_from_c(pCommands, commandCount) }) else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetDrawing: bad commands") };
         ui.set_drawing(n, &drawing);
+        owner::track_in(context, || owner::Reg::Drawing(n.to_string()));
         RF_SUCCESS
     })
 }
@@ -2029,6 +2098,8 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
                 },
                 modifiers: mods_to_c(&a.mods),
                 payload: value_to_c(&a.payload),
+                eventName: a.event.as_ptr() as *const c_char,
+                eventNameLength: a.event.len(),
             };
         }
         q.1 = Some(a); // keep the name alive for the caller
@@ -2180,7 +2251,7 @@ pub use lifecycle::*;
 #[cfg(feature = "code-editor")]
 pub use code::*;
 #[cfg(feature = "widgets")]
-pub use grid::rfDataGridSetColumnTemplate;
+pub use grid::*;
 #[cfg(feature = "widgets")]
 pub use tree::*;
 #[cfg(feature = "lsp")]
@@ -2189,6 +2260,13 @@ pub use native::*;
 pub use reads::*;
 pub use app::*;
 pub use schema::*;
+#[cfg(feature = "widgets")]
+pub use dock::*;
+#[cfg(feature = "widgets")]
+pub use kit::*;
+pub use owner::*;
+pub use scene::*;
+pub use undo::*;
 crate::rf_check_signatures!();
 crate::rf_proc_table!();
 

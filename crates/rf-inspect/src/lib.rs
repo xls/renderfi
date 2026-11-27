@@ -61,9 +61,15 @@
 
 mod client;
 mod endpoint;
+pub mod eval;
+pub mod frames;
 
 #[cfg(feature = "agent")]
 mod agent;
+#[cfg(feature = "agent")]
+mod anim;
+#[cfg(feature = "agent")]
+pub mod logs;
 #[cfg(feature = "agent")]
 mod edit;
 #[cfg(feature = "agent")]
@@ -75,6 +81,8 @@ mod server;
 
 pub use client::Client;
 pub use endpoint::{Address, Endpoint, Stream, dir, list};
+pub use eval::Eval;
+pub use frames::FrameBuffer;
 pub use rf_util::Json;
 pub use rf_util::json::{base64, base64_decode};
 
