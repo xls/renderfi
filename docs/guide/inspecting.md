@@ -312,6 +312,28 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.press` | key | A key with modifiers: `Ctrl+S`. |
 | `Renderfi.scroll` | &lt;locator&gt; or x, y; deltaX?, deltaY? | Turn the wheel over an element. |
 | `Renderfi.waitFor` | &lt;locator&gt;, state?, timeout? | Wait until an element is `visible` (default), `hidden`, `attached` or `detached`. Timeout in milliseconds (default 5000). |
+| `Renderfi.getAncestors` | nodeId | The node and the nodes above it up to the root: `nodes` (`nodeId`, and `partId` when a part of a native widget holds the node), `attached`. |
+| `Inspector.getVersions` | | Numbers that grow when something changes (`tree`, `props`, `style`, `pick`, `edit`, `parts`, `log`), with `root`, `picked`, `pickedPart`, `pickMode`, `editing`. A remote inspector asks this to know when to ask again. |
+| `Page.captureFrame` | scale?, since? | The UI as pixels for a remote tool: the box that changed since the frame `since`, or `unchanged: true` (then nothing is drawn). See [The inspector in its own program](#the-inspector-in-its-own-program). |
+
+The animations ([The Animations tab](#the-animations-tab)). Times are seconds on the animation clock.
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Animation.getAnimations` | nodeId?, subtree?, finished? | The transitions and keyframe animations: `id`, `nodeId`, `description`, `kind` (`transition` or `animation`), `name`, `properties`, `from`, `to`, `startTime`, `delay`, `duration`, `easing`, `curve`, `iterations` (null: infinite), `iteration`, `progress`, `currentTime`, `direction`, `fill`, `playState` (`running`, `paused`, `finished`), `source` (the rule that gives it: `styleId`, `selector`, `sourceURL`, `line`), `keyframesLine`; and the clock: `time`, `playbackRate`, `paused`. |
+| `Animation.getPlaybackState` | | The clock: `time`, `playbackRate`, `paused`. |
+| `Animation.pause` | paused? | Stop the clock (`paused` true, the default), or let it run again (false). |
+| `Animation.setPlaybackRate` | playbackRate | How fast the clock runs: 1 is real time, 0.25 four times slower (0.01 to 16). |
+| `Animation.seek` | time | Move the clock to a time (as `startTime`): every animation shows where it is then. |
+| `Animation.replay` | nodeId? | Start the animations of a node (default: all) again from their beginning. |
+
+The log ([The Console tab](#the-console-tab)).
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Log.enable`, `Log.disable` | | Send `Log.entryAdded` events to this connection, or stop them. |
+| `Log.getEntries` | since?, level?, text?, limit? | The kept lines after the line number `since`: `seq`, `level` (`error`, `warn`, `info`, `debug`), `source`, `text`, `time`, and `file`, `line`, `column` when the text names a place. `level`: that one and more serious. `text`: in the text or the source. `limit`: the newest ones. `next`: the newest line's number. |
+| `Log.clear` | | Forget the kept lines. |
 
 The languages ([themes-and-languages.md](themes-and-languages.md#change-a-text-while-the-app-runs)). In editor mode a change is a step of the layout editor, and `Editor.save` writes it to the language file. Outside editor mode only the running app changes.
 
@@ -360,6 +382,7 @@ The layout editor ([editing-layouts.md](editing-layouts.md)). These methods need
 | `DOM.attributesChanged` | A property of some node changed (after `DOM.enable`). |
 | `CSS.styleSheetChanged` | A stylesheet or a live edit changed (after `CSS.enable`). |
 | `Overlay.inspectNodeRequested` | The user picked a node in inspect mode: `nodeId`, and `partId` when the pick was on a part. |
+| `Log.entryAdded` | A log line (after `Log.enable`): the same fields as in `Log.getEntries`. |
 
 Events say that something changed, not what: ask again for what you show.
 
