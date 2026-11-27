@@ -45,7 +45,7 @@
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
 
-api renderfi 0.2.8
+api renderfi 0.2.9
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
@@ -78,6 +78,7 @@ enum RfResult int32_t "Result codes. Negative values are errors."
   RF_ERROR_INTERNAL -11 "An internal error (a bug was caught at the API boundary)."
   RF_ERROR_PARSE -12 "Markup, CSS or SVG could not be parsed; rfGetLastError has the details."
   RF_ERROR_BUSY -13 "Called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback."
+  RF_ERROR_FEATURE_NOT_PRESENT -14 "The library was built without the Cargo feature this function needs (a slim build); rfGetFeatures says what is in."
 end
 
 enum RfStructureType int32_t "Identifies extensible structs (sType)."
@@ -1139,18 +1140,18 @@ struct RfDocumentInfo stype=RF_STRUCTURE_TYPE_DOCUMENT_INFO "What rfLoadDocument
   const RfDocumentPolicy* pPolicy "NULL: the strict policy."
 end
 
-fn rfLoadDocument -> RfResult thread=owner "Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md."
+fn rfLoadDocument -> RfResult thread=owner feature=sandbox "Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md."
   in RfContext context ""
   in RfNode container ""
   in const RfDocumentInfo* pInfo ""
 end
 
-fn rfUnloadDocument -> RfResult thread=owner "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."
+fn rfUnloadDocument -> RfResult thread=owner feature=sandbox "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."
   in RfContext context ""
   in RfNode container ""
 end
 
-fn rfGetDocument -> RfResult thread=owner read "The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node."
+fn rfGetDocument -> RfResult thread=owner read feature=sandbox "The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node."
   in RfContext context ""
   in RfNode node ""
   out RfNode* pContainer ""
@@ -1169,19 +1170,19 @@ fn rfLoadMarkupFile -> RfResult thread=owner "Like rfLoadMarkup, from an asset f
   out RfNode* pRoot ""
 end
 
-fn rfLoadComponents -> RfResult thread=owner "Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template."
+fn rfLoadComponents -> RfResult thread=owner feature=components "Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template."
   in RfContext context ""
   in const char* source len=sourceLength "Markup with <component> elements."
   in size_t sourceLength ""
 end
 
-fn rfLoadComponentsFile -> RfResult thread=owner "Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing."
+fn rfLoadComponentsFile -> RfResult thread=owner feature=components "Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing."
   in RfContext context ""
   in const char* path len=pathLength "Path in the assets, like 'ui/card.rfml'."
   in size_t pathLength ""
 end
 
-fn rfEnumerateComponents -> RfResult thread=owner "The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo."
+fn rfEnumerateComponents -> RfResult thread=owner feature=components "The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo."
   in RfContext context ""
   inout uint32_t* pCount ""
   out RfTypeId* pTypes len=pCount optional ""
@@ -1342,7 +1343,7 @@ fn rfDumpTree -> RfResult thread=owner read "The laid-out tree as text (one line
   out size_t* pLength ""
 end
 
-fn rfDumpAccessibility -> RfResult thread=owner read "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."
+fn rfDumpAccessibility -> RfResult thread=owner read feature=accessibility "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."
   in RfContext context ""
   out const char** pText ""
   out size_t* pLength ""
@@ -1650,6 +1651,38 @@ struct RfExtensionProperties stype=RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES "An ex
   uint32_t specVersion "The version of the extension."
 end
 
+flags RfFeatureFlags uint32_t "The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT."
+  RF_FEATURE_WIDGETS_BIT 1 "rf-widgets: rfEnableWidgets, the data grid (feature widgets)."
+  RF_FEATURE_CODE_EDITOR_BIT 2 "The code editor: the rfCodeEditor functions (feature code-editor)."
+  RF_FEATURE_LANGUAGE_SERVER_BIT 4 "Language servers for the code editor (feature lsp)."
+  RF_FEATURE_TOOLS_BIT 8 "The profiler and the inspector of RF_APP_PROFILER_BIT (feature tools)."
+  RF_FEATURE_ACCESSIBILITY_BIT 16 "Screen readers: the accessibility tree and the bridge of the OS (feature accessibility)."
+  RF_FEATURE_SANDBOX_BIT 32 "Documents that are not trusted: rfLoadDocument (feature sandbox)."
+  RF_FEATURE_COMPONENTS_BIT 64 "Markup components: rfLoadComponents, <component> (feature components)."
+  RF_FEATURE_HTML_PRESET_BIT 128 "The HTML preset (feature html-preset)."
+  RF_FEATURE_INSPECT_BIT 256 "Source positions of nodes and rules for tools (feature inspect)."
+  RF_FEATURE_ANIMATIONS_BIT 512 "CSS transition and animation (feature animations)."
+  RF_FEATURE_BIDI_BIT 1024 "Right-to-left and mixed text, Arabic joining (feature bidi). Without it text is left to right."
+  RF_FEATURE_COLOR_EMOJI_BIT 2048 "Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour."
+  RF_FEATURE_SYSTEM_FONTS_BIT 4096 "The fonts installed on the system (feature system-fonts)."
+  RF_FEATURE_DEFAULT_FONTS_BIT 8192 "The bundled Noto Sans fonts (feature default-fonts)."
+  RF_FEATURE_JPEG_BIT 16384 "JPEG images. PNG is always in."
+  RF_FEATURE_WEBP_BIT 32768 "WebP images."
+  RF_FEATURE_GIF_BIT 65536 "GIF images."
+  RF_FEATURE_TIFF_BIT 131072 "TIFF images."
+  RF_FEATURE_BMP_BIT 262144 "BMP images."
+  RF_FEATURE_ICO_BIT 524288 "ICO and CUR images."
+  RF_FEATURE_TGA_BIT 1048576 "TGA images."
+  RF_FEATURE_QOI_BIT 2097152 "QOI images."
+  RF_FEATURE_PSD_BIT 4194304 "PSD images."
+  RF_FEATURE_HDR_BIT 8388608 "Radiance HDR images."
+  RF_FEATURE_DDS_BIT 16777216 "DDS textures."
+end
+
+fn rfGetFeatures -> RfResult thread=free read "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."
+  out RfFeatureFlags* pFeatures ""
+end
+
 fn rfEnumerateExtensions -> RfResult thread=free read "The extensions this library has. Two-call idiom. There are none yet: the count is 0."
   inout uint32_t* pCount ""
   out RfExtensionProperties* pProperties len=pCount optional ""
@@ -1794,13 +1827,13 @@ fn rfDestroyApp -> void thread=owner "Close the app. Windows still open are dest
   in RfApp app ""
 end
 
-fn rfEnableWidgets -> RfResult thread=owner "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing."
+fn rfEnableWidgets -> RfResult thread=owner feature=widgets "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing."
   in RfContext context ""
 end
 
 # ---- data grid (rf_widgets::datagrid) --------------------------------------------
 
-fn rfDataGridSetColumnTemplate -> RfResult thread=owner "Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read."
+fn rfDataGridSetColumnTemplate -> RfResult thread=owner feature=widgets "Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read."
   in RfContext context ""
   in RfNode grid "A data-grid node."
   in uint32_t column "The source column, from 0."
@@ -2010,74 +2043,74 @@ struct RfCodeEvent stype=RF_STRUCTURE_TYPE_CODE_EVENT "One event of a code edito
   size_t textLength ""
 end
 
-fn rfCodeEditorRegister -> RfResult thread=owner "Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust."
+fn rfCodeEditorRegister -> RfResult thread=owner feature=code-editor "Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust."
   in RfContext context ""
 end
 
-fn rfCodeEditorSetText -> RfResult thread=owner "Give a code editor a new text (undo, folds and diagnostics start over)."
+fn rfCodeEditorSetText -> RfResult thread=owner feature=code-editor "Give a code editor a new text (undo, folds and diagnostics start over)."
   in RfContext context ""
   in RfNode node ""
   in const char* text len=textLength ""
   in size_t textLength ""
 end
 
-fn rfCodeEditorGetText -> RfResult thread=owner read "The whole text of a code editor. Valid until the next call of this function or a dump call."
+fn rfCodeEditorGetText -> RfResult thread=owner read feature=code-editor "The whole text of a code editor. Valid until the next call of this function or a dump call."
   in RfContext context ""
   in RfNode node ""
   out const char** pText ""
   out size_t* pLength ""
 end
 
-fn rfCodeEditorSetLanguage -> RfResult thread=owner "Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text."
+fn rfCodeEditorSetLanguage -> RfResult thread=owner feature=code-editor "Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text."
   in RfContext context ""
   in RfNode node ""
   in const char* language len=languageLength ""
   in size_t languageLength ""
 end
 
-fn rfCodeEditorSetDiagnostics -> RfResult thread=owner "Set the diagnostics of a code editor (they replace the ones before)."
+fn rfCodeEditorSetDiagnostics -> RfResult thread=owner feature=code-editor "Set the diagnostics of a code editor (they replace the ones before)."
   in RfContext context ""
   in RfNode node ""
   in const RfCodeDiagnostic* pDiagnostics len=diagnosticCount optional ""
   in uint32_t diagnosticCount ""
 end
 
-fn rfCodeEditorSetMarkers -> RfResult thread=owner "Set the gutter markers of a code editor (they replace the ones before)."
+fn rfCodeEditorSetMarkers -> RfResult thread=owner feature=code-editor "Set the gutter markers of a code editor (they replace the ones before)."
   in RfContext context ""
   in RfNode node ""
   in const RfCodeMarker* pMarkers len=markerCount optional ""
   in uint32_t markerCount ""
 end
 
-fn rfCodeEditorSetFoldRanges -> RfResult thread=owner "Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation)."
+fn rfCodeEditorSetFoldRanges -> RfResult thread=owner feature=code-editor "Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation)."
   in RfContext context ""
   in RfNode node ""
   in const RfCodeFoldRange* pRanges len=rangeCount optional ""
   in uint32_t rangeCount ""
 end
 
-fn rfCodeEditorFold -> RfResult thread=owner "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed."
+fn rfCodeEditorFold -> RfResult thread=owner feature=code-editor "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed."
   in RfContext context ""
   in RfNode node ""
   in uint32_t line ""
   in RfBool32 fold "1 folds, 0 unfolds."
 end
 
-fn rfCodeEditorPaste -> RfResult thread=owner "Paste text at every caret (one line per caret when the counts match)."
+fn rfCodeEditorPaste -> RfResult thread=owner feature=code-editor "Paste text at every caret (one line per caret when the counts match)."
   in RfContext context ""
   in RfNode node ""
   in const char* text len=textLength ""
   in size_t textLength ""
 end
 
-fn rfCodeEditorApplyEdits -> RfResult thread=owner "Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step."
+fn rfCodeEditorApplyEdits -> RfResult thread=owner feature=code-editor "Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step."
   in RfContext context ""
   in RfNode node ""
   in const RfCodeTextEdit* pEdits len=editCount ""
   in uint32_t editCount ""
 end
 
-fn rfCodeEditorNextEvent -> RfResult thread=owner "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives."
+fn rfCodeEditorNextEvent -> RfResult thread=owner feature=code-editor "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives."
   in RfContext context ""
   in RfNode node ""
   out RfCodeEvent* pEvent ""
@@ -2087,7 +2120,7 @@ callback RfWakeFn -> void "Called on another thread when something arrived that 
   in void* userData "The userData given with the callback."
 end
 
-fn rfLanguageServerConfigure -> RfResult thread=owner "Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where)."
+fn rfLanguageServerConfigure -> RfResult thread=owner feature=lsp "Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where)."
   in RfContext context ""
   in const char* configPath len=configPathLength optional "A config file, or NULL for the built-in servers only."
   in size_t configPathLength ""
@@ -2095,25 +2128,25 @@ fn rfLanguageServerConfigure -> RfResult thread=owner "Set up the language serve
   in size_t workspaceLength ""
 end
 
-fn rfLanguageServerSetWakeCallback -> RfResult thread=owner "Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run."
+fn rfLanguageServerSetWakeCallback -> RfResult thread=owner feature=lsp "Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run."
   in RfContext context ""
   in RfWakeFn callback optional ""
   in void* userData optional "Given back to the callback."
 end
 
-fn rfCodeEditorStartLanguageServer -> RfResult thread=owner "Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found)."
+fn rfCodeEditorStartLanguageServer -> RfResult thread=owner feature=lsp "Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found)."
   in RfContext context ""
   in RfNode node ""
   in const char* path len=pathLength ""
   in size_t pathLength ""
 end
 
-fn rfCodeEditorStopLanguageServer -> RfResult thread=owner "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."
+fn rfCodeEditorStopLanguageServer -> RfResult thread=owner feature=lsp "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."
   in RfContext context ""
   in RfNode node ""
 end
 
-fn rfCodeEditorGetLanguageServerStatus -> RfResult thread=owner "The state of the language server of a code editor in a few words, for a status bar (\"clangd: indexing 40%\"); empty when none. Valid until the next call of this function."
+fn rfCodeEditorGetLanguageServerStatus -> RfResult thread=owner feature=lsp "The state of the language server of a code editor in a few words, for a status bar (\"clangd: indexing 40%\"); empty when none. Valid until the next call of this function."
   in RfContext context ""
   in RfNode node ""
   out const char** pText ""

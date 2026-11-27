@@ -10,6 +10,9 @@ use rf_profiler::{Options, Profiler};
 use rf_tool::{Mode, Tool};
 use std::time::{Duration, Instant};
 
+/// A tool's own UI, drawn over the app's ([`Renderer::draw_frame`]).
+pub use rf_tool::OverlayFrame;
+
 /// The shortest time between two pictures of a tool's own window. Input
 /// over it (hover) is drawn at most this often.
 const WINDOW_FRAME: Duration = Duration::from_micros(16_667);

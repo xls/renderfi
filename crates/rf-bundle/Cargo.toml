@@ -6,4 +6,4 @@ license.workspace = true
 description = "Embed an asset folder into a binary, or pack it into an .rfb archive for C apps"
 
 [dependencies]
-rf-image = { path = "../rf-image" }
+rf-image = { path = "../rf-image", default-features = false }

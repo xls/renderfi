@@ -72,7 +72,7 @@ pub struct WindowState {
     /// 0 once the Win32 window is destroyed.
     hwnd: Cell<HWND>,
     /// Size of the client area in device pixels (at least 1x1).
-    client: Cell<(u32, u32)>,
+    pub(super) client: Cell<(u32, u32)>,
     /// The window is minimized (it keeps its `client` size for later).
     minimized: Cell<bool>,
     /// Windows asked for the window to be drawn (`WM_PAINT`: it was
@@ -94,7 +94,7 @@ pub struct WindowState {
     waitable: Cell<HANDLE>,
     monitor: Cell<MonitorInfo>,
     /// The cursor shown over the client area.
-    cursor: Cell<HCURSOR>,
+    pub(super) cursor: Cell<HCURSOR>,
     /// `Some` for a popup.
     popup: Option<PopupState>,
     pub(super) input: InputState,
@@ -307,11 +307,18 @@ impl WindowState {
                     self.client.set((loword(l).max(1), hiword(l).max(1)));
                     self.check_monitor(false);
                     self.report_size();
+                    self.clip_cursor();
                 }
                 Some(0)
             }
             WM_MOVE => {
                 self.check_monitor(false);
+                self.clip_cursor();
+                None
+            }
+            WM_INPUT => {
+                self.on_raw_input(lparam);
+                // DefWindowProcW frees the packet.
                 None
             }
             WM_DISPLAYCHANGE => {
@@ -369,12 +376,14 @@ impl WindowState {
             }
             WM_KILLFOCUS => {
                 trace!("window {}: focus out", self.id.0);
+                self.unlock_pointer(true);
                 self.input_focus_lost();
                 self.ime_focus_lost();
                 self.push(Event::Focused { window: self.id, focused: false });
                 Some(0)
             }
             WM_DESTROY => {
+                self.unlock_pointer(false);
                 self.revoke_drop_target();
                 None
             }
@@ -392,8 +401,10 @@ impl WindowState {
                 None
             }
             WM_SETCURSOR if loword(lparam as usize) == HTCLIENT => {
-                // SAFETY: the handle is a system cursor (never freed).
-                unsafe { SetCursor(self.cursor.get()) };
+                // A locked pointer shows no cursor.
+                let cursor = if self.pointer_locked() { 0 } else { self.cursor.get() };
+                // SAFETY: the handle is a system cursor (never freed), or none.
+                unsafe { SetCursor(cursor) };
                 Some(1)
             }
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
@@ -409,6 +420,7 @@ impl WindowState {
             }
             WM_EXITSIZEMOVE | WM_EXITMENULOOP => {
                 self.shared.modal_exit();
+                self.clip_cursor();
                 None
             }
             // Alt alone, or F10: Windows would enter the (missing) menu
@@ -807,11 +819,23 @@ impl WindowImpl for WindowsWindow {
         let handle = load_cursor(cursor);
         self.state.cursor.set(handle);
         // WM_SETCURSOR only comes when the mouse moves: change the cursor
-        // now when the pointer is over us.
-        if self.state.input.hovered() {
+        // now when the pointer is over us (a locked pointer shows none).
+        if self.state.input.hovered() && !self.state.pointer_locked() {
             // SAFETY: a system cursor.
             unsafe { SetCursor(handle) };
         }
+    }
+
+    fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        if lock {
+            return self.state.lock_pointer();
+        }
+        self.state.unlock_pointer(false);
+        false
+    }
+
+    fn pointer_locked(&self) -> bool {
+        self.state.pointer_locked()
     }
 
     fn request_redraw(&mut self) {

@@ -66,6 +66,10 @@ unsafe extern "C" {
         intent: i32,
     ) -> *const c_void;
     pub fn CGImageRelease(image: *const c_void);
+    /// 0 stops the cursor from following the mouse (mouse events and
+    /// their deltas still come), 1 lets it follow again. Returns 0
+    /// (`kCGErrorSuccess`) when it worked.
+    pub fn CGAssociateMouseAndMouseCursorPosition(connected: i32) -> i32;
 }
 
 /// `kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little`: the

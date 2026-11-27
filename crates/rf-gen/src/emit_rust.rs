@@ -110,6 +110,19 @@ pub fn capi(spec: &Spec) -> String {
         let _ = writeln!(o, "pub type PFN_{} = unsafe extern \"C\" fn({}){ret};", f.name, params.join(", "));
     }
 
+    // The functions of Cargo features that are off: the library still
+    // exports them, and they say so. The real ones live in the feature's module.
+    if spec.funcs().any(|f| f.feature.is_some()) {
+        o.push_str("\n// ---- functions of rf-capi features that are off ----\n");
+    }
+    for f in spec.funcs() {
+        let Some(feature) = &f.feature else { continue };
+        let params: Vec<String> = f.params.iter().map(|p| format!("_: {}", rust_ty(&p.ty))).collect();
+        let _ = writeln!(o, "\n/// Without the `{feature}` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.");
+        let _ = writeln!(o, "#[cfg(not(feature = \"{feature}\"))]\n#[unsafe(no_mangle)]");
+        let _ = writeln!(o, "pub unsafe extern \"C\" fn {}({}) -> RfResult {{\n    RF_ERROR_FEATURE_NOT_PRESENT\n}}", f.name, params.join(", "));
+    }
+
     o.push_str("\n/// Compile-time check that every exported function matches the spec exactly.\n");
     o.push_str("/// Invoke once in the crate that defines the `#[unsafe(no_mangle)] extern \"C\"` functions.\n");
     o.push_str("#[macro_export]\nmacro_rules! rf_check_signatures {\n    () => {\n");
