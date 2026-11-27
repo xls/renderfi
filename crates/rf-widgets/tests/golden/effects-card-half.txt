@@ -41,15 +41,15 @@ box #root [0 0 1100x800]
       text .name [348.0588 344 403.88232x17] text="Coverflow carousel"
       box .stage [348.0588 369 403.88232x215]
         carousel #flow [348.05878 401.5 403.88235x150] index=2
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #c0392b, #e67e22)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 1 of 5" role=group
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #c0392b, #e67e22)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 1 of 5" role=group
             text [531.5588 465 37x23] text="One"
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #2980b9, #6dd5fa)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 2 of 5" role=group
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #2980b9, #6dd5fa)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 2 of 5" role=group
             text [531.5588 465 37x23] text="Two"
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #27ae60, #a8e063)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 3 of 5" role=group
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #27ae60, #a8e063)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 3 of 5" role=group
             text [524.0588 465 52x23] text="Three"
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #8e44ad, #c471ed)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 4 of 5" role=group
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #8e44ad, #c471ed)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 4 of 5" role=group
             text [529.5588 465 41x23] text="Four"
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=#00000000 background-image="linear-gradient(135deg, #d35400, #f6d365)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 5 of 5" role=group
+          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #d35400, #f6d365)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 5 of 5" role=group
             text [531.5588 465 37x23] text="Five"
           carousel-arrow .prev [356.05878 468.5 16x16] part="arrow prev"
             svg [356.05878 468.5 16x16] part="icon" src="rf-left"
