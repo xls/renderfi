@@ -15,6 +15,7 @@
 //                              the vertex format `unorm8x4-bgra` yet
 //   - `out` variables          the struct `Varyings`
 //   - clip space               y points up in WebGPU, so y is flipped
+//                              (in `main` and in `perspective_corner`)
 
 struct Push {
     viewport: vec2f, // target size in pixels
@@ -27,9 +28,9 @@ struct Clip {
     round: vec4f,       // x0 y0 x1 y1 of the rounded clip, in the pixels it was pushed in
     local: vec4f,       // local pixels: the clips inside the transform
     transform: vec4f,   // local to device pixels: a b c d
-    rest: vec4f,        // x y = e f of the transform, z = corner radius of `round`, w = 1 with a transform
+    rest: vec4f,        // x y = e f of the transform, z = corner radius of `round`, w = i of the transform (1 in 2D), 0 without one
     round_space: vec4f, // device pixels to the pixels of `round`: a b c d
-    round_rest: vec4f,  // x y = e f of `round_space`
+    round_rest: vec4f,  // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
 }
 
 @group(0) @binding(0) var<storage, read> clips: array<Clip>;
@@ -61,12 +62,35 @@ struct Varyings {
 }
 
 const KIND_RECT: u32 = 0u;
+const KIND_LAYER: u32 = 6u;           // an effect instance (and KIND_BLUR = 7): see ui.frag.wgsl
 const KIND_LOCAL: u32 = 0x100u;       // the instance is in local pixels
 const KIND_TRANSFORMED: u32 = 0x200u; // the group has a transform (set here for the fragment shader)
 const CLIP_SHIFT: u32 = 16u;          // with a transform, the clip index sits above the kind
 
 fn premultiply(c: vec4f) -> vec4f {
     return vec4f(c.rgb * c.a, c.a);
+}
+
+// A corner of a shape inside a transform with perspective (a 3D transform):
+// the point on screen is (x', y') / w. The position goes out with its w, so
+// the GPU cuts what is behind the eye. `local` is the corner in local
+// pixels and `out_dir` (-1 or 1 each way) says which corner it is: every
+// edge is pushed out by one pixel on screen, as without perspective.
+fn perspective_corner(local: vec2f, out_dir: vec2f, clip: Clip) -> vec4f {
+    let ax = clip.transform.xy;
+    let ay = clip.transform.zw;
+    let persp = clip.round_rest.zw;
+    var h = ax * local.x + ay * local.y + clip.rest.xy; // x' y'
+    let w = dot(persp, local) + clip.rest.w;
+    let safe = select(w, 1e-6, abs(w) < 1e-6);
+    // where the local x and y axes go on screen at this corner
+    let at = h / safe;
+    let ux = normalize((ax - at * persp.x) / safe);
+    let uy = normalize((ay - at * persp.y) / safe);
+    let k = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1);
+    h += (ux * out_dir.x + uy * out_dir.y) * (k * w);
+    let ndc = h / push.viewport * 2.0 - w;
+    return vec4f(ndc.x, -ndc.y, 0.0, w); // WebGPU's y points up
 }
 
 @vertex
@@ -85,14 +109,15 @@ fn main(in: Instance) -> Varyings {
     // Without a transform the fragment shader gets what it always got. With
     // one it reads the rest from the clip table itself.
     out.kind = select(kind, kind | KIND_TRANSFORMED | (in.clip_kind.x << CLIP_SHIFT), clip.rest.w != 0.0);
-    out.texel = vec2i(in.uv) - vec2i(in.rect.xy);
+    // An effect instance has no sprite: its two numbers go on as they are.
+    out.texel = select(vec2i(in.uv) - vec2i(in.rect.xy), vec2i(in.uv), (kind & 0xFFu) >= KIND_LAYER);
 
     let corner = vec2f(f32(in.vertex & 1u), f32(in.vertex >> 1u));
     var pos: vec2f;
     if ((kind & KIND_LOCAL) == 0u) {
         // A rectangle can cover part of a pixel whose center is outside it, so
-        // its quad grows by half a pixel. Sprites sit on whole pixels.
-        let grow = select(0.0, 0.5, kind == KIND_RECT);
+        // its quad grows by half a pixel (so does a layer's). Sprites sit on whole pixels.
+        let grow = select(0.0, 0.5, kind == KIND_RECT || kind == KIND_LAYER);
         pos = mix(in.rect.xy - grow, in.rect.zw + grow, corner);
     } else {
         // Move the corner with the transform, then push every edge out by one
@@ -105,6 +130,11 @@ fn main(in: Instance) -> Varyings {
         let k = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1); // more when the axes lean together
         let out_dir = corner * 2.0 - 1.0;
         pos = ax * local.x + ay * local.y + clip.rest.xy + (ux * out_dir.x + uy * out_dir.y) * k;
+        let persp = clip.round_rest.zw;
+        if (any(persp != vec2f(0.0))) {
+            out.position = perspective_corner(local, out_dir, clip);
+            return out;
+        }
     }
     let ndc = pos / push.viewport * 2.0 - 1.0;
     out.position = vec4f(ndc.x, -ndc.y, 0.0, 1.0);

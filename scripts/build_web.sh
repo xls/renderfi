@@ -48,7 +48,9 @@ built=${CARGO_TARGET_DIR:-target}/$WEB_TARGET/$([ "$profile" = dev ] && echo deb
 out=out/web/$name
 mkdir -p "$out"
 if command -v wasm-opt >/dev/null 2>&1; then
-    wasm-opt -Oz "$built" -o "$out/app.wasm"
+    # The features rustc uses for the target by default: wasm-opt only
+    # takes plain WebAssembly unless told.
+    wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-multivalue --enable-reference-types "$built" -o "$out/app.wasm"
     echo "build_web: wasm-opt -Oz"
 else
     cp "$built" "$out/app.wasm"

@@ -1,24 +1,36 @@
 //! The WGSL shaders (`shaders/wgsl`), which are part of the program.
 //!
-//! WGSL has no preprocessor. The fragment shader has lines that only the
-//! variant for transforms needs; they sit between the comment lines
-//! `// #ifdef TRANSFORMS` and `// #endif`, and [`variant`] takes them out
-//! for the plain shader.
+//! WGSL has no preprocessor. The fragment shader has lines that only some
+//! variants need; they sit between the comment lines `// #ifdef TRANSFORMS`
+//! (or `// #ifdef EFFECTS`) and `// #endif`, and [`variant`] cuts them out
+//! for the variants that do not need them.
 
 /// `shaders/wgsl/ui.vert.wgsl`.
 pub const UI_VERTEX: &str = include_str!("../../../shaders/wgsl/ui.vert.wgsl");
 /// `shaders/wgsl/ui.frag.wgsl`, with the lines of every variant.
 pub const UI_FRAGMENT: &str = include_str!("../../../shaders/wgsl/ui.frag.wgsl");
 
-/// The source of one variant of a shader: with `transforms` the whole
-/// source, without it the source less the lines for transforms. Comment
-/// lines are left out too (the browser has no use for them).
-pub fn variant(source: &str, transforms: bool) -> String {
+/// A variant of the UI fragment shader (the defines of the GLSL one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    /// Nearly every batch.
+    Plain,
+    /// Batches with an instance inside a transform.
+    Transforms,
+    /// Batches of effect instances (layers, filters, styled boxes). It has
+    /// the lines for transforms too.
+    Effects,
+}
+
+/// The source of one variant of a shader: the lines of the parts it needs.
+/// Comment lines are left out too (the browser has no use for them).
+pub fn variant(source: &str, variant: Variant) -> String {
     let mut out = String::with_capacity(source.len());
     let mut skip = false;
     for line in source.lines() {
         match line.trim() {
-            "// #ifdef TRANSFORMS" => skip = !transforms,
+            "// #ifdef TRANSFORMS" => skip = variant == Variant::Plain,
+            "// #ifdef EFFECTS" => skip = variant != Variant::Effects,
             "// #endif" => skip = false,
             text if skip || text.starts_with("//") || text.is_empty() => {}
             _ => {
@@ -38,24 +50,28 @@ mod tests {
 
     #[test]
     fn the_plain_variant_has_no_transform_code() {
-        let plain = variant(UI_FRAGMENT, false);
-        let full = variant(UI_FRAGMENT, true);
+        let plain = variant(UI_FRAGMENT, Variant::Plain);
+        let full = variant(UI_FRAGMENT, Variant::Transforms);
+        let effects = variant(UI_FRAGMENT, Variant::Effects);
         assert!(!plain.contains("fn transformed(") && !plain.contains("clips"));
         assert!(full.contains("fn transformed(") && full.contains("var<storage, read> clips"));
-        // both have the entry point and the shared functions
-        for source in [&plain, &full] {
+        assert!(!full.contains("fn effect(") && !full.contains("FLAG_"));
+        assert!(effects.contains("fn effect(") && effects.contains("fn transformed(") && effects.contains("return effect(p);"));
+        // all have the entry point and the shared functions
+        for source in [&plain, &full, &effects] {
             assert!(source.contains("@fragment\nfn main("));
             assert!(source.contains("fn round_coverage("));
             assert!(!source.contains("//"), "comments are left out");
         }
-        assert!(full.len() > plain.len());
+        assert!(effects.len() > full.len() && full.len() > plain.len());
     }
 
     #[test]
     fn braces_and_brackets_match() {
         // a cheap check that works without a WGSL compiler: every variant
         // is balanced (a cut in the wrong place would break this)
-        for source in [variant(UI_VERTEX, false), variant(UI_FRAGMENT, false), variant(UI_FRAGMENT, true)] {
+        let all = [Variant::Plain, Variant::Transforms, Variant::Effects].map(|v| variant(UI_FRAGMENT, v));
+        for source in all.into_iter().chain([variant(UI_VERTEX, Variant::Plain)]) {
             for (open, close) in [('{', '}'), ('(', ')'), ('[', ']')] {
                 let (a, b) = (source.matches(open).count(), source.matches(close).count());
                 assert_eq!(a, b, "{open} and {close} do not match");

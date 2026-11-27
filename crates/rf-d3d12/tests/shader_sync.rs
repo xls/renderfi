@@ -148,7 +148,8 @@ fn wgsl_constants(source: &str) -> Vec<(String, String, String)> {
 /// The UI shaders exist in WGSL too (rf-webgpu). WGSL has no LCD text (it
 /// needs dual-source blending, which WebGPU only has as an option), and no
 /// preprocessor: the lines of the TRANSFORMS variant are between the
-/// comment lines `// #ifdef TRANSFORMS` and `// #endif`.
+/// comment lines `// #ifdef TRANSFORMS` and `// #endif`, and those of the
+/// EFFECTS variant between `// #ifdef EFFECTS` and `// #endif`.
 #[test]
 fn glsl_and_wgsl_have_the_same_functions_and_constants() {
     // functions of the GLSL that the WGSL leaves out, with the reason above
@@ -159,11 +160,18 @@ fn glsl_and_wgsl_have_the_same_functions_and_constants() {
         assert!(glsl_functions.contains(&"main".to_string()), "{glsl_name}: no functions found; did the code style change?");
         assert_eq!(glsl_functions, wgsl_functions(&wgsl), "{glsl_name} and {wgsl_name} define different functions");
         assert_eq!(constants(&glsl), wgsl_constants(&wgsl), "{glsl_name} and {wgsl_name} define different constants");
-        // the variants are cut at the same number of places, and every cut ends
-        let glsl_cuts = glsl.lines().filter(|l| l.trim() == "#ifdef TRANSFORMS").count();
-        let wgsl_cuts = wgsl.lines().filter(|l| l.trim() == "// #ifdef TRANSFORMS").count();
+        // The variants are cut at the same number of places, and every cut
+        // ends. (The GLSL part `#ifdef EFFECTS / #define TRANSFORMS` has no
+        // WGSL twin: rf-webgpu puts the TRANSFORMS lines in EFFECTS itself.)
+        let glsl_lines: Vec<&str> = glsl.lines().map(str::trim).collect();
+        let mut wgsl_cuts = 0;
+        for define in ["TRANSFORMS", "EFFECTS"] {
+            let glsl_cuts = glsl_lines.windows(2).filter(|w| w[0] == format!("#ifdef {define}") && w[1] != "#define TRANSFORMS").count();
+            let cuts = wgsl.lines().filter(|l| l.trim() == format!("// #ifdef {define}")).count();
+            assert_eq!(glsl_cuts, cuts, "{glsl_name} and {wgsl_name} have different {define} parts");
+            wgsl_cuts += cuts;
+        }
         let wgsl_ends = wgsl.lines().filter(|l| l.trim() == "// #endif").count();
-        assert_eq!(glsl_cuts, wgsl_cuts, "{glsl_name} and {wgsl_name} have different TRANSFORMS parts");
-        assert_eq!(wgsl_cuts, wgsl_ends, "{wgsl_name}: a `// #ifdef TRANSFORMS` without its `// #endif`");
+        assert_eq!(wgsl_cuts, wgsl_ends, "{wgsl_name}: a `// #ifdef` without its `// #endif`");
     }
 }

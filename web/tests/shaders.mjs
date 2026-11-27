@@ -9,13 +9,15 @@
 
 import { readFileSync } from "node:fs";
 
-/** The same cut as `rf_webgpu::shaders::variant`. */
-function variant(source, transforms) {
+/** The same cut as `rf_webgpu::shaders::variant`: "plain", "TRANSFORMS"
+ * or "EFFECTS" (which has the TRANSFORMS lines too). */
+function variant(source, name) {
   const out = [];
   let skip = false;
   for (const line of source.split("\n")) {
     const text = line.trim();
-    if (text === "// #ifdef TRANSFORMS") skip = !transforms;
+    if (text === "// #ifdef TRANSFORMS") skip = name === "plain";
+    else if (text === "// #ifdef EFFECTS") skip = name !== "EFFECTS";
     else if (text === "// #endif") skip = false;
     else if (!skip && text !== "" && !text.startsWith("//")) out.push(line.split(" // ")[0].trimEnd());
   }
@@ -31,14 +33,14 @@ if (!device) {
 const folder = new URL("../../shaders/wgsl/", import.meta.url);
 let failed = 0;
 for (const [file, variants] of [
-  ["ui.vert.wgsl", [false]],
-  ["ui.frag.wgsl", [false, true]],
+  ["ui.vert.wgsl", ["plain"]],
+  ["ui.frag.wgsl", ["plain", "TRANSFORMS", "EFFECTS"]],
 ]) {
   const source = readFileSync(new URL(file, folder), "utf8");
-  for (const transforms of variants) {
-    const label = `${file}${transforms ? " (TRANSFORMS)" : ""}`;
+  for (const name of variants) {
+    const label = `${file}${name === "plain" ? "" : ` (${name})`}`;
     device.pushErrorScope("validation");
-    const module = device.createShaderModule({ code: variant(source, transforms) });
+    const module = device.createShaderModule({ code: variant(source, name) });
     const info = await module.getCompilationInfo();
     const error = await device.popErrorScope();
     const errors = info.messages.filter((m) => m.type === "error").map((m) => `${m.lineNum}:${m.linePos} ${m.message}`);

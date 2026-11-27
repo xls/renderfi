@@ -1,7 +1,8 @@
 //! The renderer: frames of the GPU builder as WebGPU calls.
 
 use crate::js::{self, json_string};
-use crate::{shaders, targets};
+use crate::shaders::{self, Variant};
+use crate::targets;
 use rf_render::DisplayList;
 use rf_render::gpu::{
     BuildStats, Builder, BuilderOptions, Clip, FrameStats, Instance, PageFormat, PageRef, PageUpload, PipelineKind, PresentMode, as_bytes, draws, plan_uploads,
@@ -170,8 +171,8 @@ impl WebGpuRenderer {
         let shader = |source: String| js::create(js::KIND_SHADER, &format!(r#"{{"code":{}}}"#, json_string(&source)));
         let mut renderer = WebGpuRenderer {
             builder: Builder::new(options.builder),
-            vertex: shader(shaders::variant(shaders::UI_VERTEX, false)),
-            fragments: [shader(shaders::variant(shaders::UI_FRAGMENT, false)), 0],
+            vertex: shader(shaders::variant(shaders::UI_VERTEX, Variant::Plain)),
+            fragments: [shader(shaders::variant(shaders::UI_FRAGMENT, Variant::Plain)), 0],
             layouts,
             pipeline_layout,
             sampler,
@@ -385,7 +386,7 @@ impl WebGpuRenderer {
         }
         let transforms = kind == PipelineKind::Transforms;
         if transforms && self.fragments[1] == 0 {
-            self.fragments[1] = js::create(js::KIND_SHADER, &format!(r#"{{"code":{}}}"#, json_string(&shaders::variant(shaders::UI_FRAGMENT, true))));
+            self.fragments[1] = js::create(js::KIND_SHADER, &format!(r#"{{"code":{}}}"#, json_string(&shaders::variant(shaders::UI_FRAGMENT, Variant::Transforms))));
         }
         let pipeline = js::create(
             js::KIND_RENDER_PIPELINE,

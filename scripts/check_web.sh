@@ -5,6 +5,7 @@
 # Usage: scripts/check_web.sh [check|clippy] [cargo arguments]
 #   scripts/check_web.sh                  # check the web apps and all they use
 #   scripts/check_web.sh clippy           # the same with clippy
+#   scripts/check_web.sh clippy -- -D warnings
 #   scripts/check_web.sh check -p rf-webgpu
 #
 # Without a toolchain for the target (scripts/web_env.sh says how to get
@@ -14,8 +15,12 @@ set -e
 cd "$(dirname "$0")/.."
 cmd=${1:-check}
 [ $# -gt 0 ] && shift
-# the three web apps bring in every crate of the web build
-[ $# -eq 0 ] && set -- -p web-hello -p game-hud -p showcase -p rf-webgpu
+# The three web apps bring in every crate of the web build. They are the
+# packages unless the arguments name some (`-- -D warnings` names none).
+case " $* " in
+*" -p "* | *" --package"* | *" --workspace "*) ;;
+*) set -- -p web-hello -p game-hud -p showcase -p rf-webgpu "$@" ;;
+esac
 
 . scripts/web_env.sh
 if ! web_toolchain; then
