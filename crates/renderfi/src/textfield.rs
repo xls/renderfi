@@ -320,7 +320,9 @@ fn scroll_of(scroll: &std::collections::HashMap<NodeId, (f32, f32)>, id: NodeId)
 /// Paint the text of a text node whose content box starts at (cx, cy) on
 /// screen; for the edited field also the selection, composition and caret.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, edit: Option<EditView>, scroll: &std::collections::HashMap<NodeId, (f32, f32)>, (cx, cy): (f32, f32), op: f32) {
+/// `moving`: the text is drawn off the pixel grid (see `FrameState::text_render`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, edit: Option<EditView>, scroll: &std::collections::HashMap<NodeId, (f32, f32)>, (cx, cy): (f32, f32), op: f32, moving: bool) {
     let op = if l.placeholder { op * 0.45 } else { op };
     let Some(b) = &l.field else {
         if let Some(t) = &l.text {
@@ -333,7 +335,7 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
                     t.line_range(i, a.max(ln.start), z.min(ln.end), &mut |x0, x1| dl.rect(Rect::new(cx + x0, cy + ln.top, x1 - x0, ln.height), 0.0, fill));
                 }
             }
-            paint_glyphs(frame, dl, l, &t.glyphs, (cx, cy), 0, false, op);
+            paint_glyphs(frame, dl, l, &t.glyphs, (cx, cy), 0, false, op, moving);
             if let Some(lines) = &l.decorations {
                 paint_decorations(frame, dl, l, lines, (cx, cy), op);
             }
@@ -367,7 +369,7 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             continue;
         }
         let glyphs = &p.layout.glyphs[lines[i0].glyph_start..lines[i1 - 1].glyph_end];
-        paint_glyphs(frame, dl, l, glyphs, (ox, oy + p.top), p.start, b.colored, op);
+        paint_glyphs(frame, dl, l, glyphs, (ox, oy + p.top), p.start, b.colored, op, moving);
     }
     if b.colored && !l.placeholder
         && let Some(doc) = frame.fields.doc_of(l.id)
@@ -494,12 +496,13 @@ fn paint_underlines(dl: &mut DisplayList, b: &TextBlock, doc: &TextBuffer, band:
 /// the byte offset of the glyphs' layout in the whole text. With `colored`
 /// the glyphs carry their colours (0: the node's colour).
 #[allow(clippy::too_many_arguments)]
-fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], (x, y): (f32, f32), base: usize, colored: bool, op: f32) {
+#[allow(clippy::too_many_arguments)]
+fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], (x, y): (f32, f32), base: usize, colored: bool, op: f32, moving: bool) {
     let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: x + g.x, y: y + g.y, size: g.size };
     if l.spans().is_empty() && !colored {
         // one style: its current color (no new layout needed when it changes)
         let color = with_opacity(l.style.text.color, op);
-        dl.glyphs_with(color, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color));
+        dl.glyphs_with(color, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color, moving));
         return;
     }
     let color_at = |g: &PositionedGlyph| {
@@ -510,7 +513,7 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
         let i = spans.partition_point(|&(end, _)| end <= base + g.cluster).min(spans.len() - 1);
         frame.layout(spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
     };
-    let flush = |dl: &mut DisplayList, color: u32, run: Vec<GlyphInstance>| dl.glyphs_with(color, run, frame.text_render(&l.style.text, color));
+    let flush = |dl: &mut DisplayList, color: u32, run: Vec<GlyphInstance>| dl.glyphs_with(color, run, frame.text_render(&l.style.text, color, moving));
     let mut run = Vec::new();
     let mut color = None;
     for g in glyphs {

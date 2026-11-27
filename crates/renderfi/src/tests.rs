@@ -3631,3 +3631,36 @@ fn an_opaque_tooltip_covers_a_panel_that_ran_a_transform_animation() {
         assert_eq!(kept.flatten().cmds, ui.flat_display_list().flatten().cmds, "step {step}: kept pieces differ");
     }
 }
+
+/// While a box grows (here its width, by a keyframe animation), it and the
+/// text in it are drawn off the pixel grid: the box is not snapped and the
+/// text is unhinted (placed on quarter pixels), so centred text glides
+/// with the box instead of jumping a pixel now and then. At rest the
+/// text is hinted and sharp again. The same goes for a font size that
+/// animates.
+#[test]
+fn text_in_a_growing_box_is_drawn_off_the_grid_until_it_rests() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "#shelf { width: 100; height: 40; align-items: center; justify-content: center; animation: grow 1s ease-in-out }
+         #word { font-size: 14; transition: font-size 500ms }
+         #word.big { font-size: 30 }
+         @keyframes grow { from { width: 100 } to { width: 301 } }",
+    )
+    .unwrap();
+    let root = ui.load_markup(r#"<box><box id="shelf"><text>centred</text></box><text id="word">grows</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let hinted = |ui: &mut Ui| -> Vec<bool> {
+        ui.update(400.0, 200.0);
+        ui.display_list().flatten().cmds.iter().filter_map(|c| if let rf_render::Cmd::Glyphs { render, .. } = c { Some(render.hint) } else { None }).collect()
+    };
+    ui.set_time(0.0);
+    assert_eq!(hinted(&mut ui), [false, true], "the box grows: its text is unhinted");
+    ui.set_time(0.5);
+    let word = ui.find("word").unwrap();
+    ui.set_class(word, "big", true).unwrap();
+    assert_eq!(hinted(&mut ui), [false, false], "the size animates");
+    ui.set_time(2.0);
+    assert_eq!(hinted(&mut ui), [true, true], "at rest, sharp");
+}

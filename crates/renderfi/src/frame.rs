@@ -83,6 +83,12 @@ pub struct NodeLayout {
     pub is_span: bool,
     /// A transition or animation is changing the `transform` in this frame.
     pub transform_animating: bool,
+    /// A transition or animation is changing a property that moves or
+    /// sizes boxes (`width`, `font-size`, ...) in this frame. The node and
+    /// what is in it are drawn off the pixel grid while it does (text
+    /// unhinted, on quarter pixels), so they move smoothly; at rest they
+    /// are sharp on the grid again.
+    pub layout_animating: bool,
     /// The node has a place in the layout. False for a node that only has
     /// a style so far (`FrameState::layout` does not show it).
     pub(crate) placed: bool,
@@ -3034,7 +3040,7 @@ impl FrameState {
         // set on the node, else CSS, else the node type's own default
         let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
         let now = pass.inputs.now;
-        let (mut transform_animating, mut origin_animated) = (false, false);
+        let (mut transform_animating, mut origin_animated, mut layout_animating) = (false, false, false);
         let no_transform = cs.paint.transform.is_none();
         match &transition {
             Some(t) => {
@@ -3043,6 +3049,7 @@ impl FrameState {
                 let r = self.animator.apply(id, &mut cs, &specs, now, last);
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
+                layout_animating |= r.layout;
                 if self.glides.set(id, crate::animate::layout_glide(&specs)) {
                     self.kept.touch(id);
                 }
@@ -3064,6 +3071,7 @@ impl FrameState {
                 self.units_used |= node_env.used.get() | font_env.used.get();
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
+                layout_animating |= r.layout;
                 origin_animated = r.origin;
             }
             _ => self.animator.stop_animations(id),
@@ -3181,7 +3189,7 @@ impl FrameState {
                 // list reads: a node styled again to the same values (below
                 // a hovered node, say) keeps its kept piece (kept.rs).
                 let same_vars = self.vars[i].as_ref().is_some_and(|v| Arc::ptr_eq(v, &vars));
-                if !(same_vars && *l.style == cs && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating) {
+                if !(same_vars && *l.style == cs && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
                     self.kept.touch(id);
                 }
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
@@ -3196,6 +3204,7 @@ impl FrameState {
                 l.edges = edges;
                 (l.inert, l.modal) = (inert, modal);
                 l.transform_animating = transform_animating;
+                l.layout_animating = layout_animating;
                 let equal = *l.style == cs;
                 let same = equal || same_layout(&l.style, &cs, whole_text);
                 if !equal {
@@ -3233,6 +3242,7 @@ impl FrameState {
                     decorations: None,
                     is_span: false,
                     transform_animating,
+                    layout_animating,
                     placed: false,
                     rare: None,
                 };
@@ -3968,7 +3978,7 @@ impl FrameState {
                     self.kept.touch(sp);
                     (s.rect, s.content, s.placed, s.is_span, s.ignores_pointer) = (rect, content, true, true, true);
                     // nothing of a box (it may have been one, elsewhere)
-                    (s.content_size, s.text, s.placeholder, s.field, s.transform_animating) = ((0.0, 0.0), None, false, None, false);
+                    (s.content_size, s.text, s.placeholder, s.field, s.transform_animating, s.layout_animating) = ((0.0, 0.0), None, false, None, false, false);
                     s.edit_rare(true, |r| {
                         r.image = None;
                         r.spans.clear();
@@ -4226,7 +4236,10 @@ impl FrameState {
     /// LCD smoothing blends each color channel on its own, which is only
     /// right for opaque text. `auto` also wants a known stripe order and a
     /// scale below 2 (above that the pixels are too small to gain from it).
-    pub(crate) fn text_render(&self, t: &TextStyle, color: u32) -> rf_render::TextRender {
+    /// How a run of text is drawn. `moving`: the text is off the pixel
+    /// grid (it moves or grows, or a transform turns it): no hinting, so
+    /// it is placed on quarter pixels in both directions.
+    pub(crate) fn text_render(&self, t: &TextStyle, color: u32, moving: bool) -> rf_render::TextRender {
         use rf_render::Smoothing;
         use style::{FontSmooth, TextRendering};
         let lcd = match t.smooth {
@@ -4239,7 +4252,7 @@ impl FrameState {
             Some(order) if lcd && color >> 24 == 0xFF => Smoothing::Lcd(order),
             _ => Smoothing::Gray,
         };
-        rf_render::TextRender { smoothing, hint: t.rendering != TextRendering::GeometricPrecision, contrast: self.text_contrast.unwrap_or(rf_render::TextRender::CONTRAST) }
+        rf_render::TextRender { smoothing, hint: !moving && t.rendering != TextRendering::GeometricPrecision, contrast: self.text_contrast.unwrap_or(rf_render::TextRender::CONTRAST) }
     }
 
     /// Identifies what the display list would show; changes whenever it would.
@@ -4430,6 +4443,10 @@ impl FrameState {
                         snapping = false;
                     }
                 }
+                if l.layout_animating {
+                    // moving or growing: off the pixel grid, so it moves smoothly
+                    snapping = false;
+                }
                 let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
                 let r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
                 // a clip from the native widget that placed the node
@@ -4496,7 +4513,7 @@ impl FrameState {
                         self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width);
                     }
                     // text, and the selection, composition and caret of the edited field
-                    crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op);
+                    crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op, !snapping);
                     // a canvas: the app's drawing, in its content box
                     if !drawings.is_empty()
                         && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)
