@@ -38,6 +38,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "modeler-mesh"
+version = "0.1.0"
+
+[[package]]
 name = "multiwindow"
 version = "0.1.0"
 dependencies = [

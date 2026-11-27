@@ -37,6 +37,7 @@ members = [
     "crates/rf-syslib",
     "crates/rf-http",
     "apps/modeler",
+    "apps/modeler/crates/mesh",
     "apps/vterm",
     "apps/nodegraph",
     "apps/multiwindow",
