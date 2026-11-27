@@ -863,7 +863,7 @@
     ]},
     {"kind": "function", "name": "rfPaintPushTransform", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pMatrix", "type": "const float*", "dir": "in", "len": null, "optional": false, "doc": "6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f."}
+      {"name": "pMatrix", "type": "const float*", "dir": "in", "len": "6", "optional": false, "doc": "6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f."}
     ]},
     {"kind": "function", "name": "rfPaintPopTransform", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""}
@@ -1092,7 +1092,7 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pBytes", "type": "const uint8_t*", "dir": "in", "len": "byteCount", "optional": false, "doc": "The whole signed .rfb file."},
       {"name": "byteCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pPublicKey", "type": "const uint8_t*", "dir": "in", "len": null, "optional": false, "doc": "The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen')."}
+      {"name": "pPublicKey", "type": "const uint8_t*", "dir": "in", "len": "32", "optional": false, "doc": "The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen')."}
     ]},
     {"kind": "flags", "name": "RfDocumentFlags", "type": "uint32_t", "doc": "What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags).", "values": [
       {"name": "RF_DOCUMENT_POPUPS_BIT", "value": 1, "doc": "Popups of widgets in the document (menus, lists) may leave the container."},

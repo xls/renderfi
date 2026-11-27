@@ -16,6 +16,8 @@
 #   struct <Name> [stype=<VALUE>] "doc" / <c-type> <name>[N] "doc" / end
 #   fn <name> -> <c-type> thread=free|any|owner [read] "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
 #       `read`: the function only reads (tree, layout, reflection) and changes nothing
+#       `len=<p>`: the parameter p holds the element count (or the length of a string);
+#       `len=<number>`: a fixed count (`len=6` for 6 floats)
 #   callback <Name> -> <c-type> "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
 #       a function pointer type the app implements; usable as a struct field after it
 #   type <name> [: <base>] "doc" / prop <name> <kind> <default> [flags=a,b] "doc" / end
@@ -1018,7 +1020,7 @@ end
 
 fn rfPaintPushTransform -> RfResult thread=owner "Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction."
   in RfPainter painter ""
-  in const float* pMatrix "6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f."
+  in const float* pMatrix len=6 "6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f."
 end
 
 fn rfPaintPopTransform -> RfResult thread=owner ""
@@ -1287,7 +1289,7 @@ fn rfSetAssetBundleSigned -> RfResult thread=owner "Like rfSetAssetBundle, but o
   in RfContext context ""
   in const uint8_t* pBytes len=byteCount "The whole signed .rfb file."
   in size_t byteCount ""
-  in const uint8_t* pPublicKey "The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen')."
+  in const uint8_t* pPublicKey len=32 "The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen')."
 end
 
 # ---- documents that are not trusted (docs/security.md) -------------------------

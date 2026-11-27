@@ -1247,6 +1247,8 @@ def main():
 
 ## Binding rules
 
+Script languages (AngelScript today) get bindings generated from the same spec; see [scripting.md](scripting.md).
+
 The generator (`rf-gen`) enforces these rules, so that **every** language can bind the API:
 
 - No unions, no varargs, no bitfields, no structs passed by value.

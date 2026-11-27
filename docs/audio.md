@@ -1,0 +1,458 @@
+# Audio (`rf-audio`)
+
+`rf-audio` is an optional crate for sound: devices, a real-time mixer
+graph, meters, a clip player and file decoders. The goal is a base that
+is good enough for a DAW (a digital audio workstation). The renderfi core
+does not depend on it, and it depends on nothing of renderfi. An app joins
+the two through their public APIs; `examples/mixer` shows how.
+
+There are no crates.io dependencies. System libraries are opened at run
+time (`dlopen`, through `rf-syslib`) or linked, as with the rest of
+renderfi.
+
+## The parts
+
+| Module | What it does |
+|---|---|
+| `device` | Hosts (sound systems), device lists, change events, output and input streams |
+| `Mixer` and `Processor` (`engine/`) | The mixer graph: the app's half and the audio thread's half |
+| `dsp::simd` | Mixing kernels in AVX2, SSE2 or NEON, picked at run time, with plain code as a fallback |
+| `dsp::param` | Parameters with smoothing, timed events and automation lanes |
+| `dsp::pan` | Pan laws |
+| `dsp::meter` | Peak, RMS and loudness (LUFS-lite) meters, and meter ballistics for the UI |
+| `dsp::interp` | Interpolation for varispeed playback (linear, cubic, sinc) |
+| `dsp::tone` | A test-tone generator |
+| `Clip`, `decode` | PCM in memory; WAV and FLAC decoders |
+| `rt` | Lock-free single-producer single-consumer queues |
+
+## Devices
+
+A `Host` is one sound system. Every host has the same public types:
+`DeviceInfo`, `StreamConfig`, `StreamInfo` and `DeviceEvent`. The OS code
+lives in one module per OS behind one `cfg`, as in `rf-platform`
+(DESIGN.md §6.1).
+
+| Host | OS | How | Status |
+|---|---|---|---|
+| PipeWire | Linux | `libpipewire-0.3` with `dlopen`; feature `pipewire-linked` links it instead | Unit-tested on Linux: the struct layouts and the format POD are compared with the C headers. The device list, the default device and the monitor were checked by hand against a real PipeWire 1.x daemon (`cargo run -p mixer -- --list`; no stream opened). Streams are not run by the tests. |
+| ALSA | Linux | `libasound` with `dlopen`; feature `alsa-linked` links it instead | Type-checked. Not run by the tests. |
+| WASAPI | Windows | COM by hand; shared mode and exclusive mode | Type-checked and linted for `x86_64-pc-windows-msvc`. Not run on Windows yet. |
+| CoreAudio | macOS | AUHAL (the HAL output unit) and the default output unit; public APIs only, safe in the App Store sandbox | Type-checked and linted for both Apple targets. Not run on a Mac yet. |
+| Null | every OS | A clock in the program | Tested. All tests use it. |
+
+`Host::new()` picks the best host that works: PipeWire, then ALSA on Linux,
+WASAPI on Windows, CoreAudio on macOS. Tests never open a real device;
+they use `Host::null()`.
+
+### Opening a stream
+
+Opening is done in two steps, so the callback can be made for the real
+format and never allocates later:
+
+1. The host agrees on a format with the device.
+2. It calls `make(&StreamInfo)` on the opening thread. The app builds its
+   processor there, for the real rate and the largest buffer
+   (`max_frames`).
+3. Only then does the audio thread start.
+
+Callbacks always see interleaved `f32`. Hosts convert to and from the
+device's format (`device::convert`: 16-bit, 24-bit, 24-in-32 and 32-bit
+integers). `StreamInfo` reports the rate, the buffer size, the largest
+callback and the latency in frames (from the callback to the speaker,
+including the device's delay where the host reports it).
+
+### Device changes
+
+`Host::events()` returns `DevicesChanged`, `DefaultChanged(direction)` and
+`StreamLost { device, reason }`. `Host::set_waker` sets a function the
+host calls after it adds an event, so the app's loop can wake up.
+
+- PipeWire listens to the registry and to the `default` metadata.
+- WASAPI uses an `IMMNotificationClient` written by hand.
+- CoreAudio uses property listeners on the system object and on the open
+  device.
+- ALSA has no device monitor (that needs udev). A stream whose device
+  goes away ends with `StreamLost`.
+
+### Real-time priority
+
+Some threads are made by the sound system, and they already run at
+real-time priority:
+
+- PipeWire's data thread (`PW_STREAM_FLAG_RT_PROCESS`; PipeWire gets the
+  priority itself, through rtkit or its own limits);
+- CoreAudio's IO thread.
+
+Our own audio threads (ALSA and WASAPI) call
+`device::priority::promote_current_thread`:
+
+- **Linux**: `SCHED_FIFO` when `RLIMIT_RTPRIO` allows it, else rtkit over
+  the system D-Bus (feature `rtkit`, using `rf-dbus`).
+- **Windows**: MMCSS, the "Pro Audio" task.
+- **macOS**: the Mach time-constraint policy, with the buffer's period.
+
+Helper threads on macOS should join the device's IO workgroup
+(`kAudioDevicePropertyIOThreadOSWorkgroup`, `os_workgroup_join`). That is
+not needed until the mixer renders on more than one thread.
+
+## The mixer graph
+
+`Mixer::new(config)` returns two halves:
+
+- **`Mixer`** stays on the app's thread. It keeps the mixer as a model.
+  Every change is checked there: a routing change that would make a loop
+  is refused with `MixError::Cycle`. Changes are sent at `commit()`, once
+  per UI frame.
+- **`Processor`** goes to the audio thread (it is an `OutputCallback`).
+  It never allocates, locks, frees, makes a system call or waits.
+
+Two lock-free queues sit between the halves:
+
+- **Commands**, from the app to the audio thread: parameter events, play
+  and stop, a new graph, a loudness reset. When the queue is full, the
+  commands wait in the `Mixer` and go at the next `commit`. The audio
+  thread reads at most 1024 commands per callback, so a flood of changes
+  cannot make one callback late.
+- **Garbage**, from the audio thread back to the app: old graphs. They
+  are freed on the app's thread. If the app stops calling `commit` and
+  this queue fills up, the audio thread leaks the graph rather than free
+  it, and counts it in `EngineStats::leaked`.
+
+Meters and timing come back through atomics. A meter peak is "the largest
+since the app last read it". The app resets it when it reads (`swap`),
+and the audio thread raises it with an atomic maximum (`fetch_max` on the
+bits, which order the same way as positive floats).
+
+### Changes to the shape of the graph
+
+Adding a track, routing to another bus, changing a clip and similar
+changes do not edit the running graph. At `commit` the `Mixer` compiles
+the whole model into a new `Compiled` graph on the app's thread:
+
+- tracks in a list;
+- buses in feed order, so a bus only feeds buses after it, and the master
+  comes last;
+- sends grouped by the node they leave;
+- every buffer allocated.
+
+The new graph goes through the command queue, ahead of the other changes
+of that commit. The audio thread swaps it in whole and copies the running
+state of every node that was in the old graph (parameter values and
+ramps, play positions, oscillator phases, RMS and loudness state). It
+finds them through `prev` indices that the compiler wrote. So a change of
+shape makes no click, and a tone keeps its phase (a test checks this to
+the bit).
+
+A slot freed by `remove` is reused only after the next commit, so a
+queued command for the old node never reaches a new one.
+
+### The signal path
+
+Each track does these steps in order:
+
+1. Its source makes a signal: silence, a test tone, the clip player, or
+   device input.
+2. Pre-fader sends take their share.
+3. Gain, mute and pan are applied.
+4. The meter measures the result.
+5. Post-fader sends take their share.
+6. The signal goes to its output bus.
+
+A bus does the same with what comes into it. The master writes the
+device's buffer (mono: the mean of both sides; more than two channels:
+silence on the others).
+
+The mixer is stereo inside. Tracks share one scratch buffer, because they
+run one after another, so it stays in the L1 cache. Only buses keep
+buffers of their own.
+
+Solo is solved on the app's side. While any track is soloed, the other
+tracks get a smoothed mute. Buses stay open, so the returns of soloed
+tracks are still heard.
+
+### Parameters
+
+Gain, pan, mute, the tone's frequency and level, the clip player's speed
+and send gains are `ParamState`s. A `ParamState` is plain data (no heap),
+so it is copied as is when a graph is swapped.
+
+- `Mixer::set` sends a **glide**. It starts at once and moves over
+  `MixerConfig::smoothing_ms` (10 ms by default), so a fader makes no
+  zipper noise.
+- `Mixer::schedule` sends **timed events**, exact to the sample:
+  - `Set` jumps at a frame;
+  - `Ramp` moves between two frames along a curve: `Linear`,
+    `Exponential` (even steps in dB), `SCurve`, `Power(k)` or `Hold`.
+
+  At most 8 events wait per parameter. If more come, they are dropped and
+  counted in `EngineStats::dropped_events`.
+- `Mixer::set_lane` gives a parameter an **automation lane**: any number
+  of points with a curve per segment. While a lane is set, it gives the
+  values. A cursor remembers the segment, so a lane that plays forward
+  costs no search.
+
+`ParamState::render` returns one number when the value does not move in
+the block. That is the usual case, and the kernels then take one scalar.
+Otherwise it fills one value per sample, and the kernels take a buffer.
+Timed events split a block at their frame. A test checks that the same
+ramps cut into blocks of other sizes (1, 3, 37, 500 frames) give the same
+samples, bit for bit.
+
+### Pan laws
+
+`ConstantPower` (-3 dB in the middle; the default for mono sources),
+`Compromise` (-4.5 dB), `Linear` (-6 dB) and `Balance` (0 dB). Stereo
+sources and buses always use `Balance`, so a stereo signal in the middle
+passes through unchanged.
+
+### SIMD
+
+`dsp::simd::kernels()` detects the CPU once and picks AVX2 (8 lanes), SSE2
+(4 lanes), NEON (4 lanes) or plain code. The kernels are:
+
+| Kernel | Does |
+|---|---|
+| `add` | adds one buffer to another |
+| `add_scaled` | adds a buffer times one gain |
+| `add_mul` | adds a buffer times a gain per sample |
+| `scale` | multiplies a buffer by one gain |
+| `mul` | multiplies a buffer by a gain per sample |
+| `copy_scaled` | copies a buffer times one gain |
+| `copy_mul` | copies a buffer times a gain per sample |
+| `peak` | the largest absolute value |
+| `sum_sq` | the sum of squares (for RMS) |
+
+Every level does a multiply and then an add, with no fused multiply-add.
+So all levels give the same bits. A test runs a whole mix on every level
+the CPU has and compares the output bit for bit. Only `sum_sq` adds in
+another order, and it is used for meters only. `MixerConfig::simd`
+forces a level, for tests and benchmarks.
+
+### Meters
+
+Every node has a meter slot (an atomic, on its own cache line) with:
+
+- the peak of each side;
+- the RMS of each side (300 ms time constant);
+- a count of blocks that went over full scale.
+
+The master also measures **loudness** (ITU-R BS.1770, "lite"):
+
+- K-weighting (two biquad filters);
+- momentary loudness (400 ms) and short-term loudness (3 s), in steps of
+  100 ms;
+- integrated loudness with the absolute gate (-70 LUFS) and the relative
+  gate (-10 LU). It uses a histogram with 0.1 LU steps, so it is exact to
+  about 0.05 LU.
+
+A test checks that a 997 Hz sine at -20 dBFS on both sides reads
+-20 LUFS. `Ballistics` gives the UI a bar that rises at once and falls at
+a set speed, and a peak mark that holds.
+
+### The clip player
+
+A `Clip` holds one or two channels of `f32`, with 16 zero samples of
+padding at each end so the interpolators never need bounds checks. The
+player supports:
+
+- start and stop at a set frame (`play(at, from)`, `stop(at)`);
+- looping between two frames. The taps of the filter wrap around the
+  loop, so the loop is seamless;
+- a speed parameter (varispeed, 0 to 16x). The step includes the ratio of
+  the clip's rate to the engine's rate.
+
+The position is fixed point: 32 bits of frames and 32 bits of fraction.
+So playback is the same on every machine.
+
+Interpolation qualities:
+
+- `Linear`: 2 taps;
+- `Cubic`: 4 taps, Catmull-Rom; the default;
+- `Sinc`: 16 taps, a Kaiser-windowed sinc from a table of 512 phases with
+  linear interpolation between phases.
+
+The sinc cutoff is fixed at 0.95 of the source's Nyquist frequency.
+Playing much faster than the source rate therefore still aliases. A
+cutoff that follows the speed is a next step.
+
+### Device input
+
+`Mixer::input_feed()` gives an `InputCallback` for an input stream. It
+pushes samples into a lock-free queue. Tracks with `Source::input(channel,
+stereo)` read from it. When too much input waits (more than 8 blocks), the
+oldest is dropped, so the delay stays short.
+
+Input and output devices can run on different clocks. The queue then
+fills or empties slowly; underruns are counted in
+`EngineStats::input_underruns`. A drift corrector (a small resampler that
+follows the fill level) is a next step.
+
+## Proof: no allocation on the audio thread
+
+`tests/alloc.rs` installs a counting global allocator. It counts every
+allocation, reallocation and free made while a thread-local flag is on.
+The flag is on only inside the audio callback.
+
+While the callback runs, the app's thread changes everything: gains, pans,
+speeds, ramps, mutes, solos, new tracks with sends and automation lanes
+(graph swaps), removals, new clips, loudness resets. This runs on the test
+clock, with callback sizes of 1, 77, 128, 256 and 512 frames, and on a
+real thread (the null host's thread device) at the same time as the app's
+changes.
+
+The count stays 0. The test first checks that the counter does count: an
+allocation with the flag on gives 2 (one allocation and one free).
+
+## Benchmarks
+
+`cargo run --release -p rf-audio --example bench` runs the processor on
+the calling thread. There is no device and no sound. It uses 48 kHz,
+128-frame callbacks (a budget of 2667 µs) and three scenes:
+
+- **tones**: one sine per track, panned, into the master;
+- **clips**: one stereo clip per track, cubic varispeed at 0.93, looping,
+  with two post-fader sends to four buses;
+- **busy**: clips with sinc interpolation, gain and pan ramps that never
+  stop (one value per sample), sends, and eight group buses.
+
+The numbers in the table come from one run on the development machine
+(x86-64, AVX2), with 20,000 callbacks after 500 warm-up callbacks:
+
+| scene | tracks | mean µs | p99 µs | worst µs | of budget |
+|---|---|---|---|---|---|
+| tones | 64 | 13.6 | 17.2 | 66.0 | 0.5% |
+| tones | 256 | 48.2 | 53.7 | 102.6 | 1.8% |
+| clips | 64 | 43.4 | 46.0 | 57.5 | 1.6% |
+| clips | 256 | 168.2 | 184.4 | 362.9 | 6.3% |
+| busy | 64 | 101.6 | 108.7 | 166.2 | 3.8% |
+| busy | 256 | 408.8 | 717.3 | 832.3 | 15.3% |
+
+The machine was building other code during the run, so the worst-case
+column is noisy (the bench thread had normal priority). In the clips scene
+with 256 tracks, the SIMD level changes the mean from 210 µs (plain code)
+to 184 µs (SSE2) to 172 µs (AVX2). Most of that scene's time is the cubic
+interpolation, which is plain code per sample. A 128-sample `add` takes
+9.1 ns in plain code, 7.4 ns with SSE2 and 4.9 ns with AVX2; `peak` takes
+17.1, 6.2 and 4.4 ns.
+
+Where the time goes, and what comes next: the busy scene spends most of
+its time in sinc interpolation (16 taps per sample per side) and in
+per-sample pan laws (a sine and a cosine per sample while pan moves). Next
+steps are SIMD interpolation across frames and a pan law table.
+
+Each callback also measures its own time. `EngineStats` reports the last
+and the worst callback, the load (callback time divided by the audio
+time) and the overruns (callbacks that took longer than the audio they
+made).
+
+## Decoders
+
+- **WAV**: RIFF and RF64; PCM at 8, 16, 24 and 32 bits; float at 32 and
+  64 bits; the extensible header. A `data` size that runs past the end of
+  the file is cut at the end. The writer makes 16-bit, 24-bit and 32-bit
+  float files.
+- **FLAC**: our own decoder, about 800 lines plus its tests. It covers
+  the whole format:
+  - every block size, sample rate and sample size code;
+  - all four channel modes;
+  - constant, verbatim, fixed and LPC subframes (LPC up to order 32);
+  - wasted bits; Rice coding with escape codes;
+  - 4 to 32 bits per sample, including 33-bit side channels;
+  - the CRC-8 and CRC-16 checks.
+
+  `FlacReader` decodes frame by frame, ready for streaming. Its tests are
+  a test encoder (all subframe kinds) and a check against the real `flac`
+  program when it is installed. The test signals are made in code. It
+  decodes at about 270 MB/s of FLAC, about 2000 times real time for CD
+  audio.
+
+Next steps for decoders:
+
+1. Ogg (the container) with Vorbis, then Opus. Opus also needs CELT and
+   SILK.
+2. MP3 (MPEG-1/2 Layer III).
+3. Streaming from disk for long files. A reader thread fills a lock-free
+   ring per clip, and the player reads from the ring instead of a whole
+   `Clip`.
+4. Sample-rate conversion at load time, so clips match the engine's rate.
+
+## MIDI (design note, not done)
+
+MIDI input and output go in a `midi` module of `rf-audio`, with one module
+per OS, like `device`:
+
+| OS | API |
+|---|---|
+| Linux | the ALSA sequencer (`snd_seq_*` from libasound, through the same `syslib!` table) |
+| macOS | CoreMIDI (`MIDIClientCreate`, `MIDIInputPortCreateWithProtocol`, `MIDISourceCreate`); public API only |
+| Windows | WinMM (`midiInOpen`, `midiOutShortMsg`) first, then Windows MIDI Services when it ships |
+
+- **Ports**: a list of ports and port change events, the same as the
+  device list.
+- **Messages**: a `MidiEvent { time: u64, data: [u8; 3] }` for short
+  messages, and a separate path for SysEx.
+- **Time**: each OS stamps incoming events with its own clock. A helper
+  maps that clock to engine frames, using the `host_time_ns` of the last
+  callback.
+- **Into the engine**: events go to the audio thread in a lock-free queue,
+  ordered by time. A track with a MIDI source (an instrument plugin later)
+  splits its block at each event's frame. This is the same splitting that
+  parameter events use already.
+- **Out of the engine**: events from the audio thread go out through
+  another queue to a MIDI thread that sends them, so the audio thread
+  never makes a system call.
+
+## CLAP plugin hosting (design note, a later milestone)
+
+CLAP is a C ABI with no SDK needed. The `clap.h` structs are written by
+hand, like the PipeWire and CoreAudio ones. The host would live in an
+optional crate (`rf-audio-clap`), so `rf-audio` stays lean.
+
+- **Loading**: open the `.clap` file (`dlopen`, `LoadLibraryW`, or the
+  bundle on macOS) and read `clap_entry`. Then call `init`, read the
+  factory, and list the plugin descriptors. A scanner process can do this
+  for unknown plugins, so a crashing plugin cannot take the app down.
+- **Threads**: CLAP's thread rules map onto ours:
+  - the main thread is the app's thread (`Mixer`);
+  - the audio thread is the `Processor`;
+  - `clap_host_thread_check` answers from a thread-local flag that the
+    processor sets.
+
+  `activate` (with the rate and the largest block) happens at compile
+  time on the app's thread; `start_processing` happens on the audio
+  thread at the first block.
+- **In the graph**: an insert node per plugin, in a list on each track and
+  bus, between the source and the fader. A plugin with latency reports it
+  (`clap_plugin_latency`); the compiler adds delay compensation buffers on
+  the other paths, so every path reaches each bus with the same delay.
+- **Parameters**: plugin parameters become `ParamState`s like ours. Their
+  events go to the plugin as `clap_event_param_value` and
+  `clap_event_param_mod`, with sample offsets inside the block. Automation
+  lanes work unchanged. Parameter changes from the plugin's UI come back
+  through a lock-free queue.
+- **Notes**: MIDI and note events go into the plugin's input event list,
+  from the MIDI queue above.
+- **State and UI**: save and load state (`clap_plugin_state`) on the main
+  thread. The plugin's window (`clap_plugin_gui`) is embedded in a
+  renderfi window with `rf-platform`'s native window handle, or floats.
+- **Safety**: the audio thread calls plugin code, so a slow plugin can
+  make a callback late. `EngineStats` shows the time per callback. Time
+  per plugin is a next step.
+
+## Next steps (after this milestone)
+
+1. Run the PipeWire, ALSA, WASAPI and CoreAudio hosts on real machines,
+   with a manual test list (devices plugged in and out, default changes,
+   exclusive mode, xruns under load).
+2. A transport: a timeline position separate from engine frames, tempo,
+   loops, and clips placed on the timeline. Lanes would then be in
+   timeline time.
+3. Inserts: built-in effects (EQ, compressor, delay, reverb for the
+   return) as nodes, then CLAP.
+4. Delay compensation in the compiler.
+5. Rendering in parallel: tracks of independent buses on worker threads
+   that join the IO workgroup on macOS, with a lock-free task graph.
+6. Recording: input to disk through a lock-free ring and a writer thread.
+7. Drift correction between an input and an output device.
+8. More than two channels in the mixer (surround buses).
+9. Dither (TPDF) for 16-bit output.
