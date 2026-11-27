@@ -300,12 +300,14 @@ A scriptable editor is one use case, not the product. The core supports it with:
   value changed.
 - A changed property restyles only what it can reach. Most properties
   (`left`, `width`, `text`, a widget's `value`) give a new style to their
-  node only. The whole subtree is restyled when the children can see the
-  change: a property they inherit (`color`, `font-size`), `class`, `id`,
-  `checked`, `disabled`, `pointer-events`, a property that a stylesheet
-  reads with `[attr]`, a new or removed child, a state change (`:hover`),
-  or a running animation. So moving or sizing a box with a thousand nodes
-  inside costs one style, not a thousand (`FrameStats::styled` counts them).
+  node only. A value the children inherit (`color`, `font-size`,
+  `pointer-events`) restyles the nodes below until one stops it. A change
+  that selectors see (`class`, `id`, `checked`, `disabled`, a property
+  that a stylesheet reads with `[attr]`, a new or removed child, a state
+  such as `:hover`) restyles the nodes a rule can see it from (2.5.2). So
+  moving or sizing a box with a thousand nodes inside costs one style,
+  not a thousand (`FrameStats::styled` counts them, `FrameStats::matched`
+  the ones whose selectors were matched again).
 - Press, release and click actions carry the modifier keys, like key and
   drag actions. `Ui::modifiers` gives them for wheel events. Function keys
   are `Key::F(n)`.
@@ -822,14 +824,14 @@ change, not the size of the tree. The three passes:
 1. **Styles.** rf-core lists the nodes that changed (`Tree::changed`,
    with their dirty bits) and the ones that left the tree
    (`Tree::detached`); nothing walks the whole tree. A changed node gets
-   a new style, and its subtree too when the change can reach it (see
-   2.4.2). Two things keep one style cheap:
+   a new style, and so do the nodes the change can reach (see 2.4.2 and
+   2.5.2). Two things keep one style cheap:
    - The style starts as the defaults of the node's type (made once per
      type) and only the values the stylesheets and the node declare are
      applied on top (`rf_core::style::compute_layered`).
    - The cascade's result is kept per node. A change that no selector can
-     see (a `text`, a `color`, a `left`: the dirty bit `SELECTORS` is not
-     set) reuses it: no selector matching, no value conversion. A new
+     see (a `text`, a `color`, a `left`) reuses it: no selector matching,
+     no value conversion. A new
      window size restyles everything only if it changes what an `@media`
      rule says (`StyleIndex::media_state`).
 2. **Layout** (`rf_layout::compute_layout_cached`). rf-layout keeps, per
@@ -903,6 +905,143 @@ this work; `style_bench`, the rf-timeline `timeline` example, the vterm
 Typing in the big textarea is the text field's own work (finding the
 changed paragraphs), not layout. The terminal's typing frame now spends
 most of its 0.28 ms of UI time in the display list (0.25 ms).
+
+### 2.5.2 Restyling big trees, and memory per node
+
+The style pass must scale to 50,000 nodes and 2,000 rules. Four parts do
+that work.
+
+**Invalidation sets** (`rf-markup/src/invalidation.rs`, as in Blink and
+WebKit). When the rules are indexed, the index notes where each class,
+id, attribute and state appears in the selectors. A change then restyles
+only what a rule can see it from:
+
+| Where the feature is | What a change restyles |
+|---|---|
+| In the subject (the last compound) | The node itself |
+| Left of a space or `>` | The nodes below that can match: only those with the subject's id, class, tag or attribute (`Targets`), only as deep as the `>` reach |
+| Left of `+` or `~` | The siblings after the node |
+| Inside `:nth-child(... of S)` | Every sibling |
+| Inside `:has()` | The nodes above (and before, with `+` or `~` inside) whose `:has()` compound fits. A bounded walk up the tree finds them |
+| `:first-child`, `:last-child` (a child list changed) | The children that became or stopped being first or last. Each node keeps that bit from its last style |
+| `:nth-child()`, the `-of-type` forms (a child list changed) | All children |
+| `:empty` (a child list changed) | The parent |
+
+Features inside `:is()`, `:where()` and `:not()` count for the compound
+around them. Some rules are not followed closely: rules with `::before`,
+`::after` or `::part()`, and nested selectors that the analysis does not
+follow. A change seen by such a rule restyles the node, its subtree and
+the siblings after it. So correctness never depends on the analysis being
+precise. A state change also checks the rest of the compound: for a node
+that is not a `.btn`, `.btn:hover` restyles nothing. A state that no rule
+can react to costs no update at all.
+
+The tree tells the frame what changed. `Context::set` logs the old value
+of every property that selectors read (`Tree::selector_changes`, dirty
+bit `ATTRS`). A child list change marks the parent `CHILDREN` and the
+moved child `SELECTORS`. The ancestors of the moved child changed, so it
+and its subtree are matched again. The frame turns the class lists into
+the classes that were added or taken away.
+
+**The walk.** The marked nodes are styled parents first. A node whose
+inherited values (text style, variables, cursor, pointer flags, `inert`)
+stay the same stops the walk. Its children keep their styles, unless
+they are marked themselves. Before, a class change restyled the whole
+subtree.
+
+**The ancestor filter** (`AncestorFilter`) is a counting bloom filter
+(4 KB) of the tags, ids and classes above the node that is styled. Each
+selector keeps up to four names that an ancestor must have. If one of
+them is not above the node, the filter rejects the selector at once,
+with no walk up the tree. Consecutive walks of siblings keep the ancestors
+they share.
+
+**Sharing.** Nodes of one type that match the same rules under the same
+parent variables share one sheet (the converted values, `Arc<Sheet>`).
+Nodes with the same type and sheet share one `ComputedStyle`
+(`NodeLayout::style` is an `Arc`). A restyle of a node with a style of
+its own changes it in place.
+
+Measured with `cargo run --release -p renderfi --example selector_bench`.
+The tree has 51,026 nodes and 2,003 rules of every kind. Each cell gives
+the style time and the number of nodes whose selectors were matched
+again. "Before" is the engine without this work.
+
+| Step | Before | After |
+|---|---|---|
+| First update (style part) | 626 ms | 50 ms |
+| A class on a row (51 nodes) | 601 us, 51 matched | 34 us, 30 matched |
+| A class on a panel (2,041 nodes) | 24.6 ms, 2,041 | 1.3 ms, 800 |
+| A class on the root (all nodes), used by `.hot .label` and the like | 645 ms, 51,026 | 54 ms, 20,000 |
+| A class that no rule uses, on the root | 580 ms, 51,026 | 1 us, 0 |
+| An attribute on a row | 13.7 ms, 1,325 | 25 us, 11 |
+| Hover over another cell | 837 us, 73 | 73 us, 6 |
+| Focus another cell | 107 us, 10 | 7 us, 0 |
+| Insert a row (51 nodes) in a panel | 31.2 ms, 3,086 | 0.26 ms, 51 |
+| Remove a row | 30.8 ms, 3,035 | 12 us, 0 |
+
+The first update is faster mostly because of the ancestor filter (most
+descendant selectors fail at once) and the shared sheets.
+
+**Memory per node**, counted by the allocator (`tests/memory.rs`, which
+also holds the budgets):
+
+| Node | Before | After |
+|---|---|---|
+| Plain box with a class | 1,516 bytes | 376 bytes |
+| Text node | 1,540 bytes | 640 bytes |
+| Checkbox (rf-widgets) | 1,364 bytes | 344 bytes |
+
+Where the bytes went:
+
+- The `ComputedStyle` (496 bytes) is shared by `Arc` (see above).
+- The fields that few nodes use (image, icon, scroll bar look, rich text
+  spans, boxes in text, a widget's clip) are one boxed `Option` in
+  `NodeLayout`. A `NodeLayout` went from 728 to 112 bytes.
+- The grid container properties are boxed in `rf_layout::Style`
+  (`Style::grid`).
+- The layout cache keeps the measured sizes of a node in a shared list,
+  not in four slots per node. A slot went from 380 to 76 bytes. The
+  constraints of the last layout are kept only in its key.
+- A leaf with no content of its own (a plain box, see
+  `LayoutTree::has_content`) is not measured through the cache at all.
+  Its size is a few sums.
+- Nodes with the same `class` share one string. The first property of a
+  node takes the room of one property. The log of selector changes gives
+  its memory back after each frame.
+
+Not done on purpose: sharing the style groups one by one (text, paint,
+grid). One `Arc` for the whole style costs one pointer read on the hot
+paths. Nodes that match the same rules nearly always have the same whole
+style.
+
+**Node ids in blocks.** A thread that builds transactions takes node ids
+from a block of 64 that it reserved (`Transaction::create`). So worker
+loops do not lock the allocator for each node. The ids are the usual
+generational handles: a handle of a destroyed node is stale, as before.
+When the thread ends, the ids that it did not use are free again.
+
+Checked by tests:
+
+- `src/incremental_tests.rs`: random changes of classes, ids, attributes,
+  `checked`, `disabled`, hover and focus, and new, moved and destroyed
+  subtrees, under 160 random rules with every selector kind. The
+  incremental styles, boxes and pictures must equal a full restyle, bit
+  for bit.
+- `src/invalidation_tests.rs` and `rf-markup/tests/invalidation.rs`: each
+  kind of change, and the filter against matching without it.
+- `tests/memory.rs`: the budgets.
+
+The other benches did not get slower. These are medians of three runs,
+the merged master without this work in brackets:
+
+| Bench | With this work (master) |
+|---|---|
+| Modeler: hover, click, full restyle | 8.1 us (7.9), 71 us (73), 1.32 ms (1.31) |
+| Timeline: zoom, pan | 218 us (267), 143 us (166) |
+| Terminal with 3,201 nodes, all rows change | 3.10 ms (3.18) |
+| Tree view with template rows: scroll step | 205 us (251) |
+| Task grid: fling frame | 68 us (81) |
 
 ### 2.6 CSS: what we follow
 
@@ -1018,11 +1157,10 @@ renderfi.
 - **Selectors.** `+`, `~`, `:not()`, `:is()`, `:where()`, `:has()`,
   the `:nth-*` family, `:only-child`, `:empty`, attribute operators,
   `:focus-within`, `:focus-visible`, `:placeholder-shown`.
-  - Some selectors make a change in one node matter outside its subtree.
-    The index records which kinds exist (`StyleIndex::reach`); the frame
-    widens a restyle only then: the later siblings for `+` and `~`, all
-    siblings for `:nth-child(of S)`, and for `:has()` every ancestor that
-    fits the compound the `:has()` is written on, with its subtree.
+  - Some selectors make a change in one node matter outside its subtree:
+    the later siblings for `+` and `~`, all siblings for `:nth-child(of
+    S)`, the nodes above for `:has()`. The invalidation sets (2.5.2) know
+    them, so the restyle reaches those nodes only where a rule needs it.
   - `:has()` is the costly one: write it on a narrow compound
     (`.card:has(...)`, not `*:has(...)`).
 - **`::before` and `::after`** are real child nodes (`pseudo-before`,
