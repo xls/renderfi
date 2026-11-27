@@ -30,6 +30,7 @@ mod sandbox;
 mod frame;
 mod input;
 mod layers;
+mod space3d;
 mod inspect;
 mod images;
 pub mod locale;
@@ -685,6 +686,24 @@ impl Ui {
         rf_render::invert(&self.node_to_screen(node)?)
     }
 
+    /// [`Ui::node_to_screen`] as a 3 x 3 matrix of the node's plane
+    /// (`rf_render::effect::Homography`): exact also when the node is
+    /// inside a 3D transform with perspective, where a 2D transform can
+    /// only be close. Map a point with `rf_render::effect::map_point3d`.
+    pub fn node_to_screen_3d(&self, node: NodeId) -> Option<rf_render::effect::Homography> {
+        self.frame.layout(node)?;
+        Some(self.frame.node_homography(&self.ctx, &self.input.scroll, node))
+    }
+
+    /// A window point (a pointer position) in the layout coordinates of
+    /// `node`: [`Ui::screen_to_node`] for one point, exact also under 3D
+    /// transforms. `None`: the node has no layout, it is squashed to
+    /// nothing, or the point is behind the eye.
+    pub fn screen_point_to_node(&self, node: NodeId, x: f32, y: f32) -> Option<(f32, f32)> {
+        self.frame.layout(node)?;
+        self.frame.point_to_node(&self.ctx, &self.input.scroll, node, x, y)
+    }
+
     /// Where the node's border box is on screen: scrolled and transformed
     /// (for a node that is turned, the upright box around it).
     pub fn screen_rect(&self, node: NodeId) -> Option<Rect> {
@@ -879,6 +898,8 @@ impl Default for Ui {
 mod incremental_tests;
 #[cfg(test)]
 mod layer_tests;
+#[cfg(test)]
+mod space3d_tests;
 #[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]

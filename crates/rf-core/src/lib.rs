@@ -8,6 +8,7 @@ pub mod context;
 pub mod effects;
 pub mod error;
 pub mod style;
+pub mod transform3d;
 pub mod tree;
 pub mod types;
 pub mod value;

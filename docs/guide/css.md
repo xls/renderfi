@@ -138,8 +138,12 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `url(name)`, or `none` | none |
 | `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
-| `transform` | up to four of `translate`, `translateX`, `translateY`, `rotate`, `scale`, `scaleX`, `scaleY`, or `none` (see [Transform](#transform)) | none |
-| `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
+| `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
+| `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage, then an optional z length | the center |
+| `perspective` | a length, or `none` (see [3D transforms](#3d-transforms)) | none |
+| `perspective-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
+| `transform-style` | `flat`, `preserve-3d` | `flat` |
+| `backface-visibility` | `visible`, `hidden` | `visible` |
 
 ### Text
 
@@ -456,11 +460,15 @@ The built-in fonts have no Arabic or Hebrew letters: add a font or turn on syste
 
 - `translate(x[, y])`, `translateX(x)`, `translateY(y)`: px, or `%` of the node's own size.
 - `rotate(angle)`: `deg`, `rad`, `turn` or `grad`. Positive turns clockwise.
+- `rotateZ(angle)` is the same as `rotate(angle)`.
 - `scale(s[, sy])`, `scaleX(s)`, `scaleY(s)`: plain numbers.
-- A list has up to four functions and reads as in CSS: `translate(10px, 0) rotate(45deg)` turns the node, then moves it.
+- `skew(ax[, ay])`, `skewX(a)`, `skewY(a)`: angles. The box leans.
+- `matrix(a, b, c, d, e, f)`: six numbers. A point goes to `x' = a x + c y + e`, `y' = b x + d y + f`.
+- The 3D functions are in [3D transforms](#3d-transforms).
+- A list has up to six functions and reads as in CSS: `translate(10px, 0) rotate(45deg)` turns the node, then moves it.
 - `transform-origin` is the point the node turns and scales around. Default: its center.
 
-Not supported: `matrix`, `skew` and all 3D functions (a warning, and no transform).
+A function that does not exist gives a warning that lists the ones that do, and the node has no transform.
 
 `transform-origin` animates like `transform` (in `transition` and in `@keyframes`).
 
@@ -482,7 +490,88 @@ A transform your code changes in every frame (a node that follows the pointer) i
 .item { animation: slide-in 200ms ease-out }
 ```
 
-Transforms animate with `transition` and `@keyframes`. Two lists with the same functions in the same order blend smoothly, and so does any list with `none`. Lists with different functions switch at the end, so keep the same functions in both states.
+Transforms animate with `transition` and `@keyframes`, as in a browser.
+
+- Two lists with the same functions in the same order blend function by function. So does any list with `none`.
+- Functions of one family count as the same: `translate` with `translate3d`, `rotate` with `rotateZ`, `scale` with `scale3d`.
+- Lists with different functions become matrices. The matrices are taken apart into a move, a scale, a skew and a turn. These parts blend, and the turn takes the short way. A blend from `rotate(10deg)` to `scale(2)` is smooth.
+- A matrix that squashes the node flat, like `scale(0)`, has no parts. The value then switches half way.
+- One limit: lists with different functions switch at the end when one of them moves by a percentage. Use px there, or keep the same functions in both states.
+
+### 3D transforms
+
+A node can turn and move in space. The picture is still flat: the node and everything in it is drawn as one plane, seen from in front of the window.
+
+```css
+.scene { perspective: 600px }
+.card { transform: rotateY(40deg) }
+.tilted { transform: perspective(600px) rotateX(20deg) }
+.lifted { transform: translateZ(40px) }
+```
+
+The functions:
+
+- `rotateX(angle)`, `rotateY(angle)`: a turn around the horizontal or the vertical axis.
+- `rotate3d(x, y, z, angle)`: a turn around any axis.
+- `translateZ(z)`, `translate3d(x, y, z)`: a move. Positive z is towards the eye. z is in px.
+- `scaleZ(s)`, `scale3d(x, y, z)`.
+- `perspective(d)`: the eye is `d` px in front of the node. Write it first in the list.
+- `matrix3d(...)`: 16 numbers, column by column.
+
+Without a perspective a turn only makes the node narrower. With one, the far side is smaller than the near side. There are two ways to set it:
+
+- `perspective: 600px` on the parent. All children share one eye, in front of the parent's `perspective-origin` (default: its center). Use this for several cards in one scene.
+- `perspective(600px)` in the node's own `transform`. The eye is in front of the node's own `transform-origin`.
+
+A smaller distance is a stronger perspective. `transform-origin` can have a third value, the z of the point the node turns around: `transform-origin: 50% 50% -50px`.
+
+**`backface-visibility: hidden`** hides a node while it shows its back. It is not drawn and takes no clicks. A card with two faces uses it on both faces:
+
+```css
+.scene { perspective: 800px }
+.card { transform-style: preserve-3d; transition: transform 400ms ease-in-out }
+.card.turned { transform: rotateY(180deg) }
+.face { position: absolute; left: 0; top: 0; width: 200; height: 120; backface-visibility: hidden }
+.face.back { transform: rotateY(180deg) }
+```
+
+**`transform-style`** says what happens to the children of a node in space.
+
+- `flat` (default): the children are drawn into the node's plane. A child that is turned in 3D looks turned, but it is a picture on the parent's plane.
+- `preserve-3d`: the children stay in the node's 3D space. A face moved by `translateZ(50px)` inside a cube that turns is in front of the cube's plane and turns with it. The children are painted from back to front.
+
+These make a `preserve-3d` node flat, as in a browser: `overflow` other than `visible`, `opacity` below 1, `filter`, `mix-blend-mode`, `mask-image`, `clip-path` and `will-change`.
+
+```css
+.scene { perspective: 600px }
+.cube { width: 100; height: 100; transform-style: preserve-3d; transform: rotateX(-20deg) rotateY(30deg) }
+.side { position: absolute; left: 0; top: 0; width: 100; height: 100 }
+.side.front { transform: translateZ(50px) }
+.side.back { transform: rotateY(180deg) translateZ(50px) }
+.side.right { transform: rotateY(90deg) translateZ(50px) }
+.side.left { transform: rotateY(-90deg) translateZ(50px) }
+.side.top { transform: rotateX(90deg) translateZ(50px) }
+.side.bottom { transform: rotateX(-90deg) translateZ(50px) }
+```
+
+Animation works as for 2D transforms. `rotateY(0deg)` to `rotateY(180deg)` blends by the angle. Turns around different axes blend through matrices, along the shortest arc. `perspective`, `perspective-origin` and `transform-origin` animate too. `perspective` does not blend from or to `none`.
+
+```css
+@keyframes turn { from { transform: rotateY(0deg) } to { transform: rotateY(360deg) } }
+.coin { animation: turn 2s linear infinite; backface-visibility: visible }
+.door { transform-origin: left; transition: transform 300ms ease-out }
+.door.open { transform: perspective(800px) rotateY(-70deg) }
+```
+
+Hit testing follows the picture. A click goes to the node that is drawn at that point, a hidden back face lets it through, and the front child of a `preserve-3d` node wins. For a node in a perspective, `ui.node_to_screen(node)` is only close, because a 2D transform cannot hold a perspective. It is exact at the middle of the node's box. Exact values come from `ui.node_to_screen_3d(node)`, a 3 x 3 matrix, and from `ui.screen_point_to_node(node, x, y)` for a pointer position. `ui.screen_rect(node)` is the box around the four corners.
+
+Limits:
+
+- Text inside a 3D transform is drawn gray, not with LCD smoothing, and it is not hinted.
+- `preserve-3d` children are sorted by the depth of the middle of each box. Two planes that cross are not cut along the line where they meet. One of them is in front as a whole.
+- Only the direct children of a `preserve-3d` node are sorted, each with its whole subtree.
+- A node placed by a native widget (`place_clipped`) is flat.
+- `perspective` and `transform-style` do not work as the default of a custom node type. Set them in CSS or on the node.
 
 ### Effects
 
@@ -576,7 +665,7 @@ Things to know:
 
 `transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)` and `steps(n)`.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `filter`, `backdrop-filter`, `clip-path`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`.
 `px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`. A size that goes to `auto` is measured once, when the transition starts, with the end values of every transition that runs then: a body that slides open while its `padding` grows ends at its full height, without a jump.
 
 ```css
@@ -625,8 +714,7 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `visibility` | unknown property | `display: none` or `opacity: 0` |
 | `overflow: auto` | error | `scroll` |
 | `align-items: baseline`, `order`, `wrap-reverse` | error / unknown | not supported |
-| `transform: matrix(...)`, `skew(...)`, 3D functions | warning, no transform | `translate`, `rotate`, `scale` |
-| `filter`, `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
+| `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
 
 ```css bad
 .card { border: 1px solid #3a3d44; width: 2em; color: navy; margin: 0 auto; flex: 1; font-weight: 600; opacity: 50% }

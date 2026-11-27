@@ -219,9 +219,12 @@ fn transform_lists_parse_and_make_matrices() {
             TransformFn::Translate { x: 10.0, y: 0.0, x_percent: 0.0, y_percent: 50.0 },
             TransformFn::Rotate(90.0),
             TransformFn::Scale(2.0, 2.0),
-            TransformFn::Scale(1.0, 3.0)
+            TransformFn::Scale(1.0, 3.0),
+            TransformFn::None,
+            TransformFn::None
         ]
     );
+    assert!(!t.is_3d());
     assert!(TransformList::parse("none").unwrap().is_none());
     assert!(TransformList::parse("").unwrap().is_none());
     // the single-axis forms and the angle units
@@ -229,14 +232,49 @@ fn transform_lists_parse_and_make_matrices() {
     assert_eq!(t.0[0], TransformFn::Translate { x: 0.0, y: -4.0, x_percent: 0.0, y_percent: 0.0 });
     assert_eq!((t.0[1], t.0[2], t.0[3]), (TransformFn::Scale(0.5, 1.0), TransformFn::Rotate(90.0), TransformFn::None));
     assert!(matches!(TransformList::parse("rotate(3.14159265rad)").unwrap().0[0], TransformFn::Rotate(d) if (d - 180.0).abs() < 0.001));
-    // what is not supported says so
-    for bad in ["matrix(1, 0, 0, 1, 0, 0)", "skewX(10deg)", "rotate3d(1, 0, 0, 45deg)", "translateZ(4px)", "perspective(100px)"] {
-        let e = TransformList::parse(bad).unwrap_err();
-        assert!(e.contains("not supported"), "{e}");
-    }
-    for bad in ["rotate(10deg, 2)", "scale()", "translate(auto)", "rotate", "scale(a)", "rotate(1) rotate(2) rotate(3) rotate(4) rotate(5)"] {
+    // a function that does not exist says which ones do
+    let e = TransformList::parse("turn(10deg)").unwrap_err();
+    assert!(e.contains("'turn' is not one of translate,") && e.contains("matrix3d"), "{e}");
+    for bad in [
+        "rotate(10deg, 2)",
+        "scale()",
+        "translate(auto)",
+        "rotate",
+        "scale(a)",
+        "rotate(1) rotate(2) rotate(3) rotate(4) rotate(5) rotate(6) rotate(7)",
+        "matrix(1, 0, 0, 1, 0)",
+        "matrix3d(1, 0, 0, 1, 0, 0)",
+        "translateZ(50%)",
+        "translate3d(1px, 2px)",
+        "rotate3d(1, 0, 0)",
+        "perspective(-10px)",
+        "skew(10px)",
+    ] {
         assert!(TransformList::parse(bad).is_err(), "{bad}");
     }
+    // skew and matrix
+    let t = TransformList::parse("skew(10deg, 20deg) skewX(0.5turn) skewY(5deg) matrix(1, 2, 3, 4, 5, 6)").unwrap();
+    assert_eq!((t.0[0], t.0[1], t.0[2], t.0[3]), (TransformFn::Skew(10.0, 20.0), TransformFn::Skew(180.0, 0.0), TransformFn::Skew(0.0, 5.0), TransformFn::Matrix([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])));
+    assert!(!t.is_3d());
+    // the 3D functions (a space before the bracket and none after a comma are fine)
+    let t = TransformList::parse("perspective(600px) translate3d(1px,50%,3px) translateZ(-4px) rotateX(10deg) rotateY(0.5turn) rotate3d(1, 1, 0, 45deg)").unwrap();
+    assert_eq!(
+        t.0,
+        [
+            TransformFn::Perspective(600.0),
+            TransformFn::Translate3d { x: 1.0, y: 0.0, x_percent: 0.0, y_percent: 50.0, z: 3.0 },
+            TransformFn::Translate3d { x: 0.0, y: 0.0, x_percent: 0.0, y_percent: 0.0, z: -4.0 },
+            TransformFn::Rotate3d { x: 1.0, y: 0.0, z: 0.0, degrees: 10.0 },
+            TransformFn::Rotate3d { x: 0.0, y: 1.0, z: 0.0, degrees: 180.0 },
+            TransformFn::Rotate3d { x: 1.0, y: 1.0, z: 0.0, degrees: 45.0 },
+        ]
+    );
+    assert!(t.is_3d());
+    let t = TransformList::parse("scaleZ(2) scale3d(1, 2, 3) rotateZ(30deg) perspective(none)").unwrap();
+    assert_eq!((t.0[0], t.0[1], t.0[2], t.0[3]), (TransformFn::Scale3d(1.0, 1.0, 2.0), TransformFn::Scale3d(1.0, 2.0, 3.0), TransformFn::Rotate(30.0), TransformFn::Perspective(0.0)));
+    // a matrix3d that stays in the plane is a 2D matrix
+    assert_eq!(TransformList::parse("matrix3d(1, 2, 0, 0, 3, 4, 0, 0, 0, 0, 1, 0, 5, 6, 0, 1)").unwrap().0[0], TransformFn::Matrix([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]));
+    assert!(matches!(TransformList::parse("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.01, 0, 0, 0, 1)").unwrap().0[0], TransformFn::Matrix3d(m) if m[11] == -0.01));
 
     // matrices: a 100 x 40 box at (10, 20); the default origin is its center (60, 40)
     let rect = [10.0, 20.0, 100.0, 40.0];
@@ -254,9 +292,35 @@ fn transform_lists_parse_and_make_matrices() {
     // as in CSS: the last function applies to the node first
     assert_eq!(at("translate(100px, 0) rotate(90deg)", "", 110.0, 40.0), (160.0, 90.0));
     assert_eq!(at("rotate(90deg) translate(100px, 0)", "", 110.0, 40.0), (60.0, 190.0));
-    assert!(TransformOrigin::parse("left top 4px").is_err(), "no z");
+    // skew and matrix in the plane
+    assert_eq!(at("skewX(45deg)", "top left", 10.0, 60.0), (50.0, 60.0), "the bottom moves right by its distance from the origin");
+    assert_eq!(at("matrix(2, 0, 0, 3, 5, 7)", "top left", 20.0, 30.0), (35.0, 57.0));
+    assert_eq!(TransformOrigin::parse("left top 4px").unwrap(), TransformOrigin { x: 0.0, y: 0.0, x_percent: 0.0, y_percent: 0.0, z: 4.0 });
+    assert!(TransformOrigin::parse("left top 4%").is_err(), "z is a length");
+    assert!(TransformOrigin::parse_as("perspective-origin", "left top 4px", false).unwrap_err().starts_with("perspective-origin: "));
     assert!(TransformOrigin::parse("left right").is_err());
-    assert_eq!(TransformOrigin::parse("top right").unwrap(), TransformOrigin { x: 0.0, y: 0.0, x_percent: 100.0, y_percent: 0.0 });
+    assert_eq!(TransformOrigin::parse("top right").unwrap(), TransformOrigin { x: 0.0, y: 0.0, x_percent: 100.0, y_percent: 0.0, z: 0.0 });
+
+    // 3D matrices: the same box. A quarter turn around y squashes it to a
+    // line at the center; a point moved towards the eye grows with perspective
+    let at3 = |list: &str, origin: &str, x: f32, y: f32| {
+        let m = TransformList::parse(list).unwrap().matrix3d(&TransformOrigin::parse(origin).unwrap(), rect);
+        let w = m[3] * x + m[7] * y + m[15];
+        (((m[0] * x + m[4] * y + m[12]) / w).round(), ((m[1] * x + m[5] * y + m[13]) / w).round())
+    };
+    assert_eq!(at3("rotateY(90deg)", "", 110.0, 40.0), (60.0, 40.0));
+    assert_eq!(at3("rotateY(180deg)", "", 110.0, 40.0), (10.0, 40.0), "half a turn mirrors it");
+    assert_eq!(at3("rotateX(180deg)", "", 60.0, 20.0), (60.0, 60.0));
+    assert_eq!(at3("perspective(100px) translateZ(50px)", "", 110.0, 40.0), (160.0, 40.0), "half way to the eye: twice as large");
+    assert_eq!(at3("perspective(100px) translateZ(50px)", "top left", 110.0, 60.0), (210.0, 100.0));
+    assert_eq!(at3("translate3d(10px, 50%, 0)", "", 10.0, 20.0), (20.0, 40.0));
+    assert_eq!(at3("scale3d(2, 2, 5)", "", 10.0, 20.0), (-40.0, 0.0));
+    // the z of the origin: turning around a line behind the box moves it sideways
+    assert_eq!(at3("rotateY(90deg)", "50% 50% -50px", 60.0, 40.0), (110.0, 40.0));
+    // a list without 3D gives the same through both ways
+    let list = TransformList::parse("translate(10px, 20%) rotate(30deg) skew(10deg) scale(2, 3)").unwrap();
+    let (m, m4) = (list.matrix(&TransformOrigin::CENTER, rect), list.matrix3d(&TransformOrigin::CENTER, rect));
+    assert!(crate::transform3d::affine_part(&m4).iter().zip(&m).all(|(a, b)| (a - b).abs() < 1e-3) && crate::transform3d::is_2d(&m4));
 
     // mixing: same functions blend one by one, `none` counts as "nothing yet"
     let a = TransformList::parse("rotate(-90deg)").unwrap();
@@ -264,7 +328,87 @@ fn transform_lists_parse_and_make_matrices() {
     let b = TransformList::parse("translate(10px, 0) scale(2)").unwrap();
     let half = TransformList::default().mix(&b, 0.5).unwrap();
     assert_eq!((half.0[0], half.0[1]), (TransformFn::Translate { x: 5.0, y: 0.0, x_percent: 0.0, y_percent: 0.0 }, TransformFn::Scale(1.5, 1.5)));
-    assert_eq!(a.mix(&b, 0.5), None, "different functions do not blend");
+    // different functions: the matrices blend (a turn to a move and a scale)
+    let m = a.mix(&b, 0.5).unwrap();
+    let TransformFn::Matrix(m) = m.0[0] else { panic!("a matrix: {m:?}") };
+    let s = 1.5 * std::f32::consts::FRAC_1_SQRT_2;
+    assert!([s, -s, s, s, 5.0, 0.0].iter().zip(&m).all(|(x, y)| (x - y).abs() < 1e-4), "-45 degrees at scale 1.5, moved by 5: {m:?}");
+    // ... but not with a percentage: the matrix needs the node's size
+    assert_eq!(TransformList::parse("translate(50%, 0)").unwrap().mix(&a, 0.5), None);
+
+    // 3D: the same axis blends by the angle, half a turn around y is a quarter turn half way
+    let parse = |s: &str| TransformList::parse(s).unwrap();
+    assert_eq!(parse("rotateY(0deg)").mix(&parse("rotateY(180deg)"), 0.5).unwrap().0[0], TransformFn::Rotate3d { x: 0.0, y: 1.0, z: 0.0, degrees: 90.0 });
+    assert_eq!(TransformList::default().mix(&parse("rotateX(90deg) translateZ(10px)"), 0.5).unwrap().0[..2], [TransformFn::Rotate3d { x: 1.0, y: 0.0, z: 0.0, degrees: 45.0 }, TransformFn::Translate3d { x: 0.0, y: 0.0, x_percent: 0.0, y_percent: 0.0, z: 5.0 }]);
+    // one family: translate with translate3d, rotate with rotate3d around z, scale with scale3d
+    assert_eq!(parse("translate(10px, 0)").mix(&parse("translate3d(0, 0, 8px)"), 0.5).unwrap().0[0], TransformFn::Translate3d { x: 5.0, y: 0.0, x_percent: 0.0, y_percent: 0.0, z: 4.0 });
+    assert_eq!(parse("rotate(10deg)").mix(&parse("rotate3d(0, 0, 2, 30deg)"), 0.5).unwrap().0[0], TransformFn::Rotate3d { x: 0.0, y: 0.0, z: 1.0, degrees: 20.0 });
+    assert_eq!(parse("scale(2)").mix(&parse("scaleZ(3)"), 0.5).unwrap().0[0], TransformFn::Scale3d(1.5, 1.5, 2.0));
+    // no turn yet: the axis of the other side
+    assert_eq!(parse("rotateX(0deg)").mix(&parse("rotateY(90deg)"), 0.5).unwrap().0[0], TransformFn::Rotate3d { x: 0.0, y: 1.0, z: 0.0, degrees: 45.0 });
+    // perspective blends by 1 / d, also from none
+    assert_eq!(parse("perspective(100px)").mix(&parse("perspective(none)"), 0.5).unwrap().0[0], TransformFn::Perspective(200.0));
+    assert_eq!(parse("skewX(10deg)").mix(&parse("skew(30deg, 20deg)"), 0.5).unwrap().0[0], TransformFn::Skew(20.0, 10.0));
+    // different axes: by the matrices, along the arc. From a quarter turn
+    // around x to one around y the middle is a turn around (1, 1, 0)
+    let m = parse("rotateX(90deg)").mix(&parse("rotateY(90deg)"), 0.5).unwrap();
+    let TransformFn::Matrix3d(m) = m.0[0] else { panic!("a 3D matrix: {m:?}") };
+    let (qx, qy) = (crate::transform3d::rotate(1.0, 0.0, 0.0, 90.0), crate::transform3d::rotate(0.0, 1.0, 0.0, 90.0));
+    let direct = crate::transform3d::interpolate(&qx, &qy, 0.5).unwrap();
+    assert_eq!(m, direct);
+    assert!((m[0] - m[5]).abs() < 1e-4 && (m[2] + m[6]).abs() < 1e-4, "the same for x and y: {m:?}");
+    // a mismatch in 2D lists that are mixed with a 3D one becomes a 3D matrix; the ends are the lists
+    let (from, to) = (parse("scale(2) rotate(20deg)"), parse("rotateY(60deg)"));
+    let close = |l: &TransformList, want: &TransformList| l.local3d(0.0, 0.0).iter().zip(&want.local3d(0.0, 0.0)).all(|(a, b)| (a - b).abs() < 1e-4);
+    assert!(close(&from.mix(&to, 0.0).unwrap(), &from) && close(&from.mix(&to, 1.0).unwrap(), &to));
+    // a matrix that squashes all flat has no parts: the value switches half way
+    let flat = parse("scale(0) rotate(10deg)");
+    assert_eq!((flat.mix(&to, 0.4), flat.mix(&to, 0.6)), (Some(flat), Some(to)));
+    // matrix to matrix
+    assert_eq!(parse("matrix(1, 0, 0, 1, 0, 0)").mix(&parse("matrix(3, 0, 0, 3, 10, 0)"), 0.5).unwrap().0[0], TransformFn::Matrix([2.0, 0.0, 0.0, 2.0, 5.0, 0.0]));
+}
+
+#[test]
+fn the_3d_properties_are_part_of_the_computed_style() {
+    let mut ctx = Context::new();
+    let a = ctx.create("box").unwrap();
+    let style_of = |ctx: &Context| {
+        let mut warnings = Vec::new();
+        (style::compute_layered(ctx, a, &style::TextStyle::ROOT, &[], &mut warnings).paint.transform, warnings)
+    };
+    // a perspective alone makes a transform entry without functions
+    ctx.set(a, "perspective", "600px").unwrap();
+    ctx.set(a, "perspective-origin", "left 25%").unwrap();
+    let t = style_of(&ctx).0.expect("an entry");
+    assert!(t.list.is_none() && t.perspective == 600.0 && !t.preserve_3d && !t.backface_hidden);
+    assert_eq!((t.perspective_origin.x_percent, t.perspective_origin.y_percent), (0.0, 25.0));
+    // the eye is in front of the origin: a point there stays, others move away from it
+    let p = t.perspective_matrix([100.0, 100.0, 200.0, 80.0]).unwrap();
+    let at = |x: f32, y: f32, z: f32| {
+        let w = p[3] * x + p[7] * y + p[11] * z + p[15];
+        (((p[0] * x + p[4] * y + p[8] * z + p[12]) / w).round(), ((p[1] * x + p[5] * y + p[9] * z + p[13]) / w).round())
+    };
+    assert_eq!((at(100.0, 120.0, 300.0), at(200.0, 120.0, 300.0), at(200.0, 120.0, 0.0)), ((100.0, 120.0), (300.0, 120.0), (200.0, 120.0)));
+    ctx.set(a, "perspective", "none").unwrap();
+    assert!(style_of(&ctx).0.is_none());
+    ctx.set(a, "transform-style", "preserve-3d").unwrap();
+    assert!(style_of(&ctx).0.unwrap().preserve_3d);
+    ctx.set(a, "transform-style", "flat").unwrap();
+    ctx.set(a, "backface-visibility", "hidden").unwrap();
+    ctx.set(a, "transform", "rotateY(180deg)").unwrap();
+    ctx.set(a, "transform-origin", "left top 10px").unwrap();
+    let t = style_of(&ctx).0.unwrap();
+    assert!(t.backface_hidden && !t.preserve_3d && t.list.is_3d() && t.origin.z == 10.0);
+    // dropping the functions keeps the entry while a 3D property is set
+    let mut paint = style::compute(&ctx, a, &style::TextStyle::ROOT).paint;
+    paint.set_transform_list(style::TransformList::default());
+    assert!(paint.transform.as_ref().is_some_and(|t| t.list.is_none() && t.backface_hidden));
+    // values that cannot be read: a warning, and the value counts as not set
+    ctx.set(a, "perspective", "near").unwrap();
+    ctx.set(a, "perspective-origin", "left top 4px").unwrap();
+    let (t, warnings) = style_of(&ctx);
+    assert_eq!(t.unwrap().perspective, 0.0);
+    assert!(warnings.iter().any(|w| w == "perspective: 'near' is not none or a length") && warnings.iter().any(|w| w.starts_with("perspective-origin: 'left top 4px' is not one or two of")), "{warnings:?}");
 }
 
 #[test]
@@ -278,11 +422,11 @@ fn transform_is_part_of_the_computed_style() {
     assert_eq!(paint.transform_list().0[0], style::TransformFn::Rotate(45.0));
     assert_eq!(paint.transform.unwrap().origin.x_percent, 0.0);
     // a value that cannot be used is skipped with a warning
-    ctx.set(a, "transform", "skew(10deg)").unwrap();
+    ctx.set(a, "transform", "turn(10deg)").unwrap();
     let mut warnings = Vec::new();
     let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &[], &mut warnings);
     assert!(cs.paint.transform.is_none());
-    assert!(warnings.len() == 1 && warnings[0].contains("skew"), "{warnings:?}");
+    assert!(warnings.len() == 1 && warnings[0].contains("'turn' is not one of"), "{warnings:?}");
 }
 
 #[test]

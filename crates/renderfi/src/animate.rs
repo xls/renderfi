@@ -188,11 +188,13 @@ enum Val {
     C(u32),
     D(Dimension),
     E([f32; 4]),
-    T(TransformList),
-    /// A `transform-origin`: x and y in px, then x and y in percent. `None`
-    /// for a node without a transform: its origin is not known (the
-    /// computed style keeps an origin only next to a transform).
-    O(Option<[f32; 4]>),
+    /// (in a box: a list is far larger than the other values)
+    T(Box<TransformList>),
+    /// A `transform-origin` or `perspective-origin`: x and y in px, x and y
+    /// in percent, then z in px. `None` for a node without a transform: its
+    /// origin is not known (the computed style keeps an origin only next
+    /// to a transform). Also `None` for a `perspective` of `none`.
+    O(Option<[f32; 5]>),
     /// A `filter` or `backdrop-filter` list.
     Filter(FilterList),
     /// A `clip-path` (`None`: no shape).
@@ -207,7 +209,7 @@ impl Val {
 }
 
 fn origin_val(o: &TransformOrigin) -> Val {
-    Val::O(Some([o.x, o.y, o.x_percent, o.y_percent]))
+    Val::O(Some([o.x, o.y, o.x_percent, o.y_percent, o.z]))
 }
 
 fn lerp(a: &Val, b: &Val, t: f32) -> Val {
@@ -222,9 +224,9 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         }
         (Val::E(x), Val::E(y)) => Val::E([l(x[0], y[0]), l(x[1], y[1]), l(x[2], y[2]), l(x[3], y[3])]),
         // px and percent parts blend each on their own (like calc)
-        (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([l(x[0], y[0]), l(x[1], y[1]), l(x[2], y[2]), l(x[3], y[3])])),
+        (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([0, 1, 2, 3, 4].map(|i| l(x[i], y[i])))),
         // lists with different functions switch at the end too
-        (Val::T(x), Val::T(y)) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, Val::T),
+        (Val::T(x), Val::T(y)) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, |l| Val::T(Box::new(l))),
         // filter lists blend function by function; lists that do not match switch
         (Val::Filter(x), Val::Filter(y)) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, Val::Filter),
         // shapes of the same kind blend; others switch
@@ -288,14 +290,33 @@ static FIELDS: &[Field] = &[
     field!("color", C, text.color),
     field!("opacity", F, paint.opacity),
     field!("border-radius", F, paint.border_radius),
-    Field { name: "transform", get: |s| Val::T(s.paint.transform_list()), set: |s, v| if let Val::T(x) = v { s.paint.set_transform_list(x) } },
+    Field { name: "transform", get: |s| Val::T(Box::new(s.paint.transform_list())), set: |s, v| if let Val::T(x) = v { s.paint.set_transform_list(*x) } },
     // after `transform`: an origin is kept only next to a transform
     Field {
         name: "transform-origin",
         get: |s| s.paint.transform.as_ref().map_or(Val::O(None), |t| origin_val(&t.origin)),
         set: |s, v| {
-            if let (Val::O(Some([x, y, x_percent, y_percent])), Some(t)) = (v, &mut s.paint.transform) {
-                t.origin = TransformOrigin { x, y, x_percent, y_percent };
+            if let (Val::O(Some([x, y, x_percent, y_percent, z])), Some(t)) = (v, &mut s.paint.transform) {
+                t.origin = TransformOrigin { x, y, x_percent, y_percent, z };
+            }
+        },
+    },
+    // `none` has no distance: nothing to blend from or to
+    Field {
+        name: "perspective",
+        get: |s| s.paint.transform.as_ref().filter(|t| t.perspective > 0.0).map_or(Val::O(None), |t| Val::F(t.perspective)),
+        set: |s, v| {
+            if let (Val::F(d), Some(t)) = (v, &mut s.paint.transform) {
+                t.perspective = d.max(0.0);
+            }
+        },
+    },
+    Field {
+        name: "perspective-origin",
+        get: |s| s.paint.transform.as_ref().filter(|t| t.perspective > 0.0).map_or(Val::O(None), |t| origin_val(&t.perspective_origin)),
+        set: |s, v| {
+            if let (Val::O(Some([x, y, x_percent, y_percent, _])), Some(t)) = (v, &mut s.paint.transform) {
+                t.perspective_origin = TransformOrigin { x, y, x_percent, y_percent, z: 0.0 };
             }
         },
     },
@@ -469,7 +490,7 @@ fn parse_val(like: &Val, text: &str) -> Option<Val> {
         Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
         Val::D(_) => Val::D(rf_core::style::dimension(rf_core::Length::parse(t)?)),
         Val::E(_) => Val::E(rf_core::value::parse_edges(t)?),
-        Val::T(_) => Val::T(TransformList::parse(t).ok()?),
+        Val::T(_) => Val::T(Box::new(TransformList::parse(t).ok()?)),
         Val::O(_) => origin_val(&TransformOrigin::parse(t).ok()?),
         Val::Filter(_) => Val::Filter(FilterList::parse(t).ok()?),
         Val::Clip(_) => Val::Clip(ClipPath::parse(t).ok()?),

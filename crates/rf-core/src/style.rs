@@ -1,6 +1,7 @@
 //! Style resolution: reflected properties -> computed layout + paint style.
 //! Inherited properties (color, font-*) fall back to the parent's computed value.
 
+use crate::transform3d as m3;
 use crate::atom::Atom;
 use crate::builtin::atoms as a;
 use crate::context::Context;
@@ -191,18 +192,134 @@ pub enum TransformFn {
     /// Degrees, clockwise.
     Rotate(f32),
     Scale(f32, f32),
+    /// `skew(ax, ay)`: degrees.
+    Skew(f32, f32),
+    /// `matrix(a, b, c, d, e, f)`.
+    Matrix([f32; 6]),
+    /// `translate3d()`, `translateZ()`: like `Translate`, and `z` px towards the eye.
+    Translate3d { x: f32, y: f32, x_percent: f32, y_percent: f32, z: f32 },
+    /// `rotate3d(x, y, z, angle)`, `rotateX()`, `rotateY()`: degrees around the axis.
+    Rotate3d { x: f32, y: f32, z: f32, degrees: f32 },
+    /// `scale3d()`, `scaleZ()`.
+    Scale3d(f32, f32, f32),
+    /// `perspective(d)`: the eye is `d` px in front. 0 is `none`.
+    Perspective(f32),
+    /// `matrix3d()`: 16 numbers, column by column.
+    Matrix3d([f32; 16]),
 }
 
 impl TransformFn {
     /// This function, or for an unused slot the function of `other`'s kind
     /// that changes nothing.
     fn or_still_like(self, other: &TransformFn) -> TransformFn {
-        match (self, other) {
-            (TransformFn::None, TransformFn::Translate { .. }) => TransformFn::Translate { x: 0.0, y: 0.0, x_percent: 0.0, y_percent: 0.0 },
-            (TransformFn::None, TransformFn::Rotate(_)) => TransformFn::Rotate(0.0),
-            (TransformFn::None, TransformFn::Scale(..)) => TransformFn::Scale(1.0, 1.0),
-            _ => self,
+        if self != TransformFn::None {
+            return self;
         }
+        match other {
+            TransformFn::None => TransformFn::None,
+            TransformFn::Translate { .. } => TransformFn::Translate { x: 0.0, y: 0.0, x_percent: 0.0, y_percent: 0.0 },
+            TransformFn::Rotate(_) => TransformFn::Rotate(0.0),
+            TransformFn::Scale(..) => TransformFn::Scale(1.0, 1.0),
+            TransformFn::Skew(..) => TransformFn::Skew(0.0, 0.0),
+            TransformFn::Matrix(_) => TransformFn::Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+            TransformFn::Translate3d { .. } => TransformFn::Translate3d { x: 0.0, y: 0.0, x_percent: 0.0, y_percent: 0.0, z: 0.0 },
+            TransformFn::Rotate3d { x, y, z, .. } => TransformFn::Rotate3d { x: *x, y: *y, z: *z, degrees: 0.0 },
+            TransformFn::Scale3d(..) => TransformFn::Scale3d(1.0, 1.0, 1.0),
+            TransformFn::Perspective(_) => TransformFn::Perspective(0.0),
+            TransformFn::Matrix3d(_) => TransformFn::Matrix3d(m3::IDENTITY),
+        }
+    }
+
+    /// True for a function that can move things out of the plane.
+    pub fn is_3d(&self) -> bool {
+        matches!(self, TransformFn::Translate3d { .. } | TransformFn::Rotate3d { .. } | TransformFn::Scale3d(..) | TransformFn::Perspective(_) | TransformFn::Matrix3d(_))
+    }
+
+    /// The function as a 4x4 matrix for a border box `width x height`.
+    pub fn matrix3d(&self, width: f32, height: f32) -> m3::Mat4 {
+        match *self {
+            TransformFn::None => m3::IDENTITY,
+            TransformFn::Translate { x, y, x_percent, y_percent } => m3::translate(x + x_percent * width / 100.0, y + y_percent * height / 100.0, 0.0),
+            TransformFn::Translate3d { x, y, x_percent, y_percent, z } => m3::translate(x + x_percent * width / 100.0, y + y_percent * height / 100.0, z),
+            TransformFn::Rotate(degrees) => m3::rotate(0.0, 0.0, 1.0, degrees),
+            TransformFn::Rotate3d { x, y, z, degrees } => m3::rotate(x, y, z, degrees),
+            TransformFn::Scale(x, y) => m3::scale(x, y, 1.0),
+            TransformFn::Scale3d(x, y, z) => m3::scale(x, y, z),
+            TransformFn::Skew(ax, ay) => m3::skew(ax, ay),
+            TransformFn::Matrix(m) => m3::from_2d(&m),
+            TransformFn::Perspective(d) => m3::perspective(d),
+            TransformFn::Matrix3d(m) => m,
+        }
+    }
+
+    /// The same function with the 3D form of its kind (`translate` as
+    /// `translate3d`): how functions of one family are blended.
+    fn widened(self) -> TransformFn {
+        match self {
+            TransformFn::Translate { x, y, x_percent, y_percent } => TransformFn::Translate3d { x, y, x_percent, y_percent, z: 0.0 },
+            TransformFn::Rotate(degrees) => TransformFn::Rotate3d { x: 0.0, y: 0.0, z: 1.0, degrees },
+            TransformFn::Scale(x, y) => TransformFn::Scale3d(x, y, 1.0),
+            TransformFn::Matrix(m) => TransformFn::Matrix3d(m3::from_2d(&m)),
+            f => f,
+        }
+    }
+
+    /// The function between `self` and `to`, when both are of one family.
+    /// `Err(())`: the pair cannot be blended by its numbers.
+    fn mix(self, to: TransformFn, t: f32) -> Result<TransformFn, ()> {
+        let l = |a: f32, b: f32| a + (b - a) * t;
+        Ok(match (self, to) {
+            (TransformFn::None, TransformFn::None) => TransformFn::None,
+            (TransformFn::Translate { x, y, x_percent, y_percent }, TransformFn::Translate { x: x1, y: y1, x_percent: xp1, y_percent: yp1 }) => {
+                TransformFn::Translate { x: l(x, x1), y: l(y, y1), x_percent: l(x_percent, xp1), y_percent: l(y_percent, yp1) }
+            }
+            (TransformFn::Rotate(a), TransformFn::Rotate(b)) => TransformFn::Rotate(l(a, b)),
+            (TransformFn::Scale(x, y), TransformFn::Scale(x1, y1)) => TransformFn::Scale(l(x, x1), l(y, y1)),
+            (TransformFn::Skew(x, y), TransformFn::Skew(x1, y1)) => TransformFn::Skew(l(x, x1), l(y, y1)),
+            (TransformFn::Translate3d { x, y, x_percent, y_percent, z }, TransformFn::Translate3d { x: x1, y: y1, x_percent: xp1, y_percent: yp1, z: z1 }) => {
+                TransformFn::Translate3d { x: l(x, x1), y: l(y, y1), x_percent: l(x_percent, xp1), y_percent: l(y_percent, yp1), z: l(z, z1) }
+            }
+            (TransformFn::Scale3d(x, y, z), TransformFn::Scale3d(x1, y1, z1)) => TransformFn::Scale3d(l(x, x1), l(y, y1), l(z, z1)),
+            // by 1 / d, so `none` (the eye infinitely far) blends too
+            (TransformFn::Perspective(a), TransformFn::Perspective(b)) => {
+                let inverse = |d: f32| if d > 0.0 { 1.0 / d } else { 0.0 };
+                let k = l(inverse(a), inverse(b));
+                TransformFn::Perspective(if k > 0.0 { 1.0 / k } else { 0.0 })
+            }
+            (TransformFn::Rotate3d { x, y, z, degrees }, TransformFn::Rotate3d { x: x1, y: y1, z: z1, degrees: d1 }) => {
+                let unit = |x: f32, y: f32, z: f32| {
+                    let len = (x * x + y * y + z * z).sqrt();
+                    (len > 1e-6).then(|| [x / len, y / len, z / len])
+                };
+                match (unit(x, y, z), unit(x1, y1, z1)) {
+                    // the same axis: the angle blends
+                    (Some(a), Some(b)) if a.iter().zip(&b).all(|(p, q)| (p - q).abs() < 1e-4) => TransformFn::Rotate3d { x, y, z, degrees: l(degrees, d1) },
+                    // no turn on one side: the axis of the other
+                    (Some(_), _) if d1 == 0.0 => TransformFn::Rotate3d { x, y, z, degrees: l(degrees, 0.0) },
+                    (_, Some(_)) if degrees == 0.0 => TransformFn::Rotate3d { x: x1, y: y1, z: z1, degrees: l(0.0, d1) },
+                    (None, None) => self,
+                    _ => return Err(()),
+                }
+            }
+            (TransformFn::Matrix(a), TransformFn::Matrix(b)) => match m3::interpolate(&m3::from_2d(&a), &m3::from_2d(&b), t) {
+                Some(m) => TransformFn::Matrix(m3::affine_part(&m)),
+                None if t < 0.5 => self,
+                None => to,
+            },
+            (TransformFn::Matrix3d(a), TransformFn::Matrix3d(b)) => match m3::interpolate(&a, &b, t) {
+                Some(m) => TransformFn::Matrix3d(m),
+                None if t < 0.5 => self,
+                None => to,
+            },
+            (a, b) => {
+                // `translate` with `translate3d`, `rotate` with `rotateX`, ...
+                let (wa, wb) = (a.widened(), b.widened());
+                if std::mem::discriminant(&wa) != std::mem::discriminant(&wb) || (wa == a && wb == b) {
+                    return Err(());
+                }
+                return wa.mix(wb, t);
+            }
+        })
     }
 }
 
@@ -214,15 +331,27 @@ pub struct TransformList(pub [TransformFn; TransformList::MAX]);
 
 impl TransformList {
     /// The most functions one list can hold.
-    pub const MAX: usize = 4;
+    pub const MAX: usize = 6;
 
     pub fn is_none(&self) -> bool {
         self.0[0] == TransformFn::None
     }
 
-    /// `none`, or functions separated by spaces: `translate(x[, y])`,
-    /// `translateX(x)`, `translateY(y)` (px or %), `rotate(angle)` (deg, rad,
-    /// turn, grad), `scale(s[, sy])`, `scaleX(s)`, `scaleY(s)`.
+    /// True when a function of the list can move things out of the plane:
+    /// the node is drawn through a 4x4 matrix.
+    pub fn is_3d(&self) -> bool {
+        self.0.iter().any(TransformFn::is_3d)
+    }
+
+    /// `none`, or functions separated by spaces.
+    /// - 2D: `translate(x[, y])`, `translateX(x)`, `translateY(y)` (px or
+    ///   %), `rotate(angle)`, `rotateZ(angle)` (deg, rad, turn, grad),
+    ///   `scale(s[, sy])`, `scaleX(s)`, `scaleY(s)`, `skew(ax[, ay])`,
+    ///   `skewX(a)`, `skewY(a)`, `matrix(a, b, c, d, e, f)`.
+    /// - 3D: `translateZ(z)`, `translate3d(x, y, z)`, `rotateX(angle)`,
+    ///   `rotateY(angle)`, `rotate3d(x, y, z, angle)`, `scaleZ(s)`,
+    ///   `scale3d(x, y, z)`, `perspective(d | none)`, `matrix3d(16 numbers)`.
+    ///
     /// The error says what is wrong, for a warning.
     pub fn parse(s: &str) -> Result<TransformList, String> {
         let s = s.trim();
@@ -230,16 +359,20 @@ impl TransformList {
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
             return Ok(list);
         }
-        let functions = split_spaces(s);
+        let functions = split_functions(s);
         if functions.len() > Self::MAX {
             return Err(format!("transform: '{s}' has more than {} functions", Self::MAX));
         }
         for (slot, text) in list.0.iter_mut().zip(functions) {
             let (name, args) = text.strip_suffix(')').and_then(|t| t.split_once('(')).ok_or_else(|| format!("transform: '{text}' is not a function"))?;
+            let name = name.trim();
             let args: Vec<&str> = args.split(',').map(str::trim).collect();
             let bad = || format!("transform: wrong arguments in '{text}'");
             let length = |i: usize| args.get(i).map_or(Some((0.0, 0.0)), |a| px_percent(a)).ok_or_else(bad);
+            // a z distance: px only
+            let depth = |i: usize| px_percent(args[i]).filter(|(_, percent)| *percent == 0.0).map(|(px, _)| px).ok_or_else(bad);
             let number = |i: usize| args[i].parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(bad);
+            let angle = |i: usize| parse_angle(args[i]).ok_or_else(bad);
             let count = |range: std::ops::RangeInclusive<usize>| if range.contains(&args.len()) { Ok(()) } else { Err(bad()) };
             *slot = match name {
                 "translate" | "translateX" | "translateY" => {
@@ -248,9 +381,30 @@ impl TransformList {
                     let (x, y) = if name == "translateY" { (second, first) } else { (first, second) };
                     TransformFn::Translate { x: x.0, y: y.0, x_percent: x.1, y_percent: y.1 }
                 }
-                "rotate" => {
+                "translateZ" => {
                     count(1..=1)?;
-                    TransformFn::Rotate(parse_angle(args[0]).ok_or_else(bad)?)
+                    TransformFn::Translate3d { x: 0.0, y: 0.0, x_percent: 0.0, y_percent: 0.0, z: depth(0)? }
+                }
+                "translate3d" => {
+                    count(3..=3)?;
+                    let (x, y) = (length(0)?, length(1)?);
+                    TransformFn::Translate3d { x: x.0, y: y.0, x_percent: x.1, y_percent: y.1, z: depth(2)? }
+                }
+                "rotate" | "rotateZ" => {
+                    count(1..=1)?;
+                    TransformFn::Rotate(angle(0)?)
+                }
+                "rotateX" => {
+                    count(1..=1)?;
+                    TransformFn::Rotate3d { x: 1.0, y: 0.0, z: 0.0, degrees: angle(0)? }
+                }
+                "rotateY" => {
+                    count(1..=1)?;
+                    TransformFn::Rotate3d { x: 0.0, y: 1.0, z: 0.0, degrees: angle(0)? }
+                }
+                "rotate3d" => {
+                    count(4..=4)?;
+                    TransformFn::Rotate3d { x: number(0)?, y: number(1)?, z: number(2)?, degrees: angle(3)? }
                 }
                 "scale" => {
                     count(1..=2)?;
@@ -265,9 +419,50 @@ impl TransformList {
                     count(1..=1)?;
                     TransformFn::Scale(1.0, number(0)?)
                 }
+                "scaleZ" => {
+                    count(1..=1)?;
+                    TransformFn::Scale3d(1.0, 1.0, number(0)?)
+                }
+                "scale3d" => {
+                    count(3..=3)?;
+                    TransformFn::Scale3d(number(0)?, number(1)?, number(2)?)
+                }
+                "skew" => {
+                    count(1..=2)?;
+                    TransformFn::Skew(angle(0)?, if args.len() == 2 { angle(1)? } else { 0.0 })
+                }
+                "skewX" => {
+                    count(1..=1)?;
+                    TransformFn::Skew(angle(0)?, 0.0)
+                }
+                "skewY" => {
+                    count(1..=1)?;
+                    TransformFn::Skew(0.0, angle(0)?)
+                }
+                "perspective" => {
+                    count(1..=1)?;
+                    if args[0].eq_ignore_ascii_case("none") { TransformFn::Perspective(0.0) } else { TransformFn::Perspective(depth(0).ok().filter(|d| *d >= 0.0).ok_or_else(bad)?) }
+                }
+                "matrix" => {
+                    count(6..=6)?;
+                    let mut m = [0.0; 6];
+                    for (i, v) in m.iter_mut().enumerate() {
+                        *v = number(i)?;
+                    }
+                    TransformFn::Matrix(m)
+                }
+                "matrix3d" => {
+                    count(16..=16)?;
+                    let mut m = [0.0; 16];
+                    for (i, v) in m.iter_mut().enumerate() {
+                        *v = number(i)?;
+                    }
+                    // one that stays in the plane is a plain 2D matrix
+                    if m3::is_2d(&m) { TransformFn::Matrix(m3::affine_part(&m)) } else { TransformFn::Matrix3d(m) }
+                }
                 _ => {
                     return Err(format!(
-                        "transform: '{name}' is not supported (only translate, translateX, translateY, rotate, scale, scaleX, scaleY; no matrix, skew or 3D)"
+                        "transform: '{name}' is not one of translate, translateX, translateY, translateZ, translate3d, rotate, rotateX, rotateY, rotateZ, rotate3d, scale, scaleX, scaleY, scaleZ, scale3d, skew, skewX, skewY, perspective, matrix, matrix3d"
                     ));
                 }
             };
@@ -275,29 +470,74 @@ impl TransformList {
         Ok(list)
     }
 
-    /// The list between `self` (at `t` = 0) and `to` (at 1), function by
-    /// function. A missing function counts as one that does nothing, so
-    /// `none` animates to any list. `None` when a pair of functions differs
-    /// in kind: CSS would mix the matrices; callers here switch at the end.
+    /// True when a function moves by a percentage of the node's box.
+    fn has_percent(&self) -> bool {
+        self.0.iter().any(|f| matches!(f, TransformFn::Translate { x_percent, y_percent, .. } | TransformFn::Translate3d { x_percent, y_percent, .. } if *x_percent != 0.0 || *y_percent != 0.0))
+    }
+
+    /// The list between `self` (at `t` = 0) and `to` (at 1), as CSS blends
+    /// transforms.
+    /// - Function by function when each pair is of one kind (`translate`
+    ///   with `translate3d` counts, and so on). A missing function counts
+    ///   as one that does nothing, so `none` animates to any list.
+    /// - Otherwise both lists become matrices, and the matrices are
+    ///   blended by their parts (`transform3d::interpolate`). A matrix that
+    ///   squashes everything flat has no parts: the value switches half way.
+    /// - `None` when the lists differ in kind and one moves by a
+    ///   percentage: the matrix is not known without the node's size.
+    ///   Callers switch at the end.
     pub fn mix(&self, to: &TransformList, t: f32) -> Option<TransformList> {
-        let l = |a: f32, b: f32| a + (b - a) * t;
         let mut out = TransformList::default();
+        let mut matched = true;
         for (slot, pair) in out.0.iter_mut().zip(self.0.iter().zip(&to.0)) {
-            *slot = match (pair.0.or_still_like(pair.1), pair.1.or_still_like(pair.0)) {
-                (TransformFn::None, _) => TransformFn::None,
-                (TransformFn::Translate { x, y, x_percent, y_percent }, TransformFn::Translate { x: x1, y: y1, x_percent: xp1, y_percent: yp1 }) => {
-                    TransformFn::Translate { x: l(x, x1), y: l(y, y1), x_percent: l(x_percent, xp1), y_percent: l(y_percent, yp1) }
+            match pair.0.or_still_like(pair.1).mix(pair.1.or_still_like(pair.0), t) {
+                Ok(f) => *slot = f,
+                Err(()) => {
+                    matched = false;
+                    break;
                 }
-                (TransformFn::Rotate(a), TransformFn::Rotate(b)) => TransformFn::Rotate(l(a, b)),
-                (TransformFn::Scale(x, y), TransformFn::Scale(x1, y1)) => TransformFn::Scale(l(x, x1), l(y, y1)),
-                _ => return None,
-            };
+            }
         }
+        if matched {
+            return Some(out);
+        }
+        if self.has_percent() || to.has_percent() {
+            return None;
+        }
+        let (a, b) = (self.local3d(0.0, 0.0), to.local3d(0.0, 0.0));
+        let mut out = TransformList::default();
+        out.0[0] = match m3::interpolate(&a, &b, t) {
+            Some(m) if m3::is_2d(&m) => TransformFn::Matrix(m3::affine_part(&m)),
+            Some(m) => TransformFn::Matrix3d(m),
+            None => return Some(if t < 0.5 { *self } else { *to }),
+        };
         Some(out)
     }
 
+    /// The functions multiplied, without the origin, for a border box
+    /// `width x height`.
+    pub fn local3d(&self, width: f32, height: f32) -> m3::Mat4 {
+        let mut m = m3::IDENTITY;
+        for f in &self.0 {
+            if *f == TransformFn::None {
+                break;
+            }
+            m = m3::mul(&m, &f.matrix3d(width, height));
+        }
+        m
+    }
+
+    /// The 4x4 matrix for a node with the border box `x, y, width, height`
+    /// (column by column, as CSS `matrix3d()`), around `origin`.
+    pub fn matrix3d(&self, origin: &TransformOrigin, rect: [f32; 4]) -> m3::Mat4 {
+        let [x, y, width, height] = rect;
+        let (ox, oy) = (x + origin.x + origin.x_percent * width / 100.0, y + origin.y + origin.y_percent * height / 100.0);
+        m3::mul(&m3::translate(ox, oy, origin.z), &m3::mul(&self.local3d(width, height), &m3::translate(-ox, -oy, -origin.z)))
+    }
+
     /// The matrix `a b c d e f` (x' = a x + c y + e, y' = b x + d y + f) for a
-    /// node with the border box `x, y, width, height`.
+    /// node with the border box `x, y, width, height`. For a list with 3D
+    /// functions this is only the 2D part of [`TransformList::matrix3d`].
     pub fn matrix(&self, origin: &TransformOrigin, rect: [f32; 4]) -> [f32; 6] {
         let [x, y, width, height] = rect;
         let (ox, oy) = (x + origin.x + origin.x_percent * width / 100.0, y + origin.y + origin.y_percent * height / 100.0);
@@ -307,6 +547,8 @@ impl TransformList {
             m[4] += m[0] * tx + m[2] * ty;
             m[5] += m[1] * tx + m[3] * ty;
         };
+        // `n` is applied first
+        let then = |m: &[f32; 6], n: &[f32; 6]| [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
         for f in self.0 {
             match f {
                 TransformFn::None => break,
@@ -316,11 +558,39 @@ impl TransformList {
                     m = [m[0] * cos + m[2] * sin, m[1] * cos + m[3] * sin, m[2] * cos - m[0] * sin, m[3] * cos - m[1] * sin, m[4], m[5]];
                 }
                 TransformFn::Scale(sx, sy) => m = [m[0] * sx, m[1] * sx, m[2] * sy, m[3] * sy, m[4], m[5]],
+                TransformFn::Skew(ax, ay) => m = then(&m, &[1.0, ay.to_radians().tan(), ax.to_radians().tan(), 1.0, 0.0, 0.0]),
+                TransformFn::Matrix(n) => m = then(&m, &n),
+                // a 3D function: the whole list through 4x4 matrices
+                _ => return m3::affine_part(&self.matrix3d(origin, rect)),
             }
         }
         translate(&mut m, -ox, -oy);
         m
     }
+}
+
+/// Split a `transform` value into its functions: each ends at the `)` that
+/// closes it, so a space before `(` or after a comma does no harm.
+fn split_functions(s: &str) -> Vec<&str> {
+    let (mut depth, mut start) = (0, 0);
+    let mut out = Vec::new();
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push(s[start..=i].trim());
+                    start = i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !s[start..].trim().is_empty() {
+        out.push(s[start..].trim());
+    }
+    out
 }
 
 /// `45deg`, `0.5turn`, `1.57rad`, `50grad`, or a plain number (degrees). Result in degrees.
@@ -333,13 +603,15 @@ pub(crate) fn parse_angle(s: &str) -> Option<f32> {
 }
 
 /// CSS `transform-origin`: the point a transform turns and scales around, as
-/// px plus a percentage of the border box, from its top left corner.
+/// px plus a percentage of the border box, from its top left corner, and a
+/// z in px. Also used for `perspective-origin` (z is 0 there).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransformOrigin {
     pub x: f32,
     pub y: f32,
     pub x_percent: f32,
     pub y_percent: f32,
+    pub z: f32,
 }
 
 impl Default for TransformOrigin {
@@ -349,15 +621,28 @@ impl Default for TransformOrigin {
 }
 
 impl TransformOrigin {
-    pub const CENTER: TransformOrigin = TransformOrigin { x: 0.0, y: 0.0, x_percent: 50.0, y_percent: 50.0 };
+    pub const CENTER: TransformOrigin = TransformOrigin { x: 0.0, y: 0.0, x_percent: 50.0, y_percent: 50.0, z: 0.0 };
 
     /// One or two of: `left`, `center`, `right`, `top`, `bottom`, a length or
-    /// a percentage. A missing value is `center`.
+    /// a percentage, then an optional z length. A missing value is `center`.
     pub fn parse(s: &str) -> Result<TransformOrigin, String> {
-        let bad = || format!("transform-origin: '{s}' is not one or two of left, center, right, top, bottom, a length or a percentage");
+        Self::parse_as("transform-origin", s, true)
+    }
+
+    /// `parse` for the property `name`. `with_z`: a third value (px) is allowed.
+    pub fn parse_as(name: &str, s: &str, with_z: bool) -> Result<TransformOrigin, String> {
+        let bad = || {
+            let z = if with_z { ", then an optional z length" } else { "" };
+            format!("{name}: '{s}' is not one or two of left, center, right, top, bottom, a length or a percentage{z}")
+        };
         let mut tokens = split_spaces(s.trim());
         if tokens.is_empty() {
             return Ok(TransformOrigin::CENTER);
+        }
+        let mut z = 0.0;
+        if tokens.len() == 3 && with_z {
+            z = px_percent(tokens[2]).filter(|(_, percent)| *percent == 0.0).ok_or_else(bad)?.0;
+            tokens.pop();
         }
         if tokens.len() > 2 {
             return Err(bad());
@@ -381,7 +666,7 @@ impl TransformOrigin {
             _ => px_percent(t),
         };
         let (x, y) = (value(tokens[0]).ok_or_else(bad)?, value(tokens[1]).ok_or_else(bad)?);
-        Ok(TransformOrigin { x: x.0, y: y.0, x_percent: x.1, y_percent: y.1 })
+        Ok(TransformOrigin { x: x.0, y: y.0, x_percent: x.1, y_percent: y.1, z })
     }
 }
 
@@ -404,18 +689,65 @@ pub struct PaintStyle {
     pub effects: Option<Box<NodeEffects>>,
 }
 
-/// The transform of one node: a list with at least one function, and the
-/// point it turns and scales around.
+/// The transform of one node: the function list and the point it turns and
+/// scales around, and the 3D properties of the node. A node has one when
+/// its list is not empty or one of the 3D properties is set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeTransform {
     pub list: TransformList,
     pub origin: TransformOrigin,
+    /// CSS `perspective`: the distance of the eye for the node's children.
+    /// 0 = none.
+    pub perspective: f32,
+    /// CSS `perspective-origin`: where the eye looks at, in the border box.
+    pub perspective_origin: TransformOrigin,
+    /// CSS `transform-style: preserve-3d`: the children stay in the node's
+    /// 3D space and are not flattened into its plane.
+    pub preserve_3d: bool,
+    /// CSS `backface-visibility: hidden`: nothing is drawn while the node
+    /// shows its back.
+    pub backface_hidden: bool,
+}
+
+impl Default for NodeTransform {
+    fn default() -> Self {
+        NodeTransform { list: TransformList::default(), origin: TransformOrigin::CENTER, perspective: 0.0, perspective_origin: TransformOrigin::CENTER, preserve_3d: false, backface_hidden: false }
+    }
 }
 
 impl NodeTransform {
+    /// A transform with these functions around the center, and nothing else.
+    pub fn of(list: TransformList) -> NodeTransform {
+        NodeTransform { list, ..NodeTransform::default() }
+    }
+
+    /// Nothing is set: the node needs no `NodeTransform`.
+    pub fn is_none(&self) -> bool {
+        self.list.is_none() && self.perspective <= 0.0 && !self.preserve_3d && !self.backface_hidden
+    }
+
     /// The matrix for a node with the border box `x, y, width, height` (see [`TransformList::matrix`]).
     pub fn matrix(&self, rect: [f32; 4]) -> [f32; 6] {
         self.list.matrix(&self.origin, rect)
+    }
+
+    /// The 4x4 matrix for a node with the border box `x, y, width, height`
+    /// (see [`TransformList::matrix3d`]).
+    pub fn matrix3d(&self, rect: [f32; 4]) -> m3::Mat4 {
+        self.list.matrix3d(&self.origin, rect)
+    }
+
+    /// The matrix of the node's `perspective` for its children: the eye is
+    /// in front of `perspective-origin`. `rect` is the node's border box in
+    /// the children's coordinates. `None` without a perspective.
+    pub fn perspective_matrix(&self, rect: [f32; 4]) -> Option<m3::Mat4> {
+        if self.perspective <= 0.0 {
+            return None;
+        }
+        let [x, y, width, height] = rect;
+        let o = &self.perspective_origin;
+        let (ox, oy) = (x + o.x + o.x_percent * width / 100.0, y + o.y + o.y_percent * height / 100.0);
+        Some(m3::mul(&m3::translate(ox, oy, 0.0), &m3::mul(&m3::perspective(self.perspective), &m3::translate(-ox, -oy, 0.0))))
     }
 }
 
@@ -460,9 +792,14 @@ impl PaintStyle {
     /// list removes the transform; a first one starts around the center.
     pub fn set_transform_list(&mut self, list: TransformList) {
         match &mut self.transform {
-            _ if list.is_none() => self.transform = None,
-            Some(t) => t.list = list,
-            None => self.transform = Some(Box::new(NodeTransform { list, origin: TransformOrigin::CENTER })),
+            Some(t) => {
+                t.list = list;
+                if t.is_none() {
+                    self.transform = None;
+                }
+            }
+            None if list.is_none() => {}
+            None => self.transform = Some(Box::new(NodeTransform::of(list))),
         }
     }
 }
@@ -716,7 +1053,7 @@ impl StyleBase {
                 // a placement counts only when the node or the sheet sets it;
                 // a transform also when a derived type declares one
                 a::GRID_COLUMN | a::GRID_ROW => {}
-                a::TRANSFORM | a::TRANSFORM_ORIGIN if !declared => {}
+                a::TRANSFORM | a::TRANSFORM_ORIGIN | a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY if !declared => {}
                 _ => apply(ctx, &mut style, &mut late, p.name, &p.default),
             }
         }
@@ -733,6 +1070,12 @@ struct Late<'v> {
     /// The logical margins and paddings that are set (nearly no node has
     /// one). Which side they are is known when the direction is.
     logical: Option<Box<Logical>>,
+    /// The 3D properties that are set (`perspective`, `transform-style`,
+    /// ...): nearly no node has one. The list and the origin are read at
+    /// the end.
+    space: Option<Box<NodeTransform>>,
+    /// Warnings of `space` values that could not be read.
+    space_warnings: Vec<String>,
     /// The effect properties that are set (`filter`, `clip-path`, ...).
     effects: Option<Vec<(Atom, &'v Value)>>,
     /// See `StyleBase::own`.
@@ -896,6 +1239,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
         }
         a::TRANSFORM => late.transform = Some(value),
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
+        a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY => space_property(late, name, value),
         // effects: text values, read in `finish` (nearly never set)
         name if is_effect(name) => {
             if late.own.contains(&name) {
@@ -1011,7 +1355,8 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
 
 /// What depends on several values: grid properties count on a grid only,
 /// the box clips when it does not show its overflow, and the transform.
-fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
+fn finish(cs: &mut ComputedStyle, mut late: Late, warnings: &mut Vec<String>) {
+    warnings.append(&mut late.space_warnings);
     let s = &mut cs.layout;
     // the layout mirrors with the text direction, and the logical sides
     // become real ones
@@ -1030,8 +1375,43 @@ fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
     cs.paint.clip = s.overflow != L::Overflow::Visible;
     // nearly no node has a transform; the origin only matters with one
     let list: TransformList = parsed(late.transform.cloned(), TransformList::parse, warnings);
-    cs.paint.transform = (!list.is_none()).then(|| Box::new(NodeTransform { list, origin: transform_origin(late.origin.cloned(), warnings) }));
+    let mut transform = late.space.map_or_else(NodeTransform::default, |s| *s);
+    transform.list = list;
+    if !transform.is_none() {
+        transform.origin = transform_origin(late.origin.cloned(), warnings);
+        cs.paint.transform = Some(Box::new(transform));
+    }
     cs.paint.effects = late.effects.and_then(|set| effects(&set, warnings));
+}
+
+/// One of the 3D properties (`perspective`, `perspective-origin`,
+/// `transform-style`, `backface-visibility`). Kept out of `apply`: nearly
+/// no node sets one.
+#[cold]
+fn space_property(late: &mut Late, name: Atom, value: &Value) {
+    let text = value.as_str().unwrap_or_default().trim();
+    let space = late.space.get_or_insert_default();
+    match name {
+        a::PERSPECTIVE => match parse_perspective(text) {
+            Ok(d) => space.perspective = d,
+            Err(e) => late.space_warnings.push(e),
+        },
+        a::PERSPECTIVE_ORIGIN => match TransformOrigin::parse_as("perspective-origin", text, false) {
+            Ok(o) => space.perspective_origin = o,
+            Err(e) => late.space_warnings.push(e),
+        },
+        a::TRANSFORM_STYLE => space.preserve_3d = matches!(value, Value::Atom(x) if *x == a::PRESERVE_3D),
+        a::BACKFACE_VISIBILITY => space.backface_hidden = matches!(value, Value::Atom(x) if *x == a::HIDDEN),
+        _ => {}
+    }
+}
+
+/// CSS `perspective`: `none` (0) or a length in px.
+pub fn parse_perspective(text: &str) -> Result<f32, String> {
+    if text.is_empty() || text.eq_ignore_ascii_case("none") {
+        return Ok(0.0);
+    }
+    px_percent(text).filter(|(px, percent)| *percent == 0.0 && *px >= 0.0).map(|(px, _)| px).ok_or_else(|| format!("perspective: '{text}' is not none or a length"))
 }
 
 /// The effects from the property values that are set. A value that cannot

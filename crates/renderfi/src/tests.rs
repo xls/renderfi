@@ -2035,7 +2035,9 @@ fn transform_transitions_and_keyframes() {
     assert_eq!(first(&ui, arrow), TransformFn::Rotate(-45.0));
     assert!(ui.layout(arrow).unwrap().transform_animating);
     assert!(!ui.stats().relayout, "animating a transform never lays out");
-    assert_eq!(first(&ui, jump), TransformFn::Rotate(10.0), "different functions: no blend, the old value until the end");
+    // different functions: the matrices blend (half way from 10 degrees to a scale of 2)
+    let (sin, cos) = 5.0f32.to_radians().sin_cos();
+    assert!(matches!(first(&ui, jump), TransformFn::Matrix(m) if (m[0] - 1.5 * cos).abs() < 1e-3 && (m[1] - 1.5 * sin).abs() < 1e-3), "{:?}", first(&ui, jump));
     let moving = transforms(&mut ui);
     assert!(moving.iter().filter(|t| t.1).count() >= 2, "the arrow and the spinner are marked as animating: {moving:?}");
     at(&mut ui, 1.2);
@@ -2063,18 +2065,18 @@ fn transform_transitions_and_keyframes() {
 #[test]
 fn unsupported_transforms_warn() {
     let mut ui = Ui::with_threads(1);
-    ui.set_stylesheet("t", ".a { transform: matrix(1, 0, 0, 1, 0, 0) } .b { transform: rotateX(45deg) } .c { transform-origin: 1px 2px 3px; transform: scale(2) }").unwrap();
+    ui.set_stylesheet("t", ".a { transform: turn(1) } .b { transform: rotateX(45deg, 2) } .c { transform-origin: 1px 2px 3%; transform: scale(2) }").unwrap();
     let root = ui.add(None, "box", "").unwrap();
     for class in ["a", "b", "c"] {
         let n = ui.add(Some(root), "box", "width: 10; height: 10").unwrap();
         ui.set(n, "class", class).unwrap();
     }
-    let skew = ui.add(Some(root), "box", "transform: skew(10deg)").unwrap();
+    let skew = ui.add(Some(root), "box", "transform: skew(10px)").unwrap();
     ui.set_root(root).unwrap();
     ui.update(100.0, 100.0);
     let w = ui.take_warnings();
     assert_eq!(w.len(), 4, "{w:?}");
-    for name in ["matrix", "rotateX", "skew", "transform-origin"] {
+    for name in ["turn", "rotateX", "skew", "transform-origin"] {
         assert!(w.iter().any(|w| w.contains(name)), "{name}: {w:?}");
     }
     assert!(ui.layout(skew).unwrap().style.paint.transform.is_none(), "an unsupported transform is no transform");

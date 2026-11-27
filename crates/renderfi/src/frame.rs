@@ -91,22 +91,16 @@ pub struct NodeLayout {
 }
 
 /// How a CSS `transform` places a node and its children.
-enum Placement {
+pub(crate) enum Placement {
     /// Only moved: the new offset, used like a scroll offset. Boxes still
     /// snap to the pixel grid.
     Offset((f32, f32)),
     /// Turned or scaled: drawn and hit through this matrix.
     Matrix(Transform),
-}
-
-impl NodeLayout {
-    /// The node's transform, given the offset `off` of its box (scrolling
-    /// and moves above it). `None`: no transform.
-    #[inline]
-    fn placement(&self, off: (f32, f32)) -> Option<Placement> {
-        let m = self.style.paint.transform.as_ref()?.matrix([self.rect.x - off.0, self.rect.y - off.1, self.rect.width, self.rect.height]);
-        Some(if m[..4] == [1.0, 0.0, 0.0, 1.0] { Placement::Offset((off.0 - m[4], off.1 - m[5])) } else { Placement::Matrix(m) })
-    }
+    /// A 3D transform (see space3d.rs): drawn and hit through this 4x4
+    /// matrix. `flatten`: false for a child that stays in the 3D space of
+    /// its `preserve-3d` parent.
+    Space { matrix: rf_render::Matrix3d, flatten: bool, backface_hidden: bool },
 }
 
 /// What the display list does when it leaves a node (bits).
@@ -222,6 +216,9 @@ pub(crate) struct FrameState {
     chunks: FastMap<NodeId, crate::layers::Chunk>,
     /// Numbers the recordings (`Chunk::version`).
     chunk_versions: u64,
+    /// Some node was `transform-style: preserve-3d` (it stays set): a
+    /// transformed node then looks at its parent (space3d.rs).
+    pub(crate) spaces: bool,
     warnings: Vec<String>,
     warned: HashSet<String>,
     /// `svg` and `image` nodes laid out without their image: (node, src,
@@ -1774,6 +1771,9 @@ impl FrameState {
             }
             _ => self.animator.stop_animations(id),
         }
+        if cs.paint.transform.as_ref().is_some_and(|t| t.preserve_3d) {
+            self.spaces = true;
+        }
         if no_transform && !origin_animated && let Some(t) = &mut cs.paint.transform {
             // an animation brought a transform: now its origin matters
             // (unless the keyframes set the origin too)
@@ -2614,6 +2614,9 @@ impl FrameState {
         let mut chunks = std::mem::take(&mut self.chunks);
         let mut open: Vec<OpenChunk> = Vec::new();
         let mut versions = self.chunk_versions;
+        // the open `preserve-3d` nodes with their matrix in the 3D space
+        // (space3d.rs). Empty in a frame without one.
+        let mut spaces: Vec<(NodeId, rf_render::Matrix3d)> = Vec::new();
         if let Some(root) = self.paint_root.or(ctx.root()) {
             // a subtree is painted with its top left corner at 0,0
             let origin = self.paint_root.and_then(|n| self.layout(n)).map_or((0.0f32, 0.0f32), |l| (l.rect.x, l.rect.y));
@@ -2663,6 +2666,9 @@ impl FrameState {
                     }
                     if leave & POP_TRANSFORM != 0 {
                         dl.pop_transform();
+                        if spaces.last().is_some_and(|(n, _)| *n == id) {
+                            spaces.pop();
+                        }
                     }
                     continue;
                 }
@@ -2676,7 +2682,7 @@ impl FrameState {
                     continue;
                 }
                 let mut leave = 0;
-                match l.placement(off) {
+                match self.placement(ctx, scroll, id, l, off) {
                     None => {}
                     Some(Placement::Offset(moved)) => off = moved,
                     Some(Placement::Matrix(m)) => {
@@ -2684,6 +2690,16 @@ impl FrameState {
                         leave |= POP_TRANSFORM;
                         // turned or scaled: there is no pixel grid to snap to
                         snapping = false;
+                    }
+                    Some(Placement::Space { matrix, flatten, backface_hidden }) => {
+                        dl.push_transform3d(matrix, flatten, backface_hidden, l.transform_animating);
+                        leave |= POP_TRANSFORM;
+                        snapping = false;
+                        // a `preserve-3d` node: its children are sorted by depth
+                        if crate::space3d::shares(l) {
+                            let outer = spaces.last().filter(|(parent, _)| !flatten && ctx.node(id).and_then(|n| n.parent) == Some(*parent)).map(|(_, m)| crate::space3d::Space { matrix: *m, point: (0.0, 0.0) });
+                            spaces.push((id, crate::space3d::total(outer.as_ref(), &matrix, flatten)));
+                        }
                     }
                 }
                 let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
@@ -2802,6 +2818,13 @@ impl FrameState {
                     stack.push((id, op, off, leave, snapping));
                 }
                 let Some(n) = ctx.node(id) else { continue };
+                if let Some((_, space)) = spaces.last().filter(|(node, _)| *node == id && n.children.len() > 1) {
+                    // in a 3D space: from back to front
+                    for c in self.depth_order(ctx, scroll, id, space, child_off).into_iter().rev() {
+                        stack.push((c, op, child_off, 0, snapping));
+                    }
+                    continue;
+                }
                 for &c in n.children.iter().rev() {
                     stack.push((c, op, child_off, 0, snapping));
                 }
@@ -2852,20 +2875,26 @@ impl FrameState {
     /// The topmost node under (x, y) that takes pointer input.
     pub fn hit_test(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
-        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), false)
+        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), false, None)
     }
 
     /// The topmost node under (x, y), also one that takes no pointer input
     /// (`pointer-events: none`, disabled, inert): what an inspector picks.
     pub(crate) fn pick(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
-        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true)
+        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true, None)
     }
 
     /// Layout coordinates of `node` to the window (`Ui::node_to_screen`):
     /// the scroll offsets and the transforms of the nodes above it, and its
     /// own transform, the way `display_list` applies them.
     pub(crate) fn node_to_screen(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId) -> Transform {
+        self.to_screen(ctx, scroll, node).unwrap_or_else(|h| self.flat_transform(node, &h))
+    }
+
+    /// `node_to_screen`, or for a node inside a 3D transform the 3 x 3
+    /// matrix of its plane (space3d.rs).
+    fn to_screen(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId) -> Result<Transform, rf_render::effect::Homography> {
         let mut chain = vec![node];
         while let Some(p) = ctx.node(*chain.last().unwrap()).and_then(|n| n.parent) {
             chain.push(p);
@@ -2874,11 +2903,13 @@ impl FrameState {
         let (mut off, mut turns) = ((0.0, 0.0), rf_render::IDENTITY);
         for &id in chain.iter().rev() {
             let Some(l) = self.layout(id) else { continue };
-            match l.placement(off) {
+            match self.placement(ctx, scroll, id, l, off) {
                 None => {}
                 Some(Placement::Offset(moved)) => off = moved,
                 // the innermost transform is applied first, as the picture is drawn
                 Some(Placement::Matrix(m)) => turns = rf_render::mul(&turns, &m),
+                // a 3D transform: the long way
+                Some(Placement::Space { .. }) => return Err(self.node_homography(ctx, scroll, node)),
             }
             if id != node
                 && l.style.paint.clip
@@ -2887,13 +2918,34 @@ impl FrameState {
                 off = (off.0 + s.0, off.1 + s.1);
             }
         }
-        rf_render::mul(&turns, &[1.0, 0.0, 0.0, 1.0, -off.0, -off.1])
+        Ok(rf_render::mul(&turns, &[1.0, 0.0, 0.0, 1.0, -off.0, -off.1]))
     }
 
     /// The box in the window around `r`, a rectangle in the layout
     /// coordinates of `node` (`Ui::screen_rect` for the node's own box).
     pub(crate) fn rect_to_screen(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, r: Rect) -> Rect {
+        let h = match self.to_screen(ctx, scroll, node) {
+            Ok(t) => return rf_render::map_rect(&t, &r),
+            Err(h) => h,
+        };
+        // inside a 3D transform: the box around the four corners
+        let corners = [(r.x, r.y), (r.x + r.width, r.y), (r.x, r.y + r.height), (r.x + r.width, r.y + r.height)].map(|(x, y)| rf_render::effect::map_point3d(&h, x, y));
+        if let [Some(a), Some(b), Some(c), Some(d)] = corners {
+            let (x0, y0) = (a.0.min(b.0).min(c.0).min(d.0), a.1.min(b.1).min(c.1).min(d.1));
+            let (x1, y1) = (a.0.max(b.0).max(c.0).max(d.0), a.1.max(b.1).max(c.1).max(d.1));
+            return Rect::new(x0, y0, x1 - x0, y1 - y0);
+        }
         rf_render::map_rect(&self.node_to_screen(ctx, scroll, node), &r)
+    }
+
+    /// The window point (x, y) in the layout coordinates of `node`: exact
+    /// also under 3D transforms. `None` for a node squashed to nothing, and
+    /// for a point that is behind the eye.
+    pub(crate) fn point_to_node(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> Option<(f32, f32)> {
+        match self.to_screen(ctx, scroll, node) {
+            Ok(t) => Some(rf_render::map_point(&rf_render::invert(&t)?, x, y)),
+            Err(h) => rf_render::effect::map_point3d(&rf_render::effect::invert_homography(&h)?, x, y),
+        }
     }
 
     /// Hook for native widgets (native.rs): the window point (x, y) seen
@@ -2902,7 +2954,7 @@ impl FrameState {
     pub(crate) fn point_in(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
         let Some(l) = self.layout(node) else { return (x, y) };
         // (a node squashed to nothing cannot be hit: any answer will do)
-        let (x, y) = rf_render::invert(&self.node_to_screen(ctx, scroll, node)).map_or((x, y), |back| rf_render::map_point(&back, x, y));
+        let (x, y) = self.point_to_node(ctx, scroll, node, x, y).unwrap_or((x, y));
         (x - l.content.x, y - l.content.y)
     }
 
@@ -2934,7 +2986,9 @@ impl FrameState {
 
     /// `all`: nodes that ignore the pointer count too.
     #[allow(clippy::too_many_arguments)]
-    fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32), all: bool) -> Option<NodeId> {
+    /// `space`: the 3D space of the parent, when it is `preserve-3d`.
+    #[allow(clippy::too_many_arguments)]
+    fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32), all: bool, space: Option<&crate::space3d::Space>) -> Option<NodeId> {
         let l = self.layout(id)?;
         if l.style.layout.display == L::Display::None || l.is_span {
             return None;
@@ -2942,10 +2996,29 @@ impl FrameState {
         // a transformed node is hit by the shape it is drawn with: look at
         // the point from inside the transform
         let (mut x, mut y, mut off) = (x, y, off);
-        match l.placement(off) {
+        // the 3D space this node gives its children
+        let mut inner = None;
+        match self.placement(ctx, scroll, id, l, off) {
             None => {}
             Some(Placement::Offset(moved)) => off = moved,
             Some(Placement::Matrix(m)) => (x, y) = rf_render::map_point(&rf_render::invert(&m)?, x, y),
+            Some(Placement::Space { matrix, flatten, backface_hidden }) => {
+                use rf_render::effect as fx;
+                let point = match space {
+                    Some(s) if !flatten => s.point,
+                    _ => (x, y),
+                };
+                let matrix = crate::space3d::total(space, &matrix, flatten);
+                let h = fx::homography(&matrix);
+                if backface_hidden && fx::faces_away(&h) {
+                    return None;
+                }
+                // (a point behind the eye hits nothing)
+                (x, y) = fx::map_point3d(&fx::invert_homography(&h)?, point.0, point.1)?;
+                if crate::space3d::shares(l) {
+                    inner = Some(crate::space3d::Space { matrix, point });
+                }
+            }
         }
         let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
         let inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
@@ -2970,8 +3043,18 @@ impl FrameState {
                 child_off = (off.0 + s.0, off.1 + s.1);
             }
         // children paint after their parent, so the last child is on top
-        for &c in ctx.node(id)?.children.iter().rev() {
-            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all) {
+        let children = &ctx.node(id)?.children;
+        if let Some(s) = inner.as_ref().filter(|_| children.len() > 1) {
+            // in a 3D space the front child is painted last
+            for c in self.depth_order(ctx, scroll, id, &s.matrix, child_off).into_iter().rev() {
+                if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, inner.as_ref()) {
+                    return Some(h);
+                }
+            }
+            return (inside && (all || !l.ignores_pointer)).then_some(id);
+        }
+        for &c in children.iter().rev() {
+            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, inner.as_ref()) {
                 return Some(h);
             }
         }
