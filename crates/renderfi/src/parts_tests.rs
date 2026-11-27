@@ -270,3 +270,145 @@ fn a_part_is_marked_in_the_picture() {
     ui.set_highlight(None);
     assert!(ui.highlight().is_none());
 }
+
+// ---- picks: real nodes and parts ----------------------------------------------
+
+fn boxed(ui: &mut Ui, parent: NodeId, r: Rect) -> NodeId {
+    let style = format!("position: absolute; left: {}; top: {}; width: {}; height: {}", r.x, r.y, r.width, r.height);
+    ui.add(Some(parent), "box", &style).unwrap()
+}
+
+/// A root, and a part host in it at (0, 0) of 300 x 100.
+fn host_ui() -> (Ui, NodeId, NodeId) {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "width: 400; height: 300").unwrap();
+    ui.set_root(root).unwrap();
+    let host = boxed(&mut ui, root, Rect::new(0.0, 0.0, 300.0, 100.0));
+    ui.set_part_host(host, true);
+    (ui, root, host)
+}
+
+#[test]
+fn a_pick_gets_the_deepest_node_or_part() {
+    let (mut ui, root, host) = host_ui();
+    // a row with a button that no part holds and a toggle that a part holds; a key
+    let row = boxed(&mut ui, host, Rect::new(0.0, 0.0, 300.0, 30.0));
+    let button = boxed(&mut ui, row, Rect::new(200.0, 5.0, 40.0, 20.0));
+    let toggle = boxed(&mut ui, row, Rect::new(250.0, 5.0, 20.0, 20.0));
+    boxed(&mut ui, host, Rect::new(50.0, 50.0, 10.0, 10.0));
+    ui.update(400.0, 300.0);
+    ui.put_parts(host, |_, b| {
+        b.begin("row", 0, Rect::new(0.0, 0.0, 300.0, 30.0));
+        b.begin("toggle", "", Rect::new(250.0, 5.0, 20.0, 20.0));
+        b.node(toggle);
+        b.end();
+        b.end();
+        b.begin("key", 7, Rect::new(50.0, 50.0, 10.0, 10.0));
+        b.end();
+    });
+    let part = |p: &str| Some(Picked::Part(host, p.to_string()));
+    // the row's own box is the row part
+    assert_eq!(ui.pick_at(100.0, 15.0), part("row:0"));
+    // a smaller node inside the row wins
+    assert_eq!(ui.pick_at(210.0, 15.0), Some(Picked::Node(button)));
+    // a node a part holds wins over that part
+    assert_eq!(ui.pick_at(255.0, 15.0), Some(Picked::Node(toggle)));
+    assert_eq!(ui.part_holding(toggle), Some((host, "row:0/toggle:0".to_string())));
+    assert_eq!(ui.part_holding(button), None);
+    // a part as large as the node is the node's part
+    assert_eq!(ui.pick_at(55.0, 55.0), part("key:7"));
+    // no part there: the node
+    assert_eq!(ui.pick_at(150.0, 80.0), Some(Picked::Node(host)));
+    // outside the host
+    assert_eq!(ui.pick_at(350.0, 200.0), Some(Picked::Node(root)));
+}
+
+/// A random rectangle at least 4 x 4 that starts inside `w` x `h`.
+fn random_rect(r: &mut rf_util::Rng, w: f32, h: f32) -> Rect {
+    let (x, y) = (r.below(w as usize) as f32, r.below(h as usize) as f32);
+    Rect::new(x, y, 4.0 + r.below((w - x) as usize + 1) as f32, 4.0 + r.below((h - y) as usize + 1) as f32)
+}
+
+#[test]
+fn a_pick_always_gets_the_deepest_item_at_the_point() {
+    fn contains(outer: Rect, inner: Rect) -> bool {
+        let e = 0.01;
+        inner.x >= outer.x - e && inner.y >= outer.y - e && inner.x + inner.width <= outer.x + outer.width + e && inner.y + inner.height <= outer.y + outer.height + e
+    }
+    fn strictly_inside(outer: Rect, inner: Rect) -> bool {
+        contains(outer, inner) && inner.width * inner.height + 0.5 < outer.width * outer.height
+    }
+    let mut r = rf_util::Rng::new(0x5EED_0FD1_CE00_7777);
+    for round in 0..40 {
+        let (mut ui, _, host) = host_ui();
+        // real nodes inside the host, each inside one made before it
+        let mut nodes = vec![host];
+        for _ in 0..1 + r.below(8) {
+            let parent = *r.pick(&nodes);
+            let n = boxed(&mut ui, parent, random_rect(&mut r, 150.0, 60.0));
+            nodes.push(n);
+        }
+        ui.update(400.0, 300.0);
+        let screen: Vec<Rect> = nodes.iter().map(|&n| ui.screen_rect(n).unwrap()).collect();
+        // parts: some on a node's own rectangle (some of them holding it), some anywhere
+        let mut plan = Vec::new();
+        for _ in 0..1 + r.below(6) {
+            let depth = r.below(3);
+            let k = r.below(nodes.len());
+            let (pr, hold) = if r.one_in(2) { (screen[k], (k > 0 && r.one_in(2)).then_some(nodes[k])) } else { (random_rect(&mut r, 300.0, 100.0), None) };
+            plan.push((depth, pr, hold));
+        }
+        ui.put_parts(host, |_, b| {
+            let mut open = 0;
+            for &(depth, pr, hold) in &plan {
+                while open > depth {
+                    b.end();
+                    open -= 1;
+                }
+                b.begin("p", "", pr);
+                if let Some(n) = hold {
+                    b.node(n);
+                }
+                open += 1;
+            }
+        });
+        let parts = ui.cached_parts(host).unwrap();
+        for _ in 0..200 {
+            let (x, y) = (r.below(300) as f32 + 0.5, r.below(100) as f32 + 0.5);
+            let at = ui.node_at(x, y).unwrap();
+            let got = ui.pick_at(x, y).unwrap();
+            let at_rect = ui.screen_rect(at).unwrap();
+            // the part that holds the node at the point or a node around it
+            let mut holder = None;
+            let mut cur = Some(at);
+            while let Some(n) = cur.filter(|&n| n != host && holder.is_none()) {
+                holder = Part::holding(&parts, n);
+                cur = ui.context().node(n).and_then(|n| n.parent);
+            }
+            // the deepest part that may compete: inside the holder, else any
+            let deepest = match &holder {
+                Some(o) => Part::at(&Part::find(&parts, o).unwrap().children, x, y).map(|sub| format!("{o}/{sub}")),
+                None => Part::at(&parts, x, y),
+            };
+            match &got {
+                Picked::Part(h, path) => {
+                    let p = Part::find(&parts, path).unwrap();
+                    assert_eq!(*h, host);
+                    // the deepest part at the point (inside the part that holds the node)...
+                    assert_eq!(deepest.as_deref(), Some(path.as_str()), "round {round} at ({x}, {y})");
+                    // ...and no real node at the point is inside it
+                    assert!(at == host || !strictly_inside(p.rect, at_rect), "round {round} at ({x}, {y}): {at:?} {at_rect:?} is inside {path} {:?}", p.rect);
+                }
+                Picked::Node(n) => {
+                    assert_eq!(*n, at, "round {round} at ({x}, {y})");
+                    // no part that may compete is inside the node
+                    if let Some(path) = &deepest {
+                        let p = Part::find(&parts, path).unwrap();
+                        assert!(at != host, "round {round} at ({x}, {y}): a part on the host itself");
+                        assert!(!contains(at_rect, p.rect), "round {round} at ({x}, {y}): {path} {:?} is inside {at:?} {at_rect:?}", p.rect);
+                    }
+                }
+            }
+        }
+    }
+}

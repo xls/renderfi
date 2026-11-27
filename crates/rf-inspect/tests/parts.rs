@@ -235,3 +235,97 @@ fn a_remote_client_waits_for_the_parts_of_a_part_host() {
     assert_eq!(host.mute, [false, true, true]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A part host with real nodes inside: a row part over the whole host, a
+/// switch part in it that holds the toggle node, and a name node that no
+/// part holds.
+fn row_ui() -> (Ui, NodeId, NodeId, NodeId) {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box id="root" style="padding: 10">
+  <box id="row" style="width: 200; height: 30; flex-direction: row; align-items: center; padding: 5; gap: 10">
+    <box id="toggle" style="width: 20; height: 20"/>
+    <box id="name" style="width: 60; height: 20"/>
+  </box>
+</box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let (row, toggle, name) = (ui.find("row").unwrap(), ui.find("toggle").unwrap(), ui.find("name").unwrap());
+    ui.set_part_host(row, true);
+    ui.put_parts(row, |ui, b| {
+        b.begin("layer", 0, ui.screen_rect(row).unwrap());
+        b.begin("switch", "visible", ui.screen_rect(toggle).unwrap());
+        b.node(toggle);
+        b.end();
+        b.end();
+    });
+    (ui, row, toggle, name)
+}
+
+#[test]
+fn real_nodes_a_part_holds_show_under_it() {
+    let (mut ui, row, toggle, name) = row_ui();
+    let mut agent = Agent::new("test");
+    let doc = agent.call(&mut ui, "DOM.describeNode", &obj(&[("nodeId", Json::Int(row.0 as i64)), ("depth", Json::Int(-1))])).unwrap();
+    let node = doc.get("node");
+    let kids = node.get("children").items();
+    // the name stays under its node, the toggle went to its part
+    assert_eq!(kids.len(), 2, "{node}");
+    assert_eq!(kids[0].get("nodeId").as_u64(), Some(name.0));
+    assert_eq!(kids[1].get("nodeId").as_str(), Some(format!("{}/layer:0", row.0).as_str()));
+    let switch = &kids[1].get("children").items()[0];
+    assert_eq!(switch.get("nodeName").as_str(), Some("switch"));
+    assert_eq!(switch.get("childNodeCount").as_u64(), Some(1));
+    assert_eq!(switch.get("heldNodeIds").items()[0].as_u64(), Some(toggle.0));
+    assert_eq!(switch.get("children").items()[0].get("nodeId").as_u64(), Some(toggle.0));
+    // asked one level at a time, as the inspector's tree does
+    let below = agent.call(&mut ui, "DOM.requestChildNodes", &obj(&[("nodeId", Json::Int(row.0 as i64))])).unwrap();
+    assert_eq!(below.get("nodes").items().len(), 2);
+    let below = agent.call(&mut ui, "DOM.requestChildNodes", &obj(&[("nodeId", format!("{}/layer:0/switch:visible", row.0).into())])).unwrap();
+    assert_eq!(below.get("nodes").items()[0].get("nodeId").as_u64(), Some(toggle.0));
+    // without parts the tree is the plain node tree
+    let plain = agent.call(&mut ui, "DOM.describeNode", &obj(&[("nodeId", Json::Int(row.0 as i64)), ("depth", Json::Int(1)), ("parts", false.into())])).unwrap();
+    assert_eq!(plain.get("node").get("childNodeCount").as_u64(), Some(2));
+    assert_eq!(ui.part_holding(toggle), Some((row, "layer:0/switch:visible".to_string())));
+}
+
+#[test]
+fn location_find_and_pick_get_the_deepest_node_or_part() {
+    let (mut ui, row, toggle, name) = row_ui();
+    let mut agent = Agent::new("test");
+    let middle = |n: NodeId, ui: &Ui| {
+        let r = ui.screen_rect(n).unwrap();
+        (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    };
+    let layer = format!("{}/layer:0", row.0);
+    let at = |agent: &mut Agent, ui: &mut Ui, (x, y): (f32, f32)| agent.call(ui, "DOM.getNodeForLocation", &obj(&[("x", x.into()), ("y", y.into())])).unwrap();
+    // the toggle and the name are real nodes inside the layer part
+    let (on_toggle, on_name) = (middle(toggle, &ui), middle(name, &ui));
+    assert_eq!(at(&mut agent, &mut ui, on_toggle).get("nodeId").as_u64(), Some(toggle.0));
+    assert_eq!(at(&mut agent, &mut ui, on_name).get("nodeId").as_u64(), Some(name.0));
+    // the row's own box is the layer part
+    let r = ui.screen_rect(row).unwrap();
+    let edge = (r.x + 2.0, r.y + 2.0);
+    let got = at(&mut agent, &mut ui, edge);
+    assert_eq!((got.get("partId").as_str(), got.get("ownerNodeId").as_u64()), (Some(layer.as_str()), Some(row.0)));
+    // Renderfi.find at a point: the same
+    let found = agent.call(&mut ui, "Renderfi.find", &obj(&[("x", edge.0.into()), ("y", edge.1.into())])).unwrap();
+    assert_eq!(found.get("nodes").items()[0].get("partId").as_str(), Some(layer.as_str()));
+    let (x, y) = middle(toggle, &ui);
+    let found = agent.call(&mut ui, "Renderfi.find", &obj(&[("x", x.into()), ("y", y.into())])).unwrap();
+    assert_eq!(found.get("nodes").items()[0].get("nodeId").as_u64(), Some(toggle.0));
+    // a part found by selector names the nodes it holds
+    let found = agent.call(&mut ui, "Renderfi.find", &obj(&[("selector", "#row >> switch".into())])).unwrap();
+    assert_eq!(found.get("nodes").items()[0].get("heldNodeIds").items()[0].as_u64(), Some(toggle.0));
+    // the inspector's pick
+    let click = |x: f32, y: f32| Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() };
+    agent.set_pick_mode(&mut ui, true);
+    agent.pick_event(&mut ui, &click(x, y));
+    assert_eq!((agent.picked(), agent.picked_part()), (Some(toggle), None));
+    agent.set_pick_mode(&mut ui, true);
+    agent.pick_event(&mut ui, &click(edge.0, edge.1));
+    assert_eq!((agent.picked(), agent.picked_part()), (Some(row), Some(layer.as_str())));
+}
