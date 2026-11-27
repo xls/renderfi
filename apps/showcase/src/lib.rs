@@ -454,12 +454,12 @@ impl Showcase {
         }
     }
 
-    /// The reduced motion switch: scrolls jump, and the demos' animations
-    /// and transitions stop (the class `reduce-motion` on the stage).
+    /// The reduced motion switch: scrolls jump, and the rules in the demos'
+    /// `@media (prefers-reduced-motion: reduce)` blocks hold (large motion
+    /// fades or stops, spinners keep turning).
     fn set_reduced(&mut self, ui: &mut Ui, on: bool) {
         self.reduced = on;
         ui.set_reduced_motion(on);
-        let _ = ui.set_class(self.nodes.stage, "reduce-motion", on);
     }
 
     fn set_speed(&mut self, ui: &mut Ui, speed: f64) {

@@ -10,3 +10,9 @@
 @keyframes k-pulse-ring { from { transform: scale(1); opacity: 1 } to { transform: scale(2.4); opacity: 0 } }
 @keyframes k-pulse-beat { from { transform: scale(1) } 15% { transform: scale(1.18) } 30% { transform: scale(1) }
                           45% { transform: scale(1.12) } 60% { transform: scale(1) } to { transform: scale(1) } }
+@keyframes k-pulse-glow { from { opacity: 1 } 50% { opacity: 0.45 } to { opacity: 1 } }
+/* with reduced motion nothing grows: the ring is gone, the heart glows */
+@media (prefers-reduced-motion: reduce) {
+  .k-pulse .ring { animation: none; opacity: 0 }
+  .k-pulse .heart { animation: k-pulse-glow 2s ease-in-out infinite }
+}

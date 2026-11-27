@@ -7,3 +7,7 @@
 .k-marquee .ticker text { white-space: nowrap }
 .k-marquee .fast { animation: k-marquee 4s linear infinite }
 @keyframes k-marquee { from { transform: translateX(0%) } to { transform: translateX(-100%) } }
+/* with reduced motion the line stands still at the start of the box */
+@media (prefers-reduced-motion: reduce) {
+  .k-marquee .ticker { animation: none; padding: 0 12 }
+}

@@ -11,3 +11,8 @@
 .k-bounce .shadow.late { animation: k-bounce-shadow 0.6s cubic-bezier(0.2, 0.6, 0.35, 1) 0.3s infinite alternate }
 @keyframes k-bounce-up { from { transform: translateY(0) } to { transform: translateY(-130px) } }
 @keyframes k-bounce-shadow { from { transform: scale(1); opacity: 1 } to { transform: scale(0.4); opacity: 0.3 } }
+@keyframes k-bounce-fade { from { opacity: 1 } to { opacity: 0.35 } }
+/* with reduced motion the balls stay on the floor and fade */
+@media (prefers-reduced-motion: reduce) {
+  .k-bounce .slot .ball, .k-bounce .slot .shadow { animation-name: k-bounce-fade }
+}

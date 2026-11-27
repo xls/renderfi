@@ -238,14 +238,25 @@ fn reduced_motion_stops_the_demos() {
     open_demo(&mut t, "transitions/easings");
     t.click(text("Reduced motion"));
     t.frame();
+    assert!(t.ui.reduced_motion());
+    // the easings demo stops its balls in `@media (prefers-reduced-motion: reduce)`
     let a = stage_hash(&mut t);
     t.advance(0.4);
     let b = stage_hash(&mut t);
-    assert_eq!(a, b, "nothing moves with reduced motion");
-    assert!(t.ui.reduced_motion());
+    assert_eq!(a, b, "the balls stand still with reduced motion");
+    // the spinners say nothing to stop: they keep turning, like on the web
+    open_demo(&mut t, "keyframes/spinner");
+    t.frame();
+    let a = stage_hash(&mut t);
+    t.advance(0.3);
+    assert_ne!(stage_hash(&mut t), a, "the spinners still move with reduced motion");
+    // without reduced motion the balls move again
+    open_demo(&mut t, "transitions/easings");
     t.click(text("Reduced motion"));
+    t.frame();
+    let a = stage_hash(&mut t);
     t.advance(0.4);
-    assert_ne!(stage_hash(&mut t), b, "it moves again");
+    assert_ne!(stage_hash(&mut t), a, "it moves again");
 }
 
 #[test]
