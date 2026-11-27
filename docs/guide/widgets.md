@@ -661,7 +661,7 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 - At the end of a scrolled view, the scroll height shrinks with a closing gap: the view scrolls back smoothly instead of jumping when the gap is gone. When rows go away at once (a filter), the view is never left scrolled past them.
 - Under a `filter`, an item you close stays closed when the model changes, until the filter text changes.
 - `--tree-expand-time` (default `150ms`) and `--tree-expand-easing` (default `ease-out`) on the tree-view, or on `:root`, set the slide. `0` turns it off. With reduced motion (`ui.set_reduced_motion(true)`) it does not slide. It does not slide while rows are dragged.
-- Measured with `cargo run --release -p rf-widgets --example tree_bench` (100,000 items, 90,000 inside the first one): a frame of the slide takes about 65 µs with the built-in rows and 200 µs with a row template of four widgets.
+- Measured with `cargo run --release -p rf-widgets --example tree_bench` (100,000 items, 90,000 inside the first one): a frame of the slide takes about 50 µs with the built-in rows and 130 µs with a row template of four widgets (90 and 240 µs at worst).
 
 **Events.** The view changes selection, open state, toggles and labels in its own model, and sends the action named by the attribute. `widgets.tree_event(tree)` tells the details while you handle the action:
 
