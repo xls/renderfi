@@ -289,7 +289,7 @@ fn lay_rich(fonts: &FontCollection, set: &FontSet, node: NodeId, t: &RichText, b
         t.spans()
             .map(|(r, a)| Piece {
                 text: Cow::Borrowed(&t.text[r]),
-                style: TextStyle { bold: base.bold || a.bold, italic: base.italic || a.italic, color: a.color.unwrap_or(0), ..*base },
+                style: TextStyle { weight: if a.bold { base.weight.max(700) } else { base.weight }, italic: base.italic || a.italic, color: a.color.unwrap_or(0), ..*base },
                 node,
             })
             .collect()
@@ -438,6 +438,14 @@ fn paint_underlines(dl: &mut DisplayList, b: &TextBlock, doc: &TextBuffer, band:
 #[allow(clippy::too_many_arguments)]
 fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], (x, y): (f32, f32), base: usize, colored: bool, op: f32) {
     let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: x + g.x, y: y + g.y, size: g.size };
+    // text-shadow: under the text, the last one at the bottom (nearly no text has one)
+    if !l.style.text.shadows.is_none() {
+        let all: Vec<GlyphInstance> = glyphs.iter().map(glyph).collect();
+        for s in l.style.text.shadows.iter().rev() {
+            let color = with_opacity(s.color, op);
+            dl.text_shadow(color, &all, frame.text_render(&l.style.text, color), s.dx, s.dy, s.blur);
+        }
+    }
     if l.spans.is_empty() && !colored {
         // one style: its current color (no new layout needed when it changes)
         let color = with_opacity(l.style.text.color, op);

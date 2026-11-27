@@ -130,7 +130,7 @@ unsafe fn style_arg(p: *const RfTextStyle, base: TextStyle) -> Result<TextStyle,
     if s.sType != RF_STRUCTURE_TYPE_TEXT_STYLE {
         return Err(fail(RF_ERROR_INVALID_ARGUMENT, "RfTextStyle.sType must be RF_STRUCTURE_TYPE_TEXT_STYLE"));
     }
-    Ok(TextStyle { color: s.color, font_size: if s.fontSize > 0.0 { s.fontSize } else { base.font_size }, bold: s.bold != 0, family: if s.monospace != 0 { FontFamily::MONO } else { FontFamily::SANS }, ..base })
+    Ok(TextStyle { color: s.color, font_size: if s.fontSize > 0.0 { s.fontSize } else { base.font_size }, weight: if s.bold != 0 { 700 } else { 400 }, family: if s.monospace != 0 { FontFamily::MONO } else { FontFamily::SANS }, ..base })
 }
 
 fn empty_event(ty: RfWidgetEventType) -> RfWidgetEvent {
@@ -327,7 +327,7 @@ pub unsafe extern "C" fn rfWidgetGetState(widget_: RfWidget, pState: *mut RfWidg
         focused: cx.is_focused() as RfBool32,
         color: text.color,
         fontSize: text.font_size,
-        bold: text.bold as RfBool32,
+        bold: text.bold() as RfBool32,
         monospace: (text.family == FontFamily::MONO) as RfBool32,
     };
     RF_SUCCESS

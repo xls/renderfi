@@ -33,17 +33,17 @@ impl Len {
         self.px + self.percent * base / 100.0
     }
 
-    fn mix(self, to: Len, t: f32) -> Len {
+    pub(crate) fn mix(self, to: Len, t: f32) -> Len {
         Len { px: lerp(self.px, to.px, t), percent: lerp(self.percent, to.percent, t) }
     }
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
 /// Blend two straight alpha colours with premultiplied channels.
-fn mix_color(a: u32, b: u32, t: f32) -> u32 {
+pub fn mix_color(a: u32, b: u32, t: f32) -> u32 {
     let ch = |c: u32, s: u32| ((c >> s) & 0xFF) as f32 / 255.0;
     let (aa, ba) = (ch(a, 24), ch(b, 24));
     let alpha = lerp(aa, ba, t);
@@ -287,15 +287,18 @@ pub struct Stop {
     pub at: Option<Len>,
 }
 
-/// `mask-image`: the alpha of this picture, stretched over the border box,
-/// multiplies the node's picture.
+/// A CSS image: a gradient or a picture. As `mask-image`, its alpha,
+/// stretched over the border box, multiplies the node's picture. As
+/// `background-image` it is one layer of the background (`deco.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum MaskImage {
     /// `linear-gradient(angle, stops)`. Degrees: 0 points up, 90 to the right.
-    Linear { angle: f32, stops: Vec<Stop> },
+    /// `repeating`: `repeating-linear-gradient`, the stops start again
+    /// after the last one.
+    Linear { angle: f32, stops: Vec<Stop>, repeating: bool },
     /// `radial-gradient([circle|ellipse] [at x y], stops)`: from the centre
-    /// to the farthest corner.
-    Radial { circle: bool, x: Len, y: Len, stops: Vec<Stop> },
+    /// to the farthest corner. `repeating`: `repeating-radial-gradient`.
+    Radial { circle: bool, x: Len, y: Len, stops: Vec<Stop>, repeating: bool },
     /// `url(name)`: an image of the app (the same names as `image src`).
     Url(String),
 }
@@ -315,17 +318,26 @@ fn parse_stops(args: &[&str]) -> Option<Vec<Stop>> {
 }
 
 impl MaskImage {
-    /// `none` (Ok(None)), `linear-gradient(...)`, `radial-gradient(...)` or `url(...)`.
+    /// `none` (Ok(None)), `linear-gradient(...)`, `radial-gradient(...)`,
+    /// their `repeating-` forms, or `url(...)`.
     pub fn parse(s: &str) -> Result<Option<MaskImage>, String> {
+        MaskImage::parse_as("mask-image", s)
+    }
+
+    /// [`MaskImage::parse`] for the property `property` (the name in errors).
+    pub fn parse_as(property: &str, s: &str) -> Result<Option<MaskImage>, String> {
         let s = s.trim();
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
             return Ok(None);
         }
-        let bad = || format!("mask-image: '{s}' is not none, linear-gradient(...), radial-gradient(...) or url(...)");
+        let bad = || format!("{property}: '{s}' is not none, linear-gradient(...), radial-gradient(...) or url(...)");
         let (name, args) = s.strip_suffix(')').and_then(|t| t.split_once('(')).ok_or_else(bad)?;
-        let wrong = || format!("mask-image: wrong arguments in '{s}'");
+        let wrong = || format!("{property}: wrong arguments in '{s}'");
         let mut args = split_top(args, ',');
-        Ok(Some(match name.trim() {
+        let name = name.trim().to_ascii_lowercase();
+        let (name, repeating) = name.strip_prefix("repeating-").map_or((name.as_str(), false), |n| (n, true));
+        Ok(Some(match name {
+            "url" if repeating => return Err(bad()),
             "url" => {
                 let name = args.join(",");
                 let name = name.trim().trim_matches(|c| c == '"' || c == '\'');
@@ -354,7 +366,7 @@ impl MaskImage {
                 if angle.is_some() {
                     args.remove(0);
                 }
-                MaskImage::Linear { angle: angle.unwrap_or(180.0), stops: parse_stops(&args).ok_or_else(wrong)? }
+                MaskImage::Linear { angle: angle.unwrap_or(180.0), stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
             }
             "radial-gradient" => {
                 let (mut circle, mut x, mut y) = (false, Len::HALF, Len::HALF);
@@ -374,7 +386,7 @@ impl MaskImage {
                     }
                     args.remove(0);
                 }
-                MaskImage::Radial { circle, x, y, stops: parse_stops(&args).ok_or_else(wrong)? }
+                MaskImage::Radial { circle, x, y, stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
             }
             _ => return Err(bad()),
         }))

@@ -12,6 +12,9 @@ pub(crate) struct IndexedRule {
     declarations: Vec<Declaration>,
     media: Option<MediaQuery>,
     has_important: bool,
+    /// A shorthand with `var()` is among the declarations (it could not
+    /// be taken apart: see `shorthand::covers`).
+    late: bool,
     /// Where the rule is: (sheet index, rule index in that sheet).
     origin: (u32, u32),
     /// `Stylesheet::scope` of the rule's sheet.
@@ -92,6 +95,9 @@ fn layer(sel: &Selector) -> u64 {
 impl Index {
     pub(crate) fn new(sheets: &[Stylesheet], mode: Mode, material: Material) -> Index {
         let mut ix = Index::default();
+        // shorthands are taken apart here: the sheets stay as written
+        let mut uses = crate::shorthand::Uses::NONE;
+        sheets.iter().flat_map(|s| &s.rules).for_each(|r| uses.note(&r.declarations));
         let rules = sheets.iter().enumerate().flat_map(|(s, sheet)| sheet.rules.iter().enumerate().map(move |(i, r)| ((s as u32, i as u32), r, sheet.scope)));
         for (origin, rule, scope) in rules {
             // rules for another mode are not indexed at all
@@ -103,8 +109,10 @@ impl Index {
                 continue;
             }
             let r = ix.rules.len() as u32;
+            let declarations = crate::shorthand::expand_all(&rule.declarations, uses);
             ix.rules.push(IndexedRule {
-                declarations: rule.declarations.clone(),
+                late: declarations.iter().any(crate::shorthand::is_late),
+                declarations,
                 media: rule.media,
                 has_important: rule.declarations.iter().any(|d| d.important),
                 origin,
@@ -196,16 +204,17 @@ impl Index {
         // 2. Apply in increasing priority; later writes win.
         let mut props = PropMap::default();
         for &(_, r) in &matched {
-            props.apply(&self.rules[r as usize].declarations, false);
+            let rule = &self.rules[r as usize];
+            props.apply(&rule.declarations, false, rule.late);
         }
-        props.apply(inline, false);
+        props.apply(inline, false, true);
         for &(_, r) in &matched {
             let rule = &self.rules[r as usize];
             if rule.has_important {
-                props.apply(&rule.declarations, true);
+                props.apply(&rule.declarations, true, rule.late);
             }
         }
-        props.apply(inline, true);
+        props.apply(inline, true, true);
 
         // 3. Custom properties, then var() in everything else.
         let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars));
@@ -275,8 +284,18 @@ struct PropMap<'a> {
 }
 
 impl<'a> PropMap<'a> {
-    fn apply(&mut self, decls: &'a [Declaration], important: bool) {
+    /// `late`: a shorthand with `var()` may be among them. It wins over the
+    /// single properties set so far, so they go: its own parts are known
+    /// only after the variables are (see `shorthand::covers`).
+    fn apply(&mut self, decls: &'a [Declaration], important: bool, late: bool) {
         for d in decls.iter().filter(|d| d.important == important) {
+            if late && crate::shorthand::is_late(d) {
+                for name in crate::shorthand::covers(&d.name) {
+                    if let Ok(i) = self.normal.binary_search_by(|(n, _)| (*n).cmp(name)) {
+                        self.normal.remove(i);
+                    }
+                }
+            }
             let list = if d.name.starts_with("--") { &mut self.custom } else { &mut self.normal };
             match list.binary_search_by(|(n, _)| (*n).cmp(d.name.as_str())) {
                 Ok(i) => list[i].1 = &d.value,

@@ -414,7 +414,7 @@ fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bo
     let (a, b) = (&new.text, &old.text);
     new.layout == old.layout
         && a.font_size == b.font_size
-        && a.bold == b.bold
+        && a.weight == b.weight
         && a.italic == b.italic
         && a.family == b.family
         && a.line_height == b.line_height
@@ -509,33 +509,57 @@ fn ring(outer: Rect, inner: Rect) -> [Rect; 4] {
     ]
 }
 
+/// The box of a node without decorations: its background and border.
+#[inline]
+fn plain_box(dl: &mut DisplayList, ps: &rf_core::style::PaintStyle, r: Rect, op: f32) {
+    let fill = if ps.gradient_to >> 24 != 0 {
+        Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))
+    } else {
+        Fill::Solid(with_opacity(ps.background, op))
+    };
+    let border = with_opacity(ps.border_color, op);
+    // Under an opaque border, end the background in the middle of
+    // the border: else its soft (antialiased) edge shows through
+    // the border's soft edge as a light rim around round shapes.
+    let inset = if ps.border_width > 0.0 && border >> 24 == 0xFF { ps.border_width * 0.5 } else { 0.0 };
+    let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
+    dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
+    dl.border(r, ps.border_radius, ps.border_width, border);
+}
+
 /// The font of a text style. Plain sans and mono text (nearly all text)
 /// is answered right here; other faces and families are looked up once and
 /// then remembered by the font collection.
 #[inline]
 pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
-    match (t.family, t.bold, t.italic) {
-        (FontFamily::SANS, false, false) => set.sans,
-        (FontFamily::SANS, true, false) => set.sans_bold,
-        (FontFamily::MONO, false, false) => set.mono,
+    match (t.family, t.weight, t.italic) {
+        (FontFamily::SANS, 400, false) => set.sans,
+        (FontFamily::SANS, 700, false) => set.sans_bold,
+        (FontFamily::MONO, 400, false) => set.mono,
         _ => styled_font(fonts, set, t),
     }
 }
 
 fn styled_font(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
+    let bold = t.bold();
+    // a weight that is not normal or bold: the nearest face of the family
+    // (the CSS rule), from the set's regular or bold face
+    let weighted = !matches!(t.weight, 400 | 700);
     match t.family {
+        FontFamily::MONO if weighted => fonts.styled_weight(if bold && set.mono_bold != set.mono { set.mono_bold } else { set.mono }, t.weight, t.italic),
         FontFamily::MONO => {
             // a face the app put in the set, else one found or made from the regular face
-            let face = match (t.bold, t.italic) {
+            let face = match (bold, t.italic) {
                 (true, true) => set.mono_bold_italic,
                 (true, false) => set.mono_bold,
                 _ => set.mono_italic,
             };
-            if face != set.mono { face } else { fonts.styled(set.mono, t.bold, t.italic) }
+            if face != set.mono { face } else { fonts.styled(set.mono, bold, t.italic) }
         }
-        FontFamily::SANS => fonts.styled(if t.bold { set.sans_bold } else { set.sans }, false, t.italic),
+        FontFamily::SANS if weighted => fonts.styled_weight(if bold { set.sans_bold } else { set.sans }, t.weight, t.italic),
+        FontFamily::SANS => fonts.styled(if bold { set.sans_bold } else { set.sans }, false, t.italic),
         // found when the node's style was computed (`remember_family`)
-        FontFamily(list) => fonts.family(list.0, t.bold, t.italic, || None).unwrap_or(set.sans),
+        FontFamily(list) => fonts.family(list.0, t.weight, t.italic, || None).unwrap_or(set.sans),
     }
 }
 
@@ -544,7 +568,7 @@ fn styled_font(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
 fn remember_family(ctx: &Context, fonts: &FontCollection, set: &FontSet, t: &TextStyle) {
     let FontFamily(list) = t.family;
     if t.family != FontFamily::SANS && t.family != FontFamily::MONO {
-        fonts.family(list.0, t.bold, t.italic, || Some((ctx.atom_name(list)?.to_string(), set.sans, set.mono)));
+        fonts.family(list.0, t.weight, t.italic, || Some((ctx.atom_name(list)?.to_string(), set.sans, set.mono)));
     }
 }
 
@@ -1722,6 +1746,20 @@ impl FrameState {
         let own_vars = index.cascade_into(el, pass.viewport, &[], parent_vars, &mut decls);
         let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
         let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
+        // Shorthands whose value had a var(): they could not be taken apart
+        // before (rf_markup::shorthand). Their parts are read at the end.
+        let mut late: rf_markup::shorthand::Parts = Vec::new();
+        let mut take_apart = |name: &str, value: &str, warnings: &mut Vec<String>| match rf_markup::shorthand::expand(name, value, rf_markup::shorthand::Uses::NONE) {
+            None => false,
+            Some(Ok(parts)) => {
+                late.extend(parts);
+                true
+            }
+            Some(Err(e)) => {
+                warnings.push(format!("CSS: {e}"));
+                true
+            }
+        };
         for (name, value) in decls.drain(..) {
             let atom = match self.names.get(name) {
                 Some(a) => *a,
@@ -1732,7 +1770,9 @@ impl FrameState {
                 }
             };
             let Some(a) = atom else {
-                pass.warnings.push(format!("CSS: unknown property '{name}'"));
+                if !take_apart(name, &value, &mut pass.warnings) {
+                    pass.warnings.push(format!("CSS: unknown property '{name}'"));
+                }
                 continue;
             };
             let per_prop = self.converted.entry((ty, a)).or_default();
@@ -1742,6 +1782,8 @@ impl FrameState {
                     let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
                         Ok(v) => Some(v),
                         Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
+                        // (`border-radius: var(--r)` with two values in --r)
+                        Err(_) if take_apart(name, &value, &mut pass.warnings) => None,
                         Err(e) => {
                             pass.warnings.push(format!("CSS: {name}: {value}: {e}"));
                             None
@@ -1759,6 +1801,23 @@ impl FrameState {
             }
         }
         pass.decls = decls;
+        // The parts of the late shorthands go in front: a single property
+        // that a rule sets by name wins over them.
+        if !late.is_empty() {
+            let mut front: Vec<(Atom, Value)> = Vec::new();
+            for (name, value) in late {
+                let Some(a) = ctx.lookup_atom(name) else { continue };
+                if vals.iter().any(|(x, _)| *x == a) {
+                    continue;
+                }
+                match ctx.convert(node, a, &Value::from(value.as_str())) {
+                    Ok(v) => front.push((a, v)),
+                    Err(rf_core::Error::UnknownProperty) => {}
+                    Err(e) => pass.warnings.push(format!("CSS: {name}: {value}: {e}")),
+                }
+            }
+            vals.splice(0..0, front);
+        }
         // a node without its own variables shares its parent's map
         Sheet { values: vals.into(), parent_vars: parent_vars.clone(), vars: own_vars.map_or_else(|| parent_vars.clone(), Arc::new) }
     }
@@ -2729,7 +2788,7 @@ impl FrameState {
                         {
                             badge.draw(&mut dl, Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
                         }
-                        dl.pop_clip();
+                        dl.pop_clip_radii(crate::deco::clip_is_layer(&l.style.paint, &l.rect));
                     }
                     if leave & POP_LAYER != 0 {
                         // the node's subtree is recorded: add it as a layer
@@ -2855,23 +2914,28 @@ impl FrameState {
                         r = Rect::new(r.x - at.0, r.y - at.1, r.width, r.height);
                     }
                 }
-                if let Some(sh) = ps.shadow {
-                    let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
-                    dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
-                }
-                let fill = if ps.gradient_to >> 24 != 0 {
-                    Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))
-                } else {
-                    Fill::Solid(with_opacity(ps.background, op))
+                // nearly no node: shadows, background images, corners and
+                // sides that differ, an outline (deco.rs)
+                let styled = match ps.deco.as_deref() {
+                    Some(d) => {
+                        let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 } };
+                        if crate::deco::is_styled(d) {
+                            crate::deco::paint(&mut dl, ps, d, &args);
+                            true
+                        } else {
+                            // only shadows or an outline: the plain box between them
+                            crate::deco::outer_shadows(&mut dl, ps, d, &args);
+                            plain_box(&mut dl, ps, r, op);
+                            crate::deco::inset_shadows(&mut dl, ps, d, &args);
+                            crate::deco::paint_outline(&mut dl, ps, d, &args);
+                            true
+                        }
+                    }
+                    None => false,
                 };
-                let border = with_opacity(ps.border_color, op);
-                // Under an opaque border, end the background in the middle of
-                // the border: else its soft (antialiased) edge shows through
-                // the border's soft edge as a light rim around round shapes.
-                let inset = if ps.border_width > 0.0 && border >> 24 == 0xFF { ps.border_width * 0.5 } else { 0.0 };
-                let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
-                dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
-                dl.border(r, ps.border_radius, ps.border_width, border);
+                if !styled {
+                    plain_box(&mut dl, ps, r, op);
+                }
                 // text, and the selection, composition and caret of the edited field
                 crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op);
                 // a canvas: the app's drawing, in its content box
@@ -2914,7 +2978,8 @@ impl FrameState {
                 }
                 let mut child_off = off;
                 if ps.clip {
-                    dl.push_clip(r, ps.border_radius);
+                    // (corners that differ: a layer with the shape as its mask)
+                    let _layered = dl.push_clip_radii(r, &crate::deco::radii(ps));
                     leave |= POP_CLIP;
                     if let Some(s) = scroll.get(&id) {
                         child_off = (off.0 + s.0, off.1 + s.1);

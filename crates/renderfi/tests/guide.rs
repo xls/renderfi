@@ -385,7 +385,8 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
         let mut result = Err(renderfi::Error::UnknownProperty);
         for ty in types {
             let probe = ui.add(Some(root), ty, "").unwrap();
-            result = ui.set(probe, name, value.as_str());
+            // (through `set_style`: a shorthand sets its single properties)
+            result = ui.set_style(probe, &format!("{name}: {value}"));
             if !matches!(result, Err(renderfi::Error::UnknownProperty)) {
                 break;
             }

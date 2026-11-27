@@ -127,10 +127,26 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 |---|---|---|
 | `background-color` | color | transparent |
 | `background-gradient-to` | color. With it, the background is a vertical gradient from `background-color` (top) to this color (bottom) | transparent |
-| `border-width` | number (all four sides) | `0` |
-| `border-color` | color | transparent |
-| `border-radius` | one number | `0` |
-| `box-shadow` | `x y [blur [spread]] [color]`, or `none` | none |
+| `background-image` | layers separated by commas: `linear-gradient(...)`, `radial-gradient(...)`, their `repeating-` forms, `url(name)`, or `none` (see [Backgrounds](#backgrounds)) | none |
+| `background-size` | per layer: `auto`, `cover`, `contain`, or a width and a height | `auto` |
+| `background-position` | per layer: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the top left corner |
+| `background-repeat` | per layer: `repeat`, `no-repeat`, `repeat-x`, `repeat-y` | `repeat` |
+| `background` | shorthand: a color, or layers with an image, a place `/` a size and a repeat | |
+| `border-width` | number (all four sides). In a stylesheet, two to four numbers set the sides | `0` |
+| `border-color` | color. In a stylesheet, two to four colors set the sides | transparent |
+| `border-style` | `solid`, `dashed`, `dotted`, `none`. In a stylesheet, two to four values set the sides | `solid` |
+| `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width` | a length in px, or `auto` (the value of `border-width`) | `auto` |
+| `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style` | `solid`, `dashed`, `dotted`, `none`, or `auto` (the value of `border-style`) | `auto` |
+| `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | color, or empty (the value of `border-color`) | empty |
+| `border`, `border-top`, `border-right`, `border-bottom`, `border-left` | shorthand: a width, a style and a color in any order (see [Borders and outlines](#borders-and-outlines)) | |
+| `border-radius` | one number. In a stylesheet also two to four numbers, and `a / b` for corners that are part of an ellipse | `0` |
+| `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | one length (a circle) or two (across, down), or empty (the value of `border-radius`) | empty |
+| `outline-width` | number | `0` |
+| `outline-style` | `none`, `solid`, `dashed`, `dotted` | `none` |
+| `outline-color` | color. Fully transparent means the text color | the text color |
+| `outline-offset` | number: the gap between the box and the outline. Negative: inside | `0` |
+| `outline` | shorthand: a width, a style and a color in any order | |
+| `box-shadow` | shadows separated by commas: `[inset] x y [blur [spread]] [color]`, or `none` (see [Box shadow](#box-shadow)) | none |
 | `opacity` | number 0 to 1. A node with more than one child fades as one picture (see [Effects](#effects)) | `1` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
@@ -151,7 +167,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 |---|---|---|---|
 | `color` | color | `#e6e6e6` | yes |
 | `font-size` | number (pixels) | `13` | yes |
-| `font-weight` | `normal`, `bold` | `normal` | yes |
+| `font-weight` | `normal` (400), `bold` (700), or `100` to `900` in steps of 100 (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `normal` | yes |
+| `text-shadow` | one or two shadows separated by commas: `x y [blur] [color]`, or `none` | none | yes |
 | `font-style` | `normal`, `italic`, `oblique` | `normal` | yes |
 | `font-family` | a list of families: `sans`, `mono`, or names like `"Noto Serif", serif` (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `sans` | yes |
 | `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
@@ -320,14 +337,105 @@ Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
 
 ### Box shadow
 
-One shadow: `x y [blur [spread]] [color]`. The default color is half-transparent black. `none` removes it.
-Not supported: several shadows (comma list), `inset`.
+A shadow is `x y [blur [spread]] [color]`. The default color is black with 30% alpha. Write several shadows with commas between them: the first one is on top. `none` removes all of them.
+
+`inset` puts a shadow inside the box. It is drawn over the background and under the border. Use it for a pressed button or a light line at the top edge.
 
 ```css
 .card { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4) }
 .glow { box-shadow: 0 0 0 4px rgba(74, 140, 255, 0.3) }
+.raised { box-shadow: 0 1px 2px #00000060, 0 8px 24px #00000040 }
+.pressed { box-shadow: inset 0 2px 4px #00000080 }
+.bevel { box-shadow: inset 0 1px 0 #ffffff30, 0 2px 6px #00000050 }
 .flat { box-shadow: none }
 ```
+
+A shadow follows the corners of the box, also when each corner has its own radius. Under a box that you can see through (a glass panel), the part of the shadow under the box is not drawn, as in a browser.
+
+Shadows animate: shadow by shadow, and a list that is shorter counts as filled up with shadows that show nothing. An outer shadow and an `inset` shadow at the same place in the list do not blend. They switch.
+
+### Backgrounds
+
+`background-image` puts one or more pictures over `background-color`. Layers are separated by commas. The first layer is on top.
+
+- `linear-gradient([angle | to side,] color [place], color [place], ...)`. The angle is in `deg`, `turn` or `rad`: `0deg` points up, `90deg` to the right. `to right`, `to bottom left` and so on also work. Without a direction the gradient runs from top to bottom.
+- `radial-gradient([circle | ellipse] [at x y,] color [place], ...)`. It runs from the center to the farthest corner.
+- `repeating-linear-gradient(...)` and `repeating-radial-gradient(...)`. The stops start again after the last one. Use it for stripes and rings.
+- `url(name)`. The same names as the `src` of an `image`: a name the app registered, or an asset file.
+
+A place is `px` or `%` of the gradient line. Stops without a place are spread evenly. A gradient can have up to 20 stops.
+
+```css
+.sky { background-image: linear-gradient(to bottom, #1e3a8a, #60a5fa 60%, #fde68a) }
+.spot { background-image: radial-gradient(circle at 30% 30%, #ffffff40, #ffffff00 60%) }
+.stripes { background-image: repeating-linear-gradient(45deg, #00000000, #00000000 8px, #ffffff18 8px, #ffffff18 16px) }
+.hero { background-image: linear-gradient(#00000000, #000000c0), url(hero.png); background-size: auto, cover; background-position: center }
+```
+
+A gradient without a `background-size` fills the border box. A picture has its own size and starts at the top left corner of the padding box. Change that with these properties. Each is a comma list with one value per layer. A list that is shorter than the list of images starts again from its first value.
+
+- `background-size`: `auto`, `cover` (fills the box, some of the picture may be cut), `contain` (the whole picture fits), or a width and a height in `px`, `%` of the box or `auto`.
+- `background-position`: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage. `50%` puts the middle of the picture on the middle of the box.
+- `background-repeat`: `repeat` (the default), `no-repeat`, `repeat-x`, `repeat-y`.
+
+The `background` shorthand sets all of them and the color. Each layer has an image, a place, `/` and a size, and a repeat, in any order. The color goes in the last layer.
+
+```css
+.panel { background: #20242c }
+.tile { background: url(dots.png) 0 0 / 16px 16px repeat, #101318 }
+.banner { background: url(logo.png) right 12px / auto 24px no-repeat, linear-gradient(#2b3340, #1c222c) }
+```
+
+The background follows the corners of the box. Things to know:
+
+- `background-gradient-to` still works. It is the same as a `linear-gradient` from `background-color` to that color.
+- A gradient with a `background-size` is drawn as tiles. More than 1024 tiles in one box are not drawn: make the tiles larger, or use a repeating gradient.
+- A background changes in a transition or in keyframes. Two gradients of the same kind with the same number of stops blend stop by stop. All other backgrounds cross-fade.
+- Not supported: `background-attachment`, `background-origin`, `background-clip`, `conic-gradient`, the sizes `closest-side` and `farthest-side` of a radial gradient, and the keywords `space` and `round` of `background-repeat`.
+
+### Borders and outlines
+
+`border-width`, `border-color` and `border-style` set all four sides. Each side also has its own three properties, such as `border-top-width`, `border-top-style` and `border-top-color`. A side that sets nothing has the value for all sides.
+
+`border-style` is `solid` (the default), `dashed`, `dotted` or `none`. A side with `none` is not drawn and takes no room.
+
+The shorthands take a width, a style and a color in any order: `border` for all sides, and `border-top`, `border-right`, `border-bottom` and `border-left` for one side. As in CSS, a part that is left out gets its start value: the width 3 and the style `none`. So write the style. Without a color, `border-color` stays as it is.
+
+```css
+.field { border: 1px solid #3a3d44 }
+.field:focus { border-color: #4a8cff }
+.tab { border-bottom: 2px solid #4a8cff }
+.drop { border: 2px dashed #ffffff60; border-radius: 8 }
+.rule { border-top-width: 1px; border-color: #ffffff20 }
+.frame { border-width: 1px 4px; border-color: #30343c #4a8cff }
+```
+
+Each corner can have its own radius. `border-radius` takes one to four values, from the top left corner clockwise. After a `/` come the radii down the sides: then a corner is a quarter of an ellipse. The corner properties take one length, or two (across, down).
+
+```css
+.tab { border-radius: 8px 8px 0 0 }
+.leaf { border-radius: 24px 0 }
+.pill { border-radius: 999 }
+.egg { border-radius: 60px / 40px }
+.note { border-top-left-radius: 16px; border-bottom-right-radius: 16px 8px }
+```
+
+Radii that do not fit in the box are made smaller together, as in a browser. The background, the border, the shadows and the clip of `overflow: hidden` all follow the corners.
+
+`outline` draws a ring around the border box. It takes no room in the layout and moves nothing. Use it for a focus ring. `outline-offset` is the gap between the box and the ring. Without a color the ring has the text color.
+
+```css
+button:focus-visible { outline: 2px solid #4a8cff; outline-offset: 2 }
+.error { outline: 1px dashed #ff5a5f }
+```
+
+Things to know:
+
+- A shorthand also works in a `style` attribute and in `Ui::set_style`. From code, `ui.set(node, "border", ...)` does not: set the single properties.
+- Dashes and dots are fitted to each straight side. They do not bend around a round corner: the corner is drawn solid in the colors of its two sides.
+- When each corner of a box with `overflow: hidden` has a different radius, its children are drawn into a picture of their own (a layer), and text in it is gray. One radius for all corners has no such cost.
+- `backdrop-filter` follows the corners too.
+- Not supported: `border-image`, the styles `double`, `groove`, `ridge`, `inset` and `outset`, percentages in `border-radius`, and `outline` with a different width per side.
 
 ### Crisp text
 
@@ -708,15 +816,15 @@ Only animatable properties change. The core runs the animation. No script runs p
 
 | you may write | what happens | use instead |
 |---|---|---|
-| `border: 1px solid red`, `border-top`, `outline` | unknown property | `border-width` + `border-color` (all sides) |
-| `border-radius: 4px 8px` | error | one number |
-| `background: ...`, `background-image` | unknown property | `background-color`, `background-gradient-to` |
+| `border-radius: 50%` | error | a number in px: `999` makes a pill |
+| `border-style: double`, `border-image` | error / unknown | `solid`, `dashed`, `dotted` |
+| `conic-gradient(...)` | error | `linear-gradient`, `radial-gradient` |
 | `flex: 1` | **silently ignored** | `flex-grow: 1` (and `flex-basis: 0` if needed) |
 | `flex-flow`, `inset`, `overflow-x`, `overflow-y` | unknown property | the longhand properties |
 | `margin: 0 auto`, `margin-left` | error / unknown | `align-self`, `justify-content`, a spacer `box` with `flex-grow: 1` |
 | `padding-left` and other per-side forms | unknown property | `padding: t r b l`, or `padding-inline-start` and `padding-inline-end` |
 | `em`, `rem`, `vw`, `vh`, `calc()` with other units | error | `px`, `%` |
-| `font-weight: 600` | error | `normal` or `bold` |
+| `font-weight: 550`, `bolder`, `lighter` | error | `100` to `900` in steps of 100 |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
 | `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | not supported |
 | `color: navy`, `hsl()`, `currentColor` | error | hex or `rgb()` |
@@ -729,16 +837,16 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
 
 ```css bad
-.card { border: 1px solid #3a3d44; width: 2em; color: navy; margin: 0 auto; flex: 1; font-weight: 600; opacity: 50% }
+.card { border-image: none; width: 2em; color: navy; margin: 0 auto; flex: 1; font-weight: 550; opacity: 50% }
 ```
 
 ```text
-CSS: unknown property 'border'
+CSS: unknown property 'border-image'
 CSS: width: 2em: expected a length value, got string
 CSS: color: navy: expected a color value, got string
 CSS: margin: 0 auto: expected a edges value, got string
 CSS: unknown property 'flex'
-CSS: font-weight: 600: expected a enum value, got string
+CSS: font-weight: 550: expected a enum value, got string
 CSS: opacity: 50%: expected a float value, got string
 ```
 

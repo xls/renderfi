@@ -23,6 +23,7 @@ mod animate;
 mod builder;
 mod component;
 mod data;
+mod deco;
 mod edit;
 mod textfield;
 mod richtext;
@@ -309,7 +310,15 @@ impl Ui {
                 continue;
             }
             let (k, v) = decl.split_once(':').ok_or(Error::InvalidArgument("expected `name: value`"))?;
-            self.ctx.set(node, k.trim(), v.trim())?;
+            // a shorthand (`border: 1px solid red`) sets its single properties
+            match rf_markup::shorthand::expand(k.trim(), v, rf_markup::shorthand::Uses::ALL) {
+                Some(parts) => {
+                    for (name, value) in parts.map_err(|_| Error::InvalidArgument("a shorthand value that cannot be read"))? {
+                        self.ctx.set(node, name, value.as_str())?;
+                    }
+                }
+                None => self.ctx.set(node, k.trim(), v.trim())?,
+            }
         }
         Ok(())
     }
@@ -875,6 +884,8 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod deco_tests;
 #[cfg(test)]
 mod layer_tests;
 #[cfg(test)]

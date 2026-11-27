@@ -800,7 +800,7 @@ impl Chart {
         }
         if inner > 0.0 && !slices.is_empty() {
             let total: f64 = slices.iter().map(|s| s.3).sum();
-            let big = TextStyle { font_size: style.font_size * 1.8, bold: true, color: c.text, ..*style };
+            let big = TextStyle { font_size: style.font_size * 1.8, weight: 700, color: c.text, ..*style };
             let l = p.text_layout(&value_text(total), &big, None);
             p.draw_text(&l, cx0 - l.width() * 0.5, cy0 - l.height() * 0.6, c.text);
             let m = TextStyle { color: c.muted, ..*style };
@@ -857,10 +857,10 @@ impl Chart {
         }
         rows.truncate(10);
         let (fg, muted) = (TextStyle { color: c.text, ..*style }, TextStyle { color: c.muted, ..*style });
-        let head = p.text_layout(&title, &TextStyle { bold: true, ..fg }, None);
+        let head = p.text_layout(&title, &TextStyle { weight: 700, ..fg }, None);
         let lh = head.height() + 3.0;
         let names: Vec<_> = rows.iter().map(|r| p.text_layout(&r.1, &muted, None)).collect();
-        let values: Vec<_> = rows.iter().map(|r| p.text_layout(&r.2, &TextStyle { bold: true, ..fg }, None)).collect();
+        let values: Vec<_> = rows.iter().map(|r| p.text_layout(&r.2, &TextStyle { weight: 700, ..fg }, None)).collect();
         let name_w = names.iter().map(|l| l.width()).fold(0.0, f32::max);
         let value_w = values.iter().map(|l| l.width()).fold(0.0, f32::max);
         let w = (head.width()).max(14.0 + name_w + 16.0 + value_w) + 20.0;

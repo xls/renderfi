@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 mod cascade;
+pub mod shorthand;
 mod css;
 mod cursor;
 mod markup;

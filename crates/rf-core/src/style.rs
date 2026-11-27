@@ -8,7 +8,10 @@ use crate::context::Context;
 use crate::tree::NodeId;
 use crate::types::TypeInfo;
 use crate::value::{Length, LengthUnit, Value};
+use crate::deco::{BoxDeco, Line, Side, TextShadows};
 use crate::effects::{Blend, ClipPath, FilterList, MaskImage, NodeEffects};
+
+pub use crate::deco::Shadow;
 use rf_layout as L;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -93,7 +96,8 @@ pub enum TextRendering {
 pub struct TextStyle {
     pub color: u32,
     pub font_size: f32,
-    pub bold: bool,
+    /// font-weight: 100 to 900 (400 is normal, 700 is bold).
+    pub weight: u16,
     /// font-style: italic or oblique
     pub italic: bool,
     pub family: FontFamily,
@@ -109,54 +113,12 @@ pub struct TextStyle {
     pub nowrap: bool,
     pub smooth: FontSmooth,
     pub rendering: TextRendering,
-}
-
-/// One CSS box shadow.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shadow {
-    pub dx: f32,
-    pub dy: f32,
-    pub blur: f32,
-    pub spread: f32,
-    /// Straight alpha 0xAARRGGBB.
-    pub color: u32,
-}
-
-impl Shadow {
-    /// `x y [blur [spread]] [color]` in any order of the color. Lengths in px.
-    /// Default color: semi-transparent black. `inset` is not supported (None).
-    pub fn parse(s: &str) -> Option<Shadow> {
-        let s = s.trim();
-        if s.is_empty() || s.eq_ignore_ascii_case("none") {
-            return None;
-        }
-        let mut nums = Vec::new();
-        let mut color = None;
-        // rgba(0, 0, 0, 0.4) stays whole
-        for t in split_spaces(s) {
-            if t.eq_ignore_ascii_case("inset") {
-                return None;
-            }
-            match t.strip_suffix("px").unwrap_or(t).parse::<f32>() {
-                Ok(v) if v.is_finite() => nums.push(v),
-                _ => color = Some(crate::value::parse_color(t)?),
-            }
-        }
-        if !(2..=4).contains(&nums.len()) {
-            return None;
-        }
-        Some(Shadow {
-            dx: nums[0],
-            dy: nums[1],
-            blur: nums.get(2).copied().unwrap_or(0.0).max(0.0),
-            spread: nums.get(3).copied().unwrap_or(0.0),
-            color: color.unwrap_or(0x4D00_0000),
-        })
-    }
+    /// text-shadow
+    pub shadows: TextShadows,
 }
 
 /// Split on spaces that are not inside parentheses.
-fn split_spaces(s: &str) -> Vec<&str> {
+pub(crate) fn split_spaces(s: &str) -> Vec<&str> {
     let (mut depth, mut start) = (0, 0);
     let mut tokens = Vec::new();
     for (i, ch) in s.char_indices() {
@@ -683,7 +645,9 @@ pub struct PaintStyle {
     /// CSS `window-material`: what the OS draws behind the window. Read
     /// on the root only.
     pub window_material: rf_util::Material,
-    pub shadow: Option<Shadow>,
+    /// Background images, box shadows, a radius per corner, a border per
+    /// side and the outline (`deco.rs`). `None` for nearly every node.
+    pub deco: Option<Box<BoxDeco>>,
     /// CSS `transform`: changes painting and hit testing, never layout.
     /// `None` for nearly every node, and boxed so that their styles stay small.
     pub transform: Option<Box<NodeTransform>>,
@@ -769,7 +733,7 @@ impl PaintStyle {
             && self.border_color == other.border_color
             && self.border_radius == other.border_radius
             && self.clip == other.clip
-            && self.shadow == other.shadow
+            && self.deco == other.deco
             && shape(self) == shape(other)
     }
 
@@ -784,6 +748,40 @@ impl PaintStyle {
         if self.effects.as_ref().is_some_and(|e| e.is_none()) {
             self.effects = None;
         }
+    }
+
+    /// The decorations, made empty when the node has none (for an
+    /// animation that brings one). Call [`PaintStyle::trim_deco`] after a change.
+    pub fn deco_mut(&mut self) -> &mut BoxDeco {
+        self.deco.get_or_insert_default()
+    }
+
+    /// Drop the decorations box when nothing is in it.
+    pub fn trim_deco(&mut self) {
+        if self.deco.as_ref().is_some_and(|d| d.is_none()) {
+            self.deco = None;
+        }
+    }
+
+    /// The corner radii in px: top left, top right, bottom right, bottom
+    /// left, each (across, down). A corner without a radius of its own has
+    /// `border-radius`.
+    pub fn radii(&self) -> [[f32; 2]; 4] {
+        let all = [self.border_radius; 2];
+        self.deco.as_ref().map_or([all; 4], |d| d.corners.map(|c| c.unwrap_or(all)))
+    }
+
+    /// The sides of the border as they are drawn: top, right, bottom,
+    /// left, each (width, color, line). A side that is not drawn has the
+    /// width 0.
+    pub fn border_sides(&self) -> [(f32, u32, Line); 4] {
+        let all = Side { width: Some(self.border_width), color: Some(self.border_color), line: Some(self.deco.as_ref().map_or(Line::Solid, |d| d.line)) };
+        let sides = self.deco.as_ref().map_or([Side::default(); 4], |d| d.sides);
+        sides.map(|s| {
+            let line = s.line.or(all.line).unwrap_or_default();
+            let width = if line == Line::None { 0.0 } else { s.width.or(all.width).unwrap_or(0.0).max(0.0) };
+            (width, s.color.or(all.color).unwrap_or(0), line)
+        })
     }
 
     /// The functions of the `transform` (an empty list if there is none).
@@ -814,6 +812,18 @@ pub struct ComputedStyle {
     pub text: TextStyle,
     pub vertical_align: VerticalAlign,
     pub scroll: ScrollStyle,
+}
+
+impl ComputedStyle {
+    /// Give the layout the border widths of the paint style. Call it after
+    /// a change of a border width or style.
+    pub fn sync_border(&mut self) {
+        let w = match &self.paint.deco {
+            None => [self.paint.border_width; 4],
+            Some(_) => self.paint.border_sides().map(|s| s.0),
+        };
+        self.layout.border = L::Edges { top: w[0], right: w[1], bottom: w[2], left: w[3] };
+    }
 }
 
 /// The scrolling properties of a node: scroll snapping, `overscroll-behavior`
@@ -964,7 +974,7 @@ impl TextStyle {
     pub const ROOT: TextStyle = TextStyle {
         color: 0xFFE6_E6E6,
         font_size: 13.0,
-        bold: false,
+        weight: 400,
         italic: false,
         family: FontFamily::SANS,
         line_height: 1.25,
@@ -975,7 +985,13 @@ impl TextStyle {
         nowrap: false,
         smooth: FontSmooth::Auto,
         rendering: TextRendering::Auto,
+        shadows: TextShadows::NONE,
     };
+
+    /// The weight is 600 or more: the text is drawn bold.
+    pub fn bold(&self) -> bool {
+        self.weight >= 600
+    }
 }
 
 /// Compute the style of `node` given its parent's text style.
@@ -1032,6 +1048,39 @@ pub struct StyleBase {
     own: Vec<Atom>,
 }
 
+/// The decoration properties (see `deco.rs`).
+fn is_deco(name: Atom) -> bool {
+    matches!(
+        name,
+        a::BACKGROUND_IMAGE
+            | a::BACKGROUND_SIZE
+            | a::BACKGROUND_POSITION
+            | a::BACKGROUND_REPEAT
+            | a::BOX_SHADOW
+            | a::BORDER_STYLE
+            | a::BORDER_TOP_WIDTH
+            | a::BORDER_RIGHT_WIDTH
+            | a::BORDER_BOTTOM_WIDTH
+            | a::BORDER_LEFT_WIDTH
+            | a::BORDER_TOP_STYLE
+            | a::BORDER_RIGHT_STYLE
+            | a::BORDER_BOTTOM_STYLE
+            | a::BORDER_LEFT_STYLE
+            | a::BORDER_TOP_COLOR
+            | a::BORDER_RIGHT_COLOR
+            | a::BORDER_BOTTOM_COLOR
+            | a::BORDER_LEFT_COLOR
+            | a::BORDER_TOP_LEFT_RADIUS
+            | a::BORDER_TOP_RIGHT_RADIUS
+            | a::BORDER_BOTTOM_RIGHT_RADIUS
+            | a::BORDER_BOTTOM_LEFT_RADIUS
+            | a::OUTLINE_WIDTH
+            | a::OUTLINE_STYLE
+            | a::OUTLINE_COLOR
+            | a::OUTLINE_OFFSET
+    )
+}
+
 /// The effect properties (see `effects.rs`).
 fn is_effect(name: Atom) -> bool {
     matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE)
@@ -1081,6 +1130,10 @@ struct Late<'v> {
     space_warnings: Vec<String>,
     /// The effect properties that are set (`filter`, `clip-path`, ...).
     effects: Option<Vec<(Atom, &'v Value)>>,
+    /// The decoration properties that are set (`box-shadow`, `outline-width`, ...).
+    deco: Option<Vec<(Atom, &'v Value)>>,
+    /// `text-shadow`, when the node or the sheet sets it.
+    text_shadow: Option<&'v Value>,
     /// See `StyleBase::own`.
     own: &'v [Atom],
 }
@@ -1110,7 +1163,7 @@ impl Logical {
 
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
-    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, shadow: None, transform: None, effects: None };
+    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None };
     ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default() }
 }
 
@@ -1262,20 +1315,42 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
                 }
             }
         }
+        // decorations: read in `finish` (nearly never set)
+        name if is_deco(name) => {
+            let set = match value {
+                Value::String(text) => !text.is_empty(),
+                Value::Atom(x) => match name {
+                    a::OUTLINE_STYLE => *x != a::NONE,
+                    a::BORDER_STYLE => *x != a::SOLID,
+                    _ => *x != a::AUTO,
+                },
+                Value::Length(l) => l.unit != LengthUnit::Auto,
+                Value::Float(x) => *x != 0.0,
+                Value::Color(c) => *c != 0,
+                _ => false,
+            };
+            if set || late.deco.is_some() {
+                let d = late.deco.get_or_insert_default();
+                d.retain(|(n, _)| *n != name);
+                if set {
+                    d.push((name, value));
+                }
+            }
+        }
+        a::TEXT_SHADOW => late.text_shadow = Some(value),
         a::BACKGROUND_COLOR => cs.paint.background = color(v()),
         a::BACKGROUND_GRADIENT_TO => cs.paint.gradient_to = color(v()),
         a::BORDER_COLOR => cs.paint.border_color = color(v()),
         a::BORDER_RADIUS => cs.paint.border_radius = f(v(), 0.0).max(0.0),
         a::OPACITY => cs.paint.opacity = f(v(), 1.0).clamp(0.0, 1.0),
         a::WINDOW_MATERIAL => cs.paint.window_material = window_material(value),
-        a::BOX_SHADOW => cs.paint.shadow = value.as_str().and_then(Shadow::parse),
         a::COLOR => cs.text.color = color(v()),
         a::FONT_SIZE => {
             if let Some(size) = value.as_f32() {
                 cs.text.font_size = size.max(1.0);
             }
         }
-        a::FONT_WEIGHT => cs.text.bold = atom(v()) == a::BOLD,
+        a::FONT_WEIGHT => cs.text.weight = font_weight(atom(v())),
         a::FONT_STYLE => cs.text.italic = atom(v()) != a::NORMAL,
         a::LETTER_SPACING => {
             if let Some(space) = value.as_f32().filter(|v| v.is_finite()) {
@@ -1386,6 +1461,85 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, warnings: &mut Vec<String>) {
         cs.paint.transform = Some(Box::new(transform));
     }
     cs.paint.effects = late.effects.and_then(|set| effects(&set, warnings));
+    if let Some(set) = late.deco {
+        cs.paint.deco = deco(&set, warnings);
+        cs.sync_border();
+    }
+    if let Some(value) = late.text_shadow {
+        match TextShadows::parse(value.as_str().unwrap_or_default(), cs.text.color) {
+            Ok(shadows) => cs.text.shadows = shadows,
+            Err(w) => warnings.push(w),
+        }
+    }
+}
+
+/// CSS `font-weight` from its enum value: `normal`, `bold` or 100 to 900.
+fn font_weight(x: Atom) -> u16 {
+    match x {
+        a::BOLD => 700,
+        // the nine numbers follow each other in the atom table
+        x if (a::_100.0..=a::_100.0 + 8).contains(&x.0) => 100 * (x.0 - a::_100.0 + 1) as u16,
+        _ => 400,
+    }
+}
+
+/// The decorations from the property values that are set. A value that
+/// cannot be read counts as not set and gives a warning.
+#[cold]
+fn deco(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<BoxDeco>> {
+    let mut d = BoxDeco::default();
+    let text = |name: Atom| set.iter().find(|(n, _)| *n == name).and_then(|(_, v)| v.as_str()).unwrap_or_default();
+    match crate::deco::parse_layers(text(a::BACKGROUND_IMAGE), text(a::BACKGROUND_SIZE), text(a::BACKGROUND_POSITION), text(a::BACKGROUND_REPEAT)) {
+        Ok(layers) => d.layers = layers,
+        Err(w) => warnings.push(w),
+    }
+    let line = |x: Atom| match x {
+        a::NONE => Line::None,
+        a::DASHED => Line::Dashed,
+        a::DOTTED => Line::Dotted,
+        _ => Line::Solid,
+    };
+    for (name, value) in set {
+        // 0 to 3: the side (top, right, bottom, left) or the corner (from the top left, clockwise)
+        let place = |names: [Atom; 4]| names.iter().position(|n| n == name);
+        let string = value.as_str().unwrap_or_default();
+        match (*name, *value) {
+            (a::BOX_SHADOW, _) => match crate::deco::Shadow::parse_list(string) {
+                Ok(list) => d.shadows = list,
+                Err(w) => warnings.push(w),
+            },
+            (a::BORDER_STYLE, Value::Atom(x)) => d.line = line(*x),
+            (a::OUTLINE_STYLE, Value::Atom(x)) => d.outline.line = line(*x),
+            (a::OUTLINE_WIDTH, v) => d.outline.width = v.as_f32().unwrap_or(0.0).max(0.0),
+            (a::OUTLINE_OFFSET, v) => d.outline.offset = v.as_f32().unwrap_or(0.0),
+            (a::OUTLINE_COLOR, Value::Color(c)) => d.outline.color = *c,
+            (_, Value::Length(l)) => {
+                if let (Some(i), L::Dimension::Px(w)) = (place([a::BORDER_TOP_WIDTH, a::BORDER_RIGHT_WIDTH, a::BORDER_BOTTOM_WIDTH, a::BORDER_LEFT_WIDTH]), dimension(*l)) {
+                    d.sides[i].width = Some(w.max(0.0));
+                }
+            }
+            (_, Value::Atom(x)) => {
+                if let Some(i) = place([a::BORDER_TOP_STYLE, a::BORDER_RIGHT_STYLE, a::BORDER_BOTTOM_STYLE, a::BORDER_LEFT_STYLE]) {
+                    d.sides[i].line = Some(line(*x));
+                }
+            }
+            (_, Value::String(_)) => {
+                if let Some(i) = place([a::BORDER_TOP_COLOR, a::BORDER_RIGHT_COLOR, a::BORDER_BOTTOM_COLOR, a::BORDER_LEFT_COLOR]) {
+                    match crate::value::parse_color(string) {
+                        Some(c) => d.sides[i].color = Some(c),
+                        None => warnings.push(format!("'{string}' is not a color")),
+                    }
+                } else if let Some(i) = place([a::BORDER_TOP_LEFT_RADIUS, a::BORDER_TOP_RIGHT_RADIUS, a::BORDER_BOTTOM_RIGHT_RADIUS, a::BORDER_BOTTOM_LEFT_RADIUS]) {
+                    match crate::deco::parse_corner(string) {
+                        Some(c) => d.corners[i] = Some(c),
+                        None => warnings.push(format!("'{string}' is not a corner radius (one or two lengths)")),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (!d.is_none()).then(|| Box::new(d))
 }
 
 /// One of the 3D properties (`perspective`, `perspective-origin`,

@@ -1630,10 +1630,10 @@ impl NativeWidget for DataGrid {
         small.font_size = (style.font_size - 1.0).max(8.0);
         let small_h = p.text_layout("0", &small, None).height();
         let mut bold = style;
-        bold.bold = true;
+        bold.weight = 700;
         // the header and footer text
         let mut head = style;
-        head.bold = c.header_bold;
+        head.weight = if c.header_bold { 700 } else { 400 };
 
         p.rect(Rect::new(0.0, 0.0, w, h), c.bg);
         let (top, body_h) = (self.header_h, self.body_h());

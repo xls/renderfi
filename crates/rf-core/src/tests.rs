@@ -515,15 +515,15 @@ fn masks_and_clip_paths_parse() {
     use crate::effects::{ClipPath, ClipShape, Len, MaskImage, Stop};
     let pct = |p: f32| Len { px: 0.0, percent: p };
     assert_eq!(MaskImage::parse("none").unwrap(), None);
-    let Some(MaskImage::Linear { angle, stops }) = MaskImage::parse("linear-gradient(to right, #000 20%, transparent)").unwrap() else { panic!() };
+    let Some(MaskImage::Linear { angle, stops, .. }) = MaskImage::parse("linear-gradient(to right, #000 20%, transparent)").unwrap() else { panic!() };
     assert_eq!((angle, stops.len()), (90.0, 2));
     assert_eq!(stops[0], Stop { color: 0xFF00_0000, at: Some(pct(20.0)) });
-    assert!(matches!(MaskImage::parse("linear-gradient(45deg, red, blue 10px, white)").unwrap(), Some(MaskImage::Linear { angle, ref stops }) if angle == 45.0 && stops.len() == 3));
+    assert!(matches!(MaskImage::parse("linear-gradient(45deg, red, blue 10px, white)").unwrap(), Some(MaskImage::Linear { angle, ref stops, .. }) if angle == 45.0 && stops.len() == 3));
     // no direction: top to bottom
     assert!(matches!(MaskImage::parse("linear-gradient(rgba(0, 0, 0, 1), rgba(0,0,0,0))").unwrap(), Some(MaskImage::Linear { angle, .. }) if angle == 180.0));
     assert_eq!(
         MaskImage::parse("radial-gradient(circle at 25% 10px, black, transparent)").unwrap(),
-        Some(MaskImage::Radial { circle: true, x: pct(25.0), y: Len::px(10.0), stops: vec![Stop { color: 0xFF00_0000, at: None }, Stop { color: 0, at: None }] })
+        Some(MaskImage::Radial { circle: true, x: pct(25.0), y: Len::px(10.0), stops: vec![Stop { color: 0xFF00_0000, at: None }, Stop { color: 0, at: None }], repeating: false })
     );
     assert!(matches!(MaskImage::parse("radial-gradient(black, transparent)").unwrap(), Some(MaskImage::Radial { circle: false, .. })));
     assert_eq!(MaskImage::parse("url(\"fade.png\")").unwrap(), Some(MaskImage::Url("fade.png".into())));

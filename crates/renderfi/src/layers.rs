@@ -155,17 +155,17 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
         dl.push_layer(Layer { mask: Some(Arc::new(shape)), ..Layer::new(Rect::new(0.0, 0.0, w, h)) });
     }
     match image {
-        MaskImage::Linear { angle, stops } => {
+        MaskImage::Linear { angle, stops, repeating } => {
             // CSS: 0deg points up, angles grow clockwise; the line goes
             // through the middle and is as long as the box is in its direction
             let (sin, cos) = angle.to_radians().sin_cos();
             let length = (w * sin).abs() + (h * cos).abs();
             let (cx, cy, dx, dy) = (w / 2.0, h / 2.0, sin * length / 2.0, -cos * length / 2.0);
             let stops: Arc<[(f32, u32)]> = MaskImage::resolved_stops(stops, length).into();
-            let paint = Paint::Linear { x1: cx - dx, y1: cy - dy, x2: cx + dx, y2: cy + dy, stops, spread: Spread::Pad, transform: rf_render::IDENTITY };
+            let paint = Paint::Linear { x1: cx - dx, y1: cy - dy, x2: cx + dx, y2: cy + dy, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
             dl.path(rect_path(w, h), rf_render::IDENTITY, Some((paint, FillRule::NonZero)), None);
         }
-        MaskImage::Radial { circle, x, y, stops } => {
+        MaskImage::Radial { circle, x, y, stops, repeating } => {
             // to the farthest corner
             let (cx, cy) = (x.resolve(w), y.resolve(h));
             let (fx, fy) = (cx.max(w - cx), cy.max(h - cy));
@@ -175,7 +175,7 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
                 // scales the y axis: path and gradient are given before it
                 let k = ry / rx;
                 let stops: Arc<[(f32, u32)]> = MaskImage::resolved_stops(stops, rx).into();
-                let paint = Paint::Radial { cx, cy: cy / k, r: rx, fx: cx, fy: cy / k, stops, spread: Spread::Pad, transform: rf_render::IDENTITY };
+                let paint = Paint::Radial { cx, cy: cy / k, r: rx, fx: cx, fy: cy / k, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
                 dl.path(rect_path(w, h / k), [1.0, 0.0, 0.0, k, 0.0, 0.0], Some((paint, FillRule::NonZero)), None);
             }
         }
@@ -189,6 +189,11 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
         dl.pop_layer();
     }
     dl
+}
+
+/// How a gradient goes on past its last stop.
+fn spread(repeating: bool) -> Spread {
+    if repeating { Spread::Repeat } else { Spread::Pad }
 }
 
 /// An ellipse from four curves.

@@ -85,7 +85,7 @@ pub struct FontCollection {
 #[derive(Default)]
 struct Memo {
     styled: HashMap<(u32, bool, bool), FontId>,
-    families: HashMap<(u32, bool, bool), FontId>,
+    families: HashMap<(u32, u16, bool), FontId>,
     /// `styled_weight` so far: (font, weight, italic) -> face.
     weighted: HashMap<(u32, u16, bool), FontId>,
 }
@@ -254,15 +254,20 @@ impl FontCollection {
         self.styled(sans, bold, italic)
     }
 
-    /// [`FontCollection::match_css`], remembered under `key` (a number the
-    /// caller picks for the list, like the id of an interned string).
-    pub fn family(&self, key: u32, bold: bool, italic: bool, list: impl FnOnce() -> Option<(String, FontId, FontId)>) -> Option<FontId> {
-        let k = (key, bold, italic);
+    /// [`FontCollection::match_css`] for a CSS weight (400 is not bold, 700
+    /// is bold, other weights go through
+    /// [`FontCollection::match_css_weight`]), remembered under `key` (a
+    /// number the caller picks for the list, like the id of an interned string).
+    pub fn family(&self, key: u32, weight: u16, italic: bool, list: impl FnOnce() -> Option<(String, FontId, FontId)>) -> Option<FontId> {
+        let k = (key, weight, italic);
         if let Some(id) = self.memo.read().ok().and_then(|m| m.families.get(&k).copied()) {
             return Some(id);
         }
         let (list, sans, mono) = list()?;
-        let id = self.match_css(&list, bold, italic, sans, mono);
+        let id = match weight {
+            400 | 700 => self.match_css(&list, weight == 700, italic, sans, mono),
+            _ => self.match_css_weight(&list, weight, italic, sans, mono),
+        };
         if let Ok(mut m) = self.memo.write() {
             m.families.insert(k, id);
         }

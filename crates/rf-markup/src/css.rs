@@ -351,7 +351,8 @@ impl<'a> CssParser<'a> {
             }
             let block = self.c.pos();
             self.c.bump();
-            let decls = self.parse_decl_list(Some(block));
+            // (each property of a keyframe stands alone: nothing is taken back)
+            let decls = crate::shorthand::expand_all(&self.parse_decl_list(Some(block)), crate::shorthand::Uses::NONE);
             for part in selector.split(',').map(str::trim) {
                 let offset = match part {
                     "from" => Some(0.0),

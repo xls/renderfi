@@ -389,15 +389,20 @@ fn toolbar_example() {
     assert_eq!(d(&tb), "background: #1d1f23; display: flex; gap: 4px");
 
     let save = ix.cascade(t.el(buttons[0]), vp, &[], &tb.vars);
+    // (`background: transparent` of the weaker rule was taken apart; the
+    // `background: var(--accent)` of the hover rule wins over its parts)
     assert_eq!(d(&save), "background: #4a8cff; color: white; font-weight: bold; padding: 4px 8px");
 
     let open_inline = parse_declarations("--fg: #fff").unwrap();
     let open = ix.cascade(t.el(buttons[1]), vp, &open_inline, &tb.vars);
-    assert_eq!(d(&open), "background: transparent; color: #fff; padding: 4px 8px");
+    // a shorthand without var() shows as its single properties
+    assert_eq!(d(&open), "background-color: transparent; background-gradient-to: transparent; background-image: none; color: #fff; padding: 4px 8px");
 
     t.nodes[buttons[2]].state = state::HOVER;
     let quit = ix.cascade(t.el(buttons[2]), vp, &[], &tb.vars);
-    assert_eq!(d(&quit), "background: transparent; color: #ddd; opacity: 0.5; padding: 4px 8px");
+    // (the weaker `background: var(--accent)` is still listed: its parts
+    // lose against the single properties of the stronger rule)
+    assert_eq!(d(&quit), "background: #4a8cff; background-color: transparent; background-gradient-to: transparent; background-image: none; color: #ddd; opacity: 0.5; padding: 4px 8px");
 
     let narrow = (500.0, 600.0);
     let tb = ix.cascade(t.el(toolbar), narrow, &[], &Vars::new());

@@ -5,6 +5,7 @@
 pub mod atom;
 pub mod builtin;
 pub mod context;
+pub mod deco;
 pub mod effects;
 pub mod error;
 pub mod style;

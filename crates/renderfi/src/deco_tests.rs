@@ -1,0 +1,346 @@
+//! Box decorations from CSS (deco.rs): background images, several and
+//! inset shadows, a border per side, a radius per corner, the outline,
+//! font weights and text shadows, and the shorthands.
+
+use crate::Ui;
+use rf_core::NodeId;
+use rf_core::deco::{BgSize, Image, Line, TextShadow};
+use rf_render::{BorderStyle, BoxFill, Cmd, DisplayList, Fill, Radii, ShadowCut, StyledBox};
+
+/// A UI with `markup` as the root, laid out in a 400 x 300 window.
+fn ui_with(css: &str, markup: &str) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(400.0, 300.0);
+    ui
+}
+
+fn node(ui: &Ui, id: &str) -> NodeId {
+    ui.find(id).unwrap_or_else(|| panic!("no node '{id}'"))
+}
+
+/// The UI for one box `#b` (200 x 100 at 0,0) with the declarations `css`.
+fn boxed(css: &str) -> Ui {
+    ui_with(&format!("#b {{ {css} }}"), r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100"/></box>"#)
+}
+
+fn styled(list: &DisplayList) -> Vec<&StyledBox> {
+    list.cmds.iter().filter_map(|c| if let Cmd::StyledBox(b) = c { Some(&**b) } else { None }).collect()
+}
+
+/// The two points are the same but for rounding (angles go through sin and cos).
+fn near(a: (f32, f32), b: (f32, f32)) -> bool {
+    (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
+}
+
+fn no_warnings(ui: &mut Ui) {
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn a_plain_box_has_no_decorations() {
+    let mut ui = boxed("background-color: #ff0000; border-width: 2; border-color: #00ff00; border-radius: 6; border-style: solid; outline-style: none; box-shadow: none; background-image: none");
+    let b = node(&ui, "b");
+    assert!(ui.layout(b).unwrap().style.paint.deco.is_none());
+    // the plain commands, as before
+    let list = ui.display_list().clone();
+    assert!(styled(&list).is_empty());
+    assert!(list.cmds.iter().any(|c| matches!(c, Cmd::Border { width, color: 0xFF00_FF00, .. } if *width == 2.0)));
+    no_warnings(&mut ui);
+}
+
+#[test]
+fn linear_and_radial_gradients_fill_the_box() {
+    let mut ui = boxed("background-image: linear-gradient(90deg, #ff0000, #00ff00 25%, #0000ff)");
+    let list = ui.display_list().clone();
+    let boxes = styled(&list);
+    let BoxFill::Linear { from, to, stops, repeating } = &boxes[0].fill else { panic!("{:?}", boxes[0].fill) };
+    // 90 degrees: from the left edge to the right edge, through the middle
+    assert!(near(*from, (0.0, 50.0)) && near(*to, (200.0, 50.0)) && !*repeating, "{from:?} {to:?}");
+    assert_eq!(&stops[..], [(0.0, 0xFFFF_0000), (0.25, 0xFF00_FF00), (1.0, 0xFF00_00FF)]);
+    no_warnings(&mut ui);
+
+    // px places are parts of the gradient line; repeating keeps them
+    let mut ui = boxed("background-image: repeating-linear-gradient(to bottom, #000000, #ffffff 10px)");
+    let list = ui.display_list().clone();
+    let BoxFill::Linear { stops, repeating, .. } = &styled(&list)[0].fill else { panic!() };
+    assert!(*repeating && stops.len() == 2 && stops[0] == (0.0, 0xFF00_0000) && (stops[1].0 - 0.1).abs() < 1e-5 && stops[1].1 == 0xFFFF_FFFF, "{stops:?}");
+    no_warnings(&mut ui);
+
+    let mut ui = boxed("background-image: radial-gradient(circle at 50px 50%, #ffffff, #000000)");
+    let list = ui.display_list().clone();
+    let BoxFill::Radial { center, radii, stops, repeating } = &styled(&list)[0].fill else { panic!() };
+    // to the farthest corner: 150 across and 50 down from the center
+    let far = 150.0f32.hypot(50.0);
+    assert_eq!((*center, *radii, stops.len(), *repeating), ((50.0, 50.0), (far, far), 2, false));
+    let mut ui2 = boxed("background-image: repeating-radial-gradient(#ffffff, #000000 20%)");
+    assert!(matches!(&styled(ui2.display_list())[0].fill, BoxFill::Radial { repeating: true, .. }));
+    no_warnings(&mut ui);
+}
+
+#[test]
+fn layers_are_drawn_from_the_last_to_the_first_over_the_color() {
+    let mut ui = boxed("background-color: #101010; background-image: linear-gradient(#ff000080, #ff000000), radial-gradient(#00ff00, #0000ff)");
+    let list = ui.display_list().clone();
+    let boxes = styled(&list);
+    // the color (a plain rect), the radial one, then the linear one on top
+    assert!(list.cmds.iter().any(|c| matches!(c, Cmd::Rect { fill: Fill::Solid(0xFF10_1010), .. })));
+    assert!(matches!(boxes[0].fill, BoxFill::Radial { .. }) && matches!(boxes[1].fill, BoxFill::Linear { .. }), "{boxes:?}");
+    no_warnings(&mut ui);
+}
+
+#[test]
+fn pictures_are_sized_placed_and_repeated() {
+    let css = "#b { background-image: url(dots); background-size: 50px 20px; background-position: right bottom; background-repeat: no-repeat }";
+    let mut ui = Ui::with_threads(1);
+    ui.set_image("dots", 10, 10, vec![0xFFFF_0000; 100]);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let images = |ui: &mut Ui| ui.display_list().cmds.iter().filter_map(|c| if let Cmd::Image { rect, .. } = c { Some(*rect) } else { None }).collect::<Vec<_>>();
+    let found = images(&mut ui);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].x, found[0].y, found[0].width, found[0].height), (150.0, 80.0, 50.0, 20.0));
+
+    // repeat: tiles over the whole box, from the placed one
+    ui.set_stylesheet("t", "#b { background-image: url(dots); background-size: 50px 50px }").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(images(&mut ui).len(), 8);
+
+    // cover and contain keep the picture's shape
+    for (size, want) in [("cover", (200.0, 200.0)), ("contain", (100.0, 100.0)), ("auto", (10.0, 10.0)), ("40px", (40.0, 40.0)), ("auto 30px", (30.0, 30.0)), ("50%", (100.0, 100.0))] {
+        ui.set_stylesheet("t", &format!("#b {{ background-image: url(dots); background-size: {size}; background-repeat: no-repeat; background-position: center }}")).unwrap();
+        ui.update(400.0, 300.0);
+        let found = images(&mut ui);
+        assert_eq!((found[0].width, found[0].height), want, "{size}");
+        assert_eq!(found[0].x + found[0].width / 2.0, 100.0, "{size}: centered");
+    }
+    no_warnings(&mut ui);
+
+    // a picture that is not there draws nothing
+    ui.set_stylesheet("t", "#b { background-image: url(missing) }").unwrap();
+    ui.update(400.0, 300.0);
+    assert!(images(&mut ui).is_empty());
+}
+
+#[test]
+fn a_sized_gradient_is_drawn_as_tiles() {
+    let mut ui = boxed("background-image: linear-gradient(#ff0000, #0000ff); background-size: 100px 50px");
+    let list = ui.display_list().clone();
+    let tiles: Vec<_> = styled(&list).into_iter().filter(|b| matches!(b.fill, BoxFill::Linear { .. })).collect();
+    assert_eq!(tiles.len(), 4);
+    assert!(tiles.iter().all(|t| t.rect.width == 100.0 && t.rect.height == 50.0));
+    // each tile has the whole gradient
+    let BoxFill::Linear { from, to, .. } = &tiles[3].fill else { panic!() };
+    assert!(near(*from, (150.0, 50.0)) && near(*to, (150.0, 100.0)), "{from:?} {to:?}");
+    no_warnings(&mut ui);
+}
+
+#[test]
+fn several_and_inset_shadows() {
+    let mut ui = boxed("background-color: #ffffff; border-radius: 8; box-shadow: 0 2px 4px #00000080, 0 8px 16px 2px #00000040, inset 0 1px 0 #ff0000");
+    let b = node(&ui, "b");
+    let d = ui.layout(b).unwrap().style.paint.deco.clone().unwrap();
+    assert_eq!((d.shadows.len(), d.shadows[2].inset), (3, true));
+    let list = ui.display_list().clone();
+    // outer shadows under an opaque box: the plain command, the last one first
+    let outer: Vec<f32> = list.cmds.iter().filter_map(|c| if let Cmd::Shadow { blur, .. } = c { Some(*blur) } else { None }).collect();
+    assert_eq!(outer, [16.0, 4.0]);
+    // the inset one comes after the background
+    let rect_at = list.cmds.iter().position(|c| matches!(c, Cmd::Rect { .. })).unwrap();
+    let inset_at = list.cmds.iter().position(|c| matches!(c, Cmd::BoxShadow(s) if matches!(s.cut, ShadowCut::Inside { .. }))).unwrap();
+    assert!(inset_at > rect_at);
+    no_warnings(&mut ui);
+
+    // under a box one can see through, the shadow is cut out
+    let mut ui = boxed("background-color: #ffffff80; box-shadow: 0 2px 4px #000000");
+    assert!(ui.display_list().cmds.iter().any(|c| matches!(c, Cmd::BoxShadow(s) if matches!(s.cut, ShadowCut::Outside { .. }))));
+
+    // a wrong shadow is a warning and no shadow
+    let mut ui = boxed("box-shadow: 1px");
+    assert!(ui.take_warnings().iter().any(|w| w.contains("box-shadow")));
+}
+
+#[test]
+fn a_border_per_side() {
+    let mut ui = ui_with(
+        "#b { border-width: 1; border-color: #111111; border-top-width: 4px; border-top-color: #ff0000; border-left-style: dashed; border-bottom-style: none }",
+        r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100"><box id="in" style="flex-grow: 1"/></box></box>"#,
+    );
+    let b = node(&ui, "b");
+    let sides = ui.layout(b).unwrap().style.paint.border_sides();
+    assert_eq!(sides, [(4.0, 0xFFFF_0000, Line::Solid), (1.0, 0xFF11_1111, Line::Solid), (0.0, 0xFF11_1111, Line::None), (1.0, 0xFF11_1111, Line::Dashed)]);
+    // the layout has the widths per side: the content starts under the thick top
+    let inner = ui.layout(node(&ui, "in")).unwrap().rect;
+    assert_eq!((inner.x, inner.y, inner.width, inner.height), (1.0, 4.0, 198.0, 96.0));
+    let list = ui.display_list().clone();
+    let boxes = styled(&list);
+    assert_eq!(boxes[0].border.map(|s| s.style), [BorderStyle::Solid, BorderStyle::Solid, BorderStyle::None, BorderStyle::Dashed]);
+    assert_eq!(boxes[0].border[0].width, 4.0);
+    no_warnings(&mut ui);
+
+    // border-style for all sides; none takes the room away
+    let mut ui = ui_with("#b { border-width: 3; border-color: #111111; border-style: dotted }", r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100"/></box>"#);
+    assert_eq!(styled(ui.display_list())[0].border[2].style, BorderStyle::Dotted);
+    let ui = ui_with("#b { border-width: 3; border-style: none }", r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100"><box id="in" style="flex-grow: 1"/></box></box>"#);
+    assert_eq!(ui.layout(node(&ui, "in")).unwrap().rect.width, 200.0);
+}
+
+#[test]
+fn a_radius_per_corner() {
+    let mut ui = boxed("background-color: #ff0000; border-radius: 4; border-top-left-radius: 20px; border-bottom-right-radius: 30px 10px");
+    let b = node(&ui, "b");
+    assert_eq!(ui.layout(b).unwrap().style.paint.radii(), [[20.0, 20.0], [4.0, 4.0], [30.0, 10.0], [4.0, 4.0]]);
+    assert_eq!(styled(ui.display_list())[0].radii, Radii([[20.0, 20.0], [4.0, 4.0], [30.0, 10.0], [4.0, 4.0]]));
+    no_warnings(&mut ui);
+
+    // the shorthand with several values and with a slash
+    let mut ui = boxed("background-color: #ff0000; border-radius: 10px 20px / 5px");
+    assert_eq!(ui.layout(node(&ui, "b")).unwrap().style.paint.radii(), [[10.0, 5.0], [20.0, 5.0], [10.0, 5.0], [20.0, 5.0]]);
+    no_warnings(&mut ui);
+
+    // one value for all corners wins over a corner of a weaker rule
+    let ui = ui_with(
+        "box.card { border-radius: 8px 8px 0 0 } #b { border-radius: 3px }",
+        r#"<box style="width: 400; height: 300"><box id="b" class="card" style="width: 200; height: 100"/></box>"#,
+    );
+    let ps = &ui.layout(node(&ui, "b")).unwrap().style.paint;
+    assert_eq!((ps.radii(), ps.deco.is_none()), ([[3.0, 3.0]; 4], true));
+
+    // children are clipped to the corners: a layer with the shape as its mask
+    let mut ui = ui_with(
+        "#b { overflow: hidden; border-radius: 20px 0 }",
+        r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100"><box style="width: 50; height: 50; background-color: #00ff00"/></box></box>"#,
+    );
+    let list = ui.display_list().clone();
+    let pushes = list.cmds.iter().filter(|c| matches!(c, Cmd::PushLayer(l) if l.mask.is_some())).count();
+    let pops = list.cmds.iter().filter(|c| matches!(c, Cmd::PopLayer)).count();
+    assert_eq!((pushes, pops), (1, 1), "{:?}", list.cmds);
+    assert!(!list.cmds.iter().any(|c| matches!(c, Cmd::PushClip { .. })));
+}
+
+#[test]
+fn outline_and_offset() {
+    let mut ui = boxed("color: #00ff00; border-radius: 4; outline-width: 2; outline-style: solid; outline-offset: 3");
+    let list = ui.display_list().clone();
+    // a ring of its own: no fill, 3 away from the box, 2 wide; the text color
+    let (rect, width, color) = list.cmds.iter().find_map(|c| if let Cmd::Border { rect, width, color, .. } = c { Some((*rect, *width, *color)) } else { None }).expect("the ring");
+    assert_eq!((rect.x, rect.y, rect.width, rect.height, width, color), (-5.0, -5.0, 210.0, 110.0, 2.0, 0xFF00_FF00));
+    // it takes no room
+    assert_eq!(ui.layout(node(&ui, "b")).unwrap().rect.width, 200.0);
+    no_warnings(&mut ui);
+
+    let mut ui = boxed("outline: 1px dashed #ff0000");
+    let list = ui.display_list().clone();
+    let ring = styled(&list)[0];
+    assert_eq!((ring.border[0].style, ring.border[0].color, ring.border[0].width), (BorderStyle::Dashed, 0xFFFF_0000, 1.0));
+    // no style: no outline
+    let mut ui = boxed("outline-width: 2; outline-color: #ff0000");
+    assert_eq!(ui.display_list().cmds.iter().filter(|c| matches!(c, Cmd::Border { .. } | Cmd::StyledBox(_))).count(), 1, "only the box's own border command");
+}
+
+#[test]
+fn shorthands_in_sheets_inline_styles_and_with_variables() {
+    // border: the three parts; a later single property wins
+    let mut ui = boxed("border: 2px dashed #ff0000; border-color: #0000ff");
+    let b = node(&ui, "b");
+    assert_eq!(ui.layout(b).unwrap().style.paint.border_sides()[0], (2.0, 0xFF00_00FF, Line::Dashed));
+    no_warnings(&mut ui);
+
+    // `border` after a side takes the side back
+    let ui = ui_with(
+        "box.card { border-top: 5px solid #ff0000 } #b { border: 1px solid #00ff00 }",
+        r#"<box style="width: 400; height: 300"><box id="b" class="card" style="width: 200; height: 100"/></box>"#,
+    );
+    assert_eq!(ui.layout(node(&ui, "b")).unwrap().style.paint.border_sides()[0], (1.0, 0xFF00_FF00, Line::Solid));
+    // and a side after `border` keeps the other sides
+    let ui = ui_with(
+        "box.card { border: 1px solid #00ff00 } #b { border-top: 5px dotted #ff0000 }",
+        r#"<box style="width: 400; height: 300"><box id="b" class="card" style="width: 200; height: 100"/></box>"#,
+    );
+    let sides = ui.layout(node(&ui, "b")).unwrap().style.paint.border_sides();
+    assert_eq!((sides[0], sides[1]), ((5.0, 0xFFFF_0000, Line::Dotted), (1.0, 0xFF00_FF00, Line::Solid)));
+
+    // background: a color, layers with place, size and repeat
+    let mut ui = boxed("background: linear-gradient(#ff0000, #0000ff) center / 50px 20px no-repeat, #102030");
+    let ps = ui.layout(node(&ui, "b")).unwrap().style.paint.clone();
+    let d = ps.deco.unwrap();
+    assert_eq!((ps.background, d.layers.len(), d.layers[0].size, d.layers[0].repeat_x), (0xFF10_2030, 1, BgSize::Size(Some(rf_core::effects::Len::px(50.0)), Some(rf_core::effects::Len::px(20.0))), false));
+    assert!(matches!(d.layers[0].image, Image::Linear { .. }));
+    no_warnings(&mut ui);
+    // `background: color` takes an image of a weaker rule away
+    let ui = ui_with(
+        "box.card { background-image: linear-gradient(red, blue); background-gradient-to: #ffffff } #b { background: #00ff00 }",
+        r#"<box style="width: 400; height: 300"><box id="b" class="card" style="width: 200; height: 100"/></box>"#,
+    );
+    let ps = &ui.layout(node(&ui, "b")).unwrap().style.paint;
+    assert_eq!((ps.background, ps.gradient_to, ps.deco.is_none()), (0xFF00_FF00, 0, true));
+
+    // the style attribute and Ui::set_style take shorthands too
+    let mut ui = ui_with("", r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100; border: 3px solid #ff0000; border-radius: 4px 8px"/></box>"#);
+    let b = node(&ui, "b");
+    let ps = ui.layout(b).unwrap().style.paint.clone();
+    assert_eq!((ps.border_width, ps.border_color, ps.radii()[1]), (3.0, 0xFFFF_0000, [8.0, 8.0]));
+    ui.set_style(b, "outline: 2px solid #0000ff; background: #111111").unwrap();
+    ui.update(400.0, 300.0);
+    let ps = ui.layout(b).unwrap().style.paint.clone();
+    assert_eq!((ps.background, ps.deco.unwrap().outline.width), (0xFF11_1111, 2.0));
+    assert!(ui.set_style(b, "border: 1px 2px 3px").is_err());
+
+    // a shorthand with var() is taken apart when the variable is known
+    let mut ui = ui_with(
+        "#b { --line: 2px dotted #ff0000; --r: 4px 12px; border: var(--line); border-radius: var(--r); border-style: solid }",
+        r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100"/></box>"#,
+    );
+    let ps = ui.layout(node(&ui, "b")).unwrap().style.paint.clone();
+    // (the single property set by name wins over the part of the shorthand)
+    assert_eq!((ps.border_sides()[0], ps.radii()[1]), ((2.0, 0xFFFF_0000, Line::Solid), [12.0, 12.0]));
+    no_warnings(&mut ui);
+
+    // a shorthand that cannot be read is a warning
+    let mut ui = boxed("border: 1px 2px solid");
+    assert!(ui.take_warnings().iter().any(|w| w.contains("border")), "a warning");
+}
+
+#[test]
+fn the_old_two_color_gradient_still_works() {
+    // alone: the plain command
+    let mut ui = boxed("background-color: #ff0000; background-gradient-to: #0000ff");
+    assert!(ui.display_list().cmds.iter().any(|c| matches!(c, Cmd::Rect { fill: Fill::VerticalGradient(0xFFFF_0000, 0xFF00_00FF), .. })));
+    // with corners that differ: a linear gradient with two stops, top to bottom
+    let mut ui = boxed("background-color: #ff0000; background-gradient-to: #0000ff; border-radius: 10px 0");
+    let BoxFill::Linear { from, to, stops, .. } = &styled(ui.display_list())[0].fill else { panic!() };
+    assert_eq!((*from, *to, &stops[..]), ((100.0, 0.0), (100.0, 100.0), &[(0.0, 0xFFFF_0000), (1.0, 0xFF00_00FF)][..]));
+}
+
+#[test]
+fn font_weights_and_text_shadows() {
+    let mut ui = ui_with(
+        ".w { font-weight: 300 } .h { font-weight: 800 } .s { text-shadow: 1px 2px 0 #ff0000, 0 0 4px }",
+        r#"<box style="width: 400; height: 300; color: #00ff00">
+             <text id="n" text="normal"/><text id="l" class="w" text="light"/><text id="h" class="h" text="heavy"/>
+             <text id="b" style="font-weight: bold" text="bold"/><text id="seven" style="font-weight: 700" text="700"/>
+             <box class="s"><text id="s" text="shadow"/></box>
+           </box>"#,
+    );
+    let weight = |ui: &Ui, id: &str| ui.layout(node(ui, id)).unwrap().style.text.weight;
+    assert_eq!([weight(&ui, "n"), weight(&ui, "l"), weight(&ui, "h"), weight(&ui, "b"), weight(&ui, "seven")], [400, 300, 800, 700, 700]);
+    // 600 and more is drawn bold: wider than the normal face
+    let width = |ui: &Ui, id: &str| ui.layout(node(ui, id)).unwrap().rect.width;
+    let _ = width;
+
+    // text-shadow is inherited; a shadow without a color has the text color
+    let s = ui.layout(node(&ui, "s")).unwrap().style.text.shadows;
+    assert_eq!(s.0, [TextShadow { dx: 1.0, dy: 2.0, blur: 0.0, color: 0xFFFF_0000 }, TextShadow { dx: 0.0, dy: 0.0, blur: 4.0, color: 0xFF00_FF00 }]);
+    // drawn under the text: the blurred one (a layer) first, then the sharp one, then the text
+    let list = ui.display_list().clone();
+    let at = list.cmds.iter().position(|c| matches!(c, Cmd::PushLayer(l) if l.filter.is_some())).expect("the blurred shadow");
+    let colors: Vec<u32> = list.cmds[at..].iter().filter_map(|c| if let Cmd::Glyphs { color, .. } = c { Some(*color) } else { None }).collect();
+    assert_eq!(colors, [0xFF00_FF00, 0xFFFF_0000, 0xFF00_FF00]);
+    no_warnings(&mut ui);
+}

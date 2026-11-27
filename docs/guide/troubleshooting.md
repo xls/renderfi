@@ -63,7 +63,7 @@ Attribute names are property names. There is no `data-*`, `hidden`, `tabindex`, 
 An unknown property **inside** `style="..."` is reported as `unknown attribute 'style'`. Look at the declarations in it:
 
 ```html bad
-<box style="width: 20; border: 1px solid red"/>
+<box style="width: 20; text-decoration: underline"/>
 ```
 
 ```text
@@ -151,11 +151,11 @@ pub fn braces_in_text_are_text() {
 A bad value is skipped and reported once. The rest of the rule still works.
 
 ```css bad
-.card { border: 1px solid #3a3d44; width: 2em; gap: 4 8 }
+.card { text-decoration: underline; width: 2em; gap: 4 8 }
 ```
 
 ```text
-CSS: unknown property 'border'
+CSS: unknown property 'text-decoration'
 CSS: width: 2em: expected a length value, got string
 CSS: gap: 4 8: expected a float value, got string
 ```

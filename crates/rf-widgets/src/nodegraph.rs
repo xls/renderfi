@@ -608,10 +608,10 @@ impl NativeWidget for NodeGraph {
         let mut title = cx.text_style();
         title.color = c.title;
         title.font_size = c.title_size;
-        title.bold = c.title_bold;
+        title.weight = if c.title_bold { 700 } else { 400 };
         let mut label = title;
         label.color = c.text;
-        label.bold = false;
+        label.weight = 400;
         label.font_size = c.label_size;
         let rad = c.radius;
         for (i, n) in nodes.iter().enumerate() {

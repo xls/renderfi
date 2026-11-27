@@ -136,7 +136,7 @@ pub fn paint(p: &mut Painter, source: &dyn FlameSource, lanes: &[LaneLayout], ax
     let (from, to) = axis.view();
     let per_ns = axis.pixels_per_unit(width as f64);
     let mut name = *base;
-    (name.font_size, name.family, name.color, name.bold) = (FONT_SIZE, FontFamily::MONO, colors.muted, false);
+    (name.font_size, name.family, name.color, name.weight) = (FONT_SIZE, FontFamily::MONO, colors.muted, 400);
     let mut label = name;
     label.color = BOX_TEXT;
     for l in lanes {
