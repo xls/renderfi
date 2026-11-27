@@ -1,7 +1,7 @@
 #!/bin/sh
 # Test the web build without a browser.
 #
-#   scripts/test_web.sh           # build and test hello, the showcase, the game HUD
+#   scripts/test_web.sh           # build and test hello, the effects gallery, the showcase, the game HUD
 #   scripts/test_web.sh web-hello # one app
 #
 # What runs (see web/tests/):
@@ -20,6 +20,8 @@
 # 3. With Deno, which has a real WebGPU: the WGSL shaders are compiled and
 #    the apps are drawn by the GPU into a texture. The hello app's pixels
 #    are compared with rf-vulkan's picture of the same frames (Linux).
+#    So are the effects gallery's (web-effects): blur, backdrop-filter,
+#    blend modes, masks, group opacity, 3D (web/tests/effects.mjs).
 #    Pictures to look at are in out/web/test/.
 #
 # Nothing here opens a window. Without a toolchain for the target, or
@@ -46,7 +48,7 @@ run() {
     fi
 }
 
-apps=${*:-web-events web-hello web-hello-slim showcase game-hud}
+apps=${*:-web-events web-hello web-hello-slim web-effects showcase game-hud}
 shots=out/web/test
 mkdir -p "$shots"
 # The native reference needs a native build; the system's cargo does it.
@@ -86,6 +88,11 @@ for app in $apps; do
         # (the native build must not see the web toolchain's RUSTC)
         env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-hello --example reference $slim -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
         run web/tests/hello.mjs "$wasm" "$shots/$app/reference.txt" --pixels "$shots/$app" || status=1
+        ;;
+    web-effects)
+        mkdir -p "$shots/$app"
+        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-effects --example reference -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
+        run web/tests/effects.mjs "$wasm" "$shots/$app" || status=1
         ;;
     showcase)
         run web/tests/smoke.mjs "$wasm" 1280 820 --pixels "$shots" || status=1

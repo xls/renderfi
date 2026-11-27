@@ -90,25 +90,39 @@ export function testHost(gpu, files = {}) {
 
 /**
  * A GPU that draws nothing and keeps what it was given. `frames` gets one
- * entry per render pass: where it drew, the bytes of the instance and clip
- * buffers at that time, and the draw calls.
+ * entry per render pass: where it drew, whether it kept what was there,
+ * the bytes of the instance and clip buffers at that time, and the draw
+ * calls. `copies` counts the texture copies.
  */
 export function mockGpu() {
-  const gpu = { format: "bgra8unorm", width: 0, height: 0, frames: [], shaders: [], pipelines: [], textureWrites: 0 };
+  const gpu = { format: "bgra8unorm", width: 0, height: 0, frames: [], shaders: [], pipelines: [], textureWrites: 0, copies: 0 };
   let next = 1;
   const object = (kind, more = {}) => ({ kind, id: next++, destroy() {}, ...more });
-  let pass = null;
   const encoder = {
     beginRenderPass(d) {
       const a = d.colorAttachments[0];
-      pass = { target: a.view === "canvas" ? "canvas" : "texture", clear: Array.from(a.clearValue), groups: [], vertex: null, pipeline: null, draws: [] };
+      const pass = { target: a.view === "canvas" ? "canvas" : "texture", load: a.loadOp === "load", clear: Array.from(a.clearValue), groups: [], vertex: null, pipeline: null, draws: [] };
       return {
         setPipeline: (p) => (pass.pipeline = p),
         setBindGroup: (i, g) => (pass.groups[i] = g),
         setVertexBuffer: (_slot, b) => (pass.vertex = b),
         draw: (vertices, instances, firstVertex, firstInstance) => pass.draws.push({ vertices, instances, firstVertex, firstInstance }),
-        end() {},
+        end() {
+          // group 0 has the clip table (binding 0)
+          const clips = pass.groups[0].desc.entries[0].resource.buffer;
+          gpu.frames.push({
+            target: pass.target,
+            load: pass.load,
+            clear: pass.clear,
+            instances: pass.vertex.data.slice(0, pass.vertex.written),
+            clips: clips.data.slice(0, clips.written),
+            draws: pass.draws,
+          });
+        },
       };
+    },
+    copyTextureToTexture() {
+      gpu.copies++;
     },
     finish: () => ({}),
   };
@@ -130,18 +144,7 @@ export function mockGpu() {
       writeTexture() {
         gpu.textureWrites++;
       },
-      submit() {
-        // group 0 has the clip table (binding 0)
-        const clips = pass.groups[0].desc.entries[0].resource.buffer;
-        gpu.frames.push({
-          target: pass.target,
-          clear: pass.clear,
-          instances: pass.vertex.data.slice(0, pass.vertex.written),
-          clips: clips.data.slice(0, clips.written),
-          draws: pass.draws,
-        });
-        pass = null;
-      },
+      submit() {},
     },
   };
   gpu.resize = (width, height) => ((gpu.width = width), (gpu.height = height));

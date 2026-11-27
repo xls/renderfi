@@ -1,0 +1,27 @@
+[package]
+name = "web-effects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The effects gallery (examples/effects) for the web, and the app the WebGPU effects test drives"
+publish = false
+
+[[bin]]
+name = "web-effects"
+path = "src/main.rs"
+
+# The same features on the web and natively, so the native reference draws
+# exactly what the web build draws (no system fonts, for one).
+[dependencies]
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "animations"] }
+rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic"] }
+rf-app = { path = "../../crates/rf-app", default-features = false }
+rf-platform = { path = "../../crates/rf-platform" }
+
+# The reference of the web test reads the display list ...
+[dev-dependencies]
+rf-render = { path = "../../crates/rf-render" }
+
+# ... and draws the same steps with Vulkan.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rf-vulkan = { path = "../../crates/rf-vulkan" }

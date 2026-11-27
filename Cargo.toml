@@ -55,6 +55,7 @@ members = [
     "examples/game_hud",
     "examples/slim",
     "examples/web_hello",
+    "examples/web_effects",
     "bench/renderfi",
 ]
 # The competitor benchmarks are separate Cargo projects with crates.io

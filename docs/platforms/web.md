@@ -124,7 +124,7 @@ Three more things differ from native code:
 | Part | On the web |
 |---|---|
 | Markup, CSS, layout, text shaping, animations, widgets | the same code as native |
-| Renderer | WebGPU (`crates/rf-webgpu`) on the shared GPU builder: rectangles, borders, shadows, text, images, paths, clips, transforms, render targets filled by a display list |
+| Renderer | WebGPU (`crates/rf-webgpu`) on the shared GPU builder: rectangles, borders, shadows, text, images, paths, clips, 2D and 3D transforms, styled boxes, render targets filled by a display list, and effect layers (filters with blur and colour matrices, blend modes, masks, group opacity, `backdrop-filter` with its cache), in the same render passes and copies as on Vulkan |
 | Window | the canvas; size from a `ResizeObserver`, scale from `devicePixelRatio` |
 | Pointer | pointer events with capture (mouse, pen, one touch) |
 | Wheel | pixels, lines and pages (`deltaMode`) |
@@ -152,7 +152,10 @@ Three more things differ from native code:
 - **No LCD text**: a browser does not tell the layout of the screen's
   stripes, and the blend needs an optional WebGPU feature.
 - **No 3D scenes yet** (`set_target_scene` leaves the target empty), and a
-  render target has one mip level.
+  render target has one mip level. (3D *transforms* of the UI work.)
+- **Masks and other vector paths** go through the Rust rasterizer above,
+  so a mask with a gradient can differ from the native picture by a step
+  of 1 or 2 in a few pixels. The GPU part of effects is the same.
 - **No system fonts.** A page cannot read the fonts of the machine. Ship
   the fonts (the bundled Noto Sans with `default-fonts`, or `add_font_file`).
 - **Threads**: none. Large images decode on the page's thread.
@@ -309,14 +312,24 @@ host of the test in the place of the page:
   every app is drawn with no validation error, and the hello app's pixels
   are compared with rf-vulkan's picture of the same frames (they are the
   same). Pictures of the showcase and the game HUD are saved in
-  `out/web/test/` to look at.
+  `out/web/test/` to look at;
+- the effects gallery (`examples/web_effects`, the page of
+  `examples/effects`) is drawn by Deno's WebGPU at rest, after the control
+  morphs into a pill that blurs what is behind it, and after the card
+  turns over in 3D. Each picture must have the same bytes as rf-vulkan's
+  (`examples/web_effects/examples/reference.rs`), except inside the boxes
+  of vector paths, which the two builds rasterize with different code
+  (the two masks and the carousel's arrows: there less than 1% of the
+  pixels may differ). Blur, backdrop, blend modes, masks, opacity, 3D and
+  styled boxes come out byte for byte the same (`web/tests/effects.mjs`).
 
 What no test covers: the DOM side of `renderfi.js` (`domHost`: the event
 listeners, the hidden text field, `navigator.clipboard`, the canvas's
 WebGPU context). It needs a browser.
 
 `cargo test -p rf-d3d12 --test shader_sync` checks that the WGSL shaders
-have the functions and constants of the GLSL ones. The scripts skip, with
+have the functions and constants of the GLSL ones, with the same
+TRANSFORMS and EFFECTS parts. The scripts skip, with
 a note, on a machine without the target, Node or Deno.
 
 ## First run in a browser

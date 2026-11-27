@@ -130,20 +130,31 @@ export async function instantiate(wasm, host) {
       if (width > 0 && height > 0) gpu().resize(width, height);
       return gpu().format === "rgba8unorm" ? 1 : 0;
     },
-    rf_gpu_begin: (view, r, g, b, a) => {
-      commands = gpu().device.createCommandEncoder();
+    rf_gpu_canvas_transparent: (on) => gpu().setTransparent?.(on !== 0),
+    rf_gpu_begin: (view, load, r, g, b, a) => {
+      commands ??= gpu().device.createCommandEncoder();
       pass = commands.beginRenderPass({
-        colorAttachments: [{ view: view ? objects[view] : gpu().currentView(), clearValue: [r, g, b, a], loadOp: "clear", storeOp: "store" }],
+        colorAttachments: [
+          { view: view ? objects[view] : gpu().currentView(), clearValue: [r, g, b, a], loadOp: load ? "load" : "clear", storeOp: "store" },
+        ],
       });
     },
     rf_gpu_set_pipeline: (pipeline) => pass.setPipeline(objects[pipeline]),
-    rf_gpu_set_bind_group: (index, group) => pass.setBindGroup(index, objects[group]),
+    // (u32::MAX, which arrives as -1: the group has no dynamic offset)
+    rf_gpu_set_bind_group: (index, group, offset) => pass.setBindGroup(index, objects[group], offset === -1 ? [] : [offset]),
     rf_gpu_set_vertex_buffer: (slot, buffer) => pass.setVertexBuffer(slot, objects[buffer]),
     rf_gpu_draw: (vertices, instances, firstInstance) => pass.draw(vertices, instances, 0, firstInstance),
     rf_gpu_end: () => {
       pass.end();
-      gpu().device.queue.submit([commands.finish()]);
-      pass = commands = null;
+      pass = null;
+    },
+    rf_gpu_copy: (from, to, x, y, width, height, toX, toY) => {
+      commands ??= gpu().device.createCommandEncoder();
+      commands.copyTextureToTexture({ texture: objects[from], origin: [x, y] }, { texture: objects[to], origin: [toX, toY] }, [width, height]);
+    },
+    rf_gpu_submit: () => {
+      if (commands) gpu().device.queue.submit([commands.finish()]);
+      commands = null;
     },
   };
 
@@ -441,7 +452,8 @@ export async function canvasGpu(canvas) {
   const context = canvas.getContext("webgpu");
   if (!context) return null;
   const format = navigator.gpu.getPreferredCanvasFormat();
-  context.configure({ device, format, alphaMode: "opaque" });
+  const configure = (alphaMode) => context.configure({ device, format, alphaMode });
+  configure("opaque");
   device.addEventListener?.("uncapturederror", (e) => console.error(`renderfi: WebGPU: ${e.error?.message}`));
   return {
     device,
@@ -451,6 +463,8 @@ export async function canvasGpu(canvas) {
       if (canvas.height !== height) canvas.height = height;
     },
     currentView: () => context.getCurrentTexture().createView(),
+    /** A transparent window: the page shows through where the frame is not opaque. */
+    setTransparent: (on) => configure(on ? "premultiplied" : "opaque"),
   };
 }
 

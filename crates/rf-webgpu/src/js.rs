@@ -21,16 +21,31 @@ unsafe extern "C" {
     /// Give the canvas this size in device pixels. Returns its texture
     /// format: 0 `bgra8unorm`, 1 `rgba8unorm`.
     fn rf_gpu_canvas(width: u32, height: u32) -> u32;
-    /// Start a render pass that clears to this color. `view` 0: the
-    /// canvas's texture of this frame.
-    fn rf_gpu_begin(view: u32, r: f32, g: f32, b: f32, a: f32);
+    /// 1: the canvas shows the page through where the frame is not opaque
+    /// (`alphaMode: "premultiplied"`); 0: it is opaque.
+    fn rf_gpu_canvas_transparent(on: u32);
+    /// Start a render pass. It clears to the color, or keeps what the
+    /// texture has when `load` is 1. `view` 0: the canvas's texture of this
+    /// frame. The first pass or copy after a submit starts a new list of
+    /// commands.
+    fn rf_gpu_begin(view: u32, load: u32, r: f32, g: f32, b: f32, a: f32);
     fn rf_gpu_set_pipeline(pipeline: u32);
-    fn rf_gpu_set_bind_group(index: u32, group: u32);
+    /// `offset` is the dynamic offset of the group's one dynamic buffer;
+    /// `NO_OFFSET` for a group without one.
+    fn rf_gpu_set_bind_group(index: u32, group: u32, offset: u32);
     fn rf_gpu_set_vertex_buffer(slot: u32, buffer: u32);
     fn rf_gpu_draw(vertices: u32, instances: u32, first_instance: u32);
-    /// End the render pass and give its commands to the GPU.
+    /// End the render pass.
     fn rf_gpu_end();
+    /// Copy `width x height` texels at (`x`, `y`) of one texture to (`to_x`,
+    /// `to_y`) of another (same format). Not inside a render pass.
+    fn rf_gpu_copy(from: u32, to: u32, x: u32, y: u32, width: u32, height: u32, to_x: u32, to_y: u32);
+    /// Give the commands since the last submit to the GPU.
+    fn rf_gpu_submit();
 }
+
+/// For [`set_bind_group`]: the group has no dynamic offset.
+pub const NO_OFFSET: u32 = u32::MAX;
 
 pub const KIND_SHADER: u32 = 0;
 pub const KIND_BIND_GROUP_LAYOUT: u32 = 1;
@@ -103,14 +118,21 @@ pub fn canvas(width: u32, height: u32) -> &'static str {
     }
 }
 
-pub fn begin(view: u32, clear: [f32; 4]) {
-    unsafe { rf_gpu_begin(view, clear[0], clear[1], clear[2], clear[3]) }
+/// Start a render pass into `view`: cleared to `clear`, or with what the
+/// texture has for `None`.
+pub fn canvas_transparent(on: bool) {
+    unsafe { rf_gpu_canvas_transparent(on as u32) }
+}
+
+pub fn begin(view: u32, clear: Option<[f32; 4]>) {
+    let c = clear.unwrap_or_default();
+    unsafe { rf_gpu_begin(view, clear.is_none() as u32, c[0], c[1], c[2], c[3]) }
 }
 pub fn set_pipeline(pipeline: u32) {
     unsafe { rf_gpu_set_pipeline(pipeline) }
 }
-pub fn set_bind_group(index: u32, group: u32) {
-    unsafe { rf_gpu_set_bind_group(index, group) }
+pub fn set_bind_group(index: u32, group: u32, offset: u32) {
+    unsafe { rf_gpu_set_bind_group(index, group, offset) }
 }
 pub fn set_vertex_buffer(slot: u32, buffer: u32) {
     unsafe { rf_gpu_set_vertex_buffer(slot, buffer) }
@@ -120,4 +142,11 @@ pub fn draw(vertices: u32, instances: u32, first_instance: u32) {
 }
 pub fn end() {
     unsafe { rf_gpu_end() }
+}
+/// Copy the texels `rect` (x0 y0 x1 y1) of `from` to `to`, top left at `at`.
+pub fn copy(from: u32, to: u32, rect: [u32; 4], at: [u32; 2]) {
+    unsafe { rf_gpu_copy(from, to, rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1], at[0], at[1]) }
+}
+pub fn submit() {
+    unsafe { rf_gpu_submit() }
 }

@@ -14,7 +14,7 @@ pub const UI_FRAGMENT: &str = include_str!("../../../shaders/wgsl/ui.frag.wgsl")
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
     /// Nearly every batch.
-    Plain,
+    Plain = 0,
     /// Batches with an instance inside a transform.
     Transforms,
     /// Batches of effect instances (layers, filters, styled boxes). It has

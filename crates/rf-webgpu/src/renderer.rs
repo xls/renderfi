@@ -2,11 +2,11 @@
 
 use crate::js::{self, json_string};
 use crate::shaders::{self, Variant};
-use crate::targets;
+use crate::{layers, targets};
 use rf_render::DisplayList;
 use rf_render::gpu::{
-    BuildStats, Builder, BuilderOptions, Clip, FrameStats, Instance, PageFormat, PageRef, PageUpload, PipelineKind, PresentMode, as_bytes, draws, plan_uploads,
-    premultiplied_rgba,
+    BuildStats, Builder, BuilderOptions, Clip, FrameStats, Instance, PageFormat, PageRef, PageUpload, PipelineKind, PresentMode, Step, as_bytes, clear_color, draws,
+    pipelines_needed, plan_uploads,
 };
 use rf_text::FontCollection;
 use rf_util::time::Instant;
@@ -28,6 +28,12 @@ const INSTANCE_LAYOUT: &str = r#"{"arrayStride":48,"stepMode":"instance","attrib
 
 /// Premultiplied source-over.
 const BLEND: &str = r#"{"color":{"srcFactor":"one","dstFactor":"one-minus-src-alpha"},"alpha":{"srcFactor":"one","dstFactor":"one-minus-src-alpha"}}"#;
+
+/// Bytes from one viewport size to the next in the viewport buffer: a
+/// frame with effect layers draws into textures of other sizes, and each
+/// render pass picks its size with a dynamic offset (which must be a
+/// multiple of 256).
+const VIEWPORT_STRIDE: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error(pub String);
@@ -101,15 +107,22 @@ pub struct CanvasTarget {
     format: &'static str,
     width: u32,
     height: u32,
+    transparent: bool,
 }
 
 impl CanvasTarget {
     /// A browser shows frames in step with the display; there is no choice.
     pub fn set_present_mode(&mut self, _mode: PresentMode) {}
 
-    /// The canvas is opaque (`alphaMode: "opaque"`): a page has no desktop
-    /// to show through, so a transparent window is drawn like any other.
-    pub fn set_transparent(&mut self, _on: bool) {}
+    /// A transparent window: the page behind the canvas shows through
+    /// where the frame is not opaque (the canvas's `alphaMode` is
+    /// "premultiplied"; else "opaque").
+    pub fn set_transparent(&mut self, on: bool) {
+        if self.transparent != on {
+            self.transparent = on;
+            js::canvas_transparent(on);
+        }
+    }
 
     /// True once after a frame that could not be shown. A canvas always
     /// takes the frame.
@@ -126,8 +139,9 @@ impl CanvasTarget {
 pub struct WebGpuRenderer {
     pub(crate) builder: Builder,
     vertex: u32,
-    /// The fragment shader: plain, and with transforms once a frame needs it.
-    fragments: [u32; 2],
+    /// The fragment shader variants: plain, then with transforms and with
+    /// effects once a frame needs them.
+    fragments: [u32; 3],
     /// Group 0 (clips, viewport), 1 (mask page), 2 (color page and sampler).
     layouts: [u32; 3],
     pipeline_layout: u32,
@@ -136,7 +150,10 @@ pub struct WebGpuRenderer {
     pipelines: Vec<(&'static str, PipelineKind, u32)>,
     instances: Buffer,
     clips: Buffer,
+    /// The size of each render pass's target, `VIEWPORT_STRIDE` apart.
     viewport: Buffer,
+    /// Scratch list: what goes into `viewport`.
+    viewports: Vec<u8>,
     /// The bind group of `clips` and `viewport`.
     frame_group: u32,
     /// Scratch list: the changed atlas regions.
@@ -146,6 +163,8 @@ pub struct WebGpuRenderer {
     /// Bound for batches that use no page of a format: R8 then BGRA8.
     dummies: [PageTexture; 2],
     pub(crate) targets: targets::Targets,
+    /// The pool textures of effect layers.
+    pub(crate) layers: layers::Layers,
     stats: FrameStats,
 }
 
@@ -160,7 +179,7 @@ impl WebGpuRenderer {
         let layouts = [
             layout(&[
                 entry(0, both, r#""buffer":{"type":"read-only-storage"}"#),
-                entry(1, js::STAGE_VERTEX, r#""buffer":{"type":"uniform"}"#),
+                entry(1, js::STAGE_VERTEX, r#""buffer":{"type":"uniform","hasDynamicOffset":true}"#),
             ]),
             layout(&[entry(0, js::STAGE_FRAGMENT, texture)]),
             layout(&[entry(0, js::STAGE_FRAGMENT, texture), entry(1, js::STAGE_FRAGMENT, r#""sampler":{"type":"filtering"}"#)]),
@@ -172,7 +191,7 @@ impl WebGpuRenderer {
         let mut renderer = WebGpuRenderer {
             builder: Builder::new(options.builder),
             vertex: shader(shaders::variant(shaders::UI_VERTEX, Variant::Plain)),
-            fragments: [shader(shaders::variant(shaders::UI_FRAGMENT, Variant::Plain)), 0],
+            fragments: [shader(shaders::variant(shaders::UI_FRAGMENT, Variant::Plain)), 0, 0],
             layouts,
             pipeline_layout,
             sampler,
@@ -180,11 +199,13 @@ impl WebGpuRenderer {
             instances: Buffer::new(js::BUFFER_VERTEX),
             clips: Buffer::new(js::BUFFER_STORAGE),
             viewport: Buffer::new(js::BUFFER_UNIFORM),
+            viewports: Vec::new(),
             frame_group: 0,
             uploads: Vec::new(),
             pages: Vec::new(),
             dummies: [PageTexture { texture: 0, view: 0, group: 0, format: PageFormat::A8 }, PageTexture { texture: 0, view: 0, group: 0, format: PageFormat::Bgra8 }],
             targets: targets::Targets::default(),
+            layers: layers::Layers::default(),
             stats: FrameStats::default(),
         };
         for format in [PageFormat::A8, PageFormat::Bgra8] {
@@ -226,7 +247,7 @@ impl WebGpuRenderer {
 
     /// The canvas of the page as a window target.
     pub fn create_canvas_target(&mut self) -> Result<CanvasTarget, Error> {
-        Ok(CanvasTarget { format: js::canvas(0, 0), width: 0, height: 0 })
+        Ok(CanvasTarget { format: js::canvas(0, 0), width: 0, height: 0, transparent: false })
     }
 
     /// Draw `list` into the canvas and show it: `width x height` device
@@ -257,13 +278,15 @@ impl WebGpuRenderer {
         let texture = js::create(js::KIND_TEXTURE, &format!(r#"{{"size":[{size},{size}],"format":"{name}","usage":{usage}}}"#));
         let view = js::create(js::KIND_TEXTURE_VIEW, &format!(r#"{{"texture":{{"$":{texture}}}}}"#));
         let group = match format {
-            PageFormat::A8 => js::create(
-                js::KIND_BIND_GROUP,
-                &format!(r#"{{"layout":{{"$":{}}},"entries":[{{"binding":0,"resource":{{"$":{view}}}}}]}}"#, self.layouts[1]),
-            ),
+            PageFormat::A8 => self.mask_group(view),
             PageFormat::Bgra8 => self.color_group(view),
         };
         PageTexture { texture, view, group, format }
+    }
+
+    /// The bind group that shows a texture in the mask slot (group 1).
+    pub(crate) fn mask_group(&self, view: u32) -> u32 {
+        js::create(js::KIND_BIND_GROUP, &format!(r#"{{"layout":{{"$":{}}},"entries":[{{"binding":0,"resource":{{"$":{view}}}}}]}}"#, self.layouts[1]))
     }
 
     /// The bind group that shows a color texture (an atlas page or a render
@@ -279,17 +302,30 @@ impl WebGpuRenderer {
     }
 
     /// Build the frame and draw all of it: the atlas uploads, the fills of
-    /// dirty render targets, then the draw calls into `target`.
+    /// dirty render targets, then the steps of the frame: render passes
+    /// into pool textures and copies between them (effect layers, see
+    /// rf-render/src/gpu/layers.rs), and the pass into `target`. Without
+    /// effect layers there is one step: all batches into `target`.
     pub(crate) fn record(&mut self, target: &Attachment, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Error> {
         rf_trace::zone!("webgpu.record");
         self.builder.set_lcd(false);
+        self.builder.set_clear(clear);
         self.builder.build(list, fonts, target.width, target.height, scale);
         let build = self.builder.stats();
-        // The plain pipeline, and the one for batches with a transform,
-        // which is only made when a frame first needs it.
-        let mut pipelines = [self.pipeline(target.format, PipelineKind::Plain), 0];
-        if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == PipelineKind::Transforms) {
-            pipelines[1] = self.pipeline(target.format, PipelineKind::Transforms);
+        // The pipelines the steps need, by kind: [0] for the passes into
+        // `target`, [1] for the ones into pool textures. Kinds other than
+        // the plain one are only made when a frame first needs them.
+        let needed = pipelines_needed(&self.builder.frame());
+        let mut pipelines = [[0u32; PipelineKind::COUNT]; 2];
+        for kind in PipelineKind::ALL {
+            for (i, format) in [target.format, TARGET_FORMAT].into_iter().enumerate() {
+                if needed[i][kind as usize] {
+                    pipelines[i][kind as usize] = self.pipeline(format, kind);
+                }
+            }
+        }
+        if self.builder.frame().steps.len() > 1 || !self.layers.textures.is_empty() {
+            self.prepare_layers();
         }
         let t0 = Instant::now();
         let shows_targets = !self.builder.targets().is_empty();
@@ -305,14 +341,22 @@ impl WebGpuRenderer {
         self.instances.write(as_bytes(frame.instances), size_of::<Instance>());
         // (a storage buffer must hold one entry at least)
         let new_clips = self.clips.write(as_bytes(frame.clips), size_of::<Clip>());
-        let size = [target.width as f32, target.height as f32, 0.0, 0.0];
-        let new_viewport = self.viewport.write(as_bytes(&size), 16);
+        // the size of the target of each render pass, in the order of the steps
+        self.viewports.clear();
+        for step in frame.steps {
+            if let Step::Draw { size, .. } = step {
+                let at = self.viewports.len();
+                self.viewports.resize(at + VIEWPORT_STRIDE, 0);
+                self.viewports[at..at + 8].copy_from_slice(as_bytes(&[size[0] as f32, size[1] as f32]));
+            }
+        }
+        let new_viewport = self.viewport.write(&self.viewports, VIEWPORT_STRIDE);
         if new_clips || new_viewport || self.frame_group == 0 {
             js::destroy(self.frame_group);
             self.frame_group = js::create(
                 js::KIND_BIND_GROUP,
                 &format!(
-                    r#"{{"layout":{{"$":{}}},"entries":[{{"binding":0,"resource":{{"buffer":{{"$":{}}}}}}},{{"binding":1,"resource":{{"buffer":{{"$":{}}}}}}}]}}"#,
+                    r#"{{"layout":{{"$":{}}},"entries":[{{"binding":0,"resource":{{"buffer":{{"$":{}}}}}}},{{"binding":1,"resource":{{"buffer":{{"$":{}}},"size":8}}}}]}}"#,
                     self.layouts[0], self.clips.id, self.viewport.id
                 ),
             );
@@ -321,28 +365,49 @@ impl WebGpuRenderer {
             PageRef::None => self.dummies[dummy].group,
             PageRef::Target(index) => self.targets.frame_groups[index],
             PageRef::Page(index) => self.pages[index].group,
-            // effect layers (filters, blend modes, backdrops) are not drawn
-            // on the web yet: their batches read an empty texture
-            PageRef::Layer(_) => self.dummies[dummy].group,
+            PageRef::Layer(slot) => self.layers.group(slot, dummy).unwrap_or(self.dummies[dummy].group),
         };
-        js::begin(target.view, premultiplied_rgba(clear));
-        js::set_bind_group(0, self.frame_group);
-        js::set_vertex_buffer(0, self.instances.id);
-        let mut bound = [0u32; 2];
-        for draw in draws(frame.batches) {
-            if draw.bind_pipeline {
-                js::set_pipeline(pipelines[(draw.pipeline == PipelineKind::Transforms) as usize]);
-            }
-            // group 1: the mask page, group 2: the color page
-            for (index, group) in [page(draw.mask, 0), page(draw.color, 1)].into_iter().enumerate() {
-                if bound[index] != group {
-                    js::set_bind_group(index as u32 + 1, group);
-                    bound[index] = group;
+        let mut passes = 0;
+        for step in frame.steps {
+            let (to, first, count, clear_to) = match *step {
+                Step::Copy { from, to, rect, at } => {
+                    if let (Some(from), Some(to)) = (self.layers.textures.get(from as usize), self.layers.textures.get(to as usize)) {
+                        js::copy(from.texture, to.texture, rect, at);
+                    }
+                    continue;
                 }
+                Step::Draw { target, first, count, clear, .. } => (target, first, count, clear),
+            };
+            let viewport = (passes * VIEWPORT_STRIDE) as u32;
+            passes += 1;
+            // where the pass draws, and its pipelines
+            let (view, pipelines) = match to {
+                None => (target.view, &pipelines[0]),
+                Some(slot) => match self.layers.textures.get(slot as usize) {
+                    Some(texture) => (texture.view, &pipelines[1]),
+                    None => continue,
+                },
+            };
+            js::begin(view, clear_color(clear_to, clear));
+            js::set_bind_group(0, self.frame_group, viewport);
+            js::set_vertex_buffer(0, self.instances.id);
+            let mut bound = [0u32; 2];
+            for draw in draws(&frame.batches[first as usize..(first + count) as usize]) {
+                if draw.bind_pipeline {
+                    js::set_pipeline(pipelines[draw.pipeline as usize]);
+                }
+                // group 1: the mask page, group 2: the color page
+                for (index, group) in [page(draw.mask, 0), page(draw.color, 1)].into_iter().enumerate() {
+                    if bound[index] != group {
+                        js::set_bind_group(index as u32 + 1, group, js::NO_OFFSET);
+                        bound[index] = group;
+                    }
+                }
+                js::draw(4, draw.count, draw.first);
             }
-            js::draw(4, draw.count, draw.first);
+            js::end();
         }
-        js::end();
+        js::submit();
         self.stats = FrameStats::recorded(build, &frame, atlas_bytes, target_fills, t0);
         Ok(())
     }
@@ -384,15 +449,24 @@ impl WebGpuRenderer {
         if let Some((_, _, p)) = self.pipelines.iter().find(|(f, k, _)| (*f, *k) == (format, kind)) {
             return *p;
         }
-        let transforms = kind == PipelineKind::Transforms;
-        if transforms && self.fragments[1] == 0 {
-            self.fragments[1] = js::create(js::KIND_SHADER, &format!(r#"{{"code":{}}}"#, json_string(&shaders::variant(shaders::UI_FRAGMENT, Variant::Transforms))));
+        // (the builder never makes LCD batches here: see `record`)
+        let (variant, blend) = match kind {
+            PipelineKind::Plain | PipelineKind::Lcd => (Variant::Plain, true),
+            PipelineKind::Transforms => (Variant::Transforms, true),
+            PipelineKind::Effects => (Variant::Effects, true),
+            // the effect instance writes the final pixel
+            PipelineKind::Replace => (Variant::Effects, false),
+        };
+        let index = variant as usize;
+        if self.fragments[index] == 0 {
+            self.fragments[index] = js::create(js::KIND_SHADER, &format!(r#"{{"code":{}}}"#, json_string(&shaders::variant(shaders::UI_FRAGMENT, variant))));
         }
+        let blend = if blend { format!(r#","blend":{BLEND}"#) } else { String::new() };
         let pipeline = js::create(
             js::KIND_RENDER_PIPELINE,
             &format!(
-                r#"{{"layout":{{"$":{}}},"vertex":{{"module":{{"$":{}}},"entryPoint":"main","buffers":[{INSTANCE_LAYOUT}]}},"fragment":{{"module":{{"$":{}}},"entryPoint":"main","targets":[{{"format":"{format}","blend":{BLEND}}}]}},"primitive":{{"topology":"triangle-strip"}}}}"#,
-                self.pipeline_layout, self.vertex, self.fragments[transforms as usize]
+                r#"{{"layout":{{"$":{}}},"vertex":{{"module":{{"$":{}}},"entryPoint":"main","buffers":[{INSTANCE_LAYOUT}]}},"fragment":{{"module":{{"$":{}}},"entryPoint":"main","targets":[{{"format":"{format}"{blend}}}]}},"primitive":{{"topology":"triangle-strip"}}}}"#,
+                self.pipeline_layout, self.vertex, self.fragments[index]
             ),
         );
         self.pipelines.push((format, kind, pipeline));
@@ -405,6 +479,7 @@ impl Drop for WebGpuRenderer {
         for page in self.pages.iter().chain(&self.dummies) {
             page.free();
         }
+        self.layers.free();
         for (_, target) in self.targets.table.map.drain() {
             if let Some(texture) = target.texture {
                 texture.free();

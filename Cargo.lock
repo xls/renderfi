@@ -528,6 +528,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "web-effects"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+ "rf-render",
+ "rf-vulkan",
+ "rf-widgets",
+]
+
+[[package]]
 name = "web-hello"
 version = "0.1.0"
 dependencies = [
