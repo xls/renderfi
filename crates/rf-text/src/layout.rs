@@ -294,7 +294,9 @@ pub(crate) fn layout(
     let text_len: usize = spans.iter().map(|s| s.text.len()).sum();
     let mut items: Vec<Item> = Vec::with_capacity(text_len + 1);
     // Right-to-left or mixed text.
-    let bidi_on = options.direction == Direction::Rtl || spans.iter().any(|s| bidi::has_rtl(s.text));
+    // Without the `bidi` feature all text is laid out left to right, and
+    // Arabic letters keep their isolated forms (the tables are left out).
+    let bidi_on = cfg!(feature = "bidi") && (options.direction == Direction::Rtl || spans.iter().any(|s| bidi::has_rtl(s.text)));
     if options.indent != 0.0 && !bidi_on && options.indent.is_finite() {
         ctx.indent = options.indent;
     }

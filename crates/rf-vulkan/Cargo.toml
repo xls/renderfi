@@ -7,7 +7,7 @@ description = "renderfi Vulkan backend: draws rf-render::gpu frames (Vulkan 1.3,
 
 [dependencies]
 rf-render = { path = "../rf-render" }
-rf-text = { path = "../rf-text" }
+rf-text = { path = "../rf-text", default-features = false }
 rf-trace = { path = "../rf-trace" }
 
 [dev-dependencies]

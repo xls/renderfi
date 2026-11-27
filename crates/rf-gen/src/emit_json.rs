@@ -106,11 +106,12 @@ pub fn schema(spec: &Spec) -> String {
                     format!("{{\"kind\": \"callback\", \"name\": {}, \"returns\": {}, \"doc\": {}, \"params\": {}}}", q(&f.name), q(&f.ret.c()), q(&f.doc), list(params, "    "))
                 } else {
                 format!(
-                    "{{\"kind\": \"function\", \"name\": {}, \"returns\": {}, \"thread\": {}, \"read\": {}, \"doc\": {}, \"params\": {}}}",
+                    "{{\"kind\": \"function\", \"name\": {}, \"returns\": {}, \"thread\": {}, \"read\": {}, \"feature\": {}, \"doc\": {}, \"params\": {}}}",
                     q(&f.name),
                     q(&f.ret.c()),
                     q(&f.thread),
                     f.read,
+                    f.feature.as_deref().map_or("null".to_string(), q),
                     q(&f.doc),
                     list(params, "    ")
                 )

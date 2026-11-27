@@ -1,0 +1,53 @@
+<!-- The game HUD: plain elements styled by hud.css. The game fills in the
+     numbers every frame (main.rs); nothing here knows about the game. -->
+<box id="hud">
+  <!-- the game's own picture: a render target the game draws first -->
+  <image id="scene" src="scene" fit="fill"/>
+
+  <box class="top">
+    <box class="health">
+      <text class="caption">HEALTH</text>
+      <box class="bar"><box id="health-fill" class="fill"/></box>
+      <text id="health-text" class="value">100</text>
+    </box>
+    <box class="minimap">
+      <box class="map-ring"/>
+      <box id="map-dot" class="dot"/>
+      <text class="caption">N</text>
+    </box>
+  </box>
+
+  <box id="damage-layer"/>
+
+  <box class="bottom">
+    <box class="abilities">
+      <cooldown-dial id="dial-q" label="Q"/>
+      <cooldown-dial id="dial-e" label="E"/>
+      <cooldown-dial id="dial-r" label="R"/>
+    </box>
+    <box class="inventory">
+      <box class="slot"><text>Med</text></box>
+      <box class="slot"><text>Ammo</text></box>
+      <box class="slot"><text>Key</text></box>
+      <box class="slot"><text>Map</text></box>
+      <box class="slot empty"/>
+      <box class="slot empty"/>
+      <box class="slot empty"/>
+      <box class="slot empty"/>
+    </box>
+    <box id="ammo" class="ammo">
+      <text id="ammo-clip" class="big">30</text>
+      <text id="ammo-reserve" class="value">/ 90</text>
+    </box>
+  </box>
+
+  <box id="pause" class="pause hidden">
+    <box class="menu">
+      <text class="title">PAUSED</text>
+      <box class="item" on-click="resume"><text>Resume</text></box>
+      <box class="item" on-click="restart"><text>Restart</text></box>
+      <box class="item" on-click="quit"><text>Quit</text></box>
+      <text class="hint">Esc: pause   Q E R: abilities   Space: fire</text>
+    </box>
+  </box>
+</box>

@@ -132,6 +132,13 @@ impl Ui {
     /// `<link rel="preset" href="html">`. See the guide page "Porting from
     /// the web".
     pub fn use_html_preset(&mut self) {
+        if !cfg!(feature = "html-preset") {
+            // the HTML element names then get an error that says why
+            for tag in BLOCKS.iter().chain(TEXTS).chain(SPANS) {
+                self.explain_missing_element(tag, "the HTML preset needs the renderfi feature 'html-preset', which this build leaves out");
+            }
+            return;
+        }
         if self.html.is_some() {
             return;
         }
@@ -202,7 +209,7 @@ impl Ui {
 
     /// True when [`Ui::use_html_preset`] was called (or markup asked for it).
     pub fn html_preset(&self) -> bool {
-        self.html.is_some()
+        cfg!(feature = "html-preset") && self.html.is_some()
     }
 
     fn type_of(&self, tag: &str) -> Option<TypeId> {
@@ -215,6 +222,9 @@ impl Ui {
 
     /// Is `node` a block container of the preset (see the module docs)?
     pub(crate) fn html_block(&self, node: NodeId) -> bool {
+        if !self.html_preset() {
+            return false;
+        }
         match (&self.html, self.ctx.node(node)) {
             (Some(h), Some(n)) => h.blocks.contains(&n.ty),
             _ => false,
@@ -247,7 +257,9 @@ impl Ui {
 
     /// An attribute HTML writes differently: `Some` when it was handled here.
     pub(crate) fn html_attr(&mut self, node: NodeId, tag: &str, name: &str, value: &AttrValue) -> Option<Result<(), String>> {
-        self.html.as_ref()?;
+        if !self.html_preset() {
+            return None;
+        }
         // (the option's select takes it when its children are made: `html_select`)
         if (tag, name) == ("option", "selected") {
             return Some(Ok(()));

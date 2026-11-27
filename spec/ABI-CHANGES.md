@@ -11,6 +11,22 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
+## 0.2.9
+
+Adds (callers of 0.2.0 to 0.2.8 keep working):
+
+- `RF_ERROR_FEATURE_NOT_PRESENT` (-14): the library was built without the
+  Cargo feature a function needs (a slim build, see
+  docs/guide/slim-builds.md). The function is still exported; it returns
+  this code.
+- `rfGetFeatures` and `RfFeatureFlags`: the parts this build has
+  (widgets, code editor, language servers, tools, accessibility, sandbox,
+  components, HTML preset, inspect, animations, bidi, colour emoji, system
+  fonts, bundled fonts, and each image decoder).
+- The functions of the widgets, the code editor, language servers, the
+  sandbox, components and the accessibility dump are marked with their
+  feature in the header (`[feature: ...]`) and in docs/api.json.
+
 ## 0.2.8
 
 Adds (callers of 0.2.0 to 0.2.7 keep working):

@@ -22,6 +22,10 @@
 //! // skin::set_file(&mut ui, "skins/mine.css").unwrap();
 //! ```
 //!
+//! The built-in skins and the functions that load them need the
+//! `skins` feature (on by default); [`set_scheme`] and the parts for
+//! native widgets are always there.
+//!
 //! Call [`set`] before the app adds its own stylesheets, so the app's rules
 //! win over the skin. A later call keeps the place.
 //!
@@ -34,10 +38,13 @@ use renderfi::native::WidgetCx;
 use renderfi::{Diagnostic, Ui, VarsStamp};
 use std::sync::Arc;
 
+#[cfg(feature = "skins")]
 /// The macOS-inspired skin ("aqua-like").
 pub const HARBOR: &str = include_str!("../skins/harbor.css");
+#[cfg(feature = "skins")]
 /// The flat monospace skin: square corners, outlines only.
 pub const MONO: &str = include_str!("../skins/mono.css");
+#[cfg(feature = "skins")]
 /// The Windows-11-inspired skin.
 pub const SLATE: &str = include_str!("../skins/slate.css");
 
@@ -50,6 +57,7 @@ pub const CODE_SHEET: &str = "widgets-code";
 /// The name of the skin's stylesheet. It comes after the two above.
 pub const SKIN_SHEET: &str = "widgets-skin";
 
+#[cfg(feature = "skins")]
 /// The built-in skins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Skin {
@@ -64,6 +72,7 @@ pub enum Skin {
     Slate,
 }
 
+#[cfg(feature = "skins")]
 impl Skin {
     pub const ALL: [Skin; 4] = [Skin::Default, Skin::Harbor, Skin::Mono, Skin::Slate];
 
@@ -119,12 +128,14 @@ impl Scheme {
     }
 }
 
+#[cfg(feature = "skins")]
 /// Use a built-in skin: loads the default look (if it is not loaded yet)
 /// and the skin on top of it.
 pub fn set(ui: &mut Ui, skin: Skin) -> Result<(), Vec<Diagnostic>> {
     set_css(ui, skin.css())
 }
 
+#[cfg(feature = "skins")]
 /// Use a skin given as CSS text (see the guide page "Skinning widgets").
 /// A bad sheet changes nothing and returns the problems.
 pub fn set_css(ui: &mut Ui, css: &str) -> Result<(), Vec<Diagnostic>> {
@@ -132,6 +143,7 @@ pub fn set_css(ui: &mut Ui, css: &str) -> Result<(), Vec<Diagnostic>> {
     ui.set_stylesheet(SKIN_SHEET, css)
 }
 
+#[cfg(feature = "skins")]
 /// The sheets under every skin, added once: the default look, and the code
 /// editor's colors for both sides.
 fn base_sheets(ui: &mut Ui) -> Result<(), Vec<Diagnostic>> {
@@ -139,6 +151,7 @@ fn base_sheets(ui: &mut Ui) -> Result<(), Vec<Diagnostic>> {
     if !has(ui, STYLE_SHEET) {
         ui.set_stylesheet(STYLE_SHEET, crate::STYLE)?;
     }
+    #[cfg(feature = "code-editor")]
     if !has(ui, CODE_SHEET) {
         use rf_syntax::theme::{DARK, LIGHT};
         ui.set_stylesheet(CODE_SHEET, &format!("{}{}", DARK.css(":root, .dark"), LIGHT.css(".light")))?;
@@ -146,6 +159,7 @@ fn base_sheets(ui: &mut Ui) -> Result<(), Vec<Diagnostic>> {
     Ok(())
 }
 
+#[cfg(feature = "skins")]
 /// Use a skin from an asset file. With an asset directory the file reloads
 /// when it changes, so a skin can be edited while the app runs.
 pub fn set_file(ui: &mut Ui, path: &str) -> Result<(), String> {
@@ -249,6 +263,7 @@ pub fn alpha(c: u32, a: u8) -> u32 {
     (c & 0x00FF_FFFF) | ((a as u32) << 24)
 }
 
+#[cfg(feature = "skins")]
 impl crate::Widgets {
     /// Use a built-in skin (see [`set`]).
     pub fn set_skin(&mut self, ui: &mut Ui, skin: Skin) -> Result<(), Vec<Diagnostic>> {

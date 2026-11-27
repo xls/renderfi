@@ -42,7 +42,7 @@ use std::process::Command;
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let root = strip_verbatim(
-        manifest.join("../../third_party/fatmap").canonicalize().expect("third_party/fatmap is missing: run scripts/bootstrap.sh (on Windows: scripts\\bootstrap.ps1) once"),
+        manifest.join("../../third_party/fatmap").canonicalize().expect("third_party/fatmap is missing: run scripts/bootstrap.sh (Windows cmd: scripts\\bootstrap.cmd, PowerShell: scripts\\bootstrap.ps1) once"),
     );
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
