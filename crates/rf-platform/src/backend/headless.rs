@@ -50,7 +50,14 @@ struct WindowState {
     position: (i32, i32),
     /// `CloseRequested` was sent by a press outside.
     close_sent: bool,
+    visible: bool,
+    min_size: Option<(u32, u32)>,
+    /// While fullscreen: the size to go back to.
+    windowed: Option<(u32, u32)>,
 }
+
+/// The size of the one screen of the headless backend (for fullscreen).
+pub const SCREEN: (u32, u32) = (1920, 1080);
 
 #[derive(Default)]
 struct State {
@@ -59,6 +66,8 @@ struct State {
     clipboard: MimeData,
     primary: MimeData,
     appearance: Appearance,
+    /// The window `Window::focus` gave the keyboard to.
+    focused: Option<WindowId>,
 }
 
 impl State {
@@ -100,6 +109,19 @@ impl State {
                 self.events.push_back(Event::CloseRequested { window: id });
             }
         }
+    }
+
+    /// Give window `id` a new size (as the window system would) and say so.
+    fn resize(&mut self, id: WindowId, width: u32, height: u32) {
+        let Some(w) = self.windows.get_mut(&id.0) else { return };
+        let (min_w, min_h) = w.min_size.unwrap_or((1, 1));
+        let (width, height) = (width.max(min_w), height.max(min_h));
+        if (w.width, w.height) == (width, height) {
+            return;
+        }
+        (w.width, w.height) = (width, height);
+        let scale = w.scale;
+        self.events.push_back(Event::Resized { window: id, width, height, scale });
     }
 
     fn selection(&mut self, selection: Selection) -> &mut MimeData {
@@ -176,6 +198,9 @@ impl BackendImpl for HeadlessBackend {
             waiting,
             close_sent: false,
             position: desc.position.unwrap_or_default(),
+            visible: true,
+            min_size: desc.min_size,
+            windowed: None,
         });
         if !waiting {
             st.announce(id);
@@ -291,6 +316,72 @@ impl WindowImpl for HeadlessWindow {
 
     fn set_title(&mut self, _title: &str) {}
 
+    fn set_size(&mut self, width: u32, height: u32) {
+        let mut st = self.state.borrow_mut();
+        match st.windows.get_mut(&self.id.0) {
+            // a fullscreen window keeps the screen's size: the new one is for later
+            Some(w) if w.windowed.is_some() => w.windowed = Some((width, height)),
+            Some(_) => st.resize(self.id, width, height),
+            None => {}
+        }
+    }
+
+    fn set_min_size(&mut self, size: Option<(u32, u32)>) {
+        let mut st = self.state.borrow_mut();
+        let Some(w) = st.windows.get_mut(&self.id.0) else { return };
+        w.min_size = size;
+        let (width, height) = (w.width, w.height);
+        st.resize(self.id, width, height);
+    }
+
+    fn set_position(&mut self, x: i32, y: i32) {
+        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            w.position = (x, y);
+        }
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            w.visible = visible;
+        }
+    }
+
+    fn is_visible(&self) -> bool {
+        self.state.borrow().windows.get(&self.id.0).is_some_and(|w| w.visible)
+    }
+
+    fn focus(&mut self) {
+        let mut st = self.state.borrow_mut();
+        if st.focused == Some(self.id) || !st.windows.contains_key(&self.id.0) {
+            return;
+        }
+        if let Some(old) = st.focused.replace(self.id) {
+            st.events.push_back(Event::Focused { window: old, focused: false });
+        }
+        st.events.push_back(Event::Focused { window: self.id, focused: true });
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: bool) {
+        let mut st = self.state.borrow_mut();
+        let Some(w) = st.windows.get_mut(&self.id.0) else { return };
+        let to = match (fullscreen, w.windowed) {
+            (true, None) => {
+                w.windowed = Some((w.width, w.height));
+                SCREEN
+            }
+            (false, Some(size)) => {
+                w.windowed = None;
+                size
+            }
+            _ => return,
+        };
+        st.resize(self.id, to.0, to.1);
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        self.state.borrow().windows.get(&self.id.0).is_some_and(|w| w.windowed.is_some())
+    }
+
     fn set_cursor(&mut self, _cursor: CursorIcon) {}
 
     fn request_redraw(&mut self) {
@@ -384,6 +475,9 @@ impl Drop for HeadlessWindow {
     fn drop(&mut self) {
         let mut st = self.state.borrow_mut();
         st.windows.remove(&self.id.0);
+        if st.focused == Some(self.id) {
+            st.focused = None;
+        }
         // Events of a closed window are of no use to anybody.
         let id = self.id;
         st.events.retain(|e| e.window() != id);
@@ -745,6 +839,36 @@ mod tests {
         p.inject(press(main.id()));
         let closed = Event::CloseRequested { window: m };
         assert_eq!(p.wait_events(None), [closed, Event::CloseRequested { window: s }, press(main.id()), press(main.id())]);
+    }
+
+    #[test]
+    fn windows_can_be_resized_hidden_focused_and_made_fullscreen() {
+        let mut p = Platform::headless();
+        let mut a = p.create_window(&WindowDesc { width: 300, height: 200, min_size: Some((100, 80)), ..WindowDesc::default() }).unwrap();
+        let mut b = open(&mut p, 50, 50);
+        p.wait_events(Some(Duration::ZERO));
+        a.set_size(400, 50);
+        // the minimum size wins
+        assert_eq!(a.size(), (400, 80, 1.0));
+        a.set_min_size(Some((500, 100)));
+        assert_eq!(a.size(), (500, 100, 1.0));
+        let resized: Vec<_> = p.wait_events(Some(Duration::ZERO)).into_iter().filter_map(|e| if let Event::Resized { width, height, .. } = e { Some((width, height)) } else { None }).collect();
+        assert_eq!(resized, [(400, 80), (500, 100)]);
+        a.set_fullscreen(true);
+        assert!(a.is_fullscreen());
+        assert_eq!(a.size().0, super::SCREEN.0);
+        a.set_size(600, 300); // kept for when it leaves fullscreen
+        a.set_fullscreen(false);
+        assert_eq!(a.size(), (600, 300, 1.0));
+        a.set_visible(false);
+        assert!(!a.is_visible() && b.is_visible());
+        a.set_position(10, 20);
+        assert_eq!(a.position(), Some((10, 20)));
+        p.wait_events(Some(Duration::ZERO));
+        a.focus();
+        b.focus();
+        let focus: Vec<_> = p.wait_events(Some(Duration::ZERO)).into_iter().filter_map(|e| if let Event::Focused { window, focused } = e { Some((window, focused)) } else { None }).collect();
+        assert_eq!(focus, [(a.id(), true), (a.id(), false), (b.id(), true)]);
     }
 
     #[test]

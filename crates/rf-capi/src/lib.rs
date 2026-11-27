@@ -11,6 +11,7 @@
 //!   are collected and applied (owner) or queued (others) together.
 #![allow(non_snake_case, clippy::missing_safety_doc)]
 
+mod app;
 mod batch;
 mod code;
 pub mod generated;
@@ -110,6 +111,10 @@ struct CContext {
     /// While it is not 0 the UI is in use: owner calls return RF_ERROR_BUSY
     /// and tree changes are queued.
     busy: Arc<std::sync::atomic::AtomicU32>,
+    /// rf-widgets, after rfEnableWidgets. Owner thread only.
+    widgets: UnsafeCell<Option<Box<rf_widgets::Widgets>>>,
+    /// The window that shows this context (app.rs), or null.
+    window: std::cell::Cell<*mut app::CWindow>,
 }
 
 // Only the owner thread touches `ui`; everything else is thread safe.
@@ -377,6 +382,40 @@ fn submit_ops(c: &CContext, ops: impl IntoIterator<Item = Op>) -> Result<RfResul
     }
 }
 
+/// One input event for a context: through rf-widgets when they are on
+/// (rfEnableWidgets), else straight to the UI. Returns the app's actions.
+fn ui_input(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
+    match unsafe { &mut *c.widgets.get() } {
+        Some(w) => w.input(ui, input),
+        None => ui.input(input),
+    }
+}
+
+/// Before every update of a context (rfUpdate, a window's draw): what the
+/// language servers sent goes into their editors.
+fn before_update(c: &CContext, ui: &mut Ui) {
+    lsp::update(c as *const CContext as RfContext, ui);
+}
+
+/// After every update of a context (rfUpdate, a window's draw): the widgets
+/// follow the tree, the actions the update made are queued, and the host
+/// hears of destroyed nodes. True when the widgets changed something.
+fn after_update(c: &CContext, ui: &mut Ui) -> bool {
+    let queue = unsafe { &mut (*c.actions.get()).0 };
+    let changed = match unsafe { &mut *c.widgets.get() } {
+        Some(w) => {
+            let changed = w.frame(ui);
+            queue.extend(w.take_actions()); // a search field's late change
+            changed
+        }
+        None => false,
+    };
+    // actions made by the update (on-load / on-error of asset files)
+    queue.extend(ui.take_actions());
+    lifecycle::deliver(c, ui);
+    changed
+}
+
 // ---- exported functions ----------------------------------------------------
 
 #[unsafe(no_mangle)]
@@ -429,6 +468,8 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             computed: UnsafeCell::new(Value::Null),
             life: Default::default(),
             busy: Default::default(),
+            widgets: UnsafeCell::new(None),
+            window: std::cell::Cell::new(std::ptr::null_mut()),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
         RF_SUCCESS
@@ -445,6 +486,7 @@ pub unsafe extern "C" fn rfDestroyContext(context: RfContext) {
         if c.is_busy() {
             return RF_ERROR_BUSY; // inside a native widget callback
         }
+        app::context_destroyed(c); // its window closes
         lifecycle::deliver_all(c, unsafe { c.ui() }); // hosts drop what they keep for the nodes
         lsp::forget(context);
         let p = context as *mut CContext;
@@ -858,12 +900,9 @@ pub unsafe extern "C" fn rfUpdate(context: RfContext, width: f32, height: f32) -
             return RF_ERROR_INVALID_ARGUMENT;
         }
         let ui = unsafe { c.ui() };
-        lsp::update(context, ui);
+        before_update(c, ui);
         ui.update(width, height);
-        // actions made by the update (on-load / on-error of asset files)
-        let made = ui.take_actions();
-        unsafe { (*c.actions.get()).0.extend(made) };
-        lifecycle::deliver(c, ui);
+        after_update(c, ui);
         RF_SUCCESS
     })
 }
@@ -1431,7 +1470,7 @@ pub unsafe extern "C" fn rfInput(context: RfContext, pEvent: *const RfInputEvent
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfInput: RfInputEvent.sType must be RF_STRUCTURE_TYPE_INPUT_EVENT");
         }
         let Some(input) = input_from_c(e) else { return RF_ERROR_INVALID_ARGUMENT };
-        let actions = ui.input(input);
+        let actions = ui_input(c, ui, input);
         unsafe { (*c.actions.get()).0.extend(actions) };
         RF_SUCCESS
     })
@@ -1802,6 +1841,7 @@ pub use code::*;
 pub use lsp::{rfCodeEditorGetLanguageServerStatus, rfCodeEditorStartLanguageServer, rfCodeEditorStopLanguageServer, rfLanguageServerConfigure, rfLanguageServerSetWakeCallback};
 pub use native::*;
 pub use reads::*;
+pub use app::*;
 pub use schema::*;
 crate::rf_check_signatures!();
 crate::rf_proc_table!();

@@ -108,7 +108,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use rf_objc::{Bool, CGFloat, Id, NIL, NO, NSPoint, NSRect, NSUInteger, Pool, YES, class, msg, msg_stret, nsstring};
+use rf_objc::{Bool, CGFloat, Id, NIL, NO, NSPoint, NSRect, NSSize, NSUInteger, Pool, YES, class, msg, msg_stret, nsstring};
 
 use super::clipboard::{Answer, Want};
 use super::ime::Preedit;
@@ -514,11 +514,17 @@ impl BackendImpl for MacosBackend {
         };
         let (width, height) = (desc.width.max(1) as CGFloat, desc.height.max(1) as CGFloat);
         let rect = NSRect::new(0.0, 0.0, width, height);
-        let style = match (&desc.popup, desc.resizable) {
+        let mut style = match (&desc.popup, desc.resizable) {
             (Some(_), _) => STYLE_BORDERLESS,
             (None, true) => STYLE_TITLED | STYLE_CLOSABLE | STYLE_MINIATURIZABLE | STYLE_RESIZABLE,
             (None, false) => STYLE_TITLED | STYLE_CLOSABLE | STYLE_MINIATURIZABLE,
         };
+        // No decorations: a titled window (it can still take the keyboard)
+        // whose content covers the title bar, with the title and buttons hidden.
+        let bare = !desc.decorations && desc.popup.is_none();
+        if bare {
+            style |= STYLE_FULL_SIZE_CONTENT_VIEW;
+        }
         // SAFETY: main thread (checked in `connect`). Every message goes to
         // an object made a few lines above; argument types follow the SDK
         // headers.
@@ -531,6 +537,20 @@ impl BackendImpl for MacosBackend {
             msg![(); window, "setReleasedWhenClosed:", NO];
             msg![(); window, "setRestorable:", NO];
             msg![(); window, "setTitle:", nsstring(&desc.title).id()];
+            if bare {
+                msg![(); window, "setTitlebarAppearsTransparent:", YES];
+                msg![(); window, "setTitleVisibility:", TITLE_HIDDEN];
+                // NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton
+                for button in 0..3usize {
+                    let b = msg![Id; window, "standardWindowButton:", button];
+                    if !b.is_null() {
+                        msg![(); b, "setHidden:", YES];
+                    }
+                }
+            }
+            if let Some((w, h)) = desc.min_size.filter(|_| desc.resizable && desc.popup.is_none()) {
+                msg![(); window, "setContentMinSize:", NSSize { width: w as CGFloat, height: h as CGFloat }];
+            }
 
             let view = msg![Id; msg![Id; view::class(), "alloc"], "initWithFrame:", rect];
             // A layer-hosting view (set the layer first, then wantsLayer):
@@ -722,6 +742,67 @@ impl WindowImpl for MacWindow {
     fn set_title(&mut self, title: &str) {
         // SAFETY: live window; main thread.
         unsafe { msg![(); self.st.window, "setTitle:", nsstring(title).id()] }
+    }
+
+    fn set_size(&mut self, width: u32, height: u32) {
+        let _pool = Pool::new();
+        // SAFETY: live window; main thread. The delegate reports the new size.
+        unsafe { msg![(); self.st.window, "setContentSize:", NSSize { width: width as CGFloat, height: height as CGFloat }] }
+    }
+
+    fn set_min_size(&mut self, size: Option<(u32, u32)>) {
+        let (w, h) = size.unwrap_or((1, 1));
+        // SAFETY: live window; main thread.
+        unsafe { msg![(); self.st.window, "setContentMinSize:", NSSize { width: w as CGFloat, height: h as CGFloat }] }
+    }
+
+    /// The frame's bottom-left corner in screen points, as `position` gives it.
+    fn set_position(&mut self, x: i32, y: i32) {
+        // SAFETY: live window; main thread.
+        unsafe { msg![(); self.st.window, "setFrameOrigin:", NSPoint { x: x as CGFloat, y: y as CGFloat }] }
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        let _pool = Pool::new();
+        // SAFETY: live window; main thread.
+        unsafe {
+            if visible {
+                msg![(); self.st.window, "orderFront:", NIL];
+            } else {
+                msg![(); self.st.window, "orderOut:", NIL];
+            }
+        }
+    }
+
+    fn is_visible(&self) -> bool {
+        // SAFETY: live window; main thread.
+        unsafe { msg![Bool; self.st.window, "isVisible"].get() }
+    }
+
+    fn focus(&mut self) {
+        let _pool = Pool::new();
+        // SAFETY: live window; main thread.
+        unsafe {
+            msg![(); self.st.window, "makeKeyAndOrderFront:", NIL];
+            app::activate();
+        }
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: bool) {
+        if self.is_fullscreen() != fullscreen && self.st.popup.is_none() {
+            let _pool = Pool::new();
+            // SAFETY: live window; main thread. The window animates into
+            // its own space; the delegate reports the new size.
+            unsafe {
+                msg![(); self.st.window, "setCollectionBehavior:", BEHAVIOR_FULL_SCREEN_PRIMARY];
+                msg![(); self.st.window, "toggleFullScreen:", NIL];
+            }
+        }
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        // SAFETY: live window; main thread.
+        unsafe { msg![NSUInteger; self.st.window, "styleMask"] & STYLE_FULL_SCREEN != 0 }
     }
 
     fn set_cursor(&mut self, cursor: CursorIcon) {

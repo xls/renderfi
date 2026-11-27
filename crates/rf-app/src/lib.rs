@@ -14,12 +14,14 @@
 //!   to other apps.
 //! - [`Renderer::for_window`]: another window's renderer on the same GPU.
 //! - [`AppWindow`]: a window with its own `Ui` and renderer, for apps with
-//!   several windows (one `Ui` per window).
+//!   several windows (one `Ui` per window). [`WindowUi`]: what it shows (a
+//!   `Ui`, or a `Ui` with widgets around it).
 //! - [`encode_png`]: pixels to a PNG file in memory (to copy images).
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
+//! - [`clipboard_key`]: Ctrl+C, X and V in text fields.
 //! - [`accessibility`], [`update_access`], [`clipboard_action`]: the screen
 //!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
 //!   gives it each window of an app with several.
@@ -76,16 +78,50 @@ pub const GPU_KIND: RendererKind = if cfg!(target_vendor = "apple") {
     RendererKind::Vulkan
 };
 
+/// What an [`AppWindow`] shows: a [`Ui`] by itself, or a `Ui` with more
+/// around it (widgets that see the input first, a host that keeps the `Ui`
+/// elsewhere, as the C API does). Implement the methods that differ.
+pub trait WindowUi {
+    fn ui(&self) -> &Ui;
+    fn ui_mut(&mut self) -> &mut Ui;
+    /// One input event; returns the actions for the app. Default: `Ui::input`.
+    fn input(&mut self, input: Input) -> Vec<Action> {
+        self.ui_mut().input(input)
+    }
+    /// Called after each update of the UI, before the window decides to
+    /// draw (rf-widgets places popups here). True: draw even if the UI
+    /// did not change.
+    fn after_update(&mut self) -> bool {
+        false
+    }
+    /// How long the loop may sleep for what is around the UI (a tooltip
+    /// that waits to show). `None`: until an event.
+    fn timeout(&self) -> Option<std::time::Duration> {
+        None
+    }
+}
+
+impl WindowUi for Ui {
+    fn ui(&self) -> &Ui {
+        self
+    }
+    fn ui_mut(&mut self) -> &mut Ui {
+        self
+    }
+}
+
 /// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
 /// several windows (a tool palette, popups) keep one per window: feed each
 /// event to the window it names ([`AppWindow::event`]), then
 /// [`AppWindow::draw`] every window. Windows share one GPU device.
-pub struct AppWindow {
+///
+/// `U` is usually the `Ui` itself; see [`WindowUi`] for the others.
+pub struct AppWindow<U: WindowUi = Ui> {
     /// Declared before the window, so it is dropped (and its GPU surface
     /// freed) first.
     pub renderer: Renderer,
     pub window: pf::Window,
-    pub ui: Ui,
+    pub ui: U,
     /// Draw at the next `draw` even if the UI did not change.
     pub force: bool,
     /// The title screen readers say (set it when you change the window's).
@@ -95,18 +131,23 @@ pub struct AppWindow {
     last_cursor: pf::CursorIcon,
 }
 
-impl AppWindow {
+impl<U: WindowUi> AppWindow<U> {
     /// Opens a window that shows `ui`. `share`: a renderer of another
     /// window, to use the same GPU device (`None` for the first window).
-    pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: Ui, share: Option<&Renderer>) -> Result<AppWindow, pf::Error> {
+    pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: U, share: Option<&Renderer>) -> Result<AppWindow<U>, pf::Error> {
         let window = platform.create_window(desc)?;
-        let mut ui = ui;
-        ui.set_reduced_motion(platform.appearance().reduced_motion);
         let renderer = match share {
             Some(r) => r.for_window(&window),
             None => Renderer::new(&window),
         };
-        Ok(AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, last_cursor: pf::CursorIcon::Default })
+        Ok(AppWindow::with_renderer(platform, window, renderer, desc, ui))
+    }
+
+    /// [`AppWindow::open`] for a window the caller made, with the renderer
+    /// it picked (the CPU one, when the app asks for it).
+    pub fn with_renderer(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, mut ui: U) -> AppWindow<U> {
+        ui.ui_mut().set_reduced_motion(platform.appearance().reduced_motion);
+        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, last_cursor: pf::CursorIcon::Default }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -122,7 +163,6 @@ impl AppWindow {
         if event.window() != self.id() {
             return Vec::new();
         }
-        let ui = &mut self.ui;
         match event {
             pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
                 self.force = true;
@@ -134,15 +174,15 @@ impl AppWindow {
             }
             pf::Event::Key { key, pressed, mods, .. } => {
                 // a lone modifier has no UI key: tell the UI anyway (drags read it)
-                ui.set_modifiers(key_mods(key, *pressed, *mods));
-                map_event(event).map(|i| ui.input(i)).unwrap_or_default()
+                self.ui.ui_mut().set_modifiers(key_mods(key, *pressed, *mods));
+                map_event(event).map(|i| self.ui.input(i)).unwrap_or_default()
             }
             // typed text only goes to a text field or a native widget (a code editor)
-            pf::Event::Text { .. } if ui.editing().is_none() && !ui.native_focused() => Vec::new(),
-            pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(text),
+            pf::Event::Text { .. } if self.ui.ui().editing().is_none() && !self.ui.ui().native_focused() => Vec::new(),
+            pf::Event::Clipboard { text: Some(text), .. } => self.ui.ui_mut().insert_text(text),
             _ => {
-                let actions = map_event(event).map(|i| ui.input(i)).unwrap_or_default();
-                answer_drag(ui, &mut self.window, event);
+                let actions = map_event(event).map(|i| self.ui.input(i)).unwrap_or_default();
+                answer_drag(self.ui.ui(), &mut self.window, event);
                 actions
             }
         }
@@ -154,21 +194,45 @@ impl AppWindow {
     /// not ready yet (a Wayland popup waiting for its parent's first frame,
     /// `Window::is_ready`) does not draw; its `Resized` comes later.
     pub fn draw(&mut self) -> bool {
+        self.draw_with(None)
+    }
+
+    /// [`AppWindow::draw`] for the window the profiler watches: the
+    /// profiler is brought up to date ([`ProfilerHost::frame`]: its own
+    /// window opens, closes and draws), and the window draws with the
+    /// viewer on top while it is over the app. Call it once per loop turn
+    /// instead of `draw`, and give events to [`ProfilerHost::event`] first.
+    pub fn draw_profiled(&mut self, platform: &mut pf::Platform, profiler: &mut ProfilerHost) -> bool {
+        self.draw_with(Some((platform, profiler)))
+    }
+
+    fn draw_with(&mut self, mut profiler: Option<(&mut pf::Platform, &mut ProfilerHost)>) -> bool {
         if !self.window.is_ready() {
             return false;
         }
         let (pw, ph) = self.window.physical_size();
         let scale = self.window.scale();
+        let ui = self.ui.ui_mut();
         // before asking the UI: a window moved to another screen draws again
-        follow_screen(&mut self.ui, &self.window);
-        if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
+        follow_screen(ui, &self.window);
+        let mut changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
+        changed |= self.ui.after_update();
+        if let Some((platform, p)) = profiler.as_mut() {
+            changed |= p.frame(platform, &self.renderer, self.ui.ui_mut());
+        }
+        if !changed && !self.force {
             return false;
         }
         self.force = false;
-        if let Err(e) = self.renderer.draw(&mut self.ui, &mut self.window, pw, ph, scale) {
+        let ui = self.ui.ui_mut();
+        let drawn = match profiler {
+            Some((_, p)) => p.draw(&mut self.renderer, ui, &mut self.window, pw, ph, scale),
+            None => self.renderer.draw(ui, &mut self.window, pw, ph, scale),
+        };
+        if let Err(e) = drawn {
             eprintln!("render failed: {e}");
         }
-        follow_ui(&mut self.ui, &mut self.window, &mut self.last_cursor);
+        follow_ui(ui, &mut self.window, &mut self.last_cursor);
         true
     }
 
@@ -176,10 +240,11 @@ impl AppWindow {
     /// animation or a scroll motion runs, until the next frame of an
     /// animated image or a waiting scroll snap, else `None` (until an event).
     pub fn timeout(&self) -> Option<std::time::Duration> {
-        if self.ui.is_animating() {
-            return Some(std::time::Duration::from_millis(8));
+        let ui = self.ui.ui();
+        if ui.is_animating() {
+            return Some(ANIMATION_FRAME);
         }
-        self.ui.next_frame_in().map(std::time::Duration::from_secs_f64)
+        [ui.next_frame_in().map(std::time::Duration::from_secs_f64), self.ui.timeout()].into_iter().flatten().min()
     }
 
     /// This window's key in the app's screen reader bridge.
@@ -190,7 +255,7 @@ impl AppWindow {
     /// What a screen reader asked of this window (press, set a value...),
     /// as actions: handle them like those of [`AppWindow::event`].
     pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
-        access.window(self.access_key()).actions(&mut self.ui)
+        access.window(self.access_key()).actions(self.ui.ui_mut())
     }
 
     /// After [`AppWindow::draw`] (`drew`: what it returned): this window's
@@ -203,7 +268,7 @@ impl AppWindow {
         w.set_window(&self.title, self.focused);
         if active {
             w.set_geometry(self.window.screen_position(), self.window.scale());
-            w.update(&self.ui, drew);
+            w.update(self.ui.ui(), drew);
         }
     }
 
@@ -212,6 +277,10 @@ impl AppWindow {
         access.window(self.access_key()).close();
     }
 }
+
+/// How often a window draws while something animates: the loop sleeps
+/// this long at most ([`AppWindow::timeout`]).
+pub const ANIMATION_FRAME: std::time::Duration = std::time::Duration::from_millis(8);
 
 /// The modifiers held after a key event. A lone modifier has no UI key,
 /// so its own press or release counts too (drags and Ctrl+wheel read it).
@@ -760,7 +829,32 @@ pub fn clipboard_action(window: &mut pf::Window, ui: &mut Ui, action: &Action) -
     if &*action.name != rf_access::CLIPBOARD {
         return false;
     }
-    match action.event {
+    clipboard_op(window, ui, action.event);
+    true
+}
+
+/// The clipboard keys of a text field: Ctrl+C, Ctrl+X and Ctrl+V (Command
+/// on macOS) while a field is edited do what [`clipboard_action`] does.
+/// True when the event was such a key: then do not use it as a shortcut,
+/// but still give it to the UI (it does nothing with it). Apps that handle
+/// these keys themselves do not call it.
+pub fn clipboard_key(window: &mut pf::Window, ui: &mut Ui, event: &pf::Event) -> bool {
+    let pf::Event::Key { key: pf::Key::Char(c), pressed: true, mods, .. } = event else { return false };
+    if !mods.command() || ui.editing().is_none() {
+        return false;
+    }
+    match c {
+        'c' => clipboard_op(window, ui, "copy"),
+        'x' => clipboard_op(window, ui, "cut"),
+        'v' => clipboard_op(window, ui, "paste"),
+        _ => return false,
+    }
+    true
+}
+
+/// Copy, cut or paste ("copy", "cut", "paste") for the edited text.
+fn clipboard_op(window: &mut pf::Window, ui: &mut Ui, op: &str) {
+    match op {
         "paste" => window.request_clipboard(),
         cut_or_copy => {
             if let Some(text) = ui.selected_text() {
@@ -771,7 +865,6 @@ pub fn clipboard_action(window: &mut pf::Window, ui: &mut Ui, action: &Action) -
             }
         }
     }
-    true
 }
 
 /// Desktop services (see `rf_services`) whose answers wake

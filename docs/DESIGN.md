@@ -1307,7 +1307,7 @@ regenerates:
 | `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
 | `examples/swift/Sources/RenderFi/RenderFi.swift` | Swift wrapper made by rules: enums, `Node`, `throws`, closures |
 | `spec/renderfi.abi`, `crates/rf-capi/tests/abi_check.c` | the ABI manifest and the C file that checks the header against it |
-| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle, `rf::NativeWidget` |
+| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle (owning ones for `RfApp` and `RfWindow`), `rf::NativeWidget` |
 
 `cargo run -p rf-gen -- --check` fails if any generated file is stale (CI).
 
@@ -1329,6 +1329,37 @@ regenerates:
 Bindings are generated (C now, Rust next, then one garbage-collected language
 such as C# in CI to test the callback and lifetime rules). Dynamic languages can
 also bind at runtime from `rfGetSchemaJson` plus reflection.
+
+**Apps and windows from C** (0.2.3). `rfCreateApp`, `rfCreateWindow`,
+`rfRun`, `rfPollEvents` with `rfRenderWindow`, `rfWakeApp`, `rfQuit` and
+`rfNextAppEvent` put rf-app behind the spec (`crates/rf-capi/src/app.rs`).
+Nothing is done twice:
+
+- a window is an `rf_app::AppWindow` whose `WindowUi` is the context's
+  `Ui`. `WindowUi` is the small trait that lets an `AppWindow` show a `Ui`
+  it does not own and route input through rf-widgets; its
+  `after_update` is the same code as the end of `rfUpdate` (the widgets
+  follow, the actions the update made are queued, the destroy callback
+  runs);
+- the loop sleeps in `Platform::wait_events` for the shortest of
+  `AppWindow::timeout`, `ProfilerHost::timeout` and `RF_AUTOCLOSE_MS`, so an
+  idle C app uses no CPU, like a Rust one;
+- the renderer choice (`Renderer::new`, one GPU device shared by all
+  windows), the screen reader bridge, the desktop services, the clipboard
+  (`rf_app::clipboard_key` for Ctrl+C, X, V in text fields,
+  `rf_app::clipboard_action` for screen readers) and the profiler
+  (`AppWindow::draw_profiled`) are rf-app's.
+
+What the C API adds: window and app events become `RfAppEvent`s (close
+requests, sizes, scale, focus, appearance, file drops on the window, URLs
+from the OS, clipboard text, file dialog answers), input actions go to the
+window's context (`rfNextAction`), and `rfRun` calls a frame callback once
+per turn, between the events and the drawing. App and window functions are
+`owner` (the app's thread, the main thread on macOS); while the app hands
+out events or draws, they return `RF_ERROR_BUSY` to engine callbacks, so a
+window is never changed while it is in use. rf-platform has the window
+operations this needed on every backend: size, minimum size, position,
+show and hide, focus, fullscreen, and no decorations.
 
 Versioning follows Vulkan: `RF_MAKE_VERSION(major, minor, patch)`. A context
 accepts callers written against any version with the same major version and an
@@ -1511,10 +1542,9 @@ so the UI does not care where the pixels come from.
   shares one multisampled color and depth image between all targets and
   resolves into the target's texture.
 - **C API:** `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget` and
-  `rfRenderNodeToTarget`. The native callback is **Rust-only for now**: the
-  C API has no GPU backend yet, so there is nothing that could call it.
-  When it gets one, the callback will be a function pointer plus user
-  data, with one pass struct per backend.
+  `rfRenderNodeToTarget`. The native callback is **Rust-only for now**.
+  C windows draw with the GPU now (`rfCreateWindow`), so it can come: a
+  function pointer plus user data, with one pass struct per backend.
 
 ### 4.1 fatmap API v2 (planned)
 

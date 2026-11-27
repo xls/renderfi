@@ -38,13 +38,14 @@
 #   free   callable from any thread at any time, never queued
 #   any    callable from any thread; off the owner thread the call is queued and
 #          applied at the next frame boundary (in order, atomically per transaction)
-#   owner  only on the thread that created the context (else RF_ERROR_WRONG_THREAD)
+#   owner  only on the thread that created the context, or the app for app and window
+#          functions (else RF_ERROR_WRONG_THREAD)
 #
 # Rules that keep every language able to bind this API (checked by rf-gen):
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
 
-api renderfi 0.2.3
+api renderfi 0.2.4
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
@@ -56,6 +57,8 @@ handle RfChildren dispatchable "The child nodes of a native widget during the la
 handle RfWidget dispatchable "A native widget's view of its node during one callback. Valid only until the callback returns."
 handle RfPainter dispatchable "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback."
 handle RfAccessBuilder dispatchable "Builds the accessibility nodes inside a native widget. Valid only during the access callback."
+handle RfApp dispatchable "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread)."
+handle RfWindow dispatchable "A native window that shows one context. Owned by the app's thread."
 
 enum RfResult int32_t "Result codes. Negative values are errors."
   RF_SUCCESS 0 "The call succeeded."
@@ -102,6 +105,11 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC 22 ""
   RF_STRUCTURE_TYPE_CODE_MARKER 23 ""
   RF_STRUCTURE_TYPE_CODE_EVENT 24 ""
+  RF_STRUCTURE_TYPE_APP_CREATE_INFO 25 ""
+  RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO 26 ""
+  RF_STRUCTURE_TYPE_WINDOW_STATE 27 ""
+  RF_STRUCTURE_TYPE_APP_EVENT 28 ""
+  RF_STRUCTURE_TYPE_FILE_DIALOG_INFO 29 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -1548,6 +1556,253 @@ end
 fn rfEnumerateExtensions -> RfResult thread=free read "The extensions this library has. Two-call idiom. There are none yet: the count is 0."
   inout uint32_t* pCount ""
   out RfExtensionProperties* pProperties len=pCount optional ""
+end
+
+# ==== Apps and windows ==========================================================
+# A whole app from C: native windows that show contexts, drawn by the GPU
+# renderer of the OS (Metal, Direct3D 12, Vulkan) or the CPU one, with
+# rf-widgets, the run loop, the clipboard, file dialogs and the profiler.
+# The same code as rf-app in Rust. Every app and window function is `owner`:
+# only the thread that made the app (on macOS the main thread) calls it, and
+# the contexts the windows show must be owned by that thread too.
+
+enum RfRendererPreference int32_t "Which renderer the windows of an app use."
+  RF_RENDERER_PREFERENCE_AUTO 0 "The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one."
+  RF_RENDERER_PREFERENCE_GPU 1 "The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr)."
+  RF_RENDERER_PREFERENCE_CPU 2 "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed."
+end
+
+flags RfAppFlags uint32_t "Options of an app."
+  RF_APP_PROFILER_BIT 1 "The profiler (rf-profiler) over the first window: Ctrl+Shift+P opens it."
+  RF_APP_INSPECTOR_BIT 2 "Kept for the inspector (devtools); it has no effect yet."
+  RF_APP_HEADLESS_BIT 4 "Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same."
+end
+
+struct RfAppCreateInfo stype=RF_STRUCTURE_TYPE_APP_CREATE_INFO "Parameters for rfCreateApp."
+  RfStructureType sType ""
+  const void* pNext ""
+  uint32_t apiVersion "RF_MAKE_API_VERSION of the API the caller was written against."
+  const char* name "The app's name: screen readers say it, notifications show it."
+  size_t nameLength ""
+  const char* id "A reverse-DNS id like 'org.example.Notes': the Wayland app id, the X11 class, the single-instance name. Empty: 'renderfi'."
+  size_t idLength ""
+  uint32_t version "The app's own version, as RF_MAKE_VERSION (for logs and the about box)."
+  RfRendererPreference renderer ""
+  RfAppFlags flags ""
+end
+
+struct RfWindowCreateInfo stype=RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO "Parameters for rfCreateWindow."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfContext context "The UI the window shows. One window per context, and the context must be owned by the app's thread."
+  const char* title ""
+  size_t titleLength ""
+  uint32_t width "Logical size (0: 800 x 600)."
+  uint32_t height ""
+  uint32_t minWidth "The smallest logical size the user can make it; 0: no limit."
+  uint32_t minHeight ""
+  RfBool32 resizable ""
+  RfBool32 decorations "A title bar and a frame from the window system."
+  RfBool32 quitOnClose "A close request (the close button) ends rfRun. The event still comes."
+  RfBool32 acceptFileDrops "Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP."
+  RfWindow parent "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."
+  RfRect anchor "Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner."
+  RfBool32 grab "Popups: take the keyboard and the pointer while open (menus)."
+end
+
+struct RfWindowState stype=RF_STRUCTURE_TYPE_WINDOW_STATE "What rfGetWindowState tells about a window."
+  RfStructureType sType ""
+  const void* pNext ""
+  uint32_t width "Logical size."
+  uint32_t height ""
+  float scale "Device pixels per logical pixel."
+  int32_t x "Where the window is, in the window system's units (see rfSetWindowPosition)."
+  int32_t y ""
+  RfBool32 hasPosition "0 when the window system does not tell (Wayland)."
+  RfBool32 visible ""
+  RfBool32 focused "It has the keyboard."
+  RfBool32 fullscreen ""
+  RfBool32 gpu "It is drawn by the GPU (else by the CPU renderer)."
+end
+
+enum RfAppEventType int32_t "What an RfAppEvent says."
+  RF_APP_EVENT_CLOSE_REQUESTED 0 "window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns."
+  RF_APP_EVENT_RESIZED 1 "window, width, height, scale: the window got a new size."
+  RF_APP_EVENT_SCALE_CHANGED 2 "window, scale: the window moved to a screen with another scale (RESIZED comes too)."
+  RF_APP_EVENT_FOCUS_CHANGED 3 "window, focused: it got or lost the keyboard."
+  RF_APP_EVENT_APPEARANCE_CHANGED 4 "dark, accentColor, reducedMotion, highContrast: the user changed the system's look."
+  RF_APP_EVENT_FILE_DROP 5 "window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line."
+  RF_APP_EVENT_OPEN_URLS 6 "text: URLs the system asks the app to open (files as file://), one per line."
+  RF_APP_EVENT_REOPEN 7 "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."
+  RF_APP_EVENT_CLIPBOARD_TEXT 8 "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."
+  RF_APP_EVENT_FILES_CHOSEN 9 "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."
+  RF_APP_EVENT_REQUEST_FAILED 10 "request, text: a file dialog or rfOpenUrl failed, and why."
+end
+
+struct RfAppEvent stype=RF_STRUCTURE_TYPE_APP_EVENT "Something that happened to the app or a window. Fields not used by the type are 0."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfAppEventType type ""
+  RfWindow window ""
+  uint32_t width ""
+  uint32_t height ""
+  float scale ""
+  float x ""
+  float y ""
+  RfBool32 focused ""
+  RfBool32 dark ""
+  RfBool32 reducedMotion ""
+  RfBool32 highContrast ""
+  uint32_t accentColor "Straight alpha 0xAARRGGBB; 0 when the system has none."
+  uint64_t request "The id rfShowFileDialog or rfOpenUrl gave."
+  const char* text "UTF-8, valid until the next rfNextAppEvent."
+  size_t textLength ""
+end
+
+enum RfFileDialogType int32_t "What a file dialog asks for."
+  RF_FILE_DIALOG_OPEN 0 "One file to open."
+  RF_FILE_DIALOG_OPEN_MULTIPLE 1 "One or more files to open."
+  RF_FILE_DIALOG_SAVE 2 "Where to save a file (it may not exist yet)."
+  RF_FILE_DIALOG_FOLDER 3 "A folder."
+end
+
+struct RfFileDialogInfo stype=RF_STRUCTURE_TYPE_FILE_DIALOG_INFO "Parameters for rfShowFileDialog. Empty strings take the system's default."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfFileDialogType type ""
+  RfWindow parent "The window it belongs to (a sheet on macOS), or NULL."
+  const char* title ""
+  size_t titleLength ""
+  const char* filters "File types, one per line: 'Images|*.png;*.jpg'. A pattern with a / is a MIME type (Linux only)."
+  size_t filtersLength ""
+  const char* folder "The folder it starts in."
+  size_t folderLength ""
+  const char* name "SAVE: the suggested file name."
+  size_t nameLength ""
+  const char* acceptLabel "The text of the OK button."
+  size_t acceptLabelLength ""
+end
+
+callback RfFrameFn -> RfBool32 "Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun."
+  in void* userData ""
+  in RfApp app ""
+end
+
+fn rfCreateApp -> RfResult thread=free "Connect to the window system. The calling thread becomes the app's owner; on macOS it must be the main thread (else RF_ERROR_WRONG_THREAD). RF_ERROR_IO when there is no window system (rfGetLastError says why). One app per process."
+  in const RfAppCreateInfo* pCreateInfo ""
+  out RfApp* pApp ""
+end
+
+fn rfDestroyApp -> void thread=owner "Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not."
+  in RfApp app ""
+end
+
+fn rfEnableWidgets -> RfResult thread=owner "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing."
+  in RfContext context ""
+end
+
+fn rfCreateWindow -> RfResult thread=owner "Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing."
+  in RfApp app ""
+  in const RfWindowCreateInfo* pCreateInfo ""
+  out RfWindow* pWindow ""
+end
+
+fn rfDestroyWindow -> void thread=owner "Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow."
+  in RfWindow window ""
+end
+
+fn rfGetWindowState -> RfResult thread=owner read "Size, scale, place, visibility, focus and fullscreen of a window."
+  in RfWindow window ""
+  out RfWindowState* pState ""
+end
+
+fn rfSetWindowTitle -> RfResult thread=owner ""
+  in RfWindow window ""
+  in const char* title len=titleLength ""
+  in size_t titleLength ""
+end
+
+fn rfSetWindowSize -> RfResult thread=owner "Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not)."
+  in RfWindow window ""
+  in uint32_t width ""
+  in uint32_t height ""
+end
+
+fn rfSetWindowMinSize -> RfResult thread=owner "The smallest logical size the user can make the window; 0 x 0: no limit."
+  in RfWindow window ""
+  in uint32_t width ""
+  in uint32_t height ""
+end
+
+fn rfSetWindowPosition -> RfResult thread=owner "Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing."
+  in RfWindow window ""
+  in int32_t x ""
+  in int32_t y ""
+end
+
+fn rfSetWindowVisible -> RfResult thread=owner "Show or hide a window. Wayland cannot hide a window: there it is minimized."
+  in RfWindow window ""
+  in RfBool32 visible ""
+end
+
+fn rfFocusWindow -> RfResult thread=owner "Bring the window to the front and give it the keyboard. The system may refuse (Wayland always does); RF_APP_EVENT_FOCUS_CHANGED says when it happened."
+  in RfWindow window ""
+end
+
+fn rfSetWindowFullscreen -> RfResult thread=owner "Fill the screen, or go back. RF_APP_EVENT_RESIZED follows."
+  in RfWindow window ""
+  in RfBool32 fullscreen ""
+end
+
+fn rfSetClipboardText -> RfResult thread=owner "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves."
+  in RfWindow window ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+end
+
+fn rfRequestClipboardText -> RfResult thread=owner "Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it)."
+  in RfWindow window ""
+end
+
+fn rfShowFileDialog -> RfResult thread=owner "Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id."
+  in RfApp app ""
+  in const RfFileDialogInfo* pInfo ""
+  out uint64_t* pRequest ""
+end
+
+fn rfOpenUrl -> RfResult thread=owner "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."
+  in RfApp app ""
+  in const char* url len=urlLength ""
+  in size_t urlLength ""
+  out uint64_t* pRequest ""
+end
+
+fn rfNextAppEvent -> RfResult thread=owner "Take the next app or window event, or RF_EMPTY."
+  in RfApp app ""
+  out RfAppEvent* pEvent ""
+end
+
+fn rfRun -> RfResult thread=owner "Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the profiler wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame."
+  in RfApp app ""
+  in RfFrameFn frame optional "NULL: no callback."
+  in void* userData ""
+end
+
+fn rfPollEvents -> RfResult thread=owner "For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the profiler), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed)."
+  in RfApp app ""
+  in uint64_t timeoutNs ""
+end
+
+fn rfRenderWindow -> RfResult thread=owner "Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing)."
+  in RfWindow window ""
+end
+
+fn rfWakeApp -> RfResult thread=free "Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer)."
+  in RfApp app ""
+end
+
+fn rfQuit -> RfResult thread=free "End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread."
+  in RfApp app ""
 end
 
 # ---------------------------------------------------------------------------
