@@ -31,13 +31,21 @@ renderer) and quits. `scripts/check_features.sh size` makes this table.
 
 | build | what is in | binary | resident |
 |---|---|---|---|
-| hello | core only: `default-fonts`, PNG; rf-app without tools | SIZE_HELLO | RSS_HELLO |
-| game HUD | core only: `default-fonts`, `animations`, PNG; rf-app without tools; its own native widget | SIZE_GAME | RSS_GAME |
-| slim | core with `default-fonts`, PNG and JPEG; rf-widgets `basic`; rf-app without tools | SIZE_SLIM | RSS_SLIM |
-| full | the modeler: every feature, every widget, the tools | SIZE_FULL | RSS_FULL |
+| hello | core only: `default-fonts`, PNG; rf-app without tools | 5.9 MB | 12 MB |
+| game HUD | core only: `default-fonts`, `animations`, PNG; rf-app without tools; its own native widget | 5.8 MB | 36 MB |
+| slim | core with `default-fonts`, PNG and JPEG; rf-widgets `basic`; rf-app without tools | 6.3 MB | 16 MB |
+| full | the modeler: every feature, every widget, the tools | 11.0 MB | 125 MB |
 
-The bundled fonts (Noto Sans, about 1.8 MB) are most of the smallest
-builds. An app that brings its own fonts turns off `default-fonts` too.
+The C library: `librenderfi_c.so` is 11.2 MB with every feature and
+7.0 MB with `--no-default-features --features default-fonts,animations`.
+
+Every build has a window and the GPU renderer (rf-app, Vulkan here). The
+game HUD keeps a render target the size of its window for its scene, which
+is most of its memory. The bundled fonts (Noto Sans, about 1.8 MB) are a
+large part of the smallest builds: an app that brings its own fonts turns
+off `default-fonts` too. A build without rf-app's `tools` has none of the
+profiler, inspector, editor or protocol code: `nm` on a release build of
+the game HUD finds no symbol of those crates.
 
 ## The features
 
