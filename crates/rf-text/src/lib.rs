@@ -22,6 +22,7 @@ use std::sync::Arc;
 pub use block::{BlockLine, Paragraph, TextBlock};
 pub use buffer::{Attrs, Change, RichText, TextBuffer};
 
+pub mod bidi;
 mod bitmap;
 mod block;
 mod buffer;
@@ -37,14 +38,20 @@ mod gsub;
 mod hint;
 mod kern;
 mod layout;
+mod mark;
+mod math;
 mod reader;
 mod seq;
+mod visual;
 pub mod system;
+pub mod words;
 
 pub use color::{BitmapGlyph, Brush, ColorPainter, ColorStop, CompositeMode, Extend, GlyphKind};
 pub use bytes::FontBytes;
+pub use bidi::Direction;
 pub use collection::FontCollection;
 pub use hint::{Fit, Zone, Zones};
+pub use math::{Math, MathConstant, MathCorner, MathPart};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct GlyphId(pub u16);
@@ -256,6 +263,10 @@ impl Font {
     pub fn zones(&self) -> &Zones {
         self.info.zones.get_or_init(|| hint::find_zones(self))
     }
+    /// The font's `MATH` table: `None` for a font that is not a math font.
+    pub fn math(&self) -> Option<Math<'_>> {
+        Math::new(self.info.math?.get(&self.data))
+    }
     /// Feature bits (`gsub::FEAT_*`) this font has substitution lookups for.
     pub(crate) fn gsub_features(&self) -> u8 {
         self.info.gsub.as_ref().map_or(0, |(_, g)| g.features())
@@ -271,6 +282,23 @@ impl Font {
             let gdef = self.info.gdef.map_or(&[][..], |t| t.get(&self.data));
             g.apply(tab.get(&self.data), gdef, mask, buf);
         }
+    }
+    /// The glyph of `glyph` in an Arabic joining form (`gsub::FEAT_ISOL`,
+    /// `FEAT_INIT`, `FEAT_MEDI` or `FEAT_FINA`).
+    pub(crate) fn gsub_form(&self, feature: u8, glyph: u16) -> u16 {
+        match &self.info.gsub {
+            Some((tab, g)) => g.form(tab.get(&self.data), self.info.gdef.map_or(&[][..], |t| t.get(&self.data)), feature, glyph),
+            None => glyph,
+        }
+    }
+    /// Whether the font places marks on other glyphs (GPOS `mark`, `mkmk`).
+    pub(crate) fn has_marks(&self) -> bool {
+        !self.info.marks.is_empty()
+    }
+    /// How far to move `mark` from the origin of `under`, in font units, y
+    /// up, so that it sits where the font wants it (see [`mark::On`]).
+    pub(crate) fn mark_attach(&self, under: GlyphId, mark: GlyphId, on: mark::On) -> Option<(i32, i32)> {
+        self.info.marks.attach(self.info.gpos?.get(&self.data), under.0, mark.0, on)
     }
     /// Number of components of a composite TrueType glyph (0 for simple or empty glyphs).
     pub fn component_count(&self, glyph: GlyphId) -> usize {
@@ -330,10 +358,15 @@ pub struct Span<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TextAlign {
+    /// The side a paragraph starts at: left, or right for a right-to-left
+    /// paragraph.
     #[default]
     Start,
     Center,
+    /// The side a paragraph ends at.
     End,
+    Left,
+    Right,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -344,6 +377,13 @@ pub struct LayoutOptions {
     /// The width lines are aligned in when `max_width` is `None` (one-line
     /// text in a wider box). `None`: the widest line.
     pub align_width: Option<f32>,
+    /// The direction of the paragraphs (CSS `direction`).
+    /// [`Direction::Auto`] takes it from the first strong character of each
+    /// paragraph (CSS `unicode-bidi: plaintext`).
+    pub direction: Direction,
+    /// Every character runs in the paragraph direction, whatever it is
+    /// (CSS `unicode-bidi: bidi-override`).
+    pub bidi_override: bool,
 }
 
 /// OpenType features applied by [`layout_with_features`].
@@ -441,12 +481,65 @@ pub struct LineInfo {
     /// Glyph index range [glyph_start, glyph_end).
     pub glyph_start: usize,
     pub glyph_end: usize,
+    /// Left edge of the text of the line, without trailing whitespace
+    /// (0 unless the line is centered or aligned to the right).
+    pub x: f32,
+    /// The line belongs to a right-to-left paragraph: it starts at its
+    /// right edge.
+    pub rtl: bool,
+}
+
+impl LineInfo {
+    /// The x where the line's text starts: its left edge, or its right
+    /// edge in a right-to-left paragraph.
+    #[inline]
+    pub fn start_x(&self) -> f32 {
+        if self.rtl { self.x + self.width } else { self.x }
+    }
+    /// The x where the line's text ends (trailing whitespace hangs past it).
+    #[inline]
+    pub fn end_x(&self) -> f32 {
+        if self.rtl { self.x } else { self.x + self.width }
+    }
+}
+
+/// A piece of a line with one direction: its glyphs are next to each other
+/// on screen. Layouts of mixed-direction text list the runs of every line
+/// from left to right (see [`TextLayout::runs`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BidiRun {
+    /// Index into [`TextLayout::lines`].
+    pub line: usize,
+    /// Glyph index range [glyph_start, glyph_end), from left to right. In a
+    /// right-to-left run the clusters go down.
+    pub glyph_start: usize,
+    pub glyph_end: usize,
+    /// Byte range [start, end) in the concatenated text. The run with the
+    /// end of the paragraph has `usize::MAX` as its end.
+    pub start: usize,
+    pub end: usize,
+    /// The embedding level (UAX #9): odd is right to left.
+    pub level: u8,
+    /// Left edge and width (pixels).
+    pub x: f32,
+    pub width: f32,
+}
+
+impl BidiRun {
+    #[inline]
+    pub fn is_rtl(&self) -> bool {
+        self.level & 1 == 1
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct TextLayout {
     pub glyphs: Vec<PositionedGlyph>,
     pub lines: Vec<LineInfo>,
+    /// The runs of every line, from left to right, line after line. Empty
+    /// for text that is all left to right: then the glyphs of a line are
+    /// in text order, and nothing here is paid for.
+    pub runs: Vec<BidiRun>,
     /// One entry per [`InlineBox`], in the same order.
     pub inlines: Vec<InlinePos>,
     /// Widest line (pixels).
@@ -467,15 +560,39 @@ impl TextLayout {
     /// soft-wrapped lines return at most the start of their last unit, because
     /// their `end` offset belongs to the next line.
     pub fn hit_test(&self, x: f32, y: f32) -> usize {
-        layout::hit_test(self, x, y)
+        if self.runs.is_empty() { layout::hit_test(self, x, y) } else { visual::hit_test(self, x, y) }
+    }
+    /// Like [`TextLayout::hit_test`], and whether the point is past the end
+    /// of a wrapped line. Then the offset is the line's `end`: the same
+    /// offset as the start of the next line, to be drawn at the end of this
+    /// one (see [`TextBlock::caret_at`]).
+    pub fn hit(&self, x: f32, y: f32) -> (usize, bool) {
+        visual::hit(self, x, y)
+    }
+    /// The pieces of line `line` that hold the bytes `from..to`, as
+    /// (left, right) edges: what a selection covers. Text of one direction
+    /// gives one piece; mixed text gives one per run of the line.
+    pub fn line_range(&self, line: usize, from: usize, to: usize, emit: &mut dyn FnMut(f32, f32)) {
+        visual::line_range(self, line, from, to, emit)
+    }
+    /// The runs of line `line`, from left to right (empty for text that is
+    /// all left to right).
+    pub fn line_runs(&self, line: usize) -> &[BidiRun] {
+        visual::line_runs(self, line)
     }
     /// Caret for byte offset `offset`: (x, line top, line height).
     ///
     /// Offsets inside a character or a base + combining-mark unit snap to the
     /// unit start; offsets past the text clamp to `text_len`. An offset equal to
     /// a soft-wrap boundary is placed at the start of the next line.
+    ///
+    /// In mixed-direction text the caret is at the leading edge of the
+    /// character at `offset` (its right edge for right-to-left text). Where
+    /// the direction changes there are two such places; the one next to
+    /// the character with the lower embedding level is taken, which is
+    /// where text of the paragraph's direction would go.
     pub fn caret(&self, offset: usize) -> (f32, f32, f32) {
-        layout::caret(self, offset)
+        if self.runs.is_empty() { layout::caret(self, offset) } else { visual::caret(self, offset) }
     }
 }
 

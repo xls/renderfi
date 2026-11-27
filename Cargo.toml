@@ -3,9 +3,14 @@ resolver = "3"
 members = [
     "crates/rf-util",
     "crates/rf-trace",
+    "crates/rf-tool",
     "crates/rf-profiler",
+    "crates/rf-inspect",
+    "crates/rf-inspector",
     "crates/rf-layout",
     "crates/rf-text",
+    "crates/rf-syntax",
+    "crates/rf-lsp",
     "crates/rf-core",
     "crates/rf-render",
     "crates/fatmap-sys",
@@ -15,6 +20,7 @@ members = [
     "crates/rf-widgets",
     "crates/rf-charts",
     "crates/rf-markdown",
+    "crates/rf-math",
     "crates/rf-timeline",
     "crates/rf-markup",
     "crates/rf-objc",
@@ -34,10 +40,13 @@ members = [
     "crates/rf-bundle",
     "crates/rf-syslib",
     "crates/rf-http",
+    "tools/rf-inspect",
     "apps/modeler",
     "apps/vterm",
     "apps/nodegraph",
     "apps/multiwindow",
+    "apps/code",
+    "apps/skins",
 ]
 
 [workspace.package]

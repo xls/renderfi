@@ -1,0 +1,15 @@
+/* The look of the settings panel. */
+.panel {
+  padding: 12;
+  background-color: var(--panel, #25272c);
+  border-radius: 6;
+}
+
+.panel .title { font-weight: bold; font-size: 15 }
+
+.row { align-items: center; gap: 10 }
+
+slider:hover, checkbox:focus {
+  color: #4a8cff;
+  transition: color 120ms;
+}

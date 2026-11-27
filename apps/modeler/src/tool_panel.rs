@@ -1,0 +1,121 @@
+//! The developer tools (the profiler and the inspector) in the modeler, in
+//! their three places:
+//!
+//! - over the window (the profiler over the lower part, the inspector
+//!   over the right side);
+//! - a dock panel: the profiler a tab beside the timeline, the inspector
+//!   a tab beside the properties;
+//! - a window of its own (`rf_app::ToolHost` makes it).
+//!
+//! The profiler has the View menu: choosing a place moves the viewer
+//! there and keeps what it shows; choosing the place it is in hides it;
+//! View > Show or Hide the Profiler (Ctrl+Shift+P) shows and hides it
+//! where it is. Both tools have Detach and Attach in their toolbars (into
+//! the own window and back); the inspector's Dock button asks for its panel.
+
+use renderfi::{Action, Error, Ui};
+use rf_app::rf_tool::{Mode, Tool};
+use rf_widgets::check;
+use rf_widgets::dock::{Dock, Zone};
+
+/// The dock panel of one tool.
+pub struct ToolPanel {
+    /// The panel's id: its name in saved layouts, the start of the tool's
+    /// menu actions (`profiler.panel`) and of its menu items' ids
+    /// (`profiler-panel`).
+    pub id: &'static str,
+    title: &'static str,
+    /// The panel it becomes a tab beside.
+    beside: &'static str,
+}
+
+pub const PROFILER: ToolPanel = ToolPanel { id: "profiler", title: "Profiler", beside: "animator" };
+pub const INSPECTOR: ToolPanel = ToolPanel { id: "inspector", title: "Inspector", beside: "properties" };
+
+impl ToolPanel {
+    /// Open or close the tool's panel. Returns true when it is open now.
+    /// An open tool moves into the panel and keeps what it shows.
+    pub fn toggle(&self, ui: &mut Ui, dock: &mut Dock, tool: &mut dyn Tool) -> Result<bool, Error> {
+        if dock.find_panel(ui, self.id).is_some() {
+            tool.unmount(ui);
+            self.remove(ui, dock)?;
+            return Ok(false);
+        }
+        let markup = format!(r#"<dock-panel id="{0}" title="{1}" title-key="panel.{0}"/>"#, self.id, self.title);
+        let panel = ui.load_markup(&markup).map_err(|_| Error::InvalidArgument("the tool's panel does not load"))?;
+        let beside = dock.find_panel(ui, self.beside).and_then(|p| dock.area_of(ui, p)).or_else(|| dock.areas(ui).first().copied());
+        let area = beside.ok_or(Error::InvalidArgument("the dock has no area"))?;
+        dock.move_panel(ui, panel, area, Zone::Center)?;
+        tool.mount(ui, panel)?;
+        Ok(true)
+    }
+
+    /// Show the tool over the window or in its own window, from wherever
+    /// it is (a panel goes away), or hide it when it is already there.
+    pub fn show_in(&self, ui: &mut Ui, dock: &mut Dock, tool: &mut dyn Tool, mode: Mode) -> Result<(), Error> {
+        if tool.is_open() && tool.mode() == mode {
+            tool.close(ui);
+            return Ok(());
+        }
+        // out of the panel first, so that the tool stays open
+        tool.set_mode(ui, mode)?;
+        self.remove(ui, dock)?;
+        tool.open(ui)
+    }
+
+    /// The panel goes (its tool was moved out or closed before).
+    fn remove(&self, ui: &mut Ui, dock: &mut Dock) -> Result<(), Error> {
+        if let Some(panel) = dock.find_panel(ui, self.id) {
+            dock.remove_panel(ui, panel)?;
+            ui.destroy(panel)?;
+        }
+        Ok(())
+    }
+
+    /// The tool's actions: the View menu (`<id>.panel`, `<id>.overlay`,
+    /// `<id>.window`, `<id>.toggle`), and the docked tool's own buttons.
+    /// True when it was one.
+    pub fn action(&self, ui: &mut Ui, dock: &mut Dock, tool: &mut dyn Tool, a: &Action) -> bool {
+        let place = a.name.strip_prefix(self.id).and_then(|rest| rest.strip_prefix('.')).filter(|_| a.event == "click");
+        let done = match place {
+            Some("panel") => self.toggle(ui, dock, tool).map(drop),
+            Some("overlay") => self.show_in(ui, dock, tool, Mode::Overlay),
+            Some("window") => self.show_in(ui, dock, tool, Mode::Window),
+            // where it is; a hidden panel goes (see `frame`)
+            Some("toggle") if tool.is_open() => {
+                tool.close(ui);
+                Ok(())
+            }
+            Some("toggle") => tool.open(ui),
+            _ => return tool.handle(ui, a),
+        };
+        if let Err(e) = done {
+            eprintln!("{}: {e}", self.id);
+        }
+        true
+    }
+
+    /// Once per loop turn, after the tool's frame: the tool asks for its
+    /// panel (Attach, Dock), a panel whose tool was hidden (its shortcut)
+    /// or moved out (Detach) goes, and the menu's check marks follow.
+    pub fn frame(&self, ui: &mut Ui, dock: &mut Dock, tool: &mut dyn Tool) {
+        if !tool.is_docked() {
+            let _ = self.remove(ui, dock);
+        }
+        if tool.take_request() == Some(Mode::Panel) && !tool.is_docked() {
+            let _ = self.toggle(ui, dock, tool);
+        }
+        if tool.is_docked() && !tool.is_open() {
+            let _ = self.toggle(ui, dock, tool);
+        }
+        let open = tool.is_open();
+        for (place, mode) in [("overlay", Mode::Overlay), ("panel", Mode::Panel), ("window", Mode::Window)] {
+            let on = open && tool.mode() == mode;
+            if let Some(item) = ui.find(&format!("{}-{place}", self.id))
+                && check::checked(ui, item) != on
+            {
+                let _ = check::set_checked(ui, item, on);
+            }
+        }
+    }
+}

@@ -18,21 +18,28 @@ These hold today; keep them true when adding features.
    A new language binding is a new emitter in `crates/rf-gen`; no
    hand-written glue per function.
 2. **Runtime reflection.** Types, properties (kind, default, flags, docs,
-   enum keywords) and atoms are queryable at run time (`rfEnumerateTypes`,
-   `rfGetTypeInfo`, `rfGetPropertyInfo`). A script host can expose every
+   enum keywords), events (handler property, payload kind) and atoms are
+   queryable at run time (`rfEnumerateTypes`, `rfGetTypeInfo`,
+   `rfGetPropertyInfo`, `rfGetEventInfo`), and so is the live tree (the tree
+   reads: `rfGetChildren`, `rfQuerySelectorAll`, `rfGetComputedValue`...). A script host can expose every
    node type and property without code generation if it wants.
 3. **Plain data across the boundary.** Values are a tagged struct
    (`RfValue`), strings are pointer + length, no unions, no varargs, no
    structs by value. Every language can bind this.
 4. **Handles, not pointers.** Nodes are generational `u64` handles; a stale
    handle gives an error, never a crash. Scripts may keep handles freely.
-5. **Callbacks with user data.** Native widgets, custom renderers and loaders
-   take function pointers plus `void* userData`, so a host can route them to
-   script closures.
+5. **Callbacks with user data.** Native widgets, custom renderers, loaders
+   and the destroy callback take function pointers plus `void* userData`, so
+   a host can route them to script closures. Every node has one user data
+   slot (`rfSetNodeUserData`), cleared when the node is destroyed and given
+   to the destroy callback, so a garbage-collected host can drop its
+   wrappers.
 6. **Actions, not calls into script.** The UI reports what happened as
    actions (`rfNextAction`); the host decides which script function runs.
    The engine never calls script code during layout or paint except through
-   native widget callbacks the host registered.
+   native widget callbacks the host registered; the destroy callback runs
+   after the frame, at the end of `rfUpdate`. Inside any callback, owner
+   functions return `RF_ERROR_BUSY` and `any` changes are queued.
 7. **Threading rules in the spec.** Every function is marked `free`, `any`
    or `owner`; a host can run scripts on the owner thread or post work from
    worker threads through transactions.
@@ -40,6 +47,13 @@ These hold today; keep them true when adding features.
    `rfGetLastError` for the message; hosts map that to exceptions.
 9. **Registration from any language.** `rfRegisterType` (with the native
    widget callback table) lets scripts define new widgets usable in markup.
+10. **Components from any language.** `rfLoadComponents` defines markup
+   components (a template, typed props, slots, scoped style, actions);
+   `rfEnumerateComponents` lists them and their props are plain
+   properties. A script gives a component code by deriving it from a type
+   it registered with `rfRegisterType` (`<component base="my-widget">`),
+   or by reacting to its actions. No script component model is needed:
+   every host shares the same components (docs/guide/components.md).
 
 ## Plan for the first hosts
 

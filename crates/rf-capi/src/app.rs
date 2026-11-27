@@ -1,0 +1,961 @@
+//! Apps and windows from C (spec: "Apps and windows"): rf-app behind the
+//! C API. Nothing here draws, routes input or keeps time by itself:
+//!
+//! - a window is an `rf_app::AppWindow` that shows the `Ui` of a context
+//!   ([`CtxUi`] is its `WindowUi`: input goes through rf-widgets when they
+//!   are on, and after each update the widgets follow and the actions the
+//!   update made are queued, as in `rfUpdate`);
+//! - the loop waits as long as the windows allow (`AppWindow::timeout`,
+//!   `ProfilerHost::timeout`, `rf_app::auto_close`) in
+//!   `Platform::wait_events`, so an idle app uses no CPU;
+//! - the screen reader bridge, the desktop services, the clipboard
+//!   (`rf_app::clipboard_key`, `rf_app::clipboard_action`) and the
+//!   profiler (`ProfilerHost`, `AppWindow::draw_profiled`) are rf-app's.
+//!
+//! What is the C API's own: window events become `RfAppEvent`s, input
+//! actions go to the queue of the window's context (`rfNextAction`), and
+//! the frame callback of `rfRun`.
+//!
+//! Threads: everything runs on the app's owner thread. While the app hands
+//! events to windows or draws them (`busy`), engine callbacks may run C
+//! code; app and window functions called from there return
+//! RF_ERROR_BUSY, so a window is never changed while it is in use.
+
+use crate::generated::*;
+use crate::{CContext, after_update, before_update, ctx_ref, fail, guard, owner_ui, str_arg, ui_input, version_supported, version_text};
+use renderfi::{Action, Input, Ui};
+use rf_app::{AppWindow, ProfilerHost, Renderer, WindowUi, rf_access, rf_services};
+use rf_platform as pf;
+use std::cell::{Cell, UnsafeCell};
+use std::collections::VecDeque;
+use std::ffi::c_char;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
+
+const APP_MAGIC: u64 = 0x7266_6170_7030_3031; // "rfapp001"
+const WINDOW_MAGIC: u64 = 0x7266_7769_6e30_3031; // "rfwin001"
+
+/// The `WindowUi` of a window: the `Ui` of its context. The context lives
+/// longer than the window (destroying it closes the window first).
+pub(crate) struct CtxUi(*const CContext);
+
+impl CtxUi {
+    fn ctx(&self) -> &CContext {
+        // SAFETY: see the type; owner thread only.
+        unsafe { &*self.0 }
+    }
+}
+
+impl WindowUi for CtxUi {
+    fn ui(&self) -> &Ui {
+        // SAFETY: owner thread; the app is busy, so no C call holds the Ui now.
+        unsafe { &*self.ctx().ui.get() }
+    }
+    fn ui_mut(&mut self) -> &mut Ui {
+        // SAFETY: as above.
+        unsafe { self.ctx().ui() }
+    }
+    fn input(&mut self, input: Input) -> Vec<Action> {
+        let c = self.ctx();
+        // SAFETY: as above.
+        ui_input(c, unsafe { c.ui() }, input)
+    }
+    fn after_update(&mut self) -> bool {
+        let c = self.ctx();
+        // SAFETY: as above.
+        after_update(c, unsafe { c.ui() })
+    }
+    fn timeout(&self) -> Option<Duration> {
+        // SAFETY: owner thread.
+        let widgets = unsafe { &*self.ctx().widgets.get() };
+        let at = widgets.as_ref()?.wake_at()?;
+        Some(Duration::from_secs_f64((at - self.ui().now()).max(0.0)))
+    }
+}
+
+/// An app event with its text, kept until the next `rfNextAppEvent`.
+struct AppEvent {
+    ty: RfAppEventType,
+    window: RfWindow,
+    size: (u32, u32),
+    scale: f32,
+    pos: (f32, f32),
+    focused: bool,
+    appearance: pf::Appearance,
+    request: u64,
+    text: String,
+}
+
+impl AppEvent {
+    fn new(ty: RfAppEventType, window: RfWindow) -> AppEvent {
+        AppEvent { ty, window, size: (0, 0), scale: 0.0, pos: (0.0, 0.0), focused: false, appearance: pf::Appearance::default(), request: 0, text: String::new() }
+    }
+    fn text(mut self, text: String) -> AppEvent {
+        self.text = text;
+        self
+    }
+}
+
+/// The app's state. Owner thread only.
+struct AppState {
+    /// Declared first: windows close before the platform does.
+    windows: Vec<*mut CWindow>,
+    /// The profiler and the window it watches (`RF_APP_PROFILER_BIT`).
+    profiler: Option<(ProfilerHost, *mut CWindow)>,
+    want_profiler: bool,
+    events: VecDeque<AppEvent>,
+    last_event: Option<AppEvent>,
+    access: rf_access::Bridge,
+    services: rf_services::Services,
+    appearance: pf::Appearance,
+    /// The CPU renderer was asked for.
+    cpu: bool,
+    app_id: String,
+    /// `RF_AUTOCLOSE_MS`: when the app ends by itself.
+    close_at: Option<Instant>,
+    /// Inside the frame callback of rfRun.
+    in_frame: bool,
+    platform: pf::Platform,
+}
+
+pub(crate) struct CApp {
+    magic: u64,
+    owner: ThreadId,
+    /// rfWakeApp, from any thread.
+    waker: pf::Waker,
+    /// rfQuit, from any thread.
+    quit: AtomicBool,
+    /// Events are being handed to windows, or a window draws: C code may
+    /// run from engine callbacks, and must not change windows now.
+    busy: Cell<bool>,
+    state: UnsafeCell<AppState>,
+}
+
+// Other threads only read `magic` and use `waker` and `quit`.
+unsafe impl Sync for CApp {}
+unsafe impl Send for CApp {}
+
+impl CApp {
+    /// Owner thread only, and never while another borrow is alive (C calls
+    /// are refused while `busy`, and the frame callback runs with no
+    /// borrow held).
+    #[allow(clippy::mut_from_ref)]
+    fn st(&self) -> &mut AppState {
+        // SAFETY: see above.
+        unsafe { &mut *self.state.get() }
+    }
+}
+
+pub(crate) struct CWindow {
+    magic: u64,
+    app: *const CApp,
+    id: pf::WindowId,
+    /// The context it shows; null once that was destroyed.
+    ctx: *const CContext,
+    /// None once the context was destroyed (the window closed).
+    win: Option<AppWindow<CtxUi>>,
+    quit_on_close: bool,
+    accept_files: bool,
+    /// rfRequestClipboardText calls not answered yet.
+    pastes: u32,
+    /// The scale of the last `Resized`.
+    scale: f32,
+    /// The drag over the window offers files.
+    files_offered: bool,
+    /// The window (not a node) takes the drag: a drop is a FILE_DROP.
+    file_drag: bool,
+}
+
+/// The app of an app handle: owner thread, not busy.
+unsafe fn app_ref<'a>(app: RfApp) -> Result<&'a CApp, RfResult> {
+    // SAFETY: a handle from rfCreateApp (the magic catches some misuse).
+    let a = unsafe { (app as *const CApp).as_ref() }.filter(|a| a.magic == APP_MAGIC).ok_or(RF_ERROR_INVALID_HANDLE)?;
+    if std::thread::current().id() != a.owner {
+        return Err(fail(RF_ERROR_WRONG_THREAD, "app and window functions must be called on the thread that made the app"));
+    }
+    if a.busy.get() {
+        return Err(fail(RF_ERROR_BUSY, "called from inside an engine callback while the app hands out events or draws"));
+    }
+    Ok(a)
+}
+
+/// The window of a window handle, with its app (owner thread, not busy).
+unsafe fn window_ref<'a>(window: RfWindow) -> Result<(&'a CApp, &'a mut CWindow), RfResult> {
+    // SAFETY: a handle from rfCreateWindow.
+    let w = unsafe { (window as *mut CWindow).as_mut() }.filter(|w| w.magic == WINDOW_MAGIC).ok_or(RF_ERROR_INVALID_HANDLE)?;
+    let a = unsafe { app_ref(w.app as RfApp) }?;
+    Ok((a, w))
+}
+
+/// A window that is still open (its context lives).
+unsafe fn open_window<'a>(window: RfWindow) -> Result<(&'a CApp, &'a mut CWindow), RfResult> {
+    let (a, w) = unsafe { window_ref(window) }?;
+    if w.win.is_none() {
+        return Err(fail(RF_ERROR_INVALID_HANDLE, "the window closed: its context was destroyed"));
+    }
+    Ok((a, w))
+}
+
+/// Run `f` with an open window.
+fn with_window(window: RfWindow, f: impl FnOnce(&mut AppWindow<CtxUi>, &mut CWindow) -> RfResult) -> RfResult {
+    guard(|| match unsafe { open_window(window) } {
+        Ok((_, w)) => {
+            let mut aw = w.win.take().expect("open");
+            let r = f(&mut aw, w);
+            w.win = Some(aw);
+            r
+        }
+        Err(r) => r,
+    })
+}
+
+fn text_of(p: *const c_char, n: usize) -> Option<String> {
+    unsafe { str_arg(p, n) }.map(str::to_string)
+}
+
+// ---- the app ---------------------------------------------------------------
+
+/// True on the main thread of the process. AppKit runs only there.
+#[cfg(target_os = "macos")]
+fn main_thread() -> bool {
+    unsafe extern "C" {
+        fn pthread_main_np() -> i32;
+    }
+    // SAFETY: no arguments, no state.
+    unsafe { pthread_main_np() != 0 }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main_thread() -> bool {
+    true
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCreateApp(pCreateInfo: *const RfAppCreateInfo, pApp: *mut RfApp) -> RfResult {
+    guard(|| {
+        let (Some(info), false) = (unsafe { pCreateInfo.as_ref() }, pApp.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
+        if info.sType != RF_STRUCTURE_TYPE_APP_CREATE_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfCreateApp: sType must be RF_STRUCTURE_TYPE_APP_CREATE_INFO");
+        }
+        if !version_supported(info.apiVersion) {
+            return fail(RF_ERROR_INCOMPATIBLE_VERSION, format!("rfCreateApp: this library is version {}, not compatible with {}", version_text(RF_HEADER_VERSION), version_text(info.apiVersion)));
+        }
+        let headless = info.flags & RF_APP_HEADLESS_BIT != 0;
+        if !headless && !main_thread() {
+            return fail(RF_ERROR_WRONG_THREAD, "rfCreateApp: on macOS the app must be made (and run) on the main thread");
+        }
+        let (Some(name), Some(id)) = (text_of(info.name, info.nameLength), text_of(info.id, info.idLength)) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfCreateApp: name and id must be UTF-8");
+        };
+        let app_id = if id.is_empty() { "renderfi".to_string() } else { id };
+        let platform = if headless {
+            pf::Platform::headless()
+        } else {
+            match pf::Platform::new() {
+                Ok(p) => p,
+                Err(e) => return fail(RF_ERROR_IO, format!("rfCreateApp: no window system: {e}")),
+            }
+        };
+        let state = AppState {
+            windows: Vec::new(),
+            profiler: None,
+            want_profiler: info.flags & RF_APP_PROFILER_BIT != 0,
+            events: VecDeque::new(),
+            last_event: None,
+            access: rf_app::accessibility(&platform, &name),
+            services: rf_app::services(&platform, rf_services::Options::new(&app_id, &name)),
+            appearance: platform.appearance(),
+            cpu: info.renderer == RF_RENDERER_PREFERENCE_CPU,
+            app_id,
+            close_at: rf_app::auto_close().map(|d| Instant::now() + d),
+            in_frame: false,
+            platform,
+        };
+        let app = Box::new(CApp {
+            magic: APP_MAGIC,
+            owner: std::thread::current().id(),
+            waker: state.platform.waker(),
+            quit: AtomicBool::new(false),
+            busy: Cell::new(false),
+            state: UnsafeCell::new(state),
+        });
+        unsafe { *pApp = Box::into_raw(app) as RfApp };
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDestroyApp(app: RfApp) {
+    let _ = guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        for w in a.st().windows.clone() {
+            destroy_window(a, w);
+        }
+        let p = app as *mut CApp;
+        // SAFETY: made by rfCreateApp; no window points at it any more.
+        unsafe {
+            (*p).magic = 0;
+            drop(Box::from_raw(p));
+        }
+        RF_SUCCESS
+    });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
+    guard(|| {
+        let (c, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let widgets = unsafe { &mut *c.widgets.get() };
+        if widgets.is_some() {
+            return RF_SUCCESS;
+        }
+        let enable = |ui: &mut Ui| -> Result<rf_widgets::Widgets, renderfi::Error> {
+            rf_widgets::register(ui)?;
+            ui.set_stylesheet("widgets", rf_widgets::STYLE).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
+            // the code editor too, unless rfCodeEditorRegister made it already
+            if c.remote.find_type(c.remote.intern("code-editor")).is_none() {
+                rf_widgets::code::register(ui)?;
+            }
+            rf_widgets::Widgets::new(ui)
+        };
+        match enable(ui) {
+            Ok(w) => {
+                *widgets = Some(Box::new(w));
+                RF_SUCCESS
+            }
+            Err(e) => fail(crate::err(&e), format!("rfEnableWidgets: {e}")),
+        }
+    })
+}
+
+// ---- windows -----------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindowCreateInfo, pWindow: *mut RfWindow) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let (Some(info), false) = (unsafe { pCreateInfo.as_ref() }, pWindow.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
+        if info.sType != RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfCreateWindow: sType must be RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO");
+        }
+        let Some(c) = (unsafe { ctx_ref(info.context) }) else { return fail(RF_ERROR_INVALID_HANDLE, "rfCreateWindow: no context") };
+        if c.owner != a.owner {
+            return fail(RF_ERROR_WRONG_THREAD, "rfCreateWindow: the context must be owned by the app's thread");
+        }
+        if c.is_busy() {
+            return RF_ERROR_BUSY;
+        }
+        if !c.window.get().is_null() {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfCreateWindow: a window shows this context already (one window per context)");
+        }
+        let Some(title) = text_of(info.title, info.titleLength) else { return RF_ERROR_INVALID_ARGUMENT };
+        let st = a.st();
+        let popup = match unsafe { (info.parent as *const CWindow).as_ref() } {
+            None => None,
+            Some(p) if p.magic == WINDOW_MAGIC && p.win.is_some() => {
+                let r = &info.anchor;
+                Some(pf::Popup { parent: p.id, anchor: (r.x as i32, r.y as i32, r.width.max(0.0) as u32, r.height.max(0.0) as u32), grab: info.grab != 0 })
+            }
+            Some(_) => return fail(RF_ERROR_INVALID_HANDLE, "rfCreateWindow: the parent window is closed"),
+        };
+        let size = |v: u32, default: u32| if v == 0 { default } else { v };
+        let desc = pf::WindowDesc {
+            title,
+            width: size(info.width, 800),
+            height: size(info.height, 600),
+            resizable: info.resizable != 0,
+            app_id: st.app_id.clone(),
+            popup,
+            position: None,
+            min_size: (info.minWidth > 0 || info.minHeight > 0).then_some((info.minWidth.max(1), info.minHeight.max(1))),
+            decorations: info.decorations != 0,
+        };
+        let window = match st.platform.create_window(&desc) {
+            Ok(w) => w,
+            Err(e) => return fail(RF_ERROR_IO, format!("rfCreateWindow: {e}")),
+        };
+        // one GPU device for all windows: share the first window's
+        let share = st.windows.iter().find_map(|w| unsafe { (**w).win.as_ref() }.map(|w| &w.renderer)).filter(|r| matches!(r, Renderer::Gpu { .. }));
+        let renderer = match (st.cpu, share) {
+            (true, _) => Renderer::Cpu { surface: None },
+            (false, Some(r)) => r.for_window(&window),
+            (false, None) => Renderer::new(&window),
+        };
+        let mut aw = AppWindow::with_renderer(&st.platform, window, renderer, &desc, CtxUi(c));
+        // asset files that arrive (and image decodes) wake the loop
+        rf_app::wake_on_assets(aw.ui.ui_mut(), &st.platform);
+        let id = aw.id();
+        let scale = aw.window.scale();
+        let w = Box::into_raw(Box::new(CWindow {
+            magic: WINDOW_MAGIC,
+            app: a,
+            id,
+            ctx: c,
+            win: Some(aw),
+            quit_on_close: info.quitOnClose != 0,
+            accept_files: info.acceptFileDrops != 0,
+            pastes: 0,
+            scale,
+            files_offered: false,
+            file_drag: false,
+        }));
+        st.windows.push(w);
+        c.window.set(w);
+        if st.want_profiler && st.profiler.is_none() && popup.is_none() {
+            match ProfilerHost::new(unsafe { c.ui() }) {
+                Ok(p) => st.profiler = Some((p, w)),
+                Err(e) => eprintln!("renderfi: no profiler: {e}"),
+            }
+        }
+        unsafe { *pWindow = w as RfWindow };
+        RF_SUCCESS
+    })
+}
+
+/// Close a window and free it.
+fn destroy_window(a: &CApp, w: *mut CWindow) {
+    let st = a.st();
+    st.windows.retain(|x| *x != w);
+    if st.profiler.as_ref().is_some_and(|(_, pw)| *pw == w) {
+        st.profiler = None;
+    }
+    // SAFETY: made by rfCreateWindow, freed only here.
+    let mut b = unsafe { Box::from_raw(w) };
+    close(st, &mut b);
+    b.magic = 0;
+}
+
+/// The platform window goes; the handle stays.
+fn close(st: &mut AppState, w: &mut CWindow) {
+    if let Some(aw) = w.win.take() {
+        aw.close_access(&mut st.access);
+    }
+    // SAFETY: the context outlives its window (see `context_destroyed`).
+    if let Some(c) = unsafe { w.ctx.as_ref() } {
+        c.window.set(std::ptr::null_mut());
+    }
+    w.ctx = std::ptr::null();
+}
+
+/// rfDestroyContext: the window that shows the context closes.
+pub(crate) fn context_destroyed(c: &CContext) {
+    let w = c.window.get();
+    // SAFETY: a window clears this pointer before it is freed.
+    let Some(w) = (unsafe { w.as_mut() }) else { return };
+    // SAFETY: the app outlives its windows.
+    let a = unsafe { &*w.app };
+    let st = a.st();
+    if st.profiler.as_ref().is_some_and(|(_, pw)| std::ptr::eq(*pw, w)) {
+        st.profiler = None;
+    }
+    close(st, w);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDestroyWindow(window: RfWindow) {
+    let _ = guard(|| match unsafe { window_ref(window) } {
+        Ok((a, w)) => {
+            destroy_window(a, w);
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindowState) -> RfResult {
+    let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    with_window(window, |aw, _| {
+        let (width, height, scale) = aw.window.size();
+        let pos = aw.window.position();
+        *out = RfWindowState {
+            sType: RF_STRUCTURE_TYPE_WINDOW_STATE,
+            pNext: std::ptr::null(),
+            width,
+            height,
+            scale,
+            x: pos.map_or(0, |p| p.0),
+            y: pos.map_or(0, |p| p.1),
+            hasPosition: pos.is_some() as RfBool32,
+            visible: aw.window.is_visible() as RfBool32,
+            focused: aw.focused as RfBool32,
+            fullscreen: aw.window.is_fullscreen() as RfBool32,
+            gpu: matches!(aw.renderer, Renderer::Gpu { .. }) as RfBool32,
+        };
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetWindowTitle(window: RfWindow, title: *const c_char, titleLength: usize) -> RfResult {
+    let Some(title) = text_of(title, titleLength) else { return RF_ERROR_INVALID_ARGUMENT };
+    with_window(window, |aw, _| {
+        aw.window.set_title(&title);
+        aw.title = title; // what screen readers say
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetWindowSize(window: RfWindow, width: u32, height: u32) -> RfResult {
+    with_window(window, |aw, _| {
+        aw.window.set_size(width, height);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetWindowMinSize(window: RfWindow, width: u32, height: u32) -> RfResult {
+    with_window(window, |aw, _| {
+        aw.window.set_min_size((width > 0 || height > 0).then_some((width, height)));
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetWindowPosition(window: RfWindow, x: i32, y: i32) -> RfResult {
+    with_window(window, |aw, _| {
+        aw.window.set_position(x, y);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetWindowVisible(window: RfWindow, visible: RfBool32) -> RfResult {
+    with_window(window, |aw, _| {
+        aw.window.set_visible(visible != 0);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFocusWindow(window: RfWindow) -> RfResult {
+    with_window(window, |aw, _| {
+        aw.window.focus();
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetWindowFullscreen(window: RfWindow, fullscreen: RfBool32) -> RfResult {
+    with_window(window, |aw, _| {
+        aw.window.set_fullscreen(fullscreen != 0);
+        RF_SUCCESS
+    })
+}
+
+// ---- services ------------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetClipboardText(window: RfWindow, text: *const c_char, textLength: usize) -> RfResult {
+    let Some(text) = text_of(text, textLength) else { return RF_ERROR_INVALID_ARGUMENT };
+    with_window(window, |aw, _| {
+        aw.window.set_clipboard(&text);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRequestClipboardText(window: RfWindow) -> RfResult {
+    with_window(window, |aw, w| {
+        w.pastes += 1; // the answer is the app's, not a text field's
+        aw.window.request_clipboard();
+        RF_SUCCESS
+    })
+}
+
+/// "Images|*.png;*.jpg" lines as dialog filters.
+fn filters(mut d: rf_services::FileDialog, text: &str) -> rf_services::FileDialog {
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let (name, patterns) = line.split_once('|').unwrap_or((line, line));
+        let patterns: Vec<&str> = patterns.split(';').map(str::trim).filter(|p| !p.is_empty()).collect();
+        d = d.filter(name.trim(), &patterns);
+    }
+    d
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfShowFileDialog(app: RfApp, pInfo: *const RfFileDialogInfo, pRequest: *mut u64) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let (Some(info), false) = (unsafe { pInfo.as_ref() }, pRequest.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
+        if info.sType != RF_STRUCTURE_TYPE_FILE_DIALOG_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfShowFileDialog: sType must be RF_STRUCTURE_TYPE_FILE_DIALOG_INFO");
+        }
+        let texts = [(info.title, info.titleLength), (info.filters, info.filtersLength), (info.folder, info.folderLength), (info.name, info.nameLength), (info.acceptLabel, info.acceptLabelLength)];
+        let Some([title, filter_text, folder, name, accept]) = texts.map(|(p, n)| text_of(p, n)).into_iter().collect::<Option<Vec<_>>>().and_then(|v| <[String; 5]>::try_from(v).ok()) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfShowFileDialog: the strings must be UTF-8");
+        };
+        let mut d = filters(rf_services::FileDialog::new(&title), &filter_text).name(&name).accept_label(&accept);
+        if !folder.is_empty() {
+            d = d.folder(folder);
+        }
+        // SAFETY: a window handle or NULL.
+        if let Some(aw) = unsafe { (info.parent as *const CWindow).as_ref() }.filter(|w| w.magic == WINDOW_MAGIC).and_then(|w| w.win.as_ref()) {
+            d = d.parent(rf_app::parent_window(&aw.window));
+        }
+        let s = &mut a.st().services;
+        let id = match info.r#type {
+            RF_FILE_DIALOG_OPEN => s.open_files(&d),
+            RF_FILE_DIALOG_OPEN_MULTIPLE => s.open_files(&d.multiple()),
+            RF_FILE_DIALOG_SAVE => s.save_file(&d),
+            RF_FILE_DIALOG_FOLDER => s.choose_folder(&d),
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfShowFileDialog: unknown type"),
+        };
+        unsafe { *pRequest = id.0 };
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfOpenUrl(app: RfApp, url: *const c_char, urlLength: usize, pRequest: *mut u64) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let (Some(url), false) = (text_of(url, urlLength), pRequest.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
+        match a.st().services.open_url(&url) {
+            Ok(id) => {
+                unsafe { *pRequest = id.0 };
+                RF_SUCCESS
+            }
+            Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfOpenUrl: {e}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let Some(out) = (unsafe { pEvent.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let st = a.st();
+        let Some(e) = st.events.pop_front() else { return RF_EMPTY };
+        *out = RfAppEvent {
+            sType: RF_STRUCTURE_TYPE_APP_EVENT,
+            pNext: std::ptr::null(),
+            r#type: e.ty,
+            window: e.window,
+            width: e.size.0,
+            height: e.size.1,
+            scale: e.scale,
+            x: e.pos.0,
+            y: e.pos.1,
+            focused: e.focused as RfBool32,
+            dark: e.appearance.dark as RfBool32,
+            reducedMotion: e.appearance.reduced_motion as RfBool32,
+            highContrast: e.appearance.high_contrast as RfBool32,
+            accentColor: e.appearance.accent.unwrap_or(0),
+            request: e.request,
+            text: if e.text.is_empty() { std::ptr::null() } else { e.text.as_ptr() as *const c_char },
+            textLength: e.text.len(),
+        };
+        st.last_event = Some(e); // keeps the text alive
+        RF_SUCCESS
+    })
+}
+
+// ---- the loop --------------------------------------------------------------------
+
+/// How long the loop may sleep: `limit` (None: forever), but not past what
+/// a window, the profiler or `RF_AUTOCLOSE_MS` needs.
+fn wait_time(st: &AppState, limit: Option<Duration>) -> Option<Duration> {
+    let windows = st.windows.iter().filter_map(|w| unsafe { (**w).win.as_ref() }?.timeout());
+    let profiler = st.profiler.as_ref().and_then(|(p, w)| p.timeout(unsafe { (**w).win.as_ref() }?.ui.ui()));
+    let close = st.close_at.map(|t| t.saturating_duration_since(Instant::now()));
+    limit.into_iter().chain(windows).chain(profiler).chain(close).min()
+}
+
+/// The app should stop: rfQuit, a quitOnClose close, or RF_AUTOCLOSE_MS.
+fn should_quit(a: &CApp) -> bool {
+    a.quit.load(Ordering::Relaxed) || a.st().close_at.is_some_and(|t| Instant::now() >= t)
+}
+
+/// One wait for events, and the events handed to the windows.
+fn pump(a: &CApp, limit: Option<Duration>) {
+    let st = a.st();
+    let timeout = wait_time(st, limit);
+    let events = st.platform.wait_events(timeout);
+    a.busy.set(true);
+    for e in events {
+        dispatch(st, a, e);
+    }
+    for e in st.services.take_events() {
+        let event = match e {
+            rf_services::Event::Files { request, paths } => {
+                let text = paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n");
+                AppEvent { request: request.0, ..AppEvent::new(RF_APP_EVENT_FILES_CHOSEN, std::ptr::null_mut()) }.text(text)
+            }
+            rf_services::Event::Failed { request, error } => AppEvent { request: request.0, ..AppEvent::new(RF_APP_EVENT_REQUEST_FAILED, std::ptr::null_mut()) }.text(error),
+            rf_services::Event::Launch(l) if !l.urls.is_empty() => AppEvent::new(RF_APP_EVENT_OPEN_URLS, std::ptr::null_mut()).text(l.urls.join("\n")),
+            rf_services::Event::Reopen => AppEvent::new(RF_APP_EVENT_REOPEN, std::ptr::null_mut()),
+            _ => continue,
+        };
+        st.events.push_back(event);
+    }
+    let look = st.platform.appearance();
+    if look != st.appearance {
+        st.appearance = look;
+        st.events.push_back(AppEvent { appearance: look, ..AppEvent::new(RF_APP_EVENT_APPEARANCE_CHANGED, std::ptr::null_mut()) });
+        for w in &st.windows {
+            if let Some(aw) = unsafe { (**w).win.as_mut() } {
+                aw.ui.ui_mut().set_reduced_motion(look.reduced_motion);
+            }
+        }
+    }
+    // what screen readers asked of each window, as if the user did it
+    for &w in &st.windows {
+        let w = unsafe { &mut *w };
+        let (Some(aw), Some(c)) = (w.win.as_mut(), unsafe { w.ctx.as_ref() }) else { continue };
+        let mut asked = aw.access_actions(&mut st.access);
+        if asked.is_empty() {
+            continue;
+        }
+        // copy, cut and paste for a screen reader: the clipboard is the app's
+        asked.retain(|act| !rf_app::clipboard_action(&mut aw.window, aw.ui.ui_mut(), act));
+        let ui = aw.ui.ui_mut();
+        let asked = match unsafe { &mut *c.widgets.get() } {
+            Some(widgets) => widgets.handle_all(ui, asked),
+            None => asked,
+        };
+        unsafe { (*c.actions.get()).0.extend(asked) };
+    }
+    a.busy.set(false);
+}
+
+/// One window event: to the profiler, the window, the app's events.
+fn dispatch(st: &mut AppState, a: &CApp, e: pf::Event) {
+    let id = e.window();
+    if let Some((p, pw)) = &mut st.profiler
+        && let Some(aw) = unsafe { (**pw).win.as_mut() }
+        && (aw.id() == id || p.window().is_some_and(|own| own.id() == id))
+        && p.event(aw.ui.ui_mut(), &e)
+    {
+        return; // the profiler's: its shortcut, its window, input over it
+    }
+    let Some(&wp) = st.windows.iter().find(|w| unsafe { (***w).id } == id) else { return };
+    let w = unsafe { &mut *wp };
+    let (Some(aw), Some(c)) = (w.win.as_mut(), unsafe { w.ctx.as_ref() }) else { return };
+    let handle = wp as RfWindow;
+    let event = |ty| AppEvent::new(ty, handle);
+    let actions = match &e {
+        pf::Event::CloseRequested { .. } => {
+            st.events.push_back(event(RF_APP_EVENT_CLOSE_REQUESTED));
+            if w.quit_on_close {
+                a.quit.store(true, Ordering::Relaxed);
+            }
+            Vec::new()
+        }
+        pf::Event::Resized { width, height, scale, .. } => {
+            st.events.push_back(AppEvent { size: (*width, *height), scale: *scale, ..event(RF_APP_EVENT_RESIZED) });
+            if *scale != w.scale {
+                w.scale = *scale;
+                st.events.push_back(AppEvent { scale: *scale, ..event(RF_APP_EVENT_SCALE_CHANGED) });
+            }
+            aw.event(&e)
+        }
+        pf::Event::Focused { focused, .. } => {
+            st.events.push_back(AppEvent { focused: *focused, ..event(RF_APP_EVENT_FOCUS_CHANGED) });
+            aw.event(&e)
+        }
+        pf::Event::Clipboard { text, .. } if w.pastes > 0 => {
+            w.pastes -= 1;
+            st.events.push_back(event(RF_APP_EVENT_CLIPBOARD_TEXT).text(text.clone().unwrap_or_default()));
+            Vec::new()
+        }
+        pf::Event::Key { .. } => {
+            rf_app::clipboard_key(&mut aw.window, aw.ui.ui_mut(), &e);
+            aw.event(&e)
+        }
+        pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } if w.accept_files => {
+            if let pf::Event::DragEnter { mimes, .. } = &e {
+                w.files_offered = mimes.iter().any(|m| pf::same_mime(m, pf::mime::URI_LIST));
+            }
+            let actions = aw.event(&e);
+            // no node takes it: the window takes the files
+            w.file_drag = w.files_offered && aw.ui.ui().drop_accept().is_none();
+            if w.file_drag {
+                aw.window.accept_drop(Some(pf::mime::URI_LIST), pf::DragAction::Copy);
+            }
+            actions
+        }
+        pf::Event::Drop { x, y, data, .. } if w.file_drag => {
+            w.file_drag = false;
+            let paths: Vec<String> = data.iter().flat_map(|d| d.paths()).map(|p| p.to_string_lossy().into_owned()).collect();
+            st.events.push_back(AppEvent { pos: (*x, *y), ..event(RF_APP_EVENT_FILE_DROP) }.text(paths.join("\n")));
+            aw.event(&pf::Event::DragLeave { window: id }) // the UI's drag ends
+        }
+        pf::Event::DragLeave { .. } => {
+            w.file_drag = false;
+            aw.event(&e)
+        }
+        _ => aw.event(&e),
+    };
+    unsafe { (*c.actions.get()).0.extend(actions) };
+}
+
+/// Draw a window when its picture changed. True when it drew.
+fn render(a: &CApp, wp: *mut CWindow) -> bool {
+    let st = a.st();
+    let w = unsafe { &mut *wp };
+    let (Some(aw), Some(c)) = (w.win.as_mut(), unsafe { w.ctx.as_ref() }) else { return false };
+    if c.is_busy() {
+        return false; // (cannot happen on the owner thread outside callbacks)
+    }
+    a.busy.set(true);
+    before_update(c, aw.ui.ui_mut());
+    let drew = match &mut st.profiler {
+        Some((p, pw)) if *pw == wp => aw.draw_profiled(&mut st.platform, p),
+        _ => aw.draw(),
+    };
+    aw.update_access(&mut st.access, drew);
+    a.busy.set(false);
+    drew
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRun(app: RfApp, frame: RfFrameFn, userData: *mut std::ffi::c_void) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        if a.st().in_frame {
+            return fail(RF_ERROR_BUSY, "rfRun: called from inside the frame callback");
+        }
+        // draw first: windows show their UI before the first event
+        for w in a.st().windows.clone() {
+            render(a, w);
+        }
+        while !should_quit(a) && !a.st().windows.is_empty() {
+            pump(a, None);
+            if let Some(f) = frame {
+                a.st().in_frame = true;
+                // no borrow of the app is held here: the callback may call anything
+                let go_on = unsafe { f(userData, app) };
+                a.st().in_frame = false;
+                if go_on == 0 {
+                    break;
+                }
+            }
+            for w in a.st().windows.clone() {
+                render(a, w);
+            }
+        }
+        a.quit.store(false, Ordering::Relaxed); // a later rfRun runs again
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPollEvents(app: RfApp, timeoutNs: u64) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        if a.st().in_frame {
+            return fail(RF_ERROR_BUSY, "rfPollEvents: called from inside the frame callback of rfRun");
+        }
+        if should_quit(a) {
+            return RF_EMPTY;
+        }
+        pump(a, (timeoutNs != u64::MAX).then(|| Duration::from_nanos(timeoutNs)));
+        if should_quit(a) { RF_EMPTY } else { RF_SUCCESS }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRenderWindow(window: RfWindow) -> RfResult {
+    guard(|| match unsafe { open_window(window) } {
+        Ok((a, w)) => {
+            if render(a, w) {
+                RF_SUCCESS
+            } else {
+                RF_EMPTY
+            }
+        }
+        Err(r) => r,
+    })
+}
+
+/// The app of a handle, from any thread (only `waker` and `quit` are used).
+unsafe fn any_thread<'a>(app: RfApp) -> Option<&'a CApp> {
+    unsafe { (app as *const CApp).as_ref() }.filter(|a| a.magic == APP_MAGIC)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWakeApp(app: RfApp) -> RfResult {
+    guard(|| match unsafe { any_thread(app) } {
+        Some(a) => {
+            a.waker.wake();
+            RF_SUCCESS
+        }
+        None => RF_ERROR_INVALID_HANDLE,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfQuit(app: RfApp) -> RfResult {
+    guard(|| match unsafe { any_thread(app) } {
+        Some(a) => {
+            a.quit.store(true, Ordering::Relaxed);
+            a.waker.wake();
+            RF_SUCCESS
+        }
+        None => RF_ERROR_INVALID_HANDLE,
+    })
+}
+
+// ---- for tests (Rust only, not in the C API) -------------------------------
+
+/// Tests: give the headless backend of `app` an event, as if the system
+/// sent it (`Platform::inject`). The window of `window` names the event's
+/// window: pass the event with any id, it is replaced.
+#[doc(hidden)]
+pub unsafe fn test_inject(app: RfApp, window: RfWindow, event: pf::Event) {
+    let (Some(a), Some(w)) = (unsafe { any_thread(app) }, unsafe { (window as *const CWindow).as_ref() }) else { return };
+    let mut event = event;
+    set_window(&mut event, w.id);
+    a.st().platform.inject(event);
+}
+
+/// Tests: the headless frame a window showed last (pixels, width, height).
+#[doc(hidden)]
+pub unsafe fn test_last_frame(window: RfWindow) -> Option<(Vec<u32>, u32, u32)> {
+    unsafe { (window as *const CWindow).as_ref() }?.win.as_ref()?.window.last_frame()
+}
+
+fn set_window(e: &mut pf::Event, id: pf::WindowId) {
+    use pf::Event::*;
+    match e {
+        Resized { window, .. } | CloseRequested { window } | RedrawRequested { window } | Focused { window, .. } | PointerMoved { window, .. } | PointerLeft { window }
+        | PointerButton { window, .. } | Wheel { window, .. } | Key { window, .. } | Text { window, .. } | ImePreedit { window, .. } | Clipboard { window, .. }
+        | ClipboardData { window, .. } | DragEnter { window, .. } | DragMove { window, .. } | DragLeave { window } | Drop { window, .. } | DragEnded { window, .. }
+        | ScrollPhase { window, .. } | Pinch { window, .. } => *window = id,
+    }
+}
+
+/// Tests: the user drops `data` on the window at (x, y) (`Platform::inject_drop`).
+#[doc(hidden)]
+pub unsafe fn test_inject_drop(app: RfApp, window: RfWindow, x: f32, y: f32, data: &pf::MimeData) {
+    let (Some(a), Some(w)) = (unsafe { any_thread(app) }, unsafe { (window as *const CWindow).as_ref() }) else { return };
+    a.st().platform.inject_drop(w.id, x, y, data);
+}

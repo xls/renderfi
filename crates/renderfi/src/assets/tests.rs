@@ -16,7 +16,7 @@ fn bundle(files: &[(&str, &[u8])]) -> BundleAssets {
     BundleAssets::from_rfb(rf_bundle::write_rfb(&files, true)).unwrap()
 }
 
-fn ui_with(files: &[(&str, &[u8])]) -> Ui {
+pub(crate) fn ui_with(files: &[(&str, &[u8])]) -> Ui {
     let mut ui = Ui::with_threads(1);
     ui.set_assets(bundle(files));
     ui
@@ -431,4 +431,101 @@ fn bundles_are_not_watched() {
     let mut ui = ui_with(&[("a.css", b"#x { width: 1 }")]);
     ui.set_stylesheet_file("a", "a.css").unwrap();
     assert!(ui.assets.watch.thread.is_none());
+}
+
+#[test]
+fn app_files_load_on_a_thread_and_arrive_as_events() {
+    let mut ui = ui_with(&[("src/main.rs", b"fn main() {}")]);
+    let root = ui.add(None, "box", "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.load_file("src/main.rs").unwrap();
+    ui.load_file("src/missing.rs").unwrap();
+    assert!(ui.load_file("../out.rs").is_err());
+    let mut got = Vec::new();
+    wait(&mut ui, |ui| {
+        got.extend(ui.asset_events().into_iter().filter(|e| matches!(e, AssetEvent::File { .. })));
+        got.len() == 2
+    });
+    assert!(got.contains(&AssetEvent::File { path: "src/main.rs".into(), data: Ok(Arc::from(&b"fn main() {}"[..])) }));
+    assert!(got.iter().any(|e| matches!(e, AssetEvent::File { path, data: Err(_) } if path == "src/missing.rs")));
+}
+
+// ---- components ------------------------------------------------------------------
+
+const CARD_V1: &str = r#"<component name="card" props="title"><text class="t">{title}</text><box class="body"><slot/></box></component>"#;
+const CARD_V2: &str = r#"<component name="card" props="title"><style scoped>.t2 { color: #00ff00 }</style><box class="body2"><slot/></box><text class="t2">New: {title}</text></component>"#;
+
+/// The text of the first node inside instance `host` that has one.
+fn first_text(ui: &Ui, host: NodeId) -> String {
+    let mut stack = vec![host];
+    while let Some(n) = stack.pop() {
+        if ui.component_host(n) == Some(host)
+            && let Ok(Value::String(s)) = ui.get(n, "text")
+        {
+            return s.to_string();
+        }
+        stack.extend(ui.context().node(n).unwrap().children.iter().rev().copied());
+    }
+    String::new()
+}
+
+#[test]
+fn component_files_reload_in_place() {
+    let dir = temp_dir("components");
+    std::fs::write(dir.join("card.rfml"), CARD_V1).unwrap();
+    std::fs::write(dir.join("main.rfml"), r#"<box><link rel="component" href="card.rfml"/><card id="c" title="Mars"><text id="mine">kept</text></card></box>"#).unwrap();
+    let mut ui = Ui::with_threads(1);
+    ui.set_assets(DirAssets::new(&dir));
+    let root = ui.load_markup_file("main.rfml").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    let card = ui.find("c").unwrap();
+    let mine = ui.find("mine").unwrap();
+    assert_eq!(first_text(&ui, card), "Mars");
+    ui.set(card, "title", "Venus").unwrap();
+    // the file changes: the same node gets the new template, with its props and children
+    rewrite(&dir.join("card.rfml"), CARD_V2);
+    ui.check_assets();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.find("c"), Some(card));
+    assert_eq!(first_text(&ui, card), "New: Venus");
+    let body = ui.context().node(mine).unwrap().parent.unwrap();
+    assert!(ui.has_class(body, "body2"), "the slotted child is in the new slot");
+    let t2 = ui.select("card .t2").unwrap()[0];
+    assert_eq!(ui.layout(t2).unwrap().style.text.color, 0xFF00_FF00, "the new scoped style applies");
+    assert!(ui.asset_events().contains(&AssetEvent::Changed { path: "card.rfml".into() }));
+    // a broken edit keeps the old definition and warns
+    rewrite(&dir.join("card.rfml"), r#"<component name="card"><text>unclosed</component>"#);
+    ui.check_assets();
+    ui.update(200.0, 200.0);
+    assert_eq!(first_text(&ui, card), "New: Venus");
+    assert!(ui.take_warnings().iter().any(|w| w.starts_with("card.rfml:")));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn components_from_the_network_upgrade_their_nodes() {
+    let net = Later::with(&[("http://h/ui/card.rfml", CARD_V1.as_bytes())]);
+    let mut ui = Ui::with_threads(1);
+    ui.set_url_source(net.clone());
+    let root = ui
+        .load_markup(r#"<box><link rel="component" href="http://h/ui/card.rfml"/><card id="c" title="Mars" style="width: 50"><text id="mine">kept</text></card></box>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    // before the file: a plain box with its children, the props kept aside
+    let card = ui.find("c").unwrap();
+    assert_eq!(ui.component_type("card"), None);
+    assert_eq!(ui.context().node(card).unwrap().children, [ui.find("mine").unwrap()]);
+    assert_eq!(ui.layout(card).unwrap().rect.width, 50.0);
+    net.answer();
+    wait(&mut ui, |ui| ui.component_type("card").is_some());
+    ui.update(200.0, 200.0);
+    assert_eq!(first_text(&ui, card), "Mars");
+    let mine = ui.find("mine").unwrap();
+    assert!(ui.has_class(ui.context().node(mine).unwrap().parent.unwrap(), "body"));
+    assert!(ui.asset_events().contains(&AssetEvent::Loaded { path: "http://h/ui/card.rfml".into() }));
+    // nodes made after it arrived are instances at once
+    let more = ui.load_markup(r#"<card title="Venus"/>"#).unwrap();
+    assert_eq!(first_text(&ui, more), "Venus");
 }

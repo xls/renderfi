@@ -22,11 +22,25 @@ md-p[on-click], md-cell[on-click], md-heading[on-click] { cursor: pointer }
 md-code { background-color: var(--md-code-bg, var(--field, #1b1d21)); border-width: 1; border-color: var(--md-line, var(--line, #3a3d44));
           border-radius: 6; padding: 10 12; overflow: hidden }
 md-code-text { font-family: mono; font-size: 13; line-height: 1.45; white-space: pre }
-md-span.tok-kw { color: var(--md-tok-kw, #c678dd) }
-md-span.tok-str { color: var(--md-tok-str, #98c379) }
-md-span.tok-com { color: var(--md-tok-com, var(--md-muted, var(--muted, #7f8691))) }
-md-span.tok-num { color: var(--md-tok-num, #d19a66) }
-md-span.tok-ty { color: var(--md-tok-ty, #e5c07b) }
+md-span.tok-keyword { color: var(--code-keyword, #c678dd) }
+md-span.tok-type { color: var(--code-type, #e5c07b) }
+md-span.tok-function { color: var(--code-function, #61afef) }
+md-span.tok-macro { color: var(--code-macro, #56b6c2) }
+md-span.tok-string { color: var(--code-string, #98c379) }
+md-span.tok-escape { color: var(--code-escape, #56b6c2) }
+md-span.tok-number { color: var(--code-number, #d19a66) }
+md-span.tok-constant { color: var(--code-constant, #d19a66) }
+md-span.tok-comment { color: var(--code-comment, #7f848e) }
+md-span.tok-operator { color: var(--code-operator, #56b6c2) }
+md-span.tok-punctuation { color: var(--code-punctuation, #abb2bf) }
+md-span.tok-variable { color: var(--code-variable, #e06c75) }
+md-span.tok-property { color: var(--code-property, #e06c75) }
+md-span.tok-tag { color: var(--code-tag, #e06c75) }
+md-span.tok-attribute { color: var(--code-attribute, #d19a66) }
+md-span.tok-heading { color: var(--code-heading, #e06c75) }
+md-span.tok-emphasis { color: var(--code-emphasis, #c678dd) }
+md-span.tok-link { color: var(--code-link, #61afef) }
+md-span.tok-invalid { color: var(--code-invalid, #f14c4c) }
 
 md-quote { gap: 12 }
 md-quote-bar { width: 3; flex-shrink: 0; border-radius: 2; background-color: var(--md-quote, var(--md-line, var(--line, #3a3d44))) }
@@ -50,3 +64,5 @@ md-cell.odd { background-color: var(--md-table-odd, var(--field, #1b1d21)) }
 
 md-hr { height: 1; margin: 4 0; background-color: var(--md-line, var(--line, #3a3d44)) }
 md-image { max-width: 100% }
+/* formulas ($...$ and $$...$$): rf-math nodes */
+math.md-math.block { display: block; margin: 4 0 }

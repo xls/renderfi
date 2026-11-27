@@ -1,0 +1,214 @@
+<!-- The skin gallery: every widget of rf-widgets on one page. The look comes
+     from the skin (rf_widgets::skin); this file only lays the page out and
+     uses the skin's variables for its own boxes. -->
+<box id="root">
+  <style>
+    #root { flex-direction: column; background-color: var(--bg, #1d1f23); color: var(--fg, #d8dbe0) }
+    .bar { flex-direction: row; align-items: center; gap: 10; padding: 6 10; flex-shrink: 0;
+           background-color: var(--header, #2f3238); border-width: 0; border-color: var(--line, #3a3d44) }
+    .title { font-weight: bold }
+    .grow { flex-grow: 1 }
+    .body { flex-direction: row; flex-grow: 1; min-height: 0 }
+    .side { flex-direction: column; width: 190; flex-shrink: 0; padding: 8; gap: 6 }
+    .side tree-view { flex-grow: 1; min-height: 0 }
+    .page { flex-direction: column; flex-grow: 1; min-width: 0; padding: 10; gap: 10 }
+    .cards { flex-direction: row; gap: 10; flex-shrink: 0 }
+    .cards.fill { flex-grow: 1; min-height: 0 }
+    .card { flex-direction: column; gap: 8; padding: 10; flex-grow: 1; flex-basis: 0; min-width: 0;
+            border-radius: var(--radius, 6); border-width: 1; border-color: var(--line, #3a3d44);
+            background-color: var(--panel, #26282d) }
+    .card.flush { padding: 0; overflow: hidden; gap: 0 }
+    .caption { font-size: 11; color: var(--muted, #9aa0aa) }
+    .card.flush > .caption { padding: 6 10 }
+    .row { flex-direction: row; align-items: center; gap: 8 }
+    .col { flex-direction: column; gap: 6 }
+    .label { width: 64; flex-shrink: 0; color: var(--muted, #9aa0aa) }
+    .fill { flex-grow: 1; min-width: 0 }
+    .tall { flex-grow: 1; min-height: 0 }
+  </style>
+
+  <box class="bar">
+    <text class="title">Skins</text>
+    <menu-bar id="menus">
+      <menu id="menu-file" title="File">
+        <menu-item on-click="file.new" shortcut="Ctrl+N">New</menu-item>
+        <menu-item on-click="file.open" shortcut="Ctrl+O">Open...</menu-item>
+        <menu-separator/>
+        <menu-item on-click="file.save" shortcut="Ctrl+S">Save</menu-item>
+        <menu-item on-click="file.export" disabled>Export</menu-item>
+      </menu>
+      <menu title="Edit">
+        <menu-item on-click="edit.undo" shortcut="Ctrl+Z">Undo</menu-item>
+        <menu-item on-click="edit.redo" shortcut="Ctrl+Shift+Z">Redo</menu-item>
+      </menu>
+      <menu title="View">
+        <menu-item on-click="view.zoom">Zoom to fit</menu-item>
+      </menu>
+    </menu-bar>
+    <box class="grow"/>
+    <segmented id="skin" value="default" on-change="gallery.skin">
+      <segment value="default"><text>Default</text></segment>
+      <segment value="harbor"><text>Harbor</text></segment>
+      <segment value="mono"><text>Mono</text></segment>
+      <segment value="slate"><text>Slate</text></segment>
+    </segmented>
+    <toggle id="dark" checked on-change="gallery.scheme">Dark</toggle>
+  </box>
+
+  <box class="body">
+    <box class="side sidebar">
+      <search-field id="filter" placeholder="Filter" on-change="gallery.filter"/>
+      <tree-view id="outline" on-change="gallery.tree"/>
+    </box>
+
+    <box class="page">
+      <box class="cards">
+        <box class="card">
+          <text class="caption">Buttons and choices</text>
+          <box class="row">
+            <button id="toast" on-click="gallery.toast" tooltip="Shows a toast"><text>Notify</text></button>
+            <button id="ask" class="primary" on-click="gallery.dialog"><text>Dialog...</text></button>
+            <button disabled><text>Disabled</text></button>
+          </box>
+          <box class="row">
+            <checkbox id="check" checked>Checked</checkbox>
+            <checkbox>Unchecked</checkbox>
+            <checkbox disabled>Disabled</checkbox>
+          </box>
+          <box class="row">
+            <toggle checked>On</toggle>
+            <toggle>Off</toggle>
+            <radio-group value="b" style="flex-direction: row; gap: 10">
+              <radio value="a">One</radio>
+              <radio value="b">Two</radio>
+            </radio-group>
+          </box>
+          <box class="row">
+            <segmented value="grid">
+              <segment value="list"><text>List</text></segment>
+              <segment value="grid"><text>Grid</text></segment>
+              <segment value="cols"><text>Columns</text></segment>
+            </segmented>
+          </box>
+          <box class="row">
+            <select id="select" class="fill" value="solid">
+              <option value="wire">Wireframe</option>
+              <option value="solid">Solid</option>
+              <option value="rendered">Rendered</option>
+            </select>
+            <combo-box id="combo" class="fill" value="Noto Sans">
+              <option>Noto Sans</option><option>Noto Serif</option><option>Fira Code</option>
+            </combo-box>
+          </box>
+        </box>
+
+        <box class="card">
+          <text class="caption">Fields</text>
+          <box class="row">
+            <input id="name" class="fill" text="Lamp" placeholder="Name"/>
+            <password-field class="fill" placeholder="Password"/>
+          </box>
+          <box class="row">
+            <number-field id="number" class="fill" text="X" value="1.25" step="0.1" precision="2" unit=" m"/>
+            <number-field class="fill" value="45" min="0" max="360" step="5" precision="0" unit="°"/>
+            <color-picker id="color" value="#b87333" style="width: 54"/>
+          </box>
+          <box class="row">
+            <slider id="slider" class="fill" min="0" max="1" value="0.35"/>
+            <slider class="fill" min="0" max="10" step="1" value="7" disabled/>
+          </box>
+          <box class="row">
+            <date-picker id="date" value="2026-11-27" week-start="1" style="width: 130"/>
+            <time-picker id="time" value="14:05"/>
+            <spinner/>
+          </box>
+          <box class="row">
+            <progress class="fill" value="0.4"/>
+            <progress class="fill" value="45" max="60"/>
+          </box>
+        </box>
+
+        <box class="card">
+          <text class="caption">Navigation</text>
+          <toolbar label="Edit">
+            <button on-click="file.new" tooltip="New"><text>New</text></button>
+            <button on-click="file.save"><text>Save</text></button>
+            <toolbar-separator/>
+            <button group="mode" checked on-click="mode.object"><text>Object</text></button>
+            <button group="mode" on-click="mode.edit"><text>Edit</text></button>
+          </toolbar>
+          <breadcrumbs>
+            <crumb on-click="go" value="/">Home</crumb>
+            <crumb on-click="go" value="/projects">Projects</crumb>
+            <crumb>skins</crumb>
+          </breadcrumbs>
+          <tabs id="tabs" active="0" closable style="height: 74">
+            <tab title="Scene"><text>Objects, cameras and lights.</text></tab>
+            <tab title="Render"><text>Engine and samples.</text></tab>
+            <tab title="Output"><text>Resolution and file format.</text></tab>
+          </tabs>
+          <time-ruler id="ruler" start="1" end="120" fps="24" value="48" format="timecode"/>
+        </box>
+      </box>
+
+      <box class="cards fill">
+        <box class="card col" style="flex-grow: 0; flex-basis: 250">
+          <text class="caption">Accordion and property grid</text>
+          <accordion>
+            <accordion-section title="Transform" open>
+              <slider min="0" max="1" value="0.6"/>
+            </accordion-section>
+            <accordion-section title="Material">
+              <slider value="0.35"/>
+            </accordion-section>
+          </accordion>
+          <property-grid id="props" class="tall"/>
+        </box>
+
+        <box class="card flush">
+          <text class="caption">Data grid</text>
+          <data-grid id="grid" class="tall" frozen-columns="1" footer/>
+        </box>
+
+        <box class="col" style="flex-grow: 1; flex-basis: 0; min-width: 0; gap: 10">
+          <box class="card flush" style="flex-basis: 150">
+            <text class="caption">Code editor</text>
+            <code-editor id="code" class="tall" language="rust"/>
+          </box>
+          <box class="card flush" style="flex-basis: 170">
+            <dock id="dock" class="tall">
+              <dock-split axis="row">
+                <dock-area>
+                  <dock-panel id="graph-panel" title="Node graph">
+                    <node-graph id="graph" class="tall" zoom="0.7" pan-x="6" pan-y="4"
+                        src="node noise 'Noise' 10 10 in: scale out: value;
+                             node ramp 'Color ramp' 210 50 in: factor out: color alpha;
+                             wire noise.value ramp.factor"/>
+                  </dock-panel>
+                  <dock-panel id="notes-panel" title="Notes"><text style="padding: 8">A second tab.</text></dock-panel>
+                </dock-area>
+                <dock-area size="110">
+                  <dock-panel id="log-panel" title="Log"><text style="padding: 8">Build finished.</text></dock-panel>
+                </dock-area>
+              </dock-split>
+            </dock>
+          </box>
+        </box>
+      </box>
+    </box>
+  </box>
+
+  <dialog id="dialog" title="Save changes?" on-close="gallery.closed">
+    <dialog-message>The scene has changes that are not saved.</dialog-message>
+    <input id="dialog-name" class="dialog-input" text="scene.blend"/>
+    <dialog-buttons>
+      <dialog-button value="cancel" cancel>Cancel</dialog-button>
+      <dialog-button value="discard">Discard</dialog-button>
+      <dialog-button value="save" default>Save</dialog-button>
+    </dialog-buttons>
+  </dialog>
+  <context-menu id="context">
+    <menu-item on-click="edit.copy" shortcut="Ctrl+C">Copy</menu-item>
+    <menu-item on-click="edit.paste" shortcut="Ctrl+V">Paste</menu-item>
+  </context-menu>
+</box>

@@ -8,7 +8,7 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 | source | how | strength |
 |---|---|---|
 | a type's default | set by the type (for example `button` is a row with `cursor: pointer`) | weakest |
-| inherited value | `color`, `font-*`, `line-height`, `text-align`, `white-space`, `text-rendering`, `cursor` come from the parent | |
+| inherited value | `color`, `font-*`, `line-height`, `text-align`, `direction`, `white-space`, `text-rendering`, `cursor` come from the parent | |
 | `<style>` in markup | rules for the whole UI. The sheet belongs to the root it was loaded with | |
 | `<link rel="stylesheet" href="app.css"/>` in markup | a file from the [assets](assets.md), in order with the `<style>` blocks | |
 | `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
@@ -34,6 +34,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:hover` | `.btn:hover` | the pointer is over the node or a child |
 | `:active` | `.btn:active` | the primary button is down on the node or a child |
 | `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
+| `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab) or from code, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`. Use it for focus rings |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
 | `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
@@ -42,6 +43,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:first-child`, `:last-child` | `.row:last-child` | |
 | `:root` | `:root { --accent: red }` | the node without a parent |
 | `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |
+| `:host`, `:host(.x)` | `:host(.wide) .title` | in a component's `<style scoped>`: the component node ([components](components.md#scoped-style)) |
+| `::part(name)` | `card::part(subtitle)` | a node inside a component with `part="name"`, styled from outside ([components](components.md#scoped-style)) |
 | descendant | `.panel text` | |
 | child | `.toolbar > .btn` | |
 | list | `.a, .b` | |
@@ -66,7 +69,7 @@ input:user-invalid { border-color: #e5534b }
 .btn.primary:hover { background-color: #6aa0ff }
 ```
 
-**Not supported** (the rule is skipped and reported): `+` and `~` combinators, `:not()`, `:is()`, `:nth-child()`, `:first-of-type`, pseudo-elements (`::before`, `::after`: use a real child node), attribute operators (`^=`, `$=`, `*=`, `~=`, `|=`), the `i` flag, escapes, CSS nesting.
+**Not supported** (the rule is skipped and reported): `+` and `~` combinators, `:not()`, `:is()`, `:nth-child()`, `:first-of-type`, pseudo-elements other than `::part()` (`::before`, `::after`: use a real child node), attribute operators (`^=`, `$=`, `*=`, `~=`, `|=`), the `i` flag, escapes, CSS nesting.
 
 ```css bad
 .a:not(.b) { color: #ff0000 }
@@ -78,9 +81,9 @@ input:user-invalid { border-color: #e5534b }
 ```
 
 ```text
-1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading; the rule was skipped
+1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :focus-visible, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host; the rule was skipped
 2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
-3:3: pseudo-elements like '::before' are not supported; use a real child element; the rule was skipped
+3:3: pseudo-elements like '::before' are not supported (only ::part(name)); use a real child element; the rule was skipped
 4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped
 6:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import; it is not supported yet
 ```
@@ -99,6 +102,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `left`, `top`, `right`, `bottom` | length | `auto` |
 | `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length | `auto` |
 | `margin`, `padding` | edges: 1 to 4 numbers (top right bottom left) | `0` |
+| `margin-inline-start`, `margin-inline-end`, `padding-inline-start`, `padding-inline-end` | length. One side of `margin` or `padding`: the side where text starts (left, or right with `direction: rtl`) or ends. `auto` means not set. See [Right to left](#right-to-left) | `auto` |
 | `flex-direction` | `row`, `column`, `row-reverse`, `column-reverse` | `row` |
 | `flex-wrap` | `nowrap`, `wrap` | `nowrap` |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
@@ -141,7 +145,9 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `font-style` | `normal`, `italic`, `oblique` | `normal` | yes |
 | `font-family` | a list of families: `sans`, `mono`, or names like `"Noto Serif", serif` (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `sans` | yes |
 | `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
-| `text-align` | `start`, `center`, `end` | `start` | yes |
+| `text-align` | `start`, `center`, `end`, `left`, `right`. `start` is left, or right for right-to-left text | `start` | yes |
+| `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
+| `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
 | `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line) | `normal` | yes |
 | `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
 | `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
@@ -151,6 +157,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | property | values | default |
 |---|---|---|
 | `id`, `class` | text | empty |
+| `dir` | `auto` (no effect), `ltr`, `rtl`: sets `direction` for the node and all below it, like the HTML attribute | `auto` |
 | `cursor` | `default`, `pointer`, `text`, `move`, `ew-resize`, `ns-resize`, `grab`, `grabbing`, `not-allowed`, `crosshair` (inherited) | `default` |
 | `pointer-events` | `auto`, `none` (the node and its children ignore the pointer) | `auto` |
 | `disabled`, `checked` | true or false | false |
@@ -260,6 +267,18 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 @media screen and (min-width: 1200px) and (max-height: 800px) {
   .side { width: 360 }
+}
+```
+
+`(renderfi-mode: release)`, `(renderfi-mode: debug)` and `(renderfi-mode: editor)` ask how the app runs (see [modes](markup.md#modes-debug-only-and-editor-only)). `debug` also holds in the editor. Rules for another mode are dropped when the stylesheet is indexed, so they cost nothing afterwards.
+
+```css
+.fps { display: none }
+@media (renderfi-mode: debug) {
+  .fps { display: flex }
+}
+@media (renderfi-mode: editor) and (min-width: 900px) {
+  .handle { width: 8 }
 }
 ```
 
@@ -388,6 +407,43 @@ pub fn fonts_and_emoji() {
 
 Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter), font weights other than normal and bold, `@font-face`, variable font axes. On Windows and macOS only the font folders are scanned.
 
+### Right to left
+
+Arabic and Hebrew are written from right to left. Text with such letters is put in the right order by itself (the Unicode bidirectional algorithm, UAX #9): an Arabic word inside an English sentence, or a number inside Hebrew, needs no CSS. Arabic letters join, and marks sit on their letters. Text without such letters is not touched and costs nothing.
+
+`direction: rtl` (inherited) makes a node right to left. Use it for a UI in a right-to-left language, most simply as `dir="rtl"` on the root:
+
+- **Text**: a paragraph starts at the right. `text-align: start` is the right side and `end` the left; `left` and `right` are always those sides. A bracket shows its mirror image, so `(` still opens.
+- **Layout**: a flex `row` runs from right to left (`row-reverse` from left to right), and so do grid columns. In a `column`, `align-items: flex-start` is the right edge. A `block` child that is narrower than its parent sits at the right. An `absolute` box without `left` and `right` starts at the right edge.
+- **Not mirrored**: `left` and `right`, the four numbers of `margin` and `padding`, and `transform`. Use `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and `padding-inline-end` for a side that should follow the direction.
+
+```css
+.row { flex-direction: row; gap: 8 }                  /* right to left under direction: rtl */
+.icon { margin-inline-end: 6 }                        /* the gap is on the side of the text */
+.item { padding: 4 0; padding-inline-start: 12 }      /* indent at the start side */
+.price { direction: ltr; text-align: end }            /* a part that stays left to right */
+.arabic { direction: rtl }
+```
+
+`unicode-bidi` is for the text of one text node:
+
+| value | meaning |
+|---|---|
+| `normal`, `embed`, `isolate` | the node's `direction` is the direction of its paragraphs |
+| `plaintext` | every paragraph takes its direction from its first letter (a chat message, a file name, a text field for any language) |
+| `bidi-override` | every character runs in the node's `direction`, also Latin letters in `rtl` |
+
+```html
+<box style="flex-direction: column; gap: 4; padding: 8">
+  <text>English with עברית inside.</text>
+  <text style="direction: rtl">טקסט בעברית עם English בפנים.</text>
+  <text style="unicode-bidi: plaintext">שלום: the first letter decides.</text>
+  <text style="direction: rtl; text-align: left">ימין לשמאל, מיושר לשמאל</text>
+</box>
+```
+
+The built-in fonts have no Arabic or Hebrew letters: add a font or turn on system fonts ([Themes and languages](themes-and-languages.md#right-to-left-languages) shows how, with a whole mirrored form).
+
 ### Transform
 
 `transform` moves, turns and scales a node and everything in it. It changes what is painted and where the pointer hits. It never changes the layout: the neighbors stay where they are.
@@ -463,7 +519,7 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `flex: 1` | **silently ignored** | `flex-grow: 1` (and `flex-basis: 0` if needed) |
 | `flex-flow`, `inset`, `overflow-x`, `overflow-y` | unknown property | the longhand properties |
 | `margin: 0 auto`, `margin-left` | error / unknown | `align-self`, `justify-content`, a spacer `box` with `flex-grow: 1` |
-| `padding-left` and other per-side forms | unknown property | `padding: t r b l` |
+| `padding-left` and other per-side forms | unknown property | `padding: t r b l`, or `padding-inline-start` and `padding-inline-end` |
 | `em`, `rem`, `vw`, `vh`, `calc()` with other units | error | `px`, `%` |
 | `font-weight: 600` | error | `normal` or `bold` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |

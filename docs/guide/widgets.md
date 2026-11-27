@@ -1264,6 +1264,16 @@ A table for a lot of data, in the class of a spreadsheet: virtual in both direct
 </box>
 ```
 
+## code-editor
+
+A code editor for IDEs and shader editors: syntax colors, folding, many carets, find and replace with regexes, a minimap, diagnostics, and editor services for language servers. A million lines stay fast. It has its own page: [code-editor.md](code-editor.md).
+
+```html
+<box style="flex-direction: column; height: 200">
+  <code-editor id="code" language="glsl" on-change="code.edit" style="flex-grow: 1"/>
+</box>
+```
+
 ## chart and markdown
 
 Two content widgets live in their own crates, with their own page: [charts and Markdown](charts-and-markdown.md).
@@ -1520,40 +1530,82 @@ A UI with no composite widget pays one test per frame for all this. With them, `
 
 Start at the top and go down only when the row above cannot do it. A composite widget may contain native widgets and the other way round.
 
-## Styling widgets
+## Styling each widget
 
-The widgets set only what they need to work. `STYLE` is the default look. Change it with CSS on the types and parts:
+Right-to-left UIs: the widgets mirror with `dir="rtl"` on the root. See [right-to-left languages](themes-and-languages.md#right-to-left-languages).
 
-| widget | parts to style |
-|---|---|
-| select | `select`, `select.open`, `select-text`, `.select-arrow` |
-| popups (select, menus, picker) | `popup`, `popup-item`, `popup-item.highlight`, `popup-text`, `popup-separator`, `.popup-check`, `.popup-shortcut` |
-| menu | `menu-bar`, `menu`, `menu.open`, `menu-title` |
-| checkbox | `checkbox`, `check-box`, `.check-mark`, `check-label` (`checkbox:checked check-box`) |
-| toggle | `toggle`, `toggle-track`, `toggle-knob` (`toggle:checked toggle-knob { left: 12 }`) |
-| slider | `slider`, `slider-track`, `slider-fill`, `slider-rail`, `slider-thumb` |
-| number-field | `number-field`, `number-field.editing`, `number-label`, `number-value`, `number-arrow`, `number-editor` |
-| color-picker | `color-picker`, `color-swatch`, `.color-popup`, `color-sv`, `color-hue`, `color-cursor`, `color-hex` |
-| tooltip | `tooltip` |
-| property-grid | `property-grid`, `prop-category`, `prop-title`, `prop-body`, `prop-row`, `prop-label`, `prop-cells`, `prop-search` |
-| dialog | `dialog` (`.open`, `.closing`, `.modal`), `dialog-backdrop`, `dialog-header`, `dialog-title`, `dialog-close`, `dialog-message`, `dialog-buttons`, `dialog-button` (`[default]`), `.dialog-input` |
-| toasts | `toast-stack`, `toast` (`.info`, `.success`, `.warning`, `.error`, `.closing`), `.toast-icon`, `toast-text`, `toast-action`, `toast-close` |
-| combo-box | `combo-box`, `combo-box.open`, `combo-input`, `combo-arrow`, `.combo-popup` |
-| date-picker | `date-picker`, `date-input`, `date-button`, `.calendar-popup`, `calendar-nav`, `calendar-day`, `calendar-today` (see above) |
-| time-picker | `time-picker`, `time-segment` (`.hour`, `.minute`, `.second`, `.ampm`), `time-separator` |
-| time-ruler | `time-ruler`, `ruler-ticks`, `ruler-tick` (`.major`), `ruler-label`, `ruler-badge` |
-| toolbar | `toolbar`, `toolbar.vertical`, `toolbar-separator`, `toolbar-overflow` (`.open`), `.popup-icon` (icons in its menu) |
-| tabs | `tabs`, `tab`, `tab-strip`, `tab-list`, `tab-button` (`.active`), `tab-title`, `tab-close`, `tab-indicator`, `tab-scroll` (`.left`, `.right`, `.off`) |
-| accordion | `accordion`, `accordion-section` (`.closed`), `accordion-header`, `accordion-arrow`, `accordion-title`, `accordion-body` |
-| radio | `radio-group`, `radio`, `radio-circle`, `radio-dot`, `radio-label` (`radio:checked radio-dot`) |
-| segmented | `segmented`, `segment` (`:checked`), `segmented-thumb` |
-| progress, spinner | `progress` (`.indeterminate`), `progress-fill`, `spinner` |
-| breadcrumbs | `breadcrumbs`, `crumb` (`.current`), `crumb-separator` (`.more`), `crumb-more` |
-| search-field | `search-field` (`.focused`), `search-icon`, `search-input`, `search-clear` |
-| password-field | `password-field` (`.focused`), `password-input`, `password-toggle` (`:checked`) |
+The widgets set only what they need to work. `STYLE` is the default look. A whole other look is a skin: see [Skinning widgets](skinning.md) for the built-in skins and how to write one.
 
-Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`, `--backdrop` (behind modal dialogs), `--ok`, `--warn`, `--danger` (toasts), `--tab-hover`, `--tab-indicator`, `--progress-track`.
-When you make a slider thumb wider, set the same width as `right` of `slider-rail`.
+**What CSS reaches.** Most widgets are made of nodes. Each node is a **part** with a type name (`slider-thumb`) or a class (`.check-mark`). Every [CSS property](css.md#properties) works on every part:
+
+- layout and size;
+- `background-color` and the gradient, `border-*`, `border-radius`, `box-shadow`, `opacity`, `transform`;
+- transitions and animations;
+- all text properties: `font-family`, `font-size`, `font-weight`, `font-style`, `color`, `letter-spacing`, `line-height`.
+
+Text properties are inherited. A font set on the widget, or on the root, reaches its labels, its popup and its tooltip.
+
+Three widgets paint in code: `data-grid`, `node-graph` and `code-editor`. They take the CSS font and `color` of their node and the box properties of their node. The rest is CSS variables.
+
+The part names are a public interface: they do not change. A part has two spellings in a stylesheet:
+
+- its type name or class, as in the tables below: `slider-thumb`, `.check-mark`;
+- `widget::part(name)`: `slider::part(thumb)`, `checkbox::part(mark)`. The name is the type name or the class without its first word. A part with a class has both names: `number-field::part(arrow)` and `number-field::part(dec)`. An icon without a class is `part(icon)`.
+
+A `::part()` rule wins over a rule with the type name or the class, whatever their specificity, as for [components](components.md#scoped-style). In a `::part()` selector, a state is a state of the widget: `checkbox:checked::part(box)`. For a state of the part itself (`tree-row.open`), or of a node between the widget and the part, use the type name.
+
+The tables below list the parts per widget. The columns are:
+
+- **parts**: the selectors;
+- **states**: what a selector can add;
+- **icons**: the icon parts with their built-in picture. The `icon` property replaces each one;
+- **metrics and variables**: what a skin sets with a property of the widget or a variable. "All CSS" means that rules on the parts are enough;
+- **fixed in code**: what a skin cannot change.
+
+### Widgets made of nodes
+
+| widget | parts | states | icons | metrics and variables | fixed in code |
+|---|---|---|---|---|---|
+| `button` | `button` (the default look styles it only inside a toolbar. the skins style it) | `:hover`, `:active`, `:focus-visible`, `:disabled`, `:checked` (with `group`) | your own `svg` children | all CSS | nothing |
+| `select` | `select`, `select-text`, `.select-arrow`. the list is a `popup` | `:hover`, `:focus`, `:focus-visible`, `:disabled`, `.open` | `.select-arrow` (`rf-down`) | all CSS. the list is at least as wide as the select | the order of the parts |
+| popups (lists of select and combo-box, menus, the color picker, the calendar) | `popup` (classes `.color-popup`, `.combo-popup`, `.calendar-popup`), `popup-item`, `popup-text`, `popup-separator`, `.popup-check`, `.popup-icon`, `.popup-shortcut` | `popup-item:hover`, `.highlight`, `:disabled` | `.popup-check` (`rf-check`) | `--popup-gap`, `--popup-shadow` | placed next to the owner, inside the window |
+| `menu-bar`, `menu`, `context-menu` | `menu-bar`, `menu`, `menu-title`. the items are `popup-item` rows | `menu:hover`, `.open` | none | all CSS | nothing |
+| `checkbox` | `checkbox`, `check-box`, `.check-mark`, `check-label` | `:hover`, `:focus-visible`, `:checked`, `:disabled`, `.mixed` | `.check-mark` (`rf-check`) | all CSS (the default look shows the mark with `opacity`) | nothing |
+| `toggle` | `toggle`, `toggle-track`, `toggle-knob`, `check-label` | `:hover`, `:focus-visible`, `:checked`, `:disabled` | none | all CSS. move the knob with `toggle:checked toggle-knob { left: ... }` | nothing |
+| `radio`, `radio-group` | `radio-group`, `radio`, `radio-circle`, `radio-dot`, `radio-label` | `:hover`, `:focus`, `:focus-visible`, `:checked`, `:disabled` | none (the dot is a box) | all CSS | nothing |
+| `segmented` | `segmented`, `segment`, `segmented-thumb` | `segment:hover`, `:checked`, `:focus-visible`, `:disabled` | your own `svg` children | all CSS. the thumb's `left` and `width` follow the chosen segment | the thumb is behind the segments |
+| `slider` | `slider`, `slider-track`, `slider-fill`, `slider-rail`, `slider-thumb` | `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled`, `.mixed` | none | all CSS. `slider-rail { right: <thumb width> }`. `--slider-halo`, `--slider-halo-active`, `--slider-thumb-hover`, `--slider-thumb-shadow` | horizontal only. fill and thumb are placed in percent |
+| `number-field` | `number-field`, `number-label`, `number-value`, `number-arrow` (`.dec`, `.inc`), `number-editor` | `:hover`, `:focus`, `:disabled`, `.editing` | `number-arrow.dec > svg` (`rf-left`), `number-arrow.inc > svg` (`rf-right`) | all CSS | the arrows lie over the ends of the field |
+| `color-picker` | `color-picker`, `color-swatch`. in the popup `.color-main`, `color-sv`, `color-hue`, `color-cursor` (`.sv`, `.hue`), `.color-bottom`, `.color-preview`, `color-hex` | `:hover`, `:focus-visible`, `.open`, `.mixed` | none | all CSS (sizes of `color-sv` and `color-hue` too). `--color-cursor`, `--color-cursor-shadow` | the colors of the square and the strip are the picked color |
+| `combo-box` | `combo-box`, `combo-input`, `combo-arrow`. the list is a `popup.combo-popup` | `:hover`, `.open`, `:disabled` | `combo-arrow` (`rf-down`) | all CSS | nothing |
+| `date-picker` | `date-picker`, `date-input`, `date-button`. in the popup `.calendar-header`, `calendar-nav` (`.prev`, `.next`), `.calendar-title`, `.calendar-grid`, `.calendar-weekday`, `.calendar-week`, `calendar-day`, `calendar-today` | `:hover`, `.open`. `calendar-day:hover`, `.today`, `.selected`, `.cursor`, `.outside`, `:disabled` | `date-button` (`rf-calendar`), `calendar-nav.prev` (`rf-left`), `calendar-nav.next` (`rf-right`) | all CSS | seven days per row |
+| `time-picker` | `time-picker`, `time-segment` (`.hour`, `.minute`, `.second`, `.ampm`), `time-separator` | `:hover`, `time-segment:focus` | none | all CSS | nothing |
+| `search-field` | `search-field`, `search-icon`, `search-input`, `search-clear` | `.focused`, `search-clear:hover` | `search-icon` (`rf-search`), `search-clear > svg` (`rf-close`) | all CSS | nothing |
+| `password-field` | `password-field`, `password-input`, `password-toggle` | `.focused`, `password-toggle:checked` | `password-toggle > svg` (`rf-eye`. `rf-eye-slash` while shown) | all CSS | nothing |
+| `progress`, `spinner` | `progress`, `progress-fill`. `spinner` | `.indeterminate` | `spinner` (`rf-spinner`) | all CSS. the speed is the `animation` of the rule | the fill's width is the value in percent |
+| `tooltip` | `tooltip` and the `text` in it | none | none | `--tooltip-delay`, `--tooltip-gap`, `--tooltip-shadow` | nothing |
+| `toolbar` | `toolbar`, your `button`s, `toolbar-separator`, `toolbar-overflow` | `.vertical`, `[orientation=vertical]`. `button:checked`. `toolbar-overflow.open` | `toolbar-overflow > svg` (`rf-more`), `.popup-icon` in its menu | all CSS | what does not fit goes into the overflow menu |
+| `tabs` | `tabs`, `tab`, `tab-strip`, `tab-list`, `tab-button`, `tab-title`, `tab-close`, `tab-indicator`, `tab-scroll` (`.left`, `.right`) | `tab-button:hover`, `:focus`, `:focus-visible`, `.active`. `tab-scroll.off` | `tab-close` (`rf-close`), `tab-scroll.left > svg` (`rf-left`), `tab-scroll.right > svg` (`rf-right`) | all CSS. the indicator's `left` and `width` follow the active tab | the indicator is in front of the tabs |
+| `accordion` | `accordion`, `accordion-section`, `accordion-header`, `accordion-arrow`, `accordion-title`, `accordion-body` | `accordion-section.closed`. `accordion-header:hover` | `accordion-arrow` (`rf-down`, turned by the default look when closed) | all CSS. the slide is the `transition` of `accordion-body` | nothing |
+| `breadcrumbs` | `breadcrumbs`, `crumb`, `crumb-separator` (`.more`), `crumb-more` | `crumb:hover`, `:focus`, `.current`. `crumb-more.open` | `crumb-separator` (`rf-right`) | all CSS | crumbs that do not fit go into the `crumb-more` menu |
+| `time-ruler` | `time-ruler`, `ruler-ticks`, `ruler-tick` (`.major`), `ruler-label`, `ruler-badge` | none | none | all CSS. `time-ruler { label-room: 64. tick-room: 7 }` | ticks are placed in percent |
+| `dialog` | `dialog`, `dialog-backdrop`, `dialog-header`, `dialog-title`, `dialog-close`, `dialog-message`, `dialog-buttons`, `dialog-button`, `.dialog-input` | `.open`, `.closing`, `.modal`. `dialog-button[default]`, `:focus`, `:focus-visible` | `dialog-close` (`rf-close`) | all CSS. `--dialog-close-time`, `--dialog-shadow`, `--backdrop` | a modal dialog is in the middle of the window |
+| toasts | `toast-stack`, `toast` (`.info`, `.success`, `.warning`, `.error`), `.toast-icon`, `toast-text`, `toast-action`, `toast-close` | `.closing` | `.toast-icon` (`rf-info`, `rf-ok`, `rf-warn`, `rf-error`), `toast-close` (`rf-close`) | all CSS. `--toast-close-time`, `--toast-shadow` | at most 5 show |
+| `tree-view` | `tree-view`, `tree-body`, `tree-row`, `tree-indent`, `tree-twirl`, `tree-icon`, `tree-label`, `tree-toggle`, `tree-drop-line`, `tree-rename`. with columns `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-column-grip`, `tree-cell` | `tree-row:hover`, `.selected`, `.active`, `.open`, `.leaf`, `.odd`, `.drop-into`. `tree-toggle.off`. `tree-column[order=asc]`, `[order=desc]` | `tree-twirl` (`rf-right`. `rf-down` in `tree-row.open`), `tree-toggle` (the model's icons), `tree-icon` (the model's icons), `.tree-column-arrow` (`rf-up`, `rf-down`) | `tree-view { row-height: 20. indent: 16 }` (an attribute wins). all CSS on the parts | every row has one height. rows are placed with `top` |
+| `property-grid` | `property-grid`, `prop-search`, `prop-category`, `prop-title`, `.prop-twirl`, `prop-body` (`.nested`), `prop-row` (`.group`, `.read-only`), `prop-label`, `prop-cells`, `.prop-input`, `.prop-browse`. the editors are the widgets above | `.closed`, `.mixed`. `prop-category:focus` | `.prop-twirl` (`rf-down`, turned when closed) | all CSS (the row height is `prop-row { height }`) | which editor a field kind gets |
+| dock | `dock`, `dock-split`, `dock-area`, `dock-panel`, `dock-tabs`, `dock-tab`, `dock-max`, `dock-handle`. while dragging `.dock-ghost`, `.dock-drop`. `.dock-enter` | `dock-tab:hover`, `.active`. `dock-area.maximized`. `dock-handle:hover`, `:active` | none (`dock-max` is a box) | all CSS (the handle's thickness is its `flex-basis`). `--dock-ghost-offset` | nothing. The default look has no rules for the dock: the skins and the app style it |
+
+Scroll bars of every scroll container (`tree-view`, `property-grid`, popups, `tab-list`): the variables `--scrollbar-color`, `--scrollbar-size` and `--scrollbar-radius`.
+
+### Widgets that paint in code
+
+| widget | CSS on the node | variables (see [Skinning widgets](skinning.md#native-widgets)) | icons | fixed in code |
+|---|---|---|---|---|
+| `data-grid` | the font, `color`, the box. The cell editor is a node: `.grid-editor` | colors of cells, header, lines, stripes, selection (`--grid-*`). `--grid-row-height`, `--grid-header-height`, `--grid-cell-padding`, `--grid-check-size`, `--grid-check-radius`, `--grid-header-font-weight`. scroll bars `--grid-scrollbar-*` | `--grid-icon-check`, `--grid-icon-sort-asc`, `--grid-icon-sort-desc`, `--grid-icon-group-open`, `--grid-icon-group-closed` | cell lines are 1 px. the active cell's outline is 2 px. the smaller font of row numbers is 1 px less |
+| `node-graph` | the font family, the box | colors `--graph-*`. `--graph-node-radius`, `--graph-wire-width`, `--graph-node-line`. text `--graph-title-size`, `--graph-label-size`, `--graph-title-weight`. sizes `--graph-node-width`, `--graph-header-height`, `--graph-row-height`, `--graph-port-radius` | none | the grid spacing. wires are curves. ports are circles |
+| `code-editor` | the font (`font-family`, `font-size`), the box | every color is a `--code-*` variable. columns `--code-marker-width`, `--code-fold-width`, `--code-change-width`. `--code-scrollbar-size`, `--code-scrollbar-radius`, `--code-popup-radius` | `--code-icon-fold-open`, `--code-icon-fold-closed` | marker shapes (breakpoints, bookmarks). the minimap's width. squiggles |
+
+Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`, `--backdrop` (behind modal dialogs), `--ok`, `--warn`, `--danger` (toasts), `--tab-hover`, `--tab-indicator`, `--progress-track`, `--selection`, `--selection-fg`, `--tree-odd`, `--tree-hover`, `--tree-active`, `--tree-icon`.
 
 Popups are absolutely placed nodes at the end of the root, so they paint on top. An open popup has the keyboard focus and gives it back when it closes. A press outside, or Escape, closes it.
 

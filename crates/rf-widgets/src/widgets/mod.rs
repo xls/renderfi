@@ -61,6 +61,8 @@
 //! `--header`, `--accent-fg`). Style the types and classes with CSS:
 //! `select`, `popup`, `popup-item`, `popup-text`, `checkbox`, `check-label`,
 //! `slider-thumb`, ...
+//! Every part also answers to `widget::part(name)`: `slider::part(thumb)`.
+//! A whole other look is a skin: see [`crate::skin`].
 
 mod color_popup;
 mod composite;
@@ -267,6 +269,8 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
             f("max", f64::MAX, "The last frame of the timeline."),
             f("fps", 24.0, "Frames per second, for time codes."),
             s("format", "'frames' (frame numbers), 'timecode' (MM:SS:FF), 'short' (05f, 01:00f) or 'time' (250 µs, 1.5 ms, 2 s; a frame is 1/fps seconds)."),
+            f("label-room", ruler::LABEL_ROOM, "Pixels a time code needs: the next one starts after this. A stylesheet can set it (with a larger font)."),
+            f("tick-room", ruler::MINOR_ROOM, "Smallest room between two minor ticks in pixels. A stylesheet can set it."),
             s("ticks-key", "What the ticks were made for. Made by the widget."),
             f("ticks-from", 0.0, "The first frame the ticks box covers. Made by the widget."),
             f("ticks-to", 0.0, "The last frame the ticks box covers. Made by the widget."),
@@ -331,7 +335,8 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     // markup keeps the children of a tree-template for the rows
     let template = type_id(ui, "tree-template")?;
     ui.add_template_type(template);
-    crate::datagrid::register(ui).map(|_| ()) // data-grid
+    crate::datagrid::register(ui)?; // data-grid
+    crate::code::register(ui).map(|_| ()) // code-editor
 }
 
 /// The widget types that take part in input and syncing.
@@ -380,6 +385,8 @@ pub(crate) struct Names {
     pub end: Atom,
     pub fps: Atom,
     pub format: Atom,
+    pub label_room: Atom,
+    pub tick_room: Atom,
     pub ticks_key: Atom,
     pub ticks_from: Atom,
     pub ticks_to: Atom,
@@ -434,6 +441,8 @@ impl Names {
             end: a("end"),
             fps: a("fps"),
             format: a("format"),
+            label_room: a("label-room"),
+            tick_room: a("tick-room"),
             ticks_key: a("ticks-key"),
             ticks_from: a("ticks-from"),
             ticks_to: a("ticks-to"),
@@ -1076,9 +1085,15 @@ impl Widgets {
 
     /// Put the open popup under (or above) its anchor, inside the window.
     fn place_popup(&mut self, ui: &mut Ui) {
+        let n = self.n;
         let Some(p) = self.popup.as_mut().filter(|p| !p.placed) else { return };
         if let Some(true) = place(ui, p.node, p.anchor) {
             p.placed = true;
+            // what the popup shows are its parts: `popup::part(item)`.
+            // Widgets inside (the hex field's editor) keep their own.
+            let inner_widget = |ui: &Ui, node: NodeId| crate::tree::type_of(ui, node).is_some_and(|t| n.kind(t).is_some());
+            let r = crate::tree::adopt_parts(ui, p.node, p.node, &inner_widget);
+            debug_assert!(r.is_ok(), "popup parts: {r:?}");
         }
     }
 
@@ -1109,19 +1124,24 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
     let (_, view) = root_rect(ui)?;
     let size = ui.layout(node)?.rect;
     let (w, h) = (size.width, size.height);
+    // right to left: a popup lines up with the right edge of its anchor
+    // and opens towards the left
+    let rtl = crate::tree::is_rtl(ui, node);
     let (x, y) = match anchor {
         Anchor::Below(r) => {
             let below = r.y + r.height;
             let y = if below + h > view.y + view.height && r.y - h >= view.y { r.y - h } else { below };
-            (r.x, y)
+            (if rtl { r.x + r.width - w } else { r.x }, y)
         }
         Anchor::Side(r) => {
-            let right = r.x + r.width + SIDE_GAP;
-            let x = if right + w > view.x + view.width && r.x - SIDE_GAP - w >= view.x { r.x - SIDE_GAP - w } else { right };
+            let gap = crate::tree::var_number(ui, node, "--popup-gap", SIDE_GAP as f64) as f32;
+            let (right, left) = (r.x + r.width + gap, r.x - gap - w);
+            let fits_right = right + w <= view.x + view.width;
+            let x = if rtl { if left >= view.x || !fits_right { left } else { right } } else if !fits_right && left >= view.x { left } else { right };
             (x, r.y + (r.height - h) / 2.0)
         }
         Anchor::Point(x, y) => {
-            let x = if x + w > view.x + view.width { x - w } else { x };
+            let x = if rtl { if x - w >= view.x { x - w } else { x } } else if x + w > view.x + view.width { x - w } else { x };
             let y = if y + h > view.y + view.height { y - h } else { y };
             (x, y)
         }
@@ -1132,7 +1152,8 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
     Some(true)
 }
 
-/// Space between a rect and a popup placed at its side.
+/// Space between a rect and a popup placed at its side. A skin changes
+/// it with the variable `--popup-gap`.
 const SIDE_GAP: f32 = 6.0;
 
 /// `v` snapped to `min + n * step` (no snapping when step is 0) and kept

@@ -34,7 +34,8 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 |---|---|
 | Crisp text: hinting, gamma, LCD subpixel, `font-smooth`, `text-rendering` | done |
 | Colour emoji, grapheme clusters, system font index and fallback | in progress |
-| Right-to-left and bidirectional text (UAX #9), Arabic/Hebrew shaping | planned |
+| Right-to-left and bidirectional text (UAX #9), Arabic/Hebrew shaping, `direction` and `dir="rtl"` mirroring | done (DESIGN.md §5.4). Later: Arabic fonts that need multiple and contextual substitution (the newer Noto Sans Arabic, Naskh, Kufi), Nastaliq, visual caret movement |
+| Math typesetting (`rf-math`): MathML Core and a TeX subset, OpenType MATH layout, inline and display, in Markdown | done |
 | Complex shaping for Indic scripts (GSUB/GPOS beyond Latin) | later |
 | Variable fonts (fvar/gvar), font features in CSS (`font-feature-settings`) | later |
 | Effect layers: correct group opacity, CSS `filter`, `backdrop-filter` (glass), masks, blend modes | planned (after the current shader work) |
@@ -52,6 +53,8 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Item | Status |
 |---|---|
 | Widget pack 1, docking, tree-view, timeline, native widgets | done |
+| Markup components: `<component>` with typed props, `{prop}` bindings, slots, scoped style (`:host`, `::part`), actions, files, URLs, hot reload, C API | done (DESIGN.md §2.8.1, guide: components.md). Later: `<repeat>` and `<include>` inside templates, widget skins as components |
+| Skins: every widget is styled with CSS only (parts with `::part()` names, the `icon` property, metrics and timings from CSS, cached skin variables for the data grid, node graph and code editor, `:focus-visible`, skinnable scroll bars); built-in skins Harbor (macOS-inspired), Mono (flat) and Slate (Windows-11-inspired) with dark and light sides, `Widgets::use_platform_skin`, part templates from components, the gallery `apps/skins` | done (DESIGN.md §2.8.2, guide: skinning.md). Later: the skins use multi-stop gradients, inset and multiple shadows, per-side borders and `backdrop-filter` when the paint model has them; props for part templates |
 | Widget registration gaps: child layout, composite trait, C text layout, nested lists, Python widget | in progress |
 | Tree-view row templates and columns | in progress |
 | Property grid and data grid | in progress |
@@ -61,7 +64,8 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Assets: bundles, includes, hot reload, async network loading | in progress |
 | Rich text editor (styled spans, lists, links, embeds) | planned |
 | Native widgets can transform and fade the children they place (`Children::place_with`); `<carousel>` widget and a custom-carousel guide example | planned (with effect layers) |
-| Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap) | planned |
+| Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap, find, editor services): `rf_widgets::code`, `rf-syntax` | done |
+| Language servers for the code editor (LSP client: diagnostics, completion, hover, signatures, definitions, references, semantic tokens, inlay hints, format, rename, code actions; restarts after crashes; C API): `rf-lsp`, the `code` app opens a folder | done (drawing inlay hints and snippet placeholders later) |
 | Markdown viewer | planned |
 | Charts (line, bar, area, scatter, pie on canvas; large data downsampling) | planned |
 | Spell checking (Hunspell via syslib, Windows spell checker, NSSpellChecker) | later |
@@ -72,7 +76,14 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Item | Status |
 |---|---|
 | Profiler (rf-trace, rf-profiler, GPU lane) | done |
-| Real-time inspector / devtools (elements, styles, box model, accessibility) | planned (DESIGN.md milestone 8) |
+| Modes: release, debug, editor (`Ui::mode`, `RF_MODE`, `@media (renderfi-mode)`, `debug-only`, `editor-only`, C API) | done |
+| Source positions in markup and CSS (file, line, byte spans; debug and editor mode only) | done |
+| Inspection and automation protocol (`rf-inspect`: JSON over a local socket, CDP-like names, events) and the `rf-inspect` command-line tool | done (profile start/stop over the protocol: later) |
+| Real-time inspector (pick, elements, styles with live edits and a CSS diff, computed, box model, flex/grid overlay, accessibility, reflection; over the window, docked, own window) | done |
+| Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`) | done (the profiler's own placement state still to move onto `rf_tool::Placement`) |
+| Layout editor on the inspector: drag and drop, resize, palette, write-back into .rfml and .css through the spans | planned (next) |
+| Inspector: animation and transition panel, data bindings, console; remote inspector window over the socket | later |
+| Test kit for other languages on the protocol; a CDP shim for Playwright | later |
 | UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | planned |
 | App packaging: AppImage/Flatpak, MSI/MSIX, .app/.dmg; code signing notes | later |
 | Crash reporting (minidumps), auto-update | later |
@@ -82,6 +93,20 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 
 See [scripting.md](scripting.md). No script language is added yet; the API
 and the generated bindings must make adding one a pure extension.
+
+| C API item for bindings and script hosts | Status |
+|---|---|
+| Tree reads: parent, children, siblings, type, id, CSS selector queries, hit test, boxes (layout and screen), computed values, text | done (0.2) |
+| Events in reflection (`rfGetEventInfo`, `event` lines in the spec, `RfEventDesc` for registered types) | done (0.2) |
+| Node user data and a batched destroy callback; re-entrancy rules written down | done (0.2) |
+| Batches (`rfApplyCommands`): 53 to 35 ns per property change from Rust, 820 to 45 ns from ctypes | done (0.2) |
+| ABI hardening: `sType`/`pNext` on every struct that can grow, pointer kind, id, pressure, tilt and a timestamp in `RfInputEvent`, `rfGetProcAddress`, an extension list, reserved enum ranges | done (0.2) |
+| ABI manifest in CI (`spec/renderfi.abi`, a C compile check, a version and a note for every change) | done (0.2) |
+| Swift wrapper generated by rf-gen (`examples/swift`) | done (0.2), to be tried on a Mac |
+| A whole app from C: apps, windows (size, place, visibility, focus, fullscreen, popups), `rfRun` and `rfPollEvents`/`rfRenderWindow`, wake-ups from any thread, app and window events, the clipboard, file dialogs, `rfEnableWidgets`, the profiler; windowed examples in C, C++, Python and Swift | done (0.2.3); Swift to be tried on a Mac |
+| Docking, timeline and node graph from C; GPU render target callbacks from C | planned |
+| Reflected commands (actions a node accepts), a synchronous event hook to cancel a default action, text direction and caret affinity in the text layout calls | planned |
+| One string lifetime rule with the copy emitted by every binding | planned |
 
 ## 6. Speed targets (to measure and keep in CI)
 

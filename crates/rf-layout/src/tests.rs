@@ -10,6 +10,7 @@ use Dimension::{Auto, Percent, Px};
 mod block;
 mod grid;
 mod incremental;
+mod rtl;
 
 #[derive(Clone, Copy)]
 enum Measure {

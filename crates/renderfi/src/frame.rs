@@ -62,6 +62,10 @@ pub struct NodeLayout {
     pub modal: bool,
     /// The image of an `svg` node.
     pub image: Option<Graphic>,
+    /// CSS `icon` of an `svg` node: shown in place of its `src`.
+    pub(crate) icon: Option<Arc<str>>,
+    /// The look of the scroll bar of a scroll container.
+    pub(crate) bar: ScrollBar,
     /// An empty `input` showing its placeholder.
     pub placeholder: bool,
     /// Text fields (`input`, `textarea`): the text by paragraph, for
@@ -210,6 +214,8 @@ pub(crate) struct FrameState {
     pub(crate) fields: crate::textfield::FieldCache,
     /// Debug overlay: outline and label of one node.
     pub(crate) debug: Option<DebugOverlay>,
+    /// The inspector's highlight (`Ui::set_highlight`): drawn the same way.
+    pub(crate) highlight: Option<DebugOverlay>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
     pub(crate) pixel_scale: f32,
     /// The screen's color stripes (`None`: unknown or none) and the text
@@ -353,6 +359,8 @@ fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bo
         && a.line_height == b.line_height
         && a.letter_spacing == b.letter_spacing
         && a.align == b.align
+        && a.rtl == b.rtl
+        && a.bidi == b.bidi
         && a.nowrap == b.nowrap
         && new.vertical_align == old.vertical_align
         && (!whole_text || a == b)
@@ -372,6 +380,55 @@ pub(crate) struct DebugOverlay {
     pub node: Option<NodeId>,
     pub font_set: Option<FontSet>,
     pub fonts: Option<FontCollection>,
+    /// How to draw it (`None`: an outline and a label).
+    pub look: Option<Highlight>,
+}
+
+/// What [`crate::Ui::set_highlight`] draws over a node, like the highlight
+/// of a browser's inspector.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Highlight {
+    pub node: NodeId,
+    /// Fill the margin, border, padding and content areas in four colors.
+    /// False: one outline around the border box.
+    pub box_model: bool,
+    /// A label with the type, id, classes and size.
+    pub label: bool,
+    /// For a flex or grid container: outline its items and tint the room
+    /// between them (gaps and free space).
+    pub layout: bool,
+}
+
+impl Highlight {
+    /// The full highlight: box model, label and layout overlay.
+    pub fn new(node: NodeId) -> Highlight {
+        Highlight { node, box_model: true, label: true, layout: true }
+    }
+}
+
+/// The boxes of a node on screen (after scrolling and transforms), in
+/// logical pixels: see [`crate::Ui::box_model`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxModel {
+    pub margin: Rect,
+    pub border: Rect,
+    pub padding: Rect,
+    pub content: Rect,
+    /// The widths as top, right, bottom, left. An `auto` margin counts as 0.
+    pub margin_widths: [f32; 4],
+    pub border_widths: [f32; 4],
+    pub padding_widths: [f32; 4],
+}
+
+/// The area of `outer` that is not in `inner`, as up to four rectangles.
+fn ring(outer: Rect, inner: Rect) -> [Rect; 4] {
+    let (ox1, oy1, ix1, iy1) = (outer.x + outer.width, outer.y + outer.height, inner.x + inner.width, inner.y + inner.height);
+    [
+        Rect::new(outer.x, outer.y, outer.width, (inner.y - outer.y).max(0.0)),
+        Rect::new(outer.x, iy1, outer.width, (oy1 - iy1).max(0.0)),
+        Rect::new(outer.x, inner.y, (inner.x - outer.x).max(0.0), inner.height),
+        Rect::new(ix1, inner.y, (ox1 - ix1).max(0.0), inner.height),
+    ]
 }
 
 /// The font of a text style. Plain sans and mono text (nearly all text)
@@ -483,7 +540,8 @@ impl Widths {
 /// other text (textareas too) wraps to its box.
 fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle, width: f32) -> Widths {
     if types.one_line(ctx, node) {
-        Widths::default()
+        // (right-to-left text starts at the right edge of the field)
+        Widths { wrap: None, align: needs_width(text).then_some(width) }
     } else if text.nowrap {
         Widths { wrap: None, align: Some(width) }
     } else {
@@ -510,8 +568,28 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         TextAlign::Start => rf_text::TextAlign::Start,
         TextAlign::Center => rf_text::TextAlign::Center,
         TextAlign::End => rf_text::TextAlign::End,
+        TextAlign::Left => rf_text::TextAlign::Left,
+        TextAlign::Right => rf_text::TextAlign::Right,
     };
-    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width: w.wrap, align, align_width: w.align })
+    let (direction, bidi_override) = text_direction(para);
+    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override })
+}
+
+/// Whether one-line text of this style depends on the width it is aligned
+/// in: not when it starts at the left.
+fn needs_width(para: &TextStyle) -> bool {
+    !matches!(para.align, TextAlign::Start | TextAlign::Left) || para.rtl || para.bidi == rf_core::style::UnicodeBidi::Plaintext
+}
+
+/// The paragraph direction of a text node and whether it overrides the
+/// direction of its characters (CSS `direction` and `unicode-bidi`).
+fn text_direction(para: &TextStyle) -> (rf_text::Direction, bool) {
+    use rf_core::style::UnicodeBidi;
+    match (para.bidi, para.rtl) {
+        (UnicodeBidi::Plaintext, _) => (rf_text::Direction::Auto, false),
+        (bidi, true) => (rf_text::Direction::Rtl, bidi == UnicodeBidi::Override),
+        (bidi, false) => (rf_text::Direction::Ltr, bidi == UnicodeBidi::Override),
+    }
 }
 
 /// Text layouts by content: the pieces' text and styles, the sizes of the
@@ -534,7 +612,7 @@ impl TextCache {
         use std::hash::Hasher as _;
         // Start-aligned text does not depend on the width it is aligned
         // in: measuring and the final layout of `nowrap` text share one entry.
-        let w = if matches!(para.align, TextAlign::Start) { Widths { align: None, ..w } } else { w };
+        let w = if needs_width(para) { w } else { Widths { align: None, ..w } };
         // The full key as bytes (numbers as raw bytes: no formatting, as
         // this runs for every text node in every layout); its hash finds
         // the bucket. Each piece has a fixed-size header with its length,
@@ -542,6 +620,7 @@ impl TextCache {
         let mut sig = std::mem::take(&mut self.key);
         sig.clear();
         sig.push(para.align as u8);
+        sig.push(para.rtl as u8 | (para.bidi as u8) << 1);
         sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
@@ -603,12 +682,13 @@ struct TextTypes {
     input: Option<TypeId>,
     textarea: Option<TypeId>,
     span: Option<TypeId>,
+    svg: Option<TypeId>,
 }
 
 impl TextTypes {
     fn of(ctx: &Context) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG) }
     }
 
     /// A one-line text field (an `input` that is not a textarea).
@@ -804,6 +884,25 @@ impl Element for El<'_> {
             None => (0, 1),
         }
     }
+    fn host(&self) -> Option<Self> {
+        let h = self.node().host;
+        (!h.is_null() && self.ctx.node(h).is_some()).then_some(El { id: h, ..*self })
+    }
+    /// A component type's id: the scope of its instances' insides.
+    fn type_scope(&self) -> u32 {
+        let ty = self.node().ty;
+        if self.ctx.registry().get(ty).is_some_and(|t| t.component) { ty.0 } else { 0 }
+    }
+    fn scope(&self) -> u32 {
+        let h = self.node().host;
+        if h.is_null() {
+            return 0;
+        }
+        // The host is a component: its inside is a scope of its own. Any
+        // other host is a widget that made the node as a part
+        // (`slider::part(thumb)`): such parts stay in the scope of the page.
+        self.ctx.node(h).map_or(0, |n| if self.ctx.registry().get(n.ty).is_some_and(|t| t.component) { n.ty.0 } else { 0 })
+    }
     fn state(&self) -> u32 {
         let mut s = self.states.get(&self.id).copied().unwrap_or(0);
         if self.node().get_set(atoms::DISABLED) == Some(&Value::Bool(true)) {
@@ -909,6 +1008,11 @@ impl<'a> Adapter<'a> {
         self.styles.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &l.style)
     }
 
+    /// The CSS `icon` of an svg node.
+    fn computed_icon(&self, node: NodeId) -> Option<&'a str> {
+        self.styles.get(node.index()?)?.as_ref().filter(|l| l.id == node)?.icon.as_deref()
+    }
+
     fn rect(&self, node: NodeId) -> Option<L::Rect> {
         Some(self.out.borrow().rects.get(node.index()?)?.as_ref()?.rect)
     }
@@ -980,9 +1084,16 @@ impl<'a> Adapter<'a> {
             let (top, text) = self.final_text(node)?;
             return Some(top + text.lines.first()?.baseline);
         }
-        // a widget that places its children does so later: no boxes to look at yet
-        if self.native.is_some_and(|n| n.places(node)) {
-            return None;
+        if let Some(native) = self.native {
+            // a native widget may name its baseline (a formula)
+            if let Some(b) = native.store.borrow().baseline(node) {
+                let r = self.rect(node)?;
+                return Some(content_box(Rect::new(r.x, r.y, r.width, r.height), s).y - r.y + b);
+            }
+            // a widget that places its children does so later: no boxes to look at yet
+            if native.places(node) {
+                return None;
+            }
         }
         self.ctx.node(node)?.children.iter().find_map(|&c| {
             let b = self.first_baseline(c)?;
@@ -1134,11 +1245,44 @@ pub(crate) enum NoImage {
 }
 
 /// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
-fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
+/// How the scroll bar of a scroll container looks. A skin sets it with
+/// the variables `--scrollbar-color`, `--scrollbar-size` (the thickness
+/// of the thumb; 0 hides it) and `--scrollbar-radius`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollBar {
+    color: u32,
+    size: f32,
+    radius: f32,
+}
+
+impl ScrollBar {
+    const DEFAULT: ScrollBar = ScrollBar { color: 0x66FF_FFFF, size: 5.0, radius: 2.5 };
+
+    /// From the variables at a scroll container.
+    fn read(vars: &Vars) -> ScrollBar {
+        let d = ScrollBar::DEFAULT;
+        let px = |name: &str, d: f32| vars.get(name).and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(d, |v| v.max(0.0));
+        let size = px("--scrollbar-size", d.size);
+        ScrollBar { color: vars.get("--scrollbar-color").and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(d.color), size, radius: px("--scrollbar-radius", size / 2.0) }
+    }
+}
+
+/// The graphic a CSS `icon` value names: `none` and "" are no icon,
+/// `url(a.svg)` is the file `a.svg`, anything else (a registered name or
+/// inline SVG) is used as it is.
+fn icon_source(value: &str) -> Option<Arc<str>> {
+    let v = value.trim();
+    let v = v.strip_prefix("url(").and_then(|u| u.strip_suffix(')')).map_or(v, str::trim);
+    let v = v.strip_prefix(['"', '\'']).and_then(|u| u.strip_suffix(['"', '\''])).unwrap_or(v);
+    (!v.is_empty() && v != "none").then(|| Arc::from(v))
+}
+
+/// `icon`: the CSS `icon` of an svg node, which wins over its `src`.
+fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
     let get = |prop| ctx.node(node)?.get_set(prop).and_then(Value::as_str);
     let svg = is_kind(ctx, node, svg_type);
     let found = if svg {
-        let src = get(atoms::SRC)?;
+        let src = icon.or_else(|| get(atoms::SRC))?;
         match vectors.get(src) {
             Ok(v) => return Some(Ok(Graphic::Vector(v))),
             Err(e) if src.trim_start().starts_with('<') => return Some(Err(NoImage::Bad(e))),
@@ -1189,7 +1333,7 @@ impl L::LayoutTree for &Adapter<'_> {
         &self.styles[node.index().unwrap()].as_ref().unwrap().style.layout
     }
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
-        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
+        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
@@ -1320,6 +1464,14 @@ impl FrameState {
     pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
         self.layout(node)?;
         self.vars.get(node.index()?)?.as_ref()?.get(name).map(|v| v.as_str())
+    }
+
+    /// What the stylesheets give `prop` of `node` (the cascade's winning
+    /// value, in the property's kind), as of the last update.
+    pub fn sheet_value(&self, node: NodeId, prop: Atom) -> Option<&Value> {
+        let sheet = self.sheets.get(node.index()?)?.as_ref()?;
+        self.layout(node)?;
+        sheet.values.iter().find(|(a, _)| *a == prop).map(|(_, v)| v)
     }
 
     /// Drop everything kept from earlier updates: the next one starts over.
@@ -1532,8 +1684,21 @@ impl FrameState {
         // a span in a text node has no box of its own to point at
         let span = is_kind(ctx, id, pass.types.span) && ctx.node(id).and_then(|n| n.parent).is_some_and(|p| is_kind(ctx, p, pass.types.text));
         let modal = !span && matches!(explicit(atoms::MODAL), Some(Value::Bool(true)));
+        // `icon` (svg nodes): from the sheet, else the type's default
+        let icon = match lookup(atoms::ICON).or_else(|| if is_kind(ctx, id, pass.types.svg) { ctx.type_default(id, atoms::ICON) } else { None }) {
+            Some(Value::String(s)) => icon_source(&s),
+            _ => None,
+        };
+        // the scroll bar of a scroll container: from the skin's variables
+        let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollBar::read(&vars) } else { ScrollBar::DEFAULT };
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
+                l.bar = bar;
+                if l.icon != icon {
+                    // another graphic: another size, another picture
+                    l.icon = icon;
+                    self.layout_dirty.push(id);
+                }
                 l.cursor = cursor;
                 l.ignores_pointer = ignores || span;
                 (l.inert, l.modal) = (inert, modal);
@@ -1555,6 +1720,8 @@ impl FrameState {
                     inert,
                     modal,
                     image: None,
+                    icon,
+                    bar,
                     placeholder: false,
                     field: None,
                     spans: Vec::new(),
@@ -1969,7 +2136,8 @@ impl FrameState {
                 }
                 _ => None,
             };
-            nl.image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
+            let icon = nl.icon.clone();
+            nl.image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
                 Some(Err(NoImage::Bad(e))) => {
                     self.warn(e);
@@ -2049,23 +2217,98 @@ impl FrameState {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &l.style)
     }
 
-    /// The debug overlay: an outline around `node` (where it is on screen)
-    /// and a label with its type, id, classes and size.
-    fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
-        let Some(l) = self.layout(node) else { return };
-        // The outline is the node's box as it is drawn: scrolled, and turned
-        // and scaled by the transforms at and above it. The label sits at
-        // the box around that shape.
-        let m = self.node_to_screen(ctx, scroll, node);
-        let r = rf_render::map_rect(&m, &l.rect);
-        let shape = if rf_render::only_moves(&m) { r } else { l.rect };
-        if shape != r {
-            dl.push_transform(m, false);
+    /// The margin, border, padding and content boxes of `node` on screen.
+    pub(crate) fn box_model(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId) -> Option<BoxModel> {
+        let l = self.layout(node)?;
+        let s = &l.style.layout;
+        // a percentage is of the parent's content width, as in CSS
+        let parent_width = ctx.node(node).and_then(|n| n.parent).and_then(|p| self.layout(p)).map_or(0.0, |p| p.content.width);
+        let px = |d: L::Dimension| d.linear().map_or(0.0, |(percent, px)| percent / 100.0 * parent_width + px);
+        let margin_widths = [px(s.margin.top), px(s.margin.right), px(s.margin.bottom), px(s.margin.left)];
+        let border_widths = [s.border.top, s.border.right, s.border.bottom, s.border.left];
+        let (b, c) = (l.rect, l.content);
+        let padding = Rect::new(b.x + border_widths[3], b.y + border_widths[0], b.width - border_widths[1] - border_widths[3], b.height - border_widths[0] - border_widths[2]);
+        let padding_widths = [c.y - padding.y, padding.x + padding.width - c.x - c.width, padding.y + padding.height - c.y - c.height, c.x - padding.x];
+        let margin = Rect::new(b.x - margin_widths[3], b.y - margin_widths[0], b.width + margin_widths[1] + margin_widths[3], b.height + margin_widths[0] + margin_widths[2]);
+        // `rect_out` takes rectangles from the content box's corner
+        let out = |r: Rect| self.rect_out(ctx, scroll, node, Rect::new(r.x - c.x, r.y - c.y, r.width, r.height));
+        Some(BoxModel { margin: out(margin), border: out(b), padding: out(padding), content: out(c), margin_widths, border_widths, padding_widths })
+    }
+
+    /// The overlay of a flex or grid container: an outline around each item
+    /// and a tint over the room of the content box that no item covers.
+    fn layout_overlay(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, content: Rect, scroll: &HashMap<NodeId, (f32, f32)>) {
+        const LINE: u32 = 0xD0A1_5CE0;
+        const ROOM: u32 = 0x38A1_5CE0;
+        let Some(n) = ctx.node(node) else { return };
+        let items: Vec<Rect> = n
+            .children
+            .iter()
+            .filter(|&&c| self.layout(c).is_some_and(|l| l.style.layout.display != L::Display::None && l.style.layout.position != L::Position::Absolute && !l.is_span))
+            .filter_map(|&c| self.box_model(ctx, scroll, c).map(|b| b.border))
+            .collect();
+        // the free room: cut the content box into the rows and columns the
+        // items' edges make, and tint the cells that no item covers
+        let mut xs: Vec<f32> = items.iter().flat_map(|r| [r.x, r.x + r.width]).chain([content.x, content.x + content.width]).collect();
+        let mut ys: Vec<f32> = items.iter().flat_map(|r| [r.y, r.y + r.height]).chain([content.y, content.y + content.height]).collect();
+        for v in [&mut xs, &mut ys] {
+            v.sort_by(f32::total_cmp);
+            v.dedup_by(|a, b| (*a - *b).abs() < 0.25);
         }
-        dl.rect(shape, 0.0, Fill::Solid(0x224A_8CFF));
-        dl.border(shape, 0.0, 1.0, 0xFF4A_8CFF);
-        if shape != r {
-            dl.pop_transform();
+        // (many items: only the outlines, the cells would be too many)
+        if xs.len() * ys.len() <= 4096 {
+            for y in ys.windows(2) {
+                for x in xs.windows(2) {
+                    let (cx, cy) = ((x[0] + x[1]) / 2.0, (y[0] + y[1]) / 2.0);
+                    let inside = |r: &Rect| cx >= r.x && cx < r.x + r.width && cy >= r.y && cy < r.y + r.height;
+                    if inside(&content) && !items.iter().any(inside) {
+                        dl.rect(Rect::new(x[0], y[0], x[1] - x[0], y[1] - y[0]), 0.0, Fill::Solid(ROOM));
+                    }
+                }
+            }
+        }
+        for r in &items {
+            dl.border(*r, 0.0, 1.0, LINE);
+        }
+    }
+
+    /// The debug overlay and the inspector's highlight: `node` marked
+    /// where it is on screen, and a label with its type, id, classes and size.
+    #[allow(clippy::too_many_arguments)]
+    fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, look: Option<Highlight>, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
+        let (Some(l), Some(bm)) = (self.layout(node), self.box_model(ctx, scroll, node)) else { return };
+        let r = bm.border;
+        match look {
+            Some(h) if h.box_model => {
+                // the colors of browser inspectors: margin, border, padding, content
+                for (outer, inner, color) in [(bm.margin, bm.border, 0xA8F6_B26B), (bm.border, bm.padding, 0xA8FF_E599), (bm.padding, bm.content, 0x8C93_C47D)] {
+                    for part in ring(outer, inner) {
+                        dl.rect(part, 0.0, Fill::Solid(color));
+                    }
+                }
+                dl.rect(bm.content, 0.0, Fill::Solid(0xA86F_A8DC));
+            }
+            _ => {
+                // The outline is the node's box as it is drawn: scrolled, and
+                // turned and scaled by the transforms at and above it.
+                let m = self.node_to_screen(ctx, scroll, node);
+                let shape = if rf_render::only_moves(&m) { rf_render::map_rect(&m, &l.rect) } else { l.rect };
+                let turned = !rf_render::only_moves(&m);
+                if turned {
+                    dl.push_transform(m, false);
+                }
+                dl.rect(shape, 0.0, Fill::Solid(0x224A_8CFF));
+                dl.border(shape, 0.0, 1.0, 0xFF4A_8CFF);
+                if turned {
+                    dl.pop_transform();
+                }
+            }
+        }
+        if look.is_some_and(|h| h.layout) && matches!(l.style.layout.display, L::Display::Flex | L::Display::Grid) {
+            self.layout_overlay(dl, ctx, node, bm.content, scroll);
+        }
+        if look.is_some_and(|h| !h.label) {
+            return;
         }
         let Some(n) = ctx.node(node) else { return };
         let mut label = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name)).map(|s| s.to_string()).unwrap_or_default();
@@ -2081,10 +2324,11 @@ impl FrameState {
         let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::MONO, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
         let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
-        // above the node, or below it when there is no room
+        // above the node (and its margin), or below it when there is no room
         let (w, h) = (t.width + 8.0, t.height + 4.0);
+        let r = if look.is_some() { bm.margin } else { r };
         let y = if r.y >= h { r.y - h } else { r.y + r.height };
-        let bg = Rect::new(r.x, y, w, h);
+        let bg = Rect::new(r.x.max(0.0), y, w, h);
         dl.rect(bg, 3.0, Fill::Solid(0xE01B_2A44));
         let glyphs = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: bg.x + 4.0 + g.x, y: bg.y + 2.0 + g.y, size: g.size }).collect();
         dl.glyphs(0xFFFF_FFFF, glyphs);
@@ -2283,8 +2527,10 @@ impl FrameState {
                 }
             }
         }
-        if let Some((node, font_set, fonts)) = self.debug.as_ref().and_then(|d| Some((d.node?, d.font_set?, d.fonts.clone()?))) {
-            self.debug_outline(&mut dl, ctx, node, font_set, &fonts, scroll);
+        for overlay in [&self.debug, &self.highlight] {
+            if let Some((node, look, font_set, fonts)) = overlay.as_ref().and_then(|d| Some((d.node?, d.look, d.font_set?, d.fonts.clone()?))) {
+                self.debug_outline(&mut dl, ctx, node, look, font_set, &fonts, scroll);
+            }
         }
         self.stats.commands = dl.len();
         self.stats.display_list_micros = t0.elapsed().as_micros();
@@ -2308,14 +2554,26 @@ impl FrameState {
         let h = l.rect.height;
         let thumb = ((h * h / l.content_size.1).max(24.0).min(h) - over).max(8.0);
         let y = l.rect.y - off.1 + (h - thumb) * (sy / max_y);
-        let x = l.rect.x - off.0 + l.rect.width - 8.0;
-        dl.rect(Rect::new(x, y + 2.0, 5.0, thumb - 4.0), 2.5, Fill::Solid(0x66FF_FFFF));
+        // at the end of the lines: the left edge in a right-to-left node
+        let bar = l.bar;
+        if bar.size <= 0.0 {
+            return;
+        }
+        let x = l.rect.x - off.0 + if l.style.text.rtl { 3.0 } else { l.rect.width - 3.0 - bar.size };
+        dl.rect(Rect::new(x, y + 2.0, bar.size, thumb - 4.0), bar.radius, Fill::Solid(bar.color));
     }
 
     /// The topmost node under (x, y) that takes pointer input.
     pub fn hit_test(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
-        self.hit(ctx, scroll, root, x, y, (0.0, 0.0))
+        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), false)
+    }
+
+    /// The topmost node under (x, y), also one that takes no pointer input
+    /// (`pointer-events: none`, disabled, inert): what an inspector picks.
+    pub(crate) fn pick(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
+        let root = ctx.root()?;
+        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true)
     }
 
     /// Layout coordinates of `node` to the window (`Ui::node_to_screen`):
@@ -2388,7 +2646,9 @@ impl FrameState {
         self.rect_to_screen(ctx, scroll, node, Rect::new(origin.0 + r.x, origin.1 + r.y, r.width, r.height))
     }
 
-    fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {
+    /// `all`: nodes that ignore the pointer count too.
+    #[allow(clippy::too_many_arguments)]
+    fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32), all: bool) -> Option<NodeId> {
         let l = self.layout(id)?;
         if l.style.layout.display == L::Display::None || l.is_span {
             return None;
@@ -2413,11 +2673,11 @@ impl FrameState {
             }
         // children paint after their parent, so the last child is on top
         for &c in ctx.node(id)?.children.iter().rev() {
-            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off) {
+            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all) {
                 return Some(h);
             }
         }
-        (inside && !l.ignores_pointer).then_some(id)
+        (inside && (all || !l.ignores_pointer)).then_some(id)
     }
 
     pub fn dump(&self, ctx: &Context, language: Option<&HashMap<String, String>>) -> String {

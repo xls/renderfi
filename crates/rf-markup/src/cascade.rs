@@ -3,7 +3,7 @@
 
 
 use crate::selector::matches;
-use crate::{Cascaded, Compound, Declaration, Element, MediaQuery, PseudoClass, Selector, Stylesheet, Vars, state};
+use crate::{Cascaded, Compound, Declaration, Element, MatchedRule, MediaQuery, Mode, PseudoClass, Selector, Stylesheet, Vars, state};
 
 use rf_util::FastMap as FxMap;
 
@@ -12,14 +12,18 @@ pub(crate) struct IndexedRule {
     declarations: Vec<Declaration>,
     media: Option<MediaQuery>,
     has_important: bool,
+    /// Where the rule is: (sheet index, rule index in that sheet).
+    origin: (u32, u32),
+    /// `Stylesheet::scope` of the rule's sheet.
+    scope: u32,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Entry {
     selector: Selector,
     rule: u32,
-    /// Sort key: specificity (8 bits per part, clamped like browsers do)
-    /// above the rule's source order.
+    /// Sort key: the layer (see `layer`), then the specificity (8 bits per
+    /// part, clamped like browsers do), then the rule's source order.
     key: u64,
 }
 
@@ -31,6 +35,9 @@ pub(crate) struct Index {
     by_class: FxMap<String, Vec<u32>>,
     by_tag: FxMap<String, Vec<u32>>,
     universal: Vec<u32>,
+    /// `::part(name)` rules: they style a node inside a component, so the
+    /// buckets above (by the compound of the component) do not find them.
+    parts: Vec<u32>,
     /// Every compound that uses a dynamic state (:hover, :active, ...),
     /// with those pseudo-classes taken out, and the state bits it uses.
     /// A state change matters only to nodes one of these matches.
@@ -43,6 +50,7 @@ fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Hover => state::HOVER,
         PseudoClass::Active => state::ACTIVE,
         PseudoClass::Focus => state::FOCUS,
+        PseudoClass::FocusVisible => state::FOCUS_VISIBLE,
         PseudoClass::Disabled => state::DISABLED,
         PseudoClass::Checked => state::CHECKED,
         PseudoClass::Loading => state::LOADING,
@@ -68,20 +76,42 @@ fn pack(spec: (u16, u16, u16), order: u32) -> u64 {
     (c(spec.0) << 48) | (c(spec.1) << 40) | (c(spec.2) << 32) | order as u64
 }
 
+/// Where a selector stands in the cascade before specificity, as for
+/// shadow DOM in browsers: the outside of a component wins over its
+/// inside. `:host` rules (the component styling itself) lose to the rules
+/// of the scope the component is in, and `::part()` rules from outside win
+/// over the component's own rules for that node.
+fn layer(sel: &Selector) -> u64 {
+    match sel.parts.last() {
+        Some(c) if c.host => 0,
+        Some(c) if c.part.is_some() => 2,
+        _ => 1,
+    }
+}
+
 impl Index {
-    pub(crate) fn new(sheets: &[Stylesheet]) -> Index {
+    pub(crate) fn new(sheets: &[Stylesheet], mode: Mode) -> Index {
         let mut ix = Index::default();
-        for rule in sheets.iter().flat_map(|s| &s.rules) {
+        let rules = sheets.iter().enumerate().flat_map(|(s, sheet)| sheet.rules.iter().enumerate().map(move |(i, r)| ((s as u32, i as u32), r, sheet.scope)));
+        for (origin, rule, scope) in rules {
+            // rules for another mode are not indexed at all
+            if rule.media.and_then(|m| m.mode).is_some_and(|wanted| !mode.fits(wanted)) {
+                continue;
+            }
             let r = ix.rules.len() as u32;
             ix.rules.push(IndexedRule {
                 declarations: rule.declarations.clone(),
                 media: rule.media,
                 has_important: rule.declarations.iter().any(|d| d.important),
+                origin,
+                scope,
             });
             for sel in &rule.selectors {
                 let Some(last) = sel.parts.last() else { continue };
                 let e = ix.entries.len() as u32;
-                let bucket = if let Some(id) = &last.id {
+                let bucket = if last.part.is_some() {
+                    &mut ix.parts
+                } else if let Some(id) = &last.id {
                     ix.by_id.entry(id.clone()).or_default()
                 } else if let Some(class) = last.classes.first() {
                     ix.by_class.entry(class.clone()).or_default()
@@ -91,7 +121,7 @@ impl Index {
                     &mut ix.universal
                 };
                 bucket.push(e);
-                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: pack(sel.specificity, r) });
+                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer(sel) << 56) | pack(sel.specificity, r) });
                 for part in &sel.parts {
                     let bits = part.pseudo.iter().map(state_bit).fold(0, |a, b| a | b);
                     if bits != 0 {
@@ -120,7 +150,7 @@ impl Index {
         for &e in list {
             let entry = &self.entries[e as usize];
             let rule = &self.rules[entry.rule as usize];
-            if rule.media.is_none_or(|m| m.matches(viewport)) && matches(&entry.selector, el) {
+            if rule.media.is_none_or(|m| m.matches(viewport)) && matches(&entry.selector, el, Some(rule.scope)) {
                 out.push((entry.key, entry.rule));
             }
         }
@@ -155,7 +185,45 @@ impl Index {
         out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
     ) -> Option<Vars> {
         out.clear();
-        // 1. Matching rules, in cascade order.
+        let matched = self.matching(el, viewport);
+
+        // 2. Apply in increasing priority; later writes win.
+        let mut props = PropMap::default();
+        for &(_, r) in &matched {
+            props.apply(&self.rules[r as usize].declarations, false);
+        }
+        props.apply(inline, false);
+        for &(_, r) in &matched {
+            let rule = &self.rules[r as usize];
+            if rule.has_important {
+                props.apply(&rule.declarations, true);
+            }
+        }
+        props.apply(inline, true);
+
+        // 3. Custom properties, then var() in everything else.
+        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars));
+        let vars = own_vars.as_ref().unwrap_or(parent_vars);
+        for &(name, value) in &props.normal {
+            if !has_var(value) {
+                out.push((name, std::borrow::Cow::Borrowed(value)));
+            } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
+                out.push((name, std::borrow::Cow::Owned(v)));
+            }
+            // else: invalid at computed-value time; the property is dropped.
+        }
+        own_vars
+    }
+
+    /// The rules that match `el`, in cascade order, as [`MatchedRule`]s.
+    pub(crate) fn matched_rules<E: Element>(&self, el: E, viewport: (f32, f32)) -> Vec<MatchedRule> {
+        let origin = |&(_, r): &(u64, u32)| self.rules[r as usize].origin;
+        self.matching(el, viewport).iter().map(origin).map(|(sheet, rule)| MatchedRule { sheet, rule }).collect()
+    }
+
+    /// Step 1 of the cascade: the matching rules, in cascade order, as
+    /// (sort key, rule index).
+    fn matching<E: Element>(&self, el: E, viewport: (f32, f32)) -> Vec<(u64, u32)> {
         let mut matched: Vec<(u64, u32)> = Vec::with_capacity(16);
         if let Some(id) = el.id()
             && let Some(list) = self.by_id.get(id)
@@ -184,35 +252,12 @@ impl Index {
             self.collect(el, viewport, list, &mut matched);
         }
         self.collect(el, viewport, &self.universal, &mut matched);
+        if !self.parts.is_empty() && el.attr("part").is_some() {
+            self.collect(el, viewport, &self.parts, &mut matched);
+        }
         matched.sort_unstable();
         matched.dedup(); // a class listed twice finds its rules twice
-
-        // 2. Apply in increasing priority; later writes win.
-        let mut props = PropMap::default();
-        for &(_, r) in &matched {
-            props.apply(&self.rules[r as usize].declarations, false);
-        }
-        props.apply(inline, false);
-        for &(_, r) in &matched {
-            let rule = &self.rules[r as usize];
-            if rule.has_important {
-                props.apply(&rule.declarations, true);
-            }
-        }
-        props.apply(inline, true);
-
-        // 3. Custom properties, then var() in everything else.
-        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars));
-        let vars = own_vars.as_ref().unwrap_or(parent_vars);
-        for &(name, value) in &props.normal {
-            if !has_var(value) {
-                out.push((name, std::borrow::Cow::Borrowed(value)));
-            } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
-                out.push((name, std::borrow::Cow::Owned(v)));
-            }
-            // else: invalid at computed-value time; the property is dropped.
-        }
-        own_vars
+        matched
     }
 }
 

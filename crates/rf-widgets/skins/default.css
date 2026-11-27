@@ -1,0 +1,75 @@
+/* The default skin: what the default look (widgets.css) leaves to the app.
+   It gives the theme variables their dark and light values, and a look to
+   the plain `button`, `input` and `textarea`, the dock and the scroll bars.
+   Every skin has these parts:
+
+   1. variables for the dark side (`:root, .dark`) and the light side (`.light`);
+   2. rules for the widgets' parts;
+   3. variables for the widgets that paint in code (--grid-*, --graph-*, --code-*).
+
+   The class `dark` or `light` is set on the root by rf_widgets::skin::set_scheme.
+   It also works on any other node: the nodes below it get that side. */
+
+:root, .dark {
+  --bg: #1d1f23; --panel: #26282d; --header: #2f3238; --line: #3a3d44;
+  --fg: #d8dbe0; --muted: #9aa0aa;
+  --accent: #4a8cff; --accent-fg: #ffffff;
+  --button: #383b42; --button-hover: #454953; --field: #1b1d21;
+  --selection: #4a8cff55; --selection-fg: #ffffff;
+  --ok: #3fb950; --warn: #d29922; --danger: #e5534b;
+  --scrollbar-color: #ffffff66;
+  --graph-bg: #1b1d21; --graph-grid: #26292f; --graph-node: #2e3239; --graph-header: #3d4450;
+  --graph-text: #d8dbe0; --graph-wire: #8a93a3;
+}
+.light {
+  --bg: #e9ebef; --panel: #f6f7f9; --header: #dfe2e8; --line: #c4c8d0;
+  --fg: #20242b; --muted: #5d6470;
+  --accent: #2f6fe0; --accent-fg: #ffffff;
+  --button: #e3e6eb; --button-hover: #d4d8e0; --field: #ffffff;
+  --popup: #ffffff; --tooltip: #20242b; --tooltip-fg: #f6f7f9;
+  --selection: #2f6fe040; --selection-fg: #10306a;
+  --tree-odd: #00000006; --tree-hover: #0000000f; --tree-active: #2f6fe070; --tab-hover: #0000000a;
+  --ok: #2da44e; --warn: #b08800; --danger: #d73a49;
+  --slider-thumb: #ffffff; --slider-halo: rgba(47, 111, 224, 0.25); --slider-halo-active: rgba(47, 111, 224, 0.38);
+  --popup-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); --tooltip-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+  --dialog-shadow: 0 12px 36px rgba(0, 0, 0, 0.25); --toast-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  --backdrop: rgba(0, 0, 0, 0.3);
+  --scrollbar-color: #00000055;
+  --graph-bg: #fbfbfc; --graph-grid: #e6e8ec; --graph-node: #ffffff; --graph-header: #dfe3ea;
+  --graph-text: #20242b; --graph-wire: #7c8696; --graph-shadow: #00000030;
+}
+:root, .dark, .light { color: var(--fg) }
+
+/* button, input, textarea */
+button { height: 24; padding: 0 12; gap: 6; justify-content: center; border-radius: 4; border-width: 1;
+         border-color: var(--line); background-color: var(--button) }
+button:hover { background-color: var(--button-hover) }
+button:focus-visible { border-color: var(--accent) }
+button:disabled { opacity: 0.45 }
+button.primary { background-color: var(--accent); border-color: var(--accent); color: var(--accent-fg) }
+toolbar > button { background-color: transparent }
+toolbar > button:hover { background-color: var(--button-hover) }
+toolbar > button:checked { background-color: var(--accent) }
+input, textarea { padding: 0 6; border-radius: 4; border-width: 1; border-color: var(--line);
+                  background-color: var(--field); cursor: text; overflow: hidden }
+/* (the text of a lone input starts at the top of its box: the padding puts it in the middle) */
+input { height: 22; padding: 2 6 }
+.dialog-input { padding: 4 8 }
+textarea { padding: 4 6 }
+input:focus, textarea:focus { border-color: var(--accent) }
+input:user-invalid, textarea:user-invalid { border-color: var(--danger) }
+
+/* dock */
+dock-area { background-color: var(--panel) }
+dock-tabs { height: 22; padding: 0 6 0 0; background-color: var(--header) }
+dock-tab { padding: 0 10; align-items: center; color: var(--muted) }
+dock-tab:hover { color: var(--fg) }
+dock-tab.active { background-color: var(--panel); color: var(--fg); font-weight: bold }
+dock-max { width: 10; height: 10; align-self: center; border-radius: 2; border-width: 1; border-color: var(--muted) }
+dock-max:hover, dock-area.maximized dock-max { border-color: var(--accent) }
+dock-area.maximized dock-max { background-color: var(--accent) }
+dock-handle { background-color: var(--bg) }
+dock-handle:hover, dock-handle:active { background-color: var(--accent) }
+.dock-ghost { padding: 3 10; border-radius: 4; background-color: var(--accent); color: var(--accent-fg); opacity: 0.8 }
+.dock-drop { border-radius: 3; border-width: 1; border-color: var(--accent); background-color: var(--selection) }
+.dock-enter { transition: flex-grow 150ms ease-out, flex-basis 150ms ease-out }

@@ -21,12 +21,14 @@ mod pool;
 pub mod canvas;
 mod animate;
 mod builder;
+mod component;
 mod data;
 mod edit;
 mod textfield;
 mod richtext;
 mod frame;
 mod input;
+mod inspect;
 mod images;
 pub mod locale;
 mod markup;
@@ -41,15 +43,20 @@ pub use access::{AccessNode, Relation, TableInfo};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
-pub use frame::{FrameStats, NodeLayout};
+pub use frame::{BoxModel, FrameStats, Highlight, NodeLayout};
+pub use inspect::{TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
+pub use rf_core::Mode;
+pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
-    Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
+    Atom, Color, Context, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
-pub use native::{NativeWidget, WidgetCx};
+/// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
+pub use rf_core::value::parse_color;
+pub use native::{NativeWidget, VarsStamp, WidgetCx};
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
@@ -122,6 +129,10 @@ pub struct Ui {
     schemas: schema::Schemas,
     /// Asset files: sources, requests, hot reload (assets/).
     assets: assets::Assets,
+    /// What tools keep: source positions, live style edits (inspect.rs).
+    tools: inspect::ToolState,
+    /// Markup components: definitions and instances (component.rs).
+    components: component::Components,
 }
 
 impl Ui {
@@ -158,6 +169,8 @@ impl Ui {
             native: Default::default(),
             schemas: Default::default(),
             assets: Default::default(),
+            tools: Default::default(),
+            components: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -222,12 +235,16 @@ impl Ui {
 
     // ---- building ---------------------------------------------------------
 
-    /// Create a node of type `ty`, apply CSS declarations, append it to `parent`.
+    /// Create a node of type `ty`, apply CSS declarations, append it to
+    /// `parent`. A component type gets its template at once.
     pub fn add(&mut self, parent: Option<NodeId>, ty: &str, style: &str) -> Result<NodeId, Error> {
         let n = self.ctx.create(ty)?;
         self.set_style(n, style)?;
         if let Some(p) = parent {
-            self.ctx.append_child(p, n)?;
+            self.append_child(p, n)?;
+        }
+        if self.ctx.node(n).is_some_and(|x| self.components.is_defined(x.ty)) {
+            self.component_attach(n);
         }
         Ok(n)
     }
@@ -239,8 +256,12 @@ impl Ui {
         Ok(n)
     }
 
+    /// Set a property. On a component instance, the nodes bound to the
+    /// prop show the new value at once.
     pub fn set(&mut self, node: NodeId, prop: impl IntoAtom, value: impl Into<Value>) -> Result<(), Error> {
-        self.ctx.set(node, prop, value)
+        self.ctx.set(node, prop, value)?;
+        self.sync_component(node); // (one map lookup when there are components)
+        Ok(())
     }
 
     /// A property's value. The `text` of a field is its current text even
@@ -271,12 +292,19 @@ impl Ui {
         Ok(())
     }
 
+    /// Make `child` the last child of `parent`. The child of a component
+    /// instance goes to the slot its `slot` property names.
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
-        self.ctx.append_child(parent, child)
+        self.insert_child(parent, usize::MAX, child)
     }
 
-    /// Move `child` to position `index` among `parent`'s children (a large index appends).
+    /// Move `child` to position `index` among `parent`'s children (a large
+    /// index appends). For a component instance the index counts its
+    /// light children (see [`Ui::component_children`]).
     pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) -> Result<(), Error> {
+        if self.ctx.node(child).is_some() && self.component_insert(parent, index, child) {
+            return Ok(());
+        }
         self.ctx.insert_child(parent, index, child)
     }
 
@@ -360,7 +388,10 @@ impl Ui {
     /// in the cascade, so swapping a theme is `set_stylesheet("theme", css)`.
     /// On parse errors nothing changes.
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
-        let sheet = rf_markup::parse_stylesheet(css)?;
+        let (sheet, diags) = rf_markup::parse_stylesheet_with(css, self.parse_options());
+        if !diags.is_empty() {
+            return Err(diags);
+        }
         self.set_sheet(name, sheet); // with @import: put together from files (assets/refs.rs)
         Ok(())
     }
@@ -387,7 +418,16 @@ impl Ui {
     }
 
     fn rebuild_style_index(&mut self) {
-        let sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
+        self.index_styles();
+        self.frame.invalidate_style();
+    }
+
+    /// Make the style index from the sheets (with the live style edits of
+    /// tools applied, inspect.rs). The caller says which nodes to restyle.
+    fn index_styles(&mut self) {
+        let mut sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
+        self.apply_style_edits(&mut sheets);
+        self.tools.style_version += 1;
         self.keyframes = sheets.iter().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         // properties the selectors read: a change of one restyles the subtree
         let attrs = sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors).flat_map(|s| &s.parts).flat_map(|c| &c.attrs);
@@ -397,8 +437,7 @@ impl Ui {
         props.sort_unstable();
         props.dedup();
         self.ctx.set_selector_props(props);
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::new(&sheets));
-        self.frame.invalidate_style();
+        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_mode(&sheets, self.ctx.mode()));
     }
 
     // ---- vector images ----------------------------------------------------
@@ -521,6 +560,8 @@ impl Ui {
         self.apply_sent_data();
         self.assets_before_update(); // files that arrived or changed (assets/)
         self.apply_loaded_images();
+        self.prune_sources(); // of destroyed nodes (inspect.rs)
+        self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
@@ -636,13 +677,28 @@ impl Ui {
         self.frame.css_var(node, name)
     }
 
+    /// A property of `node` after the cascade: the value set on the node
+    /// (attribute, code), else the one the stylesheets give it (as of the
+    /// last update), else the type's default. `Ui::get` does not see
+    /// stylesheets; widgets read with this the properties a skin may set,
+    /// like `tree-view { row-height: 24 }`.
+    pub fn cascaded(&self, node: NodeId, prop: impl rf_core::IntoAtom) -> Result<Value, Error> {
+        let prop = self.ctx.atom_of(prop);
+        if self.ctx.get_set(node, prop).is_none()
+            && let Some(v) = self.frame.sheet_value(node, prop)
+        {
+            return Ok(v.clone());
+        }
+        self.ctx.get(node, prop)
+    }
+
     /// Display list of the last update.
     pub fn display_list(&mut self) -> &DisplayList {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         let now = self.now();
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
         self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
     }
 
@@ -698,7 +754,7 @@ impl Ui {
         let edit = self.edit_view();
         let now = self.now();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
         let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native);
         (dl, &self.fonts)
     }
@@ -767,7 +823,7 @@ impl Ui {
     /// Show an outline and a label (type, id, classes, size) on the hovered
     /// node. For finding out which node is where while building a UI.
     pub fn set_debug_overlay(&mut self, on: bool) {
-        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()) });
+        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()), look: None });
         self.frame.invalidate_paint();
     }
 
@@ -799,6 +855,12 @@ impl Default for Ui {
 #[cfg(test)]
 mod incremental_tests;
 #[cfg(test)]
+mod inspect_tests;
+#[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod rtl_tests;
+#[cfg(test)]
+mod component_tests;

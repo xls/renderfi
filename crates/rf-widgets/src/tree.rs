@@ -89,8 +89,58 @@ pub fn number(ui: &Ui, node: NodeId, prop: Atom) -> f64 {
     }
 }
 
+/// A number property that a skin may set: the value set on the node, else
+/// the one a stylesheet gives it (`tree-view { row-height: 24 }`), else
+/// the type default.
+pub fn metric(ui: &Ui, node: NodeId, prop: Atom) -> f64 {
+    match ui.cascaded(node, prop) {
+        Ok(Value::Float(f)) => f,
+        Ok(Value::Int(i)) => i as f64,
+        Ok(Value::Length(l)) => l.value as f64,
+        _ => 0.0,
+    }
+}
+
+/// A CSS length or time as a number: `12`, `12px`, `0.2s` (seconds) and
+/// `120ms` (also seconds: 0.12). None when it is not a number.
+pub fn parse_number(text: &str) -> Option<f64> {
+    let t = text.trim();
+    let (digits, scale) = match t {
+        _ if t.ends_with("ms") => (&t[..t.len() - 2], 0.001),
+        _ if t.ends_with("px") => (&t[..t.len() - 2], 1.0),
+        _ if t.ends_with('s') => (&t[..t.len() - 1], 1.0),
+        _ => (t, 1.0),
+    };
+    digits.trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v * scale)
+}
+
+/// The CSS variable `name` in effect at `node` as a number (pixels, or
+/// seconds for a time), or `fallback`. This is how a skin sets what the
+/// widgets' code needs to know: gaps, delays, the length of a closing
+/// animation. Read it when something happens (a popup opens), not every frame.
+pub fn var_number(ui: &Ui, node: NodeId, name: &str, fallback: f64) -> f64 {
+    ui.css_var(node, name).and_then(parse_number).unwrap_or(fallback)
+}
+
 pub fn flag(ui: &Ui, node: NodeId, prop: Atom) -> bool {
     ui.get(node, prop) == Ok(Value::Bool(true))
+}
+
+/// Whether `node` is laid out right to left (CSS `direction: rtl`, set by
+/// `dir="rtl"` on it or on a node above it). Before the first layout only
+/// the `dir` attributes count.
+pub fn is_rtl(ui: &Ui, node: NodeId) -> bool {
+    if let Some(l) = ui.layout(node) {
+        return l.style.text.rtl;
+    }
+    std::iter::once(node)
+        .chain(ancestors(ui, node))
+        .find_map(|n| match ui.get(n, atoms::DIR) {
+            Ok(Value::Atom(a)) if a == atoms::RTL => Some(true),
+            Ok(Value::Atom(a)) if a == atoms::LTR => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// Where `node` is on screen: its box, scrolled and transformed like the
@@ -176,13 +226,87 @@ pub fn place_at(ui: &mut Ui, node: NodeId, x: f32, y: f32) -> Result<(), Error> 
 // ---- parts: the child nodes a widget makes --------------------------------
 
 /// Add a node of type `ty` with `class` (may be empty) at position `index` of `parent`.
+/// The node is a part of the widget `parent` belongs to: stylesheets reach
+/// it as `widget::part(name)` too (see [`part_names`]).
 pub fn add(ui: &mut Ui, parent: NodeId, index: usize, ty: &str, class: &str) -> Result<NodeId, Error> {
     let node = ui.add(None, ty, "")?;
     if !class.is_empty() {
         ui.set(node, atoms::CLASS, class)?;
     }
     ui.insert_child(parent, index, node)?;
+    // a part inside a part belongs to the same widget
+    let host = ui.context().node(parent).filter(|p| !p.host.is_null() && p.get_set(atoms::PART).is_some()).map_or(parent, |p| p.host);
+    mark_part(ui, node, host, ty, class)?;
+    part_template(ui, node, host, ty)?;
     Ok(node)
+}
+
+/// A skin can put a template inside a part: a markup component named
+/// `<part type>-skin` (`slider-thumb-skin`). When one is defined, an
+/// instance of it is made inside every new part of that type, as
+/// `widget::part(<name>-skin)`. The part itself stays (the widget places
+/// it and it takes the input); the template is what it shows. Parts that
+/// are an `svg` or a text take no template.
+fn part_template(ui: &mut Ui, part: NodeId, host: NodeId, ty: &str) -> Result<(), Error> {
+    let name = format!("{ty}-skin");
+    if ui.component_type(&name).is_none() || is_a(ui, part, "svg") || is_a(ui, part, "text") {
+        return Ok(());
+    }
+    let inside = ui.add(Some(part), &name, "")?;
+    mark_part(ui, inside, host, &name, "")
+}
+
+/// The names a part has for `::part(name)`: its type name and its classes,
+/// each without its first word (`slider-thumb` is `thumb`, `.check-mark`
+/// is `mark`, `tree-column-grip` is `column-grip`, `number-arrow.dec` is
+/// `arrow dec`). A plain `svg` without a class is `icon`. Plain boxes and
+/// texts have only the names of their classes.
+pub fn part_names(ty: &str, class: &str) -> String {
+    let short = |name: &'_ str| name.split_once('-').map_or(name, |(_, rest)| rest).to_string();
+    let plain = matches!(ty, "box" | "text" | "svg" | "input" | "image" | "node" | "textarea" | "canvas");
+    let mut names: Vec<String> = Vec::new();
+    if !plain {
+        names.push(short(ty));
+    }
+    names.extend(class.split_ascii_whitespace().map(short));
+    if names.is_empty() && ty == "svg" {
+        names.push("icon".into());
+    }
+    names.dedup();
+    names.join(" ")
+}
+
+/// Make `node` a part of the widget `host`: `host::part(name)` in a
+/// stylesheet then matches it, for every name of [`part_names`]. A node
+/// that has a `part` already keeps it.
+pub fn mark_part(ui: &mut Ui, node: NodeId, host: NodeId, ty: &str, class: &str) -> Result<(), Error> {
+    if ui.context().get_set(node, atoms::PART).is_none() {
+        let names = part_names(ty, class);
+        if names.is_empty() {
+            return Ok(());
+        }
+        ui.set(node, atoms::PART, names)?;
+    }
+    ui.context_mut().set_host(node, host)
+}
+
+/// Make every node below `root` a part of `host` (see [`mark_part`]): for
+/// subtrees a widget makes without [`add`] (a popup, a toast, a tab strip).
+/// Nodes for which `skip` is true are left alone with all below them:
+/// widgets inside (they have parts of their own) and the app's content.
+pub fn adopt_parts(ui: &mut Ui, host: NodeId, root: NodeId, skip: &dyn Fn(&Ui, NodeId) -> bool) -> Result<(), Error> {
+    let mut stack: Vec<NodeId> = children(ui, root).to_vec();
+    while let Some(n) = stack.pop() {
+        if skip(ui, n) {
+            continue;
+        }
+        let ctx = ui.context();
+        let ty = ctx.type_info(n).and_then(|t| ctx.atom_name(t.name)).unwrap_or_default();
+        let class = string(ui, n, atoms::CLASS);
+        mark_part(ui, n, host, &ty, &class)?;
+        stack.extend(children(ui, n).iter().copied());
+    }
+    Ok(())
 }
 
 /// Add an icon (a registered svg) to `parent`. A press on it goes to the

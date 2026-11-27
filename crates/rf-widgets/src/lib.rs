@@ -21,12 +21,19 @@
 //!   (a native widget; a million rows stay fast).
 //! - [`Composite`]: write a widget like these in your own crate and
 //!   register it with [`Widgets::register_composite`].
+//! - [`code`]: a code editor for IDEs and shader editors (a native widget
+//!   on `rf_text::TextBuffer`, highlighted by `rf-syntax`; a million lines
+//!   stay fast).
 //! - [`nodegraph`]: a node editor written as a native widget (it draws and
 //!   handles input itself; see `renderfi::native`).
+//! - [`skin`]: whole looks for all of the above as plain CSS files, to
+//!   switch at run time.
 
+pub mod code;
 pub mod datagrid;
 pub mod dock;
 pub mod nodegraph;
+pub mod skin;
 pub mod tree;
 pub mod widgets;
 

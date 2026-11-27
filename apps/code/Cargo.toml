@@ -1,0 +1,22 @@
+[package]
+name = "code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A small code editor app (file tree, tabs, find) made with the renderfi code-editor widget"
+publish = false
+
+[build-dependencies]
+rf-bundle = { path = "../../crates/rf-bundle" }
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-widgets = { path = "../../crates/rf-widgets" }
+rf-syntax = { path = "../../crates/rf-syntax" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }
+rf-lsp = { path = "../../crates/rf-lsp" }
+rf-util = { path = "../../crates/rf-util" }
+
+[dev-dependencies]
+rf-testkit = { path = "../../crates/rf-testkit" }

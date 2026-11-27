@@ -75,6 +75,11 @@ impl Expander<'_> {
             k => k.clone(),
         };
         let new = self.push(kind, node.pos, parent);
+        // the byte spans follow the node (they are spans of its own file)
+        if let (Some(from), Some(to)) = (&doc.spans, &mut self.out.spans) {
+            to.nodes[new] = rf_markup::NodeSpan { first_attr: to.attrs.len() as u32, ..from.nodes[idx] };
+            to.attrs.extend_from_slice(from.attrs_of(idx));
+        }
         for &c in &node.children {
             self.copy(doc, file, c, Some(new));
         }
@@ -83,6 +88,9 @@ impl Expander<'_> {
     fn push(&mut self, kind: NodeKind, pos: rf_markup::Pos, parent: Option<usize>) -> usize {
         let i = self.out.nodes.len();
         self.out.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos });
+        if let Some(spans) = &mut self.out.spans {
+            spans.nodes.push(rf_markup::NodeSpan { first_attr: spans.attrs.len() as u32, ..Default::default() });
+        }
         match parent {
             Some(p) => self.out.nodes[p].children.push(i),
             None => self.out.roots.push(i),
@@ -154,7 +162,7 @@ impl Expander<'_> {
             }
         };
         self.files.push(path.clone());
-        let sub = match rf_markup::parse_document(&text) {
+        let mut sub = match rf_markup::parse_document_with(&text, self.ui.parse_options()) {
             Ok(d) => d,
             Err(diags) => {
                 for d in &diags {
@@ -164,6 +172,12 @@ impl Expander<'_> {
                 return;
             }
         };
+        // the included file's components are defined, not built
+        if let Err(diags) = self.ui.take_components(&mut sub, Some(&path)) {
+            for d in &diags {
+                self.ui.assets_warn(at(Some(&path), d.pos, &d.message));
+            }
+        }
         self.chain.push(path.clone());
         self.out.files.push((self.out.nodes.len(), path.clone()));
         for &r in &sub.roots {
@@ -171,7 +185,12 @@ impl Expander<'_> {
         }
         self.out.files.push((self.out.nodes.len(), file.unwrap_or_default().to_string()));
         self.chain.pop();
-        self.included_sheets.extend(sub.stylesheets);
+        // (rules of the file's <style> blocks are noted as this file's)
+        self.included_sheets.extend(sub.stylesheets.into_iter().map(|s| {
+            let mut own = Stylesheet { imports: s.imports.clone(), scope: s.scope, ..Default::default() };
+            own.append(&s, Some(&path));
+            own
+        }));
         self.notes.extend(note("on-load", &path, None));
     }
 }
@@ -179,10 +198,14 @@ impl Expander<'_> {
 impl Ui {
     /// Put local includes in place (see the module docs). `file` is where
     /// `doc` came from. Cheap when there is nothing to do.
-    pub(crate) fn expand_includes(&mut self, doc: Document, file: Option<&str>) -> (Document, Vec<String>, Vec<IncludeNote>) {
+    pub(crate) fn expand_includes(&mut self, mut doc: Document, file: Option<&str>) -> (Document, Vec<String>, Vec<IncludeNote>) {
         let has_include = doc.nodes.iter().any(|n| n.tag() == Some("include"));
         let remote = file.is_some_and(is_url);
         if !has_include && !remote {
+            // with source positions the nodes know their file
+            if let (Some(f), true) = (file, doc.spans.is_some()) {
+                doc.files.push((0, f.to_string()));
+            }
             return (doc, Vec::new(), Vec::new());
         }
         let mut chain = self.assets.chain.clone();
@@ -191,7 +214,8 @@ impl Ui {
         {
             chain.push(f.to_string());
         }
-        let mut x = Expander { ui: self, out: Document::default(), included_sheets: Vec::new(), files: Vec::new(), chain, notes: Vec::new() };
+        let out = Document { spans: doc.spans.as_ref().map(|_| Default::default()), ..Document::default() };
+        let mut x = Expander { ui: self, out, included_sheets: Vec::new(), files: Vec::new(), chain, notes: Vec::new() };
         x.out.files.push((0, file.unwrap_or_default().to_string()));
         for &r in &doc.roots {
             x.copy(&doc, file, r, None);
@@ -201,6 +225,11 @@ impl Ui {
         x.out.stylesheets = sheets;
         if x.out.files.iter().all(|(_, f)| f.is_empty()) {
             x.out.files.clear();
+        }
+        if x.out.files.is_empty()
+            && let (Some(f), true) = (file, x.out.spans.is_some())
+        {
+            x.out.files.push((0, f.to_string()));
         }
         (x.out, x.files, x.notes)
     }
@@ -257,7 +286,8 @@ impl Ui {
 
     /// Build markup `text` from file `path` as children of `parent`.
     fn build_file_into(&mut self, parent: NodeId, text: &str, path: &str) -> Result<(), String> {
-        let doc = rf_markup::parse_document(text).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
+        let mut doc = rf_markup::parse_document_with(text, self.parse_options()).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
+        self.take_components(&mut doc, Some(path)).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
         let mut chain = self.assets.chain.clone();
         chain.push(path.to_string());
         self.assets.chain = chain;
@@ -296,9 +326,8 @@ impl Ui {
         }
         if sheets.iter().all(|s| s.imports.is_empty()) {
             let mut merged = Stylesheet::default();
-            for s in sheets {
-                merged.rules.extend(s.rules);
-                merged.keyframes.extend(s.keyframes);
+            for s in &sheets {
+                merged.append(s, file);
             }
             self.put_stylesheet(&slot, merged);
             return;
@@ -388,7 +417,7 @@ impl Ui {
             };
             match text {
                 Ok(t) => {
-                    let (part, diags) = rf_markup::parse_stylesheet_partial(&t);
+                    let (part, diags) = rf_markup::parse_stylesheet_with(&t, self.parse_options());
                     for d in diags {
                         self.assets_warn(at(Some(&path), d.pos, d.message));
                     }
@@ -403,8 +432,7 @@ impl Ui {
                 }
             }
         }
-        out.rules.extend(sheet.rules.iter().cloned());
-        out.keyframes.extend(sheet.keyframes.iter().cloned());
+        out.append(sheet, referrer);
     }
 
     /// Report a `<link>`'s or import's file once: its action and event.

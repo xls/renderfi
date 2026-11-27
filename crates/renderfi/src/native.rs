@@ -60,7 +60,7 @@ use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
 use rf_markup::Vars;
 use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
-use rf_text::FontCollection;
+use rf_text::{FontCollection, FontId, GlyphId};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -173,6 +173,14 @@ pub trait NativeWidget: Any + Send {
     /// on a call per frame.
     fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
         let _ = (cx, size, children);
+    }
+
+    /// For a widget inside a `text`: how far below the top of its content
+    /// box the baseline of the text goes (a formula, a chip with a label).
+    /// Asked after `measure`. `None`: the bottom of the box sits on the
+    /// baseline (or what `vertical-align` says).
+    fn baseline(&self) -> Option<f32> {
+        None
     }
 }
 
@@ -334,13 +342,17 @@ impl Outbox {
     }
 }
 
+/// Which CSS variables a widget last read: see [`WidgetCx::vars_changed`].
+#[derive(Clone, Default)]
+pub struct VarsStamp(Option<Arc<Vars>>);
+
 /// The widget's view of its node and the UI during a callback.
 pub struct WidgetCx<'a> {
     node: NodeId,
     ctx: &'a Context,
     text: TextEnv<'a>,
     style: Option<&'a ComputedStyle>,
-    vars: Option<&'a Vars>,
+    vars: Option<&'a Arc<Vars>>,
     size: Size,
     scale: f32,
     now: f64,
@@ -358,6 +370,13 @@ impl WidgetCx<'_> {
     /// The tree and reflection, read only.
     pub fn context(&self) -> &Context {
         self.ctx
+    }
+
+    /// How the app runs: release, debug or editor (`Ui::mode`). A widget
+    /// can show editor handles or debug read-outs with it; the UI paints
+    /// every widget again when the mode changes.
+    pub fn mode(&self) -> crate::Mode {
+        self.ctx.mode()
     }
 
     /// An atom for a name (keep it to compare with `props_changed`).
@@ -440,9 +459,43 @@ impl WidgetCx<'_> {
         self.vars?.get(name).map(|s| s.as_str())
     }
 
+    /// True when the CSS variables at the node may differ from the ones
+    /// `stamp` remembers; `stamp` then remembers the new ones. A widget
+    /// that reads many variables keeps the parsed values and reads them
+    /// again only when this is true, not at every paint:
+    ///
+    /// ```ignore
+    /// if self.skin.is_none() || cx.vars_changed(&mut self.stamp) {
+    ///     self.skin = Some(Skin::read(cx));
+    /// }
+    /// ```
+    pub fn vars_changed(&self, stamp: &mut VarsStamp) -> bool {
+        let same = match (&stamp.0, self.vars) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            stamp.0 = self.vars.cloned();
+        }
+        !same
+    }
+
     /// A CSS variable as a color, or `fallback`.
     pub fn color_var(&self, name: &str, fallback: u32) -> u32 {
         self.var(name).and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(fallback)
+    }
+
+    /// The fonts of the UI: for a widget that places glyphs itself
+    /// ([`Painter::glyphs`]).
+    pub fn fonts(&self) -> &FontCollection {
+        self.text.fonts
+    }
+
+    /// The font the engine draws text of `style` with (its `font-family`,
+    /// weight and slant). `None`: the UI has no fonts.
+    pub fn font(&self, style: &TextStyle) -> Option<FontId> {
+        self.text.set.map(|set| crate::frame::font_for(self.text.fonts, &set, style))
     }
 
     /// Shape text with the engine's fonts. `max_width`: wrap there.
@@ -532,6 +585,7 @@ pub struct Painter<'a> {
     dl: &'a mut DisplayList,
     text: TextEnv<'a>,
     images: &'a HashMap<String, Arc<Image>>,
+    vectors: &'a crate::vectors::VectorStore,
     /// Local to window coordinates, with the transforms pushed so far.
     cur: Transform,
     stack: Vec<Transform>,
@@ -647,15 +701,62 @@ impl Painter<'_> {
 
     /// Draw text shaped before ([`WidgetCx::text_layout`], [`Painter::text_layout`]).
     pub fn draw_text(&mut self, layout: &TextLayout, x: f32, y: f32, color: u32) {
+        self.glyphs(color, layout.inner.glyphs.iter().map(|g| (g.font, g.glyph, x + g.x, y + g.y, g.size)));
+    }
+
+    /// Glyphs the widget placed itself: (font, glyph, x, y, size), with
+    /// the glyph's origin on its baseline at (x, y) and `size` pixels per
+    /// em. One draw command, like a run of text. For glyphs that no text
+    /// layout gives: the parts of a stretched bracket, music, icons of a
+    /// symbol font. Every glyph the painter draws goes through here.
+    pub fn glyphs(&mut self, color: u32, glyphs: impl IntoIterator<Item = (FontId, GlyphId, f32, f32, f32)>) {
         let color = self.color(color);
-        // moved and scaled text is placed here; turned text goes through
+        // moved and scaled glyphs are placed here; turned ones go through
         // the display list's transform
         let t = if self.simple { self.cur } else { IDENTITY };
-        let glyphs = layout.inner.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: (x + g.x) * t[0] + t[4], y: (y + g.y) * t[3] + t[5], size: g.size * t[0] }).collect();
+        let glyphs = glyphs.into_iter().map(|(font, glyph, x, y, size)| GlyphInstance { font, glyph, x: x * t[0] + t[4], y: y * t[3] + t[5], size: size * t[0] }).collect();
         if self.simple {
             self.dl.glyphs(color, glyphs);
         } else {
             self.turned(|dl| dl.glyphs(color, glyphs));
+        }
+    }
+
+    /// Draw text in several colors: `runs` holds (end byte, color) in
+    /// order, each run from the end of the one before (syntax colors).
+    /// Bytes past the last run take its color. One shaping, one glyph run
+    /// per color change.
+    pub fn draw_text_runs(&mut self, layout: &TextLayout, x: f32, y: f32, runs: &[(usize, u32)]) {
+        let Some(&(_, last)) = runs.last() else { return };
+        let (mut run, mut cur, mut out) = (0, None, Vec::new());
+        for g in &layout.inner.glyphs {
+            // glyphs follow the text order, so the run only moves forward
+            // (a cluster before the current run, as a ligature may give, keeps it)
+            while run + 1 < runs.len() && runs[run].0 <= g.cluster {
+                run += 1;
+            }
+            let color = if runs[run].0 > g.cluster { runs[run].1 } else { last };
+            if let Some(c) = cur.filter(|c| *c != color) {
+                self.glyphs(c, std::mem::take(&mut out));
+            }
+            cur = Some(color);
+            out.push((g.font, g.glyph, x + g.x, y + g.y, g.size));
+        }
+        if let Some(c) = cur {
+            self.glyphs(c, out);
+        }
+    }
+
+    /// Draw an image the widget keeps itself (pixels it makes, such as a
+    /// minimap) scaled into `rect`. Keep the `Arc` between paints and make
+    /// a changed picture with `Image::next`: backends keep the upload by
+    /// the image's id and version.
+    pub fn draw_image(&mut self, image: &Arc<Image>, rect: Rect) {
+        if self.simple {
+            self.dl.image(self.map(rect), image.clone());
+        } else {
+            let img = image.clone();
+            self.turned(|dl| dl.image(rect, img));
         }
     }
 
@@ -704,6 +805,22 @@ impl Painter<'_> {
             }
             None => false,
         }
+    }
+
+    /// An SVG fitted and centered in `rect`: a name registered with
+    /// `Ui::add_svg`, or inline source (`<svg ...>`). `color` is its
+    /// `currentColor`. False: no such image, or the source is broken.
+    /// A skin can hand a widget its icons this way (a CSS variable holds
+    /// the name or the source).
+    pub fn svg(&mut self, src: &str, rect: Rect, color: u32) -> bool {
+        let Ok(v) = self.vectors.get(src) else { return false };
+        let opacity = self.opacity;
+        if self.simple {
+            v.draw(self.dl, self.map(rect), color, opacity);
+        } else {
+            self.turned(|dl| v.draw(dl, rect, color, opacity));
+        }
+        true
     }
 
     /// A canvas drawing with its origin at (x, y).
@@ -1023,6 +1140,11 @@ impl NativeStore {
         self.slot(node).is_some()
     }
 
+    /// The text baseline the widget of `node` gives (`NativeWidget::baseline`).
+    pub(crate) fn baseline(&self, node: NodeId) -> Option<f32> {
+        self.slot(node)?.widget.baseline()
+    }
+
     fn take(&mut self, node: NodeId) -> Option<Box<Slot>> {
         let s = self.slots.get_mut(node.index()?)?;
         if s.as_ref().is_some_and(|s| s.id == node) { s.take() } else { None }
@@ -1031,6 +1153,12 @@ impl NativeStore {
     fn put(&mut self, slot: Box<Slot>) {
         let i = slot.id.index().expect("a live node");
         self.slots[i] = Some(slot);
+    }
+
+    /// Types were registered again (a base may have changed): find the
+    /// factories again.
+    pub(crate) fn types_changed(&mut self) {
+        self.by_type.clear();
     }
 
     /// The factory for a node type (its own or a base type's).
@@ -1101,7 +1229,7 @@ impl<'a> LayoutHook<'a> {
     fn call<R>(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, size: Size, sizer: Option<&dyn ChildSizer>, f: impl FnOnce(&mut Slot, &mut WidgetCx) -> R) -> Option<(R, Outbox)> {
         let mut slot = self.store.borrow_mut().take(node)?;
         let mut out = Outbox::default();
-        let vars = self.vars.get(node.index()?).and_then(|v| v.as_deref());
+        let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
         let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), sizer, out: &mut out };
         let r = f(&mut slot, &mut cx);
         self.store.borrow_mut().put(slot);
@@ -1185,6 +1313,7 @@ pub(crate) struct PaintHook<'a> {
     store: &'a RefCell<NativeStore>,
     fonts: &'a FontCollection,
     font_set: Option<FontSet>,
+    vectors: &'a crate::vectors::VectorStore,
     now: f64,
     focused: Option<NodeId>,
 }
@@ -1206,9 +1335,9 @@ pub(crate) struct PaintArgs<'a> {
 
 impl<'a> PaintHook<'a> {
     /// None when the UI has no native widget instances.
-    pub(crate) fn new(store: &'a RefCell<NativeStore>, fonts: &'a FontCollection, font_set: Option<FontSet>, now: f64, focused: Option<NodeId>) -> Option<PaintHook<'a>> {
+    pub(crate) fn new(store: &'a RefCell<NativeStore>, fonts: &'a FontCollection, font_set: Option<FontSet>, vectors: &'a crate::vectors::VectorStore, now: f64, focused: Option<NodeId>) -> Option<PaintHook<'a>> {
         let has = store.borrow().has_instances();
-        has.then_some(PaintHook { store, fonts, font_set, now, focused })
+        has.then_some(PaintHook { store, fonts, font_set, vectors, now, focused })
     }
 
     /// A display list is being built: a frame will be shown.
@@ -1247,7 +1376,7 @@ impl<'a> PaintHook<'a> {
                 ctx: a.ctx,
                 text,
                 style: Some(&l.style),
-                vars: a.vars.map(|v| &**v),
+                vars: a.vars,
                 size: Size::new(l.content.width, l.content.height),
                 scale: a.scale,
                 now: self.now,
@@ -1266,7 +1395,7 @@ impl<'a> PaintHook<'a> {
             // nothing shows outside the node's box
             fragment.push_clip(r, radius);
             let cur = [1.0, 0.0, 0.0, 1.0, origin.0, origin.1];
-            let mut painter = Painter { dl: fragment, text, images: a.images, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
+            let mut painter = Painter { dl: fragment, text, images: a.images, vectors: self.vectors, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
             rf_trace::zone!("native.paint");
             slot.widget.paint(&mut cx, &mut painter);
             rf_trace::counter!("native commands", painter.len());
@@ -1351,7 +1480,9 @@ impl Ui {
     /// Actions made outside `input` (by native widgets during `update`,
     /// by hover): the same ones the next `input` call would return.
     pub fn take_actions(&mut self) -> Vec<Action> {
-        std::mem::take(&mut self.input.pending)
+        let mut out = std::mem::take(&mut self.input.pending);
+        self.route_component_actions(&mut out);
+        out
     }
 
     /// Run an accessibility action on a virtual node of a native widget
@@ -1382,7 +1513,7 @@ impl Ui {
                 ctx: &self.ctx,
                 text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
                 style: l.map(|l| &l.style),
-                vars: self.frame.vars_of(node).map(|v| &**v),
+                vars: self.frame.vars_of(node),
                 size: l.map_or(Size::default(), |l| Size::new(l.content.width, l.content.height)),
                 scale: self.frame.pixel_scale,
                 now: self.now(),
@@ -1740,6 +1871,15 @@ impl Ui {
         }
     }
 
+    /// Text for the focused native widget (pasted text when no field is
+    /// edited: hook in `insert_text`).
+    pub(crate) fn native_text(&mut self, s: &str) -> Vec<Action> {
+        match self.input.focused.filter(|&f| self.native.get_mut().has(f)) {
+            Some(f) if self.native_event(f, &Event::Text(s.to_string())) == Some(Handled::Yes) => self.take_actions(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Is the focus on a native widget? Apps turn the input method on then,
     /// as they do while a text field is edited.
     pub fn native_focused(&self) -> bool {
@@ -1785,7 +1925,7 @@ impl Ui {
             ctx: &self.ctx,
             text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
             style: Some(&l.style),
-            vars: self.frame.vars_of(node).map(|v| &**v),
+            vars: self.frame.vars_of(node),
             size: Size::new(l.content.width, l.content.height),
             scale: self.frame.pixel_scale,
             now: self.now(),

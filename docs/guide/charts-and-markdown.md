@@ -168,6 +168,8 @@ For a live preview call `md.set_text(&mut ui, node, text)`: it renders at once a
 
 Headings (`#` and underlined), paragraphs, `*emphasis*`, `**strong**`, `` `code` ``, `~~strikethrough~~`, fenced and indented code blocks, block quotes, ordered and unordered lists (nested, loose and tight), task items (`- [x]`), links, autolinks (`<https://...>`), images, GFM tables with column alignment, thematic breaks, hard breaks, backslash escapes and entities. Not supported: raw HTML, reference links (`[a][ref]`), footnotes.
 
+Math (not CommonMark): `$x^2$` is a formula in the line and `$$...$$` one in display style, as TeX. They become `math` nodes of `rf-math` (class `md-math`, and `block` for a formula on its own lines): see [math.md](math.md#in-markdown). The math type and its font load with the first formula of a document.
+
 The parser can be used alone: `rf_markdown::parse(text)` gives the blocks, `rf_markdown::inline::parse(text)` the inline content, `rf_markdown::to_html(&blocks)` HTML in the form of the CommonMark spec (the tests check 121 spec examples).
 
 ### The nodes
@@ -177,21 +179,22 @@ The parser can be used alone: `rf_markdown::parse(text)` gives the blocks, `rf_m
 | `markdown` | a box (column) | the document; holds `md-chunk` boxes of up to 64 top-level blocks, so a change restyles one chunk |
 | `md-heading` | text, class `h1` ... `h6`, role `heading` | a heading |
 | `md-p` | text | a paragraph |
-| `md-span` | span, classes `b`, `i`, `code`, `del`, `link` (with `href`), `tok-kw`, `tok-str`, `tok-com`, `tok-num`, `tok-ty` | a run of inline text with one style |
+| `md-span` | span, classes `b`, `i`, `code`, `del`, `link` (with `href`), `tok-<kind>` (`tok-keyword`, `tok-string`, `tok-comment`, ...) | a run of inline text with one style |
 | `md-code`, `md-code-text` | box, text (`white-space: pre`) | a code block |
 | `md-quote`, `md-quote-bar`, `md-quote-body` | boxes | a block quote |
 | `md-list` (class `loose`), `md-item`, `md-marker`, `md-task` (class `done`), `md-item-body` | boxes and text | lists |
 | `md-table`, `md-cell` (classes `th`, `odd`) | a grid of text | a table |
 | `md-hr` | box | a thematic break |
+| `math.md-math` | a formula (`rf-math`), in the text or as a block (class `block`) | `$...$` and `$$...$$` |
 | `md-image` | image, in the text | an image. With an asset source its `src` is the asset path (or the URL) and the node loads it like any `image`. Without one the file on disk is decoded on a worker (`ui.load_image_file_async`) and a 1x1 placeholder shows until then |
 
 ### Looks
 
-`rf_markdown::STYLE` uses theme variables with fallbacks: `--md-fg`, `--md-heading`, `--md-em`, `--md-muted`, `--md-link`, `--md-code-fg`, `--md-code-bg`, `--md-line`, `--md-quote`, `--md-table-head`, `--md-table-odd`, `--md-accent`, and `--md-tok-kw`, `--md-tok-str`, `--md-tok-com`, `--md-tok-num`, `--md-tok-ty` for code. They fall back to the usual theme names (`--fg`, `--muted`, `--accent`, `--line`, `--field`, `--header`). Sans text has no italic face yet, so give `--md-em` a color that stands out. Strikethrough is shown muted (there is no `text-decoration` yet).
+`rf_markdown::STYLE` uses theme variables with fallbacks: `--md-fg`, `--md-heading`, `--md-em`, `--md-muted`, `--md-link`, `--md-code-fg`, `--md-code-bg`, `--md-line`, `--md-quote`, `--md-table-head`, `--md-table-odd`, `--md-accent`, and for code the code editor's variables (`--code-keyword`, `--code-string`, `--code-comment`, ...; see [the code editor](code-editor.md#themes)). They fall back to the usual theme names (`--fg`, `--muted`, `--accent`, `--line`, `--field`, `--header`). Sans text has no italic face yet, so give `--md-em` a color that stands out. Strikethrough is shown muted (there is no `text-decoration` yet).
 
 ### Code colors
 
-Code blocks are colored by a `Highlighter`: it returns byte ranges with a class, and the view makes them `md-span.tok-<class>`. `rf_markdown::Simple` (the default) knows comments, strings, numbers, keywords and type names of Rust, C and C++, JavaScript and TypeScript, Python, shell, TOML and CSS. Use `md.set_highlighter(rf_markdown::Plain)` for no colors, or your own type.
+Code blocks are colored by a `Highlighter`: it returns byte ranges with a class, and the view makes them `md-span.tok-<class>`. `rf_markdown::Simple` (the default) uses the code editor's highlighter (`rf-syntax`): the fence's language by name or file extension, with the grammars of Rust, C and C++, JSON, CSS, XML/RFML/HTML, Markdown, GLSL/HLSL/WGSL, Python and JavaScript/TypeScript, and any grammar you add with `rf_syntax::register`. Use `md.set_highlighter(rf_markdown::Plain)` for no colors, or your own type.
 
 ### Limits
 

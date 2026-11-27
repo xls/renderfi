@@ -1,0 +1,102 @@
+/* The look of the inspector. Colors come from the theme's variables (the
+   rf-widgets ones), with fallbacks for a dark page. */
+
+/* Over the app the inspector is the root of a UI of its own: it covers
+   the right side of the window and the app beside it keeps working. */
+.ins-overlay { width: 100%; height: 100%; flex-direction: row; justify-content: flex-end }
+.ins-overlay > .ins-window { flex-grow: 0; width: 420; max-width: 60%; border-width: 1; border-color: var(--line, #3a3d44); box-shadow: -8 0 32 rgba(0, 0, 0, 0.45) }
+.ins-docked { flex-grow: 1; flex-direction: column; min-height: 0; min-width: 0 }
+/* in its own window: the whole window, no frame */
+.ins-overlay.ins-own > .ins-window { flex-grow: 1; width: auto; max-width: 100%; border-width: 0; box-shadow: none }
+
+.ins-window { flex-grow: 1; min-height: 0; min-width: 0; flex-direction: column; overflow: hidden; background-color: var(--panel, #26282d); color: var(--fg, #d8dbe0); font-size: 12 }
+
+.ins-bar { flex-direction: row; align-items: center; flex-shrink: 0; gap: 6; height: 34; padding: 0 8; background-color: var(--header, #2f3238) }
+.ins-title { font-size: 13; font-weight: bold; margin: 0 4 0 2; flex-shrink: 0 }
+/* what is selected: it takes the room that is left, and is cut there */
+.ins-crumb-box { flex-direction: row; align-items: center; flex-grow: 1; flex-basis: 0; min-width: 0; height: 22; overflow: hidden }
+.ins-crumb { color: var(--muted, #9aa0aa); font-family: mono; font-size: 11; white-space: nowrap; flex-shrink: 0 }
+.ins-grow { flex-grow: 1 }
+.ins-btn { height: 22; padding: 0 8; flex-shrink: 0; justify-content: center; align-items: center; border-radius: 5; background-color: var(--button, #383b42); cursor: pointer; white-space: nowrap }
+.ins-btn:hover { background-color: var(--button-hover, #454953) }
+.ins-btn:active { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
+.ins-btn.on { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
+.ins-pick { width: 26; padding: 0 }
+.ins-pick > svg { width: 14; height: 14 }
+/* a panel of the app cannot be docked again */
+.ins-docked .ins-dock { display: none }
+.ins-close { width: 22; padding: 0; font-size: 16; background-color: rgba(0, 0, 0, 0) }
+.ins-rule-line { height: 1; flex-shrink: 0; background-color: var(--line, #3a3d44) }
+
+/* the element tree */
+.ins-tree { flex-direction: column; flex-grow: 2; flex-basis: 0; min-height: 80; overflow: scroll; padding: 4 0; font-family: mono; font-size: 11 }
+.ins-row { flex-direction: row; align-items: center; flex-shrink: 0; height: 18; white-space: nowrap; cursor: default }
+.ins-row:hover { background-color: var(--button, #383b42) }
+.ins-row.sel { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
+.ins-arrow { width: 14; height: 18; flex-shrink: 0; justify-content: center; align-items: center }
+.ins-arrow > svg { width: 8; height: 8 }
+.ins-tag { color: #e0a3c1; flex-shrink: 0 }
+.ins-id { color: #f3b86b; flex-shrink: 0 }
+.ins-class { color: #8fc7ff; flex-shrink: 0 }
+.ins-snip { color: var(--muted, #9aa0aa); margin: 0 0 0 5; flex-shrink: 0 }
+.ins-row.sel > text { color: var(--accent-fg, #ffffff) }
+.ins-more { color: var(--muted, #9aa0aa); height: 18; flex-shrink: 0 }
+
+/* the tabs */
+.ins-tabs { flex-direction: row; flex-shrink: 0; height: 26; padding: 0 4; gap: 2; align-items: center; background-color: var(--header, #2f3238) }
+.ins-tab { height: 20; padding: 0 8; border-radius: 4; justify-content: center; align-items: center; color: var(--muted, #9aa0aa); cursor: pointer; white-space: nowrap }
+.ins-tab:hover { color: var(--fg, #d8dbe0) }
+.ins-tab.on { background-color: var(--button, #383b42); color: var(--fg, #d8dbe0) }
+.ins-panel { flex-direction: column; flex-grow: 3; flex-basis: 0; min-height: 80; overflow: scroll; padding: 6 0 }
+.ins-empty { color: var(--muted, #9aa0aa); padding: 8 10 }
+.ins-head { color: var(--muted, #9aa0aa); padding: 6 10 2 10; font-size: 11; flex-shrink: 0 }
+
+/* styles: one block per rule */
+.ins-rule { flex-direction: column; flex-shrink: 0; padding: 4 10 6 10; font-family: mono; font-size: 11 }
+.ins-rule-head { flex-direction: row; align-items: center; height: 18; gap: 6 }
+.ins-selector { color: #f3b86b; white-space: nowrap; flex-shrink: 1; min-width: 0; overflow: hidden }
+.ins-place { color: var(--muted, #9aa0aa); white-space: nowrap; flex-shrink: 0 }
+.ins-decl { flex-direction: row; align-items: center; height: 20; gap: 4; padding: 0 0 0 4; position: relative }
+.ins-check { width: 11; height: 11; flex-shrink: 0; border-radius: 2; border-width: 1; border-color: var(--muted, #9aa0aa); cursor: pointer }
+.ins-check.on { background-color: var(--accent, #4a8cff); border-color: var(--accent, #4a8cff) }
+.ins-prop { color: #8fc7ff; white-space: nowrap; flex-shrink: 0 }
+.ins-colon { color: var(--muted, #9aa0aa); flex-shrink: 0 }
+.ins-value { flex-grow: 1; flex-basis: 40; min-width: 30; height: 18; padding: 0 4; border-radius: 3; border-width: 1; border-color: rgba(0, 0, 0, 0); background-color: rgba(0, 0, 0, 0); color: var(--fg, #d8dbe0); font-family: mono; font-size: 11 }
+.ins-value:hover { border-color: var(--line, #3a3d44) }
+.ins-value:focus { border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21) }
+.ins-value.bad { border-color: var(--danger, #e5534b) }
+.ins-flag { color: var(--muted, #9aa0aa); white-space: nowrap; flex-shrink: 0; font-size: 10 }
+.ins-decl.over > .ins-prop { color: var(--muted, #9aa0aa) }
+.ins-decl.over > .ins-value { color: var(--muted, #9aa0aa) }
+.ins-decl.off > .ins-prop { color: var(--muted, #9aa0aa); opacity: 0.6 }
+.ins-decl.off > .ins-value { color: var(--muted, #9aa0aa); opacity: 0.6 }
+.ins-decl.edited > .ins-prop { color: #9ddc8a }
+/* an overridden value is crossed out */
+.ins-strike { position: absolute; left: 20; right: 4; top: 10; height: 1; background-color: var(--muted, #9aa0aa); pointer-events: none }
+.ins-add { height: 18; margin: 2 0 0 19; padding: 0 4; border-radius: 3; border-width: 1; border-color: rgba(0, 0, 0, 0); background-color: rgba(0, 0, 0, 0); color: var(--fg, #d8dbe0); font-family: mono; font-size: 11 }
+.ins-add:hover { border-color: var(--line, #3a3d44) }
+.ins-add:focus { border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21) }
+
+/* computed values, accessibility, properties: name and value rows */
+.ins-kv { flex-direction: row; align-items: center; flex-shrink: 0; min-height: 20; gap: 8; padding: 0 10; font-family: mono; font-size: 11 }
+.ins-kv:hover { background-color: var(--button, #383b42) }
+.ins-key { color: #8fc7ff; width: 150; flex-shrink: 0; white-space: nowrap; overflow: hidden }
+.ins-key.set { color: #9ddc8a }
+.ins-val { flex-grow: 1; flex-basis: 0; min-width: 0; white-space: nowrap; overflow: hidden }
+
+/* the box model: margin, border, padding, content */
+.ins-box { flex-direction: column; align-items: center; flex-shrink: 0; margin: 6 10; padding: 2 8; border-width: 1; border-color: rgba(0, 0, 0, 0.35); font-family: mono; font-size: 10; color: #1b1d21 }
+.ins-box-row { flex-direction: row; align-items: center; gap: 6 }
+.ins-box-name { align-self: flex-start; font-size: 9; height: 12 }
+.ins-box-num { min-width: 16; height: 14; text-align: center }
+.ins-box.margin { background-color: #f6b26b }
+.ins-box.border { background-color: #ffe599; margin: 0 }
+.ins-box.padding { background-color: #93c47d; margin: 0 }
+.ins-box.content { background-color: #6fa8dc; margin: 0; padding: 6 14; min-width: 70 }
+
+/* changes */
+.ins-diff { font-family: mono; font-size: 11; white-space: pre; padding: 0 10; flex-shrink: 0 }
+.ins-diff.add { color: #9ddc8a }
+.ins-diff.del { color: #f0908a }
+.ins-diff.note { color: var(--muted, #9aa0aa) }
+.ins-actions { flex-direction: row; gap: 6; padding: 6 10; flex-shrink: 0 }

@@ -3,6 +3,9 @@
 *.png
 !assets/**/*.png
 !tests/golden/*.png
+!crates/rf-widgets/tests/golden/*.png
 !docs/*.png
 !crates/rf-image/tests/data/*.png
 __pycache__/
+examples/swift/.build/
+/third_party/unicode/

@@ -25,6 +25,133 @@ mod cursor;
 mod markup;
 mod selector;
 
+pub use rf_util::Mode;
+
+/// A range of bytes in a source text (a file, or the text given to a parse
+/// function): `start..end`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl Span {
+    pub fn new(start: usize, end: usize) -> Span {
+        Span { start: start as u32, end: end as u32 }
+    }
+
+    pub fn range(self) -> std::ops::Range<usize> {
+        self.start as usize..self.end as usize
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.end <= self.start
+    }
+}
+
+/// What a parse keeps besides the content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParseOptions {
+    /// Keep the byte spans of elements, attributes, rules and declarations
+    /// ([`Document::spans`], [`Stylesheet::spans`]). Tools that show
+    /// "theme.css:42" or write changes back into files need them. Off by
+    /// default: nothing is stored.
+    pub spans: bool,
+}
+
+/// Where one attribute is in the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AttrSpan {
+    /// From the name to the end of the value (the closing quote or brace).
+    pub attr: Span,
+    /// The value without its quotes or braces (empty for a flag).
+    pub value: Span,
+}
+
+/// Where one markup node is in the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NodeSpan {
+    /// The whole node: from `<` of the start tag to `>` of the end tag (or
+    /// of `/>`); for text, the text run.
+    pub node: Span,
+    /// The start tag, `<` to `>`. Empty for text.
+    pub open: Span,
+    /// Index of the node's first attribute in [`DocSpans::attrs`].
+    pub first_attr: u32,
+}
+
+/// The spans of a [`Document`], kept beside it ([`ParseOptions::spans`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocSpans {
+    /// One per node of `Document::nodes`, same order. The bytes are those
+    /// of the node's own file (`Document::file_of`).
+    pub nodes: Vec<NodeSpan>,
+    /// The attribute spans of all nodes, node after node, in the order of
+    /// the node's `attrs`.
+    pub attrs: Vec<AttrSpan>,
+}
+
+impl DocSpans {
+    /// The spans of the attributes of node `idx`.
+    pub fn attrs_of(&self, idx: usize) -> &[AttrSpan] {
+        let Some(n) = self.nodes.get(idx) else { return &[] };
+        let end = self.nodes.get(idx + 1).map_or(self.attrs.len(), |n| n.first_attr as usize);
+        self.attrs.get(n.first_attr as usize..end).unwrap_or(&[])
+    }
+}
+
+/// Where one declaration is in the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeclSpan {
+    /// From the name through the `;` (when there is one).
+    pub decl: Span,
+    /// The value, trimmed, without `!important`.
+    pub value: Span,
+}
+
+/// Where one rule is in the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RuleSpan {
+    /// From the selectors through the closing `}`.
+    pub rule: Span,
+    /// The selector list, trimmed.
+    pub selectors: Span,
+    /// Between `{` and `}`.
+    pub block: Span,
+    /// Index of the rule's first declaration in [`SheetSpans::decls`].
+    pub first_decl: u32,
+}
+
+/// The spans of a [`Stylesheet`], kept beside it ([`ParseOptions::spans`]),
+/// and the files its rules came from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SheetSpans {
+    /// One per rule of `Stylesheet::rules`, same order. The bytes are those
+    /// of the rule's own file ([`SheetSpans::file_of`]).
+    pub rules: Vec<RuleSpan>,
+    /// The declaration spans of all rules, rule after rule.
+    pub decls: Vec<DeclSpan>,
+    /// Which file rules came from, when a sheet was put together from
+    /// files: (first rule index, file path), sorted by index.
+    pub files: Vec<(u32, String)>,
+}
+
+impl SheetSpans {
+    /// The spans of the declarations of rule `idx`.
+    pub fn decls_of(&self, idx: usize) -> &[DeclSpan] {
+        let Some(r) = self.rules.get(idx) else { return &[] };
+        let end = self.rules.get(idx + 1).map_or(self.decls.len(), |r| r.first_decl as usize);
+        self.decls.get(r.first_decl as usize..end).unwrap_or(&[])
+    }
+
+    /// The file rule `idx` came from. `None`: no file (text given in code,
+    /// a `<style>` block of markup given in code).
+    pub fn file_of(&self, idx: usize) -> Option<&str> {
+        let i = self.files.partition_point(|(start, _)| *start as usize <= idx);
+        i.checked_sub(1).map(|i| self.files[i].1.as_str()).filter(|f| !f.is_empty())
+    }
+}
+
 /// 1-based line and column of a source position.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pos {
@@ -99,6 +226,36 @@ pub struct Document {
     /// Which file nodes came from, when files were put together (`<include>`):
     /// (first node index, file path), sorted by index. Empty for one source.
     pub files: Vec<(usize, String)>,
+    /// Byte spans of the nodes and attributes ([`ParseOptions::spans`]).
+    pub spans: Option<Box<DocSpans>>,
+    /// `<style scoped>` blocks: (index in `stylesheets`, the `<component>`
+    /// element it is in). Only a component's own nodes take these rules.
+    pub scoped: Vec<(usize, usize)>,
+    /// `<link rel="component" href="...">` elements, in document order.
+    pub component_links: Vec<ComponentLink>,
+}
+
+/// `<link rel="component" href="card.rfml"/>`: a file of components to load.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ComponentLink {
+    pub href: String,
+    /// `name="card"`: the component the file defines, so markup can use it
+    /// before a file from the network arrives. Default: the file name
+    /// without its extension (`card` for `ui/card.rfml`).
+    pub name: Option<String>,
+    pub pos: Pos,
+}
+
+impl ComponentLink {
+    /// The component name: `name`, else the file name without its extension.
+    pub fn component_name(&self) -> String {
+        if let Some(n) = &self.name {
+            return n.clone();
+        }
+        let file = self.href.rsplit('/').next().unwrap_or(&self.href);
+        let file = file.split(['?', '#']).next().unwrap_or(file);
+        file.split('.').next().unwrap_or(file).to_ascii_lowercase()
+    }
 }
 
 impl MarkupNode {
@@ -146,7 +303,12 @@ impl Document {
 /// whitespace runs become one space, whitespace-only text is dropped, and
 /// text at the start/end of a parent is trimmed.
 pub fn parse_document(src: &str) -> Result<Document, Vec<Diagnostic>> {
-    markup::parse(src)
+    markup::parse(src, ParseOptions::default())
+}
+
+/// [`parse_document`] with options (byte spans).
+pub fn parse_document_with(src: &str, options: ParseOptions) -> Result<Document, Vec<Diagnostic>> {
+    markup::parse(src, options)
 }
 
 // ---- CSS ---------------------------------------------------------------------
@@ -174,6 +336,8 @@ pub enum PseudoClass {
     Hover,
     Active,
     Focus,
+    /// `:focus-visible`: the focus came from the keyboard or from code, or the node takes text.
+    FocusVisible,
     Disabled,
     Checked,
     /// `:drop-target`: a drag from another app or window is over the node, and it takes the drop.
@@ -207,6 +371,13 @@ pub struct Compound {
     pub classes: Vec<String>,
     pub pseudo: Vec<PseudoClass>,
     pub attrs: Vec<AttrMatch>,
+    /// `:host` or `:host(...)`: in a component's scoped style, the
+    /// component node itself (the other conditions are those of the
+    /// argument). Matches nothing in other sheets.
+    pub host: bool,
+    /// `::part(name)`: a node inside a component that has `part="name"`.
+    /// The rest of the compound must match the component node.
+    pub part: Option<String>,
 }
 
 /// A complex selector. `parts[0]` is the leftmost compound; `combinators[i]`
@@ -226,6 +397,10 @@ pub struct MediaQuery {
     pub max_width: Option<f32>,
     pub min_height: Option<f32>,
     pub max_height: Option<f32>,
+    /// `(renderfi-mode: release|debug|editor)`: the rules hold only when
+    /// the app's mode fits ([`Mode::fits`]). The viewport does not matter
+    /// for it: [`StyleIndex::for_mode`] leaves the other rules out.
+    pub mode: Option<Mode>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -242,10 +417,51 @@ pub struct Stylesheet {
     pub rules: Vec<Rule>,
     /// `@keyframes` blocks, in source order.
     pub keyframes: Vec<Keyframes>,
+    /// 0 for a normal sheet. Else the rules apply only inside components
+    /// whose scope number this is (`Element::type_scope` of the component
+    /// node, renderfi uses its type id): `<style scoped>`.
+    pub scope: u32,
     /// `@import "file.css";` at the top, in order. The parser only records
     /// them; the engine loads the files (their rules come before `rules`).
     /// A markup `<link rel="stylesheet" href="...">` is a sheet with one import.
     pub imports: Vec<Import>,
+    /// Byte spans of the rules and declarations ([`ParseOptions::spans`]),
+    /// and the files the rules came from.
+    pub spans: Option<Box<SheetSpans>>,
+}
+
+impl Stylesheet {
+    /// Add the rules and keyframes of `part` after this sheet's own. The
+    /// spans follow when either sheet has them; then `file` is noted as
+    /// the file of the added rules (`part`'s own file notes win).
+    pub fn append(&mut self, part: &Stylesheet, file: Option<&str>) {
+        if self.spans.is_some() || part.spans.is_some() {
+            let own_rules = self.rules.len();
+            let spans = self.spans.get_or_insert_default();
+            // (rules of a sheet without spans get empty ones)
+            let first_decl = spans.decls.len() as u32;
+            spans.rules.resize(own_rules, RuleSpan { first_decl, ..RuleSpan::default() });
+            let base = own_rules as u32;
+            let add_file = |spans: &mut SheetSpans, at: u32, name: &str| {
+                if spans.files.last().map_or("", |f| f.1.as_str()) != name {
+                    spans.files.push((at, name.to_string()));
+                }
+            };
+            add_file(spans, base, file.unwrap_or(""));
+            match &part.spans {
+                Some(p) => {
+                    spans.rules.extend(p.rules.iter().map(|r| RuleSpan { first_decl: r.first_decl + first_decl, ..*r }));
+                    spans.decls.extend_from_slice(&p.decls);
+                    for (at, name) in &p.files {
+                        add_file(spans, base + at, if name.is_empty() { file.unwrap_or("") } else { name });
+                    }
+                }
+                None => spans.rules.resize(own_rules + part.rules.len(), RuleSpan { first_decl, ..RuleSpan::default() }),
+            }
+        }
+        self.rules.extend(part.rules.iter().cloned());
+        self.keyframes.extend(part.keyframes.iter().cloned());
+    }
 }
 
 /// A stylesheet file to load: from `@import` or `<link rel="stylesheet">`.
@@ -278,13 +494,34 @@ pub fn parse_stylesheet(src: &str) -> Result<Stylesheet, Vec<Diagnostic>> {
 /// with the diagnostics (useful for live reload: keep styling while the user
 /// fixes an error).
 pub fn parse_stylesheet_partial(src: &str) -> (Stylesheet, Vec<Diagnostic>) {
-    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 })
+    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 }, None)
+}
+
+/// [`parse_stylesheet_partial`] with options (byte spans).
+pub fn parse_stylesheet_with(src: &str, options: ParseOptions) -> (Stylesheet, Vec<Diagnostic>) {
+    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 }, options.spans.then_some(0))
 }
 
 /// Parse inline declarations: `"width: 10; color: red"` (the `style` attribute).
 pub fn parse_declarations(src: &str) -> Result<Vec<Declaration>, Vec<Diagnostic>> {
     let (decls, diags) = css::parse_declarations_at(src, Pos { line: 1, col: 1 });
     if diags.is_empty() { Ok(decls) } else { Err(diags) }
+}
+
+/// Parse an `@media` condition, the text between `@media` and `{`:
+/// `"(min-width: 600px) and (renderfi-mode: debug)"`.
+pub fn parse_media_query(src: &str) -> Result<MediaQuery, Diagnostic> {
+    css::parse_media(src, Pos { line: 1, col: 1 })
+}
+
+/// The condition as CSS text: `(min-width: 600px) and (renderfi-mode: debug)`.
+impl fmt::Display for MediaQuery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let px = |name: &str, v: Option<f32>| v.map(|v| format!("({name}: {v}px)"));
+        let parts = [px("min-width", self.min_width), px("max-width", self.max_width), px("min-height", self.min_height), px("max-height", self.max_height), self.mode.map(|m| format!("(renderfi-mode: {})", m.name()))];
+        let parts: Vec<String> = parts.into_iter().flatten().collect();
+        f.write_str(&parts.join(" and "))
+    }
 }
 
 /// Parse a single selector list: `"box.a > text, #b"`.
@@ -309,6 +546,8 @@ pub mod state {
     /// Set for both `invalid` and `user-invalid` validity.
     pub const INVALID: u32 = 256;
     pub const USER_INVALID: u32 = 512;
+    /// `:focus-visible`.
+    pub const FOCUS_VISIBLE: u32 = 1024;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
@@ -327,11 +566,40 @@ pub trait Element: Copy {
     fn sibling_position(&self) -> (usize, usize);
     /// `state::*` bits.
     fn state(&self) -> u32;
+    /// The component node whose inside (its template) this element belongs
+    /// to; None for the elements of a document (also for the children a
+    /// document puts in a component's slots). Default: None.
+    fn host(&self) -> Option<Self> {
+        None
+    }
+    /// The scope number a component node gives its inside: what
+    /// `Stylesheet::scope` names. 0 for elements that are not components
+    /// (renderfi uses the type id, as only component types have scoped
+    /// sheets). Default: 0.
+    fn type_scope(&self) -> u32 {
+        0
+    }
+    /// The scope the element is in: its host's scope, 0 in a document.
+    fn scope(&self) -> u32 {
+        self.host().map_or(0, |h| h.type_scope())
+    }
 }
 
-/// Match right to left; descendant combinators try every ancestor.
+/// Match right to left; descendant combinators try every ancestor. This
+/// ignores component scopes: it finds nodes inside components too (for
+/// tests and tools). The cascade uses the scoped rules of
+/// [`matches_in_scope`].
 pub fn matches<E: Element>(selector: &Selector, element: E) -> bool {
-    selector::matches(selector, element)
+    selector::matches(selector, element, None)
+}
+
+/// Match as a rule of a sheet with scope `scope` does (see
+/// `Stylesheet::scope`): a normal sheet (0) sees the elements of the
+/// document, not the inside of components; a scoped sheet sees the inside
+/// of its component, and the component node only through `:host`.
+/// `::part(name)` reaches into a component from the scope the component is in.
+pub fn matches_in_scope<E: Element>(selector: &Selector, element: E, scope: u32) -> bool {
+    selector::matches(selector, element, Some(scope))
 }
 
 /// Custom properties (`--name`) in effect for an element (inherited from its parent).
@@ -352,10 +620,34 @@ pub struct StyleIndex {
     inner: cascade::Index,
 }
 
+/// One rule that matches an element ([`StyleIndex::matched_rules`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MatchedRule {
+    /// Index of the rule's sheet in the list the index was made from.
+    pub sheet: u32,
+    /// Index of the rule in `Stylesheet::rules` of that sheet.
+    pub rule: u32,
+}
+
 impl StyleIndex {
-    /// Index `sheets` (order matters: later sheets win ties).
+    /// Index `sheets` (order matters: later sheets win ties) for release
+    /// mode: see [`StyleIndex::for_mode`].
     pub fn new(sheets: &[Stylesheet]) -> StyleIndex {
-        StyleIndex { inner: cascade::Index::new(sheets) }
+        StyleIndex::for_mode(sheets, Mode::Release)
+    }
+
+    /// Index `sheets` for an app in `mode`: rules inside `@media
+    /// (renderfi-mode: ...)` blocks that do not fit the mode are left out
+    /// here, so they cost nothing afterwards.
+    pub fn for_mode(sheets: &[Stylesheet], mode: Mode) -> StyleIndex {
+        StyleIndex { inner: cascade::Index::new(sheets, mode) }
+    }
+
+    /// The rules that match `element` in a `viewport`, in cascade order
+    /// (lowest first: by specificity, then source order). For tools; the
+    /// cascade itself does not use it.
+    pub fn matched_rules<E: Element>(&self, element: E, viewport: (f32, f32)) -> Vec<MatchedRule> {
+        self.inner.matched_rules(element, viewport)
     }
     /// True if a change of the `bits` states (`state::*`) of `element` can
     /// change any style. Lets a state change restyle only what it can affect

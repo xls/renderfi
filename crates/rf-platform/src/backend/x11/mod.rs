@@ -175,6 +175,10 @@ struct XWin {
     grab: bool,
     /// The last `accept_drop`: format and action.
     accept: Option<(String, DragAction)>,
+    resizable: bool,
+    visible: bool,
+    /// Asked for with `set_fullscreen` (the window manager does it).
+    fullscreen: bool,
 }
 
 struct Conn {
@@ -717,12 +721,16 @@ impl Conn {
             (self.x.XSetClassHint)(self.display, window, &mut class);
             let mut delete = self.wm_delete_window;
             (self.x.XSetWMProtocols)(self.display, window, &mut delete, 1);
-            if !desc.resizable || placed.is_some() {
+            if !desc.resizable || placed.is_some() || desc.min_size.is_some() {
                 let mut hints = XSizeHints::default();
                 if !desc.resizable {
                     let (w, h) = (px.0 as c_int, px.1 as c_int);
                     hints.flags |= P_MIN_SIZE | P_MAX_SIZE;
                     (hints.min_width, hints.min_height, hints.max_width, hints.max_height) = (w, h, w, h);
+                } else if let Some((w, h)) = desc.min_size {
+                    let (w, h) = crate::physical_size(w, h, self.scale);
+                    hints.flags |= P_MIN_SIZE;
+                    (hints.min_width, hints.min_height) = (w as c_int, h as c_int);
                 }
                 if let Some((x, y)) = placed {
                     // the user's place, for the window itself (not its frame):
@@ -740,6 +748,12 @@ impl Conn {
                 (self.x.XChangeProperty)(self.display, window, transient, XA_WINDOW, 32, PROP_MODE_REPLACE, (&p as *const c_long).cast(), 1);
             } else {
                 self.set_dnd_aware(window);
+            }
+            if !desc.decorations && at.is_none() {
+                // _MOTIF_WM_HINTS: flags = decorations, decorations = none
+                let hints: [c_long; 5] = [2, 0, 0, 0, 0];
+                let motif = self.atom("_MOTIF_WM_HINTS");
+                (self.x.XChangeProperty)(self.display, window, motif, motif, 32, PROP_MODE_REPLACE, hints.as_ptr().cast(), 5);
             }
             let gc = (self.x.XCreateGC)(self.display, window, 0, ptr::null_mut());
             let xim = SharedPreedit::default();
@@ -764,6 +778,9 @@ impl Conn {
                 popup_parent: desc.popup.map(|p| p.parent),
                 grab: desc.popup.is_some_and(|p| p.grab),
                 accept: None,
+                resizable: desc.resizable,
+                visible: true,
+                fullscreen: false,
             });
             if desc.popup.is_some_and(|p| p.grab) {
                 self.grab_popup(window);
@@ -772,6 +789,21 @@ impl Conn {
         let (width, height) = (logical_size(px.0, self.scale), logical_size(px.1, self.scale));
         self.events.push(Event::Resized { window: id, width, height, scale: self.scale });
         Ok(())
+    }
+
+    /// An EWMH request to the window manager about `window`
+    /// (`_NET_WM_STATE`, `_NET_ACTIVE_WINDOW`).
+    fn wm_request(&self, window: XID, message: &str, data: [c_long; 5]) {
+        let mut ev = XEvent { pad: [0; 24] };
+        ev.client = XClientMessageEvent {
+            any: XAnyEvent { type_: CLIENT_MESSAGE, serial: 0, send_event: 1, display: self.display, window },
+            message_type: self.atom(message),
+            format: 32,
+            data,
+        };
+        // SAFETY: open display, a complete event, the root window.
+        unsafe { (self.x.XSendEvent)(self.display, self.root, 0, SUBSTRUCTURE_NOTIFY_MASK | SUBSTRUCTURE_REDIRECT_MASK, &mut ev) };
+        self.flush();
     }
 
     fn set_title(&self, window: XID, title: &CStr) {
@@ -1107,6 +1139,88 @@ impl WindowImpl for X11Window {
             conn.set_title(conn.windows[i].window, &cstring(title));
             conn.flush();
         }
+    }
+
+    fn set_size(&mut self, width: u32, height: u32) {
+        let conn = self.conn.borrow();
+        if let Some(i) = conn.win_index(self.id) {
+            let px = crate::physical_size(width, height, conn.scale);
+            // SAFETY: open display, live window. The size comes back as ConfigureNotify.
+            unsafe { (conn.x.XResizeWindow)(conn.display, conn.windows[i].window, px.0, px.1) };
+            conn.flush();
+        }
+    }
+
+    fn set_min_size(&mut self, size: Option<(u32, u32)>) {
+        let conn = self.conn.borrow();
+        let Some(i) = conn.win_index(self.id).filter(|i| conn.windows[*i].resizable) else { return };
+        let mut hints = XSizeHints::default();
+        if let Some((w, h)) = size {
+            let (w, h) = crate::physical_size(w, h, conn.scale);
+            hints.flags = P_MIN_SIZE;
+            (hints.min_width, hints.min_height) = (w as c_int, h as c_int);
+        }
+        // SAFETY: open display, live window, the hints live across the call.
+        unsafe { (conn.x.XSetWMNormalHints)(conn.display, conn.windows[i].window, &mut hints) };
+        conn.flush();
+    }
+
+    fn set_position(&mut self, x: i32, y: i32) {
+        let conn = self.conn.borrow();
+        if let Some(i) = conn.win_index(self.id) {
+            // SAFETY: open display, live window.
+            unsafe { (conn.x.XMoveWindow)(conn.display, conn.windows[i].window, x, y) };
+            conn.flush();
+        }
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        let mut conn = self.conn.borrow_mut();
+        let Some(i) = conn.win_index(self.id) else { return };
+        if conn.windows[i].visible == visible {
+            return;
+        }
+        conn.windows[i].visible = visible;
+        let window = conn.windows[i].window;
+        // SAFETY: open display, live window.
+        unsafe {
+            if visible {
+                (conn.x.XMapWindow)(conn.display, window);
+            } else {
+                (conn.x.XUnmapWindow)(conn.display, window);
+            }
+        }
+        conn.flush();
+    }
+
+    fn is_visible(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| conn.windows[i].visible)
+    }
+
+    fn focus(&mut self) {
+        let conn = self.conn.borrow();
+        if let Some(i) = conn.win_index(self.id) {
+            let window = conn.windows[i].window;
+            // SAFETY: open display, live window.
+            unsafe { (conn.x.XRaiseWindow)(conn.display, window) };
+            // source 1: a normal app; the last input time
+            conn.wm_request(window, "_NET_ACTIVE_WINDOW", [1, conn.last_time as c_long, 0, 0, 0]);
+        }
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: bool) {
+        let mut conn = self.conn.borrow_mut();
+        let Some(i) = conn.win_index(self.id) else { return };
+        conn.windows[i].fullscreen = fullscreen;
+        let state = conn.atom("_NET_WM_STATE_FULLSCREEN") as c_long;
+        // action 1 adds the state, 0 removes it; source 1: a normal app
+        conn.wm_request(conn.windows[i].window, "_NET_WM_STATE", [fullscreen as c_long, state, 0, 1, 0]);
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| conn.windows[i].fullscreen)
     }
 
     fn screen_position(&self) -> Option<(i32, i32)> {

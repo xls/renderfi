@@ -55,7 +55,7 @@ mod tests;
 // The files of examples/modeler, embedded by build.rs (rf-bundle): `static ASSETS`.
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 // endregion
-mod profiler_panel;
+mod tool_panel;
 mod views;
 
 use renderfi::{Action, Input, NodeId, Ui, Value, atoms};
@@ -112,9 +112,13 @@ fn main() {
     // the profiler: Ctrl+Shift+P shows and hides it; the View menu puts it
     // over the window, into a dock panel or into its own window
     // (RF_PROFILE=window starts there); Save and Load use the file dialogs
-    let mut profiler = rf_app::ProfilerHost::new(&mut ui).expect("profiler");
+    // the inspector: Ctrl+Shift+C picks an element, Ctrl+Shift+I shows and
+    // hides it (in debug and editor mode: RF_MODE=debug, or a debug build);
+    // `rf-inspect` and other tools reach the app through the same host
+    let mut tools = rf_app::ToolHost::new(&mut ui).expect("tools");
+    tools.set_app_name("modeler");
     if let Some(f) = &mut app.files {
-        f.profiler = Some(rf_app::ProfilerFiles::new(&mut profiler.profiler, f.parent.clone()));
+        f.profiler = Some(rf_app::ProfilerFiles::new(&mut tools.profiler, f.parent.clone()));
     }
     // RF_RECORD=file writes the input as a test script (rf-testkit replays it)
     let mut recorder = rf_testkit::Recorder::from_env();
@@ -134,13 +138,14 @@ fn main() {
             Some(Duration::from_millis(4))
         } else {
             // (the live profiler looks for new records ten times a second)
-            [tooltip, play, profiler.timeout(&ui), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
+            [tooltip, play, tools.timeout(&ui), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
         };
         let _ = dirty;
-        let events = platform.wait_events(timeout);
+        // (input sent by tools such as rf-inspect comes with the events)
+        let events = tools.events(&window, platform.wait_events(timeout));
         app.play(&mut ui, &widgets, &mut timeline, &mut scene);
         for event in events {
-            if profiler.event(&mut ui, &event) {
+            if tools.event(&mut ui, &event) {
                 continue;
             }
             // the timeline takes the wheel over it and its own actions; the
@@ -254,7 +259,7 @@ fn main() {
                 _ => Vec::new(),
             };
             for a in actions {
-                if profiler_panel::action(&mut ui, &mut dock, &mut profiler.profiler, &a) {
+                if tool_panel::PROFILER.action(&mut ui, &mut dock, &mut tools.profiler, &a) || tool_panel::INSPECTOR.action(&mut ui, &mut dock, &mut tools.inspector, &a) {
                     continue;
                 }
                 if !dock.handle(&mut ui, &a) {
@@ -277,7 +282,7 @@ fn main() {
         }
         // answers of file dialogs and notifications
         if let Some(f) = &mut app.files {
-            f.events(&mut ui, &mut dock, &mut profiler.profiler);
+            f.events(&mut ui, &mut dock, &mut tools.profiler);
         }
         // what a screen reader asked for, as if the user did it
         let mut asked = access.actions(&mut ui);
@@ -296,9 +301,10 @@ fn main() {
         // 3D views that changed (size, frame, camera) are drawn again
         let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
         // (and the profiler's own window, when it is in one)
-        let profiler_changed = profiler.frame(&mut platform, &renderer, &mut ui);
+        let profiler_changed = tools.frame(&mut platform, &renderer, &mut ui);
         // Attach into the panel, a hidden panel goes, the menu's check marks
-        profiler_panel::frame(&mut ui, &mut dock, &mut profiler.profiler);
+        tool_panel::PROFILER.frame(&mut ui, &mut dock, &mut tools.profiler);
+        tool_panel::INSPECTOR.frame(&mut ui, &mut dock, &mut tools.inspector);
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
@@ -318,7 +324,7 @@ fn main() {
         }
         force = false;
         let t = Instant::now();
-        if let Err(e) = profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
+        if let Err(e) = tools.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         if std::env::var("RF_VERBOSE").is_ok() {

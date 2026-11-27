@@ -40,8 +40,14 @@ mod guide_assets;
 #[path = "../examples/guide_composite.rs"]
 mod guide_composite;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_components.rs"]
+mod guide_components;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_code.rs"]
+mod guide_code;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_datagrid.rs"]
 mod guide_datagrid;
@@ -66,11 +72,17 @@ mod guide_overlays;
 #[path = "../examples/guide_propgrid.rs"]
 mod guide_propgrid;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_rtl.rs"]
+mod guide_rtl;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_scroll.rs"]
 mod guide_scroll;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_skins.rs"]
+mod guide_skins;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_trouble.rs"]
 mod guide_trouble;
@@ -101,8 +113,20 @@ fn example_forms() {
     guide_forms::main();
 }
 #[test]
+fn example_components() {
+    guide_components::main();
+}
+#[test]
+fn example_rtl() {
+    guide_rtl::main();
+}
+#[test]
 fn example_datagrid() {
     guide_datagrid::main();
+}
+#[test]
+fn example_code() {
+    guide_code::main();
 }
 #[test]
 fn example_dialogs() {
@@ -147,6 +171,10 @@ fn example_propgrid() {
 #[test]
 fn example_tree() {
     guide_tree::main();
+}
+#[test]
+fn example_skins() {
+    guide_skins::main();
 }
 #[test]
 fn example_trouble() {
@@ -224,6 +252,7 @@ fn app_ui() -> Ui {
     rf_widgets::nodegraph::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();
     rf_markdown::Markdown::register(&mut ui).unwrap();
+    rf_math::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
@@ -350,7 +379,7 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
     ui.set_time(0.0);
     let root = ui.add(None, "box", "").unwrap();
     ui.set_root(root).unwrap();
-    let types = ["box", "text", "input", "image", "svg", "canvas", "select", "slider", "number-field", "dock-panel", "menu-item", "splitter", "repeat"];
+    let types = ["box", "text", "input", "image", "svg", "canvas", "select", "slider", "number-field", "dock-panel", "menu-item", "splitter", "repeat", "tree-view", "time-ruler"];
     for (name, value) in decls {
         // the node types a property may belong to: take the first one that has it
         let mut result = Err(renderfi::Error::UnknownProperty);

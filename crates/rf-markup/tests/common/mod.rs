@@ -12,6 +12,10 @@ pub struct Node {
     pub parent: Option<usize>,
     pub children: Vec<usize>,
     pub state: u32,
+    /// The component node this one is inside of (scoped styles).
+    pub host: Option<usize>,
+    /// Non-zero for component nodes: the scope of their inside.
+    pub type_scope: u32,
 }
 
 #[derive(Default)]
@@ -126,5 +130,11 @@ impl Element for El<'_> {
     }
     fn state(&self) -> u32 {
         self.node().state
+    }
+    fn host(&self) -> Option<Self> {
+        self.node().host.map(|h| El { t: self.t, i: h })
+    }
+    fn type_scope(&self) -> u32 {
+        self.node().type_scope
     }
 }

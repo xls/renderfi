@@ -253,6 +253,15 @@ impl Ui {
         nodes
     }
 
+    /// The data bindings of the nodes in `nodes`: (node, property, path).
+    pub(crate) fn data_bindings_of<V>(&self, nodes: &HashMap<NodeId, V>) -> Vec<(NodeId, Atom, String)> {
+        let mut out = Vec::new();
+        for (path, list) in &self.data.bindings {
+            out.extend(list.iter().filter(|(n, _)| nodes.contains_key(n)).map(|&(n, a)| (n, a, path.clone())));
+        }
+        out
+    }
+
     /// The bindings whose data path is below `scope`: (the rest of the
     /// path, node, property). For widgets that write edits back.
     pub fn bindings_under(&self, scope: &str) -> Vec<(String, NodeId, Atom)> {

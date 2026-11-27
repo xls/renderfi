@@ -46,6 +46,13 @@ impl HandleAllocator {
             NodeId::new(i, 1)
         }
     }
+    /// True while `id` is handed out and not released (its node exists, or
+    /// its creation is still queued).
+    pub fn is_live(&self, id: NodeId) -> bool {
+        // release bumps the generation, so only a handed out id still matches
+        id.index().is_some_and(|i| self.generations.get(i).copied() == Some(id.generation()))
+    }
+
     /// Invalidate `id` and recycle its slot.
     pub fn release(&mut self, id: NodeId) {
         if let Some(i) = id.index()
@@ -82,6 +89,9 @@ pub struct Node {
     pub props: Vec<(Atom, Value)>,
     /// Dirty bits. Add bits with [`Tree::mark`], which also lists the node.
     pub dirty: u8,
+    /// The component node whose template made this node (its inside, for
+    /// scoped styles and actions); null for every other node.
+    pub host: NodeId,
 }
 
 impl Node {
@@ -153,6 +163,14 @@ impl Tree {
 
     /// Materialize a node for a reserved id.
     pub fn insert(&mut self, id: NodeId, ty: TypeId) -> Result<(), Error> {
+        self.insert_with(id, ty, Vec::new(), NodeId::NULL)
+    }
+
+    /// Materialize a node with properties already converted to their kinds
+    /// and sorted by atom (a copy of another node's `props`), made by the
+    /// template of component `host` (null: none).
+    pub fn insert_with(&mut self, id: NodeId, ty: TypeId, props: Vec<(Atom, Value)>, host: NodeId) -> Result<(), Error> {
+        debug_assert!(props.windows(2).all(|w| w[0].0 < w[1].0), "props must be sorted by atom");
         let i = id.index().ok_or(Error::InvalidHandle)?;
         if self.slots.len() <= i {
             self.slots.resize_with(i + 1, || None);
@@ -165,8 +183,9 @@ impl Tree {
             ty,
             parent: None,
             children: Vec::new(),
-            props: Vec::new(),
+            props,
             dirty: dirty::LAYOUT | dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS,
+            host,
         });
         self.changed.push(id);
         self.count += 1;

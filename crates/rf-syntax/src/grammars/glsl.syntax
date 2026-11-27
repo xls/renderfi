@@ -1,0 +1,35 @@
+name GLSL
+aliases glsl hlsl wgsl vert frag geom comp tesc tese vs fs gs cs ps fx fxh shader metal
+comment // /* */
+brackets () [] {}
+pairs () [] {} ""
+indent { ( [
+fold brackets
+keyword attribute break buffer case cbuffer centroid const continue default discard do else export flat fn for if in inout invariant layout let linear loop nointerpolation noperspective out patch precision register return sample shared smooth static struct switch tbuffer typedef uniform var varying volatile while highp mediump lowp coherent readonly writeonly restrict groupshared packoffset technique pass
+type void bool int uint float double half dword min16float min10float min16int min12int min16uint vec2 vec3 vec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 bvec2 bvec3 bvec4 dvec2 dvec3 dvec4 mat2 mat3 mat4 mat2x2 mat2x3 mat2x4 mat3x2 mat3x3 mat3x4 mat4x2 mat4x3 mat4x4 sampler1D sampler2D sampler3D samplerCube sampler2DShadow sampler2DArray image2D texture2D Texture1D Texture2D Texture3D TextureCube Texture2DArray RWTexture2D SamplerState SamplerComparisonState StructuredBuffer RWStructuredBuffer ByteAddressBuffer float2 float3 float4 float2x2 float3x3 float4x4 float3x4 float4x3 half2 half3 half4 int2 int3 int4 uint2 uint3 uint4 bool2 bool3 bool4 f32 i32 u32 f16 vec2f vec3f vec4f mat4x4f
+constant true false
+call function
+
+state main
+  //.*                          comment
+  /\*                           comment push block
+  ^\s*#\s*[a-z]+                macro push pre
+  @[A-Za-z_]\w*                 attribute
+  "(\\.|[^"\\])*"               string
+  0[xX][0-9a-fA-F]+[uU]?        number
+  ([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?[fFhHuUlL]*  number
+  gl_[A-Za-z]+                  variable
+  SV_[A-Za-z]+[0-9]*            variable
+  [A-Za-z_]\w*                  word
+  [{}()\[\]]                    punctuation
+  [;,.]                         punctuation
+  [-+*/%=<>!&|^?:~]+            operator
+
+state block comment
+  \*/                           comment pop
+  [^*]+                         comment
+
+state pre macro line
+  //.*                          comment
+  [A-Za-z_]\w*                  macro
+  [0-9]+                        number

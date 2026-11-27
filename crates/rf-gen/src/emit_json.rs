@@ -106,10 +106,11 @@ pub fn schema(spec: &Spec) -> String {
                     format!("{{\"kind\": \"callback\", \"name\": {}, \"returns\": {}, \"doc\": {}, \"params\": {}}}", q(&f.name), q(&f.ret.c()), q(&f.doc), list(params, "    "))
                 } else {
                 format!(
-                    "{{\"kind\": \"function\", \"name\": {}, \"returns\": {}, \"thread\": {}, \"doc\": {}, \"params\": {}}}",
+                    "{{\"kind\": \"function\", \"name\": {}, \"returns\": {}, \"thread\": {}, \"read\": {}, \"doc\": {}, \"params\": {}}}",
                     q(&f.name),
                     q(&f.ret.c()),
                     q(&f.thread),
+                    f.read,
                     q(&f.doc),
                     list(params, "    ")
                 )
@@ -134,12 +135,18 @@ pub fn schema(spec: &Spec) -> String {
                         )
                     })
                     .collect();
+                let events: Vec<String> = t
+                    .events
+                    .iter()
+                    .map(|e| format!("{{\"name\": {}, \"handler\": {}, \"payload\": {}, \"doc\": {}}}", q(&e.name), q(&e.handler), q(&e.payload), q(&e.doc)))
+                    .collect();
                 format!(
-                    "{{\"kind\": \"nodeType\", \"name\": {}, \"base\": {}, \"doc\": {}, \"properties\": {}}}",
+                    "{{\"kind\": \"nodeType\", \"name\": {}, \"base\": {}, \"doc\": {}, \"properties\": {}, \"events\": {}}}",
                     q(&t.name),
                     t.base.as_deref().map(q).unwrap_or("null".into()),
                     q(&t.doc),
-                    list(props, "    ")
+                    list(props, "    "),
+                    list(events, "    ")
                 )
             }
         };

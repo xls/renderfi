@@ -1,0 +1,196 @@
+//! Where a running app listens, and how tools find it.
+//!
+//! Each app that serves the protocol writes one small JSON file into the
+//! inspection folder ([`dir`]): its process id, name, mode, address and
+//! token. Tools list the folder ([`list`]). Files of apps that are gone
+//! are removed when found.
+
+use rf_util::Json;
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The address an app listens on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Address {
+    /// A Unix socket (Linux, macOS): only the user can open it.
+    Unix(PathBuf),
+    /// TCP on the loopback interface (Windows, or when asked for).
+    Tcp(SocketAddr),
+}
+
+/// One app that serves the protocol.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    pub pid: u32,
+    /// The app's name (its window title or binary name).
+    pub app: String,
+    /// `release`, `debug` or `editor`.
+    pub mode: String,
+    pub address: Address,
+    /// The secret a client sends first (`Inspector.attach`).
+    pub token: String,
+    /// The file that describes the endpoint.
+    pub file: PathBuf,
+}
+
+/// The inspection folder: the environment variable `RF_INSPECT_DIR`, else
+/// `$XDG_RUNTIME_DIR/renderfi-inspect`, else a folder for the user in the
+/// temp directory (on Windows `%LOCALAPPDATA%\renderfi\inspect`).
+pub fn dir() -> PathBuf {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if let Some(d) = var("RF_INSPECT_DIR") {
+        return d;
+    }
+    if cfg!(windows) {
+        if let Some(d) = var("LOCALAPPDATA") {
+            return d.join("renderfi").join("inspect");
+        }
+    } else if let Some(d) = var("XDG_RUNTIME_DIR") {
+        return d.join("renderfi-inspect");
+    }
+    let user = var("USER").or_else(|| var("USERNAME")).unwrap_or_else(|| "user".into());
+    std::env::temp_dir().join(format!("renderfi-inspect-{}", user.to_string_lossy()))
+}
+
+/// Make the folder, for the user only where the system can say so.
+#[cfg(feature = "agent")]
+pub(crate) fn make_dir(dir: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+impl Endpoint {
+    pub fn to_json(&self) -> Json {
+        let (transport, address) = match &self.address {
+            Address::Unix(p) => ("unix", p.display().to_string()),
+            Address::Tcp(a) => ("tcp", a.to_string()),
+        };
+        Json::obj([("pid", self.pid.into()), ("app", self.app.as_str().into()), ("mode", self.mode.as_str().into()), ("transport", transport.into()), ("address", address.into()), ("token", self.token.as_str().into())])
+    }
+
+    /// Read an endpoint file. `None` when it is not one.
+    pub fn read(file: &Path) -> Option<Endpoint> {
+        let v = Json::parse(&std::fs::read_to_string(file).ok()?).ok()?;
+        let address = match v.get("transport").as_str()? {
+            "unix" => Address::Unix(PathBuf::from(v.get("address").as_str()?)),
+            "tcp" => Address::Tcp(v.get("address").as_str()?.parse().ok()?),
+            _ => return None,
+        };
+        Some(Endpoint { pid: v.get("pid").as_u64()? as u32, app: v.get("app").as_str()?.to_string(), mode: v.get("mode").as_str().unwrap_or("").to_string(), address, token: v.get("token").as_str()?.to_string(), file: file.to_path_buf() })
+    }
+
+    /// Write the endpoint file (readable by the user only).
+    #[cfg(feature = "agent")]
+    pub(crate) fn write(&self) -> io::Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(&self.file)?.write_all(self.to_json().pretty().as_bytes())
+    }
+
+    /// Open a connection to the app.
+    pub fn open(&self) -> io::Result<Stream> {
+        match &self.address {
+            #[cfg(unix)]
+            Address::Unix(p) => std::os::unix::net::UnixStream::connect(p).map(Stream::Unix),
+            #[cfg(not(unix))]
+            Address::Unix(_) => Err(io::Error::other("Unix sockets are not available on this system")),
+            Address::Tcp(a) => TcpStream::connect_timeout(a, Duration::from_secs(2)).map(Stream::Tcp),
+        }
+    }
+}
+
+/// The apps that serve the protocol now, by process id. Files of apps that
+/// no longer answer are removed.
+pub fn list(dir: &Path) -> Vec<Endpoint> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out = Vec::new();
+    for path in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")) {
+        let Some(endpoint) = Endpoint::read(&path) else { continue };
+        if endpoint.open().is_ok() {
+            out.push(endpoint);
+        } else {
+            let _ = std::fs::remove_file(&path);
+            if let Address::Unix(socket) = &endpoint.address {
+                let _ = std::fs::remove_file(socket);
+            }
+        }
+    }
+    out.sort_by_key(|e| e.pid);
+    out
+}
+
+/// A connection: a Unix socket or a TCP socket.
+#[derive(Debug)]
+pub enum Stream {
+    #[cfg(unix)]
+    Unix(std::os::unix::net::UnixStream),
+    Tcp(TcpStream),
+}
+
+impl Stream {
+    pub fn try_clone(&self) -> io::Result<Stream> {
+        Ok(match self {
+            #[cfg(unix)]
+            Stream::Unix(s) => Stream::Unix(s.try_clone()?),
+            Stream::Tcp(s) => Stream::Tcp(s.try_clone()?),
+        })
+    }
+
+    /// How long a read waits (`None`: for ever).
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            #[cfg(unix)]
+            Stream::Unix(s) => s.set_read_timeout(timeout),
+            Stream::Tcp(s) => s.set_read_timeout(timeout),
+        }
+    }
+
+    /// Close both directions (reads and writes on all clones end).
+    pub fn shutdown(&self) {
+        let _ = match self {
+            #[cfg(unix)]
+            Stream::Unix(s) => s.shutdown(std::net::Shutdown::Both),
+            Stream::Tcp(s) => s.shutdown(std::net::Shutdown::Both),
+        };
+    }
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            #[cfg(unix)]
+            Stream::Unix(s) => s.read(buf),
+            Stream::Tcp(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            #[cfg(unix)]
+            Stream::Unix(s) => s.write(buf),
+            Stream::Tcp(s) => s.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            #[cfg(unix)]
+            Stream::Unix(s) => s.flush(),
+            Stream::Tcp(s) => s.flush(),
+        }
+    }
+}

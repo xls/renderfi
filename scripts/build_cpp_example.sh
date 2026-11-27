@@ -15,3 +15,8 @@ c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/scope.cpp \
 c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/board.cpp \
    target/release/librenderfi_c.a -lpthread -ldl -lm -o out/board_cpp
 ./out/board_cpp
+# a window with widgets and the run loop (here headless and short; run
+# ./out/window_cpp to see the window)
+c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/window.cpp \
+   target/release/librenderfi_c.a -lpthread -ldl -lm -o out/window_cpp
+RF_PLATFORM=headless RF_AUTOCLOSE_MS=200 ./out/window_cpp

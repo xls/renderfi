@@ -115,6 +115,56 @@ def draw(ctx):
     check(lib.rfSetImage(ctx, dots[0], dots[1], 2, 2, pixels, 4))
 # endregion
 
+# region: py-tree
+def query_all(ctx, selector, scope=0):
+    """The nodes that match a CSS selector, with the two-call idiom: count, then fill."""
+    p, n = rf.utf8(selector)
+    count = ctypes.c_uint32()
+    check(lib.rfQuerySelectorAll(ctx, scope, p, n, ctypes.byref(count), None))
+    nodes = (rf.RfNode * count.value)()
+    check(lib.rfQuerySelectorAll(ctx, scope, p, n, ctypes.byref(count), nodes))
+    return list(nodes[:count.value])
+
+def text_of(ctx, node):
+    p, n = ctypes.POINTER(ctypes.c_char)(), ctypes.c_size_t()
+    check(lib.rfGetText(ctx, node, ctypes.byref(p), ctypes.byref(n)))
+    return ctypes.string_at(p, n.value).decode()  # copy: valid until the next text call
+
+def read_tree(ctx):
+    check(lib.rfUpdate(ctx, 480.0, 300.0))  # boxes and computed values come from the last update
+    rows = query_all(ctx, "repeat > text")
+    box = rf.RfNodeBox()  # extensible structs are made with their sType set
+    check(lib.rfGetNodeBox(ctx, rows[0], ctypes.byref(box)))
+    parent = rf.RfNode()
+    check(lib.rfGetParent(ctx, rows[0], ctypes.byref(parent)))
+    return [text_of(ctx, r) for r in rows], box.borderBox.y, parent.value
+# endregion
+
+# region: py-life
+class Wrapper:
+    """The object a script host keeps for a node."""
+    def __init__(self, node):
+        self.node = node
+
+wrappers = {}  # user data id -> Wrapper: keeps them alive until their node is destroyed
+
+@rf.RfNodesDestroyedFn  # keep the ctypes callback object alive as long as the context
+def nodes_destroyed(user_data, nodes, count):
+    for i in range(count):
+        wrappers.pop(nodes[i].userData or 0, None)  # the node is gone: drop its wrapper
+
+def wrap(ctx, node):
+    w = Wrapper(node)
+    wrappers[id(w)] = w
+    check(lib.rfSetNodeUserData(ctx, node, id(w)))  # a pointer-sized value: here the object's id
+    return w
+
+def wrapper_of(ctx, node):
+    data = ctypes.c_void_p()
+    check(lib.rfGetNodeUserData(ctx, node, ctypes.byref(data)))
+    return wrappers.get(data.value or 0)
+# endregion
+
 # region: py-thread
 def add_from_thread(ctx, parent):
     """Another thread may call the functions marked `any` in the spec. Its changes are
@@ -131,12 +181,20 @@ def add_from_thread(ctx, parent):
     t.join()
 # endregion
 
-info = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_MAKE_API_VERSION(0, 1, 0), 1, 1)
+info = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_HEADER_VERSION, 1, 1)
 ctx = rf.RfContext()
 check(lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)))
 root, button = setup(ctx)
 draw(ctx)
 assert click(ctx, button) == ["go"], "the click made no action"
+texts, top, parent = read_tree(ctx)
+assert texts == ["main.py", "renderfi.py"] and top > 0 and parent != 0, (texts, top, parent)
+check(lib.rfSetNodesDestroyedCallback(ctx, nodes_destroyed, None))
+w = wrap(ctx, button)
+assert wrapper_of(ctx, button) is w
+check(lib.rfDestroyNode(ctx, button))
+check(lib.rfUpdate(ctx, 480.0, 300.0))  # the destroy callback runs here
+assert not wrappers, "the wrapper of the destroyed button was dropped"
 add_from_thread(ctx, root)
 
 os.makedirs(os.path.join(root_dir, "out"), exist_ok=True)

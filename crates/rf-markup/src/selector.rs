@@ -5,7 +5,7 @@ use std::fmt;
 use crate::cursor::{Cursor, diag};
 use crate::{AttrMatch, Combinator, Compound, Diagnostic, Element, Pos, PseudoClass, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-visible, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host";
 
 /// Parse a selector list. `base` is the position of the first char of `src`.
 pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>, Diagnostic> {
@@ -51,6 +51,9 @@ fn parse_complex(c: &mut Cursor) -> Result<Selector, Diagnostic> {
         let had_ws = skip_ws_comments(c)?;
         match c.peek() {
             None | Some(',') => break,
+            Some(_) if parts.last().is_some_and(|p: &Compound| p.part.is_some()) => {
+                return Err(diag(c.pos(), "::part(name) must be the end of a selector"));
+            }
             Some('>') => {
                 c.bump();
                 skip_ws_comments(c)?;
@@ -154,9 +157,19 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
                 c.bump();
                 comp.attrs.push(parse_attr(c, pos)?);
             }
+            Some(':') if c.rest().starts_with("::") => {
+                c.advance_to(c.i + 2);
+                comp.part = Some(parse_part(c, pos)?);
+            }
             Some(':') => {
                 c.bump();
-                comp.pseudo.push(parse_pseudo(c, pos)?);
+                let save = c.clone();
+                if read_ident(c).is_some_and(|n| n.eq_ignore_ascii_case("host")) {
+                    host(c, &mut comp)?;
+                } else {
+                    *c = save;
+                    comp.pseudo.push(parse_pseudo(c, pos)?);
+                }
             }
             Some('*') if any => {
                 return Err(diag(pos, "'*' must come first in a compound selector"));
@@ -164,8 +177,56 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
             _ => break,
         }
         any = true;
+        if comp.part.is_some() && matches!(c.peek(), Some('#' | '.' | '[' | ':' | '*')) {
+            return Err(diag(c.pos(), "::part(name) must be the end of a selector"));
+        }
     }
     Ok(any.then_some(comp))
+}
+
+/// `::part(name)`, after the `::`.
+fn parse_part(c: &mut Cursor, pos: Pos) -> Result<String, Diagnostic> {
+    let name = read_ident(c).unwrap_or("").to_ascii_lowercase();
+    if name != "part" || c.peek() != Some('(') {
+        return Err(diag(pos, format!("pseudo-elements like '::{name}' are not supported (only ::part(name)); use a real child element")));
+    }
+    c.bump();
+    skip_ws_comments(c)?;
+    let part = expect_ident(c, "a part name in ::part()")?.to_string();
+    skip_ws_comments(c)?;
+    if !c.eat(")") {
+        return Err(diag(c.pos(), "expected ')' to close ::part("));
+    }
+    Ok(part)
+}
+
+/// `:host` or `:host(compound)`, after the name: the argument's
+/// conditions go into `comp`.
+fn host(c: &mut Cursor, comp: &mut Compound) -> Result<(), Diagnostic> {
+    comp.host = true;
+    if c.peek() != Some('(') {
+        return Ok(());
+    }
+    c.bump();
+    skip_ws_comments(c)?;
+    let pos = c.pos();
+    let inner = parse_compound(c)?.ok_or_else(|| diag(pos, "expected a selector in :host()"))?;
+    skip_ws_comments(c)?;
+    if !c.eat(")") {
+        return Err(diag(c.pos(), "expected ')' to close :host("));
+    }
+    if inner.host || inner.part.is_some() {
+        return Err(diag(pos, ":host() takes a plain compound selector, like :host(.active)"));
+    }
+    if (inner.tag.is_some() && comp.tag.is_some()) || (inner.id.is_some() && comp.id.is_some()) {
+        return Err(diag(pos, "a compound selector can have only one tag and one #id"));
+    }
+    comp.tag = comp.tag.take().or(inner.tag);
+    comp.id = comp.id.take().or(inner.id);
+    comp.classes.extend(inner.classes);
+    comp.pseudo.extend(inner.pseudo);
+    comp.attrs.extend(inner.attrs);
+    Ok(())
 }
 
 /// Ids in markup may start with a digit (`id="1"`), but CSS would need an
@@ -249,6 +310,7 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "hover" => PseudoClass::Hover,
         "active" => PseudoClass::Active,
         "focus" => PseudoClass::Focus,
+        "focus-visible" => PseudoClass::FocusVisible,
         "disabled" => PseudoClass::Disabled,
         "checked" => PseudoClass::Checked,
         "drop-target" => PseudoClass::DropTarget,
@@ -275,9 +337,9 @@ fn specificity(parts: &[Compound]) -> (u16, u16, u16) {
     let mut s = (0u16, 0u16, 0u16);
     for p in parts {
         s.0 = s.0.saturating_add(p.id.is_some() as u16);
-        let b = p.classes.len() + p.attrs.len() + p.pseudo.len();
+        let b = p.classes.len() + p.attrs.len() + p.pseudo.len() + p.host as usize;
         s.1 = s.1.saturating_add(b.min(u16::MAX as usize) as u16);
-        s.2 = s.2.saturating_add(p.tag.is_some() as u16);
+        s.2 = s.2.saturating_add(p.tag.is_some() as u16 + p.part.is_some() as u16);
     }
     s
 }
@@ -290,6 +352,7 @@ impl fmt::Display for PseudoClass {
             PseudoClass::Hover => ":hover",
             PseudoClass::Active => ":active",
             PseudoClass::Focus => ":focus",
+            PseudoClass::FocusVisible => ":focus-visible",
             PseudoClass::Disabled => ":disabled",
             PseudoClass::Checked => ":checked",
             PseudoClass::DropTarget => ":drop-target",
@@ -306,7 +369,7 @@ impl fmt::Display for PseudoClass {
 
 impl fmt::Display for Compound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let empty = self.id.is_none() && self.classes.is_empty() && self.pseudo.is_empty() && self.attrs.is_empty();
+        let empty = self.id.is_none() && self.classes.is_empty() && self.pseudo.is_empty() && self.attrs.is_empty() && !self.host;
         match &self.tag {
             Some(t) => f.write_str(t)?,
             None if empty => f.write_str("*")?,
@@ -326,6 +389,12 @@ impl fmt::Display for Compound {
         }
         for p in &self.pseudo {
             write!(f, "{p}")?;
+        }
+        if self.host {
+            f.write_str(":host")?;
+        }
+        if let Some(part) = &self.part {
+            write!(f, "::part({part})")?;
         }
         Ok(())
     }
@@ -348,35 +417,75 @@ impl fmt::Display for Selector {
 
 // ---- matching ------------------------------------------------------------------
 
-pub(crate) fn matches<E: Element>(sel: &Selector, el: E) -> bool {
-    match sel.parts.len() {
-        0 => false,
-        n => match_from(sel, n - 1, el),
+pub(crate) fn matches<E: Element>(sel: &Selector, el: E, scope: Option<u32>) -> bool {
+    let Some(last) = sel.parts.last() else { return false };
+    let n = sel.parts.len() - 1;
+    match &last.part {
+        // `x::part(name)`: `el` is the part, the compound matches its component
+        Some(name) => {
+            if !el.attr("part").is_some_and(|p| p.split_ascii_whitespace().any(|x| x == name)) {
+                return false;
+            }
+            match el.host() {
+                Some(host) if scope.is_none_or(|s| host.scope() == s) => match_from(sel, n, host, scope),
+                _ => false,
+            }
+        }
+        None => match_from(sel, n, el, scope),
     }
 }
 
 /// Match `parts[..=idx]` with `parts[idx]` on `el`, walking right to left.
-/// Descendant combinators backtrack over every ancestor.
-fn match_from<E: Element>(sel: &Selector, idx: usize, el: E) -> bool {
-    if !compound_matches(&sel.parts[idx], el) {
+/// Descendant combinators backtrack over every ancestor. With a scope,
+/// only elements of that scope take part, and the walk ends at the
+/// component node (which only `:host` matches).
+fn match_from<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>) -> bool {
+    let c = &sel.parts[idx];
+    if c.host {
+        let ok = match scope {
+            Some(s) => s != 0 && el.type_scope() == s,
+            None => el.type_scope() != 0,
+        };
+        // for its scoped rules, nothing is outside a component node
+        return ok && idx == 0 && compound_matches(c, el);
+    }
+    if scope.is_some_and(|s| el.scope() != s) || !compound_matches(c, el) {
         return false;
     }
     if idx == 0 {
         return true;
     }
     match sel.combinators[idx - 1] {
-        Combinator::Child => el.parent().is_some_and(|p| match_from(sel, idx - 1, p)),
+        Combinator::Child => parent_in(el, scope).is_some_and(|p| match_from(sel, idx - 1, p, scope)),
         Combinator::Descendant => {
-            let mut cur = el.parent();
+            let mut cur = parent_in(el, scope);
             while let Some(a) = cur {
-                if match_from(sel, idx - 1, a) {
+                if match_from(sel, idx - 1, a, scope) {
                     return true;
                 }
-                cur = a.parent();
+                if scope.is_some_and(|s| s != 0 && a.type_scope() == s && a.scope() != s) {
+                    return false; // the component node: its scope ends here
+                }
+                cur = parent_in(a, scope);
             }
             false
         }
     }
+}
+
+/// The parent as rules of `scope` see it: elements of other scopes are
+/// skipped (a child put in a slot sees the node around the component, not
+/// the component's inside), and the component node of the scope counts.
+fn parent_in<E: Element>(el: E, scope: Option<u32>) -> Option<E> {
+    let Some(s) = scope else { return el.parent() };
+    let mut cur = el.parent();
+    while let Some(p) = cur {
+        if p.scope() == s || (s != 0 && p.type_scope() == s) {
+            return Some(p);
+        }
+        cur = p.parent();
+    }
+    None
 }
 
 pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
@@ -412,6 +521,7 @@ pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
                 PseudoClass::Hover => st & state::HOVER != 0,
                 PseudoClass::Active => st & state::ACTIVE != 0,
                 PseudoClass::Focus => st & state::FOCUS != 0,
+                PseudoClass::FocusVisible => st & state::FOCUS_VISIBLE != 0,
                 PseudoClass::Disabled => st & state::DISABLED != 0,
                 PseudoClass::Checked => st & state::CHECKED != 0,
                 PseudoClass::DropTarget => st & state::DROP_TARGET != 0,
