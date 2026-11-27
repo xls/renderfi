@@ -108,3 +108,78 @@ fn a_tool_moves_a_key_with_one_undo_step() {
     // what is not editable is refused at once
     assert!(h.ui.set_part_property(root, "ruler:0", "fps", Value::Float(30.0)).is_err());
 }
+
+/// The index of the first track that is a layer (not a clip).
+fn first_layer(h: &Harness) -> usize {
+    h.model.tracks.iter().position(|t| matches!(t.kind, rf_timeline::TrackKind::Layer(_))).expect("the demo has a layer")
+}
+
+#[test]
+fn a_pick_in_a_layer_row_gets_each_control() {
+    let mut h = Harness::new(demo::timeline(), DARK, 1600.0, 600.0);
+    let root = h.view.node();
+    let parts = parts(&mut h);
+    let ti = first_layer(&h);
+    let layer = parts.iter().find(|p| p.kind == "layer" && p.id == ti.to_string()).unwrap();
+    let controls = [
+        ("switch", "visible"),
+        ("switch", "audible"),
+        ("switch", "solo"),
+        ("switch", "locked"),
+        ("switch", "shy"),
+        ("label", "0"),
+        ("number", "0"),
+        ("twirl", "0"),
+        ("icon", "0"),
+        ("name", "0"),
+        ("mode", "0"),
+        ("preserve-transparency", "0"),
+        ("track-matte", "0"),
+        ("pick-whip", "0"),
+        ("parent", "0"),
+    ];
+    let tree = h.ui.context().tree();
+    for (kind, id) in controls {
+        let part = layer.children.iter().find(|p| p.kind == kind && p.id == id).unwrap_or_else(|| panic!("no {kind}:{id} in the layer"));
+        // each control is a part that holds its real node, inside the row
+        assert_eq!(part.nodes.len(), 1, "{kind}:{id}");
+        let node = part.nodes[0];
+        let r = h.ui.screen_rect(node).unwrap();
+        assert!(r.width > 0.0 && r.height > 0.0 && inside(layer.rect, r), "{kind}:{id} {r:?} in {:?}", layer.rect);
+        // a pick in its middle gets the node (or one inside it), not the layer
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        match h.ui.pick_at(x, y) {
+            Some(renderfi::Picked::Node(n)) => assert!(tree.is_ancestor(node, n), "{kind}:{id}: picked {n:?}, not in {node:?}"),
+            other => panic!("{kind}:{id}: picked {other:?}"),
+        }
+        assert_eq!(h.ui.part_holding(node), Some((root, format!("layer:{ti}/{kind}:{id}"))));
+    }
+    // the row's own box, between the controls, is still the layer
+    let y = layer.rect.y + layer.rect.height / 2.0;
+    let on_layer = (0..layer.rect.width as usize).any(|dx| h.ui.pick_at(layer.rect.x + dx as f32 + 0.5, y) == Some(renderfi::Picked::Part(root, format!("layer:{ti}"))));
+    let on_edge = h.ui.pick_at(layer.rect.x + layer.rect.width - 1.0, layer.rect.y + 1.0) == Some(renderfi::Picked::Part(root, format!("layer:{ti}")));
+    assert!(on_layer || on_edge, "no point of the row picks the layer");
+    // a key is still the key part
+    let mut key = None;
+    Part::walk(&parts, "", &mut |path, p| {
+        if p.kind == "key" && key.is_none() {
+            key = Some((path.to_string(), p.rect));
+        }
+    });
+    let (path, r) = key.unwrap();
+    assert_eq!(h.ui.pick_at(r.x + r.width / 2.0, r.y + r.height / 2.0), Some(renderfi::Picked::Part(root, path)));
+}
+
+#[test]
+fn a_switch_part_changes_its_switch() {
+    let mut h = Harness::new(demo::timeline(), DARK, 1600.0, 600.0);
+    let root = h.view.node();
+    let _ = parts(&mut h);
+    let ti = first_layer(&h);
+    let solo = h.model.tracks[ti].solo;
+    let path = format!("layer:{ti}/switch:solo");
+    assert_eq!(h.ui.set_part_property(root, &path, "on", Value::Bool(!solo)), Ok(PartSet::Queued));
+    h.frame();
+    assert_eq!(h.model.tracks[ti].solo, !solo);
+    assert!(h.events.iter().any(|e| matches!(e, Event::TrackChanged(t) if *t == ti)), "{:?}", h.events);
+}

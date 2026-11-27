@@ -45,7 +45,7 @@
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
 
-api renderfi 0.2.10
+api renderfi 0.1.0
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."

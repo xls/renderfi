@@ -39,10 +39,31 @@ unsafe extern "C" {
     pub fn CACurrentMediaTime() -> f64;
 }
 
+/// `CAFrameRateRange` (QuartzCore, macOS 14): the frame rates a display
+/// link asks for, in frames per second. Passed by value.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CAFrameRateRange {
+    pub minimum: f32,
+    pub maximum: f32,
+    pub preferred: f32,
+}
+
+/// `NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical`
+/// (`NSActivityOptions`, a `uint64_t`): while something animates, no App
+/// Nap and no timer coalescing, but the Mac may still go to sleep when
+/// the user leaves it (`NSActivityUserInitiated` would stop that).
+pub const ACTIVITY_ANIMATING: u64 = (0x00FF_FFFF & !(1u64 << 20)) | 0xFF_0000_0000;
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     pub fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
     pub fn CFRelease(obj: *const c_void);
+    /// The run loop of the calling thread (not retained).
+    pub fn CFRunLoopGetCurrent() -> *const c_void;
+    /// Makes the innermost run of `run_loop` return. See
+    /// `Shared::wake_if_waiting`.
+    pub fn CFRunLoopStop(run_loop: *const c_void);
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]

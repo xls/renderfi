@@ -35,7 +35,7 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("DOM.setAttributeValue", "nodeId, name, value, thisNode?", "Set a property (an attribute or a style). The value is text, a number or a boolean. A text property that comes from a language key (text with text-key, label with label-key, title, tooltip, placeholder) while a language is active: the key's text in that language changes, for every node with the key (see Language.setTranslation); thisNode true takes the key away from this node and sets the property instead."),
     ("DOM.removeAttribute", "nodeId, name", "Reset a property to its default."),
     ("DOM.getBoxModel", "nodeId", "The content, padding, border and margin boxes on screen as quads of 8 numbers, with width and height."),
-    ("DOM.getNodeForLocation", "x, y", "The topmost node at a window point (also nodes that take no pointer input)."),
+    ("DOM.getNodeForLocation", "x, y", "The deepest node or part at a window point (also nodes that take no pointer input). A real node inside a widget with parts wins over the part around it (a dropdown in a timeline row); then nodeId is a part id, with partId and ownerNodeId."),
     ("DOM.getSource", "nodeId", "Where the node came from in markup: file, line, column, byte span, attribute spans. Needs source positions (debug or editor mode)."),
     ("DOM.focus", "nodeId", "Give a node the keyboard focus (nodeId 0 clears it)."),
     ("DOM.scrollIntoViewIfNeeded", "nodeId", "Scroll the containers around a node so that it shows."),
@@ -69,7 +69,7 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Renderfi.snapshot", "nodeId?, all?", "A text snapshot of the UI for AI agents: one line per element with role, name, state and a ref (the node id), indented as a tree. all: also unnamed groups."),
     ("Renderfi.dumpTree", "", "The laid-out node tree as text: type, id, classes, rect and set properties per node."),
     ("Renderfi.getBlockedActions", "", "The actions that sandboxed documents sent and their policies dropped (the latest 256 the app did not take yet): document (the container's node id), nodeId, name, event, reason."),
-    ("Renderfi.find", "<locator>", "Elements by selector, role (with name or nameContains), text, textContains, id or nodeId; filters hasText, visible, enabled; nth. Returns nodes with nodeId, role, name, bounds, visible, enabled. A selector with >> finds parts: 'timeline >> key[time=12]' (nodeId is then a part id, with partId and kind)."),
+    ("Renderfi.find", "<locator> or x, y", "Elements by selector, role (with name or nameContains), text, textContains, id or nodeId; filters hasText, visible, enabled; nth. Returns nodes with nodeId, role, name, bounds, visible, enabled. A selector with >> finds parts: 'timeline >> key[time=12]' (nodeId is then a part id, with partId, kind and heldNodeIds: the real nodes the part holds). With x and y: the deepest node or part at that point, as DOM.getNodeForLocation picks it."),
     ("Renderfi.click", "<locator> or x, y; button?, count?, modifiers?", "Click an element as a user would: it is scrolled into view, and the call fails when it is hidden, disabled or covered. count 2 is a double click. A selector with >> or a partId clicks the middle of a part."),
     ("Renderfi.hover", "<locator> or x, y", "Move the pointer over an element."),
     ("Renderfi.type", "text, <locator>?", "Type text: with a locator the element is clicked first (a text field takes the focus)."),
@@ -224,6 +224,8 @@ pub struct Agent {
     pub(crate) asked: Vec<NodeId>,
     /// The call is made again after a wait for parts: hosts are not asked again.
     pub(crate) reuse_parts: bool,
+    /// The real nodes the parts of each node with parts hold, for one call (parts.rs).
+    pub(crate) held: rf_util::FastMap<NodeId, std::sync::Arc<rf_util::FastSet<NodeId>>>,
 }
 
 /// Reads the parameters of one call.
@@ -515,7 +517,7 @@ fn snapshot(a: &AccessNode, depth: usize, all: bool, out: &mut String) {
 
 impl Agent {
     pub fn new(app: &str) -> Agent {
-        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0), edit: Default::default(), picked_part: None, hover_part: None, asked: Vec::new(), reuse_parts: false }
+        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0), edit: Default::default(), picked_part: None, hover_part: None, asked: Vec::new(), reuse_parts: false, held: Default::default() }
     }
 
     /// What tools watch for changes (four numbers to compare).
@@ -577,20 +579,19 @@ impl Agent {
         }
         match *input {
             Input::PointerMove { x, y } => {
-                let at = ui.node_at(x, y);
-                // inside a native widget or a part host: the part under the pointer
-                let (owner, part) = self.pick_part(ui, at, x, y);
-                if at != self.hover || part != self.hover_part {
-                    (self.hover, self.hover_part) = (at, part.clone());
-                    self.mark_at(ui, owner.or(at), part.as_deref());
+                // the deepest node or part under the pointer
+                self.held.clear();
+                let (node, part) = self.pick_at(ui, x, y);
+                if node != self.hover || part != self.hover_part {
+                    (self.hover, self.hover_part) = (node, part.clone());
+                    self.mark_at(ui, node, part.as_deref());
                 }
                 true
             }
             Input::PointerDown { x, y, button: PointerButton::Primary, .. } => {
-                let at = ui.node_at(x, y);
-                let (owner, part) = self.pick_part(ui, at, x, y);
-                // (a part of a widget made of nodes selects the widget's node)
-                let node = owner.or(at);
+                self.held.clear();
+                // (a part selects the node with the parts, and the part)
+                let (node, part) = self.pick_at(ui, x, y);
                 (self.picked, self.picked_part, self.pick, self.hover, self.hover_part) = (node, part.clone(), false, None, None);
                 self.pick_seq += 1;
                 self.swallow_release = true;
@@ -639,6 +640,7 @@ impl Agent {
     pub fn dispatch(&mut self, ui: &mut Ui, method: &str, params: &Json) -> Result<Outcome, Error> {
         self.refresh(ui);
         self.asked.clear();
+        self.held.clear();
         let out = self.dispatch_now(ui, method, params)?;
         // a part host was asked for its parts: answer when it gave them
         if let (Outcome::Done(_), Some(what)) = (&out, self.wait_for_parts(ui, method, params)) {
@@ -699,8 +701,8 @@ impl Agent {
                     return done(Ok(Json::obj([("parentId", id.into()), ("nodes", part.get("children").clone())])));
                 }
                 let node = p.node(ui)?;
-                let children = ui.context().node(node).map(|n| n.children.clone()).unwrap_or_default();
                 let with_parts = p.flag("parts", true);
+                let children = self.child_nodes(ui, node, with_parts);
                 let mut nodes: Vec<Json> = Vec::new();
                 for c in children {
                     nodes.push(self.node_json(ui, c, depth - 1, with_parts));
@@ -746,7 +748,14 @@ impl Agent {
                 ]);
                 done(Ok(Json::obj([("model", model)])))
             }
-            "DOM.getNodeForLocation" => done(Ok(Json::obj([("nodeId", node_id(ui.node_at(p.num("x")?, p.num("y")?).unwrap_or(NodeId(0))))]))),
+            "DOM.getNodeForLocation" => {
+                // the deepest node or part there (see Ui::pick_at)
+                let (x, y) = (p.num("x")?, p.num("y")?);
+                done(Ok(match self.pick_at(ui, x, y) {
+                    (Some(owner), Some(part)) => Json::obj([("nodeId", part.as_str().into()), ("partId", part.as_str().into()), ("ownerNodeId", node_id(owner))]),
+                    (node, _) => Json::obj([("nodeId", node_id(node.unwrap_or(NodeId(0))))]),
+                }))
+            }
             "DOM.getSource" => {
                 let node = p.node(ui)?;
                 let s = ui.node_source(node).ok_or_else(|| Error::failed(if ui.source_positions() { "the node was made in code, not from markup" } else { "source positions are off: run the app in debug or editor mode (RF_MODE=debug)" }))?;
@@ -998,55 +1007,30 @@ impl Agent {
                 done(Ok(Json::obj([("actions", Json::Arr(ui.blocked_actions().iter().map(one).collect()))])))
             }
             "Renderfi.find" if p.opt_str("selector").is_some_and(|s| s.contains(">>")) => {
-                let (w, h) = ui.viewport();
                 let mut found = self.find_parts(ui, p.str("selector")?)?;
                 if let Some(n) = params.get("nth").as_u64() {
                     found = found.into_iter().nth(n as usize).into_iter().collect();
                 }
-                let nodes = found.iter().map(|(node, path, part)| {
-                    let id = crate::parts::part_id(*node, path);
-                    let r = part.rect;
-                    let visible = r.width > 0.0 && r.height > 0.0 && r.x < w && r.y < h && r.x + r.width > 0.0 && r.y + r.height > 0.0;
-                    let label = if part.label.is_empty() { part.key() } else { format!("{} {:?}", part.key(), part.label) };
-                    Json::obj([
-                        ("nodeId", id.as_str().into()),
-                        ("partId", id.as_str().into()),
-                        ("ownerNodeId", node_id(*node)),
-                        ("description", format!("{} >> {label}", ui.describe(*node)).into()),
-                        ("kind", part.kind.as_str().into()),
-                        ("role", part.kind.as_str().into()),
-                        ("name", part.label.as_str().into()),
-                        ("bounds", rect_json(r)),
-                        ("visible", visible.into()),
-                        ("enabled", (!part.state.disabled).into()),
-                    ])
-                });
+                let nodes = found.iter().map(|(node, path, part)| Self::found_part_json(ui, *node, path, part));
                 done(Ok(Json::obj([("nodes", Json::arr(nodes))])))
+            }
+            "Renderfi.find" if params.get("x").as_f64().is_some() && params.get("y").as_f64().is_some() && p.opt_str("selector").is_none() => {
+                // the deepest node or part at a point (see Ui::pick_at)
+                let (x, y) = (p.num("x")?, p.num("y")?);
+                let nodes = match self.pick_at(ui, x, y) {
+                    (Some(_), Some(id)) => {
+                        let (owner, path) = crate::parts::split_id(ui, &id)?;
+                        let parts = self.parts_of(ui, owner);
+                        parts.as_deref().and_then(|list| renderfi::Part::find(list, &path)).map(|part| Self::found_part_json(ui, owner, &path, part)).into_iter().collect()
+                    }
+                    (Some(node), None) => self.found_nodes_json(ui, &rf_testkit::node(node).resolve(ui)),
+                    _ => Vec::new(),
+                };
+                done(Ok(Json::obj([("nodes", Json::Arr(nodes))])))
             }
             "Renderfi.find" => {
                 let found = p.locator(ui)?.resolve(ui);
-                let tree = ui.accessibility_tree();
-                let mut all = Vec::new();
-                if let Some(t) = &tree {
-                    flatten(t, &mut all);
-                }
-                let nodes = found.iter().map(|f| {
-                    let a = all.iter().find(|a| a.node == f.node && a.virtual_id == f.virtual_id);
-                    let mut j = Json::obj([
-                        ("nodeId", node_id(f.node)),
-                        ("description", ui.describe(f.node).into()),
-                        ("role", a.map_or("", |a| a.role.as_str()).into()),
-                        ("name", a.map_or(String::new(), |a| a.name.clone()).into()),
-                        ("bounds", rect_json(f.rect)),
-                        ("visible", rf_testkit::is_visible(ui, f).into()),
-                        ("enabled", (!rf_testkit::is_disabled(ui, f)).into()),
-                    ]);
-                    if f.virtual_id != 0 {
-                        j.set("virtualId", f.virtual_id);
-                    }
-                    j
-                });
-                done(Ok(Json::obj([("nodes", Json::arr(nodes))])))
+                done(Ok(Json::obj([("nodes", Json::Arr(self.found_nodes_json(ui, &found)))])))
             }
             "Renderfi.click" | "Renderfi.hover" | "Renderfi.scroll" => {
                 let need = if method == "Renderfi.click" { Need::Act } else { Need::Reach };
@@ -1117,6 +1101,7 @@ impl Agent {
                 }
                 // the hosts gave their parts (or the time is up: the last ones they gave)
                 self.reuse_parts = true;
+                self.held.clear();
                 let out = self.dispatch_now(ui, method, params);
                 self.reuse_parts = false;
                 return Some(out.map(|o| match o {
@@ -1193,11 +1178,21 @@ impl Agent {
         Json::Arr(out)
     }
 
+    /// The child nodes of `node` as the DOM methods show them: with parts,
+    /// those a part holds are shown under the part instead.
+    fn child_nodes(&mut self, ui: &Ui, node: NodeId, with_parts: bool) -> Vec<NodeId> {
+        let mut children = ui.context().node(node).map(|n| n.children.clone()).unwrap_or_default();
+        if with_parts {
+            children.retain(|&c| !self.held(ui, c));
+        }
+        children
+    }
+
     /// A node as the DOM methods give it, with children down to `depth`
     /// (negative: all of them).
-    fn node_json(&mut self, ui: &Ui, node: NodeId, depth: i64, with_parts: bool) -> Json {
+    pub(crate) fn node_json(&mut self, ui: &Ui, node: NodeId, depth: i64, with_parts: bool) -> Json {
         let name = type_name(ui, node);
-        let children = ui.context().node(node).map(|n| n.children.clone()).unwrap_or_default();
+        let children = self.child_nodes(ui, node, with_parts);
         // the parts of a native widget come after its child nodes
         let parts = if with_parts { self.part_children(ui, node, depth - 1) } else { Vec::new() };
         let mut j = Json::obj([("nodeId", node_id(node)), ("nodeType", 1u32.into()), ("nodeName", name.as_str().into()), ("localName", name.as_str().into()), ("attributes", self.attributes(ui, node)), ("childNodeCount", (children.len() + parts.len()).into())]);
@@ -1219,6 +1214,34 @@ impl Agent {
             j.set("children", Json::Arr(list));
         }
         j
+    }
+
+    /// The nodes `Renderfi.find` found, with role, name, bounds...
+    fn found_nodes_json(&self, ui: &Ui, found: &[Found]) -> Vec<Json> {
+        let tree = ui.accessibility_tree();
+        let mut all = Vec::new();
+        if let Some(t) = &tree {
+            flatten(t, &mut all);
+        }
+        found
+            .iter()
+            .map(|f| {
+                let a = all.iter().find(|a| a.node == f.node && a.virtual_id == f.virtual_id);
+                let mut j = Json::obj([
+                    ("nodeId", node_id(f.node)),
+                    ("description", ui.describe(f.node).into()),
+                    ("role", a.map_or("", |a| a.role.as_str()).into()),
+                    ("name", a.map_or(String::new(), |a| a.name.clone()).into()),
+                    ("bounds", rect_json(f.rect)),
+                    ("visible", rf_testkit::is_visible(ui, f).into()),
+                    ("enabled", (!rf_testkit::is_disabled(ui, f)).into()),
+                ]);
+                if f.virtual_id != 0 {
+                    j.set("virtualId", f.virtual_id);
+                }
+                j
+            })
+            .collect()
     }
 
     /// The reflection data of one property.

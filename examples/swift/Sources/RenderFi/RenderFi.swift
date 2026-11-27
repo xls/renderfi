@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x0000200A // 0.2.10
+public let headerVersion: UInt32 = 0x00001000 // 0.1.0
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {

@@ -6,15 +6,18 @@
 //! at hand: the ruler, the playhead, the work area, the markers, each
 //! layer with its bar, waveform, film strip and property lanes, the keys
 //! in view, and in the graph editor the curves with their keys and
-//! handles. Changes from tools are made like the user's (with an
+//! handles. The left side of a layer's row (switches, name, mode, track
+//! matte, parent) is made of real nodes: each one is a part that holds
+//! its node, so tools show the node under the layer and a pick on it
+//! gets the node. Changes from tools are made like the user's (with an
 //! [`Event::Edit`] for undo). Nothing of this runs while no tool asks.
 
 use super::{Event, TimelineView};
 use crate::edit::Target;
-use crate::model::{Interp, Timeline, TrackKind};
-use renderfi::{Error, InspectBuilder, PartEdit, Ui, Value};
+use crate::model::{BlendMode, Interp, Timeline, Track, TrackKind};
+use renderfi::{Error, InspectBuilder, NodeId, PartEdit, Ui, Value};
 use rf_widgets::Widgets;
-use rf_widgets::tree::screen_rect;
+use rf_widgets::tree::{find_class, screen_rect};
 
 /// The ease words of a key side, as tools name them.
 pub(super) const EASES: [&str; 5] = ["linear", "bezier", "easy-ease", "hold", "auto-bezier"];
@@ -31,6 +34,77 @@ fn ease_label(i: Interp) -> &'static str {
         Interp::Hold => "timeline.undo.hold",
         Interp::AutoBezier => "timeline.undo.auto-bezier",
         Interp::Bezier => "timeline.undo.change-handle",
+    }
+}
+
+/// The left side of the row of layer `ti` (`left`): each switch, the label
+/// color, the number, the twirl, the type icon, the name, and for a layer
+/// the mode, preserve transparency, the track matte, the pick whip and the
+/// parent. Each is a part that holds its real node.
+fn describe_head(ui: &Ui, left: NodeId, model: &Timeline, ti: usize, b: &mut InspectBuilder) {
+    let track = &model.tracks[ti];
+    let layer = matches!(track.kind, TrackKind::Layer(_));
+    // begin a part for the node of class `class` in the row (false: no such node)
+    let begin = |b: &mut InspectBuilder, kind: &str, id: &str, class: &str| {
+        let Some(node) = find_class(ui, left, class) else { return false };
+        b.begin(kind, id, screen_rect(ui, node).unwrap_or_default());
+        b.node(node);
+        true
+    };
+    let switches = [("visible", track.visible), ("audible", track.audible), ("solo", track.solo), ("locked", track.locked)];
+    for (name, on) in switches.into_iter().chain(layer.then_some(("shy", track.shy))) {
+        if begin(b, "switch", name, &format!("tl-{name}")) {
+            b.edit("on", on);
+            b.end();
+        }
+    }
+    if begin(b, "label", "", "tl-label") {
+        b.prop("color", Value::Color(track.label));
+        b.end();
+    }
+    if begin(b, "number", "", "tl-num") {
+        b.prop("index", ti as i64 + 1);
+        b.end();
+    }
+    if begin(b, "twirl", "", "tl-twirl") {
+        b.prop("open", track.expanded);
+        b.end();
+    }
+    if begin(b, "icon", "", "tl-type") {
+        b.end();
+    }
+    if begin(b, "name", "", "tl-name") {
+        b.label(&track.name);
+        b.prop("text", track.name.as_str());
+        b.end();
+    }
+    if !layer {
+        if begin(b, "meter", "", "tl-meter") {
+            b.end();
+        }
+        return;
+    }
+    if begin(b, "mode", "", "tl-mode") {
+        let names: Vec<&str> = BlendMode::ALL.iter().map(|m| m.name()).collect();
+        b.choice("mode", track.mode.name(), &names, false);
+        b.end();
+    }
+    if begin(b, "preserve-transparency", "", "tl-t") {
+        b.prop("on", track.preserve_transparency);
+        b.end();
+    }
+    // the layer another one points at: "3. Name", or "" for none
+    let other = |i: Option<usize>| i.and_then(|i| model.tracks.get(i).map(|t: &Track| format!("{}. {}", i + 1, t.name))).unwrap_or_default();
+    if begin(b, "track-matte", "", "tl-matte") {
+        b.prop("layer", other(track.matte).as_str());
+        b.end();
+    }
+    if begin(b, "pick-whip", "", "tl-whip") {
+        b.end();
+    }
+    if begin(b, "parent", "", "tl-parent") {
+        b.prop("layer", other(track.parent).as_str());
+        b.end();
     }
 }
 
@@ -116,6 +190,7 @@ impl TimelineView {
             }
             b.prop("expanded", track.expanded);
             b.vars(&["--tl-row", "--tl-row-selected"]);
+            describe_head(ui, row.left, model, ti, b);
             if let Some(bar) = row.bar {
                 b.begin("bar", "", rect(bar));
                 b.prop("start", track.start);
@@ -186,6 +261,9 @@ impl TimelineView {
     }
 
     /// A change a tool asked for, made as the user's: one undo step.
+    ///
+    /// A layer's switch changes as `layer:N` with the switch's name, or as
+    /// its own part `layer:N/switch:NAME` with `on`.
     fn part_edit(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, e: &PartEdit) -> Result<(), Error> {
         let num = || e.value.as_f32().map(f64::from).ok_or(Error::InvalidArgument("a number is needed"));
         match (e.path.kind(), e.name.as_str()) {
@@ -205,8 +283,13 @@ impl TimelineView {
                 self.end_edit(model);
                 self.events.push(Event::MarkersChanged);
             }
-            ("layer", name) => {
+            (kind @ ("layer" | "switch"), name) => {
                 let ti = e.path.index("layer").filter(|&t| t < model.tracks.len()).ok_or(Error::InvalidArgument("no such layer"))?;
+                let name = match (kind, name) {
+                    ("switch", "on") => e.path.id("switch").unwrap_or(""),
+                    ("switch", _) => return Err(Error::InvalidArgument("a switch has only 'on'")),
+                    _ => name,
+                };
                 if name == "start" {
                     self.begin_edit(model, "timeline.undo.move-layer", &[Target::Track(ti)]);
                     let by = num()? - model.tracks[ti].start;

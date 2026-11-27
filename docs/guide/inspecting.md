@@ -124,7 +124,9 @@ A native widget draws its insides itself: a data grid draws its rows, a code edi
 
 Parts cost nothing while no tool looks: the widget makes them only when a tool asks, never in a frame.
 
-**In the inspector**, parts show in the element tree under their widget, in italics and marked `part`. The row under the pointer marks the part's rectangle in the app, and the pick (Ctrl+Shift+C) selects the part under the pointer, not only the widget. With a part selected:
+**In the inspector**, parts show in the element tree under their widget, in italics and marked `part`. The row under the pointer marks the part's rectangle in the app, and the pick (Ctrl+Shift+C) selects the part under the pointer, not only the widget.
+
+The pick gets the deepest thing at the point. Some widgets with parts also have real nodes inside them: the switches and dropdowns of a timeline row, the widgets of a data grid's template cells. A part can say that it holds such nodes. Then they show in the tree under the part (a timeline `layer` part has its `switch`, `mode`, `track-matte` and `parent` parts, each with its real node), and a pick on one of them gets the node, not the part. On a child node of a native widget the pick always gets the node (the widget paints under its children). In a part host, for a real node that no part holds, the rectangles decide: the node wins when it is smaller than the deepest part at the point (a checkbox in a row), the part wins when it is as small or smaller (a key drawn on a lane). With a part selected:
 
 - **Props** lists its properties. The editable ones are text fields: Enter changes the part through its widget, as a user's change. So the app's undo has it (the timeline's keys, the modeler's objects).
 - **Styles** lists the CSS variables of the part (`--grid-row-height`, `--tl-key`) with their values. Each one is a field, and a change goes to the rule that sets the variable, as any other live edit. The widget's own rules follow.
@@ -168,8 +170,8 @@ What each widget describes:
 
 | Widget | Parts |
 |---|---|
-| Timeline | `ruler`, `playhead` (frame), `work-area` (start, end), `marker` (time), `layer` (start and the switches visible, audible, solo, locked, shy) with `bar`, `waveform`, `film-strip` and `lane` parts, `key` in each lane (time, value, ease-in, ease-out), and in the graph editor `graph` > `curve` > `key`, `handle` |
-| Data grid | `header` cells, `row` and `cell` parts in view (value), the selection, the cell `editor` |
+| Timeline | `ruler`, `playhead` (frame), `work-area` (start, end), `marker` (time), `layer` (start and the switches visible, audible, solo, locked, shy) with the parts of its row that hold their real nodes (`switch` (on) for each switch, `label`, `number`, `twirl`, `icon`, `name`, and for a layer `mode`, `preserve-transparency`, `track-matte`, `pick-whip`, `parent`; `meter` for a clip), `bar`, `waveform`, `film-strip` and `lane` parts, `key` in each lane (time, value, ease-in, ease-out), and in the graph editor `graph` > `curve` > `key`, `handle` |
+| Data grid | `header` cells, `row` and `cell` parts in view (value; a template cell holds its real node), the selection, the cell `editor` |
 | Code editor | `gutter`, `line` parts in view, `caret`, `selection`, `fold`, `diagnostic`, `minimap`, `completion` |
 | Node graph | `node` (title, place), `port`, `wire` |
 | Charts | `series`, `point` (in view), `axis`, `legend` |
@@ -268,7 +270,7 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `DOM.setAttributeValue` | nodeId, name, value, thisNode? | Set a property. A text with a language key (while a language is on show) changes the key's text in that language, for every node with the key. `thisNode` true: only this node, its key attribute goes. |
 | `DOM.removeAttribute` | nodeId, name | Reset a property to its default. |
 | `DOM.getBoxModel` | nodeId | content, padding, border and margin as quads of 8 numbers, width, height, and the edge widths. |
-| `DOM.getNodeForLocation` | x, y | The topmost node at a point (also one that takes no pointer input). |
+| `DOM.getNodeForLocation` | x, y | The deepest node or part at a point (also a node that takes no pointer input), by the rule of the pick (see [Parts](#parts-of-native-widgets)). For a part, `nodeId` is a part id, with `partId` and `ownerNodeId`. |
 | `DOM.getSource` | nodeId | File, line, column and byte spans of the element and its attributes in markup. |
 | `DOM.focus` | nodeId | Give a node the keyboard focus. |
 | `DOM.scrollIntoViewIfNeeded` | nodeId | Scroll so that the node shows. |
@@ -301,7 +303,7 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.snapshot` | nodeId?, all? | The UI as text: role, name, state and ref per element. |
 | `Renderfi.dumpTree` | | The laid-out node tree as text. |
 | `Renderfi.getBlockedActions` | | Actions of sandboxed documents that their policies dropped. |
-| `Renderfi.find` | &lt;locator&gt; | Elements with nodeId, role, name, bounds, visible, enabled. A selector with `>>` finds parts. |
+| `Renderfi.find` | &lt;locator&gt; or x, y | Elements with nodeId, role, name, bounds, visible, enabled. A selector with `>>` finds parts (with `heldNodeIds`, the real nodes a part holds). With x and y: the deepest node or part at that point. |
 | `Renderfi.getParts` | nodeId or partId | The parts inside a native widget or a part host: kind, id, label, bounds, states, properties (name, value, type, editable, choices), vars (name, value, styleId) and children. |
 | `Renderfi.setPartProperty` | partId, name, value | Change an editable property of a part through its widget. `queued: true`: a part host makes the change at its next frame. |
 | `Renderfi.click` | &lt;locator&gt; or x, y; button?, count?, modifiers? | Click as a user would. |
