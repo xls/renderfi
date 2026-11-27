@@ -157,18 +157,28 @@ its real size.
 
 ## The game HUD example
 
-`examples/game_hud` is a HUD on core renderfi alone: a health bar, ammo, a
-minimap frame, an inventory grid, damage numbers that float up, a pause
-menu, all markup and CSS, and one native widget of its own (a radial
-cooldown dial). It runs in the game's own loop with a fixed tick, draws the
-game's scene first (a spinning star, through a render target) and the HUD
-on top, and copies the game state into the HUD each frame. The same loop in
-C (`rfPollEvents`, `rfRenderWindow`) is `examples/c/game_hud.c`. The top of
+`examples/game_hud` is a HUD on core renderfi alone, in a clean tactical
+look: dark see-through panels with thin outlines, one accent colour and one
+warning colour. It has shield and health bars with segments and a damage
+"chip", ammo with magazine pips, an objective tracker, a compass strip, a
+minimap, a kill feed that slides in and out, damage numbers that pop and
+rise, a crosshair with a hit marker, red screen edges at low health, a
+pause menu that works with the keyboard and an inventory grid with rarity
+colours and a tooltip. All of it is markup and CSS (`hud.rfml`, `hud.css`)
+sized in `rem`, with a root font size that follows the window, plus one
+native widget of its own (a radial cooldown dial). When the system asks
+for less motion, the HUD turns its animations off. It runs in the game's
+own loop with a fixed tick, draws the game's scene first (a night sky over
+a moving grid floor, through a render target) and the HUD on top, and
+copies the game state into the HUD each frame. The C version
+(`examples/c/game_hud.c`, `rfPollEvents`, `rfRenderWindow`) loads the same
+markup and stylesheet and paints the same dial from C. The top of
 `examples/game_hud/src/main.rs` says where bringing your own GPU device
 (architecture review item 9) would make it better.
 
 ```sh
 cargo run --release -p game-hud
+cargo run --release -p game-hud -- --shots out/game_hud   # PNGs of four scenes, no window
 scripts/build_c_example.sh game_hud
 ```
 
