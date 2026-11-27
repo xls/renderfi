@@ -35,8 +35,13 @@ pub struct PaletteEntry {
 /// the palette does not list them per type.
 const STYLE_CATEGORIES: [&str; 7] = ["Layout", "Flex", "Grid", "Appearance", "Text", "Animation", "Scrolling"];
 
-/// Types that only work inside something else, or are made by the engine.
-const HIDDEN: [&str; 6] = ["include", "repeat", "span", "slot", "component", "link"];
+/// Types that only work inside something else, or are no elements of
+/// their own.
+const HIDDEN: [&str; 7] = ["node", "include", "repeat", "span", "b", "i", "code"];
+
+/// The engine's own element types. Every other type is a widget (a
+/// library or the app registered it) or a markup component.
+const ELEMENTS: [&str; 8] = ["box", "text", "input", "textarea", "image", "svg", "canvas", "splitter"];
 
 fn value_text(ui: &Ui, v: &Value) -> String {
     match v {
@@ -52,17 +57,16 @@ pub fn palette(ui: &Ui) -> Vec<PaletteEntry> {
     let reg = ctx.registry();
     let name = |a| ctx.atom_name(a).map(|s| s.to_string()).unwrap_or_default();
     let text = ctx.lookup_atom("text");
-    let box_type = ctx.lookup_atom("box").and_then(|a| reg.find(a));
+    let input = ctx.lookup_atom("input").and_then(|a| reg.find(a));
     let mut out = Vec::new();
     for t in reg.ids().filter_map(|id| reg.get(id)) {
         let type_name = name(t.name);
         if type_name.is_empty() || HIDDEN.contains(&type_name.as_str()) || type_name.starts_with('_') {
             continue;
         }
-        // the engine's own types derive from nothing, or are `box` itself
         let group = if t.component {
             "Components"
-        } else if t.base.is_none() || t.base == box_type && t.props.iter().all(|p| p.declared_by != t.id) {
+        } else if ELEMENTS.contains(&type_name.as_str()) {
             "Elements"
         } else {
             "Widgets"
@@ -84,7 +88,7 @@ pub fn palette(ui: &Ui) -> Vec<PaletteEntry> {
             })
             .collect();
         // an element that shows text starts with some; a container starts empty
-        let shows_text = text.is_some_and(|a| t.property(a).is_some()) && !type_name.contains("input") && !t.component;
+        let shows_text = text.is_some_and(|a| t.property(a).is_some()) && !input.is_some_and(|i| reg.is_a(t.id, i)) && !t.component;
         let markup = match (type_name.as_str(), shows_text) {
             ("text", _) => "<text>Text</text>".to_string(),
             ("box", _) => "<box style=\"min-width: 40; min-height: 24\"></box>".to_string(),

@@ -209,6 +209,7 @@ name = "rf-inspect"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-editor",
  "rf-markup",
  "rf-testkit",
  "rf-util",
