@@ -363,10 +363,12 @@ loop {
 | `begin` is false while a frame is on its way | nothing is updated then. Input that comes meanwhile is handled first, and the frame that the display's next frame event starts has all of it |
 | animations show the time of their frame | `begin` sets the UI clock to the time the frame will be on the screen (`FrameTime::present`), so motion moves by the same amount every frame |
 | a late app does not catch up | after a stall there is one frame, for the next display frame. The animation is where the time is |
+| the request comes first | while an animation runs, `end` asks for the next display frame right after the frame, and the platform also takes a shown frame as that request. So every display frame finds a request, and a request that is a little late never halves the frame rate. A timeout of the UI (`Ui::next_frame_in`) that ends within one display frame is not a timer: it waits for the next display frame |
+| a short grace | a display frame that finds no request during an animation does not stop the display's events at once: for three display frames (at least 50 ms) a request is answered at once. Then the window is idle |
 | idle is idle | nothing animates: no frame events, no timer, no wake-ups |
 | frames start late | where the window system reports shown frames (Wayland), a frame starts as late as it still gets into its display frame, so its input is as new as it can be |
 
-`clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.
+`clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. The rate is measured over the frames that come one after the other; half a second after the last frame the line says `idle (no frames needed)` (an `AppWindow` draws one frame for that; a loop of its own shows it with its next frame). In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.
 
 | variable | effect |
 |---|---|
