@@ -16,6 +16,16 @@ default = ["bundled-fonts"]
 # the browser keeps that file in its cache, apart from the program.
 bundled-fonts = ["renderfi/default-fonts"]
 
+[[bin]]
+name = "web-hello"
+path = "src/main.rs"
+
+# A probe for the window backend: it writes the events it gets. The web
+# tests send it what a page would send (web/tests/events.mjs).
+[[bin]]
+name = "web-events"
+path = "src/events.rs"
+
 [dependencies]
 renderfi = { path = "../../crates/renderfi", default-features = false }
 rf-app = { path = "../../crates/rf-app", default-features = false }

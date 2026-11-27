@@ -8,13 +8,13 @@ There are no crates and no generated bindings: the program is built for
 `wasm32-unknown-unknown`, and one hand-written file, `web/renderfi.js`,
 is the page's side.
 
-**State: it runs with a real WebGPU and no browser was opened.** The apps
-were built, started and drawn by Deno's WebGPU (the wgpu library on
-Vulkan) in tests, and the hello app's pictures match rf-vulkan's. Chrome,
-Firefox and Safari have not shown a page yet: the DOM part of the loader
-(events, the text field, the clipboard, drops) is written from the
-specifications and is the first thing to try. See "First run in a
-browser" at the end.
+**State: it runs with a real WebGPU, and no browser was opened.** The
+hello app, the showcase and the game HUD were built, started and drawn by
+Deno's WebGPU (the wgpu library on Vulkan) in tests. The hello app's
+pictures are the same as rf-vulkan's, pixel for pixel. Chrome, Firefox and
+Safari have not shown a page yet: the DOM part of the loader (events, the
+text field, the clipboard, drops) is written from the specifications and
+is the first thing to try. See "First run in a browser" at the end.
 
 ## Build and run
 
@@ -145,9 +145,8 @@ Three more things differ from native code:
   canvas ("This browser has no WebGPU ...") and the program does not start.
 - **Glyph and path sprites** are drawn by a small rasterizer in Rust
   (`rf-render/src/raster.rs`), not by fatmap. Fills, strokes (joins, caps,
-  dashes) and gradients work; the pixels on edges differ a little from
-  the native ones. Strokes under a transform that scales x and y by
-  different amounts keep the right shape.
+  dashes) and gradients work. Edge pixels can differ a little from the
+  native ones (in the test pictures they do not).
 - **Colour glyphs**: picture fonts (`CBDT`, `sbix`) work. Vector colour
   fonts (`COLR`, SVG) are not drawn: they need fatmap.
 - **No LCD text**: a browser does not tell the layout of the screen's

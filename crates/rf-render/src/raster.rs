@@ -13,7 +13,9 @@
 //! is a set of simple shapes (one box per line, plus joins and caps) that
 //! all turn the same way, so their union is the non-zero fill of all of them.
 //!
-//! The pixels are close to fatmap's but not the same bit for bit.
+//! The pixels are close to fatmap's. In the pictures of the web tests
+//! (text at scale 1, `scripts/test_web.sh`) they are the same; that is not
+//! promised for every shape.
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
