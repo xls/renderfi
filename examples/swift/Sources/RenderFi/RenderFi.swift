@@ -1433,7 +1433,7 @@ public final class Context {
     /// Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run.
     @discardableResult public func languageServerSetWakeCallback(_ callback: WakeHandler?) throws -> Int32 {
         let callback_box = callback.map { CallbackBox($0) }
-        let callback_c: RfWakeFn = { u,  in Unmanaged<CallbackBox<WakeHandler>>.fromOpaque(u!).takeUnretainedValue().fn() }
+        let callback_c: RfWakeFn = { u in Unmanaged<CallbackBox<WakeHandler>>.fromOpaque(u!).takeUnretainedValue().fn() }
         let res__ = try check(rfLanguageServerSetWakeCallback(handle, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfLanguageServerSetWakeCallback")
         callbacks["rfLanguageServerSetWakeCallback"] = callback_box
         return res__
