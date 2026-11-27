@@ -113,8 +113,9 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `dl`, `dt`, `dd`, `hr` | blocks |
 | `button` | a text node that looks like a button (or the `button` widget of rf-widgets, when widgets are on) |
 | `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text |
+| `input type="checkbox"`, `"radio"`, `"range"`, `select` with `option` | the `checkbox`, `radio`, `slider` and `select` widgets of rf-widgets (see [Forms](#forms)) |
 | `textarea`, `label` | the multi-line field; a text node (`for` is kept, it does nothing yet) |
-| `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`, `caption` | blocks, and each `tr` is a grid row: see below |
+| `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`, `caption` | the table is a grid, the cells are its items: see below |
 | `head`, `title`, `meta` | read and not shown |
 | `<!DOCTYPE html>` | skipped |
 | `<script>` | an error: there is no scripting. Use actions. |
@@ -135,18 +136,20 @@ Nodes made from code are not rearranged: add a `text` node for text.
 
 ### Tables
 
-There is no table layout. The preset maps the table elements onto CSS Grid: every `tr` is a grid with one column per cell, all columns equally wide, and `colspan="2"` (up to 8) makes a cell span columns.
-For other column widths give the rows a template: `tr { grid-template-columns: 2fr 1fr 1fr }`.
+There is no table layout. The preset maps the table elements onto CSS Grid: the `table` is one grid, and its row groups (`thead`, `tbody`, `tfoot`) and rows (`tr`) have `display: contents`, so every cell is an item of the table's grid.
+The preset gives each cell its place (`grid-row` and `grid-column` on the cell) by HTML's rules: row by row, a cell takes the first free column, `colspan` columns wide and `rowspan` rows tall (`rowspan="0"`: to the end of its row group). A `caption` takes the first row, as wide as the table. The places are made again when rows or cells come or go, or a `colspan` or `rowspan` changes.
+All columns are equally wide (`grid-auto-columns: minmax(0, 1fr)`). For other widths give the table a template: `table { grid-template-columns: 2fr 1fr 1fr }`.
+A row has the box around its cells, so `tr:hover` and a row background work. Rows are in the order of the markup (a `tfoot` written first is shown first).
 
-Not supported: `rowspan`, column widths from the content (the automatic table algorithm), `border-collapse`, `border-spacing`, `vertical-align` in cells.
-For a table that needs these, write a CSS Grid (`display: grid` on the container, the cells as its children, `grid-row: span 2` for a tall cell). For big or editable tables use the data-grid widget ([data-grid.md](data-grid.md)).
+Not supported: column widths from the content (the automatic table algorithm), `border-collapse`, `border-spacing`, `vertical-align` in cells, `colgroup` and `col`.
+For big or editable tables use the data-grid widget ([data-grid.md](data-grid.md)).
 
 ```html
 <link rel="preset" href="html">
 <table>
   <tr><th>Name</th><th>Size</th><th>Kind</th></tr>
-  <tr><td>readme.md</td><td>2 kB</td><td>text</td></tr>
-  <tr><td colspan="2">No size known</td><td>folder</td></tr>
+  <tr><td>readme.md</td><td>2 kB</td><td rowspan="2">text</td></tr>
+  <tr><td colspan="2">No size known</td></tr>
 </table>
 ```
 
@@ -158,18 +161,34 @@ Because the marker is a child, `li > :first-child` is the marker.
 
 ## The look of a browser
 
-The preset sets sizes in `em` and does not set a font size or colors: the page takes the app's theme (13 px text by default).
-For the look of a browser's blank page add:
+The preset's sheet gives the page the look of a browser's blank page: black text on white, 16 px, blue underlined links, grey buttons.
+It is the lowest sheet, so a rule of yours changes it. For the app's own theme (13 px text by default) write:
 
 ```html
 <link rel="preset" href="html">
 <body>
   <style>
-    :root { font-size: 16px; color: black; background-color: white }
+    :root { font-size: 13px; color: #ddd; background-color: #1e1f22 }
   </style>
-  <p>Black on white, 16 px.</p>
+  <p>Light on dark, 13 px.</p>
 </body>
 ```
+
+The font is the app's `sans`, not a serif font as in most browsers: set `font-family` for another one.
+
+## Forms
+
+With rf-widgets, HTML's form controls are its widgets:
+
+| HTML | widget |
+|---|---|
+| `<input type="checkbox" checked>` | `checkbox` (`checked`) |
+| `<input type="radio" name="size" value="s">` | `radio`; radios with the same `name` in one `form` (or in the page) are one group: a click checks one and unchecks the others |
+| `<input type="range" min="0" max="10" step="1" value="4">` | `slider` (`min`, `max`, `step`, `value`) |
+| `<select><option value="a">A</option><option selected>B</option></select>` | `select` with `option` children; the `selected` option gives the select its `value` |
+
+Register the widgets before the markup is loaded (`rf_widgets::register(&mut ui)` in Rust, then `Widgets::new` after it). Without them these elements are errors that say so.
+The widgets send their actions (`on-change`) as everywhere else; forms do not submit.
 
 ## What is different from a browser
 
@@ -178,11 +197,13 @@ For the look of a browser's blank page add:
 - **Text is in text nodes** (see above). Inline elements do not nest, and links do not break across lines.
 - **No floats and no table layout.** Use Flex and Grid.
 - **`z-index`** works on every node; a positioned node without one is not lifted above later nodes. Write `z-index: 0` for that.
+- **`display: contents`** keeps the box around the children, so its background and hover show (the web draws nothing for it).
 - **`inherit`** takes the parent's computed value for the text properties; for others it uses what the parent declares.
-- **Multi-column** breaks only between children: a run of paragraphs flows from column to column, one long text node does not.
+- **Multi-column** breaks between children and between the lines of a text node; a box with children stays whole in one column.
+- **Text selects as in a browser** with the preset: its sheet sets `user-select: text` on the root, so the user can select and copy text with the mouse (`user-select: none` turns it off). A selection covers whole text nodes between its ends, and the keyboard does not select. Without the preset, text is not selectable unless a sheet says so. See [CSS](css.md#text-extras).
 - **A box has one overflow mode**: the stronger of `overflow-x` and `overflow-y`.
 - **`::before` and `::after`** make real child nodes (of the types `pseudo-before` and `pseudo-after`), so code that lists a node's children sees them; selectors do not count them. `content` takes strings and `attr()`; `counter()` is not supported. See [CSS](css.md#before-and-after).
-- **Forms** do not submit. `input type="checkbox"`, `radio` and `range`, and `select`, are widgets of rf-widgets (`checkbox`, `radio`, `slider`, `select`).
+- **Forms** do not submit. `input type="checkbox"`, `radio` and `range`, and `select`, are widgets of rf-widgets (see [Forms](#forms)).
 - **Old HTML** is left out: `<font>`, `<center>`, `bgcolor`, `align`, quirks mode.
 
 The full list of CSS that is and is not supported is in [css.md](css.md).
@@ -195,4 +216,4 @@ The full list of CSS that is and is not supported is in [css.md](css.md).
 4. Load it. The errors name the line and column and say what to write instead.
 5. Call `ui.take_warnings()` after the first update: it lists every CSS property or value that was skipped.
 6. Replace floats and table tricks with Flex or Grid.
-7. Set a root font size and colors if you want the look of a browser.
+7. The page looks like a browser's (16 px, black on white); set a root font size and colors for the app's theme.

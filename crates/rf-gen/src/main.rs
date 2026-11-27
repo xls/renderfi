@@ -81,9 +81,14 @@ fn outputs(root: &Path, spec: &spec::Spec) -> Vec<(PathBuf, String)> {
     ]
 }
 
-/// An ABI change needs a new version in the spec and a note for that
-/// version in spec/ABI-CHANGES.md (a heading `## <version>`).
+/// From 1.0 on, an ABI change needs a new version in the spec and a note
+/// for that version in spec/ABI-CHANGES.md (a heading `## <version>`).
+/// Before 1.0 nothing is released, so the ABI changes freely: the manifest
+/// is just written again (its C and Rust layout checks still run).
 fn check_abi_change(root: &Path, spec: &spec::Spec) -> Result<(), String> {
+    if spec.version.0 == 0 {
+        return Ok(());
+    }
     let new = abi::manifest(spec);
     let Ok(old) = std::fs::read_to_string(root.join(ABI_PATH)) else { return Ok(()) };
     let body = |t: &str| t.lines().skip(1).collect::<Vec<_>>().join("\n");
@@ -135,7 +140,7 @@ mod tests {
             "{ABI_PATH} is stale: run `cargo run -p rf-gen` (an ABI change also needs a version bump and a note in {ABI_NOTES})"
         );
         let version = abi::manifest_version(&stored).unwrap();
-        assert!(has_note(&root, version), "{ABI_NOTES} has no `## {version}` section");
+        assert!(spec.version.0 == 0 || has_note(&root, version), "{ABI_NOTES} has no `## {version}` section");
     }
 
     /// Every generated file is current (the same as `rf-gen --check`).

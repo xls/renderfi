@@ -55,6 +55,7 @@ impl Ui {
 
     /// Build markup. `watch`: build it again when its files change.
     fn load_markup_with(&mut self, src: &str, file: Option<&str>, watch: bool) -> Result<NodeId, Vec<Diagnostic>> {
+        let _start = rf_trace::startup::span("markup");
         let in_file = |mut d: Vec<Diagnostic>| {
             if let Some(f) = file {
                 d.iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
@@ -210,7 +211,15 @@ impl Ui {
         if attrs.iter().filter_map(only).any(|wanted| !mode.fits(wanted)) {
             return None;
         }
-        let node = match self.ctx.create(tag.as_str()) {
+        // (the HTML preset makes some inputs widgets of rf-widgets, html.rs)
+        let made = match self.html.is_some().then(|| self.html_type(tag, attrs)).transpose() {
+            Ok(t) => t.flatten().unwrap_or(tag.as_str()),
+            Err(why) => {
+                errors.push(diag(mnode.pos, why));
+                return None;
+            }
+        };
+        let node = match self.ctx.create(made) {
             Ok(n) => n,
             Err(_) => {
                 let known: Vec<String> = self.type_names();
@@ -363,6 +372,9 @@ impl Ui {
         }
         if self.components.is_defined(ty) {
             self.component_attach(node); // its template, with these children in its slots
+        }
+        if self.html.is_some() && tag == "select" {
+            self.html_select(doc, i, node);
         }
         Some(node)
     }

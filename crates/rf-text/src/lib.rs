@@ -300,6 +300,12 @@ impl Font {
             None => glyph,
         }
     }
+    /// The tabular form of `glyph` from the font's `tnum` feature; `None`
+    /// when the font has none for it.
+    pub(crate) fn gsub_tabular(&self, glyph: u16) -> Option<u16> {
+        let (tab, g) = self.info.gsub.as_ref()?;
+        g.tabular(tab.get(&self.data), glyph)
+    }
     /// Whether the font places marks on other glyphs (GPOS `mark`, `mkmk`).
     pub(crate) fn has_marks(&self) -> bool {
         !self.info.marks.is_empty()
@@ -354,8 +360,10 @@ pub struct TextStyle {
     /// Pixels the text is raised above the baseline of its line (negative:
     /// lowered): CSS `vertical-align: super`, `sub` or a length on a span.
     pub rise: f32,
-    /// The digits 0 to 9 all take the width of the widest one, so numbers
-    /// line up in columns (CSS `font-variant-numeric: tabular-nums`).
+    /// Digits of one width, so numbers line up in columns (CSS
+    /// `font-variant-numeric: tabular-nums`): the font's tabular digits
+    /// (`tnum`) when it has them, else the digits 0 to 9 all take the width
+    /// of the widest one.
     pub tabular: bool,
 }
 
@@ -585,9 +593,66 @@ pub struct TextLayout {
     pub height: f32,
     /// Byte length of the concatenated text.
     pub text_len: usize,
+    /// The pieces of a text broken across columns, after the first (see
+    /// [`TextLayout::fragmented`]). Empty for most text.
+    pub pieces: Vec<TextPiece>,
+}
+
+/// The lines from `line` on (up to the next piece) of a text broken
+/// across columns, moved by (`dx`, `dy`) from where they were laid out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextPiece {
+    pub line: usize,
+    pub dx: f32,
+    pub dy: f32,
 }
 
 impl TextLayout {
+    /// This layout with its lines from each piece's `line` on moved by the
+    /// piece's offset (`pieces` sorted by `line`): the lines of one text in
+    /// several columns. Glyphs, runs, boxes, carets and selections follow;
+    /// hit tests pick the piece by `x` first ([`TextLayout::line_at`]).
+    pub fn fragmented(&self, pieces: &[TextPiece]) -> TextLayout {
+        let mut out = self.clone();
+        for (i, p) in pieces.iter().enumerate() {
+            let end = pieces.get(i + 1).map_or(out.lines.len(), |n| n.line).min(out.lines.len());
+            let lines = p.line..end;
+            for ln in &mut out.lines[lines.clone()] {
+                (ln.top, ln.baseline, ln.x) = (ln.top + p.dy, ln.baseline + p.dy, ln.x + p.dx);
+                for g in out.glyphs.get_mut(ln.glyph_start..ln.glyph_end).unwrap_or(&mut []) {
+                    (g.x, g.y) = (g.x + p.dx, g.y + p.dy);
+                }
+            }
+            out.runs.iter_mut().filter(|r| lines.contains(&r.line)).for_each(|r| r.x += p.dx);
+            for b in out.inlines.iter_mut().filter(|b| lines.contains(&b.line)) {
+                (b.x, b.y) = (b.x + p.dx, b.y + p.dy);
+            }
+        }
+        out.pieces = pieces.to_vec();
+        out
+    }
+
+    /// The line nearest to (x, y) (`lines` must not be empty). For a text
+    /// in pieces ([`TextLayout::fragmented`]) the piece nearest to `x` is
+    /// taken first, then its line at `y`.
+    pub fn line_at(&self, x: f32, y: f32) -> usize {
+        let at_y = |lines: &[LineInfo]| lines.partition_point(|ln| ln.top + ln.height <= y).min(lines.len() - 1);
+        if self.pieces.is_empty() {
+            return at_y(&self.lines);
+        }
+        let starts = std::iter::once(0).chain(self.pieces.iter().map(|p| p.line.min(self.lines.len())));
+        let ends = self.pieces.iter().map(|p| p.line.min(self.lines.len())).chain(std::iter::once(self.lines.len()));
+        // how far x (then y) is from the lines of a piece
+        let off = |v: f32, lo: f32, hi: f32| if v < lo { lo - v } else if v > hi { v - hi } else { 0.0 };
+        let far = |lines: &[LineInfo]| {
+            let (l, r) = lines.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), ln| (l.min(ln.x), r.max(ln.x + ln.width)));
+            let (t, b) = (lines[0].top, lines[lines.len() - 1].top + lines[lines.len() - 1].height);
+            (off(x, l, r), off(y, t, b))
+        };
+        let best = starts.zip(ends).filter(|(s, e)| s < e).min_by(|a, b| far(&self.lines[a.0..a.1]).partial_cmp(&far(&self.lines[b.0..b.1])).unwrap_or(std::cmp::Ordering::Equal));
+        best.map_or(0, |(s, e)| s + at_y(&self.lines[s..e]))
+    }
+
     /// This one-line layout cut to `width` with "…" at the end (CSS
     /// `text-overflow: ellipsis`). `None` when it fits, or when it has more
     /// than one line, right-to-left parts or boxes: then nothing is cut.

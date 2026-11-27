@@ -340,6 +340,7 @@ dependencies = [
  "rf-dbus",
  "rf-objc",
  "rf-syslib",
+ "rf-trace",
  "rf-util",
 ]
 

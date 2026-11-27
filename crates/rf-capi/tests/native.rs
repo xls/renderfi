@@ -360,3 +360,231 @@ fn a_c_widget_measures_paints_and_handles_input() {
         assert_eq!(l.live, 0);
     }
 }
+
+// ---- parts for tools: the inspect and setPart callbacks ----------------------
+
+/// A list of three levels (rows of 20 px), for the parts test.
+struct Levels {
+    values: [f64; 3],
+    lines: Vec<String>,
+}
+
+unsafe fn levels<'a>(instance: *mut c_void) -> &'a mut Levels {
+    unsafe { &mut *(instance as *mut Levels) }
+}
+
+unsafe extern "C" fn levels_paint(_instance: *mut c_void, _widget: RfWidget, _painter: RfPainter) {}
+
+unsafe extern "C" fn levels_measure(_instance: *mut c_void, _widget: RfWidget, _aw: f32, _ah: f32, pw: *mut f32, ph: *mut f32) -> RfBool32 {
+    unsafe {
+        *pw = 200.0;
+        *ph = 60.0;
+    }
+    1
+}
+
+unsafe extern "C" fn levels_inspect(instance: *mut c_void, widget: RfWidget, b: RfInspectBuilder) {
+    let l = unsafe { levels(instance) };
+    l.lines.push("inspect".into());
+    unsafe {
+        // the widget may only read here
+        assert_eq!(rfWidgetRequestRepaint(widget), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfInspectEnd(widget as RfInspectBuilder), RF_ERROR_INVALID_HANDLE);
+        for (i, v) in l.values.iter().enumerate() {
+            let (kind, kn) = s("row");
+            let id = i.to_string();
+            let rect = RfRect { x: 0.0, y: i as f32 * 20.0, width: 200.0, height: 20.0 };
+            assert_eq!(rfInspectBegin(b, kind, kn, id.as_ptr() as *const c_char, id.len(), &rect), RF_SUCCESS);
+            let label = format!("Row {i} = {v:.2}");
+            assert_eq!(rfInspectSetLabel(b, label.as_ptr() as *const c_char, label.len()), RF_SUCCESS);
+            if i == 1 {
+                assert_eq!(rfInspectSetState(b, RF_PART_STATE_SELECTED_BIT | RF_PART_STATE_FOCUSED_BIT), RF_SUCCESS);
+            }
+            let (name, nn) = s("value");
+            assert_eq!(rfInspectAddProperty(b, name, nn, &float_value(*v), 1), RF_SUCCESS);
+            let (name, nn) = s("height");
+            assert_eq!(rfInspectAddProperty(b, name, nn, &float_value(20.0), 0), RF_SUCCESS);
+            let (name, nn) = s("mode");
+            let (value, vn) = s("linear");
+            let (choices, cn) = s("linear\nlog\n");
+            assert_eq!(rfInspectAddChoice(b, name, nn, value, vn, choices, cn, 1), RF_SUCCESS);
+            let (var, varn) = s("--level-bar");
+            assert_eq!(rfInspectAddVariable(b, var, varn), RF_SUCCESS);
+            assert_eq!(rfInspectSetAccessId(b, 100 + i as u64), RF_SUCCESS);
+            // a bar inside the row, with no id: its place among the bars
+            let (kind, kn) = s("bar");
+            let bar = RfRect { x: 0.0, y: i as f32 * 20.0 + 5.0, width: 200.0 * *v as f32, height: 10.0 };
+            assert_eq!(rfInspectBegin(b, kind, kn, std::ptr::null(), 0, &bar), RF_SUCCESS);
+            assert_eq!(rfInspectEnd(b), RF_SUCCESS);
+            assert_eq!(rfInspectEnd(b), RF_SUCCESS);
+        }
+    }
+}
+
+unsafe extern "C" fn levels_set_part(instance: *mut c_void, widget: RfWidget, path: *const c_char, pathLength: usize, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
+    let l = unsafe { levels(instance) };
+    let text = |p: *const c_char, n: usize| unsafe { std::str::from_utf8(std::slice::from_raw_parts(p as *const u8, n)).unwrap().to_string() };
+    let (path, name, v) = (text(path, pathLength), text(name, nameLength), unsafe { &*pValue });
+    let row: usize = path.strip_prefix("row:").and_then(|r| r.parse().ok()).unwrap();
+    let shown = if v.r#type == RF_VALUE_TYPE_FLOAT { v.number[0].to_string() } else { text(v.string, v.stringLength) };
+    l.lines.push(format!("set {path} {name} {shown}"));
+    unsafe {
+        if row == 2 {
+            let (m, mn) = s("row 2 is locked");
+            assert_eq!(rfWidgetSetPartError(widget, m, mn), RF_SUCCESS);
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        if name == "value" {
+            assert_eq!(v.r#type, RF_VALUE_TYPE_FLOAT);
+            l.values[row] = v.number[0];
+        }
+        assert_eq!(rfWidgetRequestRepaint(widget), RF_SUCCESS);
+    }
+    RF_SUCCESS
+}
+
+unsafe fn dump_parts(ctx: RfContext, node: RfNode) -> (RfResult, String) {
+    let (mut text, mut len) = (std::ptr::null(), 0usize);
+    let r = unsafe { rfDumpParts(ctx, node, &mut text, &mut len) };
+    (r, if len == 0 { String::new() } else { unsafe { std::str::from_utf8(std::slice::from_raw_parts(text as *const u8, len)).unwrap().to_string() } })
+}
+
+unsafe fn last_error(ctx: RfContext) -> String {
+    let (mut p, mut n) = (std::ptr::null(), 0usize);
+    unsafe { rfGetLastError(ctx, &mut p, &mut n) };
+    unsafe { std::str::from_utf8(std::slice::from_raw_parts(p as *const u8, n)).unwrap().to_string() }
+}
+
+unsafe fn register(ctx: RfContext, name: &str, table: &RfNativeWidgetInfo) {
+    let (name, nn) = s(name);
+    let (base, bn) = s("box");
+    let tci = RfTypeCreateInfo {
+        sType: RF_STRUCTURE_TYPE_TYPE_CREATE_INFO,
+        pNext: table as *const RfNativeWidgetInfo as *const c_void,
+        name,
+        nameLength: nn,
+        base,
+        baseLength: bn,
+        doc: std::ptr::null(),
+        docLength: 0,
+        pProperties: std::ptr::null(),
+        propertyCount: 0,
+        pDefaults: std::ptr::null(),
+        defaultCount: 0,
+        pEvents: std::ptr::null(),
+        eventCount: 0,
+    };
+    let mut ty: RfTypeId = 0;
+    assert_eq!(unsafe { rfRegisterType(ctx, &tci, &mut ty) }, RF_SUCCESS);
+}
+
+unsafe fn node_by_id(ctx: RfContext, id: &str) -> RfNode {
+    let mut n: RfNode = 0;
+    assert_eq!(unsafe { rfGetNodeById(ctx, id.as_ptr() as *const c_char, id.len(), &mut n) }, RF_SUCCESS);
+    n
+}
+
+unsafe extern "C" fn old_create(user: *mut c_void, _widget: RfWidget) -> *mut c_void {
+    let l = unsafe { &mut *(user as *mut Log) };
+    l.live += 1;
+    Box::into_raw(Box::new(Meter { log: l, value: 0.5 })) as *mut c_void
+}
+
+#[test]
+fn a_c_widget_describes_its_parts_and_takes_changes() {
+    unsafe {
+        let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 1 };
+        let mut ctx: RfContext = std::ptr::null_mut();
+        assert_eq!(rfCreateContext(&ci, &mut ctx), RF_SUCCESS);
+
+        // a widget with the callbacks for tools chained to its table
+        let mut state = Box::new(Levels { values: [0.25, 0.5, 1.0], lines: Vec::new() });
+        let tools = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: Some(levels_inspect), setPart: Some(levels_set_part) };
+        let table = RfNativeWidgetInfo {
+            sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO,
+            pNext: &tools as *const RfNativeWidgetInspectInfo as *const c_void,
+            userData: &mut *state as *mut Levels as *mut c_void,
+            create: None,
+            destroy: None,
+            measure: Some(levels_measure),
+            paint: Some(levels_paint),
+            event: None,
+            cursor: None,
+            propsChanged: None,
+            access: None,
+            layout: None,
+        };
+        register(ctx, "levels", &table);
+        // a widget written for an older version: no inspect struct, only access
+        let mut old_log = Box::new(Log::default());
+        let old = RfNativeWidgetInfo { pNext: std::ptr::null(), userData: &mut *old_log as *mut Log as *mut c_void, create: Some(old_create), destroy: Some(destroy), access: Some(access), ..table };
+        register(ctx, "old-meter", &old);
+
+        let markup = r#"<box style="padding: 10; flex-direction: column; align-items: flex-start">
+            <style> :root { --level-bar: #00ff00 } </style>
+            <levels id="l"/><old-meter id="o"/><box id="plain"/></box>"#;
+        let mut root: RfNode = 0;
+        assert_eq!(rfLoadMarkup(ctx, markup.as_ptr() as *const c_char, markup.len(), &mut root), RF_SUCCESS);
+        assert_eq!(rfSetRoot(ctx, root), RF_SUCCESS);
+        let dir = std::env::temp_dir().join("renderfi-capi-parts-test.png");
+        let path = dir.to_str().unwrap();
+        let png = RfRenderToPngInfo { sType: RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, pNext: std::ptr::null(), path: path.as_ptr() as *const c_char, pathLength: path.len(), width: 400, height: 200, scale: 1.0 };
+        // no tool asks: frames never call inspect
+        for _ in 0..5 {
+            assert_eq!(rfUpdate(ctx, 400.0, 200.0), RF_SUCCESS);
+            assert_eq!(rfRenderToPng(ctx, &png), RF_SUCCESS);
+        }
+        let _ = std::fs::remove_file(&dir);
+        assert!(state.lines.is_empty(), "{:?}", state.lines);
+        assert_eq!(old_log.live, 1);
+
+        // Ui::parts: the rows in window coordinates (the widget is at 10 10)
+        let l = node_by_id(ctx, "l");
+        let (r, text) = dump_parts(ctx, l);
+        assert_eq!(r, RF_SUCCESS);
+        assert_eq!(
+            text,
+            "row#0 \"Row 0 = 0.25\" [10 10 200x20]\n  bar#0 [10 15 50x10]\n\
+             row#1 \"Row 1 = 0.50\" [10 30 200x20] :selected :focused\n  bar#0 [10 35 100x10]\n\
+             row#2 \"Row 2 = 1.00\" [10 50 200x20]\n  bar#0 [10 55 200x10]\n"
+        );
+        assert_eq!(state.lines, ["inspect"]);
+
+        // a tool changes a value: the text "0.75" becomes the property's type
+        state.lines.clear();
+        let (p, pn) = s("row:1");
+        let (name, nn) = s("value");
+        assert_eq!(rfSetPartProperty(ctx, l, p, pn, name, nn, &string_value("0.75")), RF_SUCCESS);
+        assert_eq!(state.lines.last().unwrap(), "set row:1 value 0.75");
+        assert_eq!(state.values[1], 0.75);
+        assert!(dump_parts(ctx, l).1.contains("row#1 \"Row 1 = 0.75\""));
+        // a choice arrives as text
+        let (mode, mn) = s("mode");
+        assert_eq!(rfSetPartProperty(ctx, l, p, pn, mode, mn, &string_value("log")), RF_SUCCESS);
+        assert_eq!(state.lines.last().unwrap(), "set row:1 mode log");
+        // the widget refuses, and says why
+        let (p2, p2n) = s("row:2");
+        assert_eq!(rfSetPartProperty(ctx, l, p2, p2n, name, nn, &float_value(0.1)), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(last_error(ctx), "row 2 is locked");
+        assert_eq!(state.values[2], 1.0);
+        // read-only properties and unknown parts do not reach the widget
+        state.lines.clear();
+        let (h, hn) = s("height");
+        assert_eq!(rfSetPartProperty(ctx, l, p, pn, h, hn, &float_value(30.0)), RF_ERROR_INVALID_ARGUMENT);
+        let (p9, p9n) = s("row:9");
+        assert_eq!(rfSetPartProperty(ctx, l, p9, p9n, name, nn, &float_value(0.3)), RF_ERROR_INVALID_ARGUMENT);
+        assert!(!state.lines.iter().any(|x| x.starts_with("set")), "{:?}", state.lines);
+
+        // the old widget: its parts are its accessibility nodes
+        let o = node_by_id(ctx, "o");
+        let (r, text) = dump_parts(ctx, o);
+        assert_eq!(r, RF_SUCCESS);
+        assert_eq!(text, "meter#7 \"Level\" [10 70 200x30]\n");
+        let (m7, m7n) = s("meter:7");
+        assert_eq!(rfSetPartProperty(ctx, o, m7, m7n, name, nn, &float_value(0.3)), RF_ERROR_INVALID_ARGUMENT);
+        // a node without parts
+        assert_eq!(dump_parts(ctx, node_by_id(ctx, "plain")).0, RF_EMPTY);
+        rfDestroyContext(ctx);
+        assert_eq!(old_log.live, 0);
+    }
+}

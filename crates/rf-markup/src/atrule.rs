@@ -1,7 +1,7 @@
 //! The conditions of `@supports` and `@container`, and `@property`.
 
 use crate::cursor::diag;
-use crate::{ContainerQuery, Declaration, Diagnostic, Pos, PropertyRule, Supports};
+use crate::{ContainerQuery, Declaration, Diagnostic, Pos, PropertyRule, Supports, Syntax, SyntaxKind, SyntaxList, SyntaxPart, ValueCheck};
 
 /// The byte offset of the `)` that closes the `(` at `open`.
 fn closing(s: &str, open: usize) -> Option<usize> {
@@ -148,27 +148,67 @@ impl ContainerQuery {
     }
 }
 
-/// `@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }`
-pub(crate) fn property_rule(name: &str, decls: &[Declaration], pos: Pos) -> Result<PropertyRule, Diagnostic> {
+/// The types `@property` takes, as written in `syntax`.
+const SYNTAX_KINDS: [(&str, SyntaxKind); 8] = [
+    ("<length>", SyntaxKind::Length),
+    ("<number>", SyntaxKind::Number),
+    ("<integer>", SyntaxKind::Integer),
+    ("<percentage>", SyntaxKind::Percentage),
+    ("<length-percentage>", SyntaxKind::LengthPercentage),
+    ("<color>", SyntaxKind::Color),
+    ("<angle>", SyntaxKind::Angle),
+    ("<time>", SyntaxKind::Time),
+];
+
+/// Read the `syntax` of `@property` (lowercase, without quotes): `*`, or
+/// types joined with `|`, each with an optional `+` (a list separated by
+/// spaces) or `#` (separated by commas).
+pub(crate) fn parse_syntax(s: &str) -> Result<Syntax, String> {
+    if s.trim() == "*" {
+        return Ok(Syntax::default());
+    }
+    let mut types = Vec::new();
+    for part in s.split('|').map(str::trim) {
+        let (name, list) = match part.as_bytes().last() {
+            Some(b'+') => (&part[..part.len() - 1], SyntaxList::Spaces),
+            Some(b'#') => (&part[..part.len() - 1], SyntaxList::Commas),
+            _ => (part, SyntaxList::One),
+        };
+        let Some(&(_, kind)) = SYNTAX_KINDS.iter().find(|(n, _)| *n == name) else {
+            let names: Vec<&str> = SYNTAX_KINDS.iter().map(|(n, _)| *n).collect();
+            return Err(format!("@property: the syntax '{s}' is not supported; use \"*\" or one of {} (a + or # after a type makes a list; | joins types)", names.join(", ")));
+        };
+        types.push(SyntaxPart { kind, list });
+    }
+    Ok(Syntax { types })
+}
+
+/// `@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }`.
+/// `check` (from the engine) says if the initial value fits the syntax.
+pub(crate) fn property_rule(name: &str, decls: &[Declaration], pos: Pos, check: Option<ValueCheck>) -> Result<PropertyRule, Diagnostic> {
     if !name.starts_with("--") || name.len() < 3 || name.contains(char::is_whitespace) {
         return Err(diag(pos, format!("@property needs a custom property name: @property --size {{ ... }}, found '{name}'")));
     }
     let get = |n: &str| decls.iter().rev().find(|d| d.name == n).map(|d| d.value.trim());
     let unquote = |v: &str| v.trim_matches(['"', '\'']).trim().to_ascii_lowercase();
     let syntax = get("syntax").map(unquote).ok_or_else(|| diag(pos, "@property needs syntax: \"<length>\", \"<color>\", \"<number>\", \"<percentage>\", \"<length-percentage>\" or \"*\""))?;
-    if !matches!(syntax.as_str(), "*" | "<length>" | "<color>" | "<number>" | "<percentage>" | "<length-percentage>" | "<integer>" | "<angle>" | "<time>") {
-        return Err(diag(pos, format!("@property: the syntax '{syntax}' is not supported; use \"<length>\", \"<color>\", \"<number>\", \"<percentage>\", \"<length-percentage>\" or \"*\"")));
-    }
+    let types = parse_syntax(&syntax).map_err(|m| diag(pos, m))?;
     let inherits = match get("inherits") {
         Some("true") => true,
         Some("false") => false,
         _ => return Err(diag(pos, "@property needs inherits: true or inherits: false")),
     };
     let initial = get("initial-value").map(str::to_string);
-    if initial.is_none() && syntax != "*" {
-        return Err(diag(pos, "@property needs an initial-value (only the syntax \"*\" can go without)"));
+    match &initial {
+        None if !types.is_universal() => return Err(diag(pos, "@property needs an initial-value (only the syntax \"*\" can go without)")),
+        // (the initial value is the same for every node: it cannot depend on one)
+        Some(v) if crate::cascade::has_var(v) => return Err(diag(pos, format!("@property {name}: the initial-value '{v}' cannot use var()"))),
+        Some(v) if !types.is_universal() && check.is_some_and(|fits| !fits(&types, v)) => {
+            return Err(diag(pos, format!("@property {name}: the initial-value '{v}' does not fit the syntax '{syntax}'")));
+        }
+        _ => {}
     }
-    Ok(PropertyRule { name: name.to_string(), syntax, inherits, initial, pos })
+    Ok(PropertyRule { name: name.to_string(), syntax, types, inherits, initial, pos })
 }
 
 #[cfg(test)]
@@ -212,5 +252,26 @@ mod tests {
         assert!(c.matches((300.0, 0.0)) && !c.matches((300.5, 0.0)));
         assert!(parse_container("card", Pos::default()).is_err());
         assert!(parse_container("a b (min-width: 1px)", Pos::default()).is_err());
+    }
+
+    #[test]
+    fn property_syntax() {
+        let one = |kind| SyntaxPart { kind, list: SyntaxList::One };
+        assert!(parse_syntax("*").unwrap().is_universal());
+        assert_eq!(parse_syntax("<length>").unwrap().types, [one(SyntaxKind::Length)]);
+        assert_eq!(
+            parse_syntax("<color># | <length>+ | <angle>").unwrap().types,
+            [SyntaxPart { kind: SyntaxKind::Color, list: SyntaxList::Commas }, SyntaxPart { kind: SyntaxKind::Length, list: SyntaxList::Spaces }, one(SyntaxKind::Angle)]
+        );
+        assert!(parse_syntax("<image>").is_err());
+        assert!(parse_syntax("auto | <length>").is_err(), "keywords are not supported");
+        assert!(parse_syntax("<length> <color>").is_err());
+        let d = |name: &str, value: &str| Declaration { name: name.to_string(), value: value.to_string(), important: false, pos: Pos::default() };
+        let px = |_: &Syntax, v: &str| v.ends_with("px");
+        let rule = |init: &str, check| property_rule("--x", &[d("syntax", "'<length>'"), d("inherits", "false"), d("initial-value", init)], Pos::default(), check);
+        assert!(rule("4px", Some(px)).is_ok());
+        assert!(rule("red", Some(px)).unwrap_err().message.contains("does not fit"));
+        assert!(rule("red", None).is_ok(), "without the engine's check the value is not read");
+        assert!(rule("var(--y)", None).unwrap_err().message.contains("var()"));
     }
 }

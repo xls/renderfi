@@ -629,7 +629,7 @@ impl Walk<'_> {
             let at = |r: &Rect| Rect::new(r.x + dx, r.y + dy, r.width, r.height);
             match cmd {
                 Cmd::List { list, offset: o } => {
-                    if self.transforms.is_empty() {
+                    if self.transforms.is_empty() || *o == (0.0, 0.0) {
                         self.list(&list.cmds, (dx + o.0, dy + o.1));
                     } else {
                         self.push_transform(&[1.0, 0.0, 0.0, 1.0, o.0, o.1], false, 9);

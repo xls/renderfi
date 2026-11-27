@@ -317,6 +317,8 @@ pub enum Cmd {
     /// commands of `list` copied here and moved by `offset`
     /// ([`DisplayList::flatten`]). Clips and transforms open at this point
     /// apply to it. `list` should close every clip and transform it opens.
+    /// With offset zero it is the same as its commands written here (the
+    /// kept pieces of a frame's list are such lists).
     List { list: Arc<DisplayList>, offset: (f32, f32) },
     /// Draw everything up to the matching `PopLayer` into a picture of its
     /// own, then put that picture here with the layer's filter, mask,
@@ -637,7 +639,8 @@ impl DisplayList {
         for c in &self.cmds {
             let (dx, dy) = if *transforms == 0 { offset } else { (0.0, 0.0) };
             match c {
-                Cmd::List { list, offset: o } if *transforms == 0 => list.flatten_into(out, (dx + o.0, dy + o.1), transforms),
+                // (a list that is not moved needs no transform of its own)
+                Cmd::List { list, offset: o } if *transforms == 0 || *o == (0.0, 0.0) => list.flatten_into(out, (dx + o.0, dy + o.1), transforms),
                 Cmd::List { list, offset: o } => {
                     out.push_transform([1.0, 0.0, 0.0, 1.0, o.0, o.1], false);
                     list.flatten_into(out, (0.0, 0.0), transforms);

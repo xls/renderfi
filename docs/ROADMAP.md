@@ -46,7 +46,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Transparent windows and OS materials (Mica/Acrylic, macOS vibrancy, Wayland/KDE blur) | planned (with effect layers) |
 | `clip-path`, borders per side, `outline`, dashed borders | in progress (effects) |
 | Incremental layout and style reuse | done, with selector invalidation sets, an ancestor filter and shared styles (DESIGN.md §2.5.2) |
-| Web compatibility of CSS and markup (review item 7): units (`em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `ch`, `ex`), `calc()` with all units, `min()`/`max()`/`clamp()`, all color names, `hsl()`, `hwb()`, `color-mix()`, `currentColor`; shorthands split at parse time; selectors (`+`, `~`, `:not`, `:is`, `:where`, `:has`, `:nth-*`, attribute operators, `:focus-within`, `::before`/`::after`); `position: fixed` and `sticky`, `z-index` with stacking contexts, `visibility`, `overflow: auto` and `clip`, `order`, baseline alignment, `wrap-reverse`, `aspect-ratio`, `box-sizing`, content sizes, multi-column; `text-decoration`, `text-overflow`, `text-transform`, `white-space` forms, `word-break`, `overflow-wrap`, `text-indent`, `vertical-align`, `tabular-nums`; all `cursor` keywords, `@supports`, `@layer`, `@container`, `@property`, `inherit`/`initial`/`unset`/`revert`; the HTML preset (HTML element names with a user-agent sheet; tables on Grid) | done (DESIGN.md §2.6.1, guide: css.md and porting-from-the-web.md). No table layout and no floats, by decision. Later: `border`, `background`, `outline` shorthands (the effects work); `::marker` and `counter()`; `display: contents` and `rowspan`; text that breaks across columns inside one node; `tnum` through GSUB; animatable registered properties; `transition-*` and `animation-*` longhands; `grid-template-areas` and single grid lines; content sizes in `min-*`/`max-*`; `line-clamp`, `text-align: justify`, `word-spacing`, `hyphens`; CSS Nesting; `prefers-color-scheme` and `@font-face`; `scroll_into_view` with sticky and fixed nodes; checkbox, radio and `select` in the preset without rf-widgets; a lint tool that reads a web stylesheet and lists what will not work |
+| Web compatibility of CSS and markup (review item 7): units (`em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `ch`, `ex`), `calc()` with all units, `min()`/`max()`/`clamp()`, all color names, `hsl()`, `hwb()`, `color-mix()` (srgb, srgb-linear, oklab, oklch, hsl, hwb), `currentColor`; shorthands split at parse time; selectors (`+`, `~`, `:not`, `:is`, `:where`, `:has`, `:nth-*`, attribute operators, `:focus-within`, `::before`/`::after`); `position: fixed` and `sticky`, `z-index` with stacking contexts, `visibility`, `overflow: auto` and `clip`, `order`, baseline alignment, `wrap-reverse`, `aspect-ratio`, `box-sizing`, content sizes (also in `min-*`/`max-*`), `transition-*`, `animation-*` and single grid-line longhands, multi-column with text that breaks across columns and `break-inside`; `display: contents`; `text-decoration`, `text-overflow`, `text-transform`, `white-space` forms, `word-break`, `overflow-wrap`, `text-indent`, `vertical-align`, `tabular-nums` (the font's `tnum`), dotted, dashed and wavy decorations, `user-select` (selecting plain text with the mouse); all `cursor` keywords, `@supports`, `@layer`, `@container`, `@property` (typed and animatable), `inherit`/`initial`/`unset`/`revert`; the HTML preset (HTML element names with a browser-like user-agent sheet; tables on one Grid with `colspan` and `rowspan`; checkbox, radio, range and `select` as rf-widgets controls) | done (DESIGN.md §2.6.1, guide: css.md and porting-from-the-web.md). No table layout and no floats, by decision. Later: `border`, `background`, `outline` shorthands (the effects work); `::marker` and `counter()`; `break-before`/`break-after` and boxes with children that break across columns; `tnum` through GSUB; `grid-template-areas`; `line-clamp`, `text-align: justify`, `word-spacing`, `hyphens`; CSS Nesting; `prefers-color-scheme` and `@font-face`; checkbox, radio and `select` in the preset without rf-widgets; a lint tool that reads a web stylesheet and lists what will not work |
 | Scroll physics: kinetic scrolling, overscroll, scroll snapping, smooth scroll | done (X11 smooth scrolling through XInput2, and gliding inside native widgets: later) |
 | Scroll bars the pointer can use, one implementation for scroll containers and native widgets (`renderfi::scrollbar`): drag the thumb, page on the track with repeat, Shift+click or the system setting jumps (macOS "Jump to the spot", `RF_SCROLLBAR_JUMP`), wider under the pointer with hover and held colors (`--scrollbar-hover-size`, `-hover-color`, `-active-color`, `-track-color`), the bar takes the pointer before the content, `scrollbar` role with a value screen readers set; the data grid and the code editor (whose overview marks jump) use it | done (guide: scrolling.md, skinning.md). Later: a range and a set-value event for parts of native widgets written in C (their bars cannot be told to screen readers yet); the GTK setting "primary button warps slider" on Linux; scroll bar parts as nodes for `::part()` rules |
 | Video playback (OS decoders: VA-API/GStreamer via syslib, Media Foundation, AVFoundation) | later |
@@ -101,6 +101,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`; one placement state machine, `rf_tool::Placement`) | done |
 | Layout editor at run time (`rf-editor`, Ctrl+Shift+E, `ToolHost::set_editing`): selection and handles (size, padding, margin, gap), drag and drop in the app and in the element tree, a palette from reflection, typed attribute fields, classes and "extract to class", write-back into `.rfml` and `.css` (only the changed bytes), a diff, save and export, undo and redo, save as component, every operation a protocol method and an `rf-inspect edit` command | done (DESIGN.md §8.2, guide: editing-layouts.md). Later: handles on the left and top edges, grid track handles that write `grid-template-*`, editing a component's template through its instances, a `<style>` block for new rules when the app has no CSS file, rulers and snapping |
 | Translations at run time: an edit of a text with a language key changes the key in the language on show, for every node with the key (`Ui::set_translation`, only those nodes laid out again); the inspector's Props note and "edit only this node", placeholders marked and checked, a Lang tab with every language side by side, missing keys, a key search and a language switch; the layout editor writes `.lang` files (only the value's bytes, new keys beside their kind) with diff, save, undo and export; many languages per UI with their files and hot reload (`add_language_file`, `use_language`); the `Language` protocol domain and `rf-inspect lang` | done (guides: themes-and-languages.md, editing-layouts.md, inspecting.md). Later: rename and remove keys, plural forms, a key made from a plain text ("make this text translatable") |
+| Parts of native widgets for tools: `NativeWidget::inspect` and `set_part` (the default comes from `access`), part hosts for widgets made of nodes (the timeline), parts in the inspector's tree, pick and highlight on parts, part properties and their CSS variables editable, `DOM.*` virtual children, `Renderfi.getParts` and `Renderfi.setPartProperty`, part selectors with `>>` in `rf-inspect find`, `click`, `parts` and `set-part`, parts in the C ABI; timeline, data grid, code editor, node graph, charts and the modeler's 3D view describe theirs | done (guides: inspecting.md, native-widgets.md, custom-widgets-modeler.md). Later: `waitFor` on parts, drag on parts, moving parts in the layout editor where a widget allows it |
 | Inspector: animation and transition panel, data bindings, console; remote inspector window over the socket | later |
 | Test kit for other languages on the protocol; a CDP shim for Playwright | later |
 | UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | done in Rust (`rf-testkit`) and over the protocol (`rf-inspect`); other languages later |
@@ -129,7 +130,12 @@ and the generated bindings must make adding one a pure extension.
 
 ## 6. Speed targets (to measure and keep in CI)
 
-- Cold start to first frame: under 50 ms for a modeler-sized app.
+- Cold start to first frame: under 50 ms for a modeler-sized app. Met on
+  Linux with Vulkan (`docs/perf-log.md`): hello 24 ms, an app shell of
+  about 1,000 elements 32 ms, from the start of the process, with
+  the files in the page cache. Of that the Vulkan driver takes 17 ms
+  (open: make the device on a second thread while the UI is built). Open:
+  the same numbers on Windows and macOS, and from a cold page cache.
 - Idle: zero CPU and GPU work. Kept by the frame clock: no frame events
   and no timer while nothing animates (test `an_idle_window_gets_no_frame_events`).
 - Input to screen: under two display frames. Measured on Wayland at
@@ -144,14 +150,22 @@ and the generated bindings must make adding one a pure extension.
   scissor).
 - Hover, click, scroll: under 0.2 ms of UI work in typical apps.
 - Typing in big documents and terminals: cost proportional to the change.
+  The display list follows the change too now (kept pieces, DESIGN 2.5):
+  a typing frame of a 200x60 terminal is 0.07 ms of UI work.
 - Memory: a hello-world window under 30 MB resident.
 - Binary: a hello-world app under 10 MB with fonts.
 - Measured on 2026-11-27 (`bench/`, against Electron, Qt Quick, Slint and
   egui): hello 7.2 MB (met), 43 MB resident on Vulkan, 21 MB on the CPU
   renderer (Vulkan: open), idle zero (met), start 33 ms with only the
   needed Vulkan driver but 190 ms when the loader also loads an unused
-  NVIDIA driver (open: first frame on the CPU while Vulkan starts), live
-  charts 0.92 ms per frame (open: canvas drawings rebuilt per sample).
+  NVIDIA driver (fixed since: that driver is not loaded, see the first
+  point), live charts 0.92 ms per frame (open: canvas drawings rebuilt
+  per sample).
+- Memory of hello on Vulkan, looked at by mapping (`docs/perf-log.md`):
+  39 MB resident, of which 26 MB is the Vulkan driver and what it loads
+  (libLLVM alone 15 MB) and about 11 MB is renderfi's (the program 5.7
+  MB, private memory 5 MB). The 30 MB target needs a driver without LLVM
+  or the CPU renderer; renderfi's own share is what we can lower.
 
 ## 7. Next (from the architecture review, docs/reviews/2026-11-27-architecture.md)
 

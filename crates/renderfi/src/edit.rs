@@ -202,7 +202,16 @@ impl Ui {
         let node = self.input.edit?.node;
         self.field(node);
         let e = self.fitted_edit()?;
-        self.input.edit = Some(e);
+        if self.input.edit != Some(e) {
+            // The caret was put back inside the text: show it there. (A
+            // composition sits at the caret, so it is laid out again.)
+            self.input.edit = Some(e);
+            if self.input.preedit.is_empty() {
+                self.frame.repaint();
+            } else {
+                self.ctx.mark_layout_dirty(node);
+            }
+        }
         Some(e)
     }
 
@@ -284,8 +293,10 @@ impl Ui {
     pub(crate) fn edit_pointer_down(&mut self, hit: Option<NodeId>, x: f32, y: f32, mods: Modifiers) {
         let Some(n) = hit.filter(|&n| self.is_input(n)) else {
             self.stop_edit();
+            self.text_select_down(hit, x, y, mods);
             return;
         };
+        self.clear_text_selection();
         self.field(n);
         let (at, upstream) = self.offset_at(n, x, y);
         let now = self.now();
@@ -313,10 +324,11 @@ impl Ui {
         s.upstream = upstream && unit == Unit::Char;
         self.seal_history(n);
         self.input.edit = Some(s);
-        self.frame.invalidate_paint();
+        self.frame.repaint();
     }
 
     pub(crate) fn edit_drag(&mut self, x: f32, y: f32) {
+        self.text_select_drag(x, y);
         let Some(e) = self.input.edit.filter(|e| e.dragging) else { return };
         let (at, mut upstream) = self.offset_at(e.node, x, y);
         let (caret, anchor) = match e.unit {
@@ -331,13 +343,16 @@ impl Ui {
         };
         if (caret, anchor, upstream) != (e.caret, e.anchor, e.upstream) {
             self.input.edit = Some(EditState { caret, anchor, upstream, goal_x: None, ..e });
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 
     pub(crate) fn edit_pointer_up(&mut self) {
         if let Some(e) = self.input.edit.as_mut() {
             e.dragging = false;
+        }
+        if let Some(s) = self.input.text_sel.as_mut() {
+            s.dragging = false;
         }
         self.input.autoscroll = None;
     }
@@ -426,7 +441,7 @@ impl Ui {
             EditState::new(node, self.field(node).doc.len(), 0)
         };
         self.input.edit = Some(s);
-        self.frame.invalidate_paint();
+        self.frame.repaint();
     }
 
     /// Stop editing (the text stays as it is, and is written to the `text`
@@ -443,7 +458,7 @@ impl Ui {
         self.frame.fields.sync(&mut self.ctx, e.node);
         self.input.autoscroll = None;
         self.input.typing = None;
-        self.frame.invalidate_paint();
+        self.frame.repaint();
     }
 
     /// Write the text of every field whose `text` property is behind its
@@ -481,12 +496,14 @@ impl Ui {
         let (anchor, caret) = (snap(&text, start.min(text.len())), snap(&text, end.min(text.len())));
         self.seal_history(node);
         self.input.edit = Some(EditState { caret, anchor, goal_x: None, unit: Unit::Char, reveal: true, ..e });
-        self.frame.invalidate_paint();
+        self.frame.repaint();
     }
 
-    /// The selected text, for copy (the app owns the clipboard).
+    /// The selected text, for copy (the app owns the clipboard): of the
+    /// edited field, else of plain text (see [`Ui::text_selection`]; the
+    /// text nodes are joined by line breaks).
     pub fn selected_text(&self) -> Option<String> {
-        let (n, a, b) = self.selection()?;
+        let Some((n, a, b)) = self.selection() else { return self.selected_plain_text() };
         // a password is never copied
         (a < b && !self.is_password(n)).then(|| self.doc_view(n).slice(a, b))
     }
@@ -554,7 +571,7 @@ impl Ui {
     pub(crate) fn field_changed(&mut self, node: NodeId, change: rf_text::Change, text_changed: bool) -> Vec<Action> {
         let eager = !self.is_textarea(node);
         self.frame.fields.edited(&mut self.ctx, node, change, text_changed, eager);
-        self.frame.invalidate_paint();
+        self.frame.repaint_node(node);
         self.handler(node, atoms::ON_CHANGE, "change").into_iter().collect()
     }
 
@@ -708,7 +725,7 @@ impl Ui {
         self.seal_history(e.node);
         if s != e {
             self.input.edit = Some(s);
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
         Vec::new()
     }

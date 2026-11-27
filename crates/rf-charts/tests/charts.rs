@@ -1,6 +1,8 @@
 //! The chart widget in a `Ui`: ticks, downsampling, hover, legends, zoom,
-//! live updates and accessibility.
+//! live updates, accessibility and parts for tools.
 
+use renderfi::native::Rect;
+use renderfi::parts::{Part, parts_text};
 use renderfi::{Input, Modifiers, PointerButton, Ui, Value};
 use rf_charts::ticks::{label, nice_range, ticks};
 use rf_charts::{ChartData, Hit, Series, downsample};
@@ -227,4 +229,171 @@ fn markup_data_binds_and_screen_readers_get_a_summary_and_points() {
     frame(&mut ui);
     assert!(ui.dump_accessibility().contains("line chart, 1 series: CPU; values from 1 to 9"));
     assert!(ui.take_warnings().is_empty());
+}
+
+// ---- parts for tools ---------------------------------------------------------------
+
+/// Every part is inside `outer` and not empty; each child is inside its
+/// parent (half a pixel of slack for rounding).
+fn check_rects(parts: &[Part], outer: Rect, text: &str) {
+    let inside = |r: &Rect, o: &Rect| r.x >= o.x - 0.5 && r.y >= o.y - 0.5 && r.x + r.width <= o.x + o.width + 0.5 && r.y + r.height <= o.y + o.height + 0.5;
+    for p in parts {
+        assert!(p.rect.width > 0.0 && p.rect.height > 0.0, "{} is empty:\n{text}", p.key());
+        assert!(inside(&p.rect, &outer), "{} is outside {outer:?}:\n{text}", p.key());
+        check_rects(&p.children, p.rect, text);
+    }
+}
+
+/// The middle of the part at `path`.
+fn middle(parts: &[Part], path: &str) -> (f32, f32) {
+    let r = Part::find(parts, path).unwrap_or_else(|| panic!("no {path}:\n{}", parts_text(parts))).rect;
+    (r.x + r.width * 0.5, r.y + r.height * 0.5)
+}
+
+/// The emits since the last call, as "name payload".
+fn emits(ui: &mut Ui) -> Vec<String> {
+    ui.take_actions().iter().filter(|a| a.event == "emit").map(|a| format!("{} {}", a.name, a.payload.as_str().unwrap_or(""))).collect()
+}
+
+#[test]
+fn parts_describe_the_plot_axes_series_points_and_legend() {
+    let mut ui = ui_with(r#"<box><chart id="c" kind="bar" data="A: 1 2 3; B: 3 2 1" categories="x, y, z" style="width: 600; height: 300"/></box>"#);
+    let c = chart(&ui);
+    let content = ui.layout(c).unwrap().content;
+    let parts = ui.parts(c).unwrap();
+    let text = parts_text(&parts);
+    check_rects(&parts, content, &text);
+    for path in ["plot:0", "axis:x/tick:0", "axis:x/tick:2", "axis:y", "series:0/point:2", "series:1/point:0", "legend:0/item:0", "legend:0/item:1"] {
+        assert!(Part::find(&parts, path).is_some(), "no {path}:\n{text}");
+    }
+    let s = Part::find(&parts, "series:1").unwrap();
+    assert_eq!(s.label, "B");
+    assert_eq!(s.prop("points").unwrap().value, Value::Int(3));
+    assert!(s.prop("visible").unwrap().editable, "the legend hides it");
+    assert_eq!(s.prop("color").unwrap().value, Value::Color(rf_charts::PALETTE[1]));
+    let p = Part::find(&parts, "series:0/point:1").unwrap();
+    assert_eq!(p.label, "y: 2");
+    assert_eq!(p.prop("y").unwrap().value, Value::Float(2.0));
+    let y = Part::find(&parts, "axis:y").unwrap();
+    assert!(y.children.iter().all(|t| t.kind == "tick") && y.children.len() >= 2, "{text}");
+
+    // a line of many points: a few hundred of them at most, and the count
+    rf_charts::set_data(&mut ui, c, ChartData::new(vec![Series::values("big", (0..100_000).map(|i| (i as f64 * 0.01).sin()))]));
+    ui.set(c, "kind", "line").unwrap();
+    frame(&mut ui);
+    let parts = ui.parts(c).unwrap();
+    let text = parts_text(&parts);
+    check_rects(&parts, content, &text);
+    let s = Part::find(&parts, "series:0").unwrap();
+    assert!(s.children.len() <= 256 && s.children.len() > 50, "{} points", s.children.len());
+    assert_eq!(s.prop("in-view").unwrap().value, Value::Int(100_000));
+    assert!(Part::find(&parts, "axis:x").unwrap().prop("view-start").unwrap().editable);
+    // zoomed in: only the points in view
+    rf_charts::set_view(&mut ui, c, 1000.0, 1100.0);
+    frame(&mut ui);
+    let parts = ui.parts(c).unwrap();
+    let s = Part::find(&parts, "series:0").unwrap();
+    assert!(s.children.iter().all(|p| (1000..=1100).contains(&p.id.parse::<usize>().unwrap())), "{}", parts_text(&parts));
+    assert_eq!(s.children.len(), 101);
+
+    // a donut: slices in the series, an item per slice in the legend
+    rf_charts::set_data(&mut ui, c, ChartData::new(vec![Series::values("share", [5.0, 3.0, 2.0])]).with_categories(["a", "b", "c"]));
+    ui.set(c, "kind", "donut").unwrap();
+    frame(&mut ui);
+    let parts = ui.parts(c).unwrap();
+    let text = parts_text(&parts);
+    check_rects(&parts, content, &text);
+    assert_eq!(Part::find(&parts, "series:0/slice:1").unwrap().label, "b", "{text}");
+    assert_eq!(Part::find(&parts, "legend:0").unwrap().children.len(), 3);
+    assert!(Part::find(&parts, "axis:x").is_none(), "a pie has no axes");
+}
+
+#[test]
+fn part_at_finds_the_point_slice_and_legend_item() {
+    let mut ui = ui_with(r#"<box><chart id="c" kind="bar" data="A: 1 2 3; B: 3 2 1" categories="x, y, z" style="width: 600; height: 300"/></box>"#);
+    let c = chart(&ui);
+    let parts = ui.parts(c).unwrap();
+    for path in ["series:0/point:0", "series:1/point:2", "legend:0/item:1", "axis:y/tick:0"] {
+        let (x, y) = middle(&parts, path);
+        assert_eq!(ui.part_at(c, x, y).as_deref(), Some(path));
+    }
+    // the bar is where position() says
+    let (x, _) = rf_charts::position(&mut ui, c, 1, 2).unwrap();
+    assert!((middle(&parts, "series:1/point:2").0 - x).abs() < 0.5);
+
+    // lines: two series far apart
+    rf_charts::set_data(&mut ui, c, ChartData::new(vec![Series::values("low", (0..20).map(|i| i as f64 * 0.1)), Series::values("high", (0..20).map(|i| 10.0 + i as f64 * 0.1))]));
+    ui.set(c, "kind", "line").unwrap();
+    frame(&mut ui);
+    for (series, k) in [(0, 5), (1, 12)] {
+        let (x, y) = rf_charts::position(&mut ui, c, series, k).unwrap();
+        assert_eq!(ui.part_at(c, x, y), Some(format!("series:{series}/point:{k}")));
+    }
+    // hovering adds the crosshair and the tooltip; the tooltip is on top
+    let (x, y) = rf_charts::position(&mut ui, c, 0, 5).unwrap();
+    move_to(&mut ui, (x, y));
+    let parts = ui.parts(c).unwrap();
+    let text = parts_text(&parts);
+    check_rects(&parts, ui.layout(c).unwrap().content, &text);
+    assert!(Part::find(&parts, "series:0/point:5").unwrap().state.hover, "{text}");
+    assert_eq!(Part::find(&parts, "tooltip:0").expect("a tooltip").label, "x = 5");
+    assert!(Part::find(&parts, "crosshair:0").is_some());
+    let (x, y) = middle(&parts, "tooltip:0");
+    assert_eq!(ui.part_at(c, x, y).as_deref(), Some("tooltip:0"));
+
+    // a pie: the slice
+    ui.input(Input::PointerLeave);
+    rf_charts::set_data(&mut ui, c, ChartData::new(vec![Series::values("share", [5.0, 3.0, 2.0])]).with_categories(["a", "b", "c"]));
+    ui.set(c, "kind", "pie").unwrap();
+    frame(&mut ui);
+    let p = rf_charts::position(&mut ui, c, 0, 2).unwrap();
+    assert_eq!(ui.part_at(c, p.0, p.1).as_deref(), Some("series:0/slice:2"));
+}
+
+#[test]
+fn tools_hide_series_through_the_legend_and_move_the_view() {
+    let mut ui = ui_with(r#"<box><chart id="c" kind="line" data="A: 1 2 3 4 5 6 7 8 9 10; B: 3 2 1 0" style="width: 600; height: 300"/></box>"#);
+    let c = chart(&ui);
+    ui.take_actions();
+
+    // as a click on the legend: the series hides and the app hears of it
+    ui.set_part_property(c, "legend:0/item:1", "visible", Value::Bool(false)).unwrap();
+    assert!(rf_charts::with(&mut ui, c, |ch, _| ch.data().series[1].hidden).unwrap());
+    assert_eq!(emits(&mut ui), vec!["chart.toggle B"]);
+    frame(&mut ui);
+    let parts = ui.parts(c).unwrap();
+    let s = Part::find(&parts, "series:1").unwrap();
+    assert!(s.children.is_empty());
+    assert_eq!(s.prop("visible").unwrap().value, Value::Bool(false));
+    // the same value again changes nothing; the series part shows it again
+    ui.set_part_property(c, "legend:0/item:1", "visible", Value::Bool(false)).unwrap();
+    assert!(emits(&mut ui).is_empty());
+    ui.set_part_property(c, "series:1", "visible", Value::Bool(true)).unwrap();
+    assert!(!rf_charts::with(&mut ui, c, |ch, _| ch.data().series[1].hidden).unwrap());
+    assert_eq!(emits(&mut ui), vec!["chart.toggle B"]);
+
+    // the x view, as a zoom does
+    frame(&mut ui);
+    ui.set_part_property(c, "axis:x", "view-start", Value::Float(2.0)).unwrap();
+    assert_eq!(rf_charts::view(&mut ui, c), Some((2.0, 9.0)));
+    assert_eq!(ui.get(c, "view-start"), Ok(Value::Float(2.0)));
+    assert_eq!(emits(&mut ui), vec!["chart.view 2 9"]);
+    assert!(ui.set_part_property(c, "axis:x", "view-end", Value::Float(1.5)).is_err(), "the end before the start");
+    assert!(ui.set_part_property(c, "series:0/point:1", "y", Value::Float(9.0)).is_err(), "points are read only");
+}
+
+#[test]
+fn no_tool_means_no_inspect_calls() {
+    let mut ui = ui_with(r#"<box><chart id="c" kind="line" data="A: 1 2 3 4; B: 3 2 1 0" style="width: 600; height: 300"/></box>"#);
+    let c = chart(&ui);
+    for k in 0..30 {
+        rf_charts::append(&mut ui, c, 0, &[(4.0 + k as f64, 1.0)]);
+        frame(&mut ui);
+        let p = rf_charts::position(&mut ui, c, 0, k).unwrap();
+        move_to(&mut ui, p);
+        let _ = ui.accessibility_tree();
+    }
+    assert_eq!(ui.native_stats(c).unwrap().inspects, 0);
+    ui.parts(c).unwrap();
+    assert_eq!(ui.native_stats(c).unwrap().inspects, 1);
 }

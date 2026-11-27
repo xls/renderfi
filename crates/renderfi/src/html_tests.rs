@@ -72,8 +72,8 @@ fn a_page_of_html_lays_out_like_html() {
     assert!(intro.1 >= title.1 + title.3, "the paragraph is below the heading");
     // heading sizes and margins come from the preset's sheet
     let h1 = style("title");
-    assert_eq!((h1.text.font_size, h1.text.bold()), (26.0, true), "2em of the 13 px default");
-    assert_eq!(style("intro").layout.margin.top, L::Dimension::Px(13.0));
+    assert_eq!((h1.text.font_size, h1.text.bold()), (32.0, true), "2em of the browser's 16 px");
+    assert_eq!(style("intro").layout.margin.top, L::Dimension::Px(16.0));
     // inline elements are pieces of the paragraph's text; a span in a span comes beside it
     assert_eq!(kids(&ui, id("intro")), ["span", "b", "i", "span", "a", "span"]);
     let nested = ui.context().node(id("intro")).unwrap().children[2];
@@ -213,6 +213,66 @@ fn incremental_updates_of_a_page_match_full_ones() {
             }
         }
         assert_eq!(inc.dump_tree(), full.dump_tree(), "step {k}: dump");
-        assert!(inc.display_list() == full.display_list(), "step {k}: display lists differ");
+        assert!(inc.display_list().flatten() == full.display_list().flatten(), "step {k}: display lists differ");
+    }
+}
+
+#[test]
+fn a_cell_can_span_rows_and_many_columns() {
+    let (mut ui, _) = load(r#"<link rel="preset" href="html">
+<table id="t">
+  <caption id="cap">Plan</caption>
+  <tbody>
+    <tr id="r1"><td id="tall" rowspan="2">tall</td><td id="a">a</td><td id="b">b</td></tr>
+    <tr id="r2"><td id="c">c</td><td id="d">d</td></tr>
+    <tr id="r3"><td id="all" colspan="12">all</td></tr>
+  </tbody>
+</table>"#);
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+    let (tall, a, b, c, d) = (rect(&ui, "tall"), rect(&ui, "a"), rect(&ui, "b"), rect(&ui, "c"), rect(&ui, "d"));
+    let near = |x: f32, y: f32| (x - y).abs() < 0.01;
+    // the second row starts in the second column: the first is taken
+    assert!(near(c.0, a.0) && near(d.0, b.0) && c.1 > a.1, "{c:?} {a:?}");
+    assert!(near(tall.1, a.1) && near(tall.1 + tall.3, c.1 + c.3), "the tall cell is as tall as two rows: {tall:?}");
+    // a row is the box around its cells; the caption spans the table
+    let (r1, cap, all) = (rect(&ui, "r1"), rect(&ui, "cap"), rect(&ui, "all"));
+    assert!(near(r1.0, tall.0) && near(r1.1, tall.1) && r1.2 > 0.0);
+    assert!(cap.1 < r1.1 && near(cap.2, rect(&ui, "t").2) && near(cap.2, all.2), "{cap:?} {all:?}");
+    // a new colspan from code moves the cells after it
+    let a_node = ui.find("a").unwrap();
+    ui.set(a_node, "colspan", "2").unwrap();
+    ui.update(600.0, 900.0);
+    assert!(rect(&ui, "b").0 > b.0 + 1.0, "{:?} {b:?}", rect(&ui, "b"));
+}
+
+#[test]
+fn the_page_looks_like_a_browser_page_until_the_app_says_otherwise() {
+    let (mut ui, root) = load(r#"<link rel="preset" href="html"><div><p id="p">Text</p><a id="a" href="x">link</a></div>"#);
+    let style = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.clone();
+    let p = ui.find("p").unwrap();
+    assert_eq!(style(&ui, p).text.font_size, 16.0);
+    assert_eq!(style(&ui, p).text.color, 0xFF00_0000, "black text");
+    assert_eq!(style(&ui, root).paint.background, 0xFFFF_FFFF, "on white");
+    assert_eq!(style(&ui, ui.find("a").unwrap()).text.color, 0xFF00_00EE);
+    // any rule of the app wins
+    ui.set_stylesheet("app", "div { font-size: 13px; color: #ccc; background-color: #222 }").unwrap();
+    ui.update(600.0, 900.0);
+    assert_eq!(style(&ui, p).text.font_size, 13.0);
+    assert_eq!(style(&ui, p).text.color, 0xFFCC_CCCC);
+}
+
+#[test]
+fn form_widgets_need_rf_widgets() {
+    let mut ui = Ui::with_threads(1);
+    let cases = [
+        (r#"<input type="checkbox">"#, "'checkbox' widget"),
+        (r#"<input type="radio" name="x">"#, "'radio' widget"),
+        (r#"<input type="range">"#, "'slider' widget"),
+        ("<select><option>a</option></select>", "'select' widget"),
+    ];
+    for (src, what) in cases {
+        let e = ui.load_markup(&format!(r#"<link rel="preset" href="html"><div>{src}</div>"#)).unwrap_err();
+        assert!(e.iter().any(|d| d.message.contains(what) && d.message.contains("rf_widgets::register")), "{src}: {e:?}");
     }
 }

@@ -493,9 +493,16 @@ impl Ui {
         let Some(l) = self.frame.layout(node) else { return };
         // the node's box, moved by the scrolling of the containers inside the current one
         let (mut x, mut y, w, h) = (l.rect.x, l.rect.y, l.rect.width, l.rect.height);
-        let mut cur = self.ctx.node(node).and_then(|n| n.parent);
-        while let Some(c) = cur {
-            cur = self.ctx.node(c).and_then(|n| n.parent);
+        // a sticky node (or one inside it) is where it sticks now
+        let (sx, sy) = self.frame.sticky_shift(&self.ctx, &self.input.scroll, node);
+        (x, y) = (x + sx, y + sy);
+        let mut below = node;
+        while let Some(c) = self.ctx.node(below).and_then(|n| n.parent) {
+            // nothing above a fixed node scrolls it
+            if self.frame.is_fixed(below) {
+                return;
+            }
+            below = c;
             let Some(cl) = self.scroller(c) else { continue };
             let (r, pad, smooth) = (cl.rect, cl.style.scroll.padding, cl.style.scroll.smooth);
             let now = self.scroll_target(c);
@@ -806,7 +813,7 @@ impl Ui {
     fn place(&mut self, node: NodeId, pos: (f32, f32)) {
         if self.input.scroll.insert(node, pos) != Some(pos) {
             // only a new display list: no style, no layout
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 

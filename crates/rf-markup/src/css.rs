@@ -8,9 +8,11 @@ use crate::{DeclSpan, Declaration, Diagnostic, MaterialQuery, MediaQuery, Mode, 
 
 /// Parse a whole stylesheet. `base` is the position of the first char of
 /// `src`. `spans`: keep byte spans; the number is the byte offset of `src`
-/// in its file (not 0 for a `<style>` block inside markup).
-pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>) -> (Stylesheet, Vec<Diagnostic>) {
+/// in its file (not 0 for a `<style>` block inside markup). `values`:
+/// see [`crate::ParseOptions::values`].
+pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>, values: Option<crate::ValueCheck>) -> (Stylesheet, Vec<Diagnostic>) {
     let mut p = CssParser::new(src, base);
+    p.values = values;
     p.spans = spans.map(|_| SheetSpans::default());
     p.offset = spans.unwrap_or(0) as usize;
     let mut rules = Vec::new();
@@ -55,6 +57,8 @@ struct CssParser<'a> {
     offset: usize,
     /// The declaration list being parsed is a rule's: note its spans.
     record: bool,
+    /// The engine's check of `@property` initial values.
+    values: Option<crate::ValueCheck>,
 }
 
 /// What stopped a scan of balanced CSS text.
@@ -66,7 +70,7 @@ enum Stop {
 
 impl<'a> CssParser<'a> {
     fn new(src: &'a str, base: Pos) -> CssParser<'a> {
-        CssParser { layers: Vec::new(), properties: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false }
+        CssParser { layers: Vec::new(), properties: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None }
     }
 
     /// A span of the file from two byte offsets of the source text.
@@ -351,7 +355,7 @@ impl<'a> CssParser<'a> {
                 if nested {
                     self.error(pos, "@property must be at the top level of the sheet");
                 } else {
-                    match crate::atrule::property_rule(prelude.trim(), &decls, pos) {
+                    match crate::atrule::property_rule(prelude.trim(), &decls, pos, self.values) {
                         Ok(p) => self.properties.push(p),
                         Err(d) => self.error(d.pos, d.message),
                     }

@@ -4,13 +4,14 @@
 //! `align-items: start`).
 //!
 //! Some shorthands are properties of their own in renderfi: `margin`,
-//! `padding`, `gap`, `overflow`, and `border-width`, `border-style`,
-//! `border-color` and `border-radius` (one value for all sides or
-//! corners). They stay one declaration as long as no sheet uses one of
-//! their longhands (so old sheets cost what they did); the rule index
-//! expands them when one does (see [`families`]). The engine splits a
-//! value the property cannot hold (`margin: 0 auto`, `border-radius: 8px
-//! 0`) with [`expand`] when it reads it.
+//! `padding`, `gap`, `overflow`, `grid-row`, `grid-column`, `transition`,
+//! `animation`, and `border-width`, `border-style`, `border-color` and
+//! `border-radius` (one value for all sides or corners). They stay one
+//! declaration as long as no sheet uses one of their longhands (so old
+//! sheets cost what they did); the rule index expands them when one does
+//! (see [`families`]). The engine splits a value the property cannot hold
+//! (`margin: 0 auto`, `border-radius: 8px 0`) with [`expand`] when it
+//! reads it.
 //!
 //! `border`, `border-top` (and the other sides), `outline` and
 //! `background` are plain shorthands. `border` sets `border-width`,
@@ -39,12 +40,31 @@ pub enum Expanded {
 
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
 
+/// The longhands of `transition`, in the order [`join_lists`] writes them.
+pub const TRANSITION_LONGHANDS: [&str; 5] = ["transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"];
+/// The longhands of `animation`, in the order [`join_lists`] writes them
+/// (the name last: a word that is no keyword is the name).
+pub const ANIMATION_LONGHANDS: [&str; 8] = [
+    "animation-duration",
+    "animation-timing-function",
+    "animation-delay",
+    "animation-iteration-count",
+    "animation-direction",
+    "animation-fill-mode",
+    "animation-play-state",
+    "animation-name",
+];
+
 /// The shorthands that are also properties of their own, with their longhands.
-const FAMILIES: [(&str, &[&str]); 8] = [
+const FAMILIES: [(&str, &[&str]); 12] = [
     ("margin", &["margin-top", "margin-right", "margin-bottom", "margin-left"]),
     ("padding", &["padding-top", "padding-right", "padding-bottom", "padding-left"]),
     ("gap", &["row-gap", "column-gap"]),
     ("overflow", &["overflow-x", "overflow-y"]),
+    ("grid-row", &["grid-row-start", "grid-row-end"]),
+    ("grid-column", &["grid-column-start", "grid-column-end"]),
+    ("transition", &TRANSITION_LONGHANDS),
+    ("animation", &ANIMATION_LONGHANDS),
     ("border-width", &["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"]),
     ("border-style", &["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"]),
     ("border-color", &["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"]),
@@ -52,14 +72,14 @@ const FAMILIES: [(&str, &[&str]); 8] = [
 ];
 /// The first of the [`FAMILIES`] whose own property holds one value only:
 /// several values (`border-radius: 8px 0`) always need the longhands.
-const ONE_VALUE: usize = 4;
+const ONE_VALUE: usize = 8;
 
 /// Which of the [`FAMILIES`] must be expanded, as bits, given every
 /// declaration of the sheets: a family whose longhand is declared
 /// somewhere. (A shorthand whose value the property itself cannot hold,
 /// like `margin: 0 auto`, is split by the engine when it reads the value:
 /// with no longhand declared anywhere the result is the same.)
-pub(crate) fn families<'a>(decls: impl Iterator<Item = &'a Declaration>) -> u8 {
+pub(crate) fn families<'a>(decls: impl Iterator<Item = &'a Declaration>) -> u16 {
     let mut mask = 0;
     for d in decls {
         for (i, (_, longhands)) in FAMILIES.iter().enumerate() {
@@ -85,7 +105,7 @@ pub fn family_longhands(name: &str) -> &'static [&'static str] {
 /// `decls` with the shorthands of the families in `mask` (see
 /// [`families`]) expanded. The other declarations stay as they are, and
 /// so does a value that cannot be split: the property reports it.
-pub(crate) fn expand_families(decls: &[Declaration], mask: u8) -> Vec<Declaration> {
+pub(crate) fn expand_families(decls: &[Declaration], mask: u16) -> Vec<Declaration> {
     let mut out = Vec::with_capacity(decls.len());
     for d in decls {
         let whole = family_of(&d.name).is_none_or(|f| mask & (1 << f) == 0);
@@ -150,6 +170,106 @@ fn tokens<'a>(value: &'a str, marks: &str) -> Vec<&'a str> {
 
 fn is_number(t: &str) -> bool {
     t.parse::<f32>().is_ok()
+}
+
+/// A CSS time: `200ms`, `1.5s`.
+fn is_time(t: &str) -> bool {
+    let n = t.strip_suffix("ms").or_else(|| t.strip_suffix('s'));
+    n.is_some_and(is_number)
+}
+
+/// A CSS easing function.
+fn is_easing(t: &str) -> bool {
+    matches!(t, "linear" | "ease" | "ease-in" | "ease-out" | "ease-in-out" | "step-start" | "step-end") || ["cubic-bezier(", "steps(", "linear("].iter().any(|f| t.starts_with(f))
+}
+
+/// Split on commas outside parentheses.
+fn commas(value: &str) -> Vec<&str> {
+    let (mut depth, mut start, mut out) = (0u32, 0, Vec::new());
+    for (i, c) in value.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(value[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(value[start..].trim());
+    out
+}
+
+/// One item of a `transition` or `animation` list, split into the values
+/// of the longhands (in the order of [`TRANSITION_LONGHANDS`] or
+/// [`ANIMATION_LONGHANDS`]). A word goes to the first longhand that takes
+/// it and has none yet; for `animation` what is left is the name.
+fn motion_item(transition: bool, item: &str) -> Option<Vec<&str>> {
+    let mut v: Vec<Option<&str>> = vec![None; if transition { 5 } else { 8 }];
+    fn set<'a>(v: &mut [Option<&'a str>], i: usize, t: &'a str) -> bool {
+        let free = v[i].is_none();
+        if free {
+            v[i] = Some(t);
+        }
+        free
+    }
+    for t in tokens(item, "") {
+        let taken = if transition {
+            match t {
+                _ if is_time(t) => set(&mut v, 1, t) || set(&mut v, 3, t),
+                _ if is_easing(t) => set(&mut v, 2, t),
+                "normal" | "allow-discrete" => set(&mut v, 4, t),
+                _ => set(&mut v, 0, t),
+            }
+        } else {
+            let keyword = match t {
+                _ if is_time(t) => set(&mut v, 0, t) || set(&mut v, 2, t),
+                _ if is_easing(t) => set(&mut v, 1, t),
+                "infinite" => set(&mut v, 3, t),
+                _ if is_number(t) => set(&mut v, 3, t),
+                "normal" | "reverse" | "alternate" | "alternate-reverse" => set(&mut v, 4, t),
+                "none" | "forwards" | "backwards" | "both" => set(&mut v, 5, t),
+                "running" | "paused" => set(&mut v, 6, t),
+                _ => false,
+            };
+            keyword || set(&mut v, 7, t)
+        };
+        if !taken {
+            return None;
+        }
+    }
+    let defaults: &[&str] = if transition { &["all", "0s", "ease", "0s", "normal"] } else { &["0s", "ease", "0s", "1", "normal", "none", "running", "none"] };
+    Some(v.iter().zip(defaults).map(|(v, d)| v.unwrap_or(d)).collect())
+}
+
+/// `transition` or `animation` (`shorthand`) as the values of its
+/// longhands: `base` is the shorthand's value (or none), and `parts` are
+/// longhands that replace their list. The lists are put together the CSS
+/// way: there are as many items as `transition-property` (or
+/// `animation-name`) has, and a shorter list repeats. Returns the
+/// shorthand value that says the same, or `None` when `base` cannot be read.
+pub fn join_lists(shorthand: &str, base: Option<&str>, parts: &[(&str, &str)]) -> Option<String> {
+    let names: &[&str] = match shorthand {
+        "transition" => &TRANSITION_LONGHANDS,
+        "animation" => &ANIMATION_LONGHANDS,
+        _ => return None,
+    };
+    let mut lists: Vec<String> = Vec::with_capacity(names.len());
+    let base = base.filter(|b| !b.trim().is_empty()).unwrap_or(if shorthand == "transition" { "none" } else { "none 0s" });
+    if expand(shorthand, base, &mut |_, v| lists.push(v)) != Expanded::Yes || lists.len() != names.len() {
+        return None;
+    }
+    for (name, value) in parts {
+        if let Some(i) = names.iter().position(|n| n == name) {
+            lists[i] = value.trim().to_string();
+        }
+    }
+    let lists: Vec<Vec<&str>> = lists.iter().map(|l| commas(l)).collect();
+    // (the list that says how many there are: the property or the name)
+    let count = lists[if shorthand == "transition" { 0 } else { 7 }].len();
+    let items: Vec<String> = (0..count).map(|i| lists.iter().map(|l| l[i % l.len()]).collect::<Vec<_>>().join(" ")).collect();
+    Some(items.join(", "))
 }
 
 /// The web's other names for alignment values, in renderfi's.
@@ -293,6 +413,10 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "flex-flow" => list(&["flex-direction", "flex-wrap"]),
         "gap" => list(&["row-gap", "column-gap"]),
         "grid-area" => list(&["grid-row", "grid-column"]),
+        "grid-row" => list(&["grid-row-start", "grid-row-end"]),
+        "grid-column" => list(&["grid-column-start", "grid-column-end"]),
+        "transition" => list(&TRANSITION_LONGHANDS),
+        "animation" => list(&ANIMATION_LONGHANDS),
         "grid-template" => list(&["grid-template-rows", "grid-template-columns"]),
         "place-items" => list(&["align-items", "justify-items"]),
         "place-content" => list(&["align-content", "justify-content"]),
@@ -389,7 +513,7 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
 
 /// The values of the longhands `names` of shorthand `name`, from `value`.
 fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, String)) -> Option<()> {
-    let t = tokens(value, if matches!(name, "font" | "grid-area" | "grid-template" | "border-radius") { "/" } else { "" });
+    let t = tokens(value, if matches!(name, "font" | "grid-area" | "grid-template" | "grid-row" | "grid-column" | "border-radius") { "/" } else { "" });
     if t.is_empty() {
         return None;
     }
@@ -480,6 +604,23 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             }
             set(0, direction.unwrap_or("row"));
             set(1, wrap.unwrap_or("nowrap"));
+        }
+        // start / end
+        "grid-row" | "grid-column" => {
+            let parts: Vec<String> = t.split(|x| *x == "/").map(|p| p.join(" ")).collect();
+            if parts.len() > 2 || parts.iter().any(String::is_empty) {
+                return None;
+            }
+            set(0, &parts[0]);
+            set(1, parts.get(1).map_or("auto", String::as_str));
+        }
+        // a list of items, each with the values of the longhands in any order
+        "transition" | "animation" => {
+            let transition = name == "transition";
+            let items = commas(value).into_iter().map(|item| motion_item(transition, item)).collect::<Option<Vec<_>>>()?;
+            for (i, n) in names.iter().enumerate() {
+                out(n, items.iter().map(|item| item[i]).collect::<Vec<_>>().join(", "));
+            }
         }
         // row-start / column-start / row-end / column-end
         "grid-area" => {
@@ -759,6 +900,36 @@ mod tests {
     }
 
     #[test]
+    fn grid_lines() {
+        assert_eq!(ex("grid-row", "1 / 3"), "grid-row-start: 1; grid-row-end: 3");
+        assert_eq!(ex("grid-column", "span 2"), "grid-column-start: span 2; grid-column-end: auto");
+        assert_eq!(ex("grid-row", "1 / 2 / 3"), "invalid");
+    }
+
+    #[test]
+    fn motion() {
+        assert_eq!(
+            ex("transition", "opacity 1s, width 200ms ease-in 50ms"),
+            "transition-property: opacity, width; transition-duration: 1s, 200ms; transition-timing-function: ease, ease-in; transition-delay: 0s, 50ms; transition-behavior: normal, normal"
+        );
+        assert_eq!(ex("transition", "none").split("; ").next(), Some("transition-property: none"));
+        assert_eq!(ex("transition", "opacity width 1s"), "invalid");
+        assert_eq!(
+            ex("animation", "spin 1s linear infinite reverse both paused"),
+            "animation-duration: 1s; animation-timing-function: linear; animation-delay: 0s; animation-iteration-count: infinite; animation-direction: reverse; animation-fill-mode: both; animation-play-state: paused; animation-name: spin"
+        );
+        // a keyword is taken by its longhand first, then it is the name
+        assert!(ex("animation", "none none 1s").ends_with("animation-fill-mode: none; animation-play-state: running; animation-name: none"));
+        assert!(ex("animation", "forwards forwards 1s").ends_with("animation-name: forwards"));
+        // the lists repeat to the length of the property list
+        let parts = [("transition-duration", "1s, 2s"), ("transition-property", "opacity, width, height")];
+        assert_eq!(join_lists("transition", None, &parts).as_deref(), Some("opacity 1s ease 0s normal, width 2s ease 0s normal, height 1s ease 0s normal"));
+        assert_eq!(join_lists("transition", Some("color 3s linear"), &[("transition-delay", "1s")]).as_deref(), Some("color 3s linear 1s normal"));
+        assert_eq!(join_lists("animation", Some("pulse 2s"), &[("animation-play-state", "paused")]).as_deref(), Some("2s ease 0s 1 normal none paused pulse"));
+        assert_eq!(join_lists("animation", None, &[("animation-name", "a, b"), ("animation-duration", "1s")]).as_deref(), Some("1s ease 0s 1 normal none running a, 1s ease 0s 1 normal none running b"));
+    }
+
+    #[test]
     fn a_var_waits() {
         let pending = ex("flex", "var(--f)");
         assert!(pending.starts_with("flex-grow: \u{1}flex\u{1}var(--f); flex-shrink: "), "{pending}");
@@ -776,13 +947,14 @@ mod tests {
         assert_eq!(families([d("padding-left", "4px")].iter()), 2);
         assert_eq!(families([d("row-gap", "4"), d("overflow-x", "hidden")].iter()), 4 | 8);
         assert_eq!(families([d("border-radius", "4px 0"), d("border-width", "1px"), d("border-color", "red")].iter()), 0, "the engine splits several values");
-        assert_eq!(families([d("border-top-left-radius", "4px"), d("border-left-style", "none")].iter()), 128 | 32);
+        assert_eq!(families([d("border-top-left-radius", "4px"), d("border-left-style", "none")].iter()), (1 << 11) | (1 << 9));
         // only the families a sheet needs are expanded, in place
         let decls = [d("color", "red"), d("border-width", "1px"), d("border-color", "blue"), d("border-radius", "1 2 3 4 5")];
-        let names = |mask: u8| expand_families(&decls, mask).iter().map(|d| d.name.clone()).collect::<Vec<_>>().join(" ");
+        let names = |mask: u16| expand_families(&decls, mask).iter().map(|d| d.name.clone()).collect::<Vec<_>>().join(" ");
         assert_eq!(names(0), "color border-width border-color border-radius");
-        assert_eq!(names(16 | 128), "color border-top-width border-right-width border-bottom-width border-left-width border-color border-radius");
+        assert_eq!(names((1 << 8) | (1 << 11)), "color border-top-width border-right-width border-bottom-width border-left-width border-color border-radius");
         assert_eq!(families([d("margin-inline-start", "4px")].iter()), 0, "the inline sides are their own properties");
+        assert_eq!(families([d("transition-duration", "1s"), d("grid-row-end", "3")].iter()), 64 | 16);
     }
 
     #[test]
@@ -832,7 +1004,7 @@ mod tests {
         let mut first = Vec::new();
         assert_eq!(expand_decl(&d("border", "var(--line)"), &mut first), Expanded::Yes);
         assert_eq!(first[0].value, "\u{1}border\u{1}var(--line)");
-        let sides = expand_families(&first, 16);
+        let sides = expand_families(&first, 1 << 8);
         let names: Vec<&str> = sides.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "border-style", "border-color"]);
         assert!(sides.iter().all(|d| d.value == first[0].value));

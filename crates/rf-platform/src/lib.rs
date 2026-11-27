@@ -67,7 +67,10 @@
 //! (committed text).
 //!
 //! - `RF_PLATFORM_LOG=1`: print backend activity (configure, present, frame
-//!   callbacks) to stderr.
+//!   callbacks; once a second the display's callback rate and why the
+//!   loop woke up) to stderr.
+//! - `RF_MAX_FPS=n` (macOS): ask the display for at most `n` frames per
+//!   second.
 //!
 //! # Pointer lock
 //!
@@ -614,10 +617,38 @@ impl Waker {
     }
 }
 
+/// Moves the headless backend's virtual clock from any thread. Get one
+/// from [`Platform::display_ticker`].
+#[derive(Clone)]
+pub struct DisplayTicker {
+    imp: Arc<dyn backend::TickImpl>,
+}
+
+impl DisplayTicker {
+    /// The display's time moves on by `by` (as [`Platform::advance_clock`]
+    /// does), and a blocked [`Platform::wait_events`] returns with the
+    /// frame events that are due.
+    pub fn tick(&self, by: std::time::Duration) {
+        self.imp.tick(by);
+    }
+}
+
+impl fmt::Debug for DisplayTicker {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("DisplayTicker")
+    }
+}
+
 impl fmt::Debug for Waker {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("Waker")
     }
+}
+
+/// True when `RF_PLATFORM_LOG` is set: crates on top of the platform
+/// (rf-app) print their window activity with the backend's.
+pub fn log_enabled() -> bool {
+    backend::log_enabled()
 }
 
 /// The buffer size for a logical size and a scale: `ceil(logical * scale)`,
@@ -645,6 +676,7 @@ fn scale_ceil(v: u32, scale: f32) -> u32 {
 impl Platform {
     /// Connect to the best available backend (see module docs).
     pub fn new() -> Result<Platform, Error> {
+        let _start = rf_trace::startup::span("platform (connect to the window system)");
         Ok(Platform { backend: backend::select()?, next_id: 1 })
     }
     /// A backend that creates invisible windows and only produces events you inject (tests).
@@ -655,6 +687,7 @@ impl Platform {
         self.backend.kind()
     }
     pub fn create_window(&mut self, desc: &WindowDesc) -> Result<Window, Error> {
+        let _start = rf_trace::startup::span("window");
         let id = WindowId(self.next_id);
         let imp = self.backend.create_window(id, desc)?;
         self.next_id += 1;
@@ -741,6 +774,16 @@ impl Platform {
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {
         Waker { imp: self.backend.waker() }
+    }
+    /// Headless only: a handle that moves the virtual clock
+    /// ([`Platform::set_virtual_clock`]) from another thread, like a real
+    /// display that takes its frames while the loop sleeps. Each
+    /// [`DisplayTicker::tick`] ends a blocked [`Platform::wait_events`],
+    /// which then gives the frame events that are due, with no input
+    /// event. Tests use it to check that frames follow the display, not
+    /// the mouse. `None` on real backends.
+    pub fn display_ticker(&self) -> Option<DisplayTicker> {
+        self.backend.display_ticker().map(|imp| DisplayTicker { imp })
     }
 }
 

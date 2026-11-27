@@ -27,6 +27,7 @@
 //! The shaders are `shaders/ui.vert` and `shaders/ui.frag`, compiled to SPIR-V
 //! by `scripts/compile_shaders.sh`. The `.spv` files are checked in.
 
+mod drivers;
 mod gpu;
 mod layers;
 mod loader;
@@ -180,7 +181,11 @@ impl VulkanRenderer {
     /// Load Vulkan and make a device. Needs no window.
     pub fn new(options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
         let validation = options.validation.unwrap_or_else(|| std::env::var("RF_VULKAN_VALIDATION").is_ok_and(|v| v == "1"));
-        let gpu = Arc::new(Gpu::new(validation, options.lcd_text.unwrap_or(true))?);
+        let gpu = {
+            let _start = rf_trace::startup::span("vulkan: load, instance, device");
+            Arc::new(Gpu::new(validation, options.lcd_text.unwrap_or(true))?)
+        };
+        let _start = rf_trace::startup::span("vulkan: shaders, layouts, pools");
         Self::with_gpu(gpu, options)
     }
 
@@ -820,6 +825,7 @@ impl VulkanRenderer {
         if let Some((_, _, p)) = self.pipelines.iter().find(|(f, k, _)| (*f, *k) == (format, kind)) {
             return Ok(*p);
         }
+        let _start = rf_trace::startup::span("vulkan: pipeline");
         let stage = |stage, module| VkPipelineShaderStageCreateInfo { stage, module, pName: c"main".as_ptr(), ..Default::default() };
         let stages = [stage(VK_SHADER_STAGE_VERTEX_BIT, self.shaders[0]), stage(VK_SHADER_STAGE_FRAGMENT_BIT, self.shaders[fragment])];
         // One instance is one "vertex": the fields of `Instance`, see shaders/ui.vert.

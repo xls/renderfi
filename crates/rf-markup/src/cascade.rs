@@ -60,7 +60,15 @@ pub(crate) struct Index {
     has_layers: bool,
     /// The `::before` rules, then the `::after` rules (entry numbers).
     generated: [Vec<u32>; 2],
+    /// The custom properties `@property` gives a syntax other than `*`.
+    typed: FxMap<String, crate::Syntax>,
+    /// The engine's check of their values (see `StyleIndex::check_values`).
+    /// None: values are not checked.
+    pub(crate) values: Option<crate::ValueCheck>,
 }
+
+/// The registered custom properties whose values are checked, and the check.
+type Typed<'a> = Option<(&'a FxMap<String, crate::Syntax>, crate::ValueCheck)>;
 
 /// The bits of a sort key that hold the cascade layer (`@layer`): above
 /// everything else. Rules in no layer have all of them set.
@@ -266,6 +274,13 @@ fn layer(sel: &Selector) -> u64 {
 impl Index {
     pub(crate) fn new(sheets: &[Stylesheet], mode: Mode, material: Material, supports: &dyn Fn(&str, &str) -> bool) -> Index {
         let mut ix = Index::default();
+        // (a later rule for the same name wins)
+        for rule in sheets.iter().flat_map(|s| &s.properties) {
+            match rule.types.is_universal() {
+                true => ix.typed.remove(&rule.name),
+                false => ix.typed.insert(rule.name.clone(), rule.types.clone()),
+            };
+        }
         let reads_selector = |text: &str| crate::selector::parse_selector_list(text, crate::Pos::default()).is_ok();
         // (most sheets have no layers: nothing is worked out then)
         let ranks = if sheets.iter().any(|s| !s.layers.is_empty() || s.rules.iter().any(|r| r.at.as_ref().is_some_and(|a| a.layer.is_some()))) { layer_ranks(sheets) } else { FxMap::default() };
@@ -445,7 +460,7 @@ impl Index {
         props.apply(inline, true);
 
         // 3. Custom properties, then var() in everything else.
-        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars));
+        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars, self.typed()));
         let vars = own_vars.as_ref().unwrap_or(parent_vars);
         for &(name, value) in &props.normal {
             if !has_var(value) {
@@ -460,6 +475,11 @@ impl Index {
             // else: invalid at computed-value time; the property is dropped.
         }
         own_vars
+    }
+
+    /// The typed custom properties, when their values are checked.
+    fn typed(&self) -> Typed<'_> {
+        self.values.filter(|_| !self.typed.is_empty()).map(|check| (&self.typed, check))
     }
 
     /// The rules that match `el`, in cascade order, as [`MatchedRule`]s.
@@ -648,9 +668,14 @@ enum VarState {
 /// Resolves this element's own custom properties. Per CSS, every property
 /// in a reference cycle is invalid (treated as undefined, so `var(--x, fb)`
 /// uses `fb`), and so is one that uses an undefined variable with no fallback.
+/// A registered property with a value that does not fit its syntax (or is
+/// invalid as above) keeps the value it has without the declaration: the
+/// parent's, which is its initial value when it does not inherit (CSS:
+/// invalid at computed-value time, `unset`).
 struct VarResolver<'a, 'b> {
     own: &'b [(&'a str, &'a str)],
     parent: &'b Vars,
+    typed: Typed<'b>,
     state: Vec<VarState>,
     stack: Vec<usize>,
 }
@@ -680,18 +705,24 @@ impl VarResolver<'_, '_> {
         let raw = self.own[i].1;
         let value = if has_var(raw) { substitute(raw, &mut |n| self.lookup(n), 0) } else { Some(raw.to_string()) };
         self.stack.pop();
-        let value = if matches!(self.state[i], VarState::Busy { cycle: true }) { None } else { value };
+        let mut value = if matches!(self.state[i], VarState::Busy { cycle: true }) { None } else { value };
+        if let Some((typed, fits)) = self.typed
+            && let Some(syntax) = typed.get(self.own[i].0)
+            && value.as_deref().is_none_or(|v| !fits(syntax, v.trim()))
+        {
+            value = self.parent.get(self.own[i].0).cloned();
+        }
         self.state[i] = VarState::Done(value.clone());
         value
     }
 }
 
-fn resolve_vars(own: &[(&str, &str)], parent: &Vars) -> Vars {
+fn resolve_vars(own: &[(&str, &str)], parent: &Vars, typed: Typed) -> Vars {
     let mut vars = parent.clone();
     if own.is_empty() {
         return vars;
     }
-    let mut r = VarResolver { own, parent, state: own.iter().map(|_| VarState::Todo).collect(), stack: Vec::new() };
+    let mut r = VarResolver { own, parent, typed, state: own.iter().map(|_| VarState::Todo).collect(), stack: Vec::new() };
     for (i, &(name, _)) in own.iter().enumerate() {
         match r.resolve(i) {
             Some(v) => {

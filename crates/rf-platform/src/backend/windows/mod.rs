@@ -76,7 +76,7 @@ use std::time::{Duration, Instant};
 
 use super::pacer::Pace;
 use super::popup::popups_to_close;
-use super::{BackendImpl, WakeImpl, WindowImpl, trace};
+use super::{BackendImpl, Tally, WakeImpl, WindowImpl, trace};
 use crate::utf16::to_wide;
 use crate::{Appearance, Backend, Error, Event, WindowDesc, WindowId};
 use ffi::*;
@@ -148,6 +148,9 @@ struct Shared {
     /// A drag out of a window that `start_drag` asked for. The message
     /// loop runs it (see `dnd.rs`).
     pending_drag: RefCell<Option<dnd::DragOut>>,
+    /// Why the waits in `wait_for_messages` ended, for `RF_PLATFORM_LOG`:
+    /// a swapchain's frame, a message, the timer or the time.
+    wait_log: Cell<Tally<3>>,
 }
 
 impl Shared {
@@ -275,6 +278,29 @@ impl Shared {
         let signaled = result.wrapping_sub(WAIT_OBJECT_0) as usize;
         if (first_frame..count).contains(&signaled) {
             waiting[signaled - first_frame].display_frame();
+        }
+        if super::log_enabled() {
+            // 0: a swapchain said the display takes a frame, 1: a message
+            // (input, a wake-up from another thread), 2: the timer or the time
+            let kind = if (first_frame..count).contains(&signaled) {
+                0
+            } else if signaled == count {
+                1
+            } else {
+                2
+            };
+            let mut tally = self.wait_log.get();
+            if let Some((secs, [frames, messages, timer])) = tally.add(kind, Instant::now()) {
+                let per = |n: u32| n as f64 / secs;
+                trace!(
+                    "waits ended per second: {:.0} by a swapchain's frame (waited on {} of them this time), {:.0} by messages (input, wake-ups), {:.0} by the timer or the time",
+                    per(frames),
+                    count - first_frame,
+                    per(messages),
+                    per(timer)
+                );
+            }
+            self.wait_log.set(tally);
         }
         if result == WAIT_FAILED {
             // Should not happen. Do not spin at full speed if it does.
@@ -506,6 +532,7 @@ impl WindowsBackend {
                 timer,
                 settings: Cell::new(Settings::read()),
                 pending_drag: RefCell::new(None),
+                wait_log: Cell::new(Tally::new()),
             });
             let ptr = Rc::as_ptr(&shared);
             SetWindowLongPtrW(helper, GWLP_USERDATA, ptr as isize);

@@ -192,12 +192,12 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 
 | property | values | default |
 |---|---|---|
-| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex` | `flex` |
+| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `contents` (see [Grid](#grid)) | `flex` |
 | `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
 | `left`, `top`, `right`, `bottom` | length | `auto` |
 | `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
 | `container-name` | names for `@container name (...)`, space separated | empty |
-| `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length; `width`, `height` and `flex-basis` also `min-content`, `max-content`, `fit-content` (see [Sizes](#sizes)) | `auto` |
+| `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length, or `min-content`, `max-content`, `fit-content` (see [Sizes](#sizes)) | `auto` |
 | `box-sizing` | `border-box`, `content-box` | `border-box` |
 | `aspect-ratio` | `auto`, a number, `16 / 9` | `auto` |
 | `margin`, `padding` | edges: 1 to 4 numbers (top right bottom left) | `0` |
@@ -216,6 +216,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `grid-auto-columns`, `grid-auto-rows` | one track | `auto` |
 | `grid-auto-flow` | `row`, `column`, `row-dense`, `column-dense` | `row` |
 | `grid-column`, `grid-row` | placement text | `auto` |
+| `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end` | one line: `2`, `-1`, `span 2`, `auto` | not set |
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
 | `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
@@ -279,7 +280,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
 | `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line), `pre-wrap`, `pre-line`, `break-spaces` (see [Text extras](#text-extras)) | `normal` | yes |
 | `text-decoration-line` | `none`, or one or more of `underline`, `overline`, `line-through` | `none` | yes |
-| `text-decoration-style` | `solid`, `double`, `dotted`, `dashed`, `wavy` (drawn solid) | `solid` | yes |
+| `text-decoration-style` | `solid`, `double`, `dotted`, `dashed`, `wavy` | `solid` | yes |
 | `text-decoration-color` | color | `currentcolor` | yes |
 | `text-decoration-thickness` | `auto`, `from-font`, a length | `auto` | yes |
 | `text-overflow` | `clip`, `ellipsis` | `clip` | no |
@@ -299,11 +300,13 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `dir` | `auto` (no effect), `ltr`, `rtl`: sets `direction` for the node and all below it, like the HTML attribute | `auto` |
 | `cursor` | every CSS cursor keyword (inherited): `default`, `pointer`, `text`, `move`, `grab`, `grabbing`, `not-allowed`, `crosshair`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `col-resize`, `row-resize`, `help`, `wait`, `zoom-in` ... A keyword the platform has no cursor for shows the nearest one (`col-resize` the horizontal arrows, `wait` the default arrow); `rf_app::cursor_for` has the table | `default` |
 | `pointer-events` | `auto`, `none` (the node and its children ignore the pointer; a child with `pointer-events: auto` takes it again, as on the web). `disabled` and `inert` switch the pointer off for everything below, whatever `pointer-events` says | `auto` |
-| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited). Accepted for sheets from the web: only text fields select text, whatever the value | `auto` |
+| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited): who can select the text of text nodes with the mouse (see "Selecting text" in [Text extras](#text-extras)). Text fields always select | `auto` |
 | `disabled`, `checked` | true or false | false |
 | `focusable` | true or false | false |
 | `transition` | see below | none |
+| `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior` | comma lists (see [Transitions](#transitions)) | not set |
 | `animation` | see below | none |
+| `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state` | comma lists (see [Keyframes and animation](#keyframes-and-animation)) | not set |
 
 ### Scrolling
 
@@ -326,7 +329,7 @@ The handler properties (`on-click` ...) and the accessibility properties (`role`
 | number | lengths, floats | `8`, `8px`, `0.5`, `1.5em`, `50%` (for `opacity`, `font-size`, `line-height`) |
 | length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `2em`, `1.5rem`, `10vw`, `calc(100% - 2rem)`, `min(100%, 40rem)`, `clamp(1rem, 2.5vw, 2rem)` |
 | edges | `margin`, `padding` | `8`, `4 8`, `4 8 2`, `4 8 2 1` |
-| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `color-mix(in srgb, red 30%, blue)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
+| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `color-mix(in oklab, red 30%, blue)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
 | keyword | enums | `column`, `space-between` |
 | `var()` | any value | `var(--accent)`, `var(--accent, #4a8cff)` |
 
@@ -344,7 +347,8 @@ The other units are the web's:
 These units become pixels when the style is computed, so layout pays nothing for them.
 A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
 
-`currentColor` is the node's text color (for `color` itself: the parent's). `color-mix()` mixes in sRGB only.
+`currentColor` is the node's text color (for `color` itself: the parent's).
+`color-mix(in <space>, color [p%], color [p%])` mixes in `srgb`, `srgb-linear`, `oklab`, `oklch`, `hsl` or `hwb`, as CSS Color 5 says: with premultiplied alpha, and the shorter way round the hue unless `longer hue`, `increasing hue` or `decreasing hue` follows the space (`in oklch longer hue`). A gray has no hue: it takes the other color's. Shares that add up to more than 100% are scaled down; less than 100% makes the result more transparent. Other spaces (`lab`, `lch`, `display-p3` ...) are an error.
 `line-height: 1.4` is a multiple of the font size; `line-height: 20px` is 20 pixels.
 
 Sizes are **border-box** by default: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
@@ -532,20 +536,34 @@ Not supported: `@container` inside `@container`, `not`, `or`, style queries, and
 ### @property
 
 `@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }` registers a custom property. It then has its initial value everywhere it is not set, and with `inherits: false` a value set on a node does not reach the node's children.
-`syntax` can be `"<length>"`, `"<color>"`, `"<number>"`, `"<integer>"`, `"<percentage>"`, `"<length-percentage>"`, `"<angle>"`, `"<time>"` or `"*"`; `initial-value` is needed unless the syntax is `"*"`.
+`syntax` can be `"<length>"`, `"<color>"`, `"<number>"`, `"<integer>"`, `"<percentage>"`, `"<length-percentage>"`, `"<angle>"`, `"<time>"` or `"*"`. A `+` after a type is a list separated by spaces (`"<length>+"`), a `#` a list separated by commas (`"<color>#"`), and `|` joins types (`"<color> | <length>"`). Keywords (`"auto | <length>"`) and the other CSS types are not supported: such a rule is an error.
+`initial-value` is needed unless the syntax is `"*"`. It must fit the syntax and cannot use `var()`; else the rule is an error.
 
-Limits: the syntax is noted but values are not checked against it, and registered properties do not animate yet (a transition of `--name` is not run; animate the property that uses it).
+A value that does not fit the syntax (`--gap: red` for a `<length>`) is dropped when styles are computed, after `var()` is replaced. The property then has the value it would have without that declaration: the parent's with `inherits: true`, else the initial value (CSS calls this invalid at computed-value time).
+
+A property with a type moves in a transition (`transition: --angle 1s`, or `all`) and in `@keyframes` that set it. The properties that use it with `var()` follow it in each frame, at the node and, with `inherits: true`, below it. Lengths, numbers, percentages, angles, times and colors move smoothly, and so do lists of the same length; other values switch at the half.
+`em`, `rem` and the viewport units in a moving value become pixels at the node (`em` is the font size the node inherits).
 
 ```css
 @property --card-gap { syntax: "<length>"; inherits: false; initial-value: 8px }
 .card { gap: var(--card-gap) }
 .card.roomy { --card-gap: 24px }
+
+@property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg }
+.dial { transform: rotate(var(--angle)); transition: --angle 300ms ease-out }
+.dial.open { --angle: 90deg }
+@keyframes hue { to { --tint: #4a8cff } }
+@property --tint { syntax: "<color>"; inherits: true; initial-value: #808080 }
+.glow { animation: hue 2s infinite alternate; background-color: var(--tint) }
 ```
 
 ### Grid
 
 `display: grid` with `fr`, `px`, `%`, `auto`, `minmax()` and `repeat()`. Items are placed with `grid-column` and `grid-row` (`1 / 3`, `span 2`, `2`, `-1`) or auto-placed (dense too).
 Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
+
+`display: contents` on a child lends its children to its parent: in a grid they are grid items, so the rows of a table can be one grid with cells that span rows (the [HTML preset](porting-from-the-web.md#tables) does this for `tr`). It works in flex and block layout too.
+Unlike the web, the node keeps a box: the box around its children. Its background is drawn there and it takes hover and clicks there (a table row with a background works). Its own padding, border, margin and size do nothing.
 
 ```css
 .grid { display: grid; grid-template-columns: 120px 1fr minmax(80px, 200px); grid-auto-rows: auto; gap: 8 }
@@ -560,7 +578,7 @@ Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
 
 `aspect-ratio: 16 / 9` (or one number, width divided by height) gives the other size of a box that has one size set and the other `auto`. It works in flex, block and grid layout and for absolute boxes, and stays inside `min-` and `max-` sizes. The ratio is that of the border box, also with `content-box`. An `image` or `svg` keeps the ratio of its picture unless the property is set.
 
-`width` and `height` take three sizes that come from the content:
+`width` and `height`, and their `min-` and `max-` forms, take three sizes that come from the content:
 
 | value | the box is |
 |---|---|
@@ -569,6 +587,7 @@ Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
 | `fit-content` | as wide as its content, but not wider than the room it has, and not narrower than `min-content` |
 
 For a `height` the three mean the same: the height of the content. A box with such a size is not stretched by `align-items: stretch` and does not fill a block parent.
+In `min-width` and `max-width` they bound the size the box gets otherwise: `max-width: min-content` keeps a wide box as narrow as its longest word, `min-width: max-content` keeps a narrow one on one line. The content is measured without the box's own `width`. The other bounds of the box still hold when it is measured.
 As a `flex-basis` they are the content size (`fit-content` counts as `max-content`).
 In `min-width`, `max-width`, `min-height` and `max-height` they are read but do nothing (they count as `auto`). `fit-content(length)` is not supported.
 A box sized by its content is laid out again when its content changes, like any box with an `auto` size.
@@ -607,6 +626,7 @@ A block box (`display: block`) with `column-count` or `column-width` lays its ch
 | `column-gap` | a length; `normal` is `1em` between columns | `normal` |
 | `column-fill` | `balance`, `auto` | `balance` |
 | `column-span` | `none`, `all` (on a child) | `none` |
+| `break-inside` | `auto`, `avoid` (also `avoid-column`, `avoid-page`; on a child) | `auto` |
 | `column-rule-width` | a length, `thin`, `medium`, `thick` | `medium` (3 px) |
 | `column-rule-style` | `none`, `solid` and the other border styles | `none` |
 | `column-rule-color` | a color | `currentColor` |
@@ -617,7 +637,13 @@ The columns are balanced: they get the same height, as small as the content allo
 A child with `column-span: all` takes the whole width; the columns end above it and start again below it.
 `column-rule` draws a line in the middle of each gap between two columns that have content. It takes no space. Every style but `none` and `hidden` is a solid line.
 
-**Each child stays whole in one column.** A column break comes only between two children of the box, as if every child had `break-inside: avoid`. So a run of paragraphs (one `text` node each) flows from column to column, and one long `text` node does not: it stays in one column. Put each paragraph in its own node. The `break-before`, `break-after` and `break-inside` properties are not supported.
+**Text flows from column to column.** A column break comes between two children of the box, or between two lines of a `text` node that is a child of the box: one long paragraph fills the first column and goes on at the top of the next. A break keeps at least two lines on each side (the web's default `orphans: 2` and `widows: 2`), so a paragraph of three lines stays whole; a paragraph at the top of a column that is still too tall breaks anyway.
+`break-inside: avoid` on a child keeps it whole: it moves to the next column when it does not fit.
+Other boxes (a `box` with children, an image, a widget) always stay whole: only `text` nodes break. A text node with a set `height` stays whole too.
+
+A broken text node has one box, its first piece: `ui.layout(node).rect` is the part in the first column. Its other pieces are in its text layout (`text.pieces`: the lines from that line on, moved to their column). Painting, hit tests, carets, selection and text decorations follow the pieces. Its background and border are drawn around the first piece only; a piece after the first has no top padding, the last one keeps the bottom padding.
+
+`break-before` and `break-after` are not supported.
 
 Inside a column the margins between two children collapse. The margin above the first child of a column and below the last one is left out, so the column tops line up.
 A change in one child balances the columns of the whole box again; the cost is one pass over its children.
@@ -633,8 +659,9 @@ A change in one child balances the columns of the whole box again; the cost is o
 `position: absolute` takes a node out of the flow and places it with `left`, `top`, `right` and `bottom` against its parent's padding box (any parent, positioned or not).
 `relative` and `static` are the same here: the node is in the flow, and the four distances do nothing.
 
-`position: fixed` places the node against the window: it does not scroll, and no node above it clips it or moves it with a transform.
+`position: fixed` places the node against the window: it does not scroll, and no node above it clips it. This holds inside a widget that places its children too.
 It still fades with the opacity of the nodes above it and goes away with their `display: none`. It is drawn above the page (in the root's stacking context).
+As in CSS, a `transform` above a fixed node is its containing block: the node is then placed like an absolute node against its parent's padding box, and moves, scrolls and is clipped with what is around it. When the transform comes or goes, the node changes in the same update.
 With a fixed node in the tree, a new window size lays out the whole tree again.
 
 `position: sticky` keeps the node in the flow. While its scroll container (the nearest node above with an `overflow` other than `visible`) scrolls, the node stays at its `top` distance from the top of the view (or `bottom`, `left`, `right`), but never leaves its parent's content box. `top` wins over `bottom`, `left` over `right`.
@@ -652,9 +679,11 @@ Hit tests use the same order, backwards.
 Where this is not the web's rule:
 
 - `z-index` works on every node, not only on positioned nodes and flex or grid items.
-- A positioned node without a `z-index` stays in tree order: it is not lifted above later nodes that are not positioned. Give it `z-index: 0` (or more) for that.
-- A `transform` or `filter` above a fixed node does not hold it: fixed is always against the window.
+- A positioned node without a `z-index` stays in tree order: an absolute node is not lifted above later nodes in the flow. Give it `z-index: 0` (or more) for that. (The widgets place their parts with absolute nodes in tree order; the web's order would change their look and make every virtual row of a tree view a lifted node.)
+- A `filter` or `contain: paint` above a fixed node does not hold it; only a `transform` does.
 - Without any `z-index`, `fixed` or `sticky` node, painting and hit tests are a plain walk of the tree, as before; the sorting is paid only for the nodes that ask for it.
+
+`ui.scroll_into_view(node, ...)` takes a sticky node (or a node in one) where it sticks now, and does not scroll the containers above a fixed node: nothing there moves it.
 
 `visibility: hidden` (and `collapse`) keeps the node's box but draws nothing of it and gives it no pointer input, no place in the Tab order and no accessible node. It is inherited; a child with `visibility: visible` shows again.
 
@@ -787,7 +816,8 @@ sup, .sup { vertical-align: super; font-size: 0.75em }
 
 **`text-decoration`** is the shorthand of the four `text-decoration-*` properties (lines, style, color, thickness, in any order).
 The lines are drawn per text line, at the place and with the thickness the font asks for (else a tenth and a fifteenth of the font size).
-`dotted`, `dashed` and `double` are drawn as such; `wavy` is drawn solid.
+Every style is drawn as such, and its pattern grows with the thickness: `double` is two lines with a gap of one line, `dotted` round dots one dot apart, `dashed` dashes three times as long as the line is thick, `wavy` a wave three times as high as the thickness.
+The dots, dashes and waves of one text line join across spans (the pattern starts at the left of the text) and are cut at the ends of the decorated text.
 Where this differs from the web: the decoration is an inherited property here. A text node and its spans take it from the box around them, as on the web, but a child can switch it off with `text-decoration: none`, and each piece of text draws its own line in its own font size.
 Text fields (`input`, `textarea`) draw no decoration. The lines are made with the text: a change of the decoration (also of its own color or thickness) lays that text node out again, which is cheap. A change of the text color alone does not.
 
@@ -807,7 +837,28 @@ So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line 
 **`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
 On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
 
-**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 the width of the widest digit, so numbers line up in columns. This works with every font; the font's own `tnum` glyphs are not used. The built-in fonts already have digits of one width.
+**Selecting text.** With `user-select: text` the user can select the text of text nodes with the mouse, and the app copies it with `Ui::selected_text` (the same call that gives the selection of a text field).
+A press starts the selection and a drag extends it; a double click selects a word, a third click the whole text node; Shift with a press extends the selection there is.
+
+```css
+.article { user-select: text }      /* the text in it can be selected */
+.article .menu { user-select: none } /* but not the menu */
+.code { user-select: all }           /* one click selects the whole block */
+.card { user-select: contain }       /* a selection started here stays here */
+```
+
+How renderfi selects text, and where it differs from browsers:
+
+- The default `auto` takes the value from above, and at the top it means **not selectable**. Browsers select text by default; renderfi apps do not, so labels and buttons do not change. A page that wants the web's behaviour sets `user-select: text` on its root.
+- A selection runs in tree order from the press to the pointer, over whole text nodes in between. A text node is one unit: its spans take the node's value (`user-select` on a span is not used).
+- `none` leaves the text node out of the selection and the copy; a press on it starts no selection. A child can set `text` again.
+- `all`: a press selects the whole box at once (all text nodes in it), and a selection that reaches into the box takes all of it.
+- `contain`: a selection that starts inside the box stays inside it.
+- A drag selects only while the pointer is over text: over a gap or a box without text the selection stays as it was. A press on a node with `on-drag` drags and does not select.
+- Text fields (`input`, `textarea`) keep their own selection and always select, whatever `user-select` says. A press in a field drops the selection of plain text. There is one selection at a time.
+- The copy joins the text nodes with line breaks. Keys (Shift with arrows, Ctrl+A) do not select plain text.
+
+**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 one width, so numbers line up in columns. When the font has tabular digits (the OpenType feature `tnum`), its own digit shapes are used. When it has none, each digit gets the width of the widest digit and keeps its shape. This works with every font. The built-in fonts already have digits of one width.
 
 ### Crisp text
 
@@ -1157,7 +1208,9 @@ Things to know:
 
 ### Transitions
 
-`transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)` and `steps(n)`.
+`transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)`, `steps(n)` (also `steps(n, start)`), `step-start` and `step-end`.
+
+The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` is taken, and changes nothing: a value that cannot move switches at the end anyway.
 
 Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mix-blend-mode`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
 
@@ -1192,8 +1245,12 @@ A transition starts at the first `update` that sees the change. The core runs it
 
 ### Keyframes and animation
 
-`@keyframes name { from { ... } 50% { ... } to { ... } }` and `animation: name duration [easing] [delay] [count|infinite] [alternate] [forwards]`.
+`@keyframes name { from { ... } 50% { ... } to { ... } }` and `animation: name duration [easing] [delay] [count|infinite] [direction] [fill-mode] [play-state]`.
 Only animatable properties change. The core runs the animation. No script runs per frame.
+
+The shorthand is split into `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction` (`normal`, `reverse`, `alternate`, `alternate-reverse`), `animation-fill-mode` (`none`, `forwards`, `backwards`, `both`) and `animation-play-state` (`running`, `paused`). They are comma lists like the transition longhands: `animation-name` says how many animations there are.
+A paused animation keeps its place and goes on from there when it runs again. Any other change of the animations starts them again from the beginning (CSS keeps the ones whose name stays).
+`em` and `rem` in keyframes are measured with the node's font size and the root's (for `font-size` itself: the parent's), as the node has them without the keyframes.
 
 ```css
 @keyframes pulse { from { opacity: 1 } 50% { opacity: 0.4 } to { opacity: 1 } }
@@ -1201,6 +1258,8 @@ Only animatable properties change. The core runs the animation. No script runs p
 .pulse { animation: pulse 1s ease-in-out infinite }
 .slide { position: absolute; width: 30%; animation: slide 1.2s ease-in-out infinite alternate }
 .once { animation: pulse 300ms 2 forwards }
+.later { animation: slide 1s ease-out 500ms both; animation-direction: reverse }
+.pulse.stopped { animation-play-state: paused }
 ```
 
 ## Shorthands
@@ -1217,7 +1276,8 @@ A shorthand is split into its longhands when the sheet is parsed, as on the web,
 | `flex` | `flex-grow`, `flex-shrink`, `flex-basis` (`flex: 1` is `1 1 0%`, `auto` is `1 1 auto`, `none` is `0 0 auto`) |
 | `flex-flow` | `flex-direction`, `flex-wrap` |
 | `gap` (1 or 2 values) | `row-gap`, `column-gap` |
-| `grid-area: row / column / row-end / column-end` | `grid-row`, `grid-column` |
+| `grid-area: row / column / row-end / column-end` | `grid-row-start`, `grid-column-start`, `grid-row-end`, `grid-column-end` (through `grid-row` and `grid-column`) |
+| `grid-row`, `grid-column` (`start / end`) | `grid-row-start` and `grid-row-end`; `grid-column-start` and `grid-column-end` |
 | `grid-template: rows / columns` | `grid-template-rows`, `grid-template-columns` |
 | `place-items`, `place-content`, `place-self` | `align-*` then `justify-*` |
 | `overflow` (1 or 2 values) | `overflow-x`, `overflow-y` |
@@ -1232,14 +1292,15 @@ A shorthand is split into its longhands when the sheet is parsed, as on the web,
 | `border-radius` (1 to 4 values, `a / b`) | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` |
 | `outline` | `outline-width`, `outline-style`, `outline-color` |
 | `background` | `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` |
-| `transition`, `animation` | properties of their own (no longhands) |
+| `transition` | `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior` |
+| `animation` | `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state` |
 
 The alignment properties also take the web's `start`, `end` and `normal`. `font-weight` also takes `bolder` and `lighter` (they are `bold` and `normal`), and a number between two hundreds is the nearest hundred.
 A shorthand with `var()` is split when the variable is known.
 
 A box has one overflow mode: the stronger of `overflow-x` and `overflow-y` (`scroll` or `auto`, then `hidden` or `clip`, then `visible`).
 
-`margin`, `padding`, `gap` and `overflow` are also properties of their own (for code and markup attributes: `ui.set(node, "padding", "4 8")`). On a node, a longhand set next to them wins for its side; `set_style` and the `style` attribute keep the web's rule, the last one wins.
+`margin`, `padding`, `gap`, `overflow`, `grid-row`, `grid-column`, `transition` and `animation` are also properties of their own (for code and markup attributes: `ui.set(node, "padding", "4 8")`). On a node, a longhand set next to them wins for its side; `set_style` and the `style` attribute keep the web's rule, the last one wins.
 A stylesheet that uses none of their longhands pays nothing for the split.
 
 ```css
@@ -1259,13 +1320,12 @@ Each row says what you may write, what happens, and what to use.
 |---|---|---|
 | `float`, `clear` | unknown property | flex or grid; an inline box in a `text` node for a picture in text |
 | `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid`; the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid; the data-grid widget for big tables |
-| `display: contents`, `inline-grid`, `flow-root`, `list-item` | error | a real box; `inline-flex` or `inline-block` inside text |
-| `grid-template-areas`, `grid-area: name`, `grid-row-start` and the other single grid lines, `subgrid` | unknown property / error | `grid-row` and `grid-column` with line numbers |
-| `break-inside`, `break-before`, `break-after`, text that flows across columns | unknown property; a child stays whole in one column | one node per paragraph (see [columns](#columns)) |
-| `min-content`, `max-content`, `fit-content` in `min-width`, `max-width`, `min-height`, `max-height` | accepted, counts as `auto` | a length; the content sizes work in `width`, `height`, `flex-basis` |
+| `display: flow-root`, `list-item` | error | `display: block` with `overflow: hidden`; the `li` of the HTML preset |
+| `grid-template-areas`, `grid-area: name`, named lines, `subgrid` | unknown property / error | `grid-row` and `grid-column` (or their longhands) with line numbers |
+| `break-before`, `break-after`; a box with children that flows across columns | unknown property; only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
 | `fit-content(200px)` | error | `max-width` with `width: fit-content` |
 | `writing-mode`, `inset-inline` that follows `direction` | unknown property; `inset-inline` is left then right | `left` and `right`; `margin-inline` and `padding-inline` do follow `direction` |
-| `position: fixed` under a transformed node | placed against the window, as without the transform | see [position and stacking](#position-and-stacking) |
+| `position: fixed` under a `filter` or `contain: paint` | placed against the window (a `transform` does hold it) | see [position and stacking](#position-and-stacking) |
 | `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
 
 **Selectors and at-rules**
@@ -1279,7 +1339,6 @@ Each row says what you may write, what happens, and what to use.
 | `@font-face`, `@namespace`, `@page`, `@scope` | the rule is skipped with an error | `ui.add_font` and system fonts (see [fonts](#fonts-emoji-and-other-scripts)) |
 | `@media` with `prefers-color-scheme`, `orientation`, `not`, `or`, comma lists | the block is skipped with an error | size queries; a theme stylesheet picked by the app |
 | `@container` style queries, `cqw`, `cqh`, `@container` inside `@container` | the block is skipped with an error / error | size queries on one container |
-| `@property` with a transition on the variable | the value jumps | animate the property that uses the variable |
 
 **Paint, text and motion**
 
@@ -1289,24 +1348,22 @@ Each row says what you may write, what happens, and what to use.
 | `border-style: double`, `border-image` | error / unknown | `solid`, `dashed`, `dotted` |
 | `conic-gradient(...)` | error | `linear-gradient`, `radial-gradient` |
 | `mask`, `background-clip`, `background-attachment` | unknown property | `mask-image`; the others are not supported |
-| `transition-duration` and the other transition and animation longhands | unknown property | the `transition` and `animation` properties |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
 | `line-clamp`, `hyphens`, `word-spacing`, `text-align: justify`, `font-feature-settings` | unknown property / error | not supported |
-| `text-decoration-style: wavy` | drawn solid | `solid`, `double`, `dotted`, `dashed` |
-| `user-select: none` | accepted; plain text is never selectable, text fields always are | nothing to do |
-| `em` and `rem` inside `@keyframes` | measured with a 13 px font | px or percent in keyframes |
+| `user-select` with no value set | plain text is not selectable (browsers: it is; the HTML preset sets `text` on the root) | `user-select: text` on the root |
+| `em` in a keyframe of a node whose `font-size` the keyframes change | measured with the font size without the keyframes | px, or move the font size on a parent |
 
 Properties and values that are not supported give warnings:
 
 ```css bad
-.card { border-image: none; float: left; display: table; grid-row-start: 2; width: fit-content(200px) }
+.card { border-image: none; float: left; display: table; grid-template-areas: "a b"; width: fit-content(200px) }
 ```
 
 ```text
 CSS: unknown property 'border-image'
 CSS: unknown property 'float'
 CSS: display: table: expected a enum value, got string
-CSS: unknown property 'grid-row-start'
+CSS: unknown property 'grid-template-areas'
 CSS: width: fit-content(200px): expected a length value, got string
 ```
 

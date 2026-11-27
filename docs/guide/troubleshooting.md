@@ -340,6 +340,17 @@ profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale)?;
 
 `cargo run --release -p rf-profiler --example demo` writes pictures of the viewer to `out/profiler/`.
 
+### the app starts slowly
+
+`RF_STARTUP_TRACE=1` prints where the time from the start of `main` to the first frame went: the window system, the window, the renderer (on Vulkan: loading the driver and making the device, then shaders and layouts), the fonts, each stylesheet (parse and index), the markup, the first update (styles, layout, text) and the first frame. The last line is the wall clock time of the first frame, for a script that noted when it started the app.
+
+- **`vulkan: load, instance, device` is most of it.** That is the driver. renderfi does not load the Vulkan drivers of GPU makers that have no device in the machine (on Linux on x86: it looks at the PCI bus and sets the loader's `VK_LOADER_DRIVERS_DISABLE`), because one such driver can take 150 ms. If you set one of the loader's driver variables yourself (`VK_LOADER_DRIVERS_SELECT`, `VK_LOADER_DRIVERS_DISABLE`, `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`), renderfi leaves the choice to you. `RF_VULKAN_ALL_DRIVERS=1` loads all of them, as the loader does by itself.
+- **Your own work before the first frame** (loading a document, a scene) is not in the trace unless you time it: `let _span = rf_trace::startup::span("load the scene");`.
+
+### a wrong picture after a change
+
+The display list of a frame is built from kept pieces: the commands of a subtree are used again while nothing in it changed. If a part of the window shows an old picture, start the app with `RF_PAINT_FLAT=1`: every list is then built in one piece. If the picture is right that way, a change did not reach the kept pieces: please report it with the steps. The same switch gives the cost of a list in one piece, for measuring.
+
 ### the CPU renderer is slow
 
 The CPU renderer (`RF_RENDERER=cpu`, or a machine without a usable GPU) draws only what changed since the last frame. A hover or a click costs well under a millisecond at any window size. If it is slow:
@@ -371,9 +382,25 @@ Look first: `RF_SHOW_FPS=1` shows the frame rate, the time between the last two 
 | a frame is late now and then, right after the app started to animate | the clock finds how late a frame can start (one or two late frames, once) | nothing; `RF_FRAME_CLOCK=early` turns late starts off |
 | input feels a frame late on a slow display (60 Hz) | the compositor adds a frame; the clock already starts frames as late as it can where the window system reports (Wayland) | check `input to screen ms` in the profiler; compare with `RF_FRAME_CLOCK=off` and `RF_PRESENT_MODE=vsync` |
 | the picture tears | `RF_PRESENT_MODE=immediate` is set | use `low-latency` (the default) or `vsync` |
+| the frame rate follows the mouse: animations run faster while the mouse moves | the display's frame does not wake the loop, or the system runs the display slowly until input comes | see [the frame rate follows the mouse](#the-frame-rate-follows-the-mouse) |
 | an idle app wakes up | something asks for frames: an animation that never ends (`animation: ... infinite` on a hidden node counts), a timer of your own | `ui.is_animating()` in the loop says so; the frame clock itself asks for nothing while it is false |
 
 To measure on your machine: `cargo run --release -p rf-app --example latency_bench` (it opens a window for three seconds), with the variables of [The frame clock](app-loop.md#the-frame-clock) to compare.
+
+### the frame rate follows the mouse
+
+An animation runs slowly, and faster while you move the mouse. Then the frames are paced by input events, not by the display. Two things can cause it:
+
+- The display's frame event does not end the loop's wait. The frame then waits until the next input event wakes the loop.
+- The system runs the display at a low rate while nothing moves on the screen, and goes up when the mouse moves. ProMotion screens on Macs do this.
+
+To find which, run the app with `RF_PLATFORM_LOG=1` and let an animation run without touching the mouse. Once a second the backend prints how often the display called and why the loop woke up.
+
+- **macOS:** look for `display link: ... callbacks/s, ... frame events/s` and `waits ended per second: ...`. The full list of lines is in [the macOS page](../platforms/macos.md) (section "Frame pacing"). Low callbacks/s: the system runs the link slowly (check the line `frame rate range`, and Low Power Mode). Callbacks at the screen's rate but few frame events: the loop does not wake up for them; report it with the log.
+- **Windows:** look for `waits ended per second: N by a swapchain's frame ...`. Without a GPU swapchain (the CPU renderer), a timer drives the clock, and `by the timer` counts the frames.
+- **Everywhere:** `RF_FRAME_CLOCK=timer` paces frames with a timer instead of the display. If that fixes it, the display's events are the problem. `RF_MAX_FPS=n` (macOS) caps the rate, to test a slower screen.
+
+The test `display_frames_wake_the_loop_without_input` (in `crates/rf-platform/src/backend/headless.rs`) checks the rule for all backends: a display that ticks on another thread wakes a loop that sleeps with no timeout, and no input event is needed.
 
 ## Still stuck
 

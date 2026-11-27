@@ -23,13 +23,16 @@ mod anchor;
 mod animate;
 mod builder;
 mod component;
+mod custom;
 mod data;
 mod deco;
 mod edit;
 mod textfield;
 mod richtext;
 mod sandbox;
+mod select;
 mod frame;
+mod kept;
 mod generated;
 mod html;
 mod input;
@@ -43,6 +46,7 @@ pub mod locale;
 mod markup;
 mod material;
 pub mod native;
+pub mod parts;
 mod query;
 pub mod scroll;
 pub mod scrollbar;
@@ -73,6 +77,7 @@ pub use rf_markup::Diagnostic;
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
 pub use material::Material;
+pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState};
 pub use rf_render::{DisplayList, FatmapRenderer, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
@@ -202,7 +207,7 @@ impl Ui {
             ctx: Context::new(),
             fonts: FontCollection::new(),
             font_set: None,
-            frame: frame::FrameState::default(),
+            frame: frame::FrameState::new(),
             renderer: None,
             threads,
             sheets: Vec::new(),
@@ -243,7 +248,10 @@ impl Ui {
 
     #[cfg(feature = "default-fonts")]
     pub fn load_default_fonts(&mut self) {
-        let load = |b: &[u8]| Font::from_bytes(b.to_vec()).expect("bundled font parses");
+        let _start = rf_trace::startup::span("fonts (the three bundled ones)");
+        // The bytes are part of the program: nothing is copied, and only
+        // the pages of the tables and glyphs that are read get loaded.
+        let load = |b: &'static [u8]| Font::from_font_bytes(rf_text::FontBytes::from_static(b), 0).expect("bundled font parses");
         let sans = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf")));
         let sans_bold = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf")));
         let mono = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf")));
@@ -500,7 +508,9 @@ impl Ui {
     /// in the cascade, so swapping a theme is `set_stylesheet("theme", css)`.
     /// On parse errors nothing changes.
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
+        let parse = rf_trace::startup::span("stylesheet: parse");
         let (sheet, diags) = rf_markup::parse_stylesheet_with(css, self.parse_options());
+        drop(parse);
         if !diags.is_empty() {
             return Err(diags);
         }
@@ -537,6 +547,7 @@ impl Ui {
     /// Make the style index from the sheets (with the live style edits of
     /// tools applied, inspect.rs). The caller says which nodes to restyle.
     fn index_styles(&mut self) {
+        let _start = rf_trace::startup::span("stylesheet: index");
         let mut sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
         self.apply_style_edits(&mut sheets);
         self.tools.style_version += 1;
@@ -568,7 +579,11 @@ impl Ui {
                     && any
                     && all)
         };
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_window(&sheets, self.ctx.mode(), self.window_material, &supports));
+        self.style_index = (!sheets.is_empty()).then(|| {
+            let mut index = rf_markup::StyleIndex::for_window(&sheets, self.ctx.mode(), self.window_material, &supports);
+            index.check_values(custom::fits);
+            index
+        });
         // (what the frame kept by rule number is for the old index)
         self.frame.new_style_index();
         // (a new sheet may be the first that uses :focus-within)
@@ -614,7 +629,7 @@ impl Ui {
         if size_changed {
             self.frame.invalidate(); // the natural size may change the layout
         } else {
-            self.frame.invalidate_paint();
+            self.frame.repaint_outside();
         }
     }
 
@@ -624,7 +639,12 @@ impl Ui {
     pub fn set_drawing(&mut self, name: &str, drawing: &canvas::Drawing) {
         let volatile = self.drawings.contains_key(name);
         self.drawings.insert(name.to_string(), canvas::Prepared::new(drawing, volatile));
-        self.frame.invalidate_paint();
+        if volatile {
+            // the canvases that show it are known
+            self.frame.repaint_outside();
+        } else {
+            self.frame.invalidate_paint();
+        }
     }
 
     pub fn remove_drawing(&mut self, name: &str) {
@@ -651,6 +671,7 @@ impl Ui {
     /// Frame boundary: apply queued changes, cascade, style and lay out.
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         rf_trace::zone!("ui.update");
+        let _start = rf_trace::startup::span("ui update");
         rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
@@ -662,6 +683,9 @@ impl Ui {
         self.prune_sources(); // of destroyed nodes (inspect.rs)
         self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        if self.html.is_some() {
+            self.html_tables(); // the places of table cells (html.rs)
+        }
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
@@ -847,6 +871,18 @@ impl Ui {
         self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
     }
 
+    /// The display list made in one piece, with nothing kept from earlier
+    /// frames (see `FrameState::flat_list`).
+    #[cfg(test)]
+    pub(crate) fn flat_display_list(&mut self) -> DisplayList {
+        self.sync_debug_overlay();
+        self.edit_scroll_into_view();
+        let edit = self.edit_view();
+        let now = self.now();
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
+        self.frame.flat_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
+    }
+
     fn edit_view(&self) -> Option<frame::EditView> {
         let e = self.input.edit?;
         if self.is_password(e.node) {
@@ -1000,8 +1036,8 @@ impl Ui {
     /// Show an outline and a label (type, id, classes, size) on the hovered
     /// node. For finding out which node is where while building a UI.
     pub fn set_debug_overlay(&mut self, on: bool) {
-        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()), look: None });
-        self.frame.invalidate_paint();
+        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()), look: None, label: None });
+        self.frame.repaint();
     }
 
     /// Point the debug overlay at a node (it follows the hovered node otherwise).
@@ -1011,7 +1047,7 @@ impl Ui {
             && d.node != hovered
         {
             d.node = hovered;
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 
@@ -1039,6 +1075,8 @@ mod layer_tests;
 mod placing_tests;
 #[cfg(test)]
 mod space3d_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod html_tests;
 #[cfg(test)]

@@ -170,6 +170,8 @@ impl Gpu {
         // inside `vkEnumerateInstanceExtensionProperties`).
         static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _one_at_a_time = STARTING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // (before the loader looks for drivers)
+        crate::drivers::skip_absent();
         let library = Library::open().map_err(Error::NoLibrary)?;
         let entry = EntryFunctions::load(|name| library.symbol(name)).map_err(Error::MissingFunction)?;
         let global =

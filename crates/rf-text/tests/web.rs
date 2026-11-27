@@ -98,6 +98,42 @@ fn a_raised_span_and_tabular_digits() {
         assert!((w(&d.to_string(), tab) - widest).abs() < 1e-3, "{d}");
     }
     assert_eq!(w("abc", tab), w("abc", style()), "letters are as they were");
+    // Noto Sans has `tnum`, but only for its other digit forms: its plain
+    // digits stay (they are tabular already) and the widening is used.
+    let g = |st: TextStyle| layout(&fc, &[Span { text: "1", style: st }], &LayoutOptions::default()).glyphs[0].glyph;
+    assert_eq!(g(tab), g(style()));
+}
+
+/// Noto Sans with its feature tags `pnum` and `tnum` swapped: its `tnum`
+/// then gives the narrow proportional digits, so a test can tell the
+/// font's `tnum` glyphs from the widening.
+fn swapped_tnum() -> Font {
+    let mut d = font_bytes("NotoSans-Regular.ttf");
+    let u16_at = |d: &[u8], o: usize| u16::from_be_bytes([d[o], d[o + 1]]) as usize;
+    let u32_at = |d: &[u8], o: usize| u32::from_be_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]]) as usize;
+    let gsub = (0..u16_at(&d, 4)).map(|i| 12 + 16 * i).find(|&r| &d[r..r + 4] == b"GSUB").map(|r| u32_at(&d, r + 8)).unwrap();
+    let list = gsub + u16_at(&d, gsub + 6);
+    for i in 0..u16_at(&d, list) {
+        let t = list + 2 + 6 * i;
+        match &d[t..t + 4] {
+            b"pnum" => d[t..t + 4].copy_from_slice(b"tnum"),
+            b"tnum" => d[t..t + 4].copy_from_slice(b"pnum"),
+            _ => {}
+        }
+    }
+    Font::from_bytes(d).unwrap()
+}
+
+#[test]
+fn tabular_digits_use_the_fonts_tnum() {
+    let mut fc = FontCollection::new();
+    fc.add(swapped_tnum());
+    let tab = TextStyle { tabular: true, ..style() };
+    let l = |text: &str, st: TextStyle| layout(&fc, &[Span { text, style: st }], &LayoutOptions::default());
+    let (plain, sub) = (l("1", style()), l("1", tab));
+    assert_ne!(plain.glyphs[0].glyph, sub.glyphs[0].glyph, "the tnum glyph");
+    assert!(sub.width < plain.width, "with its own advance: the proportional 1 is narrow");
+    assert_eq!(l("abc", tab).width, l("abc", style()).width, "letters are as they were");
 }
 
 #[test]

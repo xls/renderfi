@@ -41,6 +41,7 @@ template <> inline RfTextStyle init<RfTextStyle>() { RfTextStyle v{}; v.sType = 
 template <> inline RfTextMetrics init<RfTextMetrics>() { RfTextMetrics v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_METRICS; return v; }
 template <> inline RfTextLine init<RfTextLine>() { RfTextLine v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_LINE; return v; }
 template <> inline RfNativeWidgetInfo init<RfNativeWidgetInfo>() { RfNativeWidgetInfo v{}; v.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO; return v; }
+template <> inline RfNativeWidgetInspectInfo init<RfNativeWidgetInspectInfo>() { RfNativeWidgetInspectInfo v{}; v.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO; return v; }
 template <> inline RfPropertyField init<RfPropertyField>() { RfPropertyField v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_FIELD; return v; }
 template <> inline RfContextCreateInfo init<RfContextCreateInfo>() { RfContextCreateInfo v{}; v.sType = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO; return v; }
 template <> inline RfTypeInfo init<RfTypeInfo>() { RfTypeInfo v{}; v.sType = RF_STRUCTURE_TYPE_TYPE_INFO; return v; }
@@ -195,6 +196,10 @@ public:
     std::string_view dumpTree() { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpTree(ctx_, &pText, &pTextLength), "rfDumpTree"); return std::string_view(pText, pTextLength); }
     /// The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call.
     std::string_view dumpAccessibility() { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpAccessibility(ctx_, &pText, &pTextLength), "rfDumpAccessibility"); return std::string_view(pText, pTextLength); }
+    /// The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.
+    std::string_view dumpParts(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpParts(ctx_, node, &pText, &pTextLength), "rfDumpParts"); return std::string_view(pText, pTextLength); }
+    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed.
+    RfResult setPartProperty(RfNode node, std::string_view path, std::string_view name, const RfValue* pValue) { return check(ctx_, rfSetPartProperty(ctx_, node, path.data(), path.size(), name.data(), name.size(), pValue), "rfSetPartProperty"); }
     /// Outline and label the hovered node (type, id, classes, size).
     RfResult setDebugOverlay(RfBool32 enabled) { return check(ctx_, rfSetDebugOverlay(ctx_, enabled), "rfSetDebugOverlay"); }
     /// How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build.
@@ -385,6 +390,8 @@ public:
     RfSize measureChild(RfNode child, float availableWidth, float availableHeight) { RfSize pSize{}; check(nullptr, rfWidgetMeasureChild(h_, child, availableWidth, availableHeight, &pSize), "rfWidgetMeasureChild"); return pSize; }
     /// Shape text with the engine's fonts. The layout is valid until the callback returns.
     TextLayout layoutText(std::string_view text, const RfTextStyle* pStyle, float maxWidth) { RfTextLayout pLayout{}; check(nullptr, rfWidgetLayoutText(h_, text.data(), text.size(), pStyle, maxWidth, &pLayout), "rfWidgetLayoutText"); return TextLayout(pLayout); }
+    /// In the setPart callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied.
+    RfResult setPartError(std::string_view message) { return check(nullptr, rfWidgetSetPartError(h_, message.data(), message.size()), "rfWidgetSetPartError"); }
 
 private:
     RfWidget h_;
@@ -541,12 +548,40 @@ private:
     RfApp h_;
 };
 
+/// Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback.
+class InspectBuilder {
+public:
+    explicit InspectBuilder(RfInspectBuilder h) : h_(h) {}
+    RfInspectBuilder handle() const { return h_; }
+    operator RfInspectBuilder() const { return h_; }
+
+    /// Start a part inside the widget. Parts begun before its rfInspectEnd are inside it.
+    RfResult begin(std::string_view kind, std::string_view id, const RfRect* pRect) { return check(nullptr, rfInspectBegin(h_, kind.data(), kind.size(), id.data(), id.size(), pRect), "rfInspectBegin"); }
+    /// Finish the part begun last.
+    RfResult end() { return check(nullptr, rfInspectEnd(h_), "rfInspectEnd"); }
+    /// What a person reads for the part begun last (a column's title).
+    RfResult setLabel(std::string_view label) { return check(nullptr, rfInspectSetLabel(h_, label.data(), label.size()), "rfInspectSetLabel"); }
+    /// The states of the part begun last.
+    RfResult setState(RfPartStateFlags state) { return check(nullptr, rfInspectSetState(h_, state), "rfInspectSetState"); }
+    /// A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setPart callback gets the change with a value of the same type.
+    RfResult addProperty(std::string_view name, const RfValue* pValue, RfBool32 editable) { return check(nullptr, rfInspectAddProperty(h_, name.data(), name.size(), pValue, editable), "rfInspectAddProperty"); }
+    /// A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setPart gets a STRING.
+    RfResult addChoice(std::string_view name, std::string_view value, std::string_view choices, RfBool32 editable) { return check(nullptr, rfInspectAddChoice(h_, name.data(), name.size(), value.data(), value.size(), choices.data(), choices.size(), editable), "rfInspectAddChoice"); }
+    /// A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out.
+    RfResult addVariable(std::string_view name) { return check(nullptr, rfInspectAddVariable(h_, name.data(), name.size()), "rfInspectAddVariable"); }
+    /// The part begun last is the accessibility node with this id (rfAccessBegin).
+    RfResult setAccessId(uint64_t accessId) { return check(nullptr, rfInspectSetAccessId(h_, accessId), "rfInspectSetAccessId"); }
+
+private:
+    RfInspectBuilder h_;
+};
+
 /// A widget written in C++: derive from it, override what the widget needs
 /// (only `paint` is required) and register the class with
 /// `registerNativeWidget<T>`. One object is made per node (the constructor
 /// gets the node's `Widget`) and deleted with the node. All calls come on
-/// the context's owner thread. The `Widget`, `Painter` and `AccessBuilder`
-/// arguments are valid only during the call.
+/// the context's owner thread. The `Widget`, `Painter`, `AccessBuilder` and
+/// `InspectBuilder` arguments are valid only during the call.
 class NativeWidget {
 public:
     virtual ~NativeWidget() = default;
@@ -566,6 +601,14 @@ public:
     /// box of `width` x `height`. A class that overrides this places its
     /// children itself; else the node's display lays them out.
     virtual void layout(Widget, float /*width*/, float /*height*/, Children) {}
+    /// Describe the parts inside the widget to tools (the inspector,
+    /// rf-inspect, tests), in local coordinates. Not overridden: the parts
+    /// are the nodes of `access`.
+    virtual void inspect(Widget, InspectBuilder) {}
+    /// A tool changes an editable property of a part (`path` is
+    /// `row:12/cell:3`). Return a negative code (and `widget.setPartError`)
+    /// when it cannot be done.
+    virtual RfResult setPart(Widget, std::string_view /*path*/, std::string_view /*name*/, const RfValue&) { return RF_ERROR_INVALID_ARGUMENT; }
 };
 
 /// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
@@ -595,6 +638,20 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
         w.layout = [](void* p, RfWidget h, float width, float height, RfChildren c) {
             try { static_cast<NativeWidget*>(p)->layout(Widget(h), width, height, Children(c)); } catch (...) {}
         };
+    }
+    // the callbacks for tools, chained to the table, only for a class that has them
+    RfNativeWidgetInspectInfo tools{};
+    tools.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO;
+    if (!std::is_same<decltype(&T::inspect), decltype(&NativeWidget::inspect)>::value) {
+        tools.inspect = [](void* p, RfWidget h, RfInspectBuilder b) { try { static_cast<NativeWidget*>(p)->inspect(Widget(h), InspectBuilder(b)); } catch (...) {} };
+    }
+    if (!std::is_same<decltype(&T::setPart), decltype(&NativeWidget::setPart)>::value) {
+        tools.setPart = [](void* p, RfWidget h, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* v) -> RfResult {
+            try { return static_cast<NativeWidget*>(p)->setPart(Widget(h), std::string_view(path, pathLength), std::string_view(name, nameLength), *v); } catch (...) { return RF_ERROR_INTERNAL; }
+        };
+    }
+    if (tools.inspect || tools.setPart) {
+        w.pNext = &tools;
     }
     RfTypeCreateInfo ci{};
     ci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;

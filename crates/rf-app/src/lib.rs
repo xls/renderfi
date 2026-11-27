@@ -707,6 +707,7 @@ impl Renderer {
     /// `RF_RENDERER` picks one). When a GPU renderer cannot start, a note
     /// goes to stderr and the next one is tried.
     pub fn new(window: &pf::Window) -> Renderer {
+        let _start = rf_trace::startup::span("renderer");
         let forced = std::env::var("RF_RENDERER").ok().and_then(|v| RendererKind::parse(&v));
         let mut renderer = RendererKind::order(&window.raw_handle(), forced)
             .iter()
@@ -856,6 +857,8 @@ impl Renderer {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
+        // `RF_STARTUP_TRACE=1`: the first frame ends the start of the app
+        let _start = rf_trace::startup::on().then(|| (rf_trace::startup::span("first frame"), FirstFrame));
         follow_screen(ui, window);
         let mut fps = fps::take(window.id(), ui);
         let drawn = {
@@ -891,10 +894,14 @@ impl Renderer {
                 }
                 // the display is told that a frame comes (the frame clock)
                 window.will_present();
+                let started = std::time::Instant::now();
                 match overlay_list(overlays, w, h, scale) {
                     None => gpu.present(target, list, fonts, pw, ph, scale, clear).map_err(|e| e.to_string()),
                     Some((over, mut lane)) => present_with_overlay(gpu, target, list, &over, &mut lane, fonts, pw, ph, scale, clear),
                 }?;
+                if pf::log_enabled() {
+                    log_present(window, started.elapsed());
+                }
                 if !target.skipped() {
                     // the swapchain committed a frame: popups waiting for it open
                     window.frame_presented();
@@ -977,6 +984,15 @@ pub fn follow_material(ui: &mut Ui, window: &mut pf::Window) {
     }
 }
 
+/// Prints the startup trace when the first frame is done (`rf_trace::startup`).
+struct FirstFrame;
+
+impl Drop for FirstFrame {
+    fn drop(&mut self) {
+        rf_trace::startup::report();
+    }
+}
+
 /// A target job of the UI as a call for the render thread.
 fn target_op(job: renderfi::TargetJob) -> render_thread::TargetOp {
     use render_thread::TargetOp;
@@ -1022,6 +1038,39 @@ fn wait_on_swapchain(window: &mut pf::Window, waitable: Option<usize>) {
 
 /// What the render thread finished comes home (see [`Renderer::finish`]).
 /// `overlays`: tools to draw over a CPU frame.
+/// `RF_PLATFORM_LOG=1`: how long the GPU presents of the UI thread took,
+/// once a second. A present that waits (for a free image of the
+/// swapchain, `nextDrawable` on macOS) blocks the loop, and then no input
+/// or display frame is handled meanwhile: many slow presents point there,
+/// not at the frame clock.
+fn log_present(window: &pf::Window, took: std::time::Duration) {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    /// Since when, presents, slow ones, the longest.
+    type Counts = (Option<Instant>, u32, u32, Duration);
+    thread_local!(static COUNTS: Cell<Counts> = const { Cell::new((None, 0, 0, Duration::ZERO)) });
+    const SLOW: Duration = Duration::from_millis(4);
+    let now = Instant::now();
+    COUNTS.with(|cell| {
+        let (since, n, slow, longest) = cell.get();
+        let since = since.unwrap_or(now);
+        let (n, slow, longest) = (n + 1, slow + (took > SLOW) as u32, longest.max(took));
+        let secs = now.saturating_duration_since(since).as_secs_f64();
+        if secs < 1.0 {
+            cell.set((Some(since), n, slow, longest));
+            return;
+        }
+        eprintln!(
+            "[rf-app] window {}: {:.0} GPU presents/s, {slow} took longer than {} ms (the longest {:.2} ms)",
+            window.id().0,
+            n as f64 / secs,
+            SLOW.as_millis(),
+            longest.as_secs_f64() * 1e3
+        );
+        cell.set((None, 0, 0, Duration::ZERO));
+    });
+}
+
 fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, skipped: &mut bool, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) {
     if let Some(e) = &done.error {
         eprintln!("render failed: {e}");

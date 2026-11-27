@@ -118,6 +118,66 @@ rf-inspect call DOM.getBoxModel '{"nodeId": 4294967338}'    # any method
 - The exit code is 0 when the command worked. An error goes to stderr and says what to do.
 - `click` aims at the middle of what shows of the element. It scrolls the element into view first, and it **fails** when a user could not click there: hidden, disabled, or covered by something else. The error names what covers it.
 
+## Parts of native widgets
+
+A native widget draws its insides itself: a data grid draws its rows, a code editor its lines, the timeline its keys. To the node tree it is one node. So each such widget also describes its insides as **parts** for tools. A part has a kind (`row`, `cell`, `key`, `port`), an id, a label, a rectangle, states (selected, hover, focused, disabled), properties and the CSS variables that style it.
+
+Parts cost nothing while no tool looks: the widget makes them only when a tool asks, never in a frame.
+
+**In the inspector**, parts show in the element tree under their widget, in italics and marked `part`. The row under the pointer marks the part's rectangle in the app, and the pick (Ctrl+Shift+C) selects the part under the pointer, not only the widget. With a part selected:
+
+- **Props** lists its properties. The editable ones are text fields: Enter changes the part through its widget, as a user's change. So the app's undo has it (the timeline's keys, the modeler's objects).
+- **Styles** lists the CSS variables of the part (`--grid-row-height`, `--tl-key`) with their values. Each one is a field, and a change goes to the rule that sets the variable, as any other live edit. The widget's own rules follow.
+- **Access** shows the screen reader's node for the part, when there is one.
+- **Layout** and **Computed** show the rectangle and the variables.
+
+In the [layout editor](editing-layouts.md) a part can be selected and its properties changed. It cannot be moved, wrapped or deleted: it is not markup. The panel says so.
+
+**A part id** is the node id and the part's path, the `kind:id` of each part from the top: `4294967338/row:12/cell:3`.
+
+**A part selector** finds parts. Put a node selector, `>>`, and the part selector:
+
+```text
+timeline >> key                          every key of the timeline
+timeline >> key[layer=2][time=12]        a property's value (numbers compare as numbers: 12 is 12.0)
+timeline >> lane[property=Position] key  a key somewhere inside a lane
+data-grid >> row:selected cell#3         a state, and an id
+node-graph >> node#7 > port[name=out]    a port right inside node 7
+code-editor >> line[text~=fn main]       ~= contains, ^= starts with, $= ends with
+chart >> point[y>=100][y<200]            = != < <= > >=
+*[label="Scale X"]                       any kind; a quoted value may have spaces
+key[ease-out]                            the property is there
+row:not-selected                         the state is off
+```
+
+The names in `[...]` are property names, and also `id`, `label` and `kind`. States are `selected`, `hover`, `focused`, `disabled` and `enabled`. Without `>>` the part selector looks in every widget.
+
+```sh
+rf-inspect tree 3                                     # parts show with a ~ before them
+rf-inspect find 'timeline >> key[layer=2][time=12]'   # parts with their part ids
+rf-inspect parts '#timeline'                          # every part, with properties and variables
+rf-inspect parts 4294967338/layer:2/lane:0/key:5      # one part
+rf-inspect click 'timeline >> key[layer=2][time=12]'  # a click at the part's middle
+rf-inspect set-part 'timeline >> key[layer=2][time=12]' time 15
+rf-inspect highlight 'data-grid >> row#40'
+```
+
+`click` on a part fails when the part is not in view or something covers it. A widget made of nodes by app code, such as the timeline, is a *part host*: it gives its parts in its own frame. A remote call waits for that frame (at most 2 seconds), so it sees the parts as they are now.
+
+What each widget describes:
+
+| Widget | Parts |
+|---|---|
+| Timeline | `ruler`, `playhead` (frame), `work-area` (start, end), `marker` (time), `layer` (start and the switches visible, audible, solo, locked, shy) with `bar`, `waveform`, `film-strip` and `lane` parts, `key` in each lane (time, value, ease-in, ease-out), and in the graph editor `graph` > `curve` > `key`, `handle` |
+| Data grid | `header` cells, `row` and `cell` parts in view (value), the selection, the cell `editor` |
+| Code editor | `gutter`, `line` parts in view, `caret`, `selection`, `fold`, `diagnostic`, `minimap`, `completion` |
+| Node graph | `node` (title, place), `port`, `wire` |
+| Charts | `series`, `point` (in view), `axis`, `legend` |
+| Modeler 3D view | `camera`, `object` (position, rotation, scale, visible, name), the edit-mode `selection`, `gizmo` > `handle` |
+| Any other native widget | the nodes it gives screen readers (`NativeWidget::access`) |
+
+Properties in brackets can be changed. How a widget describes its parts: [native-widgets.md](native-widgets.md#parts-for-tools).
+
 ## An AI agent drives an app
 
 An agent needs no pixels for most work. `snapshot` gives the UI as text, with a `ref` for every element; `click`, `type` and `wait` act on it; `styles` and `set-rule` change the look; `screenshot` is there for the cases that need a picture.
@@ -161,7 +221,7 @@ $ rf-inspect diff
 The loop for an agent:
 
 1. `rf-inspect snapshot` (or `tree`): read what is there.
-2. Act by role and name (`click role=button name=Save`), not by coordinates. Names survive layout changes.
+2. Act by role and name (`click role=button name=Save`), not by coordinates. Names survive layout changes. Inside a native widget, act on its parts: `click 'timeline >> key[time=12]'`, `set-part ... time 15`.
 3. `rf-inspect wait ...` for the result instead of sleeping. The app keeps running while the call waits.
 4. Read again. When something is wrong with the look, `styles` shows which rule wins and where it is written; try the fix with `set-rule`, look at it with `screenshot`, then write the lines of `rf-inspect diff` into the file it names.
 
@@ -199,9 +259,9 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Inspector.getInfo` | | The same data again, with the node count. |
 | `Inspector.getMethods` | | This list, from the app itself. |
 | `DOM.enable`, `DOM.disable` | | Turn the DOM events on or off for this connection. |
-| `DOM.getDocument` | depth? | The root node with its children down to depth (default 2, -1 for all). |
-| `DOM.describeNode` | nodeId, depth? | One node: type, attributes, child count, bounds, source position. |
-| `DOM.requestChildNodes` | nodeId, depth? | The children of a node. |
+| `DOM.getDocument` | depth?, parts? | The root node with its children down to depth (default 2, -1 for all). The parts of native widgets are children too, with `virtual: true` and a part id as `nodeId` (`parts: false` leaves them out). |
+| `DOM.describeNode` | nodeId, depth?, parts? | One node: type, attributes, child count, bounds, source position. With a part id as `nodeId`: the part. |
+| `DOM.requestChildNodes` | nodeId, depth?, parts? | The children of a node or of a part. |
 | `DOM.querySelector` | selector, nodeId? | The first node a CSS selector matches (nodeId 0: none). |
 | `DOM.querySelectorAll` | selector, nodeId? | All nodes it matches, in tree order. |
 | `DOM.getAttributes` | nodeId | The properties set on the node that are not styles: `[name, value, ...]`. |
@@ -224,7 +284,7 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `CSS.revertEdit` | editId | Take one edit back. |
 | `CSS.revertAll` | | Take all edits back. |
 | `CSS.exportDiff` | | The edits as a CSS diff (`text`). |
-| `Overlay.highlightNode` | nodeId, highlightConfig? | Mark a node in the app. `highlightConfig`: `showInfo`, `showBoxModel`, `showLayout`. |
+| `Overlay.highlightNode` | nodeId or partId, highlightConfig? | Mark a node (or a part) in the app. `highlightConfig`: `showInfo`, `showBoxModel`, `showLayout`. |
 | `Overlay.hideHighlight` | | Take the mark away. |
 | `Overlay.setInspectMode` | mode | `searchForNode` starts picking, `none` ends it. |
 | `Input.dispatchMouseEvent` | type, x, y, button?, modifiers?, deltaX?, deltaY? | `mousePressed`, `mouseReleased`, `mouseMoved` or `mouseWheel`. Modifiers: Alt 1, Ctrl 2, Meta 4, Shift 8. |
@@ -241,7 +301,9 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.snapshot` | nodeId?, all? | The UI as text: role, name, state and ref per element. |
 | `Renderfi.dumpTree` | | The laid-out node tree as text. |
 | `Renderfi.getBlockedActions` | | Actions of sandboxed documents that their policies dropped. |
-| `Renderfi.find` | &lt;locator&gt; | Elements with nodeId, role, name, bounds, visible, enabled. |
+| `Renderfi.find` | &lt;locator&gt; | Elements with nodeId, role, name, bounds, visible, enabled. A selector with `>>` finds parts. |
+| `Renderfi.getParts` | nodeId or partId | The parts inside a native widget or a part host: kind, id, label, bounds, states, properties (name, value, type, editable, choices), vars (name, value, styleId) and children. |
+| `Renderfi.setPartProperty` | partId, name, value | Change an editable property of a part through its widget. `queued: true`: a part host makes the change at its next frame. |
 | `Renderfi.click` | &lt;locator&gt; or x, y; button?, count?, modifiers? | Click as a user would. |
 | `Renderfi.hover` | &lt;locator&gt; or x, y | Move the pointer over an element. |
 | `Renderfi.type` | text, &lt;locator&gt;? | Type text, into the element when one is named (not by `text`). |
@@ -295,7 +357,7 @@ The layout editor ([editing-layouts.md](editing-layouts.md)). These methods need
 | `DOM.documentUpdated` | A node was made, destroyed or moved (after `DOM.enable`). |
 | `DOM.attributesChanged` | A property of some node changed (after `DOM.enable`). |
 | `CSS.styleSheetChanged` | A stylesheet or a live edit changed (after `CSS.enable`). |
-| `Overlay.inspectNodeRequested` | The user picked a node in inspect mode: `nodeId`. |
+| `Overlay.inspectNodeRequested` | The user picked a node in inspect mode: `nodeId`, and `partId` when the pick was on a part. |
 
 Events say that something changed, not what: ask again for what you show.
 

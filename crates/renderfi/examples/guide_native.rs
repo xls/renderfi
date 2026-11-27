@@ -19,6 +19,7 @@ pub fn main() {
     let (half_way, at_rest) = deck();
     assert!(half_way > 0.2 && half_way < 0.5, "{half_way}");
     assert_eq!(at_rest, (36.0, 288.0), "the second card rests in the middle");
+    assert_eq!(mixer_parts(), ["mixer.level 1 0.8"]);
 }
 
 // region: widget
@@ -471,5 +472,59 @@ pub fn deck() -> (f32, (f32, f32)) {
     assert!(ui.take_warnings().is_empty());
     let two = ui.screen_rect(ui.find("two").unwrap()).unwrap();
     (half_way, (two.x.round(), two.width.round()))
+}
+// endregion
+
+// region: parts
+use renderfi::native::{InspectBuilder, PartPath};
+
+struct Mixer {
+    levels: Vec<f64>,
+}
+
+impl NativeWidget for Mixer {
+    fn paint(&mut self, _cx: &mut WidgetCx, p: &mut Painter) {
+        for (i, level) in self.levels.iter().enumerate() {
+            p.rect(Rect::new(i as f32 * 40.0, (1.0 - *level as f32) * 110.0, 32.0, 10.0), 0xFF80_8080);
+        }
+    }
+
+    // Called only when a tool asks. Describe what is in view.
+    fn inspect(&self, _cx: &WidgetCx, b: &mut InspectBuilder) {
+        for (i, level) in self.levels.iter().enumerate() {
+            b.begin("fader", i, Rect::new(i as f32 * 40.0, 0.0, 32.0, 120.0)); // kind, id, local rect
+            b.label(&format!("Channel {}", i + 1));
+            b.edit("level", *level); // a tool can change it
+            b.prop("peak", *level * 1.2); // a tool can only read it
+            b.var("--mixer-fader"); // the CSS variable that styles it
+            b.begin("thumb", "", Rect::new(i as f32 * 40.0, (1.0 - *level as f32) * 110.0, 32.0, 10.0));
+            b.end();
+            b.end();
+        }
+    }
+
+    // A tool changed `level` of `fader:<i>`. Do what a drag of the user does.
+    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+        let i = part.index("fader").filter(|&i| i < self.levels.len()).ok_or("no such fader")?;
+        let (Value::Float(v), "level") = (value, name) else { return Err(format!("{name} cannot be changed")) };
+        cx.emit("mixer.level", format!("{i} {v}")); // the action a drag sends: the app's undo sees it
+        self.levels[i] = v.clamp(0.0, 1.0);
+        cx.request_repaint();
+        Ok(())
+    }
+}
+
+/// A tool reads the faders and moves one, as the inspector does.
+pub fn mixer_parts() -> Vec<String> {
+    let mut ui = Ui::new();
+    ui.register_native("mixer", "box", vec![], &[], |_| Box::new(Mixer { levels: vec![0.5, 0.25] })).expect("mixer");
+    let root = ui.load_markup(r#"<box style="padding: 10"><mixer id="m" style="width: 80; height: 120"/></box>"#).expect("markup");
+    ui.set_root(root).expect("root");
+    ui.update(200.0, 160.0);
+    let m = ui.find("m").expect("the mixer");
+    let found = ui.select_parts("#m >> fader[level>0.3]").expect("selector");
+    assert_eq!(found, vec![(m, "fader:0".to_string())]);
+    ui.set_part_property(m, "fader:1", "level", Value::from("0.8")).expect("a change through the widget");
+    ui.take_actions().iter().map(|a| format!("{} {}", a.name, a.payload.as_str().unwrap_or(""))).collect()
 }
 // endregion

@@ -7,7 +7,9 @@
 //! language systems of the DFLT, latn, arab and hebr scripts. The ligature
 //! features run in lookup-list order. A joining form is applied to one
 //! glyph at a time ([`Gsub::form`]): the layout knows which form a letter
-//! takes from its neighbours.
+//! takes from its neighbours. The single substitutions of `tnum` are kept
+//! apart ([`Gsub::tabular`]): only digits styled with tabular numbers use
+//! them.
 //!
 //! Lookup flags: IgnoreBaseGlyphs, IgnoreLigatures and IgnoreMarks use the
 //! GDEF glyph classes. An ignored glyph is never substituted, and a ligature
@@ -69,6 +71,9 @@ pub(crate) struct Gsub {
     cover_all: Vec<u64>,
     /// GDEF GlyphClassDef offset relative to the GDEF table data passed in.
     gdef_classes: Option<usize>,
+    /// The single substitutions of `tnum` (tabular digits), in order:
+    /// (kind, subtable offset relative to GSUB).
+    tnum: Vec<(u8, u32)>,
 }
 
 /// Parse GSUB `g` (and GDEF `gdef`, may be empty). `None` when there is nothing to apply.
@@ -98,9 +103,18 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
             _ => 0,
         }
     };
+    let is_tnum = |fi: usize| fi < feature_count && tag_at(g, feature_list + 2 + 6 * fi) == Some(*b"tnum");
+    // The lookups of a feature.
+    let feature_lookups = |fi: usize| {
+        let ft = u16_at(g, feature_list + 2 + 6 * fi + 4).map(|off| feature_list + off as usize);
+        let n = ft.and_then(|ft| u16_at(g, ft + 2)).unwrap_or(0) as usize;
+        (0..n.min(MAX_LOOKUPS)).map_while(move |k| u16_at(g, ft? + 4 + 2 * k))
+    };
 
     // Features of the default language systems of the scripts we shape.
     let mut features: Vec<usize> = Vec::new();
+    // and the lookups of `tnum` (tabular digits), kept apart
+    let mut tnum: Vec<u16> = Vec::new();
     let mut found_script = false;
     let script_count = u16_at(g, script_list).unwrap_or(0) as usize;
     for i in 0..script_count {
@@ -128,24 +142,23 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
             let Some(fi) = u16_at(g, ls + 6 + 2 * k) else { break };
             if feat_mask(fi as usize) != 0 {
                 features.push(fi as usize);
+            } else if is_tnum(fi as usize) {
+                tnum.extend(feature_lookups(fi as usize));
             }
         }
     }
     if !found_script {
         features.extend((0..feature_count).filter(|&fi| feat_mask(fi) != 0));
+        for fi in (0..feature_count).filter(|&fi| is_tnum(fi)) {
+            tnum.extend(feature_lookups(fi));
+        }
     }
 
     // Lookup index -> feature mask.
     let mut picked: Vec<(u16, u8)> = Vec::new();
     for fi in features {
         let mask = feat_mask(fi);
-        let Some(off) = u16_at(g, feature_list + 2 + 6 * fi + 4) else { continue };
-        let ft = feature_list + off as usize;
-        let n = u16_at(g, ft + 2).unwrap_or(0) as usize;
-        for k in 0..n.min(MAX_LOOKUPS) {
-            let Some(li) = u16_at(g, ft + 4 + 2 * k) else { break };
-            picked.push((li, mask));
-        }
+        picked.extend(feature_lookups(fi).map(|li| (li, mask)));
     }
     picked.sort_unstable();
     // Merge duplicates, OR-ing their masks.
@@ -161,50 +174,62 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
     let lookup_count = u16_at(g, lookup_list)? as usize;
     let mut out = Gsub::default();
     for (li, mask) in merged {
-        let li = li as usize;
-        if li >= lookup_count {
-            continue;
-        }
-        let Some(loff) = u16_at(g, lookup_list + 2 + 2 * li) else { continue };
-        let lk = lookup_list + loff as usize;
-        let (Some(ty), Some(flag)) = (u16_at(g, lk), u16_at(g, lk + 2)) else { continue };
-        let n = u16_at(g, lk + 4).unwrap_or(0) as usize;
-        let mut subs = Vec::new();
-        for s in 0..n {
-            let Some(so) = u16_at(g, lk + 6 + 2 * s) else { break };
-            let mut st = lk + so as usize;
-            let mut t = ty;
-            if t == 7 {
-                if u16_at(g, st) != Some(1) {
-                    continue;
-                }
-                let (Some(et), Some(eo)) = (u16_at(g, st + 2), u32_at(g, st + 4)) else { continue };
-                t = et;
-                let Some(ns) = st.checked_add(eo as usize) else { continue };
-                st = ns;
-            }
-            let fmt = u16_at(g, st);
-            let ok = match t {
-                1 => matches!(fmt, Some(1) | Some(2)),
-                2 | 4 => fmt == Some(1),
-                _ => false,
-            };
-            if ok && let Ok(v) = u32::try_from(st) {
-                subs.push((t as u8, v));
-            }
-        }
-        if !subs.is_empty() {
+        if let Some((flag, subs)) = subtables(g, lookup_list, lookup_count, li as usize) {
             out.all_mask |= mask;
             out.lookups.push(Lookup { mask, flag, subs });
         }
     }
-    if out.lookups.is_empty() {
+    // The `tnum` lookups, in lookup-list order: single substitutions only.
+    tnum.sort_unstable();
+    tnum.dedup();
+    for li in tnum {
+        if let Some((_, subs)) = subtables(g, lookup_list, lookup_count, li as usize) {
+            out.tnum.extend(subs.into_iter().filter(|&(kind, _)| kind != KIND_LIGATURE));
+        }
+    }
+    if out.lookups.is_empty() && out.tnum.is_empty() {
         return None;
     }
     out.cover = cover_bits(g, &out.lookups, num_glyphs, !FEAT_CCMP);
     out.cover_all = cover_bits(g, &out.lookups, num_glyphs, !0);
     out.gdef_classes = u16_at(gdef, 4).filter(|&o| o != 0 && u16_at(gdef, 0) == Some(1)).map(usize::from);
     Some(out)
+}
+
+/// The flag and the subtables we can apply of lookup `li`: (kind,
+/// subtable offset relative to GSUB). `None` when there are none.
+fn subtables(g: &[u8], lookup_list: usize, lookup_count: usize, li: usize) -> Option<(u16, Vec<(u8, u32)>)> {
+    if li >= lookup_count {
+        return None;
+    }
+    let lk = lookup_list + u16_at(g, lookup_list + 2 + 2 * li)? as usize;
+    let (ty, flag) = (u16_at(g, lk)?, u16_at(g, lk + 2)?);
+    let n = u16_at(g, lk + 4).unwrap_or(0) as usize;
+    let mut subs = Vec::new();
+    for s in 0..n {
+        let Some(so) = u16_at(g, lk + 6 + 2 * s) else { break };
+        let mut st = lk + so as usize;
+        let mut t = ty;
+        if t == 7 {
+            if u16_at(g, st) != Some(1) {
+                continue;
+            }
+            let (Some(et), Some(eo)) = (u16_at(g, st + 2), u32_at(g, st + 4)) else { continue };
+            t = et;
+            let Some(ns) = st.checked_add(eo as usize) else { continue };
+            st = ns;
+        }
+        let fmt = u16_at(g, st);
+        let ok = match t {
+            1 => matches!(fmt, Some(1) | Some(2)),
+            2 | 4 => fmt == Some(1),
+            _ => false,
+        };
+        if ok && let Ok(v) = u32::try_from(st) {
+            subs.push((t as u8, v));
+        }
+    }
+    (!subs.is_empty()).then_some((flag, subs))
 }
 
 /// Bitset of every glyph in some subtable's coverage. When the work limit is
@@ -348,6 +373,17 @@ impl Gsub {
             }
         }
         glyph
+    }
+
+    /// The tabular form (`tnum`) of `glyph`; `None` when the font has none.
+    pub(crate) fn tabular(&self, g: &[u8], glyph: u16) -> Option<u16> {
+        let mut out = None;
+        for &(kind, st) in &self.tnum {
+            if let Some(ng) = one(g, kind, st as usize, out.unwrap_or(glyph)) {
+                out = Some(ng);
+            }
+        }
+        out
     }
 
     /// Match a ligature starting at `buf[i]`: (ligature glyph, number of

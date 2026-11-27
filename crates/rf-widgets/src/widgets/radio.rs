@@ -40,7 +40,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     add_type(ctx, "radio-group", "box", "Radios of which one is chosen.", &[group[0], group[1], group[2], ("flex-direction", "column")],
         [vec![value("The value of the chosen radio."), change()], crate::tree::rules("Form validation: a radio must be chosen.")].concat())?;
     add_type(ctx, "radio", "box", "One choice of a radio-group: a circle and a label.", &item("radio"),
-        [vec![value("Stored in the group when chosen. Default: the text."), s("text", "The label."), s("text-key", "Language key of the label."), change()], tip()].concat())?;
+        [vec![value("Stored in the group when chosen. Default: the text."), s("text", "The label."), s("text-key", "Language key of the label."), s("name", "A group the HTML way, for a radio with no radio-group above it: of the radios with this name in one form (or in the page), one is checked."), change()], tip()].concat())?;
     add_type(ctx, "radio-circle", "box", "The circle of a radio. Made by the widget.",
         &[("pointer-events", "none"), ("flex-shrink", "0"), ("justify-content", "center"), ("align-items", "center"), ("width", "14"), ("height", "14")], vec![])?;
     add_type(ctx, "radio-dot", "box", "The dot in the circle of a chosen radio. Made by the widget.", &[("width", "6"), ("height", "6")], vec![])?;
@@ -103,6 +103,27 @@ fn group_of(ui: &Ui, n: &Names, item: NodeId) -> Option<NodeId> {
     crate::tree::ancestors(ui, item).skip(1).find(|&a| is(ui, a, ty))
 }
 
+/// The other radios with the `name` of `radio` (none for no name): in its
+/// nearest `form` above, else in the whole tree, without a group of their own.
+fn named_with(ui: &Ui, n: &Names, radio: NodeId) -> Vec<NodeId> {
+    let name_atom = ui.context().intern("name");
+    let name = string(ui, radio, name_atom);
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let form = ui.context().registry().find(ui.context().intern("form"));
+    let top = crate::tree::ancestors(ui, radio).skip(1).find(|&a| form.is_some_and(|f| is(ui, a, f))).or_else(|| ui.context().root());
+    let mut out = Vec::new();
+    let mut stack: Vec<NodeId> = top.into_iter().collect();
+    while let Some(c) = stack.pop() {
+        if c != radio && is(ui, c, n.pack.radio) && string(ui, c, name_atom) == name && group_of(ui, n, c).is_none() {
+            out.push(c);
+        }
+        stack.extend(children(ui, c));
+    }
+    out
+}
+
 /// A radio's circle and label.
 pub(crate) fn sync(ui: &mut Ui, n: &Names, radio: NodeId) -> Result<(), Error> {
     if !parts::built(ui, radio, n.pack.radio_circle) {
@@ -153,8 +174,12 @@ impl Widgets {
     /// A click on an item (or a key chose it): choose it, send `on-change`.
     pub(crate) fn choose_item(&mut self, ui: &mut Ui, item: NodeId) -> Result<(), Error> {
         let Some(group) = group_of(ui, &self.n, item) else {
-            // a radio alone: it only checks itself
+            // a radio alone: it checks itself, and unchecks the others of its name
             if !flag(ui, item, atoms::CHECKED) {
+                let others: Vec<NodeId> = named_with(ui, &self.n, item).into_iter().filter(|&o| flag(ui, o, atoms::CHECKED)).collect();
+                for other in others {
+                    ui.set(other, atoms::CHECKED, false)?;
+                }
                 ui.set(item, atoms::CHECKED, true)?;
                 self.emit_change(ui, item);
             }

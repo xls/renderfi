@@ -813,6 +813,9 @@ impl Builder {
             let outer = std::mem::replace(&mut self.offset, offset);
             self.walk(&list.cmds, fonts, scale);
             self.offset = outer;
+        } else if offset == (0.0, 0.0) {
+            // not moved: the same as its commands written here
+            self.walk(&list.cmds, fonts, scale);
         } else {
             self.push_transform(&[1.0, 0.0, 0.0, 1.0, offset.0, offset.1], false, scale);
             self.walk(&list.cmds, fonts, scale);

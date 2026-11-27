@@ -461,22 +461,9 @@ impl TimelineView {
     pub(super) fn switch(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
         let Some(r) = self.row_at(ui, a.node) else { return Ok(()) };
         let ti = self.rows[r].track;
-        let label = match name {
-            "visible" => "timeline.undo.video-switch",
-            "audible" => "timeline.undo.audio-switch",
-            "solo" => "timeline.undo.solo-switch",
-            "shy" => "timeline.undo.shy-switch",
-            _ => "timeline.undo.lock-switch",
-        };
+        let Some((label, _)) = switch_flag(&mut model.tracks[ti], name) else { return Ok(()) };
         self.begin_edit(model, label, &[Target::Track(ti)]);
-        let track = &mut model.tracks[ti];
-        let flag = match name {
-            "visible" => &mut track.visible,
-            "audible" => &mut track.audible,
-            "solo" => &mut track.solo,
-            "shy" => &mut track.shy,
-            _ => &mut track.locked,
-        };
+        let Some((_, flag)) = switch_flag(&mut model.tracks[ti], name) else { return Ok(()) };
         *flag = !*flag;
         ui.set(a.node, atoms::CHECKED, *flag)?;
         self.end_edit(model);
@@ -636,6 +623,19 @@ impl TimelineView {
         self.sync_values(ui, widgets, model)?;
         self.graph_sync(ui, model)
     }
+}
+
+/// A switch of a track by name (visible, audible, solo, locked, shy):
+/// its undo label and the flag.
+pub(super) fn switch_flag<'a>(track: &'a mut Track, name: &str) -> Option<(&'static str, &'a mut bool)> {
+    Some(match name {
+        "visible" => ("timeline.undo.video-switch", &mut track.visible),
+        "audible" => ("timeline.undo.audio-switch", &mut track.audible),
+        "solo" => ("timeline.undo.solo-switch", &mut track.solo),
+        "shy" => ("timeline.undo.shy-switch", &mut track.shy),
+        "locked" => ("timeline.undo.lock-switch", &mut track.locked),
+        _ => return None,
+    })
 }
 
 /// True if `track` is `of` or one of its parents, grandparents...: then
