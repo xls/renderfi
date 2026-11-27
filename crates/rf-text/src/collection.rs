@@ -142,6 +142,14 @@ impl FontCollection {
     pub fn has_system_fonts(&self) -> bool {
         self.system.is_some()
     }
+    /// True when `other` is a clone of this collection (or the other way
+    /// round) and neither changed since: they give the same font for
+    /// every id. Cheap. A render thread uses it to keep one clone for many
+    /// frames.
+    pub fn same_as(&self, other: &FontCollection) -> bool {
+        Arc::ptr_eq(&self.memo, &other.memo) && self.fonts.len() == other.fonts.len() && self.fallbacks == other.fallbacks
+    }
+
     /// Drop the remembered answers (the fonts changed). Clones made before
     /// keep theirs.
     fn forget(&mut self) {

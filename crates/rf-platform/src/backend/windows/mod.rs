@@ -181,16 +181,23 @@ impl Shared {
         }
     }
 
-    /// Queues `RedrawRequested` for the windows whose frame is due. Returns
+    /// Queues `RedrawRequested` for the windows whose redraw is due, and
+    /// `Frame` for the windows whose frame clock a timer drives. Returns
     /// how long to wait for the next one that is not due yet.
     fn collect_redraws(&self, now: Instant) -> Option<Duration> {
         let mut next: Option<Duration> = None;
+        let mut sooner = |d: Duration| next = Some(next.map_or(d, |n| n.min(d)));
         for w in self.open_windows() {
             match w.poll_redraw(now) {
                 Pace::Idle => {}
                 Pace::Due => self.push(Event::RedrawRequested { window: w.id() }),
-                Pace::Wait(d) => next = Some(next.map_or(d, |n| n.min(d))),
+                Pace::Wait(d) => sooner(d),
             }
+            let (frame, wait) = w.poll_frame(now);
+            if let Some(time) = frame {
+                self.push(Event::Frame { window: w.id(), time });
+            }
+            wait.into_iter().for_each(&mut sooner);
         }
         next
     }
@@ -228,22 +235,47 @@ impl Shared {
 
     /// Sleeps until a message arrives or `wait` is over (`None`: no limit).
     /// Uses no CPU while waiting.
+    ///
+    /// The wait also ends when the swapchain of a window says that the
+    /// display takes a new frame (`Window::set_frame_waitable`): that
+    /// window's frame clock gets its frame. So the UI thread never blocks
+    /// inside a present; it waits here, where input wakes it too.
     fn wait_for_messages(&self, wait: Option<Duration>) {
-        // SAFETY: MsgWaitForMultipleObjectsEx with zero or one valid
-        // handle. MWMO_INPUTAVAILABLE: also return for messages that are
-        // in the queue already.
-        let result = unsafe {
-            match wait {
-                None => MsgWaitForMultipleObjectsEx(0, null(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE),
-                Some(d) if self.timer != 0 => {
-                    // negative: relative, in units of 100 ns; at least one unit
-                    let due = -((d.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
-                    SetWaitableTimer(self.timer, &due, 0, null(), null(), 0);
-                    MsgWaitForMultipleObjectsEx(1, &self.timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
-                }
-                Some(d) => MsgWaitForMultipleObjectsEx(0, null(), millis_ceil(d), QS_ALLINPUT, MWMO_INPUTAVAILABLE),
+        // the handles: our timer first (when used), then the swapchains
+        let mut handles = [0 as HANDLE; 1 + MAX_FRAME_WAITS];
+        let mut count = 0;
+        let mut millis = INFINITE;
+        match wait {
+            None => {}
+            Some(d) if self.timer != 0 => {
+                // negative: relative, in units of 100 ns; at least one unit
+                let due = -((d.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
+                // SAFETY: our own timer; `due` is valid for the call.
+                unsafe { SetWaitableTimer(self.timer, &due, 0, null(), null(), 0) };
+                handles[0] = self.timer;
+                count = 1;
             }
-        };
+            Some(d) => millis = millis_ceil(d),
+        }
+        let first_frame = count;
+        let mut waiting: Vec<Rc<WindowState>> = Vec::new();
+        for w in self.open_windows() {
+            if let Some(handle) = w.frame_waitable().filter(|_| waiting.len() < MAX_FRAME_WAITS) {
+                handles[count] = handle;
+                count += 1;
+                waiting.push(w);
+            }
+        }
+        // SAFETY: MsgWaitForMultipleObjectsEx with `count` valid handles
+        // (the swapchains live as long as their windows' renderers, which
+        // take the handle back before they go). MWMO_INPUTAVAILABLE: also
+        // return for messages that are in the queue already.
+        let result = unsafe { MsgWaitForMultipleObjectsEx(count as u32, handles.as_ptr(), millis, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        // `WAIT_OBJECT_0 + i`: handle `i` was signaled (`+ count`: a message)
+        let signaled = result.wrapping_sub(WAIT_OBJECT_0) as usize;
+        if (first_frame..count).contains(&signaled) {
+            waiting[signaled - first_frame].display_frame();
+        }
         if result == WAIT_FAILED {
             // Should not happen. Do not spin at full speed if it does.
             trace!("MsgWaitForMultipleObjectsEx failed: {:?}", last_error("wait"));
@@ -360,6 +392,11 @@ impl Shared {
         }
     }
 }
+
+/// Most windows whose swapchain one wait can watch (Windows allows 63
+/// handles in all). More windows than this fall back to the slow timer
+/// of a display that says nothing (`frame_clock::STALLED`).
+const MAX_FRAME_WAITS: usize = 15;
 
 /// A duration as whole milliseconds, rounded up (a wait must not end
 /// early), below `INFINITE`.

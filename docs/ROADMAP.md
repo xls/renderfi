@@ -119,7 +119,12 @@ and the generated bindings must make adding one a pure extension.
 ## 6. Speed targets (to measure and keep in CI)
 
 - Cold start to first frame: under 50 ms for a modeler-sized app.
-- Idle: zero CPU and GPU work.
+- Idle: zero CPU and GPU work. Kept by the frame clock: no frame events
+  and no timer while nothing animates (test `an_idle_window_gets_no_frame_events`).
+- Input to screen: under two display frames. Measured on Wayland at
+  240 Hz (`latency_bench`): Vulkan 7.5 ms (it was 23 ms with the 8 ms
+  timer and FIFO), CPU renderer 7.5 ms; the first frame after a pause
+  4 ms. Open: the same numbers on Windows and macOS, and at 60 Hz.
 - CPU renderer: a hover or a click under 4 ms of render time at 3840x2160,
   scale 2. Done: 0.2 ms (damage regions, `cpu_bench`). Open: a drag that
   changes a large box with round clips (17 ms), a DXGI swapchain for CPU
@@ -141,7 +146,8 @@ and the generated bindings must make adding one a pure extension.
 
 | Item | Status |
 |---|---|
-| Frame clock from the display; optional render thread (review 5) | in progress |
+| Frame clock from the display; optional render thread (review 5) | done and measured on Wayland; X11 runs on its timer under XWayland, the Present path is to be run on a real X server; written and type-checked for Windows and macOS, to be run there |
+| Frame clock, next: late frame starts on X11, Windows and macOS (they need the display's report of shown frames: Present CompleteNotify for our own pixmaps, DXGI frame statistics, `CAMetalDisplayLink`); `CVDisplayLink` before macOS 14 (a timer now); one GPU device for several windows with render threads (a queue lock); GPU time of tools apart with a render thread | next |
 | Selector invalidation sets, ancestor filter, memory per node, node id blocks (review 11, 12, 18) | in progress |
 | Benchmark suite against Electron, Flutter, Qt Quick, Slint, egui (review §5) | in progress |
 | UI Automation (Windows) and NSAccessibility (macOS) bridges (review 13) | next |

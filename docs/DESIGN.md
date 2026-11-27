@@ -1854,6 +1854,97 @@ so the UI does not care where the pixels come from.
   C windows draw with the GPU now (`rfCreateWindow`), so it can come: a
   function pointer plus user data, with one pass struct per backend.
 
+### 4.3 The frame loop: a clock from the display, and a render thread
+
+`rf-platform/src/backend/frame_clock.rs` (the rules, no OS code),
+`rf-app/src/frame_clock.rs` (the app's side), `rf-app/src/render_thread.rs`.
+Tests: `rf-app/tests/frame_clock.rs` (virtual clock), `tests/vulkan_frames.rs`
+(validation with synchronization checks). Bench:
+`cargo run --release -p rf-app --example latency_bench`.
+
+**The clock.** Each window has a `DisplayClock`. The app asks for a frame
+(`Window::request_frame`). With no frame on its way to the screen the
+answer comes at once; else one `Event::Frame` comes when the display takes
+its next frame. Nothing asked, nothing sent: an idle app has no wake-ups
+and no timer. A `FrameTime` says when the frame will be on the screen
+(`present`), the display's interval and its frame number. The UI clock is
+set to `present` for the update (`Ui::set_present_time`), so animations
+and scroll motions show the state of the moment they are seen and move by
+the same amount every frame, at 60 or at 240 Hz. After a stall there is
+one frame for the next display frame, never a burst.
+
+| window system | what drives the clock | time of the frame |
+|---|---|---|
+| Wayland | `wl_surface.frame` callbacks; `wp_presentation` feedback per frame | the compositor's report: exact time, interval, count |
+| X11 | Present extension, `PresentNotifyMSC` (XCB special events next to Xlib, loaded through rf-syslib). Under XWayland a timer at the RandR refresh rate: XWayland answers at once or after 250 ms, not with the display | the server's UST and MSC (the timer: one interval ahead) |
+| Windows | the swapchain's frame latency waitable object, waited on with the window messages; without a swapchain a precise timer in step with DWM (`DwmGetCompositionTimingInfo`) | the DWM frame time and period |
+| macOS | `CADisplayLink` of the view (macOS 14), paused while nobody waits; a timer before | the link's target time |
+| headless | a virtual clock that tests move (`Platform::advance_clock`) | exact |
+| any | `RF_FRAME_CLOCK=timer`: a timer at the refresh rate; a display that says nothing for 250 ms (a hidden window) gives slow frames | one interval ahead |
+
+**Prediction.** Where frames are reported, the clock learns how long a
+frame takes from the display's frame to the screen (a moving average) and
+predicts the first display frame that far ahead. Measured on Wayland
+(Hyprland, 240 Hz): 99.5% of the frames are shown in the predicted display
+frame.
+
+**Late starts.** A frame started the moment the display takes its last one
+waits most of a display frame in the compositor. So the clock starts each
+frame a little later than the one before, until one comes late twice at
+about the same place; from then on it starts frames as late as the
+hand-over stays clear of that limit (by a margin of an eighth of the
+interval, at least 1 ms, and by the app's largest recent work with a
+quarter more). The frame's time stays the same; its input is newer. Only
+where shown frames are reported (Wayland today).
+
+**Latency rules.** Input, then update, then record: `FrameClock::begin` is
+called after the events of the loop turn, and it is false while a frame is
+on its way, so input that comes meanwhile is in the next frame, which is
+made when the display asks. Present modes (`PresentMode`,
+`RF_PRESENT_MODE`): low latency by default (Vulkan mailbox, else relaxed
+FIFO, else FIFO; Direct3D 12 sync interval 0 on a flip swapchain with a
+frame latency of 1), `vsync` for FIFO, `immediate` for tool windows. Two
+frames in flight at most (`FRAMES_IN_FLIGHT`). No wait without a limit on
+the UI thread: `vkAcquireNextImageKHR` gives up after 100 ms (the frame is
+left out and drawn again), and Direct3D 12 waits in the event loop, not in
+`Present`.
+
+**Numbers** (Wayland, Hyprland, 240 Hz, Radeon 8060S; input at uneven
+times while an animation runs; median and 95th percentile of the time from
+the input to the display's report of the frame that shows it):
+
+| | before (8 ms timer, FIFO) | frame clock | frame clock, render thread |
+|---|---|---|---|
+| Vulkan, light frame | 23.1 / 25.1 ms | 7.5 / 9.4 ms | 7.5 / 9.5 ms |
+| Vulkan, 1500 boxes change | 23.1 / 24.8 ms | 9.2 / 11.2 ms | 9.2 / 11.3 ms |
+| CPU renderer, light frame | 6.2 / 8.2 ms | 7.2 to 7.9 / 9.3 to 9.9 ms | 8.2 / 9.8 ms |
+| CPU renderer, 1500 boxes change | 7.4 / 8.5 ms | 10.0 / 12.0 ms | 10.0 / 11.8 ms |
+| first frame after a pause (both) | 4.2 ms | 4.0 ms | 4.0 ms |
+
+The Vulkan loop was three display frames behind (the FIFO queue was always
+full); now it is under two. The old CPU loop drew at once on every input,
+also twice in one display frame (6% more frames, some never shown); it was
+1 to 2.5 ms faster for that. Before the late starts the clock's numbers
+were 10.7 ms on both renderers.
+
+**The render thread** (`AppOptions::render_thread`, `RF_RENDER_THREAD=1`,
+off by default). The UI thread makes the display list and hands one owned
+`FramePacket` to the render thread: the list (a copy of the commands; the
+heavy data is behind `Arc`s), the fonts (one clone while they do not
+change), the size and the render-target calls. No lock on the frame's
+path: packets and answers go through channels. The UI thread may be one
+frame ahead (`Renderer::busy`); the CPU renderer's surface travels with
+the packet, so there it is one frame at a time, and the pixels are shown
+by the UI thread when they come back. Render targets and custom renderers
+run on the render thread (`Renderer::targets` queues the calls; a custom
+renderer gets the backend's pass and what it captured, nothing of the UI
+thread). Tools shown over the app are in the same list, so their GPU time
+is not timed apart there. On the headless backend the packets run on the
+calling thread: the same pixels as the direct way (a test compares them,
+and a second test runs a real thread). It stays off by default: with a
+GPU frame of about 1 ms on the UI thread it changes neither the latency
+nor the frame rate here. It is for apps whose renderer part is large.
+
 ### 4.2 The CPU renderer: frames that cost what changed
 
 `rf-render/src/fatmap.rs`, `fatmap_text.rs`, `damage.rs`. Bench:

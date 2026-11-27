@@ -554,6 +554,13 @@ extern "C" fn window_changed(this: Id, _cmd: Sel, _notification: Id) {
     }
 }
 
+/// The view's display link fired (`WindowState::run_link`).
+extern "C" fn display_frame(this: Id, _cmd: Sel, link: Id) {
+    if let Some(st) = state(this) {
+        st.display_frame(link);
+    }
+}
+
 extern "C" fn view_changed_backing(this: Id, _cmd: Sel) {
     if let Some(st) = state(this) {
         st.refresh_size();
@@ -793,6 +800,8 @@ fn build_class() -> Class {
         b.add_method(sel!("acceptsFirstMouse:"), imp!(answer_yes_to: FlagWithId), &[BOOL, ID]);
         b.add_method(sel!("resetCursorRects"), imp!(reset_cursor_rects: Plain), &[VOID]);
         b.add_method(sel!("viewDidChangeBackingProperties"), imp!(view_changed_backing: Plain), &[VOID]);
+        // the target of the view's CADisplayLink (the frame clock)
+        b.add_method(sel!("rfDisplayFrame:"), imp!(display_frame: WithId), &[VOID, ID]);
         b.add_method(sel!("viewDidChangeEffectiveAppearance"), imp!(view_changed_appearance: Plain), &[VOID]);
 
         // mouse
