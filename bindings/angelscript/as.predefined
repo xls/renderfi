@@ -632,6 +632,10 @@ class Context {
     void loadLanguageFile(const string &in code, const string &in path);
     // How many asset files are still loading (from the network or decoding).
     uint assetsPending();
+    // The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
+    void setImageBudget(uint64 bytes);
+    // Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL.
+    void getImageStats(uint64 &out bytes, uint64 &out peakBytes, uint64 &out decodes, uint64 &out evictions);
     // Register an SVG under a name for <svg src='name'/>.
     void addSvg(const string &in name, const string &in source);
     // Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.

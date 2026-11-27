@@ -3350,6 +3350,27 @@ void g_rfAssetsPending(asIScriptGeneric* gen) {
     gen->SetReturnDWord((asDWORD)(o1));
 }
 
+void g_rfSetImageBudget(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    uint64_t v0 = (uint64_t)gen->GetArgQWord(0);
+    RfResult r = rfSetImageBudget(self, v0);
+    if (r < 0) { fail("rfSetImageBudget", r); return; }
+}
+
+void g_rfGetImageStats(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    uint64_t o1{};
+    uint64_t o2{};
+    uint64_t o3{};
+    uint64_t o4{};
+    RfResult r = rfGetImageStats(self, &o1, &o2, &o3, &o4);
+    if (r < 0) { fail("rfGetImageStats", r); return; }
+    *static_cast<uint64_t*>(gen->GetArgAddress(0)) = (uint64_t)(o1);
+    *static_cast<uint64_t*>(gen->GetArgAddress(1)) = (uint64_t)(o2);
+    *static_cast<uint64_t*>(gen->GetArgAddress(2)) = (uint64_t)(o3);
+    *static_cast<uint64_t*>(gen->GetArgAddress(3)) = (uint64_t)(o4);
+}
+
 void g_rfAddSvg(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
@@ -6103,6 +6124,8 @@ int registerAll(asIScriptEngine* e) {
         {"Context", "void setStylesheetFile(const string &in name, const string &in path)", g_rfSetStylesheetFile},
         {"Context", "void loadLanguageFile(const string &in code, const string &in path)", g_rfLoadLanguageFile},
         {"Context", "uint assetsPending()", g_rfAssetsPending},
+        {"Context", "void setImageBudget(uint64 bytes)", g_rfSetImageBudget},
+        {"Context", "void getImageStats(uint64 &out bytes, uint64 &out peakBytes, uint64 &out decodes, uint64 &out evictions)", g_rfGetImageStats},
         {"Context", "void addSvg(const string &in name, const string &in source)", g_rfAddSvg},
         {"Context", "void setImage(const string &in name, uint width, uint height, const array<uint>@+ pixels)", g_rfSetImage},
         {"Context", "void createTarget(const string &in name, uint width, uint height)", g_rfCreateTarget},
