@@ -169,8 +169,11 @@ pub(crate) struct InputState {
     pub hovered: Option<NodeId>,
     pub pressed: Option<NodeId>,
     pub focused: Option<NodeId>,
-    /// The focus is being moved by a pointer press: `:focus-visible` then
-    /// matches only nodes that take text.
+    /// The focused node and the nodes above it: they have :focus-within.
+    pub focus_chain: Vec<NodeId>,
+    /// The node with :focus-visible.
+    pub focus_visible: Option<NodeId>,
+    /// The focus is being moved by a pointer press (no :focus-visible).
     pub focus_by_pointer: bool,
     /// `rf_markup::state` bits per node (for :hover, :active, :focus).
     pub states: HashMap<NodeId, u32>,
@@ -639,13 +642,36 @@ impl Ui {
 
     fn set_focus(&mut self, node: Option<NodeId>) {
         let old = self.input.focused;
-        self.set_state_chain_single(old, node, state::FOCUS);
-        // :focus-visible: a focus the user should see. A press shows it
-        // only on a node that takes text (as browsers do).
-        let visible = node.filter(|&n| !self.input.focus_by_pointer || self.is_input(n));
-        self.set_state_chain_single(old, visible, state::FOCUS_VISIBLE);
+        let mut changed = self.update_bits(old.into_iter().collect(), node.into_iter().collect(), state::FOCUS);
+        // :focus-visible: the focus came from the keyboard or from code,
+        // or the node takes text (as browsers do)
+        let input = self.ctx.registry().find(atoms::INPUT);
+        let takes_text = |n: NodeId| matches!((self.ctx.node(n), input), (Some(x), Some(t)) if self.ctx.registry().is_a(x.ty, t));
+        let visible = node.filter(|&n| !self.input.focus_by_pointer || takes_text(n));
+        if visible != self.input.focus_visible {
+            let before = std::mem::replace(&mut self.input.focus_visible, visible);
+            changed.extend(self.update_bits(before.into_iter().collect(), visible.into_iter().collect(), state::FOCUS_VISIBLE));
+        }
         self.input.focused = node;
+        changed.extend(self.sync_focus_within());
+        changed.sort_unstable();
+        changed.dedup();
+        // (one pass over the rules for the three states)
+        self.restyle(&changed, state::FOCUS | state::FOCUS_VISIBLE | state::FOCUS_WITHIN);
         self.native_focus_changed(old, node); // native widgets (native.rs)
+    }
+
+    /// Give :focus-within to the focused node and the nodes above it, when
+    /// some rule uses it (else no node has it: nothing is kept). Returns
+    /// the nodes whose state changed.
+    pub(crate) fn sync_focus_within(&mut self) -> Vec<NodeId> {
+        let used = self.style_index.as_ref().is_some_and(|i| i.state_bits() & state::FOCUS_WITHIN != 0);
+        let chain = if used { self.chain(self.input.focused) } else { Vec::new() };
+        if chain.is_empty() && self.input.focus_chain.is_empty() {
+            return Vec::new();
+        }
+        let before = std::mem::replace(&mut self.input.focus_chain, chain.clone());
+        self.update_bits(before, chain, state::FOCUS_WITHIN)
     }
 
     /// Can Tab or a click give `n` the focus?
@@ -654,7 +680,7 @@ impl Ui {
     }
 
     fn is_focusable(&self, n: NodeId) -> bool {
-        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.ignores_pointer && !l.is_span) && self.in_scope(n);
+        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.style.text.hidden && !l.ignores_pointer && !l.is_span) && self.in_scope(n);
         // `focusable` set on the node or by its type wins (false opts out)
         visible
             && match self.ctx.get_set(n, atoms::FOCUSABLE).cloned().or_else(|| self.ctx.type_default(n, atoms::FOCUSABLE)) {
@@ -760,10 +786,12 @@ impl Ui {
     /// usually only the pressed button has an :active rule.
     pub(crate) fn restyle(&mut self, changed: &[NodeId], bit: u32) {
         let Some(index) = &self.style_index else { return };
-        if changed.is_empty() {
+        // (no rule uses the state: nothing to look at)
+        if changed.is_empty() || index.state_bits() & bit == 0 {
             return;
         }
-        let dirty = crate::frame::state_sensitive(&self.ctx, index, &self.input.states, changed, bit);
+        let names = self.frame.names(&self.ctx);
+        let dirty = crate::frame::state_sensitive(&self.ctx, &names, index, &self.input.states, changed, bit, self.frame.generated);
         if !dirty.is_empty() {
             self.frame.invalidate_style_of(&dirty);
         }

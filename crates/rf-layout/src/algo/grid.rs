@@ -468,7 +468,15 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let bx = &f.bx;
         let explicit = [style.grid_template_columns.len(), style.grid_template_rows.len()];
         let mut items = Vec::with_capacity(self.tree.child_count(node));
-        let (abs, hidden) = self.split(node, |c, cs| items.push(GridItem::new(c, cs, style, f.pct.width, explicit)));
+        let mut ordered = false;
+        let (abs, hidden) = self.split(node, |c, cs| {
+            ordered |= cs.order != 0;
+            items.push(GridItem::new(c, cs, style, f.pct.width, explicit));
+        });
+        if ordered {
+            let tree = self.tree;
+            items.sort_by_key(|it: &GridItem<T::NodeId>| tree.style(it.node).order); // (stable)
+        }
         let (count, off) = place_items(&mut items, explicit, style.grid_auto_flow);
         let mut g = Grid {
             tracks: [
@@ -822,7 +830,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             return v;
         }
         let (auto_s, auto_e) = it.auto_margins(a);
-        if it.align[a] == AlignItems::Stretch && !auto_s && !auto_e {
+        // (a size taken from the content is a size: no stretching)
+        if it.align[a] == AlignItems::Stretch && !auto_s && !auto_e && !ax(cs.size, a).is_intrinsic() {
             return clamp(it.area[a] - it.msum[a], ax(s.min, a), ax(s.max, a)).max(ax(it.pb, a));
         }
         let inp = if a == 0 {

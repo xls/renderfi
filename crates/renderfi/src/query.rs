@@ -3,7 +3,7 @@
 //! stylesheets. The frame's own matching and cascade code answers them, so
 //! the answers are what the styling saw.
 
-use crate::frame::{El, type_names};
+use crate::frame::{El, ElEnv};
 use crate::{Diagnostic, NodeId, Ui, Value, flags};
 use rf_markup::Selector;
 
@@ -35,17 +35,19 @@ impl Ui {
     /// True if `node` matches the CSS selector list.
     pub fn matches(&self, node: NodeId, selectors: &str) -> Result<bool, Diagnostic> {
         let list = rf_markup::parse_selectors(selectors)?;
-        let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
-        Ok(self.ctx.node(node).is_some() && self.match_any(&list, node, &types, &names))
+        let tables = self.frame.names(&self.ctx);
+        let (types, names) = (&tables.types, &tables.atoms);
+        Ok(self.ctx.node(node).is_some() && self.match_any(&list, node, types, names))
     }
 
     /// Walk from `stack` (popped from the end) in tree order.
     fn select_parsed(&self, list: &[Selector], mut stack: Vec<NodeId>, limit: usize) -> Vec<NodeId> {
-        let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
+        let tables = self.frame.names(&self.ctx);
+        let (types, names) = (&tables.types, &tables.atoms);
         let mut out = Vec::new();
         while let Some(n) = stack.pop() {
             let Some(node) = self.ctx.node(n) else { continue };
-            if self.match_any(list, n, &types, &names) {
+            if self.match_any(list, n, types, names) {
                 out.push(n);
                 if out.len() >= limit {
                     break;
@@ -60,7 +62,7 @@ impl Ui {
     }
 
     fn match_any(&self, list: &[Selector], id: NodeId, types: &[std::sync::Arc<str>], names: &[std::sync::Arc<str>]) -> bool {
-        let el = El { ctx: &self.ctx, id, type_names: types, atom_names: names, states: &self.input.states };
+        let el = El { ctx: &self.ctx, id, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated } };
         list.iter().any(|s| rf_markup::matches(s, el))
     }
 
@@ -101,8 +103,9 @@ impl Ui {
     /// property's kind.
     fn sheet_value(&self, node: NodeId, prop: &str) -> Option<Value> {
         let index = self.style_index.as_ref()?;
-        let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
-        let el = El { ctx: &self.ctx, id: node, type_names: &types, atom_names: &names, states: &self.input.states };
+        let tables = self.frame.names(&self.ctx);
+        let (types, names) = (&tables.types, &tables.atoms);
+        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated } };
         let parent = self.ctx.node(node)?.parent;
         let parent_vars = parent.and_then(|p| self.frame.vars_of(p)).map(|v| (**v).clone()).unwrap_or_default();
         let mut decls = Vec::new();

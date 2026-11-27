@@ -98,6 +98,14 @@ impl El<'_> {
     fn node(&self) -> &Node {
         &self.t.nodes[self.i]
     }
+    /// The element's siblings (itself included) and its place among them.
+    fn siblings(&self) -> (&[usize], usize) {
+        let sibs = match self.node().parent {
+            Some(p) => &self.t.nodes[p].children,
+            None => &self.t.roots,
+        };
+        (sibs, sibs.iter().position(|&s| s == self.i).unwrap_or(0))
+    }
 }
 
 impl Element for El<'_> {
@@ -127,6 +135,17 @@ impl Element for El<'_> {
             None => &self.t.roots,
         };
         (sibs.iter().position(|&s| s == self.i).unwrap_or(0), sibs.len())
+    }
+    fn prev_sibling(&self) -> Option<Self> {
+        let (sibs, i) = self.siblings();
+        Some(El { t: self.t, i: *sibs.get(i.checked_sub(1)?)? })
+    }
+    fn next_sibling(&self) -> Option<Self> {
+        let (sibs, i) = self.siblings();
+        Some(El { t: self.t, i: *sibs.get(i + 1)? })
+    }
+    fn first_child(&self) -> Option<Self> {
+        self.node().children.first().map(|&c| El { t: self.t, i: c })
     }
     fn state(&self) -> u32 {
         self.node().state

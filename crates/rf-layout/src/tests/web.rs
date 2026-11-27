@@ -1,0 +1,176 @@
+//! `order`, baseline alignment, `wrap-reverse`, `content-box` and the
+//! sizes taken from the content (`min-content`, `max-content`, `fit-content`).
+
+use super::*;
+
+#[test]
+fn order_moves_items_in_the_layout_only() {
+    let mut t = Tree::default();
+    let a = t.leaf(sized(10.0, 10.0));
+    let b = t.leaf(Style { order: -1, ..sized(20.0, 10.0) });
+    let c = t.leaf(Style { order: 1, ..sized(30.0, 10.0) });
+    let d = t.leaf(sized(40.0, 10.0));
+    let root = t.node(s(), &[c, a, b, d]);
+    t.run(root, Definite(200.0), W);
+    // b (-1), then a and d (0, tree order), then c (1)
+    assert_rect(&t, b, 0.0, 0.0, 20.0, 10.0);
+    assert_rect(&t, a, 20.0, 0.0, 10.0, 10.0);
+    assert_rect(&t, d, 30.0, 0.0, 40.0, 10.0);
+    assert_rect(&t, c, 70.0, 0.0, 30.0, 10.0);
+}
+
+#[test]
+fn order_places_grid_items() {
+    let mut t = Tree::default();
+    let a = t.leaf(height(10.0));
+    let b = t.leaf(Style { order: -1, ..height(10.0) });
+    let grid = Style { display: Display::Grid, grid_template_columns: vec![TrackSize::Px(50.0), TrackSize::Px(50.0)], ..s() };
+    let root = t.node(grid, &[a, b]);
+    t.run(root, Definite(100.0), W);
+    assert_eq!((t.layout(b).rect.x, t.layout(a).rect.x), (0.0, 50.0));
+}
+
+#[test]
+fn baseline_lines_up_the_first_lines() {
+    let mut t = Tree::default();
+    // text: 16 high, baseline 12 below its top
+    let small = t.text(s(), 4, 4);
+    let padded = t.text(Style { padding: Edges { top: Px(20.0), ..Edges::all(Px(0.0)) }, ..s() }, 4, 4);
+    let plain = t.leaf(sized(10.0, 30.0)); // no baseline: its bottom edge
+    let margin = t.text(Style { margin: Edges { top: Px(5.0), ..Edges::all(Px(0.0)) }, ..s() }, 4, 4);
+    let root = t.node(Style { align_items: AlignItems::Baseline, ..s() }, &[small, padded, plain, margin]);
+    t.run(root, Definite(400.0), W);
+    // the baseline is 32 below the top of the line (the padded text: 20 + 12)
+    assert_rect(&t, padded, 32.0, 0.0, 32.0, 36.0);
+    assert_rect(&t, small, 0.0, 20.0, 32.0, 16.0);
+    assert_rect(&t, plain, 64.0, 2.0, 10.0, 30.0);
+    assert_rect(&t, margin, 74.0, 20.0, 32.0, 16.0);
+    assert_eq!(t.layout(root).rect.height, 36.0);
+}
+
+#[test]
+fn baseline_of_a_container_is_that_of_its_first_item() {
+    let mut t = Tree::default();
+    let label = t.text(s(), 4, 4);
+    let inner = t.text(s(), 4, 4);
+    let pad = Edges { top: Px(7.0), left: Px(3.0), ..Edges::all(Px(0.0)) };
+    let column = t.node(Style { padding: pad, ..col() }, &[inner]);
+    let block_text = t.text(Style { margin: Edges { top: Px(4.0), ..Edges::all(Px(0.0)) }, ..s() }, 4, 4);
+    let block = t.node(Style { display: Display::Block, border: Edges::all(1.0), ..s() }, &[block_text]);
+    let own = t.text(Style { align_self: AlignSelf::FlexEnd, ..s() }, 4, 4);
+    let root = t.node(Style { align_items: AlignItems::Baseline, ..s() }, &[label, column, block, own]);
+    t.run(root, Definite(400.0), W);
+    // column: baseline at 7 + 12 = 19; block: at 1 + 4 + 12 = 17; label: at 12
+    assert_eq!((t.layout(label).rect.y, t.layout(column).rect.y, t.layout(block).rect.y), (7.0, 0.0, 2.0));
+    // the tallest part below the baseline is the block's: 19 + (22 - 17) = 24
+    assert_eq!(t.layout(root).rect.height, 24.0);
+    assert_eq!(t.layout(own).rect.y, 8.0, "align-self wins for one item");
+}
+
+#[test]
+fn baseline_in_a_column_or_a_grid_is_the_start() {
+    let mut t = Tree::default();
+    let a = t.text(s(), 4, 4);
+    let b = t.text(s(), 4, 4);
+    let column = t.node(Style { align_items: AlignItems::Baseline, ..col() }, &[a, b]);
+    t.run(column, Definite(100.0), W);
+    assert_rect(&t, a, 0.0, 0.0, 32.0, 16.0);
+    assert_rect(&t, b, 0.0, 16.0, 32.0, 16.0);
+    let c = t.text(s(), 4, 4);
+    let grid = Style { display: Display::Grid, grid_template_rows: vec![TrackSize::Px(50.0)], align_items: AlignItems::Baseline, ..s() };
+    let g = t.node(grid, &[c]);
+    t.run(g, Definite(100.0), W);
+    assert_eq!((t.layout(c).rect.y, t.layout(c).rect.height), (0.0, 16.0));
+}
+
+#[test]
+fn wrap_reverse_stacks_lines_from_the_end() {
+    let mut t = Tree::default();
+    let a = t.leaf(sized(60.0, 10.0));
+    let b = t.leaf(sized(60.0, 20.0));
+    let c = t.leaf(sized(60.0, 30.0));
+    let style = Style { flex_wrap: FlexWrap::WrapReverse, align_content: AlignContent::FlexStart, align_items: AlignItems::FlexStart, ..sized(100.0, 100.0) };
+    let root = t.node(style, &[a, b, c]);
+    t.run(root, Definite(100.0), Definite(100.0));
+    // three lines, the first at the bottom
+    assert_rect(&t, a, 0.0, 90.0, 60.0, 10.0);
+    assert_rect(&t, b, 0.0, 70.0, 60.0, 20.0);
+    assert_rect(&t, c, 0.0, 40.0, 60.0, 30.0);
+
+    // two items on a line: flex-start is the bottom of the line
+    let a = t.leaf(sized(40.0, 10.0));
+    let b = t.leaf(sized(40.0, 30.0));
+    let c = t.leaf(sized(90.0, 5.0));
+    let root = t.node(Style { flex_wrap: FlexWrap::WrapReverse, align_items: AlignItems::FlexStart, ..width(100.0) }, &[a, b, c]);
+    t.run(root, Definite(100.0), W);
+    assert_rect(&t, c, 0.0, 0.0, 90.0, 5.0);
+    assert_rect(&t, a, 0.0, 25.0, 40.0, 10.0);
+    assert_rect(&t, b, 40.0, 5.0, 40.0, 30.0);
+}
+
+#[test]
+fn content_box_adds_padding_and_border() {
+    let mut t = Tree::default();
+    let pad = Edges::all(Px(10.0));
+    let a = t.leaf(Style { content_box: true, padding: pad, border: Edges::all(2.0), ..sized(100.0, 50.0) });
+    let b = t.leaf(Style { padding: pad, border: Edges::all(2.0), ..sized(100.0, 50.0) });
+    let c = t.leaf(Style { content_box: true, padding: pad, min_size: Size { width: Px(200.0), height: Auto }, max_size: Size { width: Auto, height: Px(20.0) }, ..sized(100.0, 50.0) });
+    let d = t.leaf(Style { content_box: true, padding: pad, flex_basis: Px(30.0), ..height(10.0) });
+    let root = t.node(Style { align_items: AlignItems::FlexStart, ..s() }, &[a, b, c, d]);
+    t.run(root, Definite(1000.0), W);
+    assert_rect(&t, a, 0.0, 0.0, 124.0, 74.0);
+    assert_rect(&t, b, 124.0, 0.0, 100.0, 50.0);
+    assert_rect(&t, c, 224.0, 0.0, 220.0, 40.0);
+    assert_rect(&t, d, 444.0, 0.0, 50.0, 30.0);
+}
+
+#[test]
+fn sizes_from_the_content() {
+    let size = |w: Dimension| Style { size: Size { width: w, height: Auto }, ..s() };
+    let mut t = Tree::default();
+    // 20 chars in words of 5: 160 wide on one line, 40 at the least
+    let min = t.text(size(Dimension::MinContent), 20, 5);
+    let max = t.text(size(Dimension::MaxContent), 20, 5);
+    let fit = t.text(size(Dimension::FitContent), 20, 5);
+    let auto = t.text(s(), 20, 5);
+    // a column stretches auto widths, not the ones the content gives
+    let column = t.node(Style { ..col() }, &[min, max, fit, auto]);
+    t.run(column, Definite(100.0), W);
+    assert_rect(&t, min, 0.0, 0.0, 40.0, 64.0);
+    assert_rect(&t, max, 0.0, 64.0, 160.0, 16.0);
+    assert_rect(&t, fit, 0.0, 80.0, 100.0, 32.0);
+    assert_rect(&t, auto, 0.0, 112.0, 100.0, 32.0);
+
+    // a block child with a content width does not fill its parent
+    let min = t.text(Style { display: Display::Block, ..size(Dimension::MinContent) }, 20, 5);
+    let fit = t.text(Style { display: Display::Block, ..size(Dimension::FitContent) }, 4, 4);
+    let block = t.node(Style { display: Display::Block, ..s() }, &[min, fit]);
+    t.run(block, Definite(300.0), W);
+    assert_eq!((t.layout(min).rect.width, t.layout(fit).rect.width), (40.0, 32.0));
+
+    // a row item: no stretching to the row's height, and min-content as the basis
+    let tall = t.leaf(sized(10.0, 80.0));
+    let h = t.text(Style { size: Size { width: Auto, height: Dimension::MaxContent }, ..s() }, 4, 4);
+    let basis = t.text(Style { flex_basis: Dimension::MinContent, flex_shrink: 0.0, ..s() }, 20, 5);
+    let row = t.node(s(), &[tall, h, basis]);
+    t.run(row, Definite(300.0), W);
+    assert_eq!(t.layout(h).rect.height, 16.0);
+    assert_eq!(t.layout(basis).rect.width, 40.0);
+
+    // an absolute box with both insets keeps its content width; the root too
+    let abs = t.text(Style { position: Position::Absolute, inset: Edges { left: Px(0.0), right: Px(0.0), ..Edges::all(Auto) }, ..size(Dimension::MaxContent) }, 4, 4);
+    let root = t.node(Style { ..size(Dimension::FitContent) }, &[abs, tall]);
+    t.run(root, Definite(300.0), W);
+    assert_eq!((t.layout(abs).rect.width, t.layout(root).rect.width), (32.0, 10.0));
+}
+
+#[test]
+fn aspect_ratio_in_block_and_grid() {
+    let mut t = Tree::default();
+    let a = t.leaf(Style { display: Display::Block, aspect_ratio: Some(2.0), ..width(100.0) });
+    let b = t.leaf(Style { display: Display::Block, aspect_ratio: Some(4.0), ..s() });
+    let block = t.node(Style { display: Display::Block, ..s() }, &[a, b]);
+    t.run(block, Definite(200.0), W);
+    assert_rect(&t, a, 0.0, 0.0, 100.0, 50.0);
+    assert_rect(&t, b, 0.0, 50.0, 200.0, 50.0);
+}
