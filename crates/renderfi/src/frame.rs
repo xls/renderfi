@@ -1331,12 +1331,29 @@ impl TextCache {
         }
         let mut h = rf_util::FastHasher::default();
         h.write(&sig);
-        let bucket = self.map.entry(h.finish()).or_default();
-        if let Some((_, tl)) = bucket.iter().find(|(k, _)| **k == *sig) {
+        let hash = h.finish();
+        if let Some((_, tl)) = self.map.get(&hash).and_then(|b| b.iter().find(|(k, _)| **k == *sig)) {
             let tl = tl.clone();
             self.key = sig;
             return tl;
         }
+        // Start-aligned text that fits the wrap width is laid out as
+        // without one: share that entry (a label is measured without a
+        // width, then laid out in its box) instead of keeping a copy.
+        if let Some(wrap) = w.wrap.filter(|_| !extra && !needs_width(para) && boxes.is_empty()) {
+            // (the wrap width is in the key at a fixed place: after the two flag bytes)
+            let at = 2;
+            sig[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            let mut h = rf_util::FastHasher::default();
+            h.write(&sig);
+            let free = self.map.get(&h.finish()).and_then(|b| b.iter().find(|(k, _)| **k == *sig)).map(|e| e.1.clone());
+            sig[at..at + 4].copy_from_slice(&wrap.to_bits().to_le_bytes());
+            if let Some(tl) = free.filter(|tl| tl.width <= wrap) {
+                self.key = sig;
+                return tl;
+            }
+        }
+        let bucket = self.map.entry(hash).or_default();
         let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, w));
         bucket.push((sig.as_slice().into(), tl.clone()));
         self.key = sig;
