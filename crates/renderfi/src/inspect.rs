@@ -750,6 +750,29 @@ impl Ui {
         out
     }
 
+    // ---- what wins over a property ---------------------------------------------------
+
+    /// The language key that wins over property `name` of `node`: a text
+    /// property (`text`, `label`, `title`, `tooltip`, `placeholder`...)
+    /// has a sister property `<name>-key`, and while that key is set and
+    /// the active language has it, the language's text is what shows. A
+    /// change of `name` is then not seen. Returns the key property's name,
+    /// the key, and the text that shows. `None`: `name` itself counts.
+    pub fn shadowed_by(&self, node: NodeId, name: &str) -> Option<(String, String, String)> {
+        let key_prop = format!("{name}-key");
+        let atom = self.ctx.lookup_atom(&key_prop)?;
+        self.ctx.type_info(node)?.property(atom)?;
+        let key = self.ctx.get_set(node, atom).and_then(Value::as_str).filter(|k| !k.is_empty())?;
+        let shown = self.translate(key)?;
+        Some((key_prop, key.to_string(), shown.to_string()))
+    }
+
+    /// The asset file of the active language, when it came from one
+    /// ([`Ui::load_language_file`]).
+    pub fn language_file(&self) -> Option<&str> {
+        self.assets.language_path()
+    }
+
     // ---- highlight, box model, picking -----------------------------------------------
 
     /// Mark a node in the app's picture as an inspector does: its margin,

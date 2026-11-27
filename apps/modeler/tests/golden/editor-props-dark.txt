@@ -329,13 +329,14 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         input #ins-r112 .ins-value [1149 1403.8 216x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="string" text="Move (G)"
         box #ins-r113 .ins-x [1373 1404.8 16x16] label="×" on-click="rf-inspector:do" role=button
           text [1377.5 1405.8 7x14] text="×"
-      box .ins-kv [981 1422.8 418x20]
-        text .ins-key .set [991 1425.8 150x14] text="tooltip-key"
-        input #ins-r114 .ins-value [1149 1423.8 216x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="string" text="tip.move"
-        box #ins-r115 .ins-x [1373 1424.8 16x16] label="×" on-click="rf-inspector:do" role=button
-          text [1377.5 1425.8 7x14] text="×"
-      box .ins-kv [981 1442.8 418x20]
-        text .ins-key .set [991 1445.8 150x14] text="group"
-        input #ins-r116 .ins-value [1149 1443.8 216x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="string" text="tool"
-        box #ins-r117 .ins-x [1373 1444.8 16x16] label="×" on-click="rf-inspector:do" role=button
-          text [1377.5 1445.8 7x14] text="×"
+      text .ins-shadow [981 1422.8 418x30] text="shows \"Move (G)\": tooltip-key=\"tip.move\" wins over tooltip while the language has the key"
+      box .ins-kv [981 1452.8 418x20]
+        text .ins-key .set [991 1455.8 150x14] text="tooltip-key"
+        input #ins-r114 .ins-value [1149 1453.8 216x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="string" text="tip.move"
+        box #ins-r115 .ins-x [1373 1454.8 16x16] label="×" on-click="rf-inspector:do" role=button
+          text [1377.5 1455.8 7x14] text="×"
+      box .ins-kv [981 1472.8 418x20]
+        text .ins-key .set [991 1475.8 150x14] text="group"
+        input #ins-r116 .ins-value [1149 1473.8 216x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="string" text="tool"
+        box #ins-r117 .ins-x [1373 1474.8 16x16] label="×" on-click="rf-inspector:do" role=button
+          text [1377.5 1475.8 7x14] text="×"

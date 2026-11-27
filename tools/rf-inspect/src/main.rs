@@ -104,6 +104,15 @@ fn text_of(v: &Json) -> String {
     }
 }
 
+/// "ok", with the app's note when the change was made but does not show
+/// (a language key wins over the property).
+fn done(result: &Json) -> String {
+    match result.get("note").as_str() {
+        Some(note) => format!("ok, but it does not show: {note}"),
+        None => "ok".into(),
+    }
+}
+
 /// `[x y w h]` of a bounds array.
 fn bounds(v: &Json) -> String {
     let n: Vec<String> = v.items().iter().map(|n| format!("{}", n.as_f64().unwrap_or(0.0).round())).collect();
@@ -310,7 +319,7 @@ impl Cli {
             "unwrap" => format!("ok: ids={}", list(result.get("nodeIds"))),
             "component" => format!("ok: id={}  file {}", text_of(result.get("nodeId")), text_of(result.get("file"))),
             "class" => format!("ok: {}", text_of(result.get("styleId"))),
-            _ => "ok".into(),
+            _ => done(&result),
         })
     }
 
@@ -514,7 +523,7 @@ impl Cli {
             "click" | "hover" | "scroll" => format!("{command} at ({}, {}) on {}", text_of(result.get("x")), text_of(result.get("y")), text_of(result.get("target"))),
             "wait" => format!("ok: {} found, id={}", text_of(result.get("count")), text_of(result.get("nodeId"))),
             "set-style" | "set-rule" | "toggle" if !result.get("editId").is_null() => format!("ok: edit {}", text_of(result.get("editId"))),
-            _ => "ok".into(),
+            _ => done(&result),
         })
     }
 }

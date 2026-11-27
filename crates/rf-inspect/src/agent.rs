@@ -408,6 +408,17 @@ fn rule_json(ui: &Ui, r: &StyleRule) -> Json {
     j
 }
 
+/// The answer of a call that set property `name` of `node`, with a `note`
+/// when the change does not show: a language key wins over the property.
+pub(crate) fn shadow_note(ui: &Ui, node: NodeId, name: &str, mut answer: Json) -> Json {
+    if let Some((key_prop, key, shown)) = ui.shadowed_by(node, name) {
+        let file = ui.language_file().map(|f| format!(" ({f})")).unwrap_or_default();
+        answer.set("note", format!("{name} is set, but it does not show: {key_prop}=\"{key}\" wins, and the language{file} has \"{shown}\" for it. Change that line of the language file, or take {key_prop} away."));
+        answer.set("shadowedBy", key_prop);
+    }
+    answer
+}
+
 /// The accessibility nodes of a tree in tree order.
 fn flatten<'a>(n: &'a AccessNode, out: &mut Vec<&'a AccessNode>) {
     out.push(n);
@@ -640,7 +651,7 @@ impl Agent {
             "DOM.setAttributeValue" | "Renderfi.setProperty" => {
                 let (node, name) = (p.node(ui)?, p.str("name")?);
                 ui.set(node, name, json_value(params.get("value"))?).map_err(|e| Error::failed(format!("{name}: {e}")))?;
-                done(Ok(empty()))
+                done(Ok(shadow_note(ui, node, name, empty())))
             }
             "DOM.removeAttribute" => {
                 let (node, name) = (p.node(ui)?, p.str("name")?);
@@ -880,6 +891,10 @@ impl Agent {
                     let mut j = self.property_json(ui, pi);
                     let set = ctx.get_set(node, pi.name);
                     j.set("value", value_json(ui, &set.cloned().unwrap_or_else(|| pi.default.clone()))).set("isSet", set.is_some());
+                    // a language key that wins over this property: what shows is the language's text
+                    if let Some((key_prop, key, shown)) = ctx.atom_name(pi.name).and_then(|n| ui.shadowed_by(node, &n)) {
+                        j.set("shadowedBy", key_prop).set("shadowKey", key).set("shownValue", shown);
+                    }
                     j
                 });
                 done(Ok(Json::obj([("nodeId", node_id(node)), ("type", type_name(ui, node).into()), ("native", ui.is_native(node).into()), ("properties", Json::arr(props))])))

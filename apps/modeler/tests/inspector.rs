@@ -196,3 +196,64 @@ fn an_open_inspector_refreshes_in_well_under_a_frame() {
     println!("inspector over the modeler ({nodes} nodes): DOM.getDocument of the whole tree {whole_tree:?}, a refresh {refresh:?}, an idle turn {idle:?}");
     assert!(refresh < std::time::Duration::from_millis(8) && idle < std::time::Duration::from_micros(200), "{refresh:?} {idle:?}");
 }
+
+/// A value changed in the panel shows in the app with no other input:
+/// the app's own next frames have it.
+#[test]
+fn an_edit_in_the_panel_shows_in_the_app_without_more_input() {
+    let mut app = App::new();
+    app.inspector.open(&mut app.ui).unwrap();
+    // a text with no language key: the status bar's backend text
+    let plain = app.ui.select(".statusbar text").unwrap().into_iter().find(|n| app.ui.shown_text(*n).starts_with("backend")).expect("the backend text");
+    app.inspector.select(&app.ui, Some(plain));
+    app.turn();
+    app.click_part("ins-tab", Some("Props"));
+    let before = app.app_pixels();
+    app.edit_value("text", "Edited here");
+    assert_eq!(app.ui.shown_text(plain), "Edited here");
+    // (frames with no input)
+    app.turn();
+    app.turn();
+    let after = app.app_pixels();
+    assert_ne!(before, after, "the new text is not in the app's picture");
+
+    // a style in the Styles tab: the color of that text
+    app.click_part("ins-tab", Some("Styles"));
+    let add = app.part("ins-add", None);
+    let (x, y) = app.panel_point(add);
+    app.click(x, y);
+    app.send(Input::Text("color: #ff0000".into()));
+    app.send(Input::Key { key: Key::Enter, pressed: true, mods: Modifiers::default() });
+    app.turn();
+    let red = app.app_pixels();
+    assert_ne!(after, red, "the new color is not in the app's picture");
+
+    // a text with a language key: the language's text is what shows, and
+    // the panel says so instead of changing nothing without a word
+    let keyed = app.ui.select(".toolbar button text").unwrap()[0];
+    app.inspector.select(&app.ui, Some(keyed));
+    app.turn();
+    app.click_part("ins-tab", Some("Props"));
+    assert!(app.texts("ins-shadow").iter().any(|t| t.contains("shows \"Select\"") && t.contains("text-key=\"tool.select\"")), "{:?}", app.texts("ins-shadow"));
+    let before = app.app_pixels();
+    app.edit_value("text", "Pick");
+    assert_eq!(app.ui.get(keyed, "text").unwrap().as_str(), Some("Pick"));
+    assert_eq!(app.ui.shown_text(keyed), "Select");
+    let note = app.texts("ins-flash").join(" ");
+    assert!(note.contains("text-key=\"tool.select\" wins") && note.contains("lang/en.lang"), "{note}");
+    // without the key, the text that was typed shows
+    app.edit_value("text-key", "");
+    app.turn();
+    assert_eq!(app.ui.shown_text(keyed), "Pick");
+    assert_ne!(before, app.app_pixels(), "the new text is not in the app's picture");
+    assert!(app.texts("ins-shadow").is_empty());
+    assert_eq!(app.inspector.take_warnings(), Vec::<String>::new());
+
+    // through the protocol: the app's loop sees that it must draw (it asks
+    // `needs_render` after the tools' frame), with no input at all
+    assert!(!app.ui.needs_render(W, H));
+    let set = app.inspector.agent.call(&mut app.ui, "Renderfi.setProperty", &rf_app::rf_inspect::Json::obj([("nodeId", plain.0.into()), ("name", "text".into()), ("value", "From the protocol".into())])).unwrap();
+    assert!(set.get("note").is_null());
+    assert!(app.ui.needs_render(W, H), "a property set through the protocol asks for no frame");
+    assert_ne!(red, app.app_pixels());
+}

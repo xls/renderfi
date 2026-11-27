@@ -683,6 +683,11 @@ impl Assets {
         self.events.push(e);
     }
 
+    /// The file of the language that was loaded last from a file.
+    pub(crate) fn language_path(&self) -> Option<&str> {
+        self.language.as_ref().map(|(_, path)| path.as_str())
+    }
+
     /// The local source, when it can tell modification times (hot reload).
     pub(crate) fn local(&self) -> Option<&Arc<dyn AssetSource>> {
         self.local.as_ref()

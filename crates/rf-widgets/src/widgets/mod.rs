@@ -957,6 +957,8 @@ impl Widgets {
         }
         if before != self.seen || lang_changed {
             self.sync_all(ui);
+            // an open menu or list shows what its items have now
+            self.follow_sources(ui);
         }
         self.place_popup(ui);
         if !self.custom.is_empty() {

@@ -66,7 +66,7 @@ The panel has the element tree at the top and tabs below it:
 - **Computed**: the value of every style property.
 - **Layout**: the box model with its numbers, the flex and grid values, and "Keep the overlay on" (the mark stays on the selected node).
 - **Access**: role, name, value, states and actions, as a screen reader gets them.
-- **Props**: the properties of the node's type (not the styles), also those of a native widget. Type a value and press Enter to set it.
+- **Props**: the properties of the node's type (not the styles), also those of a native widget. Type a value and press Enter to set it. A text property that a language key wins over (`text` with `text-key`, `label` with `label-key`, `title`, `tooltip`, `placeholder`) has a line under it: what shows, and from which key. A change of such a property is made, but it does not show while the language has the key; the panel says so.
 - **Changes**: every live edit with a Revert button, the edits as a CSS diff, and Revert all.
 
 Edits are **live edits**: the stylesheets keep what was loaded, and the edits lie over them (`ui.style_edits()`), also after a hot reload of the file. Nothing is written to your files (the [layout editor](editing-layouts.md) writes them: its Save puts the rule edits into the stylesheet files). The diff shows what to change in them:
@@ -299,6 +299,7 @@ The same things are methods of `Ui`, and the protocol's agent can be called in t
 
 - **`rf-inspect list` shows nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_INSPECT=1`. A release build also needs `tools.allow_inspection(true)` in its code (the modeler and vterm: start them with `--inspect`). Or the app does not use `rf_app::ToolHost`.
 - **No file and line in Styles.** Source positions are kept only in debug and editor mode, and only for markup and CSS loaded after the mode was set. Rules given in code as text have a line and the stylesheet's name, but no file.
+- **I changed a text and the app looks the same.** The element has a language key (`text-key="file.new"`): the text of the active language wins over `text`. The Props tab shows a line under the property, and `rf-inspect set` answers "ok, but it does not show" with the key and the language file. Change that line of the language file (it reloads live from a folder), or take the key away to see your text. Other causes: a menu item shows when its menu is open (an open menu follows the change at once); `Renderfi.getProperties` has `shadowedBy`, `shadowKey` and `shownValue` for such properties.
 - **`rf-inspect click` works but the app does not react.** The app does not pass its events through `tools.events(...)`: then sent input reaches the UI (hover, focus, typing) but the app's handlers for its actions do not run.
 - **Ctrl+Shift+C is taken by the app.** Change the keys: `tools.inspector.set_options(&mut ui, Options { pick_hotkey: Some(Hotkey::ctrl_shift('k')), ..tools.inspector.options().clone() })`.
 - **A screenshot shows an empty 3D view.** Screenshots are drawn by the CPU renderer. Render targets that only the GPU fills are not in them.

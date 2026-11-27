@@ -69,3 +69,62 @@ fn the_layout_is_edited_and_saved_from_the_command_line() {
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `rf-inspect set` changes a text of an app that sleeps: the request
+/// wakes the app's loop, and the app's next frame shows the new text with
+/// no other input. A text that a language key wins over says so.
+#[test]
+fn a_set_from_the_command_line_shows_in_the_app() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let dir = std::env::temp_dir().join(format!("rf-inspect-cli-set-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut ui = Ui::with_threads(1);
+    ui.set_mode(Mode::Debug);
+    ui.load_default_fonts();
+    ui.set_language_text("en", "greeting = Hello");
+    let root = ui.load_markup("<box id=\"page\" style=\"width: 300; height: 200; color: #ffffff\"><text id=\"plain\">One</text><text id=\"keyed\" text-key=\"greeting\">Hi</text><input id=\"field\" text=\"abc\"/></box>").unwrap();
+    ui.set_root(root).unwrap();
+    let picture = |ui: &mut Ui| ui.render(300, 200, 1.0).pixels().0.to_vec();
+    let before = picture(&mut ui);
+    assert!(!ui.needs_render(300.0, 200.0));
+    let mut agent = Agent::new("cli-set");
+    let mut server = Server::start(ServerOptions { app: "cli-set".into(), mode: "debug".into(), dir: Some(dir.join("inspect")), tcp: false }).unwrap();
+    let woken = Arc::new(AtomicU32::new(0));
+    let count = woken.clone();
+    server.set_waker(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    });
+
+    // (the app's loop: serve, then draw only when the UI says so)
+    let mut tool = |ui: &mut Ui, args: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rf-inspect")).env("RF_INSPECT_DIR", dir.join("inspect")).args(args).stdout(std::process::Stdio::piped()).spawn().expect("the tool starts");
+        let started = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(30), "rf-inspect {args:?} hangs");
+            server.serve(&mut agent, ui);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).trim().to_string()
+    };
+    assert_eq!(tool(&mut ui, &["set", "#plain", "text", "Changed"]), "ok");
+    assert!(woken.load(Ordering::Relaxed) > 0, "a request does not wake the app's loop");
+    assert!(ui.needs_render(300.0, 200.0), "the app does not know that it must draw");
+    let changed = picture(&mut ui);
+    assert_ne!(before, changed, "the new text is not in the picture");
+    // a text field's text
+    assert_eq!(tool(&mut ui, &["set", "#field", "text", "xyz and more"]), "ok");
+    assert!(ui.needs_render(300.0, 200.0));
+    let field = picture(&mut ui);
+    assert_ne!(changed, field);
+    // a style
+    assert!(tool(&mut ui, &["set-style", "#plain", "color", "#ff0000"]).starts_with("ok"));
+    assert!(ui.needs_render(300.0, 200.0));
+    assert_ne!(field, picture(&mut ui));
+    // the language's text wins over `text`: the tool says so
+    let said = tool(&mut ui, &["set", "#keyed", "text", "Other"]);
+    assert!(said.starts_with("ok, but it does not show") && said.contains("text-key=\"greeting\" wins"), "{said}");
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -109,6 +109,52 @@ impl App {
         s
     }
 
+    /// The value field of a row of the Props tab (or of the Styles tab,
+    /// where the name ends with a colon).
+    pub fn value_field(&self, name: &str) -> NodeId {
+        let ui = self.inspector.ui().unwrap_or(&self.ui);
+        let rows = ui.find_by_class("ins-kv").into_iter().chain(ui.find_by_class("ins-decl"));
+        for row in rows {
+            let children = ui.context().node(row).map(|n| n.children.clone()).unwrap_or_default();
+            let named = children.iter().any(|c| ui.text_content(*c).trim_end_matches(':') == name);
+            if let Some(field) = children.iter().copied().find(|c| named && ui.has_class(*c, "ins-value")) {
+                return field;
+            }
+        }
+        panic!("no field for {name} in the panel");
+    }
+
+    /// Type `value` into the field of `name` and press Enter, as a user does.
+    pub fn edit_value(&mut self, name: &str, value: &str) {
+        // turn the wheel over the panel's content until the field shows
+        let content = self.inspector.node("content").expect("the panel is open");
+        for _ in 0..80 {
+            let ui = self.inspector.ui().unwrap_or(&self.ui);
+            let (area, field) = (ui.box_model(content).unwrap().border, ui.box_model(self.value_field(name)).unwrap().border);
+            if field.y + field.height <= area.y + area.height && field.y >= area.y {
+                break;
+            }
+            self.send(Input::PointerMove { x: area.x + 20.0, y: area.y + 20.0 });
+            self.send(Input::Wheel { dx: 0.0, dy: if field.y < area.y { -60.0 } else { 60.0 } });
+        }
+        let (x, y) = self.panel_point(self.value_field(name));
+        self.click(x, y);
+        self.send(Input::Key { key: Key::Char('a'), pressed: true, mods: Modifiers { ctrl: true, ..Modifiers::default() } });
+        self.send(Input::Text(value.into()));
+        self.send(Input::Key { key: Key::Enter, pressed: true, mods: Modifiers::default() });
+    }
+
+    /// The app's own picture (without the inspector over it) as a number
+    /// that changes when a pixel changes.
+    pub fn app_pixels(&mut self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut s = Surface::new(W as u32, H as u32);
+        self.ui.render_into(&mut s, 1.0);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        s.pixels().hash(&mut h);
+        h.finish()
+    }
+
     /// The texts of the panel's rows of one class.
     pub fn texts(&self, class: &str) -> Vec<String> {
         let ui = self.inspector.ui().unwrap_or(&self.ui);

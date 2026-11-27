@@ -16,6 +16,13 @@ pub(crate) struct List {
     /// The node that keeps the focus while the list is open (a combo-box's
     /// input): its `active-descendant` names the highlighted row.
     pub active: Option<NodeId>,
+    /// What the rows were made from, to make them again when a source
+    /// changes while the list is open: the sources, the rows' role, the
+    /// marked source, and a number for what the sources showed.
+    sources: Vec<NodeId>,
+    item_role: String,
+    current: Option<usize>,
+    seen: u64,
 }
 
 /// How to build a popup list ([`Widgets::open_list`]).
@@ -46,7 +53,7 @@ impl Widgets {
             // a list is at least as wide as what opened it
             ui.set(popup, atoms::MIN_WIDTH, r.width)?;
         }
-        let mut list = List { rows: Vec::new(), highlight: None, active: spec.keep_focus.then(|| ui.focused().or(ui.editing())).flatten() };
+        let mut list = List { rows: Vec::new(), highlight: None, active: spec.keep_focus.then(|| ui.focused().or(ui.editing())).flatten(), sources: Vec::new(), item_role: String::new(), current: None, seen: 0 };
         self.fill_list(ui, popup, &mut list, &spec)?;
         if spec.keep_focus {
             let back = list.active;
@@ -106,8 +113,54 @@ impl Widgets {
             }
             list.rows.push((row, src));
         }
+        (list.sources, list.item_role, list.current) = (spec.sources.to_vec(), spec.item_role.to_string(), spec.current);
+        list.seen = self.sources_shown(ui, spec.sources);
         let highlight = spec.current.and_then(|c| list.rows.iter().position(|&(_, s)| s == spec.sources[c]));
         list.set_highlight(ui, highlight)
+    }
+
+    /// A number for what the rows of `sources` show: their texts, keys,
+    /// shortcuts, marks and icons. It changes when one of them changes.
+    fn sources_shown(&self, ui: &Ui, sources: &[NodeId]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let ctx = ui.context();
+        for &src in sources {
+            let (from, pairs) = self.row_text(ui, src);
+            let icon = find_type(ui, src, self.n.pack.svg).and_then(|i| ctx.get_set(i, atoms::SRC));
+            let shown = [ctx.get_set(src, atoms::CHECKED), ctx.get_set(src, atoms::DISABLED), ctx.get_set(src, self.n.shortcut), icon];
+            for v in pairs.iter().map(|(a, _)| ctx.get_set(from, *a)).chain(shown) {
+                format!("{v:?}").hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
+    /// The open list follows its sources: when a text, a shortcut or a
+    /// mark of an `option` or `menu-item` changed while the list is open
+    /// (a data binding, `ui.set`, the inspector), the rows are made again.
+    /// One place for every list: menus, selects, combo boxes, toolbars.
+    pub(crate) fn follow_sources(&mut self, ui: &mut Ui) {
+        let Some(Popup { body: PopupBody::List(list), .. }) = &self.popup else { return };
+        let sources: Vec<NodeId> = list.sources.iter().copied().filter(|s| ui.context().node(*s).is_some()).collect();
+        if sources.len() == list.sources.len() && self.sources_shown(ui, &sources) == list.seen {
+            return;
+        }
+        // (the marked source and the highlighted row stay, when they are still there)
+        let current = list.current.and_then(|c| sources.iter().position(|s| *s == list.sources[c]));
+        let highlighted = list.highlight.and_then(|h| list.rows.get(h)).map(|r| r.1);
+        let item_role = list.item_role.clone();
+        let Some(mut popup) = self.popup.take() else { return };
+        if let PopupBody::List(list) = &mut popup.body {
+            let spec = ListSpec { sources: &sources, class: "", role: "", item_role: &item_role, current, keep_focus: false };
+            let done = self.fill_list(ui, popup.node, list, &spec);
+            debug_assert!(done.is_ok(), "an open list follows its sources: {done:?}");
+            let again = highlighted.and_then(|src| list.rows.iter().position(|r| r.1 == src));
+            if again.is_some() {
+                let _ = list.set_highlight(ui, again);
+            }
+        }
+        self.popup = Some(popup);
     }
 
     /// A row of the open list was clicked.

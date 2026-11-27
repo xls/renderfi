@@ -101,8 +101,11 @@
 .ins-diff.note { color: var(--muted, #9aa0aa) }
 .ins-actions { flex-direction: row; gap: 6; padding: 6 10; flex-shrink: 0 }
 
+/* a property that does not show: a language key wins over it */
+.ins-shadow { color: #f3b86b; padding: 0 10 2 168; font-size: 11; flex-shrink: 0 }
+
 /* the layout editor */
-.ins-flash { color: var(--danger, #e5534b); padding: 4 10; flex-shrink: 0; white-space: pre-wrap }
+.ins-flash { color: var(--danger, #e5534b); padding: 4 10; flex-shrink: 0 }
 .ins-btn.off { opacity: 0.5 }
 .ins-label { color: var(--muted, #9aa0aa); align-self: center }
 .ins-line { flex-direction: row; flex-shrink: 0; padding: 2 10 }

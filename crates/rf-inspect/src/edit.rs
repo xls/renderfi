@@ -7,7 +7,7 @@
 //! `CSS.setProperty` of a node's own style...) also write the change into
 //! the node's markup; changes of CSS rules are undo steps.
 
-use crate::agent::{Agent, Error, Outcome, Params, node_id, style_id, style_target};
+use crate::agent::{Agent, Error, Outcome, Params, node_id, shadow_note, style_id, style_target};
 use renderfi::{Input, Mode, NodeId, StyleTarget, Ui};
 use rf_editor::{Editor, HandleKind};
 use rf_util::Json;
@@ -346,7 +346,7 @@ impl Agent {
                     // a style goes into the style attribute
                     let is_style = ui.style_properties(node).iter().any(|s| &**s == name);
                     let set = if is_style { editor.set_style(ui, node, name, value.as_deref()) } else { editor.set_attribute(ui, node, name, value.as_deref()) };
-                    set.map(|()| empty()).map_err(failed)
+                    set.map(|()| shadow_note(ui, node, name, empty())).map_err(failed)
                 })()
             }
             "CSS.setProperty" | "CSS.toggleProperty" | "CSS.setStyleText" => {

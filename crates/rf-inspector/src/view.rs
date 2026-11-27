@@ -449,7 +449,10 @@ impl View {
                     }
                     let set = agent.call(app, "Renderfi.setProperty", &obj(&[("nodeId", (*node).into()), ("name", name.as_str().into()), ("value", c.text.as_str().into())]));
                     (self.typing, self.bad) = match set {
-                        Ok(_) => (None, None),
+                        Ok(done) => {
+                            self.flash = done.get("note").as_str().map(str::to_string);
+                            (None, None)
+                        }
                         Err(_) => (Some((field.clone(), c.text)), Some(field)),
                     };
                 }
@@ -472,7 +475,13 @@ impl View {
     /// An editor call: what it answers, or `None` with the reason on show.
     fn edit_call(&mut self, agent: &mut Agent, app: &mut Ui, method: &str, params: &[(&str, Json)]) -> Option<Json> {
         match agent.call(app, method, &obj(params)) {
-            Ok(j) => Some(j),
+            Ok(j) => {
+                // (the change was made, but something else is what shows)
+                if let Some(note) = j.get("note").as_str() {
+                    self.flash = Some(note.to_string());
+                }
+                Some(j)
+            }
             Err(e) => {
                 self.flash = Some(e.message);
                 None
@@ -986,7 +995,16 @@ impl View {
                 b.text(&name).key("name").class(if set { "ins-key set" } else { "ins-key" });
                 self.field(b, refs, Ref::Prop { node, name: name.clone() }, "ins-value", &text_of(p.get("value")), &text_of(p.get("kind")));
             });
+            shadow_row(b, p, &name);
         }
+    }
+}
+
+/// Under a property that a language key wins over: what shows instead,
+/// and why a change of the property is not seen.
+fn shadow_row(b: &mut Builder, p: &Json, name: &str) {
+    if let Some(key_prop) = p.get("shadowedBy").as_str() {
+        b.text(&format!("shows {:?}: {key_prop}={:?} wins over {name} while the language has the key", text_of(p.get("shownValue")), text_of(p.get("shadowKey")))).key(format!("{name}-shadow")).class("ins-shadow");
     }
 }
 
@@ -1090,6 +1108,7 @@ impl View {
                     button(b, refs, "reset", attr(None), "×", "ins-x");
                 }
             });
+            shadow_row(b, p, &name);
         }
     }
 
