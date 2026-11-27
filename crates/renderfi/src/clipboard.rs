@@ -334,17 +334,22 @@ impl Ui {
         self.native_paste(&text)
     }
 
-    /// The text field (`input`, `textarea`) or text editing native widget
-    /// (role `textbox`, such as the code editor) at a point, or above the
+    /// A text field (`input`, `textarea`) or a native widget that edits
+    /// text (role `textbox`, such as the code editor).
+    pub fn is_editable(&self, node: NodeId) -> bool {
+        if self.is_input(node) {
+            return true;
+        }
+        let role = self.ctx.get_set(node, crate::atoms::ROLE).cloned().or_else(|| self.ctx.type_default(node, crate::atoms::ROLE));
+        self.is_native(node) && matches!(role, Some(rf_core::Value::Atom(a)) if self.ctx.atom_name(a).as_deref() == Some("textbox"))
+    }
+
+    /// The editable node ([`Ui::is_editable`]) at a point, or above the
     /// node there. rf-widgets opens its edit menu on it.
     pub fn editable_at(&self, x: f32, y: f32) -> Option<NodeId> {
         let mut at = self.hit_test(x, y);
         while let Some(n) = at {
-            let textbox = || {
-                let role = self.ctx.get_set(n, crate::atoms::ROLE).cloned().or_else(|| self.ctx.type_default(n, crate::atoms::ROLE));
-                self.is_native(n) && matches!(role, Some(rf_core::Value::Atom(a)) if self.ctx.atom_name(a).as_deref() == Some("textbox"))
-            };
-            if self.is_input(n) || textbox() {
+            if self.is_editable(n) {
                 return Some(n);
             }
             at = self.ctx.node(n).and_then(|x| x.parent);

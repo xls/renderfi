@@ -1351,7 +1351,7 @@ pub fn has_primary_selection(platform: &pf::Platform) -> bool {
 pub fn is_edit_key(ui: &Ui, event: &pf::Event) -> bool {
     let pf::Event::Key { key, pressed: true, mods, .. } = event else { return false };
     let Some(key) = map_key(key) else { return false };
-    (ui.editing().is_some() || ui.native_focused()) && ui.edit_command_of(&key, map_mods(*mods)).is_some()
+    (ui.editing().is_some() || ui.focused().is_some_and(|f| ui.is_editable(f))) && ui.edit_command_of(&key, map_mods(*mods)).is_some()
 }
 
 /// Desktop services (see `rf_services`) whose answers wake

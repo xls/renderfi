@@ -785,9 +785,10 @@ impl Widgets {
     pub fn wants_key(&self, ui: &Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
         let letter = matches!(key, Key::Char(c) if !c.is_control() && *c != ' ') && !mods.ctrl && !mods.alt && !mods.logo && !mods.shift;
         // data-grid: letters start an edit; copy, paste and friends are the
-        // focused native widget's (a data-grid, a code editor)
+        // grid's or the focused code editor's
         let grid = letter && self.grid_focused(ui);
-        let edit = ui.native_focused() && ui.edit_command_of(key, mods).is_some();
+        let editor = ui.focused().is_some_and(|f| ui.is_editable(f)) || self.grid_focused(ui);
+        let edit = editor && ui.edit_command_of(key, mods).is_some();
         ui.editing().is_some() || (letter && self.tree_focused(ui)) || grid || edit || self.composite_wants_key(ui, key, mods)
     }
 
