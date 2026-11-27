@@ -200,6 +200,7 @@ The widgets send their actions (`on-change`) as everywhere else; forms do not su
 - **`display: contents`** keeps the box around the children, so its background and hover show (the web draws nothing for it).
 - **`inherit`** takes the parent's computed value for the text properties; for others it uses what the parent declares.
 - **Multi-column** breaks between children and between the lines of a text node; a box with children stays whole in one column.
+- **Text selects as in a browser** with the preset: its sheet sets `user-select: text` on the root, so the user can select and copy text with the mouse (`user-select: none` turns it off). A selection covers whole text nodes between its ends, and the keyboard does not select. Without the preset, text is not selectable unless a sheet says so. See [CSS](css.md#text-extras).
 - **A box has one overflow mode**: the stronger of `overflow-x` and `overflow-y`.
 - **`::before` and `::after`** make real child nodes (of the types `pseudo-before` and `pseudo-after`), so code that lists a node's children sees them; selectors do not count them. `content` takes strings and `attr()`; `counter()` is not supported. See [CSS](css.md#before-and-after).
 - **Forms** do not submit. `input type="checkbox"`, `radio` and `range`, and `select`, are widgets of rf-widgets (see [Forms](#forms)).

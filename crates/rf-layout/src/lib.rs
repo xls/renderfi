@@ -334,24 +334,63 @@ pub struct Style {
     /// The size of such a box does not depend on anything inside it.
     pub contain: u8,
 
-    // --- Grid (used when `display` is `Grid`) ---------------------------------
-    /// Explicit column tracks (`grid-template-columns`), see [`parse_tracks`].
-    pub grid_template_columns: Vec<TrackSize>,
-    /// Explicit row tracks (`grid-template-rows`), see [`parse_tracks`].
-    pub grid_template_rows: Vec<TrackSize>,
-    /// Size of implicit columns (`grid-auto-columns`).
-    pub grid_auto_columns: TrackSize,
-    /// Size of implicit rows (`grid-auto-rows`).
-    pub grid_auto_rows: TrackSize,
-    pub grid_auto_flow: GridAutoFlow,
+    // --- Grid ----------------------------------------------------------------
+    /// The grid container's properties (used when `display` is `Grid`).
+    /// `None` (most nodes): all of them at their defaults, see
+    /// [`Style::grid`]. Kept apart so that every other style stays small.
+    pub grid: Option<Box<GridTemplate>>,
     /// Placement of this node when it is a grid item (`grid-column`).
     pub grid_column: GridPlacement,
     /// Placement of this node when it is a grid item (`grid-row`).
     pub grid_row: GridPlacement,
-    /// Grid: default inline-axis alignment of the items in their areas.
-    pub justify_items: AlignItems,
     /// Grid item: overrides the parent's `justify_items`.
     pub justify_self: AlignSelf,
+}
+
+/// The properties of a grid container ([`Style::grid`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridTemplate {
+    /// Explicit column tracks (`grid-template-columns`), see [`parse_tracks`].
+    pub columns: Vec<TrackSize>,
+    /// Explicit row tracks (`grid-template-rows`), see [`parse_tracks`].
+    pub rows: Vec<TrackSize>,
+    /// Size of implicit columns (`grid-auto-columns`).
+    pub auto_columns: TrackSize,
+    /// Size of implicit rows (`grid-auto-rows`).
+    pub auto_rows: TrackSize,
+    pub auto_flow: GridAutoFlow,
+    /// Default inline-axis alignment of the items in their areas.
+    pub justify_items: AlignItems,
+}
+
+impl GridTemplate {
+    pub const DEFAULT: GridTemplate = GridTemplate {
+        columns: Vec::new(),
+        rows: Vec::new(),
+        auto_columns: TrackSize::Auto,
+        auto_rows: TrackSize::Auto,
+        auto_flow: GridAutoFlow::Row,
+        justify_items: AlignItems::Stretch,
+    };
+}
+
+impl Default for GridTemplate {
+    fn default() -> Self {
+        GridTemplate::DEFAULT
+    }
+}
+
+impl Style {
+    /// The grid container's properties (the defaults when none is set).
+    pub fn grid(&self) -> &GridTemplate {
+        static DEFAULT: GridTemplate = GridTemplate::DEFAULT;
+        self.grid.as_deref().unwrap_or(&DEFAULT)
+    }
+
+    /// The grid container's properties, to change them.
+    pub fn grid_mut(&mut self) -> &mut GridTemplate {
+        self.grid.get_or_insert_default()
+    }
 }
 
 /// The multi-column properties of a block container.
@@ -417,14 +456,9 @@ impl Default for Style {
             column_span: false,
             break_avoid: false,
             contain: 0,
-            grid_template_columns: Vec::new(),
-            grid_template_rows: Vec::new(),
-            grid_auto_columns: TrackSize::Auto,
-            grid_auto_rows: TrackSize::Auto,
-            grid_auto_flow: GridAutoFlow::Row,
+            grid: None,
             grid_column: GridPlacement::AUTO,
             grid_row: GridPlacement::AUTO,
-            justify_items: AlignItems::Stretch,
             justify_self: AlignSelf::Auto,
         }
     }
@@ -485,6 +519,16 @@ pub trait LayoutTree {
         available: Size<AvailableSpace>,
     ) -> Option<Size<f32>>;
 
+    /// False when [`LayoutTree::measure`] always returns `None` for this
+    /// node (a plain box: no text, image or widget of its own). Its size as
+    /// a leaf then comes from its style and the constraints alone: it is
+    /// worked out at once, without asking `measure` and without keeping it
+    /// in the [`LayoutCache`] (that costs less than the cache entry).
+    /// Default: true.
+    fn has_content(&self, node: Self::NodeId) -> bool {
+        let _ = node;
+        true
+    }
     /// The first baseline of a leaf whose content box is `size`: the
     /// distance from the top of the content box to the baseline of its
     /// first line of text. `None` (the default): it has none, and the

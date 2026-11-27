@@ -88,10 +88,13 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     }
     ui.load_language_file(lang, &format!("lang/{lang}.lang")).unwrap_or_else(|e| panic!("{e}"));
     ui.set_data("status.args", "name=Cube; verts=8");
+    ui.set_data("status.hint", "");
+    ui.set_data("status.backend", "backend: fatmap (CPU)");
     // the 3D views show app pixels; the app renders them (apps/modeler/src/views.rs)
     for v in ["top", "front", "right", "persp"] {
         ui.set_image(&format!("view-{v}-3d"), 1, 1, vec![0xFF2A_2D33]);
     }
+    register_view_stand_in(ui);
     // the markup uses the dock and widget node types
     widgets::dock::register(ui).expect("dock types");
     widgets::register(ui).expect("widget types");
@@ -114,6 +117,30 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     let node = ui.find("timeline").expect("modeler.rfml has a #timeline");
     let timeline = timeline::TimelineView::new(ui, &widgets, node, &scene).unwrap_or_else(|e| panic!("timeline: {e}"));
     Modeler { root, widgets, timeline, scene }
+}
+
+/// A stand-in for the modeler's 3D view widget: it shows the image
+/// `<id>-3d` and nothing else.
+struct ViewStandIn(String);
+
+impl renderfi::NativeWidget for ViewStandIn {
+    fn paint(&mut self, cx: &mut renderfi::WidgetCx, p: &mut renderfi::native::Painter) {
+        let s = cx.size();
+        p.image(&self.0, renderfi::native::Rect::new(0.0, 0.0, s.width, s.height));
+    }
+}
+
+/// The markup's `<viewport-3d>` is a native widget of the modeler app
+/// (apps/modeler/src/viewport.rs), registered by the app before it loads
+/// the markup. Tests and examples that only show the UI have no such
+/// type: they get a stand-in that shows the view's image.
+fn register_view_stand_in(ui: &mut Ui) {
+    let ctx = ui.context();
+    if ctx.lookup_atom("viewport-3d").is_some_and(|name| ctx.registry().find(name).is_some()) {
+        return;
+    }
+    let props = vec![renderfi::native::prop("view", renderfi::Kind::String, "persp"), renderfi::native::prop("shading", renderfi::Kind::String, "solid")];
+    ui.register_native("viewport-3d", "box", props, &[], |cx| Box::new(ViewStandIn(format!("{}-3d", cx.prop_string("id"))))).expect("viewport-3d");
 }
 
 /// The outliner's tree-view.

@@ -954,6 +954,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // (a box with columns starts a context of its own)
         inp.collapse &= !leaf && style.display == Display::Block && style.overflow == Overflow::Visible && !style.columns.any();
 
+        // a leaf with no content of its own: a few sums, cheaper than the cache
+        if leaf && inp.mode == Mode::Measure && !self.tree.has_content(node) {
+            return Output { content: Size::default(), ..self.leaf(node, style, inp, false) };
+        }
         let idx = self.tree.index(node);
         let key = cache::key(&inp);
         let hit = match inp.mode {
@@ -968,7 +972,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // (where this node's layouts start in `out`, for `finish`)
         let from = std::mem::replace(&mut self.out_from, self.out.len());
         let mut out = if leaf {
-            self.leaf(node, style, inp)
+            let content = self.tree.has_content(node);
+            self.leaf(node, style, inp, content)
         } else {
             match style.display {
                 Display::Block if style.columns.any() => self.multicol(node, style, inp),
@@ -1034,7 +1039,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         inp
     }
 
-    fn leaf(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
+    /// The size of a leaf. `content`: ask the tree to measure what is in it
+    /// (else there is nothing, see `LayoutTree::has_content`).
+    fn leaf(&mut self, node: T::NodeId, style: &Style, inp: Inputs, content: bool) -> Output {
         let Bx { pad, bor, pb } = box_edges(style, inp.parent.width);
         let s = node_sizes(style, inp.known, inp.parent, pb, inp.ignore_size);
         let (w, h) = match (s.size.width, s.size.height) {
@@ -1050,7 +1057,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                     width: lim(inp.avail.width, s.max.width, pb.width),
                     height: lim(inp.avail.height, s.max.height, pb.height),
                 };
-                let m = self.tree.measure(node, known_c, avail_c).unwrap_or_default();
+                let m = if content { self.tree.measure(node, known_c, avail_c).unwrap_or_default() } else { Size::default() };
                 let mw = san(m.width).max(0.0) + pb.width;
                 let mh = san(m.height).max(0.0) + pb.height;
                 let w = kw.unwrap_or_else(|| clamp(mw, s.min.width, s.max.width));

@@ -26,6 +26,9 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Printing (portal, Win32 print, NSPrintOperation) | later |
 | Power, battery, network state, idle/lock events | later |
 | Screen-reader bridges: AT-SPI (Linux) | done |
+| Pointer lock with relative motion (`set_pointer_lock`, `PointerDelta`, `PointerLockChanged`): Wayland, X11, Windows, macOS, headless | done on Linux; Windows and macOS type-checked |
+| Pinch events (`Event::Pinch`) on Linux: Wayland pointer gestures, X11 XInput2 gestures (macOS sends them) | planned (open gap) |
+| Number pad keys without NumLock: the modeler's number pad views (1, 3, 5, 7, `.`) need NumLock on | planned (open gap) |
 | Screen-reader bridges: UI Automation (Windows), NSAccessibility (macOS) | planned |
 
 ## 2. Rendering and text
@@ -42,13 +45,18 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | CSS 3D transforms: `perspective`, `rotateX/Y`, `translateZ`, `matrix3d`; plus `matrix` and skew | in progress (with effect layers) |
 | Transparent windows and OS materials (Mica/Acrylic, macOS vibrancy, Wayland/KDE blur) | planned (with effect layers) |
 | `clip-path`, borders per side, `outline`, dashed borders | in progress (effects) |
-| Incremental layout and style reuse | done; selector invalidation sets and memory per node in progress |
-| Web compatibility of CSS and markup (review item 7): units (`em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `ch`, `ex`), `calc()` with all units, `min()`/`max()`/`clamp()`, all color names, `hsl()`, `hwb()`, `color-mix()`, `currentColor`; shorthands split at parse time; selectors (`+`, `~`, `:not`, `:is`, `:where`, `:has`, `:nth-*`, attribute operators, `:focus-within`, `::before`/`::after`); `position: fixed` and `sticky`, `z-index` with stacking contexts, `visibility`, `overflow: auto` and `clip`, `order`, baseline alignment, `wrap-reverse`, `aspect-ratio`, `box-sizing`, content sizes, multi-column with text that breaks across columns and `break-inside`; `display: contents`; `text-decoration`, `text-overflow`, `text-transform`, `white-space` forms, `word-break`, `overflow-wrap`, `text-indent`, `vertical-align`, `tabular-nums`; all `cursor` keywords, `@supports`, `@layer`, `@container`, `@property`, `inherit`/`initial`/`unset`/`revert`; the HTML preset (HTML element names with a browser-like user-agent sheet; tables on one Grid with `colspan` and `rowspan`; checkbox, radio, range and `select` as rf-widgets controls) | done (DESIGN.md §2.6.1, guide: css.md and porting-from-the-web.md). No table layout and no floats, by decision. Later: `border`, `background`, `outline` shorthands (the effects work); `::marker` and `counter()`; `break-before`/`break-after` and boxes with children that break across columns; `tnum` through GSUB; animatable registered properties; `transition-*` and `animation-*` longhands; `grid-template-areas` and single grid lines; content sizes in `min-*`/`max-*`; `line-clamp`, `text-align: justify`, `word-spacing`, `hyphens`; CSS Nesting; `prefers-color-scheme` and `@font-face`; checkbox, radio and `select` in the preset without rf-widgets; a lint tool that reads a web stylesheet and lists what will not work |
+| Incremental layout and style reuse | done, with selector invalidation sets, an ancestor filter and shared styles (DESIGN.md §2.5.2) |
+| Web compatibility of CSS and markup (review item 7): units (`em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `ch`, `ex`), `calc()` with all units, `min()`/`max()`/`clamp()`, all color names, `hsl()`, `hwb()`, `color-mix()`, `currentColor`; shorthands split at parse time; selectors (`+`, `~`, `:not`, `:is`, `:where`, `:has`, `:nth-*`, attribute operators, `:focus-within`, `::before`/`::after`); `position: fixed` and `sticky`, `z-index` with stacking contexts, `visibility`, `overflow: auto` and `clip`, `order`, baseline alignment, `wrap-reverse`, `aspect-ratio`, `box-sizing`, content sizes, multi-column with text that breaks across columns and `break-inside`; `display: contents`; `text-decoration`, `text-overflow`, `text-transform`, `white-space` forms, `word-break`, `overflow-wrap`, `text-indent`, `vertical-align`, `tabular-nums` (the font's `tnum`), dotted, dashed and wavy decorations, `user-select` (selecting plain text with the mouse); all `cursor` keywords, `@supports`, `@layer`, `@container`, `@property`, `inherit`/`initial`/`unset`/`revert`; the HTML preset (HTML element names with a browser-like user-agent sheet; tables on one Grid with `colspan` and `rowspan`; checkbox, radio, range and `select` as rf-widgets controls) | done (DESIGN.md §2.6.1, guide: css.md and porting-from-the-web.md). No table layout and no floats, by decision. Later: `border`, `background`, `outline` shorthands (the effects work); `::marker` and `counter()`; `break-before`/`break-after` and boxes with children that break across columns; `tnum` through GSUB; animatable registered properties; `transition-*` and `animation-*` longhands; `grid-template-areas` and single grid lines; content sizes in `min-*`/`max-*`; `line-clamp`, `text-align: justify`, `word-spacing`, `hyphens`; CSS Nesting; `prefers-color-scheme` and `@font-face`; checkbox, radio and `select` in the preset without rf-widgets; a lint tool that reads a web stylesheet and lists what will not work |
 | Scroll physics: kinetic scrolling, overscroll, scroll snapping, smooth scroll | done (X11 smooth scrolling through XInput2, and gliding inside native widgets: later) |
 | Scroll bars the pointer can use, one implementation for scroll containers and native widgets (`renderfi::scrollbar`): drag the thumb, page on the track with repeat, Shift+click or the system setting jumps (macOS "Jump to the spot", `RF_SCROLLBAR_JUMP`), wider under the pointer with hover and held colors (`--scrollbar-hover-size`, `-hover-color`, `-active-color`, `-track-color`), the bar takes the pointer before the content, `scrollbar` role with a value screen readers set; the data grid and the code editor (whose overview marks jump) use it | done (guide: scrolling.md, skinning.md). Later: a range and a set-value event for parts of native widgets written in C (their bars cannot be told to screen readers yet); the GTK setting "primary button warps slider" on Linux; scroll bar parts as nodes for `::part()` rules |
 | Video playback (OS decoders: VA-API/GStreamer via syslib, Media Foundation, AVFoundation) | later |
 | Audio output (PipeWire/ALSA, WASAPI, CoreAudio) | later |
 | PDF viewing (render pages to images) | later |
+| 3D draw styles in `Scene3d` (shades, lines, points, cull, depth, bias, outline) on the CPU, Vulkan, D3D12 and Metal | done (D3D12 and Metal type-checked) |
+| `Camera::project`, `unproject`, `ray`, `world_per_pixel`; `Anchor3d` (a UI node at a 3D point) | done |
+| One-sample scenes (`Scene3d::samples`) and reading target pixels back without waiting (`request_target_pixels`, `take_target_pixels`) | done on Vulkan |
+| Base color textures in `Scene3d` (`draw_textured`) | done on the CPU and Vulkan |
+| Textures and target pixel readback on D3D12 and Metal | planned (open gap: nobody could run the code) |
 
 ## 3. Widgets and app framework
 
@@ -77,6 +85,8 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Charts (line, bar, area, scatter, pie on canvas; large data downsampling) | done (`rf-charts`) |
 | Spell checking (Hunspell via syslib, Windows spell checker, NSSpellChecker) | later |
 | Virtual keyboard support on touch screens; touch gestures (pinch, pan, long press) | later |
+| The modeler (`apps/modeler`) as a working 3D modeler in app code: mesh crate, `<viewport-3d>` widget, shading modes, picking (CPU, and hover on the GPU), gizmo, edit tools, OBJ and glTF import, keyframes, undo by snapshot; guide page `custom-widgets-modeler.md` | done |
+| Modeler: glTF export (Export writes OBJ only) | planned (open gap) |
 
 ## 4. Tools
 
@@ -148,7 +158,7 @@ and the generated bindings must make adding one a pure extension.
 |---|---|
 | Frame clock from the display; optional render thread (review 5) | done and measured on Wayland; X11 runs on its timer under XWayland, the Present path is to be run on a real X server; written and type-checked for Windows and macOS, to be run there |
 | Frame clock, next: late frame starts on X11, Windows and macOS (they need the display's report of shown frames: Present CompleteNotify for our own pixmaps, DXGI frame statistics, `CAMetalDisplayLink`); `CVDisplayLink` before macOS 14 (a timer now); one GPU device for several windows with render threads (a queue lock); GPU time of tools apart with a render thread | next |
-| Selector invalidation sets, ancestor filter, memory per node, node id blocks (review 11, 12, 18) | in progress |
+| Selector invalidation sets, ancestor filter, memory per node, node id blocks (review 11, 12, 18) | done: 51,026 nodes and 2,003 rules, a class on the root 645 ms to 54 ms, inserting a row 31 ms to 0.26 ms; a plain box 1,516 to 376 bytes (DESIGN.md §2.5.2). Later: style groups shared one by one, a smaller `Node` |
 | Benchmark suite against Electron, Flutter, Qt Quick, Slint, egui (review §5) | in progress |
 | UI Automation (Windows) and NSAccessibility (macOS) bridges (review 13) | next |
 | Decide the text stack: OS shapers through rf-syslib, Indic, variable fonts (review 8) | planned |

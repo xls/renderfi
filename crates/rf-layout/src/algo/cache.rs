@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use super::{AvailableSpace, Display, Inputs, LayoutTree, Output, Size};
+use super::{AvailableSpace, Display, Inputs, LayoutTree, Mode, Output, Size};
 use AvailableSpace::{Definite, MaxContent, MinContent};
 
 // ---------------------------------------------------------------------------
@@ -113,9 +113,36 @@ pub(super) fn key(inp: &Inputs) -> Key {
     ]
 }
 
-/// Measured sizes kept in the slot itself (good locality). More spill into
+/// The constraints of a key (the inverse of `key`), for a layout. The key
+/// keeps every bit of them, except the sign of a zero (which the cache
+/// does not tell apart anyway).
+fn inputs(key: &Key) -> Inputs {
+    let opt = |b: u32| (b != NO).then(|| f32::from_bits(b));
+    let avail = |b: u32| match b {
+        NO => MinContent,
+        b if b == NO - 1 => MaxContent,
+        b => Definite(f32::from_bits(b)),
+    };
+    Inputs {
+        known: Size { width: opt(key[0]), height: opt(key[1]) },
+        avail: Size { width: avail(key[2]), height: avail(key[3]) },
+        parent: Size { width: opt(key[4]), height: opt(key[5]) },
+        ignore_size: (key[6] & 0xF) as u8,
+        indefinite: ((key[6] >> 4) & 0xF) as u8,
+        collapse: (key[6] >> 8) & 1 != 0,
+        baseline: (key[6] >> 9) & 1 != 0,
+        mode: Mode::Layout,
+    }
+}
+
+/// Measured sizes kept per node in a list in `LayoutCache::more` (many
+/// nodes are never measured, most once or twice: a slot of its own for
+/// each would cost more); more than this many go to
 /// `LayoutCache::overflow`, so nothing is ever evicted.
 const SLOTS: usize = 4;
+
+/// One measured size: the constraints and the answer.
+type Entry = (Key, Output);
 
 /// What a slot knows about the node's last layout (as opposed to measuring).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -142,43 +169,31 @@ const USED: u8 = 8;
 
 #[derive(Clone, Copy)]
 struct Slot {
-    keys: [Key; SLOTS],
-    outs: [Output; SLOTS],
+    /// 1 + the index in `LayoutCache::more` of the list of measured sizes
+    /// (up to `SLOTS`); 0 for none.
+    more: u32,
     len: u8,
     flags: u8,
     state: State,
     /// Bumped when the slot is emptied: older `overflow` entries are dead.
     generation: u32,
+    /// The constraints of the last layout (with `state` Valid or Stale).
     lay_key: Key,
-    lay: Option<Inputs>,
     lay_out: Output,
 }
 
 impl Slot {
-    const EMPTY: Slot = Slot {
-        keys: [[0; 7]; SLOTS],
-        outs: [Output::ZERO; SLOTS],
-        len: 0,
-        flags: 0,
-        state: State::None,
-        generation: 0,
-        lay_key: [0; 7],
-        lay: None,
-        lay_out: Output::ZERO,
-    };
-
-    /// Drop every result. Only "was absolute" and "in use" are kept.
-    fn empty(&mut self) {
-        self.len = 0;
-        self.flags &= ABS | USED;
-        self.state = State::None;
-        self.generation = self.generation.wrapping_add(1);
-    }
+    const EMPTY: Slot = Slot { more: 0, len: 0, flags: 0, state: State::None, generation: 0, lay_key: [0; 7], lay_out: Output::ZERO };
 }
 
 /// Layout results by node, see the module docs. `N` is the tree's node id.
 pub struct LayoutCache<N> {
     slots: Vec<Slot>,
+    /// The measured sizes of the nodes that have them (see `SLOTS`), each
+    /// with the next of its node (1 + index; 0 ends the list), and the
+    /// places free for reuse.
+    more: Vec<(Entry, u32)>,
+    free: Vec<u32>,
     /// Slots that hold something, for a cheap `clear`.
     used: Vec<u32>,
     overflow: HashMap<(u32, u32, Key), Output, FxBuild>,
@@ -194,7 +209,7 @@ pub struct LayoutCache<N> {
 
 impl<N> Default for LayoutCache<N> {
     fn default() -> Self {
-        LayoutCache { slots: Vec::new(), used: Vec::new(), overflow: HashMap::default(), roots: Vec::new(), viewport: Size { width: 0.0, height: 0.0 }, has_fixed: false }
+        LayoutCache { slots: Vec::new(), more: Vec::new(), free: Vec::new(), used: Vec::new(), overflow: HashMap::default(), roots: Vec::new(), viewport: Size { width: 0.0, height: 0.0 }, has_fixed: false }
     }
 }
 
@@ -208,6 +223,8 @@ impl<N: Copy> LayoutCache<N> {
         for i in self.used.drain(..) {
             self.slots[i as usize] = Slot::EMPTY;
         }
+        self.more.clear();
+        self.free.clear();
         self.overflow.clear();
         self.roots.clear();
         self.has_fixed = false;
@@ -234,9 +251,7 @@ impl<N: Copy> LayoutCache<N> {
     /// layouts of parts of one unchanged tree.
     pub fn keep_measured(&mut self) {
         for &i in &self.used {
-            let s = &mut self.slots[i as usize];
-            s.state = State::None;
-            s.lay = None;
+            self.slots[i as usize].state = State::None;
         }
         self.roots.clear();
     }
@@ -253,19 +268,33 @@ impl<N: Copy> LayoutCache<N> {
         s
     }
 
+    /// Drop every result of slot `i`. Only "was absolute" and "in use"
+    /// are kept.
+    fn empty(&mut self, i: usize) -> &mut Slot {
+        let s = self.slot(i);
+        s.len = 0;
+        s.flags &= ABS | USED;
+        s.state = State::None;
+        s.generation = s.generation.wrapping_add(1);
+        let mut next = std::mem::take(&mut s.more);
+        while next != 0 {
+            self.free.push(next - 1);
+            next = self.more[next as usize - 1].1;
+        }
+        &mut self.slots[i]
+    }
+
     /// The node with this index changed (its style, its content, its list
     /// of children), or is new: drop its results. Call this for every
     /// changed node first, then [`LayoutCache::propagate`] for each.
     pub fn mark(&mut self, index: usize) {
-        self.slot(index).empty();
+        self.empty(index);
     }
 
     /// The node with this index was laid out without this cache (as the
     /// root of another layout, or under one): nothing kept about it holds.
     pub fn forget(&mut self, index: usize) {
-        let s = self.slot(index);
-        s.empty();
-        s.flags &= USED;
+        self.empty(index).flags &= USED;
     }
 
     /// Second step after [`LayoutCache::mark`]: drop the results that
@@ -290,7 +319,8 @@ impl<N: Copy> LayoutCache<N> {
                 && cs.display != Display::None
                 && !(cs.display == Display::Contents && tree.child_count(child) > 0)
                 && tree.child_count(parent) > 0;
-            let p = self.slot(tree.index(parent));
+            let pi = tree.index(parent);
+            let p = self.slot(pi);
             let has_inputs = matches!(p.state, State::Valid | State::Stale);
             if has_inputs && (out_of_flow || p.flags & CONTENT_SIZED == 0) {
                 if p.state == State::Valid {
@@ -302,8 +332,7 @@ impl<N: Copy> LayoutCache<N> {
             if p.flags & WALKED != 0 {
                 return;
             }
-            p.empty();
-            p.flags |= WALKED;
+            self.empty(pi).flags |= WALKED;
             child = parent;
         }
     }
@@ -312,14 +341,18 @@ impl<N: Copy> LayoutCache<N> {
 
     pub(super) fn measured(&mut self, i: usize, key: &Key) -> Option<Output> {
         let s = self.slot(i);
-        let n = s.len as usize;
-        if let Some(j) = s.keys[..n].iter().position(|x| x == key) {
-            return Some(s.outs[j]);
+        let (n, more, generation) = (s.len as usize, s.more, s.generation);
+        let mut next = more;
+        while next != 0 {
+            let (e, after) = &self.more[next as usize - 1];
+            if e.0 == *key {
+                return Some(e.1);
+            }
+            next = *after;
         }
         if n < SLOTS {
             return None;
         }
-        let generation = s.generation;
         self.overflow.get(&(i as u32, generation, *key)).copied()
     }
 
@@ -331,9 +364,20 @@ impl<N: Copy> LayoutCache<N> {
         }
         let n = s.len as usize;
         if n < SLOTS {
-            s.keys[n] = key;
-            s.outs[n] = out;
             s.len += 1;
+            // (put first in the node's list)
+            let item = ((key, out), s.more);
+            let at = match self.free.pop() {
+                Some(at) => {
+                    self.more[at as usize] = item;
+                    at
+                }
+                None => {
+                    self.more.push(item);
+                    self.more.len() as u32 - 1
+                }
+            };
+            self.slots[i].more = at + 1;
         } else {
             let generation = s.generation;
             self.overflow.insert((i as u32, generation, key), out);
@@ -355,8 +399,9 @@ impl<N: Copy> LayoutCache<N> {
             s.flags |= CONTENT_SIZED;
         }
         s.state = State::Valid;
+        // (the key keeps the inputs: `inputs` gets them back)
+        debug_assert!(key == super::cache::key(&inputs(&key)) && inp.mode == Mode::Layout);
         s.lay_key = key;
-        s.lay = Some(inp);
         s.lay_out = out;
     }
 
@@ -367,11 +412,10 @@ impl<N: Copy> LayoutCache<N> {
     /// Mark a node as hidden (zero layout). False if it already was: its
     /// subtree is hidden too and needs no visit.
     pub(super) fn hide(&mut self, i: usize) -> bool {
-        let s = self.slot(i);
-        if s.state == State::Hidden {
+        if self.slot(i).state == State::Hidden {
             return false;
         }
-        s.empty();
+        let s = self.empty(i);
         s.flags &= USED;
         s.state = State::Hidden;
         true
@@ -394,7 +438,7 @@ impl<N: Copy> LayoutCache<N> {
         if s.state != State::Stale {
             return None;
         }
-        Some((s.lay?, s.lay_out))
+        Some((inputs(&s.lay_key), s.lay_out))
     }
 
     /// Dead overflow entries pile up slowly; start over when there are many

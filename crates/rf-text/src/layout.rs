@@ -392,7 +392,7 @@ pub(crate) fn layout(
                 clusters = true;
                 continue;
             }
-            let (font, glyph, mut advance, flags);
+            let (font, mut glyph, mut advance, flags);
             base_ch = ch;
             if mark {
                 marks = true;
@@ -437,7 +437,7 @@ pub(crate) fn layout(
                     glyph = g;
                     advance = units * st.size;
                     if st.tabular && ch.is_ascii_digit() {
-                        advance = tabular_width(&ctx, &st, &mut tabular);
+                        (glyph, advance) = tabular_digit(&ctx, &st, font, glyph, &mut tabular);
                     }
                 } else {
                     // from U+231A on a character can show as emoji by default
@@ -530,16 +530,20 @@ pub(crate) fn layout(
     out
 }
 
-/// The width of the widest digit in a style, for tabular numbers.
+/// The glyph and advance of a digit with tabular numbers: the font's
+/// `tnum` form when it has one, else the digit widened to the widest digit.
 /// `cache`: (font, size bits, width) of the style asked for last.
 #[cold]
 #[inline(never)]
-fn tabular_width(ctx: &Ctx, st: &TextStyle, cache: &mut (u32, u32, f32)) -> f32 {
+fn tabular_digit(ctx: &Ctx, st: &TextStyle, font: u32, glyph: u16, cache: &mut (u32, u32, f32)) -> (u16, f32) {
+    if let Some(g) = ctx.fd(font).font.and_then(|f| f.gsub_tabular(glyph)) {
+        return (g, ctx.advance_px(font, g, st.size));
+    }
     if (cache.0, cache.1) != (st.font.0, st.size.to_bits()) {
         let widest = ('0'..='9').map(|d| ctx.fonts.glyph_for(d, st.font)).map(|(f, g)| ctx.advance_px(f.0, g.0, st.size)).fold(0.0, f32::max);
         *cache = (st.font.0, st.size.to_bits(), widest);
     }
-    cache.2
+    (glyph, cache.2)
 }
 
 /// The item of a later character of a cluster: it shares the cluster of the

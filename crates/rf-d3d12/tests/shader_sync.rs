@@ -4,7 +4,9 @@
 //!
 //! - both files of a pair define the same functions, in the same order;
 //! - both define the same constants with the same values;
-//! - the table at the top of the HLSL file lists every function.
+//! - the table at the top of the HLSL file lists every function;
+//! - the vertex stage of the 3D pipeline has the same functions and
+//!   constants in MSL and in Rust too (the CPU renderer runs it).
 //!
 //! It does not compare what the functions do. For that,
 //! `scripts/check_hlsl_on_vulkan.sh --run` draws the rf-vulkan test pictures
@@ -78,6 +80,26 @@ fn glsl_and_hlsl_have_the_same_functions_and_constants() {
         let table = listed(&hlsl);
         let pairs: Vec<(String, String)> = hlsl_functions.iter().map(|f| (f.clone(), f.clone())).collect();
         assert_eq!(table, pairs, "the table at the top of {hlsl_name} does not list its functions");
+    }
+}
+
+/// The vertex stage of the 3D pipeline exists four times: in GLSL, HLSL
+/// (checked above), MSL and Rust (`rf_render::mesh3d::vertex_stage`).
+#[test]
+fn the_3d_vertex_stage_is_the_same_in_every_language() {
+    let glsl = read("mesh3d.vert");
+    let msl = read("msl/mesh3d.metal");
+    let rust = read("../crates/rf-render/src/mesh3d.rs") + &read("../crates/rf-render/src/scene3d.rs");
+    let constants = constants(&glsl);
+    assert!(constants.len() > 10, "mesh3d.vert: no constants found; did the code style change?");
+    for (kind, name, value) in constants {
+        assert!(msl.contains(&format!("constant {kind} {name} = {value};")), "mesh3d.metal: {name} is missing or differs");
+        let (rust_kind, rust_value) = if kind == "uint" { ("u32", value.trim_end_matches('u')) } else { ("f32", value.as_str()) };
+        assert!(rust.contains(&format!("const {name}: {rust_kind} = {rust_value};")), "rf-render mesh3d.rs: {name} is missing or differs");
+    }
+    for function in functions(&glsl).iter().filter(|f| *f != "main") {
+        assert!(msl.contains(&format!(" {function}(")), "mesh3d.metal: no function {function}");
+        assert!(rust.contains(&format!("\nfn {function}(")), "rf-render mesh3d.rs: no function {function}");
     }
 }
 

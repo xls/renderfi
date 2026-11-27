@@ -108,6 +108,23 @@ impl TargetJob {
     }
 }
 
+/// Pixels of a render target, read back from the GPU
+/// ([`RenderTargets::take_target_pixels`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TargetPixels {
+    /// What [`RenderTargets::request_target_pixels`] returned.
+    pub ticket: u64,
+    /// The target's name.
+    pub name: String,
+    /// x, y, width, height in the target's pixels: the rectangle that was
+    /// asked for, cut to the target. All zero (and no pixels) when the
+    /// target was destroyed or never had content.
+    pub rect: [u32; 4],
+    /// Straight alpha 0xAARRGGBB, `width * height` of them, rows top to
+    /// bottom.
+    pub pixels: Vec<u32>,
+}
+
 /// Render targets of a GPU backend. A target is a named texture, sized in
 /// device pixels, that `Cmd::Image` shows (see the module text).
 ///
@@ -168,4 +185,29 @@ pub trait RenderTargets {
     /// Fill the target with app code. `renderer` is called in each frame that
     /// shows the target while it is dirty. `None` removes it.
     fn set_target_renderer(&mut self, name: &str, renderer: Option<TargetRenderer<Self::Pass>>);
+
+    /// Ask for the pixels of a part of a target (`rect` is x, y, width,
+    /// height in its pixels; it is cut to the target). For picking: draw
+    /// ids as colors into a target (`Scene3d::samples` = 1) and read the
+    /// pixel under the pointer.
+    ///
+    /// The call does not wait. The next frame the renderer draws (of any
+    /// kind) first fills the target if it is dirty, also when the frame
+    /// does not show it, and then copies the pixels. They arrive through
+    /// [`take_target_pixels`](Self::take_target_pixels) when the GPU has
+    /// finished that frame. The target must exist (`create_target`).
+    ///
+    /// Returns a ticket that names the answer. `None`: this backend cannot
+    /// read targets back (the default), or there is no such target. Then
+    /// draw the scene on the CPU (`Soft3d`) to pick.
+    fn request_target_pixels(&mut self, _name: &str, _rect: [u32; 4]) -> Option<u64> {
+        None
+    }
+
+    /// The reads that are done, oldest first. It does not wait: call it
+    /// once per frame. Every ticket gets one answer (see
+    /// [`TargetPixels::rect`] for a target that is gone).
+    fn take_target_pixels(&mut self) -> Vec<TargetPixels> {
+        Vec::new()
+    }
 }

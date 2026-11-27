@@ -34,7 +34,7 @@ pub(crate) const SHEET: &str = "preset:html";
 /// app's size).
 const STYLES: &str = "
 @layer preset-html {
-  :root { font-size: 16px; color: black; background-color: white }
+  :root { font-size: 16px; color: black; background-color: white; user-select: text }
   head, title, meta { display: none }
   body { margin: 8px }
   p, ul, ol, dl, pre, figure, blockquote { margin: 1em 0 }

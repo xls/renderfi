@@ -186,8 +186,10 @@ pub(crate) struct InputState {
     pub edit: Option<crate::edit::EditState>,
     /// Undo history per field.
     pub history: HashMap<NodeId, crate::edit::History>,
-    /// The last press on a field: (field, click count, time, position),
-    /// for double and triple clicks.
+    /// A selection of plain text (select.rs).
+    pub text_sel: Option<crate::select::TextSelection>,
+    /// The last press on a field or on text: (node, click count, time,
+    /// position), for double and triple clicks.
     pub text_clicks: Option<(NodeId, u32, f64, (f32, f32))>,
     /// A drag selection is scrolling its field: the time of the last step.
     pub autoscroll: Option<f64>,
@@ -780,21 +782,17 @@ impl Ui {
         changed
     }
 
-    /// Only stylesheets react to state (:hover etc.): restyle the nodes whose
-    /// `bit` state changed and that some rule can react to, with their
-    /// subtrees. Pressing gives :active to the whole ancestor chain, but
-    /// usually only the pressed button has an :active rule.
+    /// Only stylesheets react to state (:hover etc.): the next update
+    /// restyles what the rules can see the change of the `bit` state of
+    /// these nodes from. Pressing gives :active to the whole ancestor
+    /// chain, but usually only the pressed button has an :active rule.
     pub(crate) fn restyle(&mut self, changed: &[NodeId], bit: u32) {
         let Some(index) = &self.style_index else { return };
         // (no rule uses the state: nothing to look at)
         if changed.is_empty() || index.state_bits() & bit == 0 {
             return;
         }
-        let names = self.frame.names(&self.ctx);
-        let dirty = crate::frame::state_sensitive(&self.ctx, &names, index, &self.input.states, changed, bit, self.frame.generated);
-        if !dirty.is_empty() {
-            self.frame.invalidate_style_of(&dirty);
-        }
+        self.frame.invalidate_states(&self.ctx, index, &self.input.states, changed, bit);
     }
 
     /// Start dragging when the pointer goes down on a splitter.
@@ -875,7 +873,7 @@ impl Ui {
             return;
         }
         // text selection and splitters own their drags
-        let busy = self.input.split.is_some() || self.input.edit.is_some_and(|e| e.dragging);
+        let busy = self.input.split.is_some() || self.input.edit.is_some_and(|e| e.dragging) || self.input.text_sel.is_some_and(|s| s.dragging);
         if busy || dx.hypot(dy) < DRAG_THRESHOLD {
             return;
         }

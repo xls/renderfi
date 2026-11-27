@@ -25,6 +25,7 @@ version = "0.1.0"
 name = "modeler"
 version = "0.1.0"
 dependencies = [
+ "modeler-mesh",
  "renderfi",
  "rf-app",
  "rf-app-kit",
@@ -38,6 +39,10 @@ dependencies = [
  "rf-trace",
  "rf-widgets",
 ]
+
+[[package]]
+name = "modeler-mesh"
+version = "0.1.0"
 
 [[package]]
 name = "multiwindow"

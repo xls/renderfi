@@ -352,15 +352,22 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
         assert_eq!(la.content_size, lb.content_size, "{name}: content size");
         assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
         assert_eq!((la.inert, la.modal), (lb.inert, lb.modal), "{name}: inert, modal");
-        assert_eq!(la.spans, lb.spans, "{name}: spans");
+        assert_eq!(la.spans(), lb.spans(), "{name}: spans");
         assert_eq!(la.decorations, lb.decorations, "{name}: text decorations");
-        assert_eq!(la.clip, lb.clip, "{name}: clip from a placing widget");
+        assert_eq!(la.clip(), lb.clip(), "{name}: clip from a placing widget");
         assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
         assert_eq!(la.field.as_ref().map(|f| (f.width, f.height)), lb.field.as_ref().map(|f| (f.width, f.height)), "{name}: field");
     }
     assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
     assert_eq!(a.frame.modals, b.frame.modals, "{what}: focus scopes");
-    assert!(a.display_list() == b.display_list(), "{what}: display lists differ");
+    // (paths made with a layout, like wavy lines, are new objects in a full update: same shape, new id)
+    let same = |x: &rf_render::Cmd, y: &rf_render::Cmd| match (x, y) {
+        (rf_render::Cmd::Path { path: p, transform: t, fill: f, stroke: s }, rf_render::Cmd::Path { path: q, transform: u, fill: g, stroke: r }) => (&p.verbs, t, f, s) == (&q.verbs, u, g, r),
+        _ => x == y,
+    };
+    let la = a.display_list().clone();
+    let lb = b.display_list();
+    assert!(la.cmds.len() == lb.cmds.len() && la.cmds.iter().zip(&lb.cmds).all(|(x, y)| same(x, y)), "{what}: display lists differ");
     // what is on top where (z-index, fixed and sticky nodes change it)
     for (x, y) in [(5.0, 5.0), (40.0, 30.0), (120.0, 60.0), (250.0, 90.0), (60.0, 150.0), (290.0, 190.0)] {
         assert_eq!(a.hit_test(x, y), b.hit_test(x, y), "{what}: hit test at {x} {y}");
@@ -388,6 +395,178 @@ fn random_changes_match_a_full_update() {
     }
     assert!(relayouts > 5000, "the changes must lay out often ({relayouts})");
     assert!(generated > 5000, "::before and ::after nodes must be there often ({generated})");
+}
+
+// ---- selectors: classes, ids, attributes and states on deep trees ------------------
+
+/// Classes, ids and kinds the selector rules and the changes use.
+const SEL_CLASSES: &[&str] = &["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
+const SEL_IDS: &[&str] = &["i0", "i1", "i2", "i3"];
+const SEL_KINDS: &[&str] = &["", "a", "b"];
+
+/// Many rules of every kind the invalidation follows: subjects, ancestors
+/// left of descendant and child combinators (two and three levels),
+/// attributes, ids, states, `:first-child` and `:last-child`, inherited
+/// values and variables.
+fn selector_sheet(r: &mut Rng) -> String {
+    let mut css = String::from("box { padding: 1 } text { font-size: 12 } ");
+    let c = |r: &mut Rng| format!(".{}", r.pick(SEL_CLASSES));
+    let compound = |r: &mut Rng| match r.below(15) {
+        0 => format!("#{}", r.pick(SEL_IDS)),
+        1 => format!("[kind={}]", r.pick(&["a", "b"])),
+        2 => r.pick(&["[kind]", "[kind^=a]", "[class~=k3]", "[kind|=b]"]).to_string(),
+        3 => format!("{}:hover", c(r)),
+        4 => format!("{}:focus", c(r)),
+        5 => format!("{}{}", r.pick(&["box", "text", "tagged"]), c(r)),
+        6 => format!("{}{}", c(r), r.pick(&[":checked", ":disabled", ":first-child", ":last-child", ":only-child", ":empty", ":first-of-type", ":focus-within"])),
+        7 => format!("{}:not({})", c(r), c(r)),
+        8 => format!(":is({}, #{})", c(r), r.pick(SEL_IDS)),
+        // :has() below, among the children, and after the node
+        9 => format!("{}:has({}{})", c(r), r.pick(&["", "> ", "+ ", "~ "]), c(r)),
+        10 | 13 => format!("{}{}", c(r), r.pick(&[":nth-child(2n+1)", ":nth-child(odd of .k1)", ":nth-last-child(2)", ":nth-of-type(2)", ":last-of-type"])),
+        11 => format!(":where({} {})", c(r), c(r)),
+        12 => format!("{}:not({} > {})", c(r), c(r), c(r)),
+        _ => c(r),
+    };
+    let decls = [
+        "color: #ff4040",
+        "color: #40ff40",
+        "background-color: #303050",
+        "padding: 3",
+        "margin: 2",
+        "font-size: 15",
+        "width: 40",
+        "flex-direction: column",
+        "--pad: 5",
+        "padding: var(--pad, 2)",
+        "border-width: 1",
+        "display: none",
+        "font-weight: bold",
+    ];
+    for _ in 0..160 {
+        let sel = match r.below(9) {
+            0 | 1 => compound(r),
+            2 => format!("{} {}", compound(r), compound(r)),
+            3 => format!("{} > {}", compound(r), compound(r)),
+            4 => format!("{} {} > {}", compound(r), compound(r), compound(r)),
+            5 => format!("{} > {} {}", compound(r), compound(r), compound(r)),
+            // siblings: right after, anywhere after, and below a sibling
+            6 => format!("{} + {}", compound(r), compound(r)),
+            7 => format!("{} ~ {}", compound(r), compound(r)),
+            _ => format!("{} ~ {} {}", compound(r), compound(r), compound(r)),
+        };
+        css.push_str(&format!("{sel} {{ {} }}\n", r.pick(&decls)));
+    }
+    // generated nodes: they count for no position, and attr() reads an attribute
+    for _ in 0..4 {
+        let (a, b) = (c(r), c(r));
+        css.push_str(&format!("{a}::before {{ content: \"x\"; padding: 2 }} {b} > {}::after {{ content: attr(kind) }}\n", c(r)));
+    }
+    css
+}
+
+fn selector_ui(css: &str) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    ui.context_mut().add_type("tagged", "box", "", &[], vec![native::prop("kind", Kind::String, "")]).unwrap();
+    ui.set_stylesheet("main", css).unwrap();
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    ui
+}
+
+/// One random change that selectors can see, made the same way in every UI.
+fn selector_change(r: &mut Rng, uis: &mut [&mut Ui], size: (f32, f32)) {
+    let nodes = live(uis[0]);
+    let n = *r.pick(&nodes);
+    let to = *r.pick(&nodes);
+    let can_move = n != nodes[0] && !uis[0].context().tree().is_ancestor(n, to);
+    let is_text = type_name(uis[0], n) == "text";
+    let mut all = |f: &dyn Fn(&mut Ui)| uis.iter_mut().for_each(|ui| f(ui));
+    match r.below(20) {
+        // a small subtree, mostly under a node deep down
+        0..=3 if !is_text => {
+            let shape: Vec<(usize, &str, &str)> = (0..1 + r.below(4)).map(|_| (r.below(8), *r.pick(&["box", "tagged", "text"]), *r.pick(SEL_CLASSES))).collect();
+            let kind = *r.pick(SEL_KINDS);
+            all(&|ui| {
+                let mut made: Vec<NodeId> = vec![n];
+                for &(at, ty, class) in &shape {
+                    let c = ui.context_mut().create(ty).unwrap();
+                    ui.set(c, "class", class).unwrap();
+                    if ty == "text" {
+                        ui.set(c, "text", "label").unwrap();
+                    } else if ty == "tagged" {
+                        ui.set(c, "kind", kind).unwrap();
+                    }
+                    // under the last box made, or under `n`
+                    let parent = *made.iter().rev().find(|&&p| type_name(ui, p) != "text").unwrap();
+                    ui.insert_child(parent, at, c).unwrap();
+                    made.push(c);
+                }
+            });
+        }
+        4..=6 => {
+            let class = *r.pick(SEL_CLASSES);
+            all(&|ui| drop(ui.toggle_class(n, class)));
+        }
+        7 => {
+            let classes = format!("{} {}", r.pick(SEL_CLASSES), r.pick(SEL_CLASSES));
+            all(&|ui| drop(ui.set(n, "class", classes.as_str())));
+        }
+        8 => {
+            let id = if r.one_in(3) { "" } else { *r.pick(SEL_IDS) };
+            all(&|ui| drop(ui.set(n, "id", id)));
+        }
+        9 => {
+            let kind = *r.pick(SEL_KINDS);
+            all(&|ui| drop(ui.set(n, "kind", kind)));
+        }
+        10 => {
+            let (prop, on) = (*r.pick(&["checked", "disabled"]), r.one_in(2));
+            all(&|ui| drop(ui.set(n, prop, on)));
+        }
+        11 | 12 => {
+            let (x, y) = (r.below(size.0 as usize) as f32, r.below(size.1 as usize) as f32);
+            all(&|ui| drop(ui.input(Input::PointerMove { x, y })));
+        }
+        13 => all(&|ui| ui.focus(Some(n))),
+        14 => all(&|ui| ui.focus(None)),
+        15 if n != nodes[0] => all(&|ui| ui.destroy(n).unwrap()),
+        16 | 17 if can_move => {
+            let at = r.below(8);
+            all(&|ui| ui.insert_child(to, at, n).unwrap());
+        }
+        18 => {
+            let color = *r.pick(&["#102030", "#ffffff"]);
+            all(&|ui| drop(ui.set_style(n, &format!("color: {color}"))));
+        }
+        _ => all(&|ui| drop(ui.input(Input::PointerLeave))),
+    }
+}
+
+/// Restyling only what the selectors can see a change from gives the
+/// same styles, boxes and pictures as restyling everything.
+#[test]
+fn selector_changes_match_a_full_restyle() {
+    let mut r = Rng::new(0x51EC_7012_A11C_E5ED);
+    let (mut matched, mut styled) = (0, 0);
+    for case in 0..60 {
+        let css = selector_sheet(&mut r);
+        let (mut inc, mut full) = (selector_ui(&css), selector_ui(&css));
+        let size = (420.0, 900.0);
+        for round in 0..60 {
+            for _ in 0..1 + r.below(if round < 15 { 8 } else { 3 }) {
+                selector_change(&mut r, &mut [&mut inc, &mut full], size);
+            }
+            let st = inc.update(size.0, size.1);
+            (matched, styled) = (matched + st.matched, styled + st.styled);
+            full.frame.invalidate();
+            full.update(size.0, size.1);
+            assert_same(&mut inc, &mut full, &format!("case {case}, round {round}"));
+        }
+    }
+    // (the incremental updates did match selectors, but not everywhere)
+    assert!(matched > 2000 && matched < styled, "matched {matched}, styled {styled}");
 }
 
 /// A change in one row of a big list costs that row, not the list.

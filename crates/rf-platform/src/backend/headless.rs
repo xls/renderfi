@@ -20,6 +20,11 @@
 //! until its parent showed a frame (`present` or `frame_presented`), as on
 //! Wayland; an injected button press closes the popups it is not in
 //! (`popup::popups_to_close`), with `CloseRequested` before the press.
+//!
+//! The pointer lock (`Window::set_pointer_lock`) always works and follows
+//! the rules of the real backends for injected events: `PointerDelta`
+//! only reaches a locked window, `PointerMoved` only one that is not
+//! locked, and a lost focus ends the lock with `PointerLockChanged`.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -57,6 +62,8 @@ struct WindowState {
     position: (i32, i32),
     /// `CloseRequested` was sent by a press outside.
     close_sent: bool,
+    /// `Window::set_pointer_lock` is on.
+    pointer_locked: bool,
     visible: bool,
     min_size: Option<(u32, u32)>,
     /// While fullscreen: the size to go back to.
@@ -147,6 +154,12 @@ impl State {
             {
                 self.events.push_back(Event::CloseRequested { window: id });
             }
+        }
+    }
+
+    fn set_pointer_lock(&mut self, id: WindowId, lock: bool) {
+        if let Some(w) = self.windows.get_mut(&id.0) {
+            w.pointer_locked = lock;
         }
     }
 
@@ -246,6 +259,7 @@ impl BackendImpl for HeadlessBackend {
             mapped: false,
             waiting,
             close_sent: false,
+            pointer_locked: false,
             position: desc.position.unwrap_or_default(),
             visible: true,
             min_size: desc.min_size,
@@ -294,7 +308,27 @@ impl BackendImpl for HeadlessBackend {
         if let Event::PointerButton { window, pressed: true, .. } = event {
             st.close_popups_outside(window);
         }
+        // The pointer lock, as the real backends do it.
+        let locked = st.windows.get(&event.window().0).is_some_and(|w| w.pointer_locked);
+        let mut lock_ended = false;
+        match event {
+            // no raw motion without a lock, no positions with one
+            Event::PointerDelta { .. } if !locked => return,
+            Event::PointerMoved { .. } if locked => return,
+            // the system took the pointer back
+            Event::PointerLockChanged { window, locked: false } => st.set_pointer_lock(window, false),
+            // a lost focus ends the lock, and the app is told
+            Event::Focused { window, focused: false } if locked => {
+                st.set_pointer_lock(window, false);
+                lock_ended = true;
+            }
+            _ => {}
+        }
+        let window = event.window();
         st.events.push_back(event);
+        if lock_ended {
+            st.events.push_back(Event::PointerLockChanged { window, locked: false });
+        }
     }
 
     fn set_virtual_clock(&mut self, interval: Duration) {
@@ -459,6 +493,15 @@ impl WindowImpl for HeadlessWindow {
     }
 
     fn set_cursor(&mut self, _cursor: CursorIcon) {}
+
+    fn set_pointer_lock(&mut self, lock: bool) -> bool {
+        self.state.borrow_mut().set_pointer_lock(self.id, lock);
+        self.pointer_locked()
+    }
+
+    fn pointer_locked(&self) -> bool {
+        self.state.borrow().windows.get(&self.id.0).is_some_and(|w| w.pointer_locked)
+    }
 
     fn request_redraw(&mut self) {
         let mut st = self.state.borrow_mut();
@@ -1026,6 +1069,70 @@ mod tests {
         p.inject(press(main.id()));
         let closed = Event::CloseRequested { window: m };
         assert_eq!(p.wait_events(None), [closed, Event::CloseRequested { window: s }, press(main.id()), press(main.id())]);
+    }
+
+    #[test]
+    fn pointer_lock_gives_deltas_until_the_focus_goes() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 400, 300);
+        let other = open(&mut p, 100, 100);
+        let id = w.id();
+        p.wait_events(None);
+        let delta = |dx, dy| Event::PointerDelta { window: id, dx, dy };
+        let moved = Event::PointerMoved { window: id, x: 10.0, y: 20.0 };
+        // not locked: positions come, raw motion does not
+        assert!(!w.pointer_locked());
+        p.inject(delta(3.0, -1.0));
+        p.inject(moved.clone());
+        assert_eq!(p.wait_events(None), std::slice::from_ref(&moved));
+        // locked: the other way round; buttons and keys still come
+        assert!(w.set_pointer_lock(true));
+        assert!(w.set_pointer_lock(true), "locking twice is fine");
+        assert!(w.pointer_locked() && !other.pointer_locked());
+        let press = Event::PointerButton { window: id, x: 10.0, y: 20.0, button: MouseButton::Right, pressed: true, mods: Modifiers::default() };
+        p.inject(moved.clone());
+        p.inject(delta(3.0, -1.0));
+        p.inject(press.clone());
+        p.inject(delta(-250.5, 40.0));
+        assert_eq!(p.wait_events(None), [delta(3.0, -1.0), press, delta(-250.5, 40.0)]);
+        // another window losing the focus changes nothing
+        let blur = |window| Event::Focused { window, focused: false };
+        p.inject(blur(other.id()));
+        assert_eq!(p.wait_events(None), [blur(other.id())]);
+        assert!(w.pointer_locked());
+        // this window losing it ends the lock; the app is told, once
+        p.inject(blur(id));
+        p.inject(delta(1.0, 1.0));
+        p.inject(blur(id));
+        assert_eq!(p.wait_events(None), [blur(id), Event::PointerLockChanged { window: id, locked: false }, blur(id)]);
+        assert!(!w.pointer_locked());
+        p.inject(moved.clone());
+        assert_eq!(p.wait_events(None), [moved]);
+    }
+
+    #[test]
+    fn pointer_lock_ends_by_the_app_or_the_system() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 400, 300);
+        let id = w.id();
+        p.wait_events(None);
+        // the app unlocks: no event about it
+        assert!(w.set_pointer_lock(true));
+        assert!(!w.set_pointer_lock(false));
+        assert!(!w.pointer_locked());
+        assert!(!w.set_pointer_lock(false), "unlocking twice is fine");
+        assert!(p.wait_events(None).is_empty());
+        // the system takes the pointer back (a compositor may at any time)
+        assert!(w.set_pointer_lock(true));
+        let ended = Event::PointerLockChanged { window: id, locked: false };
+        p.inject(ended.clone());
+        assert_eq!(p.wait_events(None), [ended]);
+        assert!(!w.pointer_locked());
+        // a closed window has no lock
+        assert!(w.set_pointer_lock(true));
+        drop(w);
+        p.inject(Event::PointerDelta { window: id, dx: 1.0, dy: 1.0 });
+        assert!(p.wait_events(None).is_empty());
     }
 
     #[test]

@@ -6,7 +6,12 @@ use super::*;
 use TrackSize::{Fr, MaxContent as MaxC, MinContent as MinC};
 
 fn grid(cols: Vec<TrackSize>, rows: Vec<TrackSize>) -> Style {
-    Style { display: Display::Grid, grid_template_columns: cols, grid_template_rows: rows, ..s() }
+    Style { display: Display::Grid, grid: Some(Box::new(GridTemplate { columns: cols, rows, ..GridTemplate::DEFAULT })), ..s() }
+}
+/// `s` with its grid properties changed by `f`.
+fn with(mut s: Style, f: impl FnOnce(&mut GridTemplate)) -> Style {
+    f(s.grid_mut());
+    s
 }
 fn px(v: f32) -> TrackSize {
     TrackSize::Px(v)
@@ -112,7 +117,7 @@ fn grid_minmax_and_percent_tracks() {
         let mut t = Tree::default();
         let a = t.leaf(s());
         let b = t.leaf(s());
-        let root = t.node(Style { grid_auto_rows: px(40.0), ..grid(cols, vec![]) }, &[a, b]);
+        let root = t.node(with(grid(cols, vec![]), |g| g.auto_rows = px(40.0)), &[a, b]);
         t.run(root, Definite(400.0), MaxContent);
         assert_rect(&t, a, 0.0, 0.0, w0, 40.0);
         assert_rect(&t, b, w0, 0.0, 400.0 - w0, 40.0);
@@ -218,7 +223,7 @@ fn grid_auto_placement_with_spans_sparse_and_dense() {
         let b = t.leaf(Style { grid_column: GridPlacement::span(2), ..s() });
         let c = t.leaf(s());
         let root = t.node(
-            Style { grid_auto_flow: flow, grid_auto_rows: px(10.0), ..grid(vec![px(100.0); 3], vec![]) },
+            with(grid(vec![px(100.0); 3], vec![]), |g| (g.auto_flow, g.auto_rows) = (flow, px(10.0))),
             &[a, b, c],
         );
         t.run(root, Definite(300.0), MaxContent);
@@ -254,7 +259,7 @@ fn grid_negative_lines_before_explicit_grid_make_implicit_tracks() {
     let d = t.leaf(at(GridPlacement::lines(-4, -3), GridPlacement::lines(1, 2)));
     let e = t.leaf(at(GridPlacement { start: GridLine::Line(1), end: GridLine::Auto }, GridPlacement::lines(1, 2)));
     let root = t.node(
-        Style { grid_auto_columns: px(30.0), grid_auto_rows: px(10.0), ..grid(vec![px(100.0); 2], vec![]) },
+        with(grid(vec![px(100.0); 2], vec![]), |g| (g.auto_columns, g.auto_rows) = (px(30.0), px(10.0))),
         &[d, e],
     );
     t.run(root, Definite(500.0), MaxContent);
@@ -268,7 +273,7 @@ fn grid_implicit_rows_use_grid_auto_rows() {
     // 5 items -> rows 10, 25, 25 -> height 60; item 2 starts row 2 at y = 10.
     let mut t = Tree::default();
     let items: Vec<usize> = (0..5).map(|_| t.leaf(s())).collect();
-    let root = t.node(Style { grid_auto_rows: px(25.0), ..grid(vec![px(100.0); 2], vec![px(10.0)]) }, &items);
+    let root = t.node(with(grid(vec![px(100.0); 2], vec![px(10.0)]), |g| g.auto_rows = px(25.0)), &items);
     t.run(root, Definite(200.0), MaxContent);
     assert_rect(&t, root, 0.0, 0.0, 200.0, 60.0);
     assert_rect(&t, items[1], 100.0, 0.0, 100.0, 10.0);
@@ -283,11 +288,7 @@ fn grid_column_flow() {
     let mut t = Tree::default();
     let items: Vec<usize> = (0..3).map(|_| t.leaf(s())).collect();
     let root = t.node(
-        Style {
-            grid_auto_flow: GridAutoFlow::Column,
-            grid_auto_columns: px(50.0),
-            ..grid(vec![], vec![px(10.0), px(10.0)])
-        },
+        with(grid(vec![], vec![px(10.0), px(10.0)]), |g| (g.auto_flow, g.auto_columns) = (GridAutoFlow::Column, px(50.0))),
         &items,
     );
     t.run(root, Definite(500.0), MaxContent);
@@ -320,11 +321,7 @@ fn grid_item_alignment() {
     let b = t.fixed(Style { justify_self: AlignSelf::Stretch, align_self: AlignSelf::Center, ..s() }, 40.0, 20.0);
     let c = t.fixed(Style { margin: Edges { left: Auto, ..Edges::all(Px(0.0)) }, ..s() }, 40.0, 20.0);
     let root = t.node(
-        Style {
-            justify_items: AlignItems::Center,
-            align_items: AlignItems::FlexEnd,
-            ..grid(vec![px(100.0); 3], vec![px(100.0)])
-        },
+        with(Style { align_items: AlignItems::FlexEnd, ..grid(vec![px(100.0); 3], vec![px(100.0)]) }, |g| g.justify_items = AlignItems::Center),
         &[a, b, c],
     );
     t.run(root, Definite(300.0), MaxContent);
@@ -366,11 +363,7 @@ fn grid_scroll_content_size_absolute_and_hidden() {
     let mut kids = items.clone();
     kids.extend([abs, hidden]);
     let root = t.node(
-        Style {
-            overflow: Overflow::Scroll,
-            grid_auto_rows: px(40.0),
-            ..Style { size: Size { width: Px(100.0), height: Px(50.0) }, ..grid(vec![px(100.0)], vec![]) }
-        },
+        with(Style { overflow: Overflow::Scroll, size: Size { width: Px(100.0), height: Px(50.0) }, ..grid(vec![px(100.0)], vec![]) }, |g| g.auto_rows = px(40.0)),
         &kids,
     );
     t.run(root, MaxContent, MaxContent);
@@ -386,11 +379,7 @@ fn grid_degenerate_inputs_produce_no_nan() {
     let a = t.leaf(at(GridPlacement::span(u32::MAX), GridPlacement::lines(i32::MIN, i32::MAX)));
     let b = t.text(at(GridPlacement::lines(0, 0), GridPlacement::span(0)), 3, 1);
     let root = t.node(
-        Style {
-            gap: Size { width: f32::NAN, height: -1.0 },
-            grid_auto_rows: Fr(f32::NAN),
-            ..grid(vec![px(f32::INFINITY), Fr(-1.0), TrackSize::Percent(f32::NAN)], vec![])
-        },
+        with(Style { gap: Size { width: f32::NAN, height: -1.0 }, ..grid(vec![px(f32::INFINITY), Fr(-1.0), TrackSize::Percent(f32::NAN)], vec![]) }, |g| g.auto_rows = Fr(f32::NAN)),
         &[a, b],
     );
     t.run(root, Definite(100.0), MaxContent); // run() asserts every output is finite

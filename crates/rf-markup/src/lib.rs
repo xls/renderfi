@@ -23,11 +23,14 @@ mod atrule;
 mod cascade;
 mod css;
 mod cursor;
+mod invalidation;
 mod markup;
 mod selector;
 mod shorthand;
 
 pub use shorthand::{Expanded, expand as expand_shorthand};
+
+pub use invalidation::{AncestorFilter, Change, HasReach, Invalidation, Targets};
 
 pub use rf_util::Mode;
 
@@ -913,6 +916,13 @@ pub trait Element: Copy {
     fn outer_rules(&self) -> bool {
         false
     }
+    /// True when `attr("class")` lists exactly the classes `has_class`
+    /// accepts (`None`: no class). The [`AncestorFilter`] needs it to know
+    /// an element's classes; without it, the filter rejects nothing below
+    /// the element. Default: false.
+    fn lists_classes(&self) -> bool {
+        false
+    }
     /// For `@container` rules: the content size of the nearest container
     /// above this element (the nearest with `name`, when one is given).
     /// `None`: there is none, or its size is not known yet; the rules
@@ -1035,6 +1045,16 @@ impl StyleIndex {
         self.inner.reacts_to_state(element, bits)
     }
 
+    /// Add to `out` what `change` of `element` can restyle: the element,
+    /// elements below or beside it that could match, its ancestors, or
+    /// (when the rules cannot be followed) its whole subtree. Worked out
+    /// from the selectors when the index was made; a state change also
+    /// checks the rest of each compound that uses the state against the
+    /// element. See [`Invalidation`].
+    pub fn invalidation<E: Element>(&self, element: E, change: Change, out: &mut Invalidation) {
+        self.inner.sets.invalidation(element, change, out)
+    }
+
     /// Every state bit (`state::*`) some selector uses. A change of other
     /// states changes no style.
     pub fn state_bits(&self) -> u32 {
@@ -1083,6 +1103,7 @@ impl StyleIndex {
     pub fn is_sibling_state_source<E: Element>(&self, element: E) -> bool {
         self.inner.is_sibling_state_source(element)
     }
+
     /// The CSS cascade for one element: matching rules (media evaluated against
     /// `viewport`), ordered by importance, specificity and source order, then the
     /// inline declarations (which beat normal rules), then `var(--x, fallback)`
@@ -1122,9 +1143,12 @@ impl StyleIndex {
     /// The first step of [`StyleIndex::cascade_into`] alone: the rules
     /// that match `element`, in cascade order, as (sort key, rule number)
     /// into `matched` (cleared first). The numbers mean something only
-    /// for this index.
-    pub fn matching_into<E: Element>(&self, element: E, viewport: (f32, f32), matched: &mut Vec<(u64, u32)>) {
-        self.inner.matching_into(element, viewport, matched)
+    /// for this index. With `filter` (the
+    /// element's ancestors, pushed during a walk down the tree),
+    /// descendant selectors that need a name no ancestor has are rejected
+    /// at once.
+    pub fn matching_into<E: Element>(&self, element: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
+        self.inner.matching_into(element, viewport, filter, matched)
     }
 
     /// The rest of [`StyleIndex::cascade_into`] for the rules found by

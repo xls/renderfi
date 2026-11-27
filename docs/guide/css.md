@@ -104,20 +104,38 @@ input:user-invalid { border-color: #e5534b }
 
 ### What selectors cost
 
-After a change, only the nodes it can reach get a new style: the changed node, and its subtree when the change is one that selectors or inheritance can see (a class, an id, an attribute a selector names, a state such as `:hover`).
-A node added, moved or removed restyles the subtree of its parent, so `:first-child`, `:nth-child()`, `:empty` and the sibling combinators stay right.
+After a change, only the nodes that a rule can see the change from get a new style. The style index notes where the rules use each class, id, attribute and state (as Blink and WebKit do). A change then restyles:
 
-Some selectors look past a node's own subtree. They cost nothing until a sheet uses one; then they widen the restyle:
-
-| the sheets use | a change of a node's classes, id, attributes or state also restyles |
+| the class, id, attribute or state is | a change restyles |
 |---|---|
-| `+` or `~` | the siblings after the node, with their subtrees (for a state: only when a rule has that state left of a `+` or `~`, as in `.tab:hover + .tab`) |
-| `:nth-child(... of S)` | all siblings of the node, with their subtrees |
-| `:has()` | every node above the changed one that fits the compound the `:has()` is written on (its `:has()` and states left out), with its subtree. With `+` or `~` inside the `:has()`: also such nodes among the siblings before the changed node and before each node above it |
+| in the last compound of a rule (`.on`, `.btn:hover`) | the node itself |
+| left of a space or `>` (`.on .label`, `.list > .row`) | the nodes below it that can match: only those with the rule's last id, class, tag or attribute (`.label`, `.row`), and only as deep as the `>` reach |
+| left of `+` or `~` (`.on + .row`) | the siblings after it that can match |
+| inside `:is()`, `:where()`, `:not()` | as if it were in the compound around it |
+| inside `:has()` | the nodes above it (and before it, with `+` or `~` inside the `:has()`) that fit the compound the `:has()` is written on |
+| inside `:nth-child(... of S)` | all siblings |
+| in a rule with `::before`, `::after` or `::part()` | the node, its subtree and the siblings after it |
 
-So for `:has()`, write the compound it stands on as narrow as you can: `.card:has(.error)` restyles a card (and what is in it) when something inside that card changes; `:has(.error)` alone, or `box:has(...)`, restyles from the outermost box down on every such change.
-Each change with `:has()` in the sheets also walks from the changed node up to the root to look for such nodes (a few comparisons per level).
-Matching `:has()` itself searches the subtree of the node, so a `:has()` on a node with thousands of nodes below costs that search each time the node is restyled.
+For a state (`:hover`, `:focus`, `:checked`), the rest of the compound must fit the node too. For example, `.btn:hover` restyles nothing for a box that is not a `.btn`.
+
+A new, moved or removed child restyles its own subtree and its parent. Rules that look at positions also restyle other children:
+
+- `:first-child`, `:last-child`: the children that became or stopped being first or last.
+- `:nth-child()` and the `-of-type` forms: all children.
+- `:empty`: the parent.
+- `:has()`: the nodes above.
+
+A node whose inherited values (`color`, `font-*`, variables) stay the same stops the restyle. Its children keep their styles.
+
+What this means for big UIs (`cargo run --release -p renderfi --example selector_bench`: 51,026 nodes, 2,003 rules):
+
+- A class that no rule uses costs nothing. A class in the last compound of a rule restyles one node.
+- A class that rules use left of a space restyles the nodes below that have the last class, id or tag of those rules. On the root of 50,000 nodes, `.hot .label` restyles the 10,000 labels. A rule like `.hot text` (a tag at the end) restyles every `text` below. End such rules with a class.
+- `>` costs less than a space: `.list > .row` reaches only the children.
+- Positions (`:first-child`, `:nth-child()`), `+` and `~` make child list changes and sibling changes cost more.
+- `:has()` costs a walk up the tree for every change below. Each restyle of the node also searches below it. Write `:has()` on a narrow compound (`.card:has(.error)`, not `:has(.error)`).
+- An ancestor filter (a bloom filter of the tags, ids and classes above the node) rejects descendant rules fast. For a label with no `.panel` above it, `.panel .label` is rejected at once, without a walk up the tree.
+- Nodes of one type that match the same rules share their matched values and their computed style. The rows of a list keep one copy.
 
 ### ::before and ::after
 
@@ -234,7 +252,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
 | `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line), `pre-wrap`, `pre-line`, `break-spaces` (see [Text extras](#text-extras)) | `normal` | yes |
 | `text-decoration-line` | `none`, or one or more of `underline`, `overline`, `line-through` | `none` | yes |
-| `text-decoration-style` | `solid`, `double`, `dotted`, `dashed`, `wavy` (drawn solid) | `solid` | yes |
+| `text-decoration-style` | `solid`, `double`, `dotted`, `dashed`, `wavy` | `solid` | yes |
 | `text-decoration-color` | color | `currentcolor` | yes |
 | `text-decoration-thickness` | `auto`, `from-font`, a length | `auto` | yes |
 | `text-overflow` | `clip`, `ellipsis` | `clip` | no |
@@ -254,7 +272,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `dir` | `auto` (no effect), `ltr`, `rtl`: sets `direction` for the node and all below it, like the HTML attribute | `auto` |
 | `cursor` | every CSS cursor keyword (inherited): `default`, `pointer`, `text`, `move`, `grab`, `grabbing`, `not-allowed`, `crosshair`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `col-resize`, `row-resize`, `help`, `wait`, `zoom-in` ... A keyword the platform has no cursor for shows the nearest one (`col-resize` the horizontal arrows, `wait` the default arrow); `rf_app::cursor_for` has the table | `default` |
 | `pointer-events` | `auto`, `none` (the node and its children ignore the pointer; a child with `pointer-events: auto` takes it again, as on the web). `disabled` and `inert` switch the pointer off for everything below, whatever `pointer-events` says | `auto` |
-| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited). Accepted for sheets from the web: only text fields select text, whatever the value | `auto` |
+| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited): who can select the text of text nodes with the mouse (see "Selecting text" in [Text extras](#text-extras)). Text fields always select | `auto` |
 | `disabled`, `checked` | true or false | false |
 | `focusable` | true or false | false |
 | `transition` | see below | none |
@@ -652,7 +670,8 @@ sup, .sup { vertical-align: super; font-size: 0.75em }
 
 **`text-decoration`** is the shorthand of the four `text-decoration-*` properties (lines, style, color, thickness, in any order).
 The lines are drawn per text line, at the place and with the thickness the font asks for (else a tenth and a fifteenth of the font size).
-`dotted`, `dashed` and `double` are drawn as such; `wavy` is drawn solid.
+Every style is drawn as such, and its pattern grows with the thickness: `double` is two lines with a gap of one line, `dotted` round dots one dot apart, `dashed` dashes three times as long as the line is thick, `wavy` a wave three times as high as the thickness.
+The dots, dashes and waves of one text line join across spans (the pattern starts at the left of the text) and are cut at the ends of the decorated text.
 Where this differs from the web: the decoration is an inherited property here. A text node and its spans take it from the box around them, as on the web, but a child can switch it off with `text-decoration: none`, and each piece of text draws its own line in its own font size.
 Text fields (`input`, `textarea`) draw no decoration. The lines are made with the text: a change of the decoration (also of its own color or thickness) lays that text node out again, which is cheap. A change of the text color alone does not.
 
@@ -672,7 +691,28 @@ So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line 
 **`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
 On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
 
-**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 the width of the widest digit, so numbers line up in columns. This works with every font; the font's own `tnum` glyphs are not used. The built-in fonts already have digits of one width.
+**Selecting text.** With `user-select: text` the user can select the text of text nodes with the mouse, and the app copies it with `Ui::selected_text` (the same call that gives the selection of a text field).
+A press starts the selection and a drag extends it; a double click selects a word, a third click the whole text node; Shift with a press extends the selection there is.
+
+```css
+.article { user-select: text }      /* the text in it can be selected */
+.article .menu { user-select: none } /* but not the menu */
+.code { user-select: all }           /* one click selects the whole block */
+.card { user-select: contain }       /* a selection started here stays here */
+```
+
+How renderfi selects text, and where it differs from browsers:
+
+- The default `auto` takes the value from above, and at the top it means **not selectable**. Browsers select text by default; renderfi apps do not, so labels and buttons do not change. A page that wants the web's behaviour sets `user-select: text` on its root.
+- A selection runs in tree order from the press to the pointer, over whole text nodes in between. A text node is one unit: its spans take the node's value (`user-select` on a span is not used).
+- `none` leaves the text node out of the selection and the copy; a press on it starts no selection. A child can set `text` again.
+- `all`: a press selects the whole box at once (all text nodes in it), and a selection that reaches into the box takes all of it.
+- `contain`: a selection that starts inside the box stays inside it.
+- A drag selects only while the pointer is over text: over a gap or a box without text the selection stays as it was. A press on a node with `on-drag` drags and does not select.
+- Text fields (`input`, `textarea`) keep their own selection and always select, whatever `user-select` says. A press in a field drops the selection of plain text. There is one selection at a time.
+- The copy joins the text nodes with line breaks. Keys (Shift with arrows, Ctrl+A) do not select plain text.
+
+**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 one width, so numbers line up in columns. When the font has tabular digits (the OpenType feature `tnum`), its own digit shapes are used. When it has none, each digit gets the width of the widest digit and keeps its shape. This works with every font. The built-in fonts already have digits of one width.
 
 ### Crisp text
 
@@ -961,8 +1001,7 @@ Each row says what you may write, what happens, and what to use.
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
 | `font-weight: 300` against `400`, `700` against `900` | two weights only: below 600 is `normal`, the rest `bold` | `normal` or `bold` |
 | `line-clamp`, `hyphens`, `word-spacing`, `text-align: justify`, `text-shadow`, `font-feature-settings` | unknown property / error | not supported |
-| `text-decoration-style: wavy` | drawn solid | `solid`, `double`, `dotted`, `dashed` |
-| `user-select: none` | accepted; plain text is never selectable, text fields always are | nothing to do |
+| `user-select` with no value set | plain text is not selectable (browsers: it is) | `user-select: text` on the root |
 | `em` and `rem` inside `@keyframes` | measured with a 13 px font | px or percent in keyframes |
 
 Properties and values that are not supported give warnings:
