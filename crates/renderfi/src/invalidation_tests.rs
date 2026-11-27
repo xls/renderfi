@@ -124,3 +124,72 @@ fn inherited_values_stop_where_they_stay_the_same() {
     ui.add_class(list, "warm").unwrap();
     assert_eq!(work(&mut ui), (16, 1));
 }
+
+fn padding(ui: &Ui, n: NodeId) -> rf_layout::Dimension {
+    ui.layout(n).unwrap().style.layout.padding.top
+}
+
+#[test]
+fn siblings_after_a_change_restyle_for_plus_and_tilde() {
+    let (mut ui, _, rows) = ui(".on + .row { padding: 3 } .hot ~ .row .label { color: #ff0000 }");
+    ui.add_class(rows[0], "on").unwrap();
+    let (_, matched) = work(&mut ui);
+    // the row after it (and nothing below the rows: `.row` is the subject)
+    assert_eq!(matched, 2, "the row itself has no rule, the two after it can match");
+    assert_eq!(padding(&ui, rows[1]), rf_layout::Dimension::Px(3.0));
+    ui.add_class(rows[0], "hot").unwrap();
+    // the labels in the rows after it
+    let (_, matched) = work(&mut ui);
+    assert_eq!(matched, 2);
+    let label = ui.context().node(rows[2]).unwrap().children[1];
+    assert_eq!(ui.layout(label).unwrap().style.text.color, 0xFFFF_0000);
+}
+
+#[test]
+fn has_restyles_the_nodes_above_whose_compound_fits() {
+    let (mut ui, list, rows) = ui(".row:has(.on) { padding: 4 } .list:has(> .row.sel) { padding: 2 }");
+    let label = ui.context().node(rows[1]).unwrap().children[1];
+    ui.add_class(label, "on").unwrap();
+    work(&mut ui);
+    assert_eq!(padding(&ui, rows[1]), rf_layout::Dimension::Px(4.0));
+    assert_eq!(padding(&ui, rows[0]), rf_layout::Dimension::Px(0.0));
+    ui.add_class(rows[2], "sel").unwrap();
+    work(&mut ui);
+    assert_eq!(padding(&ui, list), rf_layout::Dimension::Px(2.0));
+    // a new child can make `:has()` match too
+    ui.remove_class(rows[2], "sel").unwrap();
+    work(&mut ui);
+    assert_eq!(padding(&ui, list), rf_layout::Dimension::Px(0.0));
+    let row = ui.context_mut().create("tagged").unwrap();
+    ui.set(row, "class", "row sel").unwrap();
+    ui.append_child(list, row).unwrap();
+    work(&mut ui);
+    assert_eq!(padding(&ui, list), rf_layout::Dimension::Px(2.0));
+}
+
+#[test]
+fn nth_child_restyles_every_child_when_the_list_changes() {
+    let (mut ui, list, rows) = ui(".row:nth-child(2n) { padding: 3 }");
+    assert_eq!(padding(&ui, rows[1]), rf_layout::Dimension::Px(3.0));
+    let row = ui.context_mut().create("tagged").unwrap();
+    ui.set(row, "class", "row").unwrap();
+    ui.insert_child(list, 0, row).unwrap();
+    work(&mut ui);
+    // every row moved one place down
+    let p: Vec<_> = rows.iter().map(|&r| padding(&ui, r)).collect();
+    assert_eq!(p, [rf_layout::Dimension::Px(3.0), rf_layout::Dimension::Px(0.0), rf_layout::Dimension::Px(3.0)]);
+}
+
+#[test]
+fn not_is_where_and_attribute_operators() {
+    let (mut ui, _, rows) = ui(".row:not(.off) .label { color: #00ff00 } :is(.a, .b) > .cell { width: 7 } [kind^=sp] { padding: 5 }");
+    ui.add_class(rows[0], "off").unwrap();
+    let (_, matched) = work(&mut ui);
+    assert_eq!(matched, 1, "the label of that row");
+    ui.add_class(rows[1], "b").unwrap();
+    let (_, matched) = work(&mut ui);
+    assert_eq!(matched, 1, "the cell of that row");
+    ui.set(rows[2], "kind", "spot").unwrap();
+    work(&mut ui);
+    assert_eq!(padding(&ui, rows[2]), rf_layout::Dimension::Px(5.0));
+}

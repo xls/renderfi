@@ -4,7 +4,7 @@
 
 use crate::invalidation::{AncestorFilter, Sets, ancestor_hashes};
 use crate::selector::matches;
-use crate::{Cascaded, Declaration, Element, MatchedRule, MediaQuery, Mode, Selector, Stylesheet, Vars};
+use crate::{Cascaded, Combinator, Compound, Declaration, Element, MatchedRule, MediaQuery, Mode, PseudoClass, Reach, Selector, Stylesheet, Vars, state};
 
 use rf_util::FastMap as FxMap;
 
@@ -17,6 +17,8 @@ pub(crate) struct IndexedRule {
     origin: (u32, u32),
     /// `Stylesheet::scope` of the rule's sheet.
     scope: u32,
+    /// The rule's `@container` query: its number in `Index::containers`.
+    container: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -43,6 +45,195 @@ pub(crate) struct Index {
     parts: Vec<u32>,
     /// What a change of a class, id, attribute or state can restyle.
     pub(crate) sets: Sets,
+    /// Every state bit some selector uses.
+    pub(crate) state_bits: u32,
+    /// Which selectors reach past an element's own subtree.
+    pub(crate) reach: Reach,
+    /// Every compound with a `:has()`, cut down (see `cut_down`).
+    has_subjects: Vec<Compound>,
+    /// Every compound with a state that stands left of a `+` or `~`, cut
+    /// down (see `cut_down`).
+    sibling_sources: Vec<Compound>,
+    /// The `@container` queries of the rules.
+    pub(crate) containers: Vec<crate::ContainerQuery>,
+    /// Some rule is in an `@layer`.
+    has_layers: bool,
+    /// The `::before` rules, then the `::after` rules (entry numbers).
+    generated: [Vec<u32>; 2],
+}
+
+/// The bits of a sort key that hold the cascade layer (`@layer`): above
+/// everything else. Rules in no layer have all of them set.
+const LAYER_SHIFT: u32 = 58;
+const NO_LAYER: u64 = 63;
+
+/// The name of a layer of sheet number `sheet` among all sheets: a layer
+/// without a name is its sheet's own.
+fn layer_key(name: &str, sheet: usize) -> String {
+    if name.contains('\0') { format!("{name}#{sheet}") } else { name.to_string() }
+}
+
+/// The place of every `@layer` of `sheets` in the cascade (0 is the
+/// weakest). Layers are ordered as they are first named; the layers
+/// inside a layer come before that layer's own rules.
+fn layer_ranks(sheets: &[Stylesheet]) -> FxMap<String, u64> {
+    fn add(name: &str, names: &mut Vec<String>) {
+        if let Some((parent, _)) = name.rsplit_once('.') {
+            add(parent, names);
+        }
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+        }
+    }
+    fn emit(parent: Option<&str>, names: &[String], out: &mut FxMap<String, u64>) {
+        for n in names.iter().filter(|n| n.rsplit_once('.').map(|p| p.0) == parent) {
+            emit(Some(n), names, out);
+            out.insert(n.clone(), (out.len() as u64).min(NO_LAYER - 1));
+        }
+    }
+    let mut names = Vec::new();
+    for (s, sheet) in sheets.iter().enumerate() {
+        let used = sheet.rules.iter().filter_map(|r| r.at.as_ref()?.layer.as_ref());
+        for l in sheet.layers.iter().chain(used) {
+            add(&layer_key(l, s), &mut names);
+        }
+    }
+    let mut out = FxMap::default();
+    emit(None, &names, &mut out);
+    out
+}
+
+/// The state bit of a dynamic pseudo-class (0 for structural ones).
+pub(crate) fn state_bit(p: &PseudoClass) -> u32 {
+    match p {
+        PseudoClass::Hover => state::HOVER,
+        PseudoClass::Active => state::ACTIVE,
+        PseudoClass::Focus => state::FOCUS,
+        PseudoClass::FocusVisible => state::FOCUS_VISIBLE,
+        PseudoClass::Disabled => state::DISABLED,
+        PseudoClass::Checked => state::CHECKED,
+        PseudoClass::Loading => state::LOADING,
+        PseudoClass::DropTarget => state::DROP_TARGET,
+        PseudoClass::Valid => state::VALID,
+        PseudoClass::Invalid => state::INVALID,
+        PseudoClass::UserInvalid => state::USER_INVALID,
+        PseudoClass::FocusWithin => state::FOCUS_WITHIN,
+        PseudoClass::PlaceholderShown => state::PLACEHOLDER_SHOWN,
+        PseudoClass::Enabled => state::DISABLED,
+        // the states the selectors inside read on this same element
+        PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => same_element_bits(list.iter()),
+        PseudoClass::Nth(n) => same_element_bits(n.of.iter().flatten()),
+        PseudoClass::Has(_)
+        | PseudoClass::FirstChild
+        | PseudoClass::LastChild
+        | PseudoClass::Root
+        | PseudoClass::OnlyChild
+        | PseudoClass::FirstOfType
+        | PseudoClass::LastOfType
+        | PseudoClass::OnlyOfType
+        | PseudoClass::Empty => 0,
+    }
+}
+
+/// The state bits the last compounds of `list` use: in `:not(.a:hover)`
+/// that compound is about the element the `:not()` is on.
+fn same_element_bits<'a>(list: impl Iterator<Item = &'a Selector>) -> u32 {
+    list.filter_map(|s| s.parts.last()).flat_map(|c| &c.pseudo).map(state_bit).fold(0, |a, b| a | b)
+}
+
+/// A compound without what depends on states or on other elements: only
+/// the tag, id, classes, attributes and the plain structural
+/// pseudo-classes stay. It matches at least what the compound matches in
+/// any state.
+pub(crate) fn cut_down(c: &Compound) -> Compound {
+    let mut c = c.clone();
+    c.pseudo.retain(|p| matches!(p, PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Root));
+    c
+}
+
+impl Index {
+    /// Note what the compounds of `sel` (and of the selectors inside its
+    /// pseudo-classes) mean for restyling (see also `Sets::add`).
+    fn note_selector(&mut self, sel: &Selector) {
+        for (i, part) in sel.parts.iter().enumerate() {
+            let sibling = matches!(sel.combinators.get(i), Some(Combinator::NextSibling | Combinator::SubsequentSibling));
+            self.reach.siblings |= sibling;
+            let bits = part.pseudo.iter().map(state_bit).fold(0, |a, b| a | b);
+            self.state_bits |= bits;
+            if bits != 0 && sibling {
+                self.sibling_sources.push(cut_down(part));
+            }
+            for p in &part.pseudo {
+                match p {
+                    PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| self.note_selector(s)),
+                    PseudoClass::Nth(nth) => {
+                        self.reach.nth_of |= nth.of.is_some();
+                        nth.of.iter().flatten().for_each(|s| self.note_selector(s));
+                    }
+                    PseudoClass::Has(list) => {
+                        self.reach.has = true;
+                        self.has_subjects.push(cut_down(part));
+                        for r in list {
+                            let sibling = |c: &Combinator| matches!(c, Combinator::NextSibling | Combinator::SubsequentSibling);
+                            self.reach.has_siblings |= sibling(&r.first) || r.selector.combinators.iter().any(sibling);
+                            self.note_selector(&r.selector);
+                        }
+                    }
+                    PseudoClass::PlaceholderShown => self.reach.placeholder = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub(crate) fn has_generated(&self) -> bool {
+        self.generated.iter().any(|g| !g.is_empty())
+    }
+
+    /// The winning `content` of the `which` rules that fit `host`.
+    pub(crate) fn generated_content<E: Element>(&self, host: E, which: crate::Generated, viewport: (f32, f32), vars: &Vars) -> Option<String> {
+        let mut matched: Vec<(u64, u32)> = Vec::new();
+        for &e in &self.generated[which as usize] {
+            let entry = &self.entries[e as usize];
+            let rule = &self.rules[entry.rule as usize];
+            let fits = |scope| crate::selector::matches_host(&entry.selector, host, scope);
+            if rule.media.is_none_or(|m| m.matches(viewport)) && rule.container.is_none_or(|c| self.container_fits(c, host)) && (fits(Some(rule.scope)) || (rule.scope == 0 && host.outer_rules() && fits(None))) {
+                matched.push((entry.key, entry.rule));
+            }
+        }
+        matched.sort_unstable();
+        // the last normal declaration, unless an important one is there
+        let content = |important: bool| matched.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).rfind(|d| d.name == "content" && d.important == important);
+        let value = &content(true).or_else(|| content(false))?.value;
+        if has_var(value) { substitute(value, &mut |n| vars.get(n).cloned(), 0) } else { Some(value.clone()) }
+    }
+
+    /// The names inside `attr()` in the `content` of the generated rules.
+    pub(crate) fn generated_attrs(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for &e in self.generated.iter().flatten() {
+            for d in self.rules[self.entries[e as usize].rule as usize].declarations.iter().filter(|d| d.name == "content") {
+                let lower = d.value.to_ascii_lowercase();
+                let mut rest = lower.as_str();
+                while let Some(at) = rest.find("attr(") {
+                    rest = &rest[at + 5..];
+                    let name = rest.split([')', ',']).next().unwrap_or("").trim();
+                    if !name.is_empty() && !out.iter().any(|x| x == name) {
+                        out.push(name.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn is_has_subject<E: Element>(&self, el: E) -> bool {
+        self.has_subjects.iter().any(|c| crate::selector::compound_matches(c, el))
+    }
+
+    pub(crate) fn is_sibling_state_source<E: Element>(&self, el: E) -> bool {
+        self.sibling_sources.iter().any(|c| crate::selector::compound_matches(c, el))
+    }
 }
 
 impl Index {
@@ -73,26 +264,59 @@ fn layer(sel: &Selector) -> u64 {
 }
 
 impl Index {
-    pub(crate) fn new(sheets: &[Stylesheet], mode: Mode) -> Index {
+    pub(crate) fn new(sheets: &[Stylesheet], mode: Mode, supports: &dyn Fn(&str, &str) -> bool) -> Index {
         let mut ix = Index::default();
+        let reads_selector = |text: &str| crate::selector::parse_selector_list(text, crate::Pos::default()).is_ok();
+        // (most sheets have no layers: nothing is worked out then)
+        let ranks = if sheets.iter().any(|s| !s.layers.is_empty() || s.rules.iter().any(|r| r.at.as_ref().is_some_and(|a| a.layer.is_some()))) { layer_ranks(sheets) } else { FxMap::default() };
+        ix.has_layers = !ranks.is_empty();
+        // `margin`, `padding`, `gap` and `overflow` stay whole unless a
+        // sheet needs their longhands (see `shorthand::families`)
+        let split = crate::shorthand::families(sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.declarations));
         let rules = sheets.iter().enumerate().flat_map(|(s, sheet)| sheet.rules.iter().enumerate().map(move |(i, r)| ((s as u32, i as u32), r, sheet.scope)));
         for (origin, rule, scope) in rules {
             // rules for another mode are not indexed at all
             if rule.media.and_then(|m| m.mode).is_some_and(|wanted| !mode.fits(wanted)) {
                 continue;
             }
+            // nor are rules in an `@supports` block that does not hold
+            let at = rule.at.as_deref();
+            if at.and_then(|a| a.supports.as_ref()).is_some_and(|c| !c.eval(supports, &reads_selector)) {
+                continue;
+            }
+            let layer_rank = at.and_then(|a| a.layer.as_ref()).and_then(|l| ranks.get(&layer_key(l, origin.0 as usize))).copied().unwrap_or(NO_LAYER);
+            let container = at.and_then(|a| a.container.as_ref()).map(|q| {
+                let at = ix.containers.iter().position(|c| c == q).unwrap_or_else(|| {
+                    ix.containers.push(q.clone());
+                    ix.containers.len() - 1
+                });
+                at as u32
+            });
             let r = ix.rules.len() as u32;
+            let mut declarations = Vec::with_capacity(rule.declarations.len());
+            for d in &rule.declarations {
+                let whole = crate::shorthand::family_of(&d.name).is_none_or(|f| split & (1 << f) == 0);
+                // (a value that cannot be split stays: the property reports it)
+                if whole || crate::shorthand::expand_decl(d, &mut declarations) != crate::Expanded::Yes {
+                    declarations.push(d.clone());
+                }
+            }
             ix.rules.push(IndexedRule {
-                declarations: rule.declarations.clone(),
+                declarations,
                 media: rule.media,
                 has_important: rule.declarations.iter().any(|d| d.important),
                 origin,
                 scope,
+                container,
             });
             for sel in &rule.selectors {
                 let Some(last) = sel.parts.last() else { continue };
                 let e = ix.entries.len() as u32;
-                let bucket = if last.part.is_some() {
+                let bucket = if let Some(g) = last.generated {
+                    // found by the tag of the generated node
+                    ix.generated[g as usize].push(e);
+                    ix.by_tag.entry(g.tag().to_string()).or_default()
+                } else if last.part.is_some() {
                     &mut ix.parts
                 } else if let Some(id) = &last.id {
                     ix.by_id.entry(id.clone()).or_default()
@@ -104,11 +328,29 @@ impl Index {
                     &mut ix.universal
                 };
                 bucket.push(e);
-                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel) });
+                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel) });
+                ix.note_selector(sel);
                 ix.sets.add(sel);
             }
         }
         ix
+    }
+
+    /// Does the nearest container of `el` fit query number `c`?
+    fn container_fits<E: Element>(&self, c: u32, el: E) -> bool {
+        let q = &self.containers[c as usize];
+        el.container_size(q.name.as_deref()).is_some_and(|size| q.matches(size))
+    }
+
+    /// Which container queries a container with `names` and `size` fits.
+    pub(crate) fn container_state(&self, names: &str, size: (f32, f32)) -> u64 {
+        use std::hash::Hasher;
+        let mut h = rf_util::FastHasher::default();
+        for q in &self.containers {
+            let named = q.name.as_deref().is_none_or(|n| names.split_ascii_whitespace().any(|x| x == n));
+            h.write_u8((named && q.matches(size)) as u8);
+        }
+        h.finish()
     }
 
     /// Which `@media` rules hold for `viewport`, as one number. Two
@@ -133,6 +375,7 @@ impl Index {
             }
             let rule = &self.rules[entry.rule as usize];
             if rule.media.is_none_or(|m| m.matches(viewport))
+                && rule.container.is_none_or(|c| self.container_fits(c, el))
                 && (matches(&entry.selector, el, Some(rule.scope)) || (rule.scope == 0 && el.outer_rules() && matches(&entry.selector, el, None)))
             {
                 out.push((entry.key, entry.rule));
@@ -168,34 +411,38 @@ impl Index {
         parent_vars: &Vars,
         out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
     ) -> Option<Vars> {
-        let mut rules = Vec::new();
-        self.match_rules(el, viewport, None, &mut rules);
-        self.cascade_rules(&rules, inline, parent_vars, out)
+        let mut matched = Vec::with_capacity(16);
+        self.matching_into(el, viewport, None, &mut matched);
+        self.cascade_matched(&matched, inline, parent_vars, out)
     }
 
-    /// Step 1 of the cascade: the rules that match `el`, in cascade order
-    /// (lowest priority first), into `out` (cleared first). With `filter`
-    /// (the element's ancestors), selectors that need a name no ancestor
-    /// has are rejected without walking up the tree.
-    pub(crate) fn match_rules<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, out: &mut Vec<u32>) {
+    /// Steps 2 and 3 of the cascade for the rules `matched` (from
+    /// [`Index::matching_into`]): see [`Index::cascade_into`]. Two elements
+    /// with the same matched rules, inline declarations and parent
+    /// variables get the same result.
+    pub(crate) fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> Option<Vars> {
         out.clear();
-        out.extend(self.matching(el, viewport, filter).into_iter().map(|(_, r)| r));
-    }
 
-    /// Steps 2 and 3 of the cascade for rules found by `match_rules`: the
-    /// winning declarations go to `out` (cleared first).
-    pub(crate) fn cascade_rules<'a>(&'a self, rules: &[u32], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> Option<Vars> {
-        out.clear();
         // 2. Apply in increasing priority; later writes win.
         let mut props = PropMap::default();
-        for &r in rules {
+        for &(_, r) in matched {
             props.apply(&self.rules[r as usize].declarations, false);
         }
         props.apply(inline, false);
-        for &r in rules {
-            let rule = &self.rules[r as usize];
-            if rule.has_important {
-                props.apply(&rule.declarations, true);
+        if self.has_layers && matched.iter().any(|&(_, r)| self.rules[r as usize].has_important) {
+            // for `!important` the layers count the other way round: the
+            // first layer wins, and rules in no layer lose to all of them
+            let mut important: Vec<(u64, u32)> = matched.iter().map(|&(k, r)| (k ^ (NO_LAYER << LAYER_SHIFT), r)).collect();
+            important.sort_unstable();
+            for &(_, r) in &important {
+                props.apply(&self.rules[r as usize].declarations, true);
+            }
+        } else {
+            for &(_, r) in matched {
+                let rule = &self.rules[r as usize];
+                if rule.has_important {
+                    props.apply(&rule.declarations, true);
+                }
             }
         }
         props.apply(inline, true);
@@ -207,7 +454,11 @@ impl Index {
             if !has_var(value) {
                 out.push((name, std::borrow::Cow::Borrowed(value)));
             } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
-                out.push((name, std::borrow::Cow::Owned(v)));
+                // a longhand of a shorthand that waited for its variables
+                let v = if v.starts_with(crate::shorthand::PENDING) { crate::shorthand::resolve_pending(name, &v) } else { Some(v) };
+                if let Some(v) = v {
+                    out.push((name, std::borrow::Cow::Owned(v)));
+                }
             }
             // else: invalid at computed-value time; the property is dropped.
         }
@@ -224,39 +475,45 @@ impl Index {
     /// (sort key, rule index).
     fn matching<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>) -> Vec<(u64, u32)> {
         let mut matched: Vec<(u64, u32)> = Vec::with_capacity(16);
+        self.matching_into(el, viewport, filter, &mut matched);
+        matched
+    }
+
+    /// [`Index::matching`] into `matched` (cleared first).
+    pub(crate) fn matching_into<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
+        matched.clear();
         if let Some(id) = el.id()
             && let Some(list) = self.by_id.get(id)
         {
-            self.collect(el, viewport, filter, list, &mut matched);
+            self.collect(el, viewport, filter, list, matched);
         }
         if !self.by_class.is_empty() {
             match el.attr("class") {
                 Some(classes) => {
                     for class in classes.split_ascii_whitespace() {
                         if let Some(list) = self.by_class.get(class) {
-                            self.collect(el, viewport, filter, list, &mut matched);
+                            self.collect(el, viewport, filter, list, matched);
                         }
                     }
                 }
                 None => {
                     for (class, list) in &self.by_class {
                         if el.has_class(class) {
-                            self.collect(el, viewport, filter, list, &mut matched);
+                            self.collect(el, viewport, filter, list, matched);
                         }
                     }
                 }
             }
         }
         if let Some(list) = self.by_tag.get(el.tag()) {
-            self.collect(el, viewport, filter, list, &mut matched);
+            self.collect(el, viewport, filter, list, matched);
         }
-        self.collect(el, viewport, filter, &self.universal, &mut matched);
+        self.collect(el, viewport, filter, &self.universal, matched);
         if !self.parts.is_empty() && el.attr("part").is_some() {
-            self.collect(el, viewport, filter, &self.parts, &mut matched);
+            self.collect(el, viewport, filter, &self.parts, matched);
         }
         matched.sort_unstable();
         matched.dedup(); // a class listed twice finds its rules twice
-        matched
     }
 }
 
@@ -287,7 +544,7 @@ const MAX_VALUE_LEN: usize = 64 * 1024;
 /// Deepest nesting of `var()` fallbacks we follow.
 const MAX_DEPTH: u32 = 64;
 
-fn has_var(v: &str) -> bool {
+pub(crate) fn has_var(v: &str) -> bool {
     find_var(v, 0).is_some()
 }
 

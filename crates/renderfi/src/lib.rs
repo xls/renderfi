@@ -28,6 +28,8 @@ mod textfield;
 mod richtext;
 mod sandbox;
 mod frame;
+mod generated;
+mod html;
 mod input;
 mod inspect;
 mod lang;
@@ -109,6 +111,8 @@ pub struct Ui {
     style_index: Option<rf_markup::StyleIndex>,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
+    /// `@property` rules of all stylesheets.
+    registered: frame::Registered,
     /// Language tables and the active one (lang.rs).
     languages: lang::Languages,
     input: input::InputState,
@@ -141,6 +145,10 @@ pub struct Ui {
     components: component::Components,
     /// Documents that are not trusted and their policies (sandbox.rs).
     sandbox: sandbox::Sandbox,
+    /// The HTML preset, when it is on (html.rs).
+    html: Option<Box<html::Html>>,
+    /// The nodes `::before` and `::after` rules made (generated.rs).
+    generated: generated::GeneratedNodes,
 }
 
 impl Ui {
@@ -161,6 +169,7 @@ impl Ui {
             sheets: Vec::new(),
             style_index: None,
             keyframes: HashMap::new(),
+            registered: frame::Registered::default(),
             languages: lang::Languages::default(),
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
@@ -180,6 +189,8 @@ impl Ui {
             tools: Default::default(),
             components: Default::default(),
             sandbox: Default::default(),
+            html: None,
+            generated: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -296,9 +307,51 @@ impl Ui {
                 continue;
             }
             let (k, v) = decl.split_once(':').ok_or(Error::InvalidArgument("expected `name: value`"))?;
-            self.ctx.set(node, k.trim(), v.trim())?;
+            self.set_declaration(node, k.trim(), v.trim())?;
         }
         Ok(())
+    }
+
+    /// Set one CSS declaration on the node, the way a stylesheet reads it:
+    /// a property, or one of the web's shorthands (`flex: 1`, `margin: 0
+    /// auto`, `inset: 0`), which sets its longhands.
+    pub fn set_declaration(&mut self, node: NodeId, k: &str, v: &str) -> Result<(), Error> {
+        match self.ctx.set(node, k, v) {
+            // the last one wins: a shorthand takes its sides back
+            Ok(()) => {
+                let sides: &[Atom] = match k {
+                    "margin" => &[atoms::MARGIN_TOP, atoms::MARGIN_RIGHT, atoms::MARGIN_BOTTOM, atoms::MARGIN_LEFT],
+                    "padding" => &[atoms::PADDING_TOP, atoms::PADDING_RIGHT, atoms::PADDING_BOTTOM, atoms::PADDING_LEFT],
+                    "gap" => &[atoms::ROW_GAP, atoms::COLUMN_GAP],
+                    "overflow" => &[atoms::OVERFLOW_X, atoms::OVERFLOW_Y],
+                    _ => &[],
+                };
+                for &side in sides {
+                    if self.ctx.get_set(node, side).is_some() {
+                        self.ctx.set(node, side, Value::Null)?;
+                    }
+                }
+                Ok(())
+            }
+            // the web's shorthands (`flex: 1`, `margin: 0 auto`) and
+            // value names (`font-weight: 600`): their longhands
+            Err(e) => {
+                let mut result = Ok(());
+                let mut any = false;
+                // initial, unset and revert take the node's own value away
+                // (inherit needs a stylesheet rule)
+                if ["initial", "unset", "revert"].iter().any(|w| v.eq_ignore_ascii_case(w)) && !matches!(e, Error::UnknownProperty) {
+                    return self.ctx.set(node, k, Value::Null);
+                }
+                let expanded = rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |name, value| {
+                    any = true;
+                    if result.is_ok() {
+                        result = self.ctx.set(node, name, value);
+                    }
+                });
+                if expanded == rf_markup::Expanded::Yes && any { result } else { Err(e) }
+            }
+        }
     }
 
     /// Make `child` the last child of `parent`. The child of a component
@@ -451,15 +504,44 @@ impl Ui {
         let is_doc = |s: &&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
         self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
         // properties the selectors read: a change of one restyles the subtree
-        let attrs = sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors).flat_map(|s| &s.parts).flat_map(|c| &c.attrs);
-        let mut props: Vec<Atom> = attrs.map(|a| match a {
-            rf_markup::AttrMatch::Exists(name) | rf_markup::AttrMatch::Equals(name, _) => self.ctx.intern(name),
-        }).collect();
+        // (also the ones inside :not(), :is(), :has() ...)
+        let mut props: Vec<Atom> = Vec::new();
+        for selector in sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors) {
+            selector.visit(&mut |c| props.extend(c.attrs.iter().map(|a| self.ctx.intern(a.name()))));
+        }
+        // `@supports (name: value)`: a property some node type has, with
+        // a value it takes; or a shorthand whose longhands all do
+        let ctx = &self.ctx;
+        let takes = |name: &str, value: &str| {
+            let wide = ["inherit", "initial", "unset", "revert"].iter().any(|k| value.eq_ignore_ascii_case(k));
+            ((wide || value.contains("var(")) && ctx.lookup_atom(name).is_some()) || ctx.accepts(name, value)
+        };
+        let supports = |name: &str, value: &str| {
+            let (mut any, mut all) = (false, true);
+            takes(name, value)
+                || (rf_markup::expand_shorthand(name, value, &mut |n, v| {
+                    any = true;
+                    all &= takes(n, &v);
+                }) == rf_markup::Expanded::Yes
+                    && any
+                    && all)
+        };
+        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports));
+        // (what the frame kept by rule number is for the old index)
+        self.frame.new_style_index();
+        // (a new sheet may be the first that uses :focus-within)
+        self.sync_focus_within();
+        // :placeholder-shown reads the text of a field
+        if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder) {
+            props.push(atoms::TEXT);
+        }
+        // ::before and ::after: the attributes their content reads (generated.rs)
+        self.generated_setup(&mut props);
         props.sort_unstable();
         props.dedup();
         self.ctx.set_selector_props(props);
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_mode(&sheets, self.ctx.mode()));
     }
 
     // ---- vector images ----------------------------------------------------
@@ -544,6 +626,7 @@ impl Ui {
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
+            registered: &self.registered,
             index: self.style_index.as_ref(),
             states: &self.input.states,
             language: self.languages.active_table(),
@@ -570,6 +653,16 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        // the HTML preset: list items have their markers (html.rs)
+        if self.html.is_some() && self.html_sync(&stats) {
+            return self.update(width, height);
+        }
+        // ::before and ::after: the styled nodes have their generated children (generated.rs)
+        if self.frame.keep_styled && self.sync_generated() && self.generated.depth < generated::PASSES {
+            self.generated.depth += 1;
+            return self.update(width, height);
+        }
+        self.generated.depth = 0;
         self.edit_autoscroll();
         self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
         self.input.focus_seen = self.input.focused;
@@ -844,6 +937,10 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod html_tests;
+#[cfg(test)]
+mod web_tests;
 #[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]

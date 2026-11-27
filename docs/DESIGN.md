@@ -967,8 +967,188 @@ without old quirks such as floats or table layout.
 - **Also now:** `direction`, `unicode-bidi`, `text-align: start | end |
   left | right`, the `dir` attribute and the four `-inline-start` /
   `-inline-end` margins and paddings (§2.5, §5.4).
-- **Planned:** CSS Nesting; units `em`, `rem`, `vw`, `vh`; per-side borders.
-- **Deviation:** border-box sizing everywhere (§2.5).
+- **Planned:** CSS Nesting; per-side borders (the effects work).
+- **Deviation:** border-box sizing by default (§2.5); `box-sizing:
+  content-box` asks for the web's default.
+
+#### 2.6.1 The web layer (2026-11-27)
+
+The goal: a web developer writes the CSS and HTML they know and it works.
+The user's decision on scope: "as close to HTML as we can, without old
+legacy stuff like tables". So there is no table layout and there are no
+floats; Grid and Flex do that work. The guide lists what is left
+(css.md, "What is not supported") and has a porting page.
+
+Rules for the whole layer: a feature costs nothing in a document that
+does not use it, and every layout feature is in the random differential
+tests (incremental equals a full update, bit for bit) of rf-layout and
+renderfi.
+
+- **Units and math.** `em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, `ch`, `ex`
+  (`ch` and `ex` are half an em), `calc()` over all of them, `min()`,
+  `max()`, `clamp()`.
+  - A length keeps its unit as a value (`LengthUnit`). It becomes px when
+    the style is computed (`Length::resolve` with a `LenEnv`: the font
+    size, the root font size, the window). Layout sees px and percent only.
+  - The font size and the text color are applied first, so `em` and
+    `currentColor` in the other values read them.
+  - Math that needs more than "percent plus px" (`min(100%, 40rem)`) is an
+    entry in a table for the whole program; the length holds its number,
+    so `Length` and `Dimension` stay small and `Copy`
+    (`LengthUnit::Expr`, `Dimension::Expr`). Layout works it out where it
+    resolves the dimension. The tables only grow, by one entry per
+    different expression.
+  - The frame notes which kinds of units styles used. A window resize
+    restyles every node only when a viewport unit is in use; without one
+    it restyles the root, as before.
+  - Number properties (`font-size`, `gap`, `border-width` ...) take
+    lengths too; a percentage is a share for `opacity`, `font-size` and
+    `line-height`. `line-height: 20px` is 20 px.
+- **Colors.** All CSS names, `hsl()`, `hwb()`, `color-mix(in srgb)`,
+  `currentColor` (kept as a keyword until the style is computed).
+- **Shorthands** are split into longhands when a sheet is parsed
+  (`rf-markup/src/shorthand.rs`), so the cascade is right per longhand.
+  - `margin`, `padding`, `gap` and `overflow` were properties before and
+    stay properties (code sets them). The rule index splits them only when
+    some sheet declares one of their longhands; a sheet without longhands
+    pays nothing. A value the property cannot hold (`margin: 0 auto`) is
+    split when the frame converts it.
+  - A shorthand with `var()` cannot be split early: each longhand holds
+    the whole shorthand and is split after the substitution.
+- **Selectors.** `+`, `~`, `:not()`, `:is()`, `:where()`, `:has()`,
+  the `:nth-*` family, `:only-child`, `:empty`, attribute operators,
+  `:focus-within`, `:focus-visible`, `:placeholder-shown`.
+  - Some selectors make a change in one node matter outside its subtree.
+    The index records which kinds exist (`StyleIndex::reach`); the frame
+    widens a restyle only then: the later siblings for `+` and `~`, all
+    siblings for `:nth-child(of S)`, and for `:has()` every ancestor that
+    fits the compound the `:has()` is written on, with its subtree.
+  - `:has()` is the costly one: write it on a narrow compound
+    (`.card:has(...)`, not `*:has(...)`).
+- **`::before` and `::after`** are real child nodes (`pseudo-before`,
+  `pseudo-after`), made after the style pass for the nodes that were
+  styled, and only when a sheet has such a rule. They get their style
+  through the normal cascade (the rule matches the generated node under
+  its host). Selectors do not count them. Creation order is by node id, so
+  an incremental and a full update make the same nodes.
+- **Stacking.** `z-index` makes layers inside a stacking context:
+  negatives, then tree order, then 0 and sticky, then positives. Hit tests
+  walk the same order backwards. With no z-index, fixed or sticky node the
+  paint and hit walks are the plain tree walk they were. Differences from
+  CSS: `z-index` works on every node, and a positioned node without one
+  stays in tree order.
+- **`position: fixed`** is placed against the root's space and drawn from
+  the window's corner, outside its ancestors' clips and scroll offsets.
+  **`position: sticky`** stays in the flow and is shifted only when drawn,
+  so scrolling lays out nothing.
+- **`visibility`**, `overflow: auto` (the same as `scroll`: bars show only
+  when needed) and `clip` (the same as `hidden`). A box has one overflow
+  mode: the stronger of `overflow-x` and `overflow-y`.
+- **Flex and sizes.** `order` (layout order only; paint, hits and Tab stay
+  in tree order), `align-items: baseline` (`LayoutTree::baseline`),
+  `wrap-reverse`, `aspect-ratio`, `box-sizing`, and `min-content`,
+  `max-content`, `fit-content` for `width`, `height` and `flex-basis`. A
+  result that was asked with a baseline, or of a box sized by its content,
+  never counts as a fixed relayout boundary.
+- **Columns.** `column-count`, `column-width`, `column-span: all`,
+  `column-fill`, `column-rule`. A break comes only between two children:
+  every child keeps one real rect, which painting, hit tests, carets and
+  selection need. A run of paragraphs flows; one long text node does not.
+  Text that breaks inside a node needs a fragment list per text node and
+  is left for later.
+- **Text.** `text-decoration` (drawn per line and per piece, from the
+  font's own metrics), `text-overflow: ellipsis`, `text-transform`,
+  `white-space: pre-wrap | pre-line | break-spaces`, `word-break`,
+  `overflow-wrap`, `text-indent`, `vertical-align` (`sub`, `super`,
+  lengths), `font-variant-numeric: tabular-nums` (digits get the width of
+  the widest digit; the font's `tnum` glyphs are not used yet).
+  `TextStyle` is copied and compared for every node, so the rare values
+  (indent, decoration color and thickness) sit in a shared table behind a
+  `u16` (`TextStyle::rare()`).
+- **Cascade.** `@layer` is part of the rule sort key, so it costs nothing
+  when rules are matched. `@supports` is answered once, when the sheets
+  are indexed. `inherit` copies the parent's computed value for the text
+  properties and re-applies the parent's declared value for the rest;
+  `initial` is the default of the base type `node`; `revert` is the node
+  type's own default. `@property` gives a variable an initial value and
+  `inherits`; it does not animate yet.
+- **`@container`.** A style now depends on a layout result. The scheme:
+  styles use the container sizes of the last layout; after layout, a
+  container whose size changes what a query says marks the nodes inside,
+  and style and layout run again in the same update, at most 8 rounds. A
+  full update iterates the same way, so it reaches the same result. A
+  container has size containment in layout (`Style::contain`): its size
+  never depends on the styles inside it, which is what makes the loop end.
+  A resize that crosses no threshold costs nothing extra.
+- **The HTML preset** (`<link rel="preset" href="html">` or
+  `Ui::use_html_preset`, `renderfi/src/html.rs`): the HTML element names
+  as derived types with a user-agent sheet in its own `@layer`, so every
+  app rule wins. Without the preset nothing is registered.
+  - Inline content is sorted out when markup is loaded: text and inline
+    elements written straight in a block become one `text` node; a block
+    between them splits it. Nested spans are made flat.
+  - `table` elements are on Grid: each `tr` is a grid row and `colspan` is
+    a grid span. `rowspan` needs `display: contents` and is not done.
+  - List markers are real children (`li-marker`).
+  - No root font size or colors are set: the page takes the app's theme.
+
+Three things keep the style pass cheap with all of this in it:
+
+- **Shared cascade results.** Nodes of one type that match the same rules
+  under the same variables get the same values. The frame finds the
+  matching rules of a node (`StyleIndex::matching_into`), and looks the
+  list up before it sorts declarations, replaces `var()` and converts
+  values (`StyleIndex::cascade_matched`). A toolbar of buttons or the
+  rows of a list do that work once. Nodes with their own variables then
+  share one variable map, so their children share results too. A value
+  read from a node above (`inherit` on a property that is re-read) is
+  never shared. The table is emptied when the style index is made again.
+- **Name lists are kept.** Selector matching needs the names of types
+  and atoms by number. They were collected again for every update and
+  every state change (about 3 us each, more than a hover costs); now
+  they are made again only when a type or an atom is new.
+- **One pass for the properties every node is asked for** (`transition`,
+  `animation`, `cursor`, `inert`, `pointer-events`, `disabled`, `modal`):
+  one walk over the sheet's values and the node's own, and the type's
+  defaults kept per type.
+
+Measured (release; `before` is the commit before the web layer, built as
+a second binary; old and new binaries run in turns, best of 5 to 8
+rounds each; the machine was loaded by other builds, so about 3% is
+noise):
+
+| Step | Before the web layer | After |
+|---|---|---|
+| Modeler: everything again | 1.338 ms | 1.319 ms |
+| of which cascade and styles / flex / text | 1008 / 186 / 122 us | 975 / 191 / 131 us |
+| Modeler: window one pixel wider | 47.6 us | 37.3 us |
+| Modeler: hover move, with display list | 12.8 us | 7.8 us |
+| Modeler: click | 104.8 us | 71.8 us |
+| Timeline: hover over keys (whole step) | 63 us | 48 us |
+| Timeline: scrub the playhead (layout / display list / step) | 77 / 57 / 197 us | 74 / 54 / 191 us |
+| Timeline: pan | 53 / 62 / 165 us | 48 / 60 / 157 us |
+| Timeline: zoom | 148 / 62 / 262 us | 142 / 60 / 258 us |
+| Timeline: drag a key | 7 / 61 / 124 us | 3 / 60 / 120 us |
+| Terminal, full lines: flex / text / display list | 333 / 21 / 75 us | 325 / 20 / 80 us |
+| Terminal, typing: UI CPU | 365 us | 339 us |
+| Tree view: wheel step | 63.9 us | 52.2 us |
+| Tree view: click on a plain box | 21.7 us | 8.3 us |
+| Tree view: click to select | 68.2 us | 40.3 us |
+| Tree view: key down/up | 49.4 us | 41.8 us |
+
+What is still slower than before the web layer:
+
+- Flex and text inside a full restyle: about 3% and 7% (5 and 9 us of
+  1.3 ms). The cause was not found; the style part more than pays for it.
+- The terminal with 50 color runs per row (3201 nodes, every row new in
+  every frame): in the bench, where a CPU render of the whole window
+  runs between two frames, text is about 14% and the display list about
+  20% slower (238 to 272 us, 341 to 414 us). In a long run of the same
+  frames without the render in between they are 3.7% and 2% slower
+  (187 to 194 us, 228 to 233 us). So the cost shows when the caches are
+  cold: a node's layout record grew (the computed style from 536 to 584
+  bytes, the whole record from 728 to 792). Making the record smaller
+  is the open work.
 
 ### 2.7 The timeline (rf-timeline)
 

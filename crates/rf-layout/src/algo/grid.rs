@@ -469,7 +469,15 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let gt = style.grid();
         let explicit = [gt.columns.len(), gt.rows.len()];
         let mut items = Vec::with_capacity(self.tree.child_count(node));
-        let (abs, hidden) = self.split(node, |c, cs| items.push(GridItem::new(c, cs, style, f.pct.width, explicit)));
+        let mut ordered = false;
+        let (abs, hidden) = self.split(node, |c, cs| {
+            ordered |= cs.order != 0;
+            items.push(GridItem::new(c, cs, style, f.pct.width, explicit));
+        });
+        if ordered {
+            let tree = self.tree;
+            items.sort_by_key(|it: &GridItem<T::NodeId>| tree.style(it.node).order); // (stable)
+        }
         let (count, off) = place_items(&mut items, explicit, gt.auto_flow);
         let mut g = Grid {
             tracks: [make_tracks(&gt.columns, &gt.auto_columns, off[0], count[0], f.pct.width), make_tracks(&gt.rows, &gt.auto_rows, off[1], count[1], f.pct.height)],
@@ -820,7 +828,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             return v;
         }
         let (auto_s, auto_e) = it.auto_margins(a);
-        if it.align[a] == AlignItems::Stretch && !auto_s && !auto_e {
+        // (a size taken from the content is a size: no stretching)
+        if it.align[a] == AlignItems::Stretch && !auto_s && !auto_e && !ax(cs.size, a).is_intrinsic() {
             return clamp(it.area[a] - it.msum[a], ax(s.min, a), ax(s.max, a)).max(ax(it.pb, a));
         }
         let inp = if a == 0 {

@@ -71,6 +71,8 @@ fn slow_match(sel: &Selector, idx: usize, tree: &Tree, el: usize) -> bool {
             }
             false
         }
+        // (the test makes selectors with spaces and '>' only)
+        Combinator::NextSibling | Combinator::SubsequentSibling => false,
     }
 }
 

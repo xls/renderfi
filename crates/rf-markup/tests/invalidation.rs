@@ -150,21 +150,21 @@ fn the_filter_rejects_only_selectors_no_ancestor_can_match() {
     f.push(t.el(main));
     assert_eq!(f.depth(), 2);
     let (mut with, mut without) = (Vec::new(), Vec::new());
-    ix.match_rules(t.el(title), (800.0, 600.0), Some(&f), &mut with);
-    ix.match_rules(t.el(title), (800.0, 600.0), None, &mut without);
+    ix.matching_into(t.el(title), (800.0, 600.0), Some(&f), &mut with);
+    ix.matching_into(t.el(title), (800.0, 600.0), None, &mut without);
     assert_eq!(with, without);
     assert_eq!(with.len(), 4, "all but `.side .title`");
     // with no ancestors pushed, only `.title` can be there
     f.clear();
-    ix.match_rules(t.el(title), (800.0, 600.0), Some(&f), &mut with);
+    ix.matching_into(t.el(title), (800.0, 600.0), Some(&f), &mut with);
     assert_eq!(with.len(), 1);
     // an element whose classes are not listed: nothing is rejected below it
     let mut blind = Tree { expose_class_attr: false, ..Tree::new() };
     let r = blind.add(None, "window", None, "side");
     let x = blind.add(Some(r), "text", None, "title");
     f.push(blind.el(r));
-    ix.match_rules(blind.el(x), (800.0, 600.0), Some(&f), &mut with);
-    ix.match_rules(blind.el(x), (800.0, 600.0), None, &mut without);
+    ix.matching_into(blind.el(x), (800.0, 600.0), Some(&f), &mut with);
+    ix.matching_into(blind.el(x), (800.0, 600.0), None, &mut without);
     assert_eq!(with, without);
     f.pop();
     assert_eq!(f.depth(), 0);
@@ -212,8 +212,8 @@ fn the_filter_never_changes_what_matches() {
         let mut f = AncestorFilter::new();
         fn walk(t: &Tree, ix: &StyleIndex, f: &mut AncestorFilter, n: usize) {
             let (mut with, mut without) = (Vec::new(), Vec::new());
-            ix.match_rules(t.el(n), (800.0, 600.0), Some(f), &mut with);
-            ix.match_rules(t.el(n), (800.0, 600.0), None, &mut without);
+            ix.matching_into(t.el(n), (800.0, 600.0), Some(f), &mut with);
+            ix.matching_into(t.el(n), (800.0, 600.0), None, &mut without);
             assert_eq!(with, without);
             f.push(t.el(n));
             for &c in &t.nodes[n].children {

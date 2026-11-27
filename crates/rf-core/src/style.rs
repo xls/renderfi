@@ -6,6 +6,7 @@ use crate::builtin::atoms as a;
 use crate::context::Context;
 use crate::tree::NodeId;
 use crate::types::TypeInfo;
+use crate::math::LenEnv;
 use crate::value::{Length, LengthUnit, Value};
 use rf_layout as L;
 
@@ -51,14 +52,36 @@ impl Default for FontFamily {
     }
 }
 
-/// `vertical-align`: where a box inside a text node sits on its line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+/// `vertical-align`: where a box or a span inside a text node sits on its line.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum VerticalAlign {
     #[default]
     Baseline,
     Middle,
     Top,
     Bottom,
+    Sub,
+    Super,
+    TextTop,
+    TextBottom,
+    /// Raised by this many px (negative: lowered).
+    Raise(f32),
+    /// Raised by this percentage of the line height.
+    RaisePercent(f32),
+}
+
+impl VerticalAlign {
+    /// Px above the baseline for text of `font_size` (`sub`, `super`, a
+    /// length, a percentage of the line height); 0 for the other values.
+    pub fn raise(self, font_size: f32, line_height: f32) -> f32 {
+        match self {
+            VerticalAlign::Sub => -font_size / 5.0,
+            VerticalAlign::Super => font_size / 3.0,
+            VerticalAlign::Raise(px) => px,
+            VerticalAlign::RaisePercent(p) => font_size * line_height * p / 100.0,
+            _ => 0.0,
+        }
+    }
 }
 
 /// `font-smooth`: how text edges are smoothed.
@@ -105,9 +128,35 @@ pub struct TextStyle {
     pub bidi: UnicodeBidi,
     /// white-space: nowrap or pre (one line per hard line break)
     pub nowrap: bool,
+    /// visibility: hidden or collapse (kept here because it is inherited
+    /// like the text properties): the node has its box but draws nothing.
+    pub hidden: bool,
     pub smooth: FontSmooth,
     pub rendering: TextRendering,
+    /// The rarer text properties, packed: see the constants of [`TextStyle`].
+    pub bits: u16,
+    /// `vertical-align` of a span as px above the baseline. Not inherited.
+    pub rise: f32,
+    /// The text values few nodes set ([`TextRare`]), as a number in a
+    /// table shared by the program; 0: none is set. Read with
+    /// [`TextStyle::rare`]. This keeps the style small: it is copied and
+    /// compared for every node.
+    pub rare: u16,
 }
+
+/// The text values few nodes set (see [`TextStyle::rare`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextRare {
+    /// `text-indent`: px, or a percentage with [`TextStyle::INDENT_PERCENT`].
+    pub indent: f32,
+    /// `text-decoration-color`; alpha 0 means the text color.
+    pub decoration_color: u32,
+    /// `text-decoration-thickness` in px; 0 means auto.
+    pub decoration_thickness: f32,
+}
+
+/// Every different [`TextRare`] in use (a handful per app).
+static RARE: std::sync::RwLock<Vec<TextRare>> = std::sync::RwLock::new(Vec::new());
 
 /// One CSS box shadow.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -439,6 +488,20 @@ pub struct ComputedStyle {
     pub text: TextStyle,
     pub vertical_align: VerticalAlign,
     pub scroll: ScrollStyle,
+    /// `z-index`; `None` is auto.
+    pub z_index: Option<i32>,
+    /// `position: sticky` (in `layout` it is a relative node).
+    pub sticky: bool,
+    /// The line between the columns of a box with columns (`column-rule`).
+    pub column_rule: Option<Box<ColumnRule>>,
+}
+
+/// `column-rule`: the line drawn in the middle of the gap between two columns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColumnRule {
+    pub width: f32,
+    /// Straight alpha 0xAARRGGBB.
+    pub color: u32,
 }
 
 /// The scrolling properties of a node: scroll snapping, `overscroll-behavior`
@@ -524,20 +587,35 @@ pub enum Overscroll {
     None,
 }
 
-fn len(v: Value) -> L::Dimension {
+fn len(v: &Value, env: &LenEnv) -> L::Dimension {
     match v {
-        Value::Length(l) => dimension(l),
+        Value::Length(l) => l.resolve(env),
         _ => L::Dimension::Auto,
     }
 }
 
-/// A reflected length as a layout dimension.
+/// A reflected length as a layout dimension. Units that depend on the font
+/// or the window are measured with the defaults (see [`Length::resolve`]
+/// for the real thing).
 pub fn dimension(l: Length) -> L::Dimension {
-    match l.unit {
-        LengthUnit::Px => L::Dimension::Px(l.value),
-        LengthUnit::Percent => L::Dimension::Percent(l.value),
-        LengthUnit::Calc => L::Dimension::Calc(l.value, l.offset),
-        LengthUnit::Auto => L::Dimension::Auto,
+    l.resolve(&LenEnv::default())
+}
+
+/// A number property: a plain number, or a length without a percentage
+/// (`2em`, `calc(1rem + 2px)`) in px.
+fn num(v: &Value, env: &LenEnv) -> Option<f32> {
+    match v {
+        Value::Length(l) => l.resolve_px(env),
+        v => v.as_f32(),
+    }
+}
+
+/// A number property where a percentage means that share of `whole`
+/// (`opacity: 50%`, `font-size: 120%`).
+fn num_or_percent(v: &Value, env: &LenEnv, whole: f32) -> Option<f32> {
+    match v {
+        Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => Some(whole * value / 100.0),
+        v => num(v, env),
     }
 }
 
@@ -545,9 +623,11 @@ fn f(v: Value, d: f32) -> f32 {
     v.as_f32().unwrap_or(d)
 }
 
-fn color(v: Value) -> u32 {
+/// A color value; `currentColor` is the text color `current`.
+fn color(v: &Value, current: u32) -> u32 {
     match v {
-        Value::Color(c) => c,
+        Value::Color(c) => *c,
+        Value::Atom(a::CURRENTCOLOR) => current,
         _ => 0,
     }
 }
@@ -578,6 +658,21 @@ pub fn transform_origin(value: Option<Value>, warnings: &mut Vec<String>) -> Tra
     parsed(value, TransformOrigin::parse, warnings)
 }
 
+fn overflow(x: Atom) -> L::Overflow {
+    match x {
+        // (clip: like hidden, which nothing scrolls here; auto: like
+        // scroll, whose bar shows only when there is more than fits)
+        a::HIDDEN | a::CLIP => L::Overflow::Hidden,
+        a::SCROLL | a::AUTO => L::Overflow::Scroll,
+        _ => L::Overflow::Visible,
+    }
+}
+
+/// A padding: `auto` is no padding.
+fn no_auto(d: L::Dimension) -> L::Dimension {
+    if d == L::Dimension::Auto { L::Dimension::Px(0.0) } else { d }
+}
+
 fn atom(v: Value) -> crate::atom::Atom {
     match v {
         Value::Atom(x) => x,
@@ -598,14 +693,86 @@ impl TextStyle {
         rtl: false,
         bidi: UnicodeBidi::Normal,
         nowrap: false,
+        hidden: false,
         smooth: FontSmooth::Auto,
         rendering: TextRendering::Auto,
+        bits: 0,
+        rise: 0.0,
+        rare: 0,
     };
+
+    // `bits`:
+    /// text-decoration-line (three bits).
+    pub const UNDERLINE: u16 = 1;
+    pub const OVERLINE: u16 = 2;
+    pub const LINE_THROUGH: u16 = 4;
+    pub const DECORATION: u16 = 7;
+    /// text-decoration-style, in the three bits from [`TextStyle::DECORATION_STYLE_SHIFT`]:
+    /// 0 solid, 1 double, 2 dotted, 3 dashed, 4 wavy.
+    pub const DECORATION_STYLE_SHIFT: u16 = 3;
+    /// text-transform, in the two bits from [`TextStyle::TRANSFORM_SHIFT`]:
+    /// 0 none, 1 uppercase, 2 lowercase, 3 capitalize.
+    pub const TRANSFORM_SHIFT: u16 = 6;
+    pub const TRANSFORM: u16 = 3 << 6;
+    /// word-break: break-all.
+    pub const BREAK_ALL: u16 = 1 << 8;
+    /// word-break: keep-all.
+    pub const KEEP_ALL: u16 = 1 << 9;
+    /// overflow-wrap: normal (a word that is too wide is not cut).
+    pub const KEEP_WORDS: u16 = 1 << 10;
+    /// white-space: break-spaces.
+    pub const BREAK_SPACES: u16 = 1 << 11;
+    /// font-variant-numeric: tabular-nums.
+    pub const TABULAR: u16 = 1 << 12;
+    /// text-overflow: ellipsis. Not inherited.
+    pub const ELLIPSIS: u16 = 1 << 13;
+    /// `indent` is a percentage of the text's width.
+    pub const INDENT_PERCENT: u16 = 1 << 14;
+    /// The bits that change how text is laid out (the others only how it is drawn).
+    pub const LAYOUT_BITS: u16 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT;
+
+    /// text-decoration-style as its number (see [`TextStyle::DECORATION_STYLE_SHIFT`]).
+    pub fn decoration_style(&self) -> u16 {
+        (self.bits >> Self::DECORATION_STYLE_SHIFT) & 7
+    }
+
+    fn set_bits(&mut self, mask: u16, value: u16) {
+        self.bits = (self.bits & !mask) | (value & mask);
+    }
+
+    /// The indent and the decoration color and thickness.
+    pub fn rare(&self) -> TextRare {
+        if self.rare == 0 {
+            return TextRare::default();
+        }
+        let table = RARE.read().unwrap_or_else(|p| p.into_inner());
+        table.get(self.rare as usize - 1).copied().unwrap_or_default()
+    }
+
+    /// Change the rare values. (More than 65535 different sets: the new
+    /// one is dropped.)
+    fn set_rare(&mut self, change: impl FnOnce(&mut TextRare)) {
+        let mut r = self.rare();
+        change(&mut r);
+        self.rare = if r == TextRare::default() {
+            0
+        } else {
+            let mut table = RARE.write().unwrap_or_else(|p| p.into_inner());
+            match table.iter().position(|x| *x == r) {
+                Some(i) => i as u16 + 1,
+                None if table.len() < u16::MAX as usize => {
+                    table.push(r);
+                    table.len() as u16
+                }
+                None => 0,
+            }
+        };
+    }
 }
 
 /// Compute the style of `node` given its parent's text style.
 pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> ComputedStyle {
-    compute_layered(ctx, node, parent_text, &[], &mut Vec::new())
+    compute_layered(ctx, node, parent_text, &[], &LenEnv::default(), &mut Vec::new())
 }
 
 /// Like [`compute`], with a stylesheet layer. A value comes from, in order:
@@ -615,10 +782,16 @@ pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> Computed
 /// Values that cannot be used (an unsupported `transform`) are skipped and
 /// reported in `warnings`.
 ///
+/// `env` says what `rem` and the viewport units measure (its `em` is not
+/// read: `em` is the font size of the parent for `font-size`, of the node
+/// for the rest). A `rem` that is not a number means "this node is the
+/// root": `rem` is then its own font size. What was used is noted in
+/// `env.used`.
+///
 /// The work follows what is declared: the style starts as the type's
 /// defaults (made once per type, see [`StyleBase`]) and only the values of
 /// the sheet and of the node are applied on top.
-pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], warnings: &mut Vec<String>) -> ComputedStyle {
+pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], env: &LenEnv, warnings: &mut Vec<String>) -> ComputedStyle {
     let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
     let mut late = Late::default();
     let mut cs = match base {
@@ -629,17 +802,66 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
         None => blank(*parent_text),
     };
     cs.text.bidi = UnicodeBidi::Normal;
+    cs.text.bits &= !TextStyle::ELLIPSIS;
+    cs.text.rise = 0.0;
     // A type that overrides an inherited property's default (like `b` for
     // font-weight) uses that default instead of the parent's value, the way a
     // browser's built-in stylesheet does.
     let inherited = base.map_or(&[][..], |b| &b.text);
     let own = ctx.node(node).map_or(&[][..], |n| &n.props);
     // later values win: type defaults, then the sheet, then the node
-    for (name, value) in inherited.iter().chain(sheet).chain(own) {
-        apply(ctx, &mut cs, &mut late, *name, value);
+    let all = || inherited.iter().chain(sheet).chain(own);
+    // The font size and the text color first: `em` lengths and
+    // `currentColor` in the other values read them.
+    let is_root = env.rem.is_nan();
+    let mut local = LenEnv::new(parent_text.font_size, if is_root { TextStyle::ROOT.font_size } else { env.rem }, env.viewport);
+    // (a value of `Null` in the sheet is CSS `inherit` for a text property)
+    for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR)) {
+        match value {
+            Value::Null => inherit_text(&mut cs.text, parent_text, *name),
+            _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
+        }
     }
+    local.em = cs.text.font_size;
+    if is_root {
+        local.rem = cs.text.font_size;
+    }
+    for (name, value) in all().filter(|(name, _)| !matches!(*name, a::FONT_SIZE | a::COLOR)) {
+        match value {
+            Value::Null => inherit_text(&mut cs.text, parent_text, *name),
+            _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
+        }
+    }
+    env.used.set(env.used.get() | local.used.get());
     finish(&mut cs, late, warnings);
     cs
+}
+
+/// The text properties CSS `inherit` copies from the parent's computed
+/// style ([`inherits_computed`]).
+const INHERIT_COMPUTED: [Atom; 9] = [a::COLOR, a::FONT_SIZE, a::FONT_WEIGHT, a::FONT_STYLE, a::FONT_FAMILY, a::LINE_HEIGHT, a::LETTER_SPACING, a::TEXT_ALIGN, a::VISIBILITY];
+
+/// True for the properties whose `inherit` is a `Value::Null` in the sheet
+/// values of [`compute_layered`]: the parent's computed value is copied.
+pub fn inherits_computed(name: Atom) -> bool {
+    INHERIT_COMPUTED.contains(&name)
+}
+
+/// CSS `inherit` for one text property: the parent's computed value, also
+/// where the node's type has a default of its own.
+fn inherit_text(t: &mut TextStyle, parent: &TextStyle, name: Atom) {
+    match name {
+        a::COLOR => t.color = parent.color,
+        a::FONT_SIZE => t.font_size = parent.font_size,
+        a::FONT_WEIGHT => t.bold = parent.bold,
+        a::FONT_STYLE => t.italic = parent.italic,
+        a::FONT_FAMILY => t.family = parent.family,
+        a::LINE_HEIGHT => t.line_height = parent.line_height,
+        a::LETTER_SPACING => t.letter_spacing = parent.letter_spacing,
+        a::TEXT_ALIGN => t.align = parent.align,
+        a::VISIBILITY => t.hidden = parent.hidden,
+        _ => {}
+    }
 }
 
 /// The style every node of one type starts from: the type's defaults for
@@ -663,7 +885,8 @@ impl StyleBase {
         for p in &ty.props {
             let declared = Some(p.declared_by) != node_type;
             match p.name {
-                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING => {
+                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
+                | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -671,8 +894,11 @@ impl StyleBase {
                 // a placement counts only when the node or the sheet sets it;
                 // a transform also when a derived type declares one
                 a::GRID_COLUMN | a::GRID_ROW => {}
+                // so do the longhands of margin, padding, gap and overflow:
+                // their defaults must not undo the shorthand of a type
+                a::MARGIN_TOP | a::MARGIN_RIGHT | a::MARGIN_BOTTOM | a::MARGIN_LEFT | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::ROW_GAP | a::COLUMN_GAP | a::OVERFLOW_X | a::OVERFLOW_Y => {}
                 a::TRANSFORM | a::TRANSFORM_ORIGIN if !declared => {}
-                _ => apply(ctx, &mut style, &mut late, p.name, &p.default),
+                _ => apply(ctx, &mut style, &mut late, &LenEnv::default(), p.name, &p.default),
             }
         }
         StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned() }
@@ -688,6 +914,13 @@ struct Late<'v> {
     /// The logical margins and paddings that are set (nearly no node has
     /// one). Which side they are is known when the direction is.
     logical: Option<Box<Logical>>,
+    /// `overflow-x` and `overflow-y`, where set after `overflow`.
+    overflow: (Option<L::Overflow>, Option<L::Overflow>),
+    /// A column gap was declared (else it is 1em between columns).
+    gap_set: bool,
+    /// `column-rule-width` (default 3), `-style` is a line, `-color`
+    /// (default: the text color).
+    rule: (Option<f32>, bool, Option<u32>),
 }
 
 /// `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
@@ -716,12 +949,13 @@ impl Logical {
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, shadow: None, transform: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default() }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, column_rule: None }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
 /// Properties that are not style properties do nothing.
-fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: Atom, value: &'v Value) {
+fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &LenEnv, name: Atom, value: &'v Value) {
+    let current = cs.text.color;
     let s = &mut cs.layout;
     let v = || value.clone();
     let px = |e: [f32; 4]| L::Edges { top: L::Dimension::Px(e[0]), right: L::Dimension::Px(e[1]), bottom: L::Dimension::Px(e[2]), left: L::Dimension::Px(e[3]) };
@@ -730,6 +964,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
         x if x == a::FLEX_START => L::AlignItems::FlexStart,
         x if x == a::FLEX_END => L::AlignItems::FlexEnd,
         x if x == a::CENTER => L::AlignItems::Center,
+        x if x == a::BASELINE => L::AlignItems::Baseline,
         _ => L::AlignItems::Stretch,
     };
     let own = |x: Atom| match x {
@@ -737,6 +972,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
         x if x == a::FLEX_END => L::AlignSelf::FlexEnd,
         x if x == a::CENTER => L::AlignSelf::Center,
         x if x == a::STRETCH => L::AlignSelf::Stretch,
+        x if x == a::BASELINE => L::AlignSelf::Baseline,
         _ => L::AlignSelf::Auto,
     };
     match name {
@@ -749,25 +985,66 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
                 _ => L::Display::Flex,
             }
         }
-        a::POSITION => s.position = if atom(v()) == a::ABSOLUTE { L::Position::Absolute } else { L::Position::Relative },
-        a::TOP => s.inset.top = len(v()),
-        a::RIGHT => s.inset.right = len(v()),
-        a::BOTTOM => s.inset.bottom = len(v()),
-        a::LEFT => s.inset.left = len(v()),
-        a::WIDTH => s.size.width = len(v()),
-        a::HEIGHT => s.size.height = len(v()),
-        a::MIN_WIDTH => s.min_size.width = len(v()),
-        a::MIN_HEIGHT => s.min_size.height = len(v()),
-        a::MAX_WIDTH => s.max_size.width = len(v()),
-        a::MAX_HEIGHT => s.max_size.height = len(v()),
+        a::POSITION => {
+            let x = atom(v());
+            s.position = match x {
+                a::ABSOLUTE => L::Position::Absolute,
+                a::FIXED => L::Position::Fixed,
+                _ => L::Position::Relative,
+            };
+            // (a sticky node is in the flow; it is moved when it is drawn)
+            cs.sticky = x == a::STICKY;
+        }
+        a::Z_INDEX => cs.z_index = text().trim().parse().ok(),
+        a::VISIBILITY => cs.text.hidden = atom(v()) != a::VISIBLE,
+        a::TOP => s.inset.top = len(value, env),
+        a::RIGHT => s.inset.right = len(value, env),
+        a::BOTTOM => s.inset.bottom = len(value, env),
+        a::LEFT => s.inset.left = len(value, env),
+        a::WIDTH => s.size.width = len(value, env),
+        a::HEIGHT => s.size.height = len(value, env),
+        a::MIN_WIDTH => s.min_size.width = len(value, env),
+        a::MIN_HEIGHT => s.min_size.height = len(value, env),
+        a::MAX_WIDTH => s.max_size.width = len(value, env),
+        a::MAX_HEIGHT => s.max_size.height = len(value, env),
         a::FLEX_GROW => s.flex_grow = f(v(), 0.0),
         a::FLEX_SHRINK => s.flex_shrink = f(v(), 1.0),
-        a::FLEX_BASIS => s.flex_basis = len(v()),
+        a::FLEX_BASIS => s.flex_basis = len(value, env),
         a::MARGIN => s.margin = px(edges(v())),
         a::PADDING => s.padding = px(edges(v())),
+        a::MARGIN_TOP => s.margin.top = len(value, env),
+        a::MARGIN_RIGHT => s.margin.right = len(value, env),
+        a::MARGIN_BOTTOM => s.margin.bottom = len(value, env),
+        a::MARGIN_LEFT => s.margin.left = len(value, env),
+        // (padding has no auto)
+        a::PADDING_TOP => s.padding.top = no_auto(len(value, env)),
+        a::PADDING_RIGHT => s.padding.right = no_auto(len(value, env)),
+        a::PADDING_BOTTOM => s.padding.bottom = no_auto(len(value, env)),
+        a::PADDING_LEFT => s.padding.left = no_auto(len(value, env)),
+        a::ROW_GAP => s.gap.height = num(value, env).unwrap_or(0.0).max(0.0),
+        a::COLUMN_GAP => {
+            let gap = num(value, env).unwrap_or(0.0);
+            // (negative: `normal`)
+            late.gap_set = gap >= 0.0;
+            s.gap.width = gap.max(0.0);
+        }
+        a::COLUMN_COUNT => s.columns.count = if let Value::Int(n) = value { (*n).clamp(0, u16::MAX as i64) as u16 } else { 0 },
+        a::COLUMN_WIDTH => s.columns.width = if let L::Dimension::Px(w) = len(value, env) { w.max(0.0) } else { 0.0 },
+        a::COLUMN_FILL => s.columns.fill_auto = atom(v()) == a::AUTO,
+        a::COLUMN_SPAN => s.column_span = atom(v()) == a::ALL,
+        a::CONTAINER_TYPE => {
+            s.contain = match atom(v()) {
+                a::INLINE_SIZE => 1,
+                a::SIZE => 3,
+                _ => 0,
+            }
+        }
+        a::COLUMN_RULE_WIDTH => late.rule.0 = num(value, env),
+        a::COLUMN_RULE_STYLE => late.rule.1 = !matches!(atom(v()), a::NONE | a::HIDDEN),
+        a::COLUMN_RULE_COLOR => late.rule.2 = Some(color(value, current)),
         a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END => {
             // (auto: not set; a later value that is auto takes an earlier one back)
-            let d = Some(len(v())).filter(|d| *d != L::Dimension::Auto);
+            let d = Some(len(value, env)).filter(|d| *d != L::Dimension::Auto);
             if d.is_some() || late.logical.is_some() {
                 let l = late.logical.get_or_insert_default();
                 match name {
@@ -779,12 +1056,14 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
             }
         }
         a::BORDER_WIDTH => {
-            let bw = f(v(), 0.0).max(0.0);
+            let bw = num(value, env).unwrap_or(0.0).max(0.0);
             s.border = L::Edges::all(bw);
             cs.paint.border_width = bw;
         }
         a::GAP => {
-            let gap = f(v(), 0.0).max(0.0);
+            let gap = num(value, env).unwrap_or(0.0);
+            late.gap_set = gap >= 0.0;
+            let gap = gap.max(0.0);
             s.gap = L::Size { width: gap, height: gap };
         }
         a::FLEX_DIRECTION => {
@@ -795,7 +1074,16 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
                 _ => L::FlexDirection::Row,
             }
         }
-        a::FLEX_WRAP => s.flex_wrap = if atom(v()) == a::WRAP { L::FlexWrap::Wrap } else { L::FlexWrap::NoWrap },
+        a::FLEX_WRAP => {
+            s.flex_wrap = match atom(v()) {
+                a::WRAP => L::FlexWrap::Wrap,
+                a::WRAP_REVERSE => L::FlexWrap::WrapReverse,
+                _ => L::FlexWrap::NoWrap,
+            }
+        }
+        a::ORDER => s.order = if let Value::Int(n) = value { (*n).clamp(i32::MIN as i64, i32::MAX as i64) as i32 } else { 0 },
+        a::BOX_SIZING => s.content_box = atom(v()) == a::CONTENT_BOX,
+        a::ASPECT_RATIO => s.aspect_ratio = value.as_f32().filter(|r| r.is_finite() && *r > 0.0),
         a::JUSTIFY_CONTENT => {
             s.justify_content = match atom(v()) {
                 x if x == a::FLEX_END => L::JustifyContent::FlexEnd,
@@ -839,30 +1127,31 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
         a::GRID_ROW => s.grid_row = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
         a::JUSTIFY_SELF => s.justify_self = own(atom(v())),
         a::OVERFLOW => {
-            s.overflow = match atom(v()) {
-                x if x == a::HIDDEN => L::Overflow::Hidden,
-                x if x == a::SCROLL => L::Overflow::Scroll,
-                _ => L::Overflow::Visible,
-            }
+            s.overflow = overflow(atom(v()));
+            late.overflow = (None, None);
         }
+        a::OVERFLOW_X => late.overflow.0 = Some(overflow(atom(v()))),
+        a::OVERFLOW_Y => late.overflow.1 = Some(overflow(atom(v()))),
         a::TRANSFORM => late.transform = Some(value),
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
-        a::BACKGROUND_COLOR => cs.paint.background = color(v()),
-        a::BACKGROUND_GRADIENT_TO => cs.paint.gradient_to = color(v()),
-        a::BORDER_COLOR => cs.paint.border_color = color(v()),
-        a::BORDER_RADIUS => cs.paint.border_radius = f(v(), 0.0).max(0.0),
-        a::OPACITY => cs.paint.opacity = f(v(), 1.0).clamp(0.0, 1.0),
+        a::BACKGROUND_COLOR => cs.paint.background = color(value, current),
+        a::BACKGROUND_GRADIENT_TO => cs.paint.gradient_to = color(value, current),
+        a::BORDER_COLOR => cs.paint.border_color = color(value, current),
+        a::BORDER_RADIUS => cs.paint.border_radius = num(value, env).unwrap_or(0.0).max(0.0),
+        a::OPACITY => cs.paint.opacity = num_or_percent(value, env, 1.0).unwrap_or(1.0).clamp(0.0, 1.0),
         a::BOX_SHADOW => cs.paint.shadow = value.as_str().and_then(Shadow::parse),
-        a::COLOR => cs.text.color = color(v()),
+        // (`currentColor` here is the parent's color: the value so far)
+        a::COLOR => cs.text.color = color(value, current),
+        // (`em` and a percentage are of the parent's font size: `env.em` here)
         a::FONT_SIZE => {
-            if let Some(size) = value.as_f32() {
+            if let Some(size) = num_or_percent(value, env, env.em) {
                 cs.text.font_size = size.max(1.0);
             }
         }
         a::FONT_WEIGHT => cs.text.bold = atom(v()) == a::BOLD,
         a::FONT_STYLE => cs.text.italic = atom(v()) != a::NORMAL,
         a::LETTER_SPACING => {
-            if let Some(space) = value.as_f32().filter(|v| v.is_finite()) {
+            if let Some(space) = num(value, env).filter(|v| v.is_finite()) {
                 cs.text.letter_spacing = space;
             }
         }
@@ -874,7 +1163,14 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
             }
         }
         a::LINE_HEIGHT => {
-            if let Some(h) = value.as_f32() {
+            // a number is a multiple of the font size; so is a percentage;
+            // a length (`20px`, `1.5em`) is divided by the font size
+            let h = match value {
+                Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => Some(value / 100.0),
+                Value::Length(l) => l.resolve_px(env).map(|px| px / cs.text.font_size),
+                v => v.as_f32(),
+            };
+            if let Some(h) = h {
                 cs.text.line_height = h.max(0.1);
             }
         }
@@ -900,7 +1196,83 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
                 _ => UnicodeBidi::Normal,
             }
         }
-        a::WHITE_SPACE => cs.text.nowrap = matches!(atom(v()), a::NOWRAP | a::PRE),
+        a::WHITE_SPACE => {
+            let x = atom(v());
+            cs.text.nowrap = matches!(x, a::NOWRAP | a::PRE);
+            cs.text.set_bits(TextStyle::BREAK_SPACES, if x == a::BREAK_SPACES { TextStyle::BREAK_SPACES } else { 0 });
+        }
+        a::TEXT_DECORATION_LINE => {
+            let mut lines = 0;
+            for word in text().split_ascii_whitespace() {
+                lines |= match word {
+                    "underline" => TextStyle::UNDERLINE,
+                    "overline" => TextStyle::OVERLINE,
+                    "line-through" => TextStyle::LINE_THROUGH,
+                    _ => 0,
+                };
+            }
+            cs.text.set_bits(TextStyle::DECORATION, lines);
+        }
+        a::TEXT_DECORATION_STYLE => {
+            let style = match atom(v()) {
+                a::DOUBLE => 1,
+                a::DOTTED => 2,
+                a::DASHED => 3,
+                a::WAVY => 4,
+                _ => 0,
+            };
+            cs.text.set_bits(7 << TextStyle::DECORATION_STYLE_SHIFT, style << TextStyle::DECORATION_STYLE_SHIFT);
+        }
+        // (`currentColor` stays 0: the line follows the text color when it is drawn)
+        a::TEXT_DECORATION_COLOR => {
+            let c = color(value, 0);
+            if c != 0 || cs.text.rare != 0 {
+                cs.text.set_rare(|r| r.decoration_color = c);
+            }
+        }
+        a::TEXT_DECORATION_THICKNESS => {
+            let t = num(value, env).unwrap_or(0.0).max(0.0);
+            if t != 0.0 || cs.text.rare != 0 {
+                cs.text.set_rare(|r| r.decoration_thickness = t);
+            }
+        }
+        a::TEXT_OVERFLOW => cs.text.set_bits(TextStyle::ELLIPSIS, if atom(v()) == a::ELLIPSIS { TextStyle::ELLIPSIS } else { 0 }),
+        a::TEXT_TRANSFORM => {
+            let t = match atom(v()) {
+                a::UPPERCASE => 1,
+                a::LOWERCASE => 2,
+                a::CAPITALIZE => 3,
+                _ => 0,
+            };
+            cs.text.set_bits(TextStyle::TRANSFORM, t << TextStyle::TRANSFORM_SHIFT);
+        }
+        a::WORD_BREAK => {
+            let b = match atom(v()) {
+                a::BREAK_ALL => TextStyle::BREAK_ALL,
+                a::KEEP_ALL => TextStyle::KEEP_ALL,
+                _ => 0,
+            };
+            cs.text.set_bits(TextStyle::BREAK_ALL | TextStyle::KEEP_ALL, b);
+        }
+        a::OVERFLOW_WRAP => cs.text.set_bits(TextStyle::KEEP_WORDS, if atom(v()) == a::NORMAL { TextStyle::KEEP_WORDS } else { 0 }),
+        a::TEXT_INDENT => match value {
+            Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => {
+                let p = *value;
+                cs.text.set_rare(|r| r.indent = p);
+                cs.text.bits |= TextStyle::INDENT_PERCENT;
+            }
+            v => {
+                let px = num(v, env).unwrap_or(0.0);
+                if px != 0.0 || cs.text.rare != 0 {
+                    cs.text.set_rare(|r| r.indent = px);
+                }
+                cs.text.bits &= !TextStyle::INDENT_PERCENT;
+            }
+        },
+        a::FONT_VARIANT_NUMERIC => {
+            let on = text().split_ascii_whitespace().any(|w| w == "tabular-nums");
+            cs.text.set_bits(TextStyle::TABULAR, if on { TextStyle::TABULAR } else { 0 });
+        }
         a::FONT_SMOOTH => {
             cs.text.smooth = match atom(v()) {
                 x if x == a::SUBPIXEL => FontSmooth::Subpixel,
@@ -918,11 +1290,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
             }
         }
         a::VERTICAL_ALIGN => {
-            cs.vertical_align = match atom(v()) {
-                x if x == a::MIDDLE => VerticalAlign::Middle,
-                x if x == a::TOP => VerticalAlign::Top,
-                x if x == a::BOTTOM => VerticalAlign::Bottom,
-                _ => VerticalAlign::Baseline,
+            cs.vertical_align = match value {
+                Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => VerticalAlign::RaisePercent(*value),
+                Value::Length(l) => VerticalAlign::Raise(l.resolve_px(env).unwrap_or(0.0)),
+                _ => match atom(v()) {
+                    a::MIDDLE => VerticalAlign::Middle,
+                    a::TOP => VerticalAlign::Top,
+                    a::BOTTOM => VerticalAlign::Bottom,
+                    a::SUB => VerticalAlign::Sub,
+                    a::SUPER => VerticalAlign::Super,
+                    a::TEXT_TOP => VerticalAlign::TextTop,
+                    a::TEXT_BOTTOM => VerticalAlign::TextBottom,
+                    _ => VerticalAlign::Baseline,
+                },
             }
         }
         a::SCROLL_BEHAVIOR => cs.scroll.smooth = atom(v()) == a::SMOOTH,
@@ -944,6 +1324,8 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
 /// What depends on several values: grid properties count on a grid only,
 /// the box clips when it does not show its overflow, and the transform.
 fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
+    // how far a span with this style is raised on its line
+    cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_height);
     let s = &mut cs.layout;
     // the layout mirrors with the text direction, and the logical sides
     // become real ones
@@ -957,7 +1339,34 @@ fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
         // (all at their defaults: the same as none, so styles compare equal)
         s.grid = None;
     }
+    // one mode for the box: the stronger of the two directions
+    if let (x, y) = late.overflow
+        && (x.is_some() || y.is_some())
+    {
+        let rank = |o: L::Overflow| match o {
+            L::Overflow::Visible => 0,
+            L::Overflow::Hidden => 1,
+            L::Overflow::Scroll => 2,
+        };
+        let (x, y) = (x.unwrap_or(s.overflow), y.unwrap_or(s.overflow));
+        s.overflow = if rank(x) >= rank(y) { x } else { y };
+    }
     cs.paint.clip = s.overflow != L::Overflow::Visible;
+    // columns are for block boxes
+    if s.display != L::Display::Block {
+        s.columns = L::Columns::default();
+    }
+    cs.column_rule = None;
+    if s.columns.any() {
+        if !late.gap_set && s.gap.width == 0.0 {
+            // `column-gap: normal` between columns
+            s.gap.width = cs.text.font_size;
+        }
+        let width = late.rule.0.unwrap_or(3.0);
+        if late.rule.1 && width > 0.0 {
+            cs.column_rule = Some(Box::new(ColumnRule { width, color: late.rule.2.unwrap_or(cs.text.color) }));
+        }
+    }
     // nearly no node has a transform; the origin only matters with one
     let list: TransformList = parsed(late.transform.cloned(), TransformList::parse, warnings);
     cs.paint.transform = (!list.is_none()).then(|| Box::new(NodeTransform { list, origin: transform_origin(late.origin.cloned(), warnings) }));

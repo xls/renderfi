@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use super::{AvailableSpace, Display, Inputs, LayoutTree, Mode, Output, Position, Size};
+use super::{AvailableSpace, Display, Inputs, LayoutTree, Mode, Output, Size};
 use AvailableSpace::{Definite, MaxContent, MinContent};
 
 // ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ pub(super) fn key(inp: &Inputs) -> Key {
         k_avail(inp.avail.height),
         k_opt(inp.parent.width),
         k_opt(inp.parent.height),
-        inp.ignore_size as u32 | (inp.indefinite as u32) << 4 | (inp.collapse as u32) << 8,
+        inp.ignore_size as u32 | (inp.indefinite as u32) << 4 | (inp.collapse as u32) << 8 | (inp.baseline as u32) << 9,
     ]
 }
 
@@ -130,6 +130,7 @@ fn inputs(key: &Key) -> Inputs {
         ignore_size: (key[6] & 0xF) as u8,
         indefinite: ((key[6] >> 4) & 0xF) as u8,
         collapse: (key[6] >> 8) & 1 != 0,
+        baseline: (key[6] >> 9) & 1 != 0,
         mode: Mode::Layout,
     }
 }
@@ -198,11 +199,17 @@ pub struct LayoutCache<N> {
     overflow: HashMap<(u32, u32, Key), Output, FxBuild>,
     /// Relayout boundaries found by `propagate`.
     pub(super) roots: Vec<N>,
+    /// The space the root was given last (0 where it was not definite):
+    /// what `Position::Fixed` nodes are placed against.
+    viewport: Size<f32>,
+    /// A fixed node was laid out since the cache was last empty: results
+    /// below the root then depend on `viewport`.
+    has_fixed: bool,
 }
 
 impl<N> Default for LayoutCache<N> {
     fn default() -> Self {
-        LayoutCache { slots: Vec::new(), more: Vec::new(), free: Vec::new(), used: Vec::new(), overflow: HashMap::default(), roots: Vec::new() }
+        LayoutCache { slots: Vec::new(), more: Vec::new(), free: Vec::new(), used: Vec::new(), overflow: HashMap::default(), roots: Vec::new(), viewport: Size { width: 0.0, height: 0.0 }, has_fixed: false }
     }
 }
 
@@ -220,6 +227,23 @@ impl<N: Copy> LayoutCache<N> {
         self.free.clear();
         self.overflow.clear();
         self.roots.clear();
+        self.has_fixed = false;
+    }
+
+    /// The root's space for this layout. Fixed nodes are placed against
+    /// it: when some were laid out and the space is another one, nothing
+    /// kept holds (no node says which fixed nodes are below it).
+    pub(super) fn set_viewport(&mut self, viewport: Size<f32>) {
+        if self.has_fixed && viewport != self.viewport {
+            self.clear();
+        }
+        self.viewport = viewport;
+    }
+
+    /// The space a fixed node is placed against; notes that there is one.
+    pub(super) fn fixed_viewport(&mut self) -> Size<f32> {
+        self.has_fixed = true;
+        self.viewport
     }
 
     /// Forget which layouts the tree has (the next layout writes them all
@@ -283,7 +307,7 @@ impl<N: Copy> LayoutCache<N> {
             // parent. (A parent that is a leaf for layout measures its
             // children itself, as content: then the flag is from another time.)
             let out_of_flow = self.slot(tree.index(child)).flags & ABS != 0
-                && cs.position == Position::Absolute
+                && cs.position.out_of_flow()
                 && cs.display != Display::None
                 && tree.child_count(parent) > 0;
             let pi = tree.index(parent);

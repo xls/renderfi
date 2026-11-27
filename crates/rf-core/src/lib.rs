@@ -4,8 +4,10 @@
 
 pub mod atom;
 pub mod builtin;
+mod color;
 pub mod context;
 pub mod error;
+pub mod math;
 pub mod style;
 pub mod tree;
 pub mod types;
@@ -18,6 +20,7 @@ pub use error::Error;
 pub use rf_util::Mode;
 pub use tree::{Node, NodeId};
 pub use types::{EventDesc, EventInfo, Kind, PropDesc, PropertyInfo, Registry, TypeDesc, TypeId, TypeInfo, flags};
+pub use math::LenEnv;
 pub use value::{Color, Length, LengthUnit, Value};
 
 #[cfg(test)]
