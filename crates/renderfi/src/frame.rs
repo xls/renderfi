@@ -521,6 +521,10 @@ pub(crate) struct FrameState {
     /// Per stacking context: its lifted nodes, in paint order (by z-index,
     /// then tree order). Made in `update` when `lifted` is not empty.
     layers: FastMap<NodeId, Vec<Lifted>>,
+    /// The lifted nodes and every node above them. The display list does
+    /// not cull these: a lifted node is drawn from its stacking context,
+    /// which is above it, and not always inside the clip around it.
+    lift_path: FastSet<NodeId>,
     /// Caches for layouts on the side (see `Adapter::side`), emptied in
     /// every update but kept for their memory.
     scratch: RefCell<Vec<L::LayoutCache<NodeId>>>,
@@ -599,6 +603,11 @@ pub(crate) struct FrameState {
     /// Image nodes laid out since the image cache last looked: their `src`
     /// may be new.
     pub(crate) image_touched: Vec<NodeId>,
+    /// The set `image_nodes` changed since the image cache last looked.
+    pub(crate) image_nodes_changed: bool,
+    /// A node got another transform since the image cache last looked:
+    /// boxes moved on screen without a new layout.
+    pub(crate) style_moved: bool,
     pub(crate) animator: Animator,
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
@@ -3874,6 +3883,9 @@ impl FrameState {
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
                 let equal = *l.style == cs;
+                if !equal && l.style.paint.transform != cs.paint.transform {
+                    self.style_moved = true;
+                }
                 let same = equal || same_layout(&l.style, &cs, whole_text);
                 if !equal {
                     match self.style_cache.get(&key).filter(|c| ***c == cs) {
@@ -4437,6 +4449,19 @@ impl FrameState {
     fn build_layers(&mut self, ctx: &Context, root: NodeId) {
         let mut layers = std::mem::take(&mut self.layers);
         layers.clear();
+        // the nodes that culling must not skip (see `lift_path`)
+        let mut path = std::mem::take(&mut self.lift_path);
+        path.clear();
+        for &n in &self.lifted {
+            let mut cur = Some(n);
+            while let Some(p) = cur {
+                if !path.insert(p) {
+                    break;
+                }
+                cur = ctx.node(p).and_then(|x| x.parent);
+            }
+        }
+        self.lift_path = path;
         // (tree order, so that equal z-indexes keep it)
         for n in tree_order(ctx, self.lifted.iter().copied()) {
             let Some(l) = self.layout(n) else { continue };
@@ -4678,10 +4703,10 @@ impl FrameState {
                 None => None,
             };
             if pixels {
-                self.image_nodes.insert(id);
+                self.image_nodes_changed |= self.image_nodes.insert(id);
                 self.image_touched.push(id);
             } else if !self.image_nodes.is_empty() {
-                self.image_nodes.remove(&id);
+                self.image_nodes_changed |= self.image_nodes.remove(&id);
             }
             if let (Some(Graphic::Vector(v)), Some(set)) = (&image, &font_set) {
                 v.prepare_text(fonts, set);
@@ -5187,13 +5212,15 @@ impl FrameState {
             // The last field, `clip`: the clip around the node, in the
             // list's coordinates. A node whose subtree draws only outside
             // it is not visited (a long list in a scroll container costs
-            // what shows). Not with nodes drawn out of tree order, 3D,
-            // native widgets, or for a subtree's list.
-            let cull = self.paint_root.is_none() && !layered && !self.spaces && native.is_none();
+            // what shows). Not for a subtree's list. Nodes drawn out of
+            // tree order and the nodes above them are always visited
+            // (`lift_path`); inside a transform, a layer or a lifted node
+            // nothing is culled (the clip there is `ALL`).
+            let cull = self.paint_root.is_none();
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view)];
             while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet, clip)) = stack.pop() {
-                if leave == 0 && clip != ALL && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
+                if leave == 0 && clip != ALL && !(layered && self.lift_path.contains(&id)) && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
                     continue;
                 }
                 // A node entered in tree order: its kept piece, if it holds.

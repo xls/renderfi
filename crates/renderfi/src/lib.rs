@@ -91,6 +91,8 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
+/// What [`Ui::paint_state`] gives: equal values, the same picture.
+pub type PaintState = (u64, u64, u64, u32, u32);
 /// What changed in a node (`Context::take_changes`).
 pub use rf_core::tree::dirty;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
@@ -511,8 +513,14 @@ impl Ui {
 
     pub fn destroy(&mut self, node: NodeId) -> Result<(), Error> {
         rf_trace::zone!("ui.destroy");
+        let from = self.ctx.tree().detached().len();
         self.ctx.destroy(node)?;
-        self.native_drop_dead(); // native widgets (native.rs) go with their nodes
+        if self.native.get_mut().active() {
+            // native widgets (native.rs) go with their nodes: the ones this
+            // destroy removed are at the end of the detached list
+            let gone = self.ctx.tree().detached()[from..].to_vec();
+            self.native_drop(&gone);
+        }
         Ok(())
     }
 
@@ -934,6 +942,7 @@ impl Ui {
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
         }
+        self.native_adopt(); // native widgets of nodes the hooks above made
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);

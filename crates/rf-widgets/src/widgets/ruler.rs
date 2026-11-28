@@ -48,6 +48,7 @@ enum Format {
     Time,
 }
 
+#[derive(Clone, Copy, PartialEq)]
 struct Range {
     start: f64,
     end: f64,
@@ -170,6 +171,14 @@ impl Range {
     }
 }
 
+/// What a ruler's ticks and badge follow (see `rulers_frame`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct RulerKey {
+    range: Range,
+    width: f32,
+    value: f64,
+}
+
 /// Make the ticks if the view left their box or needs another step; place
 /// the box and the badge.
 pub(crate) fn sync(ui: &mut Ui, n: &Names, ruler: NodeId) -> Result<(), Error> {
@@ -267,13 +276,27 @@ impl Widgets {
     /// Rulers whose width changed get new ticks. True if any changed.
     pub(crate) fn rulers_frame(&mut self, ui: &mut Ui) -> bool {
         let before = ui.context().paint_version();
+        let mut seen = std::mem::take(&mut self.rulers_seen);
+        seen.retain(|(n, _)| self.rulers.contains(n));
         for i in 0..self.rulers.len() {
             let ruler = self.rulers[i];
-            if ui.context().node(ruler).is_some() {
-                let r = sync(ui, &self.n, ruler);
-                debug_assert!(r.is_ok(), "ruler: {r:?}");
+            if ui.context().node(ruler).is_none() {
+                continue;
+            }
+            // what the ticks and the badge follow: nothing new, nothing to do
+            let key = RulerKey { range: range(ui, &self.n, ruler), width: ui.layout(ruler).map_or(0.0, |l| l.rect.width), value: number(ui, ruler, self.n.value) };
+            let at = seen.iter().position(|(n, _)| *n == ruler);
+            if at.is_some_and(|j| seen[j].1 == key) && parts::built(ui, ruler, self.n.ruler_ticks) {
+                continue;
+            }
+            let r = sync(ui, &self.n, ruler);
+            debug_assert!(r.is_ok(), "ruler: {r:?}");
+            match at {
+                Some(j) => seen[j].1 = key,
+                None => seen.push((ruler, key)),
             }
         }
+        self.rulers_seen = seen;
         ui.context().paint_version() != before
     }
 }

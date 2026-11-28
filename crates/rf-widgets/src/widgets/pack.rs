@@ -217,6 +217,9 @@ pub(crate) struct State {
     pub tabs_seen: HashMap<NodeId, (usize, f32)>,
     /// The focused node at the last frame.
     focus: Option<NodeId>,
+    /// `Ui::paint_state` after the widgets of `laid_out` were last placed:
+    /// while it is the same, nothing they follow changed.
+    placed_at: Option<renderfi::PaintState>,
 }
 
 impl State {
@@ -229,6 +232,7 @@ impl State {
                 _ => None,
             })
             .collect();
+        self.placed_at = None;
         let live: Vec<NodeId> = self.laid_out.iter().map(|w| w.0).collect();
         self.fits.retain(|n, _| live.contains(n));
         self.tabs_seen.retain(|n, _| live.contains(n));
@@ -316,6 +320,10 @@ impl Widgets {
             }
             changed = true;
         }
+        // (the layout, the properties and the scrolling are what they were)
+        if self.pack.placed_at == Some(ui.paint_state()) {
+            return changed;
+        }
         for i in 0..self.pack.laid_out.len() {
             let (node, kind) = self.pack.laid_out[i];
             if ui.context().node(node).is_none() {
@@ -331,6 +339,7 @@ impl Widgets {
             debug_assert!(r.is_ok(), "{kind:?} frame: {r:?}");
             changed |= r.unwrap_or(false);
         }
+        self.pack.placed_at = Some(ui.paint_state());
         changed
     }
 }

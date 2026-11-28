@@ -711,3 +711,29 @@ fn the_mask_demo_fades_the_list_and_sweeps_the_shine() {
     }
     assert!(shines.windows(2).all(|w| w[0] < w[1]), "the shine moves to the right: {shines:?}");
 }
+
+/// What a frame costs on the CPU (update, the widgets and the display
+/// list) while a demo animates, for a few demos.
+/// `cargo test --release -p showcase frame_costs -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn frame_costs() {
+    use std::time::Instant;
+    let mut t = open_app();
+    for id in ["keyframes/spinner", "scrolling/parallax", "widgets/tree-view", "widgets/time-ruler", "widgets/tabs", "widgets/code-editor"] {
+        open_demo(&mut t, id);
+        for _ in 0..10 {
+            t.tick();
+        }
+        let mut v: Vec<f64> = (0..200)
+            .map(|_| {
+                let t0 = Instant::now();
+                t.tick();
+                t.ui.display_list();
+                t0.elapsed().as_secs_f64() * 1e6
+            })
+            .collect();
+        v.sort_by(f64::total_cmp);
+        eprintln!("showcase {id}: {:.1} us per frame", v[v.len() / 2]);
+    }
+}

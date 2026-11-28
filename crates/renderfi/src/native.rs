@@ -1437,6 +1437,9 @@ pub(crate) struct NativeStore {
     watching: usize,
     /// `Context::layout_version` when instances were last matched to the tree.
     tree_seen: u64,
+    /// Match every node of the tree, not only the changed ones: a type was
+    /// made native, or the types changed.
+    scan_all: bool,
     /// `Context::paint_version` when properties were last compared.
     props_seen: u64,
     /// Widgets that want an `Event::Frame`.
@@ -1517,6 +1520,7 @@ impl NativeStore {
     /// factories again.
     pub(crate) fn types_changed(&mut self) {
         self.by_type.clear();
+        self.scan_all = true;
     }
 
     /// The factory for a node type (its own or a base type's).
@@ -1834,6 +1838,7 @@ impl Ui {
         }
         store.by_type.clear();
         store.tree_seen = 0;
+        store.scan_all = true;
     }
 
     /// Is `node` a native widget with a live instance?
@@ -1995,26 +2000,7 @@ impl Ui {
         for (node, out) in std::mem::take(&mut self.native.get_mut().pending) {
             self.native_apply(node, out);
         }
-        if self.native.get_mut().tree_seen != self.ctx.layout_version() {
-            self.native.get_mut().tree_seen = self.ctx.layout_version();
-            self.native_drop_dead();
-            let mut new: Vec<(NodeId, Arc<Factory>)> = Vec::new();
-            let store = self.native.get_mut();
-            for n in self.ctx.tree().iter() {
-                if !store.has(n.id)
-                    && let Some(f) = store.factory(&self.ctx, n.ty)
-                {
-                    new.push((n.id, f));
-                }
-            }
-            for (node, factory) in new {
-                self.native_create(node, &factory);
-            }
-        }
-        if self.native.get_mut().props_seen != self.ctx.paint_version() {
-            self.native.get_mut().props_seen = self.ctx.paint_version();
-            self.native_props();
-        }
+        self.native_adopt();
         let time = self.now();
         let store = self.native.get_mut();
         let shown = std::mem::take(&mut store.shown);
@@ -2038,6 +2024,59 @@ impl Ui {
         } else if shown && store.ticks.iter().all(|(_, d)| *d != 0.0) {
             // nobody used the frame: the next request still finds it
             store.shown = true;
+        }
+    }
+
+    /// Match instances to the tree: make instances for new nodes, drop
+    /// those of destroyed nodes, and tell widgets which properties changed.
+    /// Cost follows the change: it looks at the nodes the tree lists as
+    /// changed and detached since the last frame. `update` calls it again
+    /// just before styling, for nodes that the steps after `native_sync`
+    /// made.
+    pub(crate) fn native_adopt(&mut self) {
+        if !self.native.get_mut().active() {
+            return;
+        }
+        if self.native.get_mut().tree_seen != self.ctx.layout_version() {
+            self.native.get_mut().tree_seen = self.ctx.layout_version();
+            let all = std::mem::take(&mut self.native.get_mut().scan_all);
+            if all {
+                self.native_drop_dead();
+            } else {
+                let gone: Vec<NodeId> = self.ctx.tree().detached().to_vec();
+                self.native_drop(&gone);
+            }
+            let mut new: Vec<(NodeId, Arc<Factory>)> = Vec::new();
+            let store = self.native.get_mut();
+            let tree = self.ctx.tree();
+            if all {
+                for n in tree.iter() {
+                    if !store.has(n.id)
+                        && let Some(f) = store.factory(&self.ctx, n.ty)
+                    {
+                        new.push((n.id, f));
+                    }
+                }
+            } else {
+                for &id in tree.changed() {
+                    if let Some(n) = tree.get(id)
+                        && !store.has(id)
+                        && let Some(f) = store.factory(&self.ctx, n.ty)
+                    {
+                        new.push((id, f));
+                    }
+                }
+                // (in the order of a walk over all nodes)
+                new.sort_unstable_by_key(|(n, _)| n.index());
+                new.dedup_by_key(|(n, _)| *n);
+            }
+            for (node, factory) in new {
+                self.native_create(node, &factory);
+            }
+        }
+        if self.native.get_mut().props_seen != self.ctx.paint_version() {
+            self.native.get_mut().props_seen = self.ctx.paint_version();
+            self.native_props();
         }
     }
 
@@ -2099,20 +2138,39 @@ impl Ui {
         self.native_apply(node, out);
     }
 
-    /// Drop the instances of nodes that no longer exist (hook in `destroy`).
+    /// Drop the instances of all nodes that no longer exist.
     pub(crate) fn native_drop_dead(&mut self) {
         let store = self.native.get_mut();
         if !store.has_instances() {
             return;
         }
         let ctx = &self.ctx;
-        for s in store.slots.iter_mut() {
-            if s.as_ref().is_some_and(|s| ctx.node(s.id).is_none()) {
-                let old = s.take(); // drops the widget
-                store.placing -= old.as_ref().is_some_and(|s| s.places) as usize;
-                store.watching -= old.as_ref().is_some_and(|s| s.child_pointers) as usize;
+        let dead: Vec<NodeId> = store.slots.iter().flatten().map(|s| s.id).filter(|&n| ctx.node(n).is_none()).collect();
+        self.native_drop(&dead);
+    }
+
+    /// Drop the instances of these nodes when the nodes no longer exist
+    /// (hook in `destroy`: the nodes it removed).
+    pub(crate) fn native_drop(&mut self, nodes: &[NodeId]) {
+        let store = self.native.get_mut();
+        if !store.has_instances() || nodes.is_empty() {
+            return;
+        }
+        let ctx = &self.ctx;
+        let mut any = false;
+        for &n in nodes {
+            if ctx.node(n).is_none()
+                && let Some(old) = store.take(n)
+            {
+                // (dropping `old` drops the widget)
+                store.placing -= old.places as usize;
+                store.watching -= old.child_pointers as usize;
                 store.count -= 1;
+                any = true;
             }
+        }
+        if !any {
+            return;
         }
         let alive = |n: &NodeId| ctx.node(*n).is_some();
         store.frames.retain(alive);
@@ -2126,8 +2184,16 @@ impl Ui {
         let mut changed_nodes: Vec<(NodeId, Vec<Atom>, bool)> = Vec::new();
         {
             let store = self.native.get_mut();
+            if !store.has_instances() {
+                return;
+            }
             let ctx = &self.ctx;
-            for slot in store.slots.iter_mut().flatten() {
+            // only the nodes that changed: in the order of the instances
+            let mut nodes: Vec<NodeId> = ctx.tree().changed().iter().copied().filter(|&n| store.has(n)).collect();
+            nodes.sort_unstable_by_key(|n| n.index());
+            nodes.dedup();
+            for node in nodes {
+                let Some(slot) = store.slot_mut(node) else { continue };
                 let Some(n) = ctx.node(slot.id) else { continue };
                 if n.dirty == 0 || n.props == slot.props {
                     continue;
