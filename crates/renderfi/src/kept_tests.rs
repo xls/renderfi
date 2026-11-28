@@ -194,6 +194,23 @@ pub(crate) fn check(ui: &mut Ui, what: &str) {
     }
     // and the flat build left the frame's own list alone
     assert!(no_cache(ui.display_list().flatten()) == flat, "{what}: the list changed without a change");
+    ink_check(ui, what);
+}
+
+/// The ink bounds kept from update to update are the ones made from
+/// nothing, and a hit test that skips subtrees by them finds the node
+/// that a walk over every node finds.
+#[track_caller]
+pub(crate) fn ink_check(ui: &mut Ui, what: &str) {
+    ui.frame.ink_check(&ui.ctx, what);
+    for k in 0..48 {
+        let (x, y) = (7.0 + 23.0 * (k % 8) as f32 + k as f32, 5.0 + 37.0 * (k / 8) as f32);
+        let pruned = ui.hit_test(x, y);
+        ui.frame.hit_all = true;
+        let all = ui.hit_test(x, y);
+        ui.frame.hit_all = false;
+        assert_eq!(pruned, all, "{what}: hit test at {x} {y}");
+    }
 }
 
 #[test]

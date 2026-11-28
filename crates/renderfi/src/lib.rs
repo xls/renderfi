@@ -38,6 +38,7 @@ mod textfield;
 mod richtext;
 mod sandbox;
 mod select;
+mod sheet_cache;
 mod frame;
 mod kept;
 mod generated;
@@ -121,6 +122,7 @@ pub use rf_text;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The Cargo features of renderfi and whether this build has them (see
 /// docs/guide/slim-builds.md). Image decoders are in [`rf_image::Registry`].
@@ -182,6 +184,19 @@ impl FontSet {
     }
 }
 
+/// The state of a `Ui` after an update (see `Ui::same_frame`).
+struct Updated {
+    /// Width and height, as bits.
+    size: (u32, u32),
+    /// `FrameState::paint_state`.
+    state: (u64, u64, u64, u32, u32),
+    /// `Context::structure_version`.
+    structure: u64,
+    /// The fixed clock (`Ui::set_time`), as bits.
+    fixed_time: Option<u64>,
+    at: rf_util::time::Instant,
+}
+
 /// A UI: the tree and reflection ([`Context`]), fonts, stylesheets, language
 /// tables, input state, layout results and a renderer.
 pub struct Ui {
@@ -193,7 +208,13 @@ pub struct Ui {
     renderer: Option<FatmapRenderer>,
     threads: u32,
     /// Named stylesheets in cascade order (later wins). A theme is one slot.
-    sheets: Vec<(String, rf_markup::Stylesheet)>,
+    /// A sheet is shared: with the other `Ui`s of the process that parsed
+    /// the same text (sheet_cache.rs), and with the style index, which
+    /// reads it in place.
+    sheets: Vec<(String, Arc<rf_markup::Stylesheet>)>,
+    /// A sheet changed after the style index was made: `sync_styles`
+    /// makes the index again, once, before the next update styles.
+    styles_stale: bool,
     /// The `@font-face` rules of the sheets and their loads (fontface.rs).
     font_faces: fontface::FontFaces,
     style_index: Option<rf_markup::StyleIndex>,
@@ -233,6 +254,9 @@ pub struct Ui {
     anim_clock: Option<animate::TimeScale>,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
+    /// What the UI was right after the update of `needs_render`: while it
+    /// is still that, `prepare_frame` does not update again.
+    updated: Option<Updated>,
     /// Native widget types and instances (native.rs).
     native: std::cell::RefCell<native::NativeStore>,
     /// Property schemas by name (schema.rs).
@@ -281,6 +305,7 @@ impl Ui {
             renderer: None,
             threads,
             sheets: Vec::new(),
+            styles_stale: false,
             font_faces: Default::default(),
             style_index: None,
             window_material: rf_util::Material::None,
@@ -304,6 +329,7 @@ impl Ui {
             present_time: 0.0,
             anim_clock: None,
             rendered: None,
+            updated: None,
             native: Default::default(),
             schemas: Default::default(),
             assets: Default::default(),
@@ -601,11 +627,9 @@ impl Ui {
     /// On parse errors nothing changes.
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
         let parse = rf_trace::startup::span("stylesheet: parse");
-        let (sheet, diags) = rf_markup::parse_stylesheet_with(css, self.parse_options());
+        // (parsed once per process: a second `Ui` with the same text shares the sheet)
+        let sheet = sheet_cache::parse(css, self.parse_options())?;
         drop(parse);
-        if !diags.is_empty() {
-            return Err(diags);
-        }
         self.set_sheet(name, sheet); // with @import: put together from files (assets/refs.rs)
         Ok(())
     }
@@ -623,17 +647,33 @@ impl Ui {
         self.sheets.iter().map(|(n, _)| n.as_str())
     }
 
-    fn put_stylesheet(&mut self, name: &str, sheet: rf_markup::Stylesheet) {
+    fn put_stylesheet(&mut self, name: &str, sheet: Arc<rf_markup::Stylesheet>) {
         match self.sheets.iter_mut().find(|(n, _)| n == name) {
+            // the very sheet that is there: nothing changes
+            Some(slot) if Arc::ptr_eq(&slot.1, &sheet) => return,
             Some(slot) => slot.1 = sheet,
             None => self.sheets.push((name.to_string(), sheet)),
         }
         self.rebuild_style_index();
     }
 
+    /// The sheets or what `@media` sees changed: every node is styled
+    /// again in the next update, with a new style index. The index is not
+    /// made here: an app that sets five sheets in a row gets one index,
+    /// not five (`sync_styles`).
     fn rebuild_style_index(&mut self) {
-        self.index_styles();
+        self.styles_stale = true;
         self.frame.invalidate_style();
+    }
+
+    /// Make the style index now when a sheet changed since it was made.
+    /// `update` does it before it styles. Until then the index, the
+    /// keyframes and the `@font-face` loads are the ones of the sheets
+    /// before the change.
+    pub(crate) fn sync_styles(&mut self) {
+        if self.styles_stale {
+            self.index_styles();
+        }
     }
 
     /// `@media` rules about the user's settings and the device
@@ -706,11 +746,19 @@ impl Ui {
     /// tools applied, inspect.rs). The caller says which nodes to restyle.
     fn index_styles(&mut self) {
         let _start = rf_trace::startup::span("stylesheet: index");
-        let mut sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
-        self.apply_style_edits(&mut sheets);
+        self.styles_stale = false;
+        // The sheets are read in place. Only the live style edits of a
+        // tool need copies: they change rules.
+        let shared: Vec<Arc<rf_markup::Stylesheet>> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
+        let mut edited: Vec<rf_markup::Stylesheet> = Vec::new();
+        if self.has_rule_edits() {
+            edited = shared.iter().map(|s| (**s).clone()).collect();
+            self.apply_style_edits(&mut edited);
+        }
+        let sheets: Vec<&rf_markup::Stylesheet> = if edited.is_empty() { shared.iter().map(|s| &**s).collect() } else { edited.iter().collect() };
         self.tools.style_version += 1;
         // (keyframes of sandboxed documents first: a name the app uses stays the app's)
-        let is_doc = |s: &&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
+        let is_doc = |s: &&&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
         self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
@@ -754,7 +802,7 @@ impl Ui {
         };
         self.style_index = (!sheets.is_empty()).then(|| {
             let env = self.media_env();
-            let mut index = rf_markup::StyleIndex::with_supports(&sheets, env, &supports);
+            let mut index = rf_markup::StyleIndex::with_supports_of(&sheets, env, &supports);
             index.check_values(custom::fits);
             index
         });
@@ -919,6 +967,7 @@ impl Ui {
         if self.memory_log.is_some() {
             self.memory_log_tick();
         }
+        self.sync_styles(); // the style index, when a sheet changed
         rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
@@ -937,6 +986,7 @@ impl Ui {
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
+        self.sync_styles(); // (a sheet from a file that arrived, a component's sheet)
         let inputs = frame::StyleInputs {
             registered: &self.registered,
             index: self.style_index.as_ref(),
@@ -1010,6 +1060,7 @@ impl Ui {
     /// Use a fixed clock (seconds) for transitions. For tests and recordings.
     pub fn set_time(&mut self, seconds: f64) {
         self.fixed_time = Some(seconds);
+        self.updated = None;
     }
 
     /// Back to the real clock.
@@ -1020,7 +1071,18 @@ impl Ui {
     /// Update for a viewport, then tell whether the picture changed since the
     /// last render. Event loops call this to skip frames that would look the same.
     pub fn needs_render(&mut self, width: f32, height: f32) -> bool {
+        self.updated = None;
         self.update(width, height);
+        // the frame that is drawn next (`prepare_frame`) is this update's
+        if self.frame.settled() {
+            self.updated = Some(Updated {
+                size: (width.to_bits(), height.to_bits()),
+                state: self.frame.paint_state(&self.ctx),
+                structure: self.ctx.structure_version(),
+                fixed_time: self.fixed_time.map(f64::to_bits),
+                at: rf_util::time::Instant::now(),
+            });
+        }
         if self.is_holding() {
             return false; // hold_render_for_styles: stylesheets still loading
         }
@@ -1180,8 +1242,14 @@ impl Ui {
 
     /// Update, then return what to draw: the display list and the fonts it
     /// uses. For GPU backends; the frame counts as rendered (see `needs_render`).
+    ///
+    /// Right after [`Ui::needs_render`] for the same size, with nothing
+    /// changed in between, the update is not done again: a frame is one
+    /// update, and a running animation takes one step per frame.
     pub fn prepare_frame(&mut self, width: f32, height: f32) -> (&DisplayList, &FontCollection) {
-        self.update(width, height);
+        if !self.updated.take().is_some_and(|u| self.same_frame(&u, width, height)) {
+            self.update(width, height);
+        }
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
@@ -1190,6 +1258,25 @@ impl Ui {
         let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
         let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native);
         (dl, &self.fonts)
+    }
+
+    /// True when nothing was changed since the update that left `u`
+    /// (`needs_render`) and it was for this size, a moment ago: another
+    /// update now would find no work but the next step of the animations.
+    fn same_frame(&self, u: &Updated, width: f32, height: f32) -> bool {
+        u.size == (width.to_bits(), height.to_bits())
+            && u.state == self.frame.paint_state(&self.ctx)
+            && u.structure == self.ctx.structure_version()
+            && u.fixed_time == self.fixed_time.map(f64::to_bits)
+            // (a frame drawn long after its update shows the time it is drawn at)
+            && (self.fixed_time.is_some() || u.at.elapsed() < std::time::Duration::from_millis(2))
+            && !self.styles_stale
+            && self.frame.settled()
+            && self.ctx.tree().changed().is_empty()
+            && self.ctx.tree().detached().is_empty()
+            // changes sent from other threads
+            && self.ctx.pending() == 0
+            && self.data_queue_is_empty()
     }
 
     /// The thread count of the CPU renderer (`Ui::with_threads`; 0: all cores).

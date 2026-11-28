@@ -266,7 +266,7 @@ impl Ui {
         }));
         let styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
         let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);
-        self.sheets.insert(0, (SHEET.to_string(), sheet));
+        self.sheets.insert(0, (SHEET.to_string(), Arc::new(sheet)));
         self.rebuild_style_index();
     }
 

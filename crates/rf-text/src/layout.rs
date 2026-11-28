@@ -252,14 +252,40 @@ struct AsciiCache {
     valid: [bool; 128],
 }
 
-/// Per-call direct-mapped cache of pair kerning values (font units).
+/// Direct-mapped cache of pair kerning values (font units). There is one
+/// per thread and it is kept from layout to layout: the table (32 KB) is
+/// made once, and a pair that one text looked up is there for the next.
 struct KernCache {
     entries: Vec<(u64, f32)>,
+    /// The fonts the entries are for. A key holds the place of its font in
+    /// this list. The fonts' tables are held here, so no other font can
+    /// take the place of one in the list.
+    fonts: Vec<Arc<crate::font::FontInfo>>,
+}
+
+thread_local! {
+    static KERN: std::cell::RefCell<KernCache> = const { std::cell::RefCell::new(KernCache { entries: Vec::new(), fonts: Vec::new() }) };
 }
 
 impl KernCache {
     const BITS: u32 = 11;
+    /// With more fonts than this the cache starts over.
+    const MAX_FONTS: usize = 64;
 
+    /// The number of `f` in the keys.
+    fn font(&mut self, f: &Font) -> u32 {
+        if let Some(i) = self.fonts.iter().position(|x| Arc::ptr_eq(x, &f.info)) {
+            return i as u32;
+        }
+        if self.fonts.len() >= Self::MAX_FONTS {
+            self.fonts.clear();
+            self.entries.iter_mut().for_each(|e| e.0 = u64::MAX);
+        }
+        self.fonts.push(f.info.clone());
+        self.fonts.len() as u32 - 1
+    }
+
+    /// `font`: the number `Self::font` gave for `f`.
     #[inline]
     fn get(&mut self, f: &Font, font: u32, left: u16, right: u16) -> f32 {
         if self.entries.is_empty() {
@@ -313,7 +339,6 @@ pub(crate) fn layout(
     // Item index one past each paragraph's terminator.
     let mut para_ends: Vec<usize> = Vec::new();
 
-    let mut kern_cache = KernCache { entries: Vec::new() };
     let mut cache = AsciiCache { font: u32::MAX, entries: [(0, 0, 0.0); 128], valid: [false; 128] };
     let mut para_start = 0usize;
     let mut skip_lf = false;
@@ -488,7 +513,7 @@ pub(crate) fn layout(
         substitute(&ctx, &mut items, gsub_mask, forms);
     }
     let attached = if marks || clusters { attach_marks(&ctx, &mut items) } else { Vec::new() };
-    apply_kerning(&ctx, &mut items, &mut kern_cache);
+    apply_kerning(&ctx, &mut items);
     // Lines that are not plain left-to-right text are placed by `emit_visual`.
     let mut visual = (bidi_text.is_some() || !attached.is_empty()).then(|| Visual::new(bidi_text.as_ref(), &attached));
 
@@ -823,8 +848,14 @@ fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, clusters: 
 /// Pair kerning between neighbours with the same font and size. Marks and
 /// paragraph terminators do not kern; a ligature kerns with its glyph (the
 /// value goes on its last continuation item, just before the next glyph).
-fn apply_kerning(ctx: &Ctx, items: &mut [Item], cache: &mut KernCache) {
+fn apply_kerning(ctx: &Ctx, items: &mut [Item]) {
+    KERN.with_borrow_mut(|cache| kern_items(ctx, items, cache));
+}
+
+fn kern_items(ctx: &Ctx, items: &mut [Item], cache: &mut KernCache) {
     let mut left: Option<usize> = None;
+    // the font looked up last: (its id in this layout, its number in the cache)
+    let mut known = (u32::MAX, 0u32);
     for i in 0..items.len() {
         let cur = items[i];
         if cur.flags & F_LIG != 0 {
@@ -842,7 +873,10 @@ fn apply_kerning(ctx: &Ctx, items: &mut [Item], cache: &mut KernCache) {
             {
                 let size = ctx.style(cur.style).size;
                 if ctx.style(l.style).size == size {
-                    let k = cache.get(f, cur.font, l.glyph, cur.glyph);
+                    if known.0 != cur.font {
+                        known = (cur.font, cache.font(f));
+                    }
+                    let k = cache.get(f, known.1, l.glyph, cur.glyph);
                     if k != 0.0 {
                         items[i - 1].kern = k * fd.inv_upem * size;
                     }

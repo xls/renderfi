@@ -540,7 +540,7 @@ loop {
 | `RF_FRAME_CLOCK` | `timer`: a timer at the refresh rate instead of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing, a timer of 8 ms while something animates (the loop before the frame clock) |
 | `RF_RENDER_THREAD` | `1`: record and present on a render thread (`AppOptions::render_thread`); see [Threads](#threads) |
 | `RF_SHOW_FPS` | `1`: the frame rate line |
-| `RF_MAX_FPS` | macOS: at most this many frames per second (the display link's rate range and the timer) |
+| `RF_MAX_FPS` | At most this many frames per second while only an animation asks for frames (`AppOptions::max_animation_fps`, `FrameClock::set_max_fps`); input still gets every display frame. On macOS also the display link's rate range and the timer |
 
 A loop of your own without rf-app asks the window itself: `window.request_frame()` gives a `FrameTime` at once or `None`, and then one `Event::Frame` comes (the hello window in the [README](README.md) does that). In tests the headless backend has a virtual clock: `platform.set_virtual_clock(interval)` and `platform.advance_clock(by)`; nothing sleeps, and every run is the same ([`crates/rf-app/tests/frame_clock.rs`](../../crates/rf-app/tests/frame_clock.rs)). `platform.display_ticker()` moves the clock from another thread, like a real display that ticks while the loop sleeps. A test can check with it that frames follow the display, not input events.
 

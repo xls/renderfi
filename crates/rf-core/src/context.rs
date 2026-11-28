@@ -774,6 +774,11 @@ impl Context {
         self.apply_ops(tx.ops, false)
     }
 
+    /// Number of queued transactions that wait for `apply_pending`.
+    pub fn pending(&self) -> usize {
+        self.shared.queue.lock().unwrap().len()
+    }
+
     /// Frame boundary: apply all queued transactions in commit order.
     /// Returns the number of transactions applied; failures are collected
     /// in [`Context::take_errors`].

@@ -74,7 +74,7 @@ fn run(options: AppOptions, run_for: Duration) -> Option<(u64, u64)> {
 }
 
 fn check(render_thread: bool, mode: PresentMode) {
-    let Some((frames, messages)) = run(AppOptions { render_thread, present_mode: Some(mode) }, Duration::from_millis(1200)) else { return };
+    let Some((frames, messages)) = run(AppOptions { render_thread, present_mode: Some(mode), max_animation_fps: None }, Duration::from_millis(1200)) else { return };
     assert!(frames > 10, "the animation ran: {frames} frames");
     assert_eq!(messages, 0, "validation messages (see stderr)");
 }

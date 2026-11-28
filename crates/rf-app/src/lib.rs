@@ -302,12 +302,17 @@ pub struct AppOptions {
     /// How frames go to the display. `None`: `RF_PRESENT_MODE`
     /// (`low-latency`, `vsync` or `immediate`), else low latency.
     pub present_mode: Option<PresentMode>,
+    /// At most this many frames per second while only an animation asks
+    /// for frames; input still gets every display frame
+    /// ([`FrameClock::set_max_fps`]). `None`: `RF_MAX_FPS`, else every
+    /// frame the display has.
+    pub max_animation_fps: Option<u32>,
 }
 
 impl Default for AppOptions {
     fn default() -> AppOptions {
         let on = |name: &str| std::env::var(name).ok().map(|v| !v.is_empty() && v != "0");
-        AppOptions { render_thread: on("RF_RENDER_THREAD").unwrap_or(false), present_mode: None }
+        AppOptions { render_thread: on("RF_RENDER_THREAD").unwrap_or(false), present_mode: None, max_animation_fps: None }
     }
 }
 
@@ -336,7 +341,11 @@ impl<U: WindowUi> AppWindow<U> {
             None => Renderer::new(&window),
         };
         let renderer = renderer.with_options(platform, ui.ui().render_threads(), options);
-        Ok(AppWindow::assemble(platform, window, renderer, desc, ui))
+        let mut opened = AppWindow::assemble(platform, window, renderer, desc, ui);
+        if options.max_animation_fps.is_some() {
+            opened.clock.set_max_fps(options.max_animation_fps);
+        }
+        Ok(opened)
     }
 
     /// [`AppWindow::open`] for a window the caller made, with the renderer
@@ -447,6 +456,12 @@ impl<U: WindowUi> AppWindow<U> {
         // a frame that the GPU could not show is drawn again
         self.force |= self.renderer.take_skipped();
         drew
+    }
+
+    /// At most `fps` frames per second while only an animation asks for
+    /// frames ([`FrameClock::set_max_fps`]); `None`: every display frame.
+    pub fn set_max_animation_fps(&mut self, fps: Option<u32>) {
+        self.clock.set_max_fps(fps);
     }
 
     /// How long the loop may sleep for this window: until the next frame
@@ -879,7 +894,7 @@ impl Renderer {
             note!("{NO_CPU_RENDERER}");
             Renderer::cpu()
         });
-        renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None }.present_mode());
+        renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None, max_animation_fps: None }.present_mode());
         renderer
     }
 
@@ -922,7 +937,7 @@ impl Renderer {
             Renderer::Threaded { thread, .. } if thread.is_gpu => Renderer::try_new(GPU_KIND, window).unwrap_or(Renderer::cpu()),
             Renderer::Threaded { .. } => Renderer::cpu(),
         };
-        renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None }.present_mode());
+        renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None, max_animation_fps: None }.present_mode());
         renderer
     }
 

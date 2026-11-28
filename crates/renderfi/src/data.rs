@@ -409,6 +409,11 @@ impl Ui {
     }
 
     /// Apply data sent from other threads. Called by `update`.
+    /// True when no data change from another thread waits for the next update.
+    pub(crate) fn data_queue_is_empty(&self) -> bool {
+        self.data.queue.lock().unwrap().is_empty()
+    }
+
     pub(crate) fn apply_sent_data(&mut self) {
         let ops = std::mem::take(&mut *self.data.queue.lock().unwrap());
         for op in ops {

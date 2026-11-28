@@ -70,6 +70,17 @@
 //! [`FrameClock::begin`] gives them their turn, and
 //! [`FrameClock::timeout`] wakes the loop for them.
 //!
+//! # A frame rate cap
+//!
+//! An animation asks for every frame the display has: 240 frames a
+//! second on a 240 Hz display. [`FrameClock::set_max_fps`] (or
+//! `RF_MAX_FPS=n` in the environment, or `AppOptions::max_animation_fps`)
+//! caps that on every platform: frames that only an animation asks for
+//! come at most `n` times a second, on a whole number of display frames.
+//! Input does not wait: a frame after a pointer move, a key or a wheel
+//! step starts at once, so a drag still gets every display frame. Without
+//! a cap (the default) nothing changes.
+//!
 //! `RF_FRAME_CLOCK=off` turns the pacing off, for comparing and for
 //! finding problems: a window then draws whenever its loop turns, and a
 //! timer of 8 ms wakes the loop while something animates (the loop that
@@ -148,6 +159,37 @@ pub struct FrameClock {
     stats: FrameStats,
     /// When the UI's add-ins want their next turn.
     add_ins_wake: Option<Instant>,
+    /// At most this many frames per second for animations (see the
+    /// module text). `None`: every display frame.
+    max_fps: Option<u32>,
+    /// With a cap: an animation gets no frame before this time.
+    not_before: Option<Instant>,
+}
+
+/// `RF_MAX_FPS=n`: the cap of every clock that is not given one.
+fn env_max_fps() -> Option<u32> {
+    static FPS: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *FPS.get_or_init(|| std::env::var("RF_MAX_FPS").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=1000).contains(n)))
+}
+
+/// With a cap of `max_fps`: how long after the start of a frame the next
+/// frame of an animation may start, on a display with frames of
+/// `interval` (`paced`: the display paces the frames). `None`: at the next
+/// display frame, as without a cap.
+///
+/// A paced frame takes a whole number of display frames: the smallest
+/// number that keeps the rate at or under the cap (a cap of 60 on 240 Hz:
+/// every fourth frame; a cap of 120 on 144 Hz: every second one). The wait
+/// ends half a display frame before that frame, so that a timer that is a
+/// little late still wakes the loop in time for it.
+fn cap_wait(max_fps: u32, interval: Duration, paced: bool) -> Option<Duration> {
+    let period = Duration::from_secs_f64(1.0 / max_fps.max(1) as f64);
+    if !paced || interval.is_zero() {
+        return (period > interval).then_some(period);
+    }
+    // (a little slack: a cap of 60 on a display of 59.94 Hz is no cap)
+    let frames = (period.as_secs_f64() / interval.as_secs_f64() - 0.1).ceil();
+    (frames >= 2.0).then(|| interval.mul_f64(frames - 0.5))
 }
 
 /// The timer of a clock that is off, while something animates.
@@ -159,7 +201,22 @@ impl FrameClock {
     pub fn new() -> FrameClock {
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let off = *OFF.get_or_init(|| std::env::var("RF_FRAME_CLOCK").is_ok_and(|v| v.eq_ignore_ascii_case("off")));
-        FrameClock { off, ..FrameClock::default() }
+        FrameClock { off, max_fps: env_max_fps(), ..FrameClock::default() }
+    }
+
+    /// At most `fps` frames per second while only an animation asks for
+    /// frames (see the module text); `None`: every display frame. A new
+    /// clock has the cap of `RF_MAX_FPS`, else none.
+    pub fn set_max_fps(&mut self, fps: Option<u32>) {
+        self.max_fps = fps.filter(|n| *n > 0);
+        if self.max_fps.is_none() {
+            self.not_before = None;
+        }
+    }
+
+    /// The cap ([`FrameClock::set_max_fps`]).
+    pub fn max_fps(&self) -> Option<u32> {
+        self.max_fps
     }
 
     /// A clock that never asks the display: every [`FrameClock::begin`]
@@ -167,7 +224,7 @@ impl FrameClock {
     /// animates. The numbers ([`FrameStats`]) are still kept, so the two
     /// ways can be compared.
     pub fn unpaced() -> FrameClock {
-        FrameClock { off: true, ..FrameClock::default() }
+        FrameClock { off: true, max_fps: env_max_fps(), ..FrameClock::default() }
     }
 
     /// Give the clock every event of the loop. True for the frame events
@@ -197,6 +254,7 @@ impl FrameClock {
             pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
                 self.waiting = false;
                 self.retry_at = None;
+                self.not_before = None;
                 false
             }
             pf::Event::PointerMoved { .. }
@@ -236,6 +294,13 @@ impl FrameClock {
             if self.waiting {
                 return false;
             }
+            // the cap: an animation waits for its time (the timer of
+            // `timeout` wakes the loop then); input does not wait
+            if let Some(at) = self.not_before.filter(|at| now < *at && self.input_at.is_none()) {
+                self.retry_at = Some(at);
+                return false;
+            }
+            self.not_before = None;
             self.retry_at = None;
             let asked = if self.off { Some(pf::FrameTime { interval: UNPACED_FRAME, ..pf::FrameTime::unpaced() }) } else { window.request_frame() };
             match asked {
@@ -278,6 +343,17 @@ impl FrameClock {
         let animating = ui.is_animating() || within_a_frame(ui.next_frame_in(), time.interval);
         self.animating_from = (animating && drew).then_some(time.present);
         if !animating {
+            return;
+        }
+        // With a cap, the next frame of the animation is not asked of the
+        // display now: a timer wakes the loop when it may start. (Not
+        // with a test's clock: its frames are the test's.)
+        let capped = self.max_fps.filter(|_| !matches!(time.source, pf::FrameSource::Virtual(_))).and_then(|fps| cap_wait(fps, time.interval, paced && drew));
+        if let Some(at) = capped.map(|wait| self.started.unwrap_or(now) + wait).filter(|at| *at > now) {
+            self.not_before = Some(at);
+            self.retry_at = Some(at);
+            // (the display frames in between are left out, not missed)
+            self.animating_from = None;
             return;
         }
         // The next frame. A frame is on its way to the screen: the
@@ -414,4 +490,29 @@ fn within_a_frame(next: Option<f64>, interval: Duration) -> bool {
 fn frames_between(a: Instant, b: Instant, interval: Duration) -> u64 {
     let apart = b.saturating_duration_since(a).as_secs_f64() / interval.as_secs_f64().max(1e-6);
     (apart.round() as u64).saturating_sub(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cap_takes_whole_display_frames() {
+        let hz = |n: f64| Duration::from_secs_f64(1.0 / n);
+        let frames = |fps: u32, display: f64| cap_wait(fps, hz(display), true).map(|w| w.as_secs_f64() / hz(display).as_secs_f64());
+        let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-6);
+        // 60 on 240 Hz: every fourth frame (the wait ends half a frame early)
+        assert!(near(frames(60, 240.0), 3.5));
+        assert!(near(frames(120, 240.0), 1.5));
+        // never over the cap: 120 on 144 Hz is every second frame
+        assert!(near(frames(120, 144.0), 1.5));
+        assert!(near(frames(30, 60.0), 1.5));
+        // a cap at or over the display's rate is no cap
+        assert_eq!(frames(60, 60.0), None);
+        assert_eq!(frames(60, 59.94), None);
+        assert_eq!(frames(240, 60.0), None);
+        // no display: the cap's own period, when it is longer than the timer's
+        assert_eq!(cap_wait(60, UNPACED_FRAME, false), Some(Duration::from_secs_f64(1.0 / 60.0)));
+        assert_eq!(cap_wait(240, UNPACED_FRAME, false), None);
+    }
 }

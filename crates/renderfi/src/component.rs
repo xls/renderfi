@@ -568,7 +568,7 @@ impl Ui {
             if sheet.rules.is_empty() && sheet.keyframes.is_empty() {
                 self.remove_stylesheet(&slot);
             } else {
-                self.set_sheet(&slot, sheet);
+                self.set_sheet(&slot, Arc::new(sheet));
             }
             self.install_def(def);
         }

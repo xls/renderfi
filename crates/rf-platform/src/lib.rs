@@ -70,7 +70,8 @@
 //!   callbacks; once a second the display's callback rate and why the
 //!   loop woke up) to stderr.
 //! - `RF_MAX_FPS=n` (macOS): ask the display for at most `n` frames per
-//!   second.
+//!   second. (On every platform rf-app's frame clock caps the frames of
+//!   animations with it.)
 //!
 //! # Pointer lock
 //!

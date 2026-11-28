@@ -452,7 +452,9 @@ impl Ui {
     /// The rules that match `node`, weakest first, with only the
     /// properties `keep` lets through.
     fn rules_of(&self, node: NodeId, keep: &dyn Fn(&str) -> bool) -> Vec<StyleRule> {
-        let Some(index) = self.style_index.as_ref() else { return Vec::new() };
+        // (a sheet changed and the index is still the old one: its rule
+        // numbers are not the ones of the sheets. The next update has them.)
+        let Some(index) = self.style_index.as_ref().filter(|_| !self.styles_stale) else { return Vec::new() };
         let tables = self.frame.names(&self.ctx);
         let (types, names) = (&tables.types, &tables.atoms);
         let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated } };
@@ -525,6 +527,11 @@ impl Ui {
     }
 
     /// Lay the rule edits over `sheets` (copies of `self.sheets`, in order).
+    /// True when a tool edited a rule of a sheet (not only a node's own values).
+    pub(crate) fn has_rule_edits(&self) -> bool {
+        self.tools.edits.iter().any(|e| matches!(e.target, StyleTarget::Rule { .. }))
+    }
+
     pub(crate) fn apply_style_edits(&self, sheets: &mut [Stylesheet]) {
         for e in &self.tools.edits {
             let StyleTarget::Rule { sheet, selectors, media, nth } = &e.target else { continue };
@@ -656,6 +663,8 @@ impl Ui {
         } else {
             self.rebuild_style_index();
         }
+        // (a tool reads the rules next: they are the new ones at once)
+        self.sync_styles();
     }
 
     /// Add an empty rule with these selectors as the last rule of the
@@ -663,12 +672,12 @@ impl Ui {
     /// target: give it declarations with [`Ui::edit_style`].
     pub fn add_style_rule(&mut self, selectors: &str) -> Result<StyleTarget, Diagnostic> {
         let parsed = rf_markup::parse_selectors(selectors)?;
-        let mut sheet = self.sheets.iter().find(|(n, _)| n == TOOL_SHEET).map(|(_, s)| s.clone()).unwrap_or_default();
+        let mut sheet = self.sheets.iter().find(|(n, _)| n == TOOL_SHEET).map(|(_, s)| (**s).clone()).unwrap_or_default();
         sheet.rules.push(Rule { selectors: parsed, ..Rule::default() });
         let index = sheet.rules.len() - 1;
         // (the tool sheet stays the last one: it is made when first used)
         self.sheets.retain(|(n, _)| n != TOOL_SHEET);
-        self.sheets.push((TOOL_SHEET.to_string(), sheet));
+        self.sheets.push((TOOL_SHEET.to_string(), Arc::new(sheet)));
         self.index_styles();
         Ok(self.rule_target(TOOL_SHEET, index).expect("the rule was just added"))
     }

@@ -37,7 +37,7 @@ fn same(a: &FontFace, b: &FontFace) -> bool {
 
 impl Ui {
     /// Start loading the `@font-face` rules of `sheets` that are new.
-    pub(crate) fn load_font_faces(&mut self, sheets: &[rf_markup::Stylesheet]) {
+    pub(crate) fn load_font_faces(&mut self, sheets: &[&rf_markup::Stylesheet]) {
         for sheet in sheets {
             // a sandboxed document does not add fonts to the app
             if sheet.scope >= crate::sandbox::DOC_SCOPE_BASE {

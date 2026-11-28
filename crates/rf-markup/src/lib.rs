@@ -1249,6 +1249,12 @@ impl StyleIndex {
     /// declaration. Rules in `@supports` blocks whose condition fails are
     /// left out here. (`selector(...)` is answered by this crate's parser.)
     pub fn with_supports(sheets: &[Stylesheet], env: MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
+        StyleIndex::with_supports_of(&sheets.iter().collect::<Vec<_>>(), env, supports)
+    }
+
+    /// [`StyleIndex::with_supports`] for sheets that are kept somewhere
+    /// else (shared behind an `Arc`, say): no sheet is copied.
+    pub fn with_supports_of(sheets: &[&Stylesheet], env: MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
         StyleIndex { inner: cascade::Index::new(sheets, env, supports) }
     }
 
