@@ -10,6 +10,7 @@ publish = false
 rf-bundle = { path = "../../crates/rf-bundle" }
 
 [dependencies]
+rf-util = { path = "../../crates/rf-util" }
 renderfi = { path = "../../crates/renderfi" }
 rf-render = { path = "../../crates/rf-render" }
 # the mesh model, the edit tools and the file formats: app code, not framework

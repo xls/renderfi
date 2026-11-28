@@ -29,9 +29,7 @@ pub struct Gallery {
 /// Register the widgets, load the markup with a skin and fill the widgets
 /// that show app data (the tree, the property grid, the data grid, the code).
 pub fn load(ui: &mut Ui, skin: Skin, scheme: Scheme) -> Gallery {
-    rf_widgets::dock::register(ui).expect("dock types");
-    rf_widgets::register(ui).expect("widget types");
-    rf_widgets::nodegraph::register(ui).expect("node-graph type");
+    rf_widgets::install(ui, &rf_widgets::WidgetsInfo::default()).expect("widget types");
     // the skin first: the page's own rules come after it and win
     skin::set(ui, skin).unwrap_or_else(|e| panic!("skin {}: {e:#?}", skin.name()));
     let markup = match ui.read_asset("skins.rfml") {

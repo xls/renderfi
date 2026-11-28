@@ -218,6 +218,9 @@ enum Node {
 
 /// Largest image inside an SVG, in pixels: a bound for hostile files.
 const MAX_IMAGE_PIXELS: u64 = 16 << 20;
+/// Most pixels of all the pictures inside one SVG together (64 MiB of
+/// memory). A picture that would pass it is left out.
+const MAX_SVG_PIXELS: u64 = 16 << 20;
 
 /// Where an image of size `(w, h)` goes in `r` for `preserveAspectRatio`.
 fn place_image(r: [f32; 4], w: f32, h: f32, align: Option<(f32, f32)>, slice: bool) -> Rect {
@@ -228,8 +231,42 @@ fn place_image(r: [f32; 4], w: f32, h: f32, align: Option<(f32, f32)>, slice: bo
     Rect::new(x + (bw - iw) * fx, y + (bh - ih) * fy, iw, ih)
 }
 
-fn prepare(nodes: &[rf_svg::Node]) -> Vec<Node> {
-    nodes.iter().filter_map(prepare_one).collect()
+/// The pictures inside one SVG while it is prepared: each file is decoded
+/// once (the copies that `<use>` makes share the pixels), and all of them
+/// together have a pixel limit.
+struct Decoded {
+    /// The decoded picture of each file (None: it could not be decoded),
+    /// by the address of the file's bytes.
+    images: std::collections::HashMap<*const u8, Option<Arc<Image>>>,
+    /// Pixels that may still be decoded (`MAX_SVG_PIXELS`).
+    pixels_left: u64,
+}
+
+impl Decoded {
+    fn new(max_pixels: u64) -> Decoded {
+        Decoded { images: Default::default(), pixels_left: max_pixels.min(MAX_SVG_PIXELS) }
+    }
+
+    fn image(&mut self, data: &Arc<[u8]>) -> Option<Arc<Image>> {
+        let key = data.as_ptr();
+        if let Some(known) = self.images.get(&key) {
+            return known.clone();
+        }
+        // (the decoder checks the limit before it takes memory)
+        let limit = MAX_IMAGE_PIXELS.min(self.pixels_left);
+        let file = if limit == 0 { None } else { rf_image::with_pixel_limit(Some(limit), || rf_image::decode(data)).ok() };
+        let image = file.map(|decoded| {
+            let (w, h, pixels) = decoded.into_parts();
+            self.pixels_left = self.pixels_left.saturating_sub(w as u64 * h as u64);
+            Arc::new(Image::new(w, h, pixels))
+        });
+        self.images.insert(key, image.clone());
+        image
+    }
+}
+
+fn prepare(nodes: &[rf_svg::Node], decoded: &mut Decoded) -> Vec<Node> {
+    nodes.iter().filter_map(|n| prepare_one(n, decoded)).collect()
 }
 
 fn shape_of(it: &rf_svg::Item) -> Shape {
@@ -243,14 +280,14 @@ fn shape_of(it: &rf_svg::Item) -> Shape {
     }
 }
 
-fn prepare_one(n: &rf_svg::Node) -> Option<Node> {
+fn prepare_one(n: &rf_svg::Node, decoded: &mut Decoded) -> Option<Node> {
     Some(match n {
         rf_svg::Node::Shape(it) => Node::Shape(shape_of(it)),
         rf_svg::Node::Group(g) => {
             let r = |b: [f32; 4]| Rect::new(b[0], b[1], b[2], b[3]);
             let clip = g.mask.as_ref().and_then(|m| m.as_rect()).map(r);
             let mask = match (&g.mask, clip) {
-                (Some(m), None) => Some((prepare(&m.nodes), m.luminance)),
+                (Some(m), None) => Some((prepare(&m.nodes, decoded), m.luminance)),
                 _ => None,
             };
             Node::Group(Box::new(Group {
@@ -260,18 +297,18 @@ fn prepare_one(n: &rf_svg::Node) -> Option<Node> {
                 clip,
                 filter: g.filter.clone(),
                 bounds: r(g.bounds),
-                children: prepare(&g.children),
+                children: prepare(&g.children, decoded),
             }))
         }
         rf_svg::Node::Image(i) => {
-            let decoded = rf_image::with_pixel_limit(Some(MAX_IMAGE_PIXELS), || rf_image::decode(&i.data)).ok()?;
-            let (w, h, pixels) = decoded.into_parts();
+            let image = decoded.image(&i.data)?;
+            let (w, h) = (image.width, image.height);
             let [x, y, bw, bh] = i.rect;
             // no size given: the image's own size
             let r = [x, y, if bw > 0.0 { bw } else { w as f32 }, if bh > 0.0 { bh } else { h as f32 }];
             let rect = place_image(r, w as f32, h as f32, i.align, i.slice);
             let cut = i.slice.then(|| Rect::new(r[0], r[1], r[2], r[3]));
-            Node::Image(Box::new(Raster { image: Arc::new(Image::new(w, h, pixels)), rect, cut, transform: i.transform, opacity: i.opacity }))
+            Node::Image(Box::new(Raster { image, rect, cut, transform: i.transform, opacity: i.opacity }))
         }
         rf_svg::Node::Text(t) => Node::Text(t.clone(), OnceLock::new()),
     })
@@ -420,12 +457,33 @@ pub struct Picture {
     pub height: f32,
     nodes: Vec<Node>,
     has_text: bool,
+    /// Bytes of the pictures inside (4 per pixel, each file once).
+    pixel_bytes: u64,
 }
 
 impl Picture {
     /// About the bytes the picture holds (its top-level nodes), for memory reports.
     pub fn heap_bytes(&self) -> usize {
         self.nodes.capacity() * size_of::<Node>()
+    }
+
+    /// About all the bytes the picture holds: its nodes, its paths and
+    /// the pixels of the pictures inside it. For limits on content that
+    /// is not trusted (a walk over the nodes: call it once).
+    pub fn memory_bytes(&self) -> u64 {
+        fn walk(nodes: &[Node]) -> u64 {
+            let mut sum = std::mem::size_of_val(nodes) as u64;
+            for n in nodes {
+                sum += match n {
+                    Node::Shape(s) => std::mem::size_of_val(&s.path.verbs[..]) as u64,
+                    Node::Group(g) => size_of::<Group>() as u64 + walk(&g.children) + g.mask.as_ref().map_or(0, |(m, _)| walk(m)),
+                    Node::Image(_) => size_of::<Raster>() as u64,
+                    Node::Text(..) => size_of::<rf_svg::Text>() as u64,
+                };
+            }
+            sum
+        }
+        walk(&self.nodes) + self.pixel_bytes
     }
 }
 
@@ -456,8 +514,17 @@ fn lay_out(nodes: &[Node], tf: &TextFonts) {
 
 impl Picture {
     pub fn new(svg: &rf_svg::Svg) -> Picture {
-        let nodes = prepare(&svg.nodes);
-        Picture { width: svg.width.max(0.0), height: svg.height.max(0.0), has_text: any_text(&nodes), nodes }
+        Picture::with_pixel_limit(svg, MAX_SVG_PIXELS)
+    }
+
+    /// [`Picture::new`] with a lower limit for the pixels of all the
+    /// pictures inside the SVG together (never more than 16 million). A
+    /// picture inside that would pass the limit is left out.
+    pub fn with_pixel_limit(svg: &rf_svg::Svg, max_pixels: u64) -> Picture {
+        let mut decoded = Decoded::new(max_pixels);
+        let nodes = prepare(&svg.nodes, &mut decoded);
+        let pixel_bytes = decoded.images.values().flatten().map(|i| i.pixels.len() as u64 * 4).sum();
+        Picture { width: svg.width.max(0.0), height: svg.height.max(0.0), has_text: any_text(&nodes), nodes, pixel_bytes }
     }
 
     /// Lay out the `text` elements with these fonts (the first call wins).

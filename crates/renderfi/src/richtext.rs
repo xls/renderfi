@@ -139,7 +139,9 @@ impl Ui {
         if let Some(e) = self.input.edit.as_mut().filter(|e| e.node == node) {
             (e.caret, e.anchor, e.upstream) = (caret, caret, false);
         }
-        self.field_changed(node, change, true)
+        let mut out = self.field_changed(node, change, true);
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+        out
     }
 
     /// The selection of the edited field for the clipboard: its text, and

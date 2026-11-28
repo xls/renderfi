@@ -254,7 +254,7 @@ impl Gpu {
             let adapter = unsafe { created::<IDXGIAdapter1>("IDXGIFactory4::EnumWarpAdapter", hr, ptr) }.ok()?;
             try_adapter(&adapter)
         };
-        if std::env::var("RF_D3D12_WARP").is_ok_and(|v| v == "1")
+        if rf_util::env::on("RF_D3D12_WARP")
             && let Some((device, name, _, adapter)) = warp()
         {
             return Ok((device, name, adapter));

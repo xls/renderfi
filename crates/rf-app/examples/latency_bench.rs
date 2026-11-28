@@ -34,8 +34,8 @@ const SHEET: &str = "
 ";
 
 fn main() {
-    let scene = std::env::var("RF_LATENCY_SCENE").unwrap_or_else(|_| "anim".into());
-    let run_for = Duration::from_millis(std::env::var("RF_LATENCY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(3000));
+    let scene = rf_util::env::text("RF_LATENCY_SCENE").unwrap_or_else(|| "anim".into());
+    let run_for = Duration::from_millis(rf_util::env::number("RF_LATENCY_MS").unwrap_or(3000));
     let mut platform = pf::Platform::new().expect("a window system");
     let desc = pf::WindowDesc { title: "renderfi latency".into(), width: 640, height: 400, ..Default::default() };
 
@@ -56,7 +56,7 @@ fn main() {
     let dot = ui.find("dot").unwrap();
     let cell_ids: Vec<_> = (0..cells).filter_map(|i| ui.find(&format!("c{i}"))).collect();
 
-    let options = AppOptions::default();
+    let options = AppOptions::from_env();
     let mut app = AppWindow::open_with(&mut platform, &desc, ui, None, &options).expect("a window");
     let renderer = app.renderer.name();
     let id = app.id();
@@ -136,7 +136,7 @@ fn main() {
     let _ = pacer.join();
 
     let stats = app.clock.stats();
-    let clock = match std::env::var("RF_FRAME_CLOCK").ok().as_deref() {
+    let clock = match rf_util::env::choice("RF_FRAME_CLOCK") {
         Some("off") => "off (8 ms timer)".to_string(),
         _ => format!("{:?}", stats.source.unwrap_or(pf::FrameSource::Unpaced)),
     };

@@ -170,7 +170,7 @@ impl Widgets {
     /// Open the calendar under the picker, on the month of its date.
     pub(crate) fn open_calendar(&mut self, ui: &mut Ui, picker: NodeId) -> Result<(), Error> {
         let d = self.n.date;
-        let anchor = Anchor::Below(screen_rect(ui, picker).ok_or(Error::InvalidHandle)?);
+        let anchor = Anchor::Below(screen_rect(ui, picker).ok_or(Error::InvalidHandle { node: picker })?);
         let popup = self.new_popup(ui, picker, "calendar-popup", "dialog", anchor)?;
         ui.set(popup, atoms::LABEL, "Calendar")?;
         let header = ui.add(Some(popup), "box", "flex-direction: row; align-items: center")?;

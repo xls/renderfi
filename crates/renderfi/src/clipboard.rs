@@ -276,7 +276,9 @@ impl Ui {
     /// [`Ui::set_clipboard_keys`] off: this is an explicit call).
     pub fn edit_command(&mut self, cmd: EditCommand) -> Vec<Action> {
         if self.input.edit.is_some() {
-            return self.field_command(cmd);
+            let mut out = self.field_command(cmd);
+            self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+            return out;
         }
         if let Some(f) = self.input.focused.filter(|&f| self.is_native(f)) {
             return self.native_command(f, cmd);
@@ -328,13 +330,17 @@ impl Ui {
     /// or a native widget (the code editor pastes one line per caret when
     /// the counts match). The host calls this with the answer to a
     /// [`ClipboardRequest::Paste`]. Returns the `on-change` actions. The
-    /// UI's hook ([`Ui::set_hook`]) sees the text first and can keep it.
+    /// UI's hooks ([`Ui::add_hook`]) see the text first and can take it.
     pub fn paste(&mut self, text: Option<&str>, html: Option<&str>) -> Vec<Action> {
-        if self.has_hook() && self.hook_paste(text, html) {
-            return Vec::new();
+        if self.has_hooks()
+            && let Some(actions) = self.hook_paste(text, html)
+        {
+            return actions;
         }
         if self.input.edit.is_some() {
-            return self.paste_field(text, html);
+            let mut out = self.paste_field(text, html);
+            self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+            return out;
         }
         let text = match (text, html) {
             (Some(t), _) => t.to_string(),

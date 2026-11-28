@@ -38,7 +38,7 @@ impl T {
     fn new(keys: EditKeys) -> T {
         let mut platform = pf::Platform::headless();
         let mut ui = Ui::with_threads(1);
-        rf_widgets::register(&mut ui).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
         ui.set_edit_keys(keys);
         let root = ui.load_markup(MARKUP).unwrap();
         ui.set_root(root).unwrap();

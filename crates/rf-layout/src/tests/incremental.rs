@@ -355,7 +355,7 @@ fn avail(r: &mut Rng) -> Size<AvailableSpace> {
 /// A number from the environment (`RF_SEED`, `RF_CASES`: other cases of
 /// the random test), or `default`.
 fn env_number(name: &str, default: u64) -> u64 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    rf_util::env::number(name).unwrap_or(default)
 }
 
 #[test]

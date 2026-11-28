@@ -109,7 +109,7 @@ fn the_app_keeps_its_own_right_click() {
     let mut t = Test::open(PAGE);
     // the panel around the field has its own on-press: the app opens its menu
     let a = t.right_click(t.at("own"));
-    assert!(a.0.iter().any(|a| &*a.name == "panel.press" && a.button == 1));
+    assert!(a.0.iter().any(|a| &*a.name == "panel.press" && a.button == renderfi::PointerButton::Secondary));
     assert!(t.popup().is_none());
     // an app with menus of its own turns the edit menu off
     t.app.set_edit_menu(false);

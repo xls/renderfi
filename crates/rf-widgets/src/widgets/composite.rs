@@ -135,7 +135,7 @@ impl CompositeCx<'_> {
     }
 
     fn below(&self) -> Result<Anchor, Error> {
-        crate::tree::screen_rect(self.ui, self.node).map(Anchor::Below).ok_or(Error::InvalidHandle)
+        crate::tree::screen_rect(self.ui, self.node).map(Anchor::Below).ok_or(Error::NO_NODE)
     }
 }
 
@@ -229,8 +229,11 @@ impl Widgets {
     /// this type are the widgets (not types derived from it). Registering
     /// a name again replaces the code.
     pub fn register_composite(&mut self, ui: &mut Ui, name: &str, base: &str, mut props: Vec<PropDesc>, defaults: &[(&str, &str)], widget: impl Composite) -> Result<TypeId, Error> {
+        let base_info = match ui.context().registry().find(ui.context().intern(base)).and_then(|t| ui.context().registry().get(t)) {
+            Some(info) => info.clone(),
+            None => return Err(crate::tree::unknown_type(ui, base)),
+        };
         let ctx = ui.context_mut();
-        let base_info = ctx.registry().find(ctx.intern(base)).and_then(|t| ctx.registry().get(t)).ok_or(Error::UnknownType)?.clone();
         for p in common_props() {
             if !props.iter().any(|q| q.name == p.name) && base_info.property(ctx.intern(&p.name)).is_none() {
                 props.push(p);
@@ -256,7 +259,7 @@ impl Widgets {
     /// defaults; give it `on-key="widget:key"` in its `<component>` to
     /// get keys.
     pub fn attach_composite(&mut self, ui: &mut Ui, ty: TypeId, widget: impl Composite) -> Result<(), Error> {
-        ui.context().registry().get(ty).ok_or(Error::UnknownType)?;
+        ui.context().registry().get(ty).ok_or_else(|| ui.context().registry().unknown_type_id(ty))?;
         self.add_composite(ui, ty, Box::new(widget), false);
         Ok(())
     }

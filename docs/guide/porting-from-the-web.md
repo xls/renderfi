@@ -208,7 +208,7 @@ With rf-widgets, HTML's form controls are its widgets:
 | `<progress value="30" max="100">`, `<progress>` | `progress`; without a value it is `indeterminate` |
 | `<meter min="10" max="20" value="15">` | `progress`, from `min` to `max` (`low`, `high`, `optimum` are left out) |
 
-Register the widgets before the markup is loaded (`rf_widgets::register(&mut ui)` in Rust, then `Widgets::new` after it). Without them checkbox, radio, range, select, datalist, progress and meter are errors that say so; `number` is a text field, and `date`, `time` and `color` are text fields in the ISO form with a warning that names the widget.
+Install the widgets before the markup is loaded (`Widgets::install(&mut ui, &WidgetsInfo::default())` in Rust). Without them checkbox, radio, range, select, datalist, progress and meter are errors that say so; `number` is a text field, and `date`, `time` and `color` are text fields in the ISO form with a warning that names the widget.
 `datetime-local`, `month` and `week` are text fields in the ISO form (`2026-11-28T09:30`, `2026-11`, `2026-W48`) with a warning: use a date-picker and a time-picker side by side.
 The widgets send their actions (`on-change`) as everywhere else.
 
@@ -275,7 +275,7 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 - **Forms** do not go to a server. A submit is an action with the form's data; the app sends it where it wants. Validation is rf-app-kit's. Many input types are widgets of rf-widgets (see [Forms](#forms)).
 - **Media**: `<video>` and `<audio>` do not play; they are placeholders (a warning says so). Play sound with rf-audio.
 - **Old HTML** is left out: `<font>`, `<center>`, `<big>`, `<tt>`, `<strike>`, `<marquee>`, `bgcolor`, `align`, quirks mode. Their errors name what to write instead. So are `<iframe>`, `<object>` and `<embed>`: load another document as a sandboxed document.
-- **Modern CSS carries over**: nesting (`&`), `@font-face` (TTF, OTF and WOFF; not WOFF2), variable fonts, `@media (prefers-color-scheme: dark)` (the app can choose with `ui.set_color_scheme`), `@container`, `@layer`, `@scope`, grid areas and `repeat(auto-fill, ...)`, `conic-gradient`, `line-clamp`, `text-align: justify`, `::placeholder`, `::selection`, `:lang()`, `:dir()`. The warnings say what is left out.
+- **Modern CSS carries over**: nesting (`&`), `@font-face` (TTF, OTF and WOFF; not WOFF2), variable fonts, `@media (prefers-color-scheme: dark)` (the app can choose with `ui.set_preferred_color_scheme`), `@container`, `@layer`, `@scope`, grid areas and `repeat(auto-fill, ...)`, `conic-gradient`, `line-clamp`, `text-align: justify`, `::placeholder`, `::selection`, `:lang()`, `:dir()`. The warnings say what is left out.
 
 The full list of CSS that is and is not supported is in [css.md](css.md).
 

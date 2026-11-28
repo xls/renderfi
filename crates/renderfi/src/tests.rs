@@ -1336,7 +1336,14 @@ fn checked_state_and_right_click_button() {
     ui.set(c, "checked", true).unwrap();
     assert_eq!(ui.render(50, 50, 1.0).pixel(5, 5), 0xFF00_FF00, ":checked matches the property");
     let a = ui.input(Input::PointerDown { x: 5.0, y: 5.0, button: PointerButton::Secondary, mods: Modifiers::default() });
-    assert_eq!((a[0].event, a[0].button), ("press", 1), "right-click press carries the button");
+    assert_eq!((a[0].event, a[0].button), ("press", PointerButton::Secondary), "right-click press carries the button");
+    // the numbers are the web's: 0 primary, 1 middle, 2 secondary, 3 back, 4 forward
+    assert_eq!([PointerButton::Primary, PointerButton::Middle, PointerButton::Secondary, PointerButton::BACK, PointerButton::FORWARD].map(PointerButton::index), [0, 1, 2, 3, 4]);
+    // no button is lost on the way to a number and back
+    let named = [PointerButton::Primary, PointerButton::Middle, PointerButton::Secondary];
+    for b in named.into_iter().chain((0..20).map(PointerButton::Other)) {
+        assert_eq!(PointerButton::from_index(b.index()), b);
+    }
 }
 
 /// Random trees with random property values (from each property's kind, plus

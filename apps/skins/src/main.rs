@@ -5,7 +5,7 @@
 //!
 //! Pick a skin with the control at the top right, and its dark or light
 //! side with the switch next to it. `RF_SKIN=harbor|mono|slate|default|platform`
-//! and `RF_SCHEME=dark|light` choose the start. `RF_SKIN_FILE=my.css` shows
+//! and `RF_COLOR_SCHEME=dark|light` choose the start. `RF_SKIN_FILE=my.css` shows
 //! a skin of your own from the asset folder (`RF_ASSETS_DIR`); it reloads
 //! when the file changes. `RF_SYSTEM_FONTS=1` turns the installed fonts on,
 //! so the font families a skin names apply. Esc quits. Ctrl+Shift+P shows
@@ -73,17 +73,16 @@ fn main() {
     let mut ui = Ui::new();
     // examples/skins is in the binary (build.rs); RF_ASSETS_DIR reads it from disk
     rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
-    if std::env::var_os("RF_SYSTEM_FONTS").is_some() {
+    if rf_util::env::on("RF_SYSTEM_FONTS") {
         ui.enable_system_fonts();
     }
-    let env = |name: &str| std::env::var(name).unwrap_or_default();
-    let skin = match env("RF_SKIN").as_str() {
-        "platform" => Skin::platform(),
-        name => Skin::ALL.into_iter().find(|s| s.name() == name).unwrap_or_default(),
+    let skin = match rf_util::env::choice("RF_SKIN") {
+        Some("platform") => Skin::platform(),
+        name => Skin::ALL.into_iter().find(|s| Some(s.name()) == name).unwrap_or_default(),
     };
-    let scheme = if env("RF_SCHEME") == "light" { Scheme::Light } else { Scheme::Dark };
+    let scheme = if rf_util::env::choice("RF_COLOR_SCHEME") == Some("light") { Scheme::Light } else { Scheme::Dark };
     let gallery = demo::load(&mut ui, skin, scheme);
-    if let Ok(path) = std::env::var("RF_SKIN_FILE")
+    if let Some(path) = rf_util::env::text("RF_SKIN_FILE")
         && let Err(e) = skin::set_file(&mut ui, &path)
     {
         eprintln!("skin file: {e}");

@@ -89,7 +89,7 @@ enum Ref {
     SelectPart(String),
     TogglePart(String),
     /// A property field of the selected part: Enter sets it.
-    PartProp { part: String, name: String },
+    RegionProp { part: String, name: String },
     Tab(Tab),
     /// A declaration's checkbox.
     Check { style: String, name: String, disabled: bool },
@@ -572,8 +572,8 @@ impl View {
                         self.expanded_parts.insert(id);
                     }
                 }
-                ("do", Some(field @ Ref::PartProp { .. }), event @ ("change" | "submit")) => {
-                    let Ref::PartProp { part, name } = &field else { unreachable!() };
+                ("do", Some(field @ Ref::RegionProp { .. }), event @ ("change" | "submit")) => {
+                    let Ref::RegionProp { part, name } = &field else { unreachable!() };
                     if event == "change" {
                         self.typing = Some((field, c.text));
                         continue;
@@ -1243,7 +1243,7 @@ impl View {
                                 [] => text_of(q.get("type")),
                                 list => list.iter().map(text_of).collect::<Vec<_>>().join(" | "),
                             };
-                            self.field(b, refs, Ref::PartProp { part: part.clone(), name: name.clone() }, "ins-value", &value, &hint);
+                            self.field(b, refs, Ref::RegionProp { part: part.clone(), name: name.clone() }, "ins-value", &value, &hint);
                         } else {
                             b.text(&value).key("value").class("ins-val");
                         }

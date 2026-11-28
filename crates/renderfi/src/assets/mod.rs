@@ -321,7 +321,7 @@ impl AssetSource for ChainAssets {
 /// hot reload), then from `shipped`. So one binary runs from its bundle
 /// and, during development, from the files being edited.
 pub fn assets_from_env(shipped: impl AssetSource) -> Box<dyn AssetSource> {
-    match std::env::var_os("RF_ASSETS_DIR").map(PathBuf::from).filter(|d| d.is_dir()) {
+    match rf_util::env::text("RF_ASSETS_DIR").map(PathBuf::from).filter(|d| d.is_dir()) {
         Some(dir) => Box::new(ChainAssets::new().then(DirAssets::new(dir)).then(shipped)),
         None => Box::new(shipped),
     }
@@ -471,6 +471,9 @@ struct ImageLoad {
     path: String,
     /// The pixel limit of a sandboxed document's image.
     max_pixels: Option<u64>,
+    /// Who started the load, and so whose rules it follows: the app
+    /// (None) or a sandboxed document (its container).
+    doc: Option<NodeId>,
 }
 
 /// Files from async sources, kept for reuse (several nodes, reloads).
@@ -537,8 +540,11 @@ pub(crate) struct Assets {
     /// The tree's structure version and `registered` when the loads were
     /// last looked at in full.
     pruned: Option<(u64, u64)>,
-    /// srcs that failed: not tried again (until `set_assets`).
-    failed: HashSet<String>,
+    /// srcs that failed: not tried again (until `set_assets`). Each with
+    /// who asked: the app (None) or a sandboxed document (its container).
+    /// What a document's policy or limits refuse is refused for that
+    /// document only, so a document cannot take an image away from the app.
+    failed: HashSet<(Option<NodeId>, String)>,
     /// Image nodes that show `:broken`.
     broken: HashSet<NodeId>,
     /// Stylesheet slots put together from files (refs.rs).
@@ -558,6 +564,9 @@ pub(crate) struct Assets {
     hold_until: Option<Instant>,
     pub(crate) watch: watch::Watch,
 }
+
+/// The most failed srcs that are remembered.
+const MAX_FAILED: usize = 4096;
 
 /// A document bundle seen through its URLs: `rfdoc1://b/x.png` is `x.png`.
 struct Rooted {
@@ -598,6 +607,28 @@ impl Assets {
         let src = self.local.clone().ok_or_else(|| format!("{path}: no asset source; call Ui::set_assets"))?;
         let remote = src.is_async();
         Ok((src, remote))
+    }
+
+    /// Did the load of `src` fail for `doc` (None: the app)?
+    fn has_failed(&self, doc: Option<NodeId>, src: &str) -> bool {
+        !self.failed.is_empty() && self.failed.contains(&(doc, src.to_string()))
+    }
+
+    /// Remember that `src` failed for `doc` (None: the app). The list has
+    /// a limit: when it is full it starts again, and the srcs are tried
+    /// once more.
+    fn note_failed(&mut self, doc: Option<NodeId>, src: &str) {
+        if self.failed.len() >= MAX_FAILED {
+            self.failed.clear();
+        }
+        self.failed.insert((doc, src.to_string()));
+    }
+
+    /// Forget the failed loads of a document that is gone.
+    pub(crate) fn forget_failed_of(&mut self, doc: NodeId) {
+        if !self.failed.is_empty() {
+            self.failed.retain(|(d, _)| *d != Some(doc));
+        }
     }
 
     /// True when `path` is read at once (a local, non-async source).
@@ -998,7 +1029,10 @@ impl Ui {
         if src.is_empty() {
             return false; // (a reference that was refused)
         }
-        if self.assets.failed.contains(src) {
+        // a node of a sandboxed document: its policy decides; a node of a
+        // remote file: redirects stay on that file's origin
+        let doc = self.document_for(node);
+        if self.assets.has_failed(doc, src) {
             self.set_broken(node, true);
             return false;
         }
@@ -1020,9 +1054,6 @@ impl Ui {
             });
             return false;
         }
-        // a node of a sandboxed document: its policy decides; a node of a
-        // remote file: redirects stay on that file's origin
-        let doc = self.document_for(node);
         let resolved = match doc {
             Some(d) => self.document_resolve(d, None, src, crate::sandbox::RefKind::Image),
             None => resolve(None, src),
@@ -1031,7 +1062,7 @@ impl Ui {
             Ok(p) => p,
             Err(e) => {
                 self.frame.warn(format!("{}: {e}", if svg { "svg" } else { "image" }));
-                self.assets.failed.insert(src.to_string());
+                self.assets.note_failed(doc, src);
                 return false;
             }
         };
@@ -1040,13 +1071,13 @@ impl Ui {
                 Ok(max) => (self.document_fetch_check(d, crate::sandbox::RefKind::Image), Some(max)),
                 Err(e) => {
                     self.frame.warn(format!("image '{src}': {e}"));
-                    self.assets.failed.insert(src.to_string());
+                    self.assets.note_failed(doc, src);
                     return false;
                 }
             },
             None => (self.remote_referrer(node).map(|r| crate::sandbox::same_origin_check(&r)), self.assets.max_image_pixels),
         };
-        self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, path: path.clone(), max_pixels });
+        self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, path: path.clone(), max_pixels, doc });
         self.assets.load_of.insert(node, src.to_string());
         self.set_loading(node, true);
         if !svg && self.assets.is_sync(&path) && doc.is_none() {
@@ -1079,9 +1110,17 @@ impl Ui {
         }
     }
 
+    /// Parse the SVG file of a load and keep it under `name`. The load of
+    /// a sandboxed document has a pixel limit for the pictures inside.
     fn put_svg(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())?;
-        self.add_svg(name, text).map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))
+        let limit = self.assets.images.get(name).and_then(|l| l.max_pixels);
+        let parsed = match limit {
+            Some(max) => crate::VectorImage::parse_limited(text, max),
+            None => crate::VectorImage::parse(text),
+        };
+        self.add_vector(name, parsed.map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?);
+        Ok(())
     }
 
     /// Called for every finished async image decode (images.rs).
@@ -1100,9 +1139,24 @@ impl Ui {
     /// `on-error`. Returns true when it worked.
     fn image_load_done(&mut self, src: &str, r: Result<(), String>, warn: bool) -> bool {
         let Some(l) = self.assets.images.remove(src) else { return false };
-        let (nodes, svg, path) = (l.nodes, l.svg, l.path);
+        let (mut nodes, svg, path) = (l.nodes, l.svg, l.path);
         if let Err(e) = &r {
-            self.assets.failed.insert(src.to_string());
+            // the load followed the rules of the one who started it (the
+            // app or one document). It failed for that one. A node of
+            // another one that waited too asks again, by its own rules.
+            let mut again = Vec::new();
+            nodes.retain(|&n| {
+                let same = self.document_for(n) == l.doc;
+                if !same {
+                    again.push(n);
+                }
+                same
+            });
+            self.assets.note_failed(l.doc, src);
+            for n in again {
+                self.set_loading(n, false);
+                self.frame.missing.push((n, src.to_string(), svg));
+            }
             if warn {
                 self.frame.warn(format!("{} '{src}': {e}", if svg { "svg" } else { "image" }));
             }
@@ -1209,7 +1263,7 @@ impl Ui {
             .broken
             .iter()
             .copied()
-            .filter(|&n| self.ctx.get_set(n, atoms::SRC).and_then(Value::as_str).is_none_or(|s| !self.assets.failed.contains(s)))
+            .filter(|&n| self.ctx.get_set(n, atoms::SRC).and_then(Value::as_str).is_none_or(|s| !self.assets.has_failed(self.document_for(n), s)))
             .collect();
         for n in stale {
             self.set_broken(n, false);
@@ -1236,7 +1290,9 @@ impl Ui {
             None => path.to_string(),
             Some(e) => format!("{path}: {e}"),
         };
-        self.queue_action(Action { name: name.into(), event, node, target: node, payload: Value::String(payload.into()), ..Default::default() });
+        // (a node of a sandboxed document: its policy decides now, while the node is known to be the document's)
+        let doc = self.document_for(node);
+        self.queue_action_of(doc, Action { name: name.into(), event, node, target: node, payload: Value::String(payload.into()), ..Default::default() });
     }
 
     /// The URL of the remote file whose markup made `node`: the `src` of

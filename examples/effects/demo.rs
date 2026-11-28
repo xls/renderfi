@@ -46,7 +46,7 @@ fn photo(width: u32, height: u32) -> Vec<u32> {
 
 /// Register the widgets (the carousel), make the picture and load the page.
 pub fn load(ui: &mut Ui) -> Gallery {
-    rf_widgets::register(ui).expect("widget types");
+    rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).expect("widget types");
     ui.set_image("effects-photo", 320, 200, photo(320, 200));
     let markup = match ui.read_asset("effects.rfml") {
         Some(bytes) => String::from_utf8(bytes).expect("effects.rfml is UTF-8"),

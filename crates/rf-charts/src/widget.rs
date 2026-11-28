@@ -3,7 +3,7 @@
 
 use crate::data::{ChartData, Series, downsample};
 use crate::ticks::{Ticks, label, nice_range, ticks, value_text};
-use renderfi::native::{AccessBuilder, Event, Handled, InspectBuilder, NativeWidget, Painter, PartPath, Rect, Size, TextLayout, WidgetCx};
+use renderfi::native::{AccessBuilder, Event, Handled, InspectBuilder, NativeWidget, Painter, RegionPath, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::TextStyle;
 use renderfi::{Atom, Key, Paint, Path, PathVerb, PointerButton, Value};
 use rf_timeline::TimeAxis;
@@ -1498,7 +1498,7 @@ impl NativeWidget for Chart {
 
     /// `visible` of a `series` or legend `item` (as a click on the legend),
     /// and `view-start` / `view-end` of `axis:x` (as a zoom or a pan).
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         match (part.kind(), name) {
             (kind @ ("series" | "item"), "visible") => {
                 let i = part.index(kind).ok_or("the part has no index")?;

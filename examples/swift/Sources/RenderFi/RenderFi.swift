@@ -446,6 +446,24 @@ public enum PointerKind: Int32 {
     public init?(_ c: RfPointerKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device.
+public enum PointerButton: Int32 {
+    /// The main button: the left one of a right-handed mouse, a touch, a pen tip.
+    case primary = 0
+    /// The wheel button.
+    case middle = 1
+    /// The button of context menus: the right one of a right-handed mouse.
+    case secondary = 2
+    /// The back button on the side of a mouse.
+    case back = 3
+    /// The forward button on the side of a mouse.
+    case forward = 4
+    /// The C value, for the C functions.
+    public var c: RfPointerButton { RfPointerButton(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfPointerButton) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// Kind of an RfWidgetEvent.
 public enum WidgetEventType: Int32 {
     /// x, y, button, modifiers. Return true to capture the pointer until all buttons are up.
@@ -479,13 +497,13 @@ public enum WidgetEventType: Int32 {
 }
 
 /// The states of a part (rfInspectSetState).
-public struct PartStateFlags: OptionSet {
+public struct RegionStateFlags: OptionSet {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
-    public static let selected = PartStateFlags(rawValue: 1)
-    public static let hover = PartStateFlags(rawValue: 2)
-    public static let focused = PartStateFlags(rawValue: 4)
-    public static let disabled = PartStateFlags(rawValue: 8)
+    public static let selected = RegionStateFlags(rawValue: 1)
+    public static let hover = RegionStateFlags(rawValue: 2)
+    public static let focused = RegionStateFlags(rawValue: 4)
+    public static let disabled = RegionStateFlags(rawValue: 8)
 }
 
 /// What a field of a property schema holds, and so which editor a property grid gives it.
@@ -735,15 +753,15 @@ public enum Skin: Int32 {
     public init?(_ c: RfSkin) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
-/// The dark or the light side of a skin.
-public enum ColorScheme: Int32 {
+/// The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)
+public enum SkinScheme: Int32 {
     /// The dark side (what a skin shows without a class).
     case dark = 0
     case light = 1
     /// The C value, for the C functions.
-    public var c: RfColorScheme { RfColorScheme(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    public var c: RfSkinScheme { RfSkinScheme(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
-    public init?(_ c: RfColorScheme) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+    public init?(_ c: RfSkinScheme) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
@@ -1288,8 +1306,8 @@ public struct InputEvent {
     public var y: Float
     public var dx: Float
     public var dy: Float
-    /// 0 = primary, 1 = secondary, 2 = middle.
-    public var button: UInt32
+    /// The button that went down or up.
+    public var button: PointerButton
     public var key: Key
     /// Unicode code point for RF_KEY_CHARACTER.
     public var character: UInt32
@@ -1313,7 +1331,7 @@ public struct InputEvent {
     public var data: UnsafeRawPointer?
     public var dataLength: Int
 
-    public init(pNext: UnsafeRawPointer? = nil, type: InputType = .pointerMove, x: Float = 0, y: Float = 0, dx: Float = 0, dy: Float = 0, button: UInt32 = 0, key: Key = .unknown, character: UInt32 = 0, modifiers: ModifierFlags = [], pointerKind: PointerKind = .mouse, pointerId: UInt32 = 0, pressure: Float = 0, tiltX: Float = 0, tiltY: Float = 0, timestampNs: UInt64 = 0, text: String = "", data: UnsafeRawPointer? = nil, dataLength: Int = 0) {
+    public init(pNext: UnsafeRawPointer? = nil, type: InputType = .pointerMove, x: Float = 0, y: Float = 0, dx: Float = 0, dy: Float = 0, button: PointerButton = .primary, key: Key = .unknown, character: UInt32 = 0, modifiers: ModifierFlags = [], pointerKind: PointerKind = .mouse, pointerId: UInt32 = 0, pressure: Float = 0, tiltX: Float = 0, tiltY: Float = 0, timestampNs: UInt64 = 0, text: String = "", data: UnsafeRawPointer? = nil, dataLength: Int = 0) {
         self.pNext = pNext
         self.type = type
         self.x = x
@@ -1734,7 +1752,7 @@ public final class Context {
         return pRect_
     }
 
-    /// The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call.
+    /// The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread.
     public func getLastError() throws -> String {
         var pMessage_: UnsafePointer<CChar>? = nil
         var pMessage_n = 0
@@ -1970,7 +1988,7 @@ public final class Context {
         pEvent_.y = pEvent.y
         pEvent_.dx = pEvent.dx
         pEvent_.dy = pEvent.dy
-        pEvent_.button = pEvent.button
+        pEvent_.button = pEvent.button.c
         pEvent_.key = pEvent.key.c
         pEvent_.character = pEvent.character
         pEvent_.modifiers = pEvent.modifiers.rawValue
@@ -2047,20 +2065,20 @@ public final class Context {
     }
 
     /// The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.
-    public func dumpParts(_ node: Node) throws -> String {
+    public func dumpRegions(_ node: Node) throws -> String {
         var pText_: UnsafePointer<CChar>? = nil
         var pText_n = 0
-        let res__ = try check(rfDumpParts(handle, node.handle, &pText_, &pText_n), "rfDumpParts")
+        let res__ = try check(rfDumpRegions(handle, node.handle, &pText_, &pText_n), "rfDumpRegions")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
     }
 
-    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed.
-    @discardableResult public func setPartProperty(_ node: Node, _ path: String, _ name: String, _ pValue: RfValue) throws -> Int32 {
+    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed.
+    @discardableResult public func setRegionProperty(_ node: Node, _ path: String, _ name: String, _ pValue: RfValue) throws -> Int32 {
         let path_ = Array(path.utf8CString)
         let name_ = Array(name.utf8CString)
         var pValue_ = pValue
-        let res__ = try check(rfSetPartProperty(handle, node.handle, path_, path_.count - 1, name_, name_.count - 1, &pValue_), "rfSetPartProperty")
+        let res__ = try check(rfSetRegionProperty(handle, node.handle, path_, path_.count - 1, name_, name_.count - 1, &pValue_), "rfSetRegionProperty")
         return res__
     }
 
@@ -2084,7 +2102,7 @@ public final class Context {
         return res__
     }
 
-    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)
+    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)
     @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
         let res__ = try check(rfSetPreferredColorScheme(handle, scheme.c), "rfSetPreferredColorScheme")
         return res__
@@ -2353,8 +2371,8 @@ public final class Context {
     }
 
     /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
-    @discardableResult public func setColorScheme(_ scheme: ColorScheme) throws -> Int32 {
-        let res__ = try check(rfSetColorScheme(handle, scheme.c), "rfSetColorScheme")
+    @discardableResult public func setSkinScheme(_ scheme: SkinScheme) throws -> Int32 {
+        let res__ = try check(rfSetSkinScheme(handle, scheme.c), "rfSetSkinScheme")
         return res__
     }
 

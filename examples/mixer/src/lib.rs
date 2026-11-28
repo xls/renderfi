@@ -16,7 +16,7 @@ pub mod widgets;
 
 use renderfi::{Action, Ui};
 use rf_app::AppWindow;
-use rf_audio::{Ballistics, Clip, Interp, Mixer, MixerConfig, NodeId, Processor, SendPoint, Source, Wave, from_db, to_db};
+use rf_audio::{Ballistics, Clip, Interp, Mixer, MixerConfig, ChannelId, Processor, SendPoint, Source, Wave, from_db, to_db};
 use rf_platform as pf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -87,8 +87,8 @@ fn chord(rate: u32) -> Arc<Clip> {
 /// The mixer and the UI logic of the desk.
 pub struct Desk {
     pub mixer: Mixer,
-    pub tracks: Vec<NodeId>,
-    pub ret: NodeId,
+    pub tracks: Vec<ChannelId>,
+    pub ret: ChannelId,
     names: Vec<String>,
     meters: Vec<[Ballistics; 2]>,
 }
@@ -157,11 +157,11 @@ impl Desk {
     }
 
     /// The node of a strip.
-    pub fn node(&self, strip: usize) -> Option<NodeId> {
+    pub fn node(&self, strip: usize) -> Option<ChannelId> {
         match strip {
             s if s < TRACKS => self.tracks.get(s).copied(),
             RETURN => Some(self.ret),
-            MASTER => Some(NodeId::MASTER),
+            MASTER => Some(ChannelId::MASTER),
             _ => None,
         }
     }

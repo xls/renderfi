@@ -51,7 +51,7 @@ impl Library {
         unsafe {
             let options = Obj::owned(msg![Id: msg![Id: class!("MTLCompileOptions"), "alloc"], "init"]);
             if let Some(options) = &options
-                && std::env::var("RF_METAL_FAST_MATH").is_ok_and(|v| v == "0")
+                && rf_util::env::flag("RF_METAL_FAST_MATH") == Some(false)
             {
                 msg![(): options.id(), "setFastMathEnabled:", false => bool];
             }

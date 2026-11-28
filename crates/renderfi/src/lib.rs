@@ -40,6 +40,7 @@ mod sandbox;
 mod select;
 mod frame;
 mod kept;
+mod match_memo;
 mod generated;
 mod html;
 mod hook;
@@ -58,7 +59,7 @@ pub mod locale;
 mod markup;
 mod material;
 pub mod native;
-pub mod parts;
+pub mod regions;
 mod query;
 pub mod scroll;
 pub mod scrollbar;
@@ -98,7 +99,7 @@ pub use rf_core::tree::dirty;
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
 pub use material::Material;
-pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState, Picked};
+pub use regions::{InspectBuilder, Region, RegionEdit, RegionPath, RegionProp, RegionSelector, RegionSet, RegionState, Picked};
 /// The clock: `Instant` that also works in a browser.
 pub use rf_util::time;
 /// Memory accounting: counters, usage, snapshots and diffs (see `Ui::memory_usage`).
@@ -257,7 +258,7 @@ pub struct Ui {
     /// `RF_MEMORY_LOG`: a memory summary now and then (memory.rs).
     memory_log: Option<Box<memory::MemoryLog>>,
     /// The host's add-ins (hook.rs).
-    hook: Option<Box<dyn UiHook>>,
+    hooks: hook::Hooks,
 }
 
 /// Code that runs for each new node of a type, at the start of the next
@@ -316,7 +317,7 @@ impl Ui {
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
-            hook: None,
+            hooks: hook::Hooks::default(),
         };
         ui.load_default_fonts();
         ui
@@ -654,7 +655,7 @@ impl Ui {
             mode: self.ctx.mode(),
             reduced_motion: self.reduced_motion(),
             material: self.window_material,
-            color_scheme: self.color_scheme(),
+            color_scheme: self.preferred_color_scheme(),
             contrast: self.look.contrast,
             hover: self.look.hover,
             pointer: self.look.pointer,
@@ -671,7 +672,7 @@ impl Ui {
 
     /// The system's color scheme: light or dark. `@media
     /// (prefers-color-scheme: dark)` rules hold for dark, unless the app
-    /// chose one with [`Ui::set_color_scheme`]. rf-app's `AppWindow` sets it
+    /// chose one with [`Ui::set_preferred_color_scheme`]. rf-app's `AppWindow` sets it
     /// from the platform (and when the user changes it); without that it is
     /// light (headless, tests).
     pub fn set_system_color_scheme(&mut self, scheme: ColorScheme) {
@@ -680,13 +681,15 @@ impl Ui {
 
     /// The app's own choice of color scheme for `@media
     /// (prefers-color-scheme)`: `Some(Dark)` or `Some(Light)` whatever the
-    /// system says, `None` to follow the system again.
-    pub fn set_color_scheme(&mut self, scheme: Option<ColorScheme>) {
+    /// system says, `None` to follow the system again. (The C API calls
+    /// it `rfSetPreferredColorScheme`. The light or dark side of a widget
+    /// skin is another thing: `rf_widgets::skin::set_scheme`.)
+    pub fn set_preferred_color_scheme(&mut self, scheme: Option<ColorScheme>) {
         self.set_look(Look { forced_scheme: scheme, ..self.look });
     }
 
     /// The color scheme `@media (prefers-color-scheme)` sees now.
-    pub fn color_scheme(&self) -> ColorScheme {
+    pub fn preferred_color_scheme(&self) -> ColorScheme {
         self.look.forced_scheme.unwrap_or(self.look.system_scheme)
     }
 
@@ -778,10 +781,14 @@ impl Ui {
 
     /// Register an SVG under `name`, for `<svg src="name"/>`.
     pub fn add_svg(&mut self, name: &str, source: &str) -> Result<(), rf_svg::Error> {
-        self.vectors.add(name, VectorImage::parse(source)?);
+        self.add_vector(name, VectorImage::parse(source)?);
+        Ok(())
+    }
+
+    pub(crate) fn add_vector(&mut self, name: &str, image: VectorImage) {
+        self.vectors.add(name, image);
         self.assets.registered += 1;
         self.frame.invalidate();
-        Ok(())
     }
 
     // ---- images -----------------------------------------------------------
@@ -956,6 +963,7 @@ impl Ui {
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
         }
+        self.place_generated(); // ::before first, ::after last, also around new children (generated.rs)
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
@@ -1003,6 +1011,9 @@ impl Ui {
         self.edit_autoscroll();
         self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
         self.input.focus_seen = self.input.focused;
+        if self.has_hooks() {
+            self.hook_updated(); // rf-widgets in the UI: popups and parts follow the new layout
+        }
         stats
     }
 
@@ -1297,6 +1308,8 @@ mod web_tests;
 mod inspect_tests;
 #[cfg(test)]
 mod invalidation_tests;
+#[cfg(test)]
+mod match_memo_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]

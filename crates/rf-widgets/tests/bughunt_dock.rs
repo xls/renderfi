@@ -7,7 +7,7 @@
 use renderfi::{Input, Modifiers, NodeId, PointerButton, Ui};
 use rf_testkit::TestApp;
 use rf_util::Rng;
-use rf_widgets::dock::{self, Dock, Zone};
+use rf_widgets::dock::{Dock, Zone};
 
 const W: f32 = 800.0;
 const H: f32 = 600.0;
@@ -37,7 +37,7 @@ type Test = TestApp<Dock>;
 
 fn open(markup: &str) -> Test {
     let mut ui = Ui::with_threads(1);
-    dock::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     ui.set_stylesheet("test", CSS).unwrap();
     let root = ui.load_markup(markup).unwrap_or_else(|e| panic!("{e:#?}"));
     ui.set_root(root).unwrap();

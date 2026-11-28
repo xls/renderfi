@@ -34,7 +34,7 @@ struct T {
 impl T {
     fn new() -> T {
         let mut ui = Ui::with_threads(1);
-        rf_widgets::register(&mut ui).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
         ui.set_data("doc.width", 10.0);
         let root = ui.load_markup(APP).unwrap_or_else(|e| panic!("{e:#?}"));
         ui.set_root(root).unwrap();

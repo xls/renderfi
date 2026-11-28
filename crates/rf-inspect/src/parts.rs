@@ -1,11 +1,11 @@
-//! The parts inside native widgets and part hosts (renderfi::parts) in
+//! The parts inside native widgets and part hosts (renderfi::regions) in
 //! the protocol: as virtual children in the DOM methods, and
 //! `Renderfi.getParts`, `Renderfi.setPartProperty`, the `>>` selectors
 //! of `Renderfi.find` and `Renderfi.click`.
 //!
 //! A part's id is the node id and the part's path: `4294967338/row:12/cell:3`.
 //!
-//! Real nodes that a part holds (`Part::nodes`: a dropdown in a timeline
+//! Real nodes that a part holds (`Region::nodes`: a dropdown in a timeline
 //! row, the widget of a template cell) are shown under the part, not
 //! under their parent node, so the tree has what is inside what as one
 //! sees it. A pick and `DOM.getNodeForLocation` get the deepest thing at a
@@ -19,7 +19,7 @@
 //! ([`crate::Versions::parts`]).
 
 use crate::agent::{Agent, Error, Params, Waiting, node_id, rect_json};
-use renderfi::{DeclState, NodeId, Part, PartSelector, PartSet, Picked, Ui, Value};
+use renderfi::{DeclState, NodeId, Region, RegionSelector, RegionSet, Picked, Ui, Value};
 use rf_util::{FastSet, Json};
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ fn value_json(v: &Value) -> Json {
         Value::Bool(b) => Json::Bool(*b),
         Value::Int(i) => Json::Int(*i),
         Value::Float(f) => Json::Num(*f),
-        other => Json::Str(renderfi::parts::value_text(other)),
+        other => Json::Str(renderfi::regions::value_text(other)),
     }
 }
 
@@ -76,12 +76,12 @@ fn var_rules(ui: &Ui, node: NodeId) -> Vec<(String, String)> {
 impl Agent {
     /// The parts of `node` (see the module docs). A part host is asked
     /// for new ones, unless this call is the answer to a wait for them.
-    pub(crate) fn parts_of(&mut self, ui: &Ui, node: NodeId) -> Option<Arc<Vec<Part>>> {
+    pub(crate) fn parts_of(&mut self, ui: &Ui, node: NodeId) -> Option<Arc<Vec<Region>>> {
         if self.reuse_parts && !ui.is_native(node) {
-            return ui.cached_parts(node);
+            return ui.cached_regions(node);
         }
-        let parts = ui.parts(node);
-        if ui.parts_pending(node) && !self.asked.contains(&node) {
+        let parts = ui.regions(node);
+        if ui.regions_pending(node) && !self.asked.contains(&node) {
             self.asked.push(node);
         }
         parts
@@ -93,7 +93,7 @@ impl Agent {
         let ctx = ui.context();
         let mut cur = ctx.node(node).and_then(|n| n.parent);
         while let Some(h) = cur {
-            if ui.has_parts(h) && self.held_by(ui, h).contains(&node) {
+            if ui.has_regions(h) && self.held_by(ui, h).contains(&node) {
                 return true;
             }
             cur = ctx.node(h).and_then(|n| n.parent);
@@ -108,7 +108,7 @@ impl Agent {
         }
         let mut set = FastSet::default();
         if let Some(parts) = self.parts_of(ui, host) {
-            Part::walk(&parts, "", &mut |_, p| set.extend(part_nodes(ui, host, p)));
+            Region::walk(&parts, "", &mut |_, p| set.extend(part_nodes(ui, host, p)));
         }
         let set = Arc::new(set);
         self.held.insert(host, set.clone());
@@ -116,13 +116,13 @@ impl Agent {
     }
 
     /// True while a part host this call asked has not given its parts.
-    pub(crate) fn parts_pending(&self, ui: &Ui) -> bool {
-        self.asked.iter().any(|n| ui.parts_pending(*n))
+    pub(crate) fn regions_pending(&self, ui: &Ui) -> bool {
+        self.asked.iter().any(|n| ui.regions_pending(*n))
     }
 
     /// A part as the DOM methods give it, with children down to `depth`:
     /// its own parts, then the real nodes it holds.
-    pub(crate) fn part_json(&mut self, ui: &Ui, node: NodeId, path: &str, p: &Part, depth: i64, rules: &[(String, String)]) -> Json {
+    pub(crate) fn part_json(&mut self, ui: &Ui, node: NodeId, path: &str, p: &Region, depth: i64, rules: &[(String, String)]) -> Json {
         let id = part_id(node, path);
         let props = p.props.iter().map(|q| {
             let mut j = Json::obj([("name", q.name.as_str().into()), ("value", value_json(&q.value)), ("type", q.type_name().into()), ("editable", q.editable.into())]);
@@ -174,7 +174,7 @@ impl Agent {
 
     /// The top parts of `node` as DOM children (none when it has none).
     pub(crate) fn part_children(&mut self, ui: &Ui, node: NodeId, depth: i64) -> Vec<Json> {
-        if !ui.has_parts(node) {
+        if !ui.has_regions(node) {
             return Vec::new();
         }
         let Some(parts) = self.parts_of(ui, node) else { return Vec::new() };
@@ -187,24 +187,24 @@ impl Agent {
     pub(crate) fn describe_part(&mut self, ui: &Ui, id: &str, depth: i64) -> Result<Json, Error> {
         let (node, path) = split_id(ui, id)?;
         let parts = self.parts_of(ui, node).ok_or_else(|| Error::failed(no_parts(ui, node)))?;
-        let part = Part::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}' in node {} (parts come and go with what is in view)", node.0)))?;
+        let part = Region::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}' in node {} (parts come and go with what is in view)", node.0)))?;
         Ok(self.part_json(ui, node, &path, part, depth, &var_rules(ui, node)))
     }
 
     /// The parts a `node selector >> part selector` finds, with their rects.
-    pub(crate) fn find_parts(&mut self, ui: &Ui, selector: &str) -> Result<Vec<(NodeId, String, Part)>, Error> {
+    pub(crate) fn find_parts(&mut self, ui: &Ui, selector: &str) -> Result<Vec<(NodeId, String, Region)>, Error> {
         let (nodes, parts) = selector.split_once(">>").map_or((None, selector), |(n, p)| (Some(n.trim()), p));
-        let sel = PartSelector::parse(parts).map_err(Error::params)?;
+        let sel = RegionSelector::parse(parts).map_err(Error::params)?;
         let hosts: Vec<NodeId> = match nodes {
             Some(n) => ui.select(n).map_err(|d| Error::params(format!("selector '{n}': {}", d.message)))?,
             None => ui.context().tree().iter().map(|n| n.id).collect(),
         };
         let mut out = Vec::new();
-        for node in hosts.into_iter().filter(|n| ui.has_parts(*n)) {
+        for node in hosts.into_iter().filter(|n| ui.has_regions(*n)) {
             let Some(list) = self.parts_of(ui, node) else { continue };
             for path in sel.select(&list) {
-                if let Some(p) = Part::find(&list, &path) {
-                    out.push((node, path, Part { children: Vec::new(), ..p.clone() }));
+                if let Some(p) = Region::find(&list, &path) {
+                    out.push((node, path, Region { children: Vec::new(), ..p.clone() }));
                 }
             }
         }
@@ -220,12 +220,12 @@ impl Agent {
                     return Ok(Json::obj([("part", self.describe_part(ui, id, -1)?)]));
                 }
                 let node = p.node(ui)?;
-                if !ui.has_parts(node) {
+                if !ui.has_regions(node) {
                     return Err(Error::failed(no_parts(ui, node)));
                 }
                 let parts = self.part_children(ui, node, -1);
                 let mut j = Json::obj([("nodeId", node_id(node)), ("parts", Json::Arr(parts))]);
-                if ui.parts_pending(node) && ui.cached_parts(node).is_none() {
+                if ui.regions_pending(node) && ui.cached_regions(node).is_none() {
                     j.set("pending", true);
                 }
                 Ok(j)
@@ -241,8 +241,8 @@ impl Agent {
                     Json::Str(s) => Value::from(s.as_str()),
                     _ => return Err(Error::params("a value is text, a number or a boolean")),
                 };
-                let done = ui.set_part_property(node, &path, name, value).map_err(Error::failed)?;
-                Ok(Json::obj([("queued", (done == PartSet::Queued).into())]))
+                let done = ui.set_region_property(node, &path, name, value).map_err(Error::failed)?;
+                Ok(Json::obj([("queued", (done == RegionSet::Queued).into())]))
             })(),
             _ => return None,
         })
@@ -251,17 +251,17 @@ impl Agent {
     /// Wait for the part hosts a call asked, when it needs their parts now.
     pub(crate) fn wait_for_parts(&self, ui: &Ui, method: &str, params: &Json) -> Option<Waiting> {
         let needs = matches!(method, "Renderfi.getParts" | "Renderfi.find" | "DOM.getNodeForLocation" | "Renderfi.click" | "Renderfi.hover" | "Renderfi.scroll" | "DOM.describeNode" | "DOM.getDocument" | "DOM.requestChildNodes");
-        (needs && self.parts_pending(ui)).then(|| Waiting::Parts { method: method.to_string(), params: params.clone() })
+        (needs && self.regions_pending(ui)).then(|| Waiting::Parts { method: method.to_string(), params: params.clone() })
     }
 
     /// Mark a part in the app (`Overlay.highlightNode` with a part id).
-    pub(crate) fn highlight_part(&mut self, ui: &mut Ui, id: &str) -> Result<(), Error> {
+    pub(crate) fn highlight_region(&mut self, ui: &mut Ui, id: &str) -> Result<(), Error> {
         let (node, path) = split_id(ui, id)?;
         let parts = self.parts_of(ui, node).ok_or_else(|| Error::failed(no_parts(ui, node)))?;
-        let part = Part::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}'")))?;
+        let part = Region::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}'")))?;
         let label = if part.label.is_empty() { part.key() } else { format!("{} {:?}", part.key(), part.label) };
         let rect = part.rect;
-        ui.highlight_part(node, rect, &label);
+        ui.highlight_region(node, rect, &label);
         Ok(())
     }
 
@@ -269,14 +269,14 @@ impl Agent {
     /// the part id when it is a part (the node is then the one with the parts).
     pub(crate) fn pick_at(&mut self, ui: &Ui, x: f32, y: f32) -> (Option<NodeId>, Option<String>) {
         match ui.pick_at_with(x, y, &mut |n| self.parts_of(ui, n)) {
-            Some(Picked::Part(node, path)) => (Some(node), Some(part_id(node, &path))),
+            Some(Picked::Region(node, path)) => (Some(node), Some(part_id(node, &path))),
             Some(Picked::Node(node)) => (Some(node), None),
             None => (None, None),
         }
     }
 
     /// A part found by `Renderfi.find`: its id, owner, kind, bounds...
-    pub(crate) fn found_part_json(ui: &Ui, node: NodeId, path: &str, part: &Part) -> Json {
+    pub(crate) fn found_part_json(ui: &Ui, node: NodeId, path: &str, part: &Region) -> Json {
         let (w, h) = ui.viewport();
         let id = part_id(node, path);
         let r = part.rect;
@@ -309,7 +309,7 @@ impl Agent {
             (Some(id), _) => {
                 let (node, path) = split_id(ui, id)?;
                 let parts = self.parts_of(ui, node).ok_or_else(|| Error::failed(no_parts(ui, node)))?;
-                let rect = Part::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}'")))?.rect;
+                let rect = Region::find(&parts, &path).ok_or_else(|| Error::failed(format!("no part '{path}'")))?.rect;
                 (node, path, rect)
             }
             (None, Some(sel)) => {
@@ -333,14 +333,14 @@ impl Agent {
 }
 
 /// The real nodes `p` holds that are there and inside `host`.
-fn part_nodes<'a>(ui: &'a Ui, host: NodeId, p: &'a Part) -> impl Iterator<Item = NodeId> + 'a {
+fn part_nodes<'a>(ui: &'a Ui, host: NodeId, p: &'a Region) -> impl Iterator<Item = NodeId> + 'a {
     let ctx = ui.context();
     p.nodes.iter().copied().filter(move |&n| n != host && ctx.node(n).is_some() && ctx.tree().is_ancestor(host, n))
 }
 
 /// Why a node has no parts.
 fn no_parts(ui: &Ui, node: NodeId) -> String {
-    if ui.has_parts(node) {
+    if ui.has_regions(node) {
         format!("node {} gave no parts yet (a part host gives them in its frame; is the app's loop running?)", node.0)
     } else {
         format!("node {} has no parts: it is not a native widget or a part host", node.0)

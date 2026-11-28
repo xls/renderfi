@@ -41,7 +41,7 @@ const SETTINGS: &str = r##"
 /// the app's rules win over the skin.
 pub fn settings_page() -> Harness {
     let mut ui = Ui::new();
-    rf_widgets::register(&mut ui).expect("widget types");
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).expect("widget types");
     skin::set(&mut ui, Skin::Harbor).expect("the skin parses");
     let mut h = Harness::new(ui, SETTINGS, (360.0, 200.0));
     // every skin has a light and a dark side: a class on the root node

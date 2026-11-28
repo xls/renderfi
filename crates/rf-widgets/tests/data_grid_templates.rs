@@ -390,11 +390,11 @@ fn golden_template_cells() {
 #[test]
 fn a_pick_on_a_template_cell_gets_its_widget() {
     let (mut t, g) = open(1000);
-    let _ = t.ui.parts(g).expect("the grid has parts");
+    let _ = t.ui.regions(g).expect("the grid has parts");
     let tree = |t: &Test, a: NodeId, n: NodeId| t.ui.context().tree().is_ancestor(a, n);
     // the cell part holds the node of its template cell
     let check = datagrid::cell_node(&mut t.ui, g, 4, 1).unwrap();
-    assert_eq!(t.ui.part_holding(check), Some((g, "row:4/cell:1".to_string())));
+    assert_eq!(t.ui.region_holding(check), Some((g, "row:4/cell:1".to_string())));
     // a pick on the checkbox gets it, not the cell
     let (x, y) = t.center_of(check);
     match t.ui.pick_at(x, y) {
@@ -410,5 +410,5 @@ fn a_pick_on_a_template_cell_gets_its_widget() {
     }
     // a plain cell is the cell part
     let r = datagrid::cell_rect(&mut t.ui, g, 5, 3).unwrap();
-    assert_eq!(t.ui.pick_at(r.x + r.width / 2.0, r.y + r.height / 2.0), Some(Picked::Part(g, "row:5/cell:3".to_string())));
+    assert_eq!(t.ui.pick_at(r.x + r.width / 2.0, r.y + r.height / 2.0), Some(Picked::Region(g, "row:5/cell:3".to_string())));
 }

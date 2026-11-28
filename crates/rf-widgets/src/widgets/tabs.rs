@@ -87,7 +87,7 @@ fn strip_parts(ui: &Ui, tabs: NodeId) -> Result<(NodeId, NodeId, Vec<NodeId>, No
     let strip = parts::part(ui, tabs, 0)?;
     let list = parts::part(ui, strip, 1)?;
     let kids = children(ui, list);
-    let (&ind, buttons) = kids.split_last().ok_or(Error::InvalidHandle)?;
+    let (&ind, buttons) = kids.split_last().ok_or(Error::NO_NODE)?;
     Ok((strip, list, buttons.to_vec(), ind))
 }
 

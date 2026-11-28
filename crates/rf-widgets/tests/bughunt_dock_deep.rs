@@ -20,7 +20,7 @@ fn restore_deep_nesting() {
         .stack_size(8 << 20)
         .spawn(move || {
             let mut ui = Ui::with_threads(1);
-            dock::register(&mut ui).unwrap();
+            rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
             let root = ui.load_markup(r#"<dock id="dock"><dock-area><dock-panel id="a" title="A"/></dock-area></dock>"#).unwrap();
             ui.set_root(root).unwrap();
             let mut dock = Dock::attach(&mut ui, root).unwrap();

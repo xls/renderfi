@@ -43,7 +43,7 @@ fn main() {
     println!("  display list   {:>6} us ({} commands)", stats.display_list_micros, stats.commands);
     println!("  render (cpu)   {:>6} us ({} glyphs)", stats.render_micros, stats.glyphs);
     println!("  idle frame     {:>6} us (relayout: {})", idle_us, again.relayout);
-    if std::env::var("RF_DUMP").is_ok() {
+    if rf_util::env::on("RF_DUMP") {
         print!("{}", ui.dump_tree());
     }
 }
