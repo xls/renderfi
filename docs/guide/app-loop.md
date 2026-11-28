@@ -387,6 +387,16 @@ end. On the web it returns at once and the page calls the turns: see
 the game HUD are written this way. Use `renderfi::time::Instant` for the
 clock in such an app: `std::time::Instant` does not work in a browser.
 
+A game loop calls `wait_events` in every turn, also while the game is
+paused: that call reads the window system's connection (on Wayland, a
+loop that stops reading makes the compositor wait, see
+[Linux](../platforms/linux.md)). Its timeout is the time to the next
+frame, so the loop does not spin. Many pointer moves between two turns come
+as one `PointerMoved` (the newest position; `PointerDelta` values add up),
+so a key behind them is handled in the same turn. A held key repeats
+(`Event::Key { repeat: true }`): a key that opens or closes a menu
+should ignore repeats, as the game HUD does.
+
 ## Input mapping
 
 Window events become `Input` values. The `Ui` hit-tests against the last layout, so **update before the first input** (the loop above does, because `draw` runs after each batch of events).

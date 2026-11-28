@@ -370,7 +370,7 @@ The full list is in [docs/ROADMAP.md](docs/ROADMAP.md).
 | [Inspecting a running app](docs/guide/inspecting.md) | the inspector, the protocol, and how an AI agent drives an app |
 | [Slim builds](docs/guide/slim-builds.md) | Cargo features and sizes |
 | [Security](docs/security.md) | the sandbox for markup that is not trusted, signed bundles |
-| [Platforms](docs/platforms/) | Windows, macOS, the web |
+| [Platforms](docs/platforms/) | Linux, Windows, macOS, the web |
 | [Design](docs/DESIGN.md) | the architecture and the decisions |
 | [Roadmap](docs/ROADMAP.md) | what is done, in progress and planned |
 
