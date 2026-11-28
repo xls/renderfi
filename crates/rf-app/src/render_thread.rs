@@ -115,7 +115,7 @@ pub struct FrameDone {
 impl FrameDone {
     /// The answer for a frame that was not drawn. `error` says why.
     fn failed(error: String) -> FrameDone {
-        FrameDone { error: Some(error), skipped: false, surface: None, damage: Vec::new(), at: rf_util::time::Instant::now(), waitable: None }
+        FrameDone { error: Some(error), skipped: false, waiting: false, surface: None, damage: Vec::new(), at: rf_util::time::Instant::now(), waitable: None }
     }
 }
 

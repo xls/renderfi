@@ -574,7 +574,7 @@ pub struct RfAction {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
     pub event: RfActionEvent,
-    /// The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate.
+    /// The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it.
     pub name: *const c_char,
     pub nameLength: usize,
     /// The node with the handler.
