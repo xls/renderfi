@@ -282,6 +282,7 @@ fn a_document_script_has_an_owner_and_goes_with_its_document() {
         // an error while the script runs: a diagnostic with the line of the markup
         assert!(diagnostics(ctx).is_empty());
         assert_eq!(click(ctx, node(ctx, "fail").unwrap()), Vec::<String>::new());
+        assert_eq!(h.take(), ["call fail"]);
         let d = diagnostics(ctx);
         assert_eq!(d.len(), 1);
         // (line 2 of the script is line 4 of the markup; the owner's name is where the section is)
