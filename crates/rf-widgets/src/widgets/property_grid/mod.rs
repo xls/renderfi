@@ -671,6 +671,8 @@ impl PropertyGrid {
             ui.set(node, atoms::ON_CLICK, action::PROP)?;
             ui.set(node, atoms::ON_KEY, action::KEY)?;
             ui.set(node, atoms::CURSOR, "pointer")?;
+            // a group row is clicked like a button: its text does not select
+            ui.set(node, atoms::USER_SELECT, "none")?;
             parts::icon(ui, node, 0, "rf-down", "prop-twirl")?;
             let label = parts::add(ui, node, 1, "prop-label", "")?;
             label_of(ui, label)?;
@@ -687,7 +689,9 @@ impl PropertyGrid {
             let add = |ui: &mut Ui, ty: &str| -> Result<NodeId, Error> {
                 let e = ui.add(Some(holder), ty, "")?;
                 ui.set(e, atoms::ON_CHANGE, action::PROP)?;
-                if f.read_only {
+                // a read-only number or text is `readonly` (it can be
+                // selected and copied, as in a browser); other editors are disabled
+                if f.read_only && ty != "number-field" && ty != "input" {
                     ui.set(e, atoms::DISABLED, true)?;
                 }
                 Ok(e)
@@ -705,6 +709,9 @@ impl PropertyGrid {
                 FieldKind::Number | FieldKind::Int | FieldKind::Angle | FieldKind::Vec2 | FieldKind::Vec3 | FieldKind::Vec4 => {
                     for i in 0..f.kind.components() {
                         let e = add(ui, if f.slider { "slider" } else { "number-field" })?;
+                        if f.read_only && !f.slider {
+                            ui.set(e, n.readonly, true)?;
+                        }
                         ui.set(e, n.min, f.min)?;
                         ui.set(e, n.max, f.max)?;
                         ui.set(e, n.step, f.step)?;
@@ -739,6 +746,9 @@ impl PropertyGrid {
                 FieldKind::Text | FieldKind::Path => {
                     let e = add(ui, "input")?;
                     ui.set(e, atoms::CLASS, "prop-input")?;
+                    if f.read_only {
+                        ui.set(e, n.readonly, true)?;
+                    }
                     ui.set(e, atoms::ON_SUBMIT, action::PROP)?;
                     cells.push(e);
                     if f.kind == FieldKind::Path {

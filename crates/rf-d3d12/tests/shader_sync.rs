@@ -1,17 +1,23 @@
-//! The HLSL shaders (shaders/hlsl) are hand translations of the GLSL
-//! shaders (shaders). This test runs on every system and fails when the two
-//! drift apart in a way a program can see:
+//! The UI shaders in HLSL (shaders/hlsl), MSL (shaders/msl) and WGSL
+//! (shaders/wgsl) are made from the GLSL ones (shaders/ui.vert,
+//! shaders/ui.frag) by rf-shadergen; the 3D shaders (mesh3d) are still
+//! translated by hand. This test runs on every system and fails when the
+//! files drift apart in a way a program can see:
 //!
-//! - both files of a pair define the same functions, in the same order;
+//! - both files of a GLSL/HLSL pair define the same functions, in the same
+//!   order;
 //! - both define the same constants with the same values;
 //! - the table at the top of the HLSL file lists every function;
 //! - the vertex stage of the 3D pipeline has the same functions and
 //!   constants in MSL and in Rust too (the CPU renderer runs it);
+//! - the MSL UI shader (both stages in one file) defines the functions and
+//!   constants of the GLSL ones;
 //! - the WGSL shaders of the UI (shaders/wgsl, for rf-webgpu) define the
 //!   same functions and constants as the GLSL ones, and cut their variants
 //!   at the same places.
 //!
-//! It does not compare what the functions do. For that,
+//! `cargo test -p rf-shadergen` checks that the generated files are
+//! current. Neither test compares what the functions do. For that,
 //! `scripts/check_hlsl_on_vulkan.sh --run` draws the rf-vulkan test pictures
 //! with the HLSL shaders, and `cargo test -p rf-d3d12` on Windows draws them
 //! with Direct3D. `scripts/test_web.sh` compiles the WGSL shaders with a
@@ -174,4 +180,43 @@ fn glsl_and_wgsl_have_the_same_functions_and_constants() {
         let wgsl_ends = wgsl.lines().filter(|l| l.trim() == "// #endif").count();
         assert_eq!(wgsl_cuts, wgsl_ends, "{wgsl_name}: a `// #ifdef` without its `// #endif`");
     }
+}
+
+/// Names of the functions an MSL shader defines: lines like
+/// `static float name(...) {`, and the entry points (`vertex T name(`).
+fn msl_functions(source: &str) -> Vec<String> {
+    top_level(source)
+        .filter(|l| ["static ", "vertex ", "fragment "].iter().any(|w| l.starts_with(w)) && l.contains('('))
+        .filter_map(|l| l.split('(').next()?.split_whitespace().last().map(str::to_string))
+        .collect()
+}
+
+/// The constants of an MSL shader: lines like `constant uint KIND_RECT = 0u;`.
+fn msl_constants(source: &str) -> Vec<(String, String, String)> {
+    constants(&top_level(source).filter_map(|l| l.strip_prefix("constant ")).map(|l| format!("const {l}\n")).collect::<String>())
+}
+
+/// The MSL UI shader has both stages in one file: the functions of
+/// ui.vert, then those of ui.frag, with main named ui_vertex and
+/// ui_fragment, and each constant once.
+#[test]
+fn glsl_and_msl_have_the_same_functions_and_constants() {
+    let msl = read("msl/ui.metal");
+    let mut functions_wanted = Vec::new();
+    let mut constants_wanted = Vec::new();
+    for (glsl_name, entry) in [("ui.vert", "ui_vertex"), ("ui.frag", "ui_fragment")] {
+        let glsl = read(glsl_name);
+        functions_wanted.extend(functions(&glsl).into_iter().map(|f| if f == "main" { entry.to_string() } else { f }));
+        for c in constants(&glsl) {
+            if !constants_wanted.contains(&c) {
+                constants_wanted.push(c);
+            }
+        }
+    }
+    assert!(functions_wanted.len() > 10, "no functions found; did the code style change?");
+    assert_eq!(functions_wanted, msl_functions(&msl), "ui.vert, ui.frag and msl/ui.metal define different functions");
+    let mut constants_found = msl_constants(&msl);
+    constants_wanted.sort();
+    constants_found.sort();
+    assert_eq!(constants_wanted, constants_found, "ui.vert, ui.frag and msl/ui.metal define different constants");
 }

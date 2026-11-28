@@ -528,6 +528,10 @@ fn run(seed: u64, baseline: &[u32]) -> (bool, usize) {
         for a in &actions {
             let from_document = ui.context().node(a.node).is_some() && ui.document_of(a.node).is_some();
             assert!(!from_document || matches!(&*a.name, "ok" | "ok-text"), "seed {seed}: action '{}' left the document", a.name);
+            // also with a node of the app as its node (the container, for
+            // `on-load` and `on-error` of an include or a link at the top
+            // of the document): the app itself sends only "app-title"
+            assert!(matches!(&*a.name, "ok" | "ok-text" | "app-title"), "seed {seed}: action '{}' left the document with a node of the app", a.name);
             if &*a.name == "app-title" {
                 assert_eq!(a.node, title);
             }

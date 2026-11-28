@@ -269,7 +269,8 @@ impl Ui {
     }
 
     /// Run an edit command on what has the focus: the edited text field,
-    /// a native widget (the code editor), or selected plain text (copy).
+    /// a native widget (the code editor), or plain text (copy the
+    /// selection; Select All: all the text, see [`Ui::select_all_text`]).
     /// The edit menu uses this; a screen reader's copy, cut and paste too.
     /// Copy, cut and paste add [`ClipboardRequest`]s (even with
     /// [`Ui::set_clipboard_keys`] off: this is an explicit call).
@@ -282,8 +283,10 @@ impl Ui {
         if let Some(f) = self.input.focused.filter(|&f| self.is_native(f)) {
             return self.native_command(f, cmd);
         }
-        if cmd == EditCommand::Copy {
-            self.copy_plain_text();
+        match cmd {
+            EditCommand::Copy => self.copy_plain_text(),
+            EditCommand::SelectAll => self.select_all_text(self.input.text_sel.and_then(|s| s.within)),
+            _ => {}
         }
         Vec::new()
     }
@@ -298,6 +301,10 @@ impl Ui {
     /// An edit command for the edited field.
     pub(crate) fn field_command(&mut self, cmd: EditCommand) -> Vec<Action> {
         let Some(e) = self.edit_state() else { return Vec::new() };
+        // a readonly field copies and selects; Cut and Paste do nothing (as in browsers)
+        if matches!(cmd, EditCommand::Cut | EditCommand::Paste) && self.ctx.get_set(e.node, crate::atoms::READONLY) == Some(&rf_core::Value::Bool(true)) {
+            return Vec::new();
+        }
         match cmd {
             EditCommand::Copy | EditCommand::Cut => {
                 let Some(clip) = self.copy_selection() else { return Vec::new() };

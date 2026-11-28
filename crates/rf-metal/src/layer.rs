@@ -7,10 +7,8 @@
 
 use crate::mtl::Error;
 use rf_objc::{Id, Obj, Pool, class, msg};
-use crate::{Attachment, Destination, MetalRenderer, TARGET_FORMAT};
-use rf_render::DisplayList;
+use crate::{MetalDevice, TARGET_FORMAT};
 use rf_render::gpu::PresentMode;
-use rf_text::FontCollection;
 use std::ffi::c_void;
 
 #[cfg(target_os = "macos")]
@@ -59,7 +57,7 @@ pub struct LayerTarget {
 // thread of rf-app, when there is one).
 unsafe impl Send for LayerTarget {}
 
-impl MetalRenderer {
+impl MetalDevice {
     /// A target for a `CAMetalLayer` the host made and put into its view.
     /// The layer gets this renderer's device and pixel format.
     ///
@@ -130,36 +128,6 @@ impl MetalRenderer {
             }
         }
     }
-
-    /// Draw `list` into the window and show it. `width` and `height` are the
-    /// window size in device pixels (points times `scale` on a Retina
-    /// screen); `scale` = device pixels per logical pixel; `clear` is
-    /// straight alpha 0xAARRGGBB. Blocks while the GPU is more than two
-    /// frames behind and while the display has no free drawable (vsync).
-    #[allow(clippy::too_many_arguments)]
-    pub fn present(
-        &mut self,
-        target: &mut LayerTarget,
-        list: &DisplayList,
-        fonts: &FontCollection,
-        width: u32,
-        height: u32,
-        scale: f32,
-        clear: u32,
-    ) -> Result<(), Error> {
-        if width == 0 || height == 0 {
-            return Ok(()); // a minimized window: nothing to draw
-        }
-        let _pool = Pool::new();
-        target.resize(width, height, scale, clear >> 24 == 0xFF);
-        let slot = self.begin_frame();
-        let attachment = Attachment { to: Destination::Layer(target.layer.id()), format: TARGET_FORMAT, width, height };
-        // Without a drawable (the window is hidden) the UI pass is left out,
-        // but render targets were filled: the frame is still submitted.
-        let frame = self.record(slot, &attachment, list, fonts, scale, clear)?;
-        self.submit(slot, frame);
-        Ok(())
-    }
 }
 
 impl LayerTarget {
@@ -203,7 +171,7 @@ impl LayerTarget {
     pub fn set_transparent(&mut self, _on: bool) {}
 
     /// Give the drawables the size of the next frame.
-    fn resize(&mut self, width: u32, height: u32, scale: f32, opaque: bool) {
+    pub(crate) fn resize(&mut self, width: u32, height: u32, scale: f32, opaque: bool) {
         let layer = self.layer.id();
         if (self.width, self.height, self.scale) != (width, height, scale) {
             unsafe {

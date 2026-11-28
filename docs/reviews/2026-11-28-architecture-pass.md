@@ -530,6 +530,8 @@ Because each backend owns its `record()`, features drift: target readback, the p
 
 **Change.** A `Device` trait with about 15 primitive operations: create and write buffer, create texture, upload rows, begin pass, set pipeline, draw, copy, read back, present. One shared `record()`, `upload_atlas`, target table and `RenderTargets` implementation in rf-render that are generic over `Device`. Backends shrink to the primitives and the swapchain. A feature then exists on all backends or on none. **Size** M to L. **Risk** medium: Vulkan is the tested one, so port it first and keep the pixel tests green.
 
+**Done.** `rf_render::gpu::GpuRenderer<D>` (`gpu/renderer.rs`) holds the shared state and records every frame; the `Device` trait (`gpu/device.rs`) is what each backend implements. `VulkanRenderer`, `D3d12Renderer`, `MetalRenderer` and `WebGpuRenderer` are `GpuRenderer` over their device. Target read-back, the present hook and the tool overlay with its own GPU zone now exist on all four (WebGPU reads target pixels back through mapped buffers; it still has no LCD text, no 3D scenes and one mip level). `gpu/renderer_tests.rs` tests the frame code with a device that writes down its calls.
+
 ### 8.2 One shader, written four times [A]
 
 | Language | UI fragment | UI vertex |
@@ -547,6 +549,14 @@ About 3900 lines for about 960 lines of logic. Every effect is typed four times,
 2. **A shared function body file** with macros for types and builtins (`vec2`, `mix`, `fract`), included by GLSL, HLSL and MSL through their preprocessors, with a thin entry file per language. WGSL stays hand-written but is checked by the sync test. **Size** M.
 
 Option 2 first. It removes two of the three copies.
+
+**Done (option 1, in its own crate).** `crates/rf-shadergen` reads the GLSL
+master (`shaders/ui.vert`, `shaders/ui.frag`) and writes the HLSL, MSL and
+WGSL UI shaders, which stay checked in (`cargo run -p rf-shadergen`;
+`-- --check` and `cargo test -p rf-shadergen` fail when they are stale). It
+has no dependencies. The GLSL is kept to a part the translator knows (see
+the head of its lib.rs); the Vulkan pictures did not change. The 3D shaders
+(mesh3d) are still translated by hand.
 
 ### 8.3 rf-gen emitters
 
