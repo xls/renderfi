@@ -85,6 +85,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "net-demo"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-image",
+ "rf-net",
+ "rf-platform",
+ "rf-util",
+]
+
+[[package]]
 name = "nodegraph"
 version = "0.1.0"
 dependencies = [
@@ -201,7 +213,9 @@ dependencies = [
  "rf-app",
  "rf-app-kit",
  "rf-bundle",
+ "rf-image",
  "rf-lsp",
+ "rf-net",
  "rf-platform",
  "rf-render",
  "rf-trace",
@@ -377,6 +391,16 @@ dependencies = [
  "rf-trace",
  "rf-util",
  "rf-widgets",
+]
+
+[[package]]
+name = "rf-net"
+version = "0.1.0"
+dependencies = [
+ "rf-http",
+ "rf-image",
+ "rf-objc",
+ "rf-util",
 ]
 
 [[package]]

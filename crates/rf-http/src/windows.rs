@@ -5,93 +5,17 @@
 //! limit for the whole request, so the deadline is checked between reads
 //! and the receive timeout is set to the time left.
 
+use crate::winhttp_sys::*;
 use crate::{Error, Request, Response, parse_url, push_body, remaining};
-use std::ffi::c_void;
 use rf_util::time::Instant;
-
-type Handle = *mut c_void;
-type Bool = i32;
-
-#[link(name = "winhttp")]
-unsafe extern "system" {
-    fn WinHttpOpen(agent: *const u16, access: u32, proxy: *const u16, bypass: *const u16, flags: u32) -> Handle;
-    fn WinHttpSetTimeouts(h: Handle, resolve: i32, connect: i32, send: i32, receive: i32) -> Bool;
-    fn WinHttpConnect(session: Handle, server: *const u16, port: u16, reserved: u32) -> Handle;
-    fn WinHttpOpenRequest(
-        connect: Handle,
-        verb: *const u16,
-        object: *const u16,
-        version: *const u16,
-        referrer: *const u16,
-        accept_types: *const *const u16,
-        flags: u32,
-    ) -> Handle;
-    fn WinHttpSetOption(h: Handle, option: u32, buffer: *const c_void, len: u32) -> Bool;
-    fn WinHttpSendRequest(
-        h: Handle,
-        headers: *const u16,
-        headers_len: u32,
-        optional: *const c_void,
-        optional_len: u32,
-        total_len: u32,
-        context: usize,
-    ) -> Bool;
-    fn WinHttpReceiveResponse(h: Handle, reserved: *mut c_void) -> Bool;
-    fn WinHttpQueryHeaders(
-        h: Handle,
-        info: u32,
-        name: *const u16,
-        buffer: *mut c_void,
-        len: *mut u32,
-        index: *mut u32,
-    ) -> Bool;
-    fn WinHttpQueryOption(h: Handle, option: u32, buffer: *mut c_void, len: *mut u32) -> Bool;
-    fn WinHttpReadData(h: Handle, buffer: *mut c_void, to_read: u32, read: *mut u32) -> Bool;
-    fn WinHttpCloseHandle(h: Handle) -> Bool;
-}
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetLastError() -> u32;
-}
-
-const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
-const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
-const WINHTTP_OPTION_URL: u32 = 34;
-const WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS: u32 = 89;
-const WINHTTP_QUERY_CONTENT_TYPE: u32 = 1;
-const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
-const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
-
-const ERROR_WINHTTP_TIMEOUT: u32 = 12002;
-const ERROR_WINHTTP_INVALID_URL: u32 = 12005;
-const ERROR_WINHTTP_UNRECOGNIZED_SCHEME: u32 = 12006;
-const ERROR_WINHTTP_NAME_NOT_RESOLVED: u32 = 12007;
-const ERROR_WINHTTP_REDIRECT_FAILED: u32 = 12156;
-
-/// A WinHTTP handle, closed on drop.
-struct Owned(Handle);
-
-impl Owned {
-    fn new(h: Handle, what: &str) -> Result<Owned, Error> {
-        if h.is_null() { Err(last_error(what)) } else { Ok(Owned(h)) }
-    }
-}
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        // SAFETY: the handle came from WinHTTP and is closed only here.
-        unsafe { WinHttpCloseHandle(self.0) };
-    }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
 
 fn last_error(what: &str) -> Error {
     // SAFETY: no needs.
-    match unsafe { GetLastError() } {
+    error_of(unsafe { GetLastError() }, what)
+}
+
+fn error_of(code: u32, what: &str) -> Error {
+    match code {
         ERROR_WINHTTP_TIMEOUT => Error::Timeout,
         ERROR_WINHTTP_REDIRECT_FAILED => Error::TooManyRedirects,
         ERROR_WINHTTP_INVALID_URL | ERROR_WINHTTP_UNRECOGNIZED_SCHEME => Error::InvalidUrl(what.into()),
@@ -100,24 +24,16 @@ fn last_error(what: &str) -> Error {
     }
 }
 
+fn open(h: Handle, what: &str) -> Result<Owned, Error> {
+    Owned::new(h).map_err(|code| error_of(code, what))
+}
+
 fn check(ok: Bool, what: &str) -> Result<(), Error> {
     if ok != 0 { Ok(()) } else { Err(last_error(what)) }
 }
 
 pub fn name() -> Result<&'static str, String> {
     Ok("WinHTTP")
-}
-
-/// Reads a wide-string header or option into a String.
-fn query_string(f: impl FnOnce(*mut c_void, *mut u32) -> Bool) -> Option<String> {
-    let mut buf = [0u16; 2048];
-    let mut len = (buf.len() * 2) as u32;
-    if f(buf.as_mut_ptr().cast(), &raw mut len) == 0 {
-        return None;
-    }
-    let n = (len as usize / 2).min(buf.len());
-    let s = String::from_utf16_lossy(&buf[..n]);
-    Some(s.trim_end_matches('\0').to_string())
 }
 
 pub fn get(req: &Request, url: &str, max_redirects: u32, deadline: Instant) -> Result<Response, Error> {
@@ -130,7 +46,7 @@ pub fn get(req: &Request, url: &str, max_redirects: u32, deadline: Instant) -> R
 
     // SAFETY for all calls below: every string is a live, null-ended wide
     // string; every handle is open (Owned closes it after use).
-    let session = Owned::new(
+    let session = open(
         unsafe {
             WinHttpOpen(
                 wide("renderfi").as_ptr(),
@@ -147,9 +63,9 @@ pub fn get(req: &Request, url: &str, max_redirects: u32, deadline: Instant) -> R
         unsafe { WinHttpSetTimeouts(session.0, ms(left), ms(left.min(req.connect_timeout)), ms(left), ms(left)) },
         "WinHttpSetTimeouts",
     )?;
-    let connect = Owned::new(unsafe { WinHttpConnect(session.0, wide(u.host).as_ptr(), u.port, 0) }, url)?;
+    let connect = open(unsafe { WinHttpConnect(session.0, wide(u.host).as_ptr(), u.port, 0) }, url)?;
     let flags = if u.scheme == "https" { WINHTTP_FLAG_SECURE } else { 0 };
-    let request = Owned::new(
+    let request = open(
         unsafe {
             WinHttpOpenRequest(
                 connect.0,

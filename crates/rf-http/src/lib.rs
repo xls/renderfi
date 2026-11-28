@@ -29,11 +29,17 @@ use rf_util::time::Instant;
 use std::time::Duration;
 
 mod builtin;
+/// libcurl's table and constants (also used by rf-net).
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+pub mod curl_sys;
 mod net;
 mod system;
 mod url;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+/// WinHTTP's functions and constants (also used by rf-net).
+#[cfg(windows)]
+pub mod winhttp_sys;
 
 pub use net::{is_private_address, is_private_host};
 pub use url::{Url, join, origin, parse_url};

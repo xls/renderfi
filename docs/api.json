@@ -78,7 +78,11 @@
       {"name": "RF_STRUCTURE_TYPE_GRID_COLUMN", "value": 40, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_PROPERTY_VALUE", "value": 41, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", "value": 42, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_TOOLS_INFO", "value": 43, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_TOOLS_INFO", "value": 43, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_FETCH_INFO", "value": 44, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_FETCH_EVENT", "value": 45, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SOCKET_INFO", "value": 46, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SOCKET_EVENT", "value": 47, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -159,7 +163,8 @@
       {"name": "RF_ACTION_DROP", "value": 17, "doc": "on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...)"},
       {"name": "RF_ACTION_LOAD", "value": 18, "doc": "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"},
       {"name": "RF_ACTION_ERROR", "value": 19, "doc": "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"},
-      {"name": "RF_ACTION_TIMER", "value": 20, "doc": "A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)"}
+      {"name": "RF_ACTION_TIMER", "value": 20, "doc": "A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)"},
+      {"name": "RF_ACTION_NET", "value": 21, "doc": "A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -1646,7 +1651,8 @@
       {"name": "RF_FEATURE_PSD_BIT", "value": 4194304, "doc": "PSD images."},
       {"name": "RF_FEATURE_HDR_BIT", "value": 8388608, "doc": "Radiance HDR images."},
       {"name": "RF_FEATURE_DDS_BIT", "value": 16777216, "doc": "DDS textures."},
-      {"name": "RF_FEATURE_CPU_RENDERER_BIT", "value": 33554432, "doc": "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."}
+      {"name": "RF_FEATURE_CPU_RENDERER_BIT", "value": 33554432, "doc": "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."},
+      {"name": "RF_FEATURE_NET_BIT", "value": 67108864, "doc": "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."}
     ]},
     {"kind": "function", "name": "rfGetFeatures", "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.", "params": [
       {"name": "pFeatures", "type": "RfFeatureFlags*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -2644,6 +2650,303 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "handle", "name": "RfFetch", "dispatchable": false, "own": "caller", "destroy": "rfFetchRelease", "doc": "An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed."},
+    {"kind": "handle", "name": "RfSocket", "dispatchable": false, "own": "caller", "destroy": "rfSocketRelease", "doc": "A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed."},
+    {"kind": "enum", "name": "RfHttpMethod", "type": "int32_t", "doc": "The method of an HTTP request.", "values": [
+      {"name": "RF_HTTP_METHOD_GET", "value": 0, "doc": ""},
+      {"name": "RF_HTTP_METHOD_HEAD", "value": 1, "doc": ""},
+      {"name": "RF_HTTP_METHOD_POST", "value": 2, "doc": ""},
+      {"name": "RF_HTTP_METHOD_PUT", "value": 3, "doc": ""},
+      {"name": "RF_HTTP_METHOD_PATCH", "value": 4, "doc": ""},
+      {"name": "RF_HTTP_METHOD_DELETE", "value": 5, "doc": ""},
+      {"name": "RF_HTTP_METHOD_OPTIONS", "value": 6, "doc": ""},
+      {"name": "RF_HTTP_METHOD_CUSTOM", "value": 7, "doc": "RfFetchInfo.customMethod names it."}
+    ]},
+    {"kind": "enum", "name": "RfFetchBodyKind", "type": "int32_t", "doc": "What the body of an RfFetchInfo is.", "values": [
+      {"name": "RF_FETCH_BODY_NONE", "value": 0, "doc": "No body."},
+      {"name": "RF_FETCH_BODY_BYTES", "value": 1, "doc": "pBody as it is; contentType says what it is."},
+      {"name": "RF_FETCH_BODY_TEXT", "value": 2, "doc": "pBody is UTF-8 text: text/plain unless contentType says otherwise."},
+      {"name": "RF_FETCH_BODY_JSON", "value": 3, "doc": "pBody is JSON text: application/json unless contentType says otherwise."},
+      {"name": "RF_FETCH_BODY_FORM", "value": 4, "doc": "pFields as an HTML form (application/x-www-form-urlencoded)."},
+      {"name": "RF_FETCH_BODY_MULTIPART", "value": 5, "doc": "pFields as multipart/form-data: a field with a fileName is a file."}
+    ]},
+    {"kind": "flags", "name": "RfFetchFlags", "type": "uint32_t", "doc": "Options of a request or a socket.", "values": [
+      {"name": "RF_FETCH_STREAM_BIT", "value": 1, "doc": "The body comes in pieces (RF_FETCH_EVENT_DATA, rfFetchGetData) and is not kept."},
+      {"name": "RF_FETCH_NO_REDIRECTS_BIT", "value": 2, "doc": "Do not follow redirects: the 3xx response is the answer."},
+      {"name": "RF_FETCH_NO_COOKIES_BIT", "value": 4, "doc": "Neither send nor store cookies. Without it the context keeps a cookie jar (not on the web, where the browser keeps them)."},
+      {"name": "RF_FETCH_ACCEPT_INVALID_CERTS_BIT", "value": 8, "doc": "Do not check the TLS certificate. Only for a test server with a certificate of its own."}
+    ]},
+    {"kind": "enum", "name": "RfNetError", "type": "int32_t", "doc": "Why a request or a socket failed.", "values": [
+      {"name": "RF_NET_OK", "value": 0, "doc": "No error."},
+      {"name": "RF_NET_ERROR_INVALID_URL", "value": 1, "doc": "The URL does not parse, or its scheme is not http(s) or ws(s)."},
+      {"name": "RF_NET_ERROR_INVALID_REQUEST", "value": 2, "doc": "A header with a line break, a bad method or a bad close code."},
+      {"name": "RF_NET_ERROR_IO", "value": 3, "doc": "The connection failed: no such host, refused, reset."},
+      {"name": "RF_NET_ERROR_TLS", "value": 4, "doc": "TLS failed, for example a certificate that is not valid."},
+      {"name": "RF_NET_ERROR_TIMEOUT", "value": 5, "doc": "The time limit passed."},
+      {"name": "RF_NET_ERROR_CANCELLED", "value": 6, "doc": "rfFetchCancel."},
+      {"name": "RF_NET_ERROR_TOO_LARGE", "value": 7, "doc": "The body is larger than maxBytes."},
+      {"name": "RF_NET_ERROR_TOO_MANY_REDIRECTS", "value": 8, "doc": "More redirects than maxRedirects."},
+      {"name": "RF_NET_ERROR_PROTOCOL", "value": 9, "doc": "The server broke the HTTP or WebSocket rules."},
+      {"name": "RF_NET_ERROR_BLOCKED", "value": 10, "doc": "The policy of the node's sandboxed document refused a URL or an address."},
+      {"name": "RF_NET_ERROR_UNSUPPORTED", "value": 11, "doc": "No network stack can do this here (https on Linux without libcurl)."},
+      {"name": "RF_NET_ERROR_CLOSED", "value": 12, "doc": "The socket is closed."}
+    ]},
+    {"kind": "struct", "name": "RfHttpHeader", "sType": null, "doc": "One HTTP header.", "fields": [
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "value", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "valueLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfFormField", "sType": null, "doc": "One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART).", "fields": [
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "value", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The text, or the bytes of a file."},
+      {"name": "valueLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "fileName", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "MULTIPART: the name of a file field. NULL: a text field."},
+      {"name": "fileNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "contentType", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "MULTIPART: the type of a file, or NULL (application/octet-stream)."},
+      {"name": "contentTypeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfFetchInfo", "sType": "RF_STRUCTURE_TYPE_FETCH_INFO", "doc": "What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "url", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "An absolute http:// or https:// URL."},
+      {"name": "urlLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "method", "type": "RfHttpMethod", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "customMethod", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL."},
+      {"name": "customMethodLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pHeaders", "type": "const RfHttpHeader*", "array": null, "len": "headerCount", "nullable": false, "doc": ""},
+      {"name": "headerCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "bodyKind", "type": "RfFetchBodyKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pBody", "type": "const uint8_t*", "array": null, "len": "bodyLength", "nullable": false, "doc": "BYTES, TEXT, JSON."},
+      {"name": "bodyLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pFields", "type": "const RfFormField*", "array": null, "len": "fieldCount", "nullable": false, "doc": "FORM, MULTIPART."},
+      {"name": "fieldCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "contentType", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The Content-Type of the body, or NULL for the kind's own."},
+      {"name": "contentTypeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "bearerToken", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "Authorization: Bearer with this token, or NULL. It is never logged."},
+      {"name": "bearerTokenLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "userName", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "Authorization: Basic with this user and password, or NULL. Never logged."},
+      {"name": "userNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "password", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The password of userName, or NULL for an empty one."},
+      {"name": "passwordLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "timeoutMs", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Limit for the whole request. 0: 30 seconds; 0xFFFFFFFF: none."},
+      {"name": "maxRedirects", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "0: 20."},
+      {"name": "maxBytes", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "Largest body. 0: 256 MiB."},
+      {"name": "flags", "type": "RfFetchFlags", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app."},
+      {"name": "actionName", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none."},
+      {"name": "actionNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfFetchEventType", "type": "int32_t", "doc": "What happened to a request.", "values": [
+      {"name": "RF_FETCH_EVENT_PROGRESS", "value": 0, "doc": "Bytes were sent or received; the counts say how many."},
+      {"name": "RF_FETCH_EVENT_HEAD", "value": 1, "doc": "The status and the headers are there (rfFetchGetHeader)."},
+      {"name": "RF_FETCH_EVENT_DATA", "value": 2, "doc": "RF_FETCH_STREAM_BIT: a piece of the body is there (rfFetchGetData)."},
+      {"name": "RF_FETCH_EVENT_DONE", "value": 3, "doc": "The request ended: the body is there (rfFetchGetBody), or error says why it failed. The last event."}
+    ]},
+    {"kind": "struct", "name": "RfFetchEvent", "sType": "RF_STRUCTURE_TYPE_FETCH_EVENT", "doc": "What happened to a request (the callback), or where it is (rfFetchGetState).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "type", "type": "RfFetchEventType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "status", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The HTTP status, 0 before the head. A 404 is a response, not an error."},
+      {"name": "error", "type": "RfNetError", "array": null, "len": null, "nullable": false, "doc": "DONE: RF_NET_OK, or why it failed."},
+      {"name": "message", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Why it failed, as text. Valid until the next event of this request."},
+      {"name": "messageLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "bytesSent", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "bytesToSend", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "0: not known."},
+      {"name": "bytesReceived", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "bytesToReceive", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "0: not known."}
+    ]},
+    {"kind": "callback", "name": "RfFetchFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "What rfFetch got."},
+      {"name": "fetch", "type": "RfFetch", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pEvent", "type": "const RfFetchEvent*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfNetFreeFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "none", "doc": "The request or socket was released (or its context destroyed): free userData. Do not call the library from it.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFetch", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfFetchInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "callback", "type": "RfFetchFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "NULL: no callback (use actions or rfFetchGetState)."},
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "Given to callback and to freeData."},
+      {"name": "freeData", "type": "RfNetFreeFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "Called once when the request is released."},
+      {"name": "pFetch", "type": "RfFetch*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": "rfFetchRelease", "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFetchGetState", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "net", "doc": "Where a request is now: type is DONE once it ended.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "fetch", "type": "RfFetch", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pState", "type": "RfFetchEvent*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": "Its message is valid until the next event of this request."}
+    ]},
+    {"kind": "function", "name": "rfFetchGetHeader", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": "net", "doc": "A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "fetch", "type": "RfFetch", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pValue", "type": "const char**", "dir": "out", "len": "pValueLength", "optional": false, "nullable": true, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pValueLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFetchGetBody", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "net", "doc": "The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "fetch", "type": "RfFetch", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "ppData", "type": "const uint8_t**", "dir": "out", "len": "pSize", "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""},
+      {"name": "pSize", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFetchGetData", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "fetch", "type": "RfFetch", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "ppData", "type": "const uint8_t**", "dir": "out", "len": "pSize", "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pSize", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFetchCancel", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "fetch", "type": "RfFetch", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFetchRelease", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "fetch", "type": "RfFetch", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfSocketKind", "type": "int32_t", "doc": "What rfSocketOpen opens.", "values": [
+      {"name": "RF_SOCKET_WEBSOCKET", "value": 0, "doc": "A WebSocket (ws:// or wss://)."},
+      {"name": "RF_SOCKET_EVENT_SOURCE", "value": 1, "doc": "Server-Sent Events (an http:// or https:// text/event-stream), like EventSource. It connects again after an error."}
+    ]},
+    {"kind": "enum", "name": "RfSocketState", "type": "int32_t", "doc": "Where a socket is.", "values": [
+      {"name": "RF_SOCKET_CONNECTING", "value": 0, "doc": ""},
+      {"name": "RF_SOCKET_OPEN", "value": 1, "doc": ""},
+      {"name": "RF_SOCKET_CLOSING", "value": 2, "doc": ""},
+      {"name": "RF_SOCKET_CLOSED", "value": 3, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfSocketInfo", "sType": "RF_STRUCTURE_TYPE_SOCKET_INFO", "doc": "What rfSocketOpen opens. Zero it, set sType, the url and the kind.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "url", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "urlLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfSocketKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "protocols", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "WEBSOCKET: the subprotocols to offer, separated by commas, or NULL."},
+      {"name": "protocolsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pHeaders", "type": "const RfHttpHeader*", "array": null, "len": "headerCount", "nullable": false, "doc": "More headers for the opening request (not on the web)."},
+      {"name": "headerCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "bearerToken", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "Authorization: Bearer with this token, or NULL."},
+      {"name": "bearerTokenLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "timeoutMs", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "WEBSOCKET: the limit for connecting. 0: 30 seconds."},
+      {"name": "flags", "type": "RfFetchFlags", "array": null, "len": null, "nullable": false, "doc": "RF_FETCH_NO_COOKIES_BIT and RF_FETCH_ACCEPT_INVALID_CERTS_BIT."},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "A node in a sandboxed document: the socket follows the document's origin policy. 0: the app's."},
+      {"name": "actionName", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfSocket (an int). NULL: none."},
+      {"name": "actionNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfSocketEventType", "type": "int32_t", "doc": "What a socket says.", "values": [
+      {"name": "RF_SOCKET_EVENT_OPEN", "value": 0, "doc": "Connected (again, for an event source); text is the WebSocket's subprotocol."},
+      {"name": "RF_SOCKET_EVENT_TEXT", "value": 1, "doc": "A WebSocket text message in text."},
+      {"name": "RF_SOCKET_EVENT_BINARY", "value": 2, "doc": "A WebSocket binary message (rfSocketGetData)."},
+      {"name": "RF_SOCKET_EVENT_PONG", "value": 3, "doc": "The answer to rfSocketPing."},
+      {"name": "RF_SOCKET_EVENT_MESSAGE", "value": 4, "doc": "An event-stream event: name is its type ('message' when the server gave none), text its data, id its id."},
+      {"name": "RF_SOCKET_EVENT_ERROR", "value": 5, "doc": "Something failed (error, text). A WebSocket closes after it; an event source connects again unless it is closed."},
+      {"name": "RF_SOCKET_EVENT_CLOSE", "value": 6, "doc": "The last event: code and the reason in text. clean: both sides sent a close frame. Code 1006: the connection broke."}
+    ]},
+    {"kind": "struct", "name": "RfSocketEvent", "sType": "RF_STRUCTURE_TYPE_SOCKET_EVENT", "doc": "One event of a socket. The texts are valid until the next event of this socket.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "type", "type": "RfSocketEventType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "See the event type."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "MESSAGE: the event type."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "id", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "MESSAGE: the event id."},
+      {"name": "idLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "code", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "CLOSE: the close code."},
+      {"name": "clean", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "CLOSE: both sides sent a close frame."},
+      {"name": "error", "type": "RfNetError", "array": null, "len": null, "nullable": false, "doc": "ERROR: why."}
+    ]},
+    {"kind": "callback", "name": "RfSocketFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "What rfSocketOpen got."},
+      {"name": "socket", "type": "RfSocket", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pEvent", "type": "const RfSocketEvent*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSocketOpen", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfSocketInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "callback", "type": "RfSocketFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "Given to callback and to freeData."},
+      {"name": "freeData", "type": "RfNetFreeFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "Called once when the socket is released."},
+      {"name": "pSocket", "type": "RfSocket*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": "rfSocketRelease", "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSocketNextEvent", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "net", "doc": "Take the next event of a socket that has no callback. RF_EMPTY when there is none.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "socket", "type": "RfSocket", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pEvent", "type": "RfSocketEvent*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSocketGetData", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "net", "doc": "The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "socket", "type": "RfSocket", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "ppData", "type": "const uint8_t**", "dir": "out", "len": "pSize", "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""},
+      {"name": "pSize", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSocketGetState", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "net", "doc": "Where a socket is.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "socket", "type": "RfSocket", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pState", "type": "RfSocketState*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSocketSend", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "net", "doc": "Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "socket", "type": "RfSocket", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pData", "type": "const uint8_t*", "dir": "in", "len": "dataLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "dataLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "binary", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSocketPing", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "socket", "type": "RfSocket", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pData", "type": "const uint8_t*", "dir": "in", "len": "dataLength", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "dataLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSocketClose", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "socket", "type": "RfSocket", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "code", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "reason", "type": "const char*", "dir": "in", "len": "reasonLength", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "reasonLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSocketRelease", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "socket", "type": "RfSocket", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfStorageOpen", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "appName", "type": "const char*", "dir": "in", "len": "appNameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The app's folder name, like 'my-app'."},
+      {"name": "appNameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfStorageGetItem", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": "net", "doc": "The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "key", "type": "const char*", "dir": "in", "len": "keyLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "keyLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pValue", "type": "const char**", "dir": "out", "len": "pValueLength", "optional": false, "nullable": true, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pValueLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfStorageSetItem", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "key", "type": "const char*", "dir": "in", "len": "keyLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "keyLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "value", "type": "const char*", "dir": "in", "len": "valueLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "valueLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfStorageRemoveItem", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "net", "doc": "Remove a key. RF_EMPTY when it was not there.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "key", "type": "const char*", "dir": "in", "len": "keyLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "keyLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfStorageClear", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Remove every key.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfStorageGetKey", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": "net", "doc": "The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pKey", "type": "const char**", "dir": "out", "len": "pKeyLength", "optional": false, "nullable": true, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pKeyLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfStorageGetCount", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "net", "doc": "How many keys the store has.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
       {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex", "inline-grid", "contents"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex, inline-grid like grid. contents: the children are laid out as children of the parent (a grid item can be inside it); the node gets the box around them, which shows its background and takes hover, but adds no padding, border or margin. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},

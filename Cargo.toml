@@ -43,6 +43,7 @@ members = [
     "crates/rf-bundle",
     "crates/rf-syslib",
     "crates/rf-http",
+    "crates/rf-net",
     "crates/rf-audio",
     "tools/rf-inspect",
     "tools/rf-inspect-ui",
@@ -61,6 +62,7 @@ members = [
     "examples/web_effects",
     "examples/thumbnails",
     "examples/mixer",
+    "examples/net_demo",
     "bench/renderfi",
 ]
 # The competitor benchmarks are separate Cargo projects with crates.io
