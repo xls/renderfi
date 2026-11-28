@@ -116,6 +116,11 @@ RF_STRUCTURE_TYPE_GRID_COLUMN = 40
 RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41
 RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42
 RF_STRUCTURE_TYPE_TOOLS_INFO = 43
+RF_STRUCTURE_TYPE_STORE_INFO = 44
+RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO = 45
+RF_STRUCTURE_TYPE_STORE_WRITE_INFO = 46
+RF_STRUCTURE_TYPE_STORE_QUERY_INFO = 47
+RF_STRUCTURE_TYPE_STORE_VIEW_INFO = 48
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -984,6 +989,7 @@ RF_FEATURE_QOI_BIT = 2097152
 RF_FEATURE_PSD_BIT = 4194304
 RF_FEATURE_HDR_BIT = 8388608
 RF_FEATURE_DDS_BIT = 16777216
+RF_FEATURE_STORE_BIT = 67108864
 RF_FEATURE_CPU_RENDERER_BIT = 33554432
 
 RfRendererPreference = ctypes.c_int32
@@ -1582,6 +1588,219 @@ class RfTargetPass(_Struct):
     _stype_ = RF_STRUCTURE_TYPE_TARGET_PASS
 
 RfTargetRenderFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfTargetPass))
+RfStore = ctypes.c_void_p
+RfStoreQuery = ctypes.c_void_p
+RfStoreBackend = ctypes.c_int32
+RF_STORE_BACKEND_MEMORY = 0
+RF_STORE_BACKEND_LOG = 1
+RF_STORE_BACKEND_SQLITE = 2
+RF_STORE_BACKEND_INDEXED_DB = 3
+
+RfStoreFieldKind = ctypes.c_int32
+RF_STORE_FIELD_KIND_BOOL = 0
+RF_STORE_FIELD_KIND_INT = 1
+RF_STORE_FIELD_KIND_FLOAT = 2
+RF_STORE_FIELD_KIND_TEXT = 3
+RF_STORE_FIELD_KIND_COLOR = 4
+RF_STORE_FIELD_KIND_ANY = 5
+
+RfStoreWriteKind = ctypes.c_int32
+RF_STORE_WRITE_PUT = 0
+RF_STORE_WRITE_PATCH = 1
+RF_STORE_WRITE_DELETE = 2
+
+RfStoreCompare = ctypes.c_int32
+RF_STORE_COMPARE_EQUAL = 0
+RF_STORE_COMPARE_NOT_EQUAL = 1
+RF_STORE_COMPARE_LESS = 2
+RF_STORE_COMPARE_LESS_OR_EQUAL = 3
+RF_STORE_COMPARE_GREATER = 4
+RF_STORE_COMPARE_GREATER_OR_EQUAL = 5
+RF_STORE_COMPARE_IS_NULL = 6
+
+RfStoreChangeKind = ctypes.c_int32
+RF_STORE_CHANGE_INSERT = 0
+RF_STORE_CHANGE_REMOVE = 1
+RF_STORE_CHANGE_MOVE = 2
+RF_STORE_CHANGE_UPDATE = 3
+RF_STORE_CHANGE_RESET = 4
+
+RfStoreViewKind = ctypes.c_int32
+RF_STORE_VIEW_LIST = 0
+RF_STORE_VIEW_DATA_GRID = 1
+RF_STORE_VIEW_TREE_VIEW = 2
+
+
+class RfStoreInfo(_Struct):
+    """How rfCreateStore makes a store."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("backend", RfStoreBackend),
+        ("path", ctypes.POINTER(ctypes.c_char)),
+        ("pathLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_STORE_INFO
+    _strings_ = ("path",)
+    __setattr__ = _Struct._set_field
+
+
+class RfStoreField(_Struct):
+    """One field of a collection."""
+    _fields_ = [
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("kind", RfStoreFieldKind),
+    ]
+    _strings_ = ("name",)
+    __setattr__ = _Struct._set_field
+
+
+class RfStoreIndex(_Struct):
+    """An index of a collection."""
+    _fields_ = [
+        ("fields", ctypes.POINTER(ctypes.c_char)),
+        ("fieldsLength", ctypes.c_size_t),
+        ("unique", RfBool32),
+    ]
+    _strings_ = ("fields",)
+    __setattr__ = _Struct._set_field
+
+
+class RfStoreCollectionInfo(_Struct):
+    """A collection for rfDefineStoreCollection."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("pFields", ctypes.POINTER(RfStoreField)),
+        ("fieldCount", ctypes.c_uint32),
+        ("pIndexes", ctypes.POINTER(RfStoreIndex)),
+        ("indexCount", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO
+    _strings_ = ("name",)
+    __setattr__ = _Struct._set_field
+
+
+class RfStoreWrite(_Struct):
+    """One write of a transaction."""
+    _fields_ = [
+        ("kind", RfStoreWriteKind),
+        ("collection", ctypes.POINTER(ctypes.c_char)),
+        ("collectionLength", ctypes.c_size_t),
+        ("key", RfValue),
+        ("pFields", ctypes.POINTER(RfField)),
+        ("fieldCount", ctypes.c_uint32),
+    ]
+    _strings_ = ("collection",)
+    __setattr__ = _Struct._set_field
+
+
+class RfStoreWriteInfo(_Struct):
+    """A transaction for rfWriteStore: its writes happen together or not at all."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("pWrites", ctypes.POINTER(RfStoreWrite)),
+        ("writeCount", ctypes.c_uint32),
+        ("origin", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_STORE_WRITE_INFO
+
+
+class RfStoreApplyResult(_Struct):
+    """What rfApplyStore did."""
+    _fields_ = [
+        ("committed", ctypes.c_uint32),
+        ("changes", ctypes.c_uint32),
+        ("errors", ctypes.c_uint32),
+    ]
+
+
+class RfStoreCondition(_Struct):
+    """A condition of a query: field compare value. All conditions must hold."""
+    _fields_ = [
+        ("field", ctypes.POINTER(ctypes.c_char)),
+        ("fieldLength", ctypes.c_size_t),
+        ("compare", RfStoreCompare),
+        ("value", RfValue),
+    ]
+    _strings_ = ("field",)
+    __setattr__ = _Struct._set_field
+
+
+class RfStoreSortKey(_Struct):
+    """A sort key of a query."""
+    _fields_ = [
+        ("field", ctypes.POINTER(ctypes.c_char)),
+        ("fieldLength", ctypes.c_size_t),
+        ("descending", RfBool32),
+    ]
+    _strings_ = ("field",)
+    __setattr__ = _Struct._set_field
+
+
+class RfStoreQueryInfo(_Struct):
+    """A query for rfCreateStoreQuery: which records, in which order, which part."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("collection", ctypes.POINTER(ctypes.c_char)),
+        ("collectionLength", ctypes.c_size_t),
+        ("pConditions", ctypes.POINTER(RfStoreCondition)),
+        ("conditionCount", ctypes.c_uint32),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("textFields", ctypes.POINTER(ctypes.c_char)),
+        ("textFieldsLength", ctypes.c_size_t),
+        ("pSortKeys", ctypes.POINTER(RfStoreSortKey)),
+        ("sortKeyCount", ctypes.c_uint32),
+        ("offset", ctypes.c_uint32),
+        ("limit", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_STORE_QUERY_INFO
+    _strings_ = ("collection", "text", "textFields",)
+    __setattr__ = _Struct._set_field
+
+
+class RfStoreQueryState(_Struct):
+    """The size of a live query's result."""
+    _fields_ = [
+        ("rowCount", ctypes.c_uint32),
+        ("total", ctypes.c_uint32),
+        ("pendingChanges", ctypes.c_uint32),
+        ("version", ctypes.c_uint64),
+    ]
+
+
+class RfStoreChange(_Struct):
+    """One change of a live query (rfEnumerateStoreChanges)."""
+    _fields_ = [
+        ("kind", RfStoreChangeKind),
+        ("index", ctypes.c_uint32),
+        ("toIndex", ctypes.c_uint32),
+        ("key", RfValue),
+    ]
+
+
+class RfStoreViewInfo(_Struct):
+    """Where rfBindStoreQuery shows a query."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("kind", RfStoreViewKind),
+        ("node", RfNode),
+        ("path", ctypes.POINTER(ctypes.c_char)),
+        ("pathLength", ctypes.c_size_t),
+        ("fields", ctypes.POINTER(ctypes.c_char)),
+        ("fieldsLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_STORE_VIEW_INFO
+    _strings_ = ("path", "fields",)
+    __setattr__ = _Struct._set_field
+
 
 _SIGNATURES = {
     "rfGetApiVersion": (ctypes.c_uint32, []),
@@ -1844,6 +2063,18 @@ _SIGNATURES = {
     "rfSetTargetScene": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfScene3d), ctypes.POINTER(RfDraw3d), ctypes.c_uint32]),
     "rfSetTargetRenderer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfTargetRenderFn, ctypes.c_void_p]),
     "rfMarkTargetDirty": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfCreateStore": (RfResult, [ctypes.POINTER(RfStoreInfo), ctypes.POINTER(RfStore)]),
+    "rfDestroyStore": (RfResult, [RfStore]),
+    "rfDefineStoreCollection": (RfResult, [RfStore, ctypes.POINTER(RfStoreCollectionInfo)]),
+    "rfWriteStore": (RfResult, [RfStore, ctypes.POINTER(RfStoreWriteInfo)]),
+    "rfApplyStore": (RfResult, [RfStore, ctypes.POINTER(RfStoreApplyResult)]),
+    "rfFlushStore": (RfResult, [RfStore]),
+    "rfCreateStoreQuery": (RfResult, [RfStore, ctypes.POINTER(RfStoreQueryInfo), ctypes.POINTER(RfStoreQuery)]),
+    "rfDestroyStoreQuery": (RfResult, [RfStoreQuery]),
+    "rfGetStoreQueryState": (RfResult, [RfStoreQuery, ctypes.POINTER(RfStoreQueryState)]),
+    "rfGetStoreValue": (RfResult, [RfStoreQuery, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
+    "rfEnumerateStoreChanges": (RfResult, [RfStoreQuery, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfStoreChange)]),
+    "rfBindStoreQuery": (RfResult, [RfContext, RfStoreQuery, ctypes.POINTER(RfStoreViewInfo)]),
 }
 
 def load(path):

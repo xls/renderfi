@@ -17,13 +17,15 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = [
     "cpu-renderer", "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
-    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images",
+    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "store",
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
 cpu-renderer = ["rf-app/cpu-renderer"]
 # rf-widgets: rfEnableWidgets and every widget group but the code editor.
-widgets = ["dep:rf-widgets"]
+widgets = ["dep:rf-widgets", "rf-store?/widgets"]
+# The local database (rf-store): rfCreateStore and the other store functions.
+store = ["dep:rf-store"]
 code-editor = ["widgets", "rf-widgets/code-editor"]
 # Language servers for the code editor (rf-lsp).
 lsp = ["code-editor", "dep:rf-lsp"]
@@ -67,6 +69,7 @@ rf-platform = { path = "../rf-platform" }
 rf-render = { path = "../rf-render", default-features = false }
 # undo and redo (rfUndo*): public API only, no other dependencies
 rf-app-kit = { path = "../rf-app-kit" }
+rf-store = { path = "../rf-store", default-features = false, features = ["ui", "sqlite"], optional = true }
 
 [dev-dependencies]
 # The document tests sign a bundle.

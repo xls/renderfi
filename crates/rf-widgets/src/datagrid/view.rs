@@ -465,6 +465,25 @@ impl DataGrid {
         self.changed(cx);
     }
 
+    /// Values of some source rows changed; the row count, the order and
+    /// the groups did not. Rows out of view cost nothing: the grid paints
+    /// again only when one of them is in view (or a footer adds them up).
+    /// Returns true if the grid repaints.
+    pub(crate) fn rows_changed(&mut self, cx: &mut WidgetCx, rows: &[usize]) -> bool {
+        let (first, last) = self.rows_in_view();
+        let seen = rows.iter().any(|&r| self.rows.shown_of(r).is_some_and(|s| s >= first && s < last));
+        let totals = self.footer && self.cols.iter().any(|c| c.aggregate != Aggregate::None);
+        if totals {
+            self.totals_stale = true;
+        }
+        if !seen && !totals {
+            return false;
+        }
+        self.data_version += 1;
+        self.changed(cx);
+        true
+    }
+
     fn layout_columns(&mut self) {
         self.hdr_w = if self.row_headers { self.hdr_w.max(36.0) } else { 0.0 };
         self.xs.clear();

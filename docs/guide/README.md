@@ -209,6 +209,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
 | [scripting.md](scripting.md) | generated script bindings, the AngelScript host, plugins and hot reload, how to add a language |
 | [code-editor.md](code-editor.md) | `code-editor`: a code editor with syntax colors, folding, many carets, find, a minimap and editor services for language servers |
+| [data-store.md](data-store.md) | `rf-store`: a local database with live queries, transactions from any thread, views for lists, grids, trees and charts, and crash-safe saving; the sync pattern (outbox, optimistic writes, rollback, offline) |
 | [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
 | [custom-widgets-modeler.md](custom-widgets-modeler.md) | building a large widget of your own, shown on the modeler's 3D view: the picture, overlays, input, the gizmo, picking, undo by snapshot, a shared document, pointer lock, tests |

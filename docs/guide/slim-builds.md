@@ -153,12 +153,14 @@ widgets use the same ones.
 | rf-text | `bidi`, `color-emoji`, `system-fonts` | as renderfi's (renderfi forwards them) |
 | rf-render | `cpu-renderer` | as renderfi's (renderfi forwards it); crates that only need the display list or the GPU builder take rf-render with `default-features = false` |
 | rf-access | `bridge` | the OS bridge itself |
+| rf-store | `ui`, `widgets`, `charts`, `sqlite` | views for `<repeat>` lists, the data grid and the tree view, chart series; the SQLite backend (opened at run time). All are defaults; with none, rf-store needs only rf-core |
 
 ### rf-capi (the C library)
 
 The C library has the same names: `cpu-renderer`, `widgets`,
 `code-editor`, `lsp`, `tools`, `accessibility`, `sandbox`, `components`,
-and renderfi's features. Without `cpu-renderer`, `rfRenderToImage` returns
+and renderfi's features, and `store` (the local database rf-store, the
+`rfCreateStore` functions; see [data-store.md](data-store.md)). Without `cpu-renderer`, `rfRenderToImage` returns
 `RF_ERROR_FEATURE_NOT_PRESENT`, so does `rfCreateApp` with
 `RF_RENDERER_PREFERENCE_CPU`, and `rfSetTargetScene` when no GPU draws the
 window. A slim `librenderfi_c`:

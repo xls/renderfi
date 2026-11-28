@@ -80,6 +80,30 @@ impl Series {
         self.version += 1;
     }
 
+    /// Change the y of point `i` (x stays). Costs O(log n): only the
+    /// blocks of the pyramid that hold the point are found again.
+    pub fn set_y(&mut self, i: usize, y: f64) {
+        if i >= self.len() {
+            return;
+        }
+        self.y[i] = y;
+        let mut j = i >> BASE;
+        for k in 0..self.levels.len() {
+            if j >= self.levels[k].len() {
+                break;
+            }
+            let size = 1usize << (k as u32 + BASE);
+            self.levels[k][j] = if k == 0 {
+                self.scan(j * size..(j + 1) * size)
+            } else {
+                let below = &self.levels[k - 1];
+                below[2 * j].join(&below[2 * j + 1])
+            };
+            j >>= 1;
+        }
+        self.version += 1;
+    }
+
     /// Drop the oldest `count` points (a scrolling live chart).
     pub fn drop_front(&mut self, count: usize) {
         let count = count.min(self.len());
@@ -401,6 +425,16 @@ mod tests {
         let fresh = Series::new("b", s.points().collect::<Vec<_>>());
         assert_eq!(s.levels, fresh.levels, "appending builds the same pyramid");
         assert_eq!(s.y_bounds(17..1291), Some(brute(&s, 17..1291)));
+    }
+
+    #[test]
+    fn set_y_keeps_the_pyramid() {
+        let mut s = Series::values("a", (0..777).map(|i| ((i * 37) % 101) as f64));
+        for (i, y) in [(0, 900.0), (13, -5.0), (512, 1e6), (776, 3.0), (400, 50.0)] {
+            s.set_y(i, y);
+            let fresh = Series::new("b", s.points().collect::<Vec<_>>());
+            assert_eq!(s.levels, fresh.levels, "after set_y({i})");
+        }
     }
 
     #[test]

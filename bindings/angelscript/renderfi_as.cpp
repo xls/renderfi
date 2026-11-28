@@ -2164,6 +2164,295 @@ inline void fromC(const RfTargetPass& c, M_RfTargetPass& m) {
     m.framesInFlight = (uint32_t)(c.framesInFlight);
 }
 
+// How rfCreateStore makes a store.
+struct M_RfStoreInfo {
+    RfStoreBackend backend{};
+    std::string path;
+};
+inline void toC(const M_RfStoreInfo& m, RfStoreInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_STORE_INFO;
+    c.pNext = nullptr;
+    c.backend = m.backend;
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+}
+inline void fromC(const RfStoreInfo& c, M_RfStoreInfo& m) {
+    m.backend = c.backend;
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+}
+
+// One field of a collection.
+struct M_RfStoreField {
+    std::string name;
+    RfStoreFieldKind kind{};
+};
+inline void toC(const M_RfStoreField& m, RfStoreField& c, Scratch& s) {
+    (void)s;
+    c.name = m.name.data();
+    c.nameLength = m.name.size();
+    c.kind = m.kind;
+}
+inline void fromC(const RfStoreField& c, M_RfStoreField& m) {
+    m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
+    m.kind = c.kind;
+}
+
+// An index of a collection.
+struct M_RfStoreIndex {
+    std::string fields;
+    bool unique{};
+};
+inline void toC(const M_RfStoreIndex& m, RfStoreIndex& c, Scratch& s) {
+    (void)s;
+    c.fields = m.fields.data();
+    c.fieldsLength = m.fields.size();
+    c.unique = (RfBool32)((m.unique) ? 1 : 0);
+}
+inline void fromC(const RfStoreIndex& c, M_RfStoreIndex& m) {
+    m.fields.assign(c.fields ? c.fields : "", c.fields ? c.fieldsLength : 0);
+    m.unique = (c.unique) != 0;
+}
+
+// A collection for rfDefineStoreCollection.
+struct M_RfStoreCollectionInfo {
+    std::string name;
+    ArrRef pFields;
+    ArrRef pIndexes;
+};
+inline void toC(const M_RfStoreCollectionInfo& m, RfStoreCollectionInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO;
+    c.pNext = nullptr;
+    c.name = m.name.data();
+    c.nameLength = m.name.size();
+    if (m.pFields.p && m.pFields.p->GetSize()) {
+        asUINT n = m.pFields.p->GetSize();
+        RfStoreField* p = s.alloc<RfStoreField>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfStoreField*>(m.pFields.p->At(i)), p[i], s);
+        c.pFields = p;
+        c.fieldCount = (uint32_t)n;
+    }
+    if (m.pIndexes.p && m.pIndexes.p->GetSize()) {
+        asUINT n = m.pIndexes.p->GetSize();
+        RfStoreIndex* p = s.alloc<RfStoreIndex>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfStoreIndex*>(m.pIndexes.p->At(i)), p[i], s);
+        c.pIndexes = p;
+        c.indexCount = (uint32_t)n;
+    }
+}
+inline void fromC(const RfStoreCollectionInfo& c, M_RfStoreCollectionInfo& m) {
+    m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
+}
+
+// One write of a transaction.
+struct M_RfStoreWrite {
+    RfStoreWriteKind kind{};
+    std::string collection;
+    M_RfValue key;
+    ArrRef pFields;
+};
+inline void toC(const M_RfStoreWrite& m, RfStoreWrite& c, Scratch& s) {
+    c.kind = m.kind;
+    c.collection = m.collection.data();
+    c.collectionLength = m.collection.size();
+    toC(m.key, c.key, s);
+    if (m.pFields.p && m.pFields.p->GetSize()) {
+        asUINT n = m.pFields.p->GetSize();
+        RfField* p = s.alloc<RfField>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfField*>(m.pFields.p->At(i)), p[i], s);
+        c.pFields = p;
+        c.fieldCount = (uint32_t)n;
+    }
+}
+inline void fromC(const RfStoreWrite& c, M_RfStoreWrite& m) {
+    m.kind = c.kind;
+    m.collection.assign(c.collection ? c.collection : "", c.collection ? c.collectionLength : 0);
+    fromC(c.key, m.key);
+}
+
+// A transaction for rfWriteStore: its writes happen together or not at all.
+struct M_RfStoreWriteInfo {
+    ArrRef pWrites;
+    uint32_t origin{};
+};
+inline void toC(const M_RfStoreWriteInfo& m, RfStoreWriteInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO;
+    c.pNext = nullptr;
+    if (m.pWrites.p && m.pWrites.p->GetSize()) {
+        asUINT n = m.pWrites.p->GetSize();
+        RfStoreWrite* p = s.alloc<RfStoreWrite>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfStoreWrite*>(m.pWrites.p->At(i)), p[i], s);
+        c.pWrites = p;
+        c.writeCount = (uint32_t)n;
+    }
+    c.origin = (uint32_t)(m.origin);
+}
+inline void fromC(const RfStoreWriteInfo& c, M_RfStoreWriteInfo& m) {
+    m.origin = (uint32_t)(c.origin);
+}
+
+// What rfApplyStore did.
+struct M_RfStoreApplyResult {
+    uint32_t committed{};
+    uint32_t changes{};
+    uint32_t errors{};
+};
+inline void toC(const M_RfStoreApplyResult& m, RfStoreApplyResult& c, Scratch& s) {
+    (void)s;
+    c.committed = (uint32_t)(m.committed);
+    c.changes = (uint32_t)(m.changes);
+    c.errors = (uint32_t)(m.errors);
+}
+inline void fromC(const RfStoreApplyResult& c, M_RfStoreApplyResult& m) {
+    m.committed = (uint32_t)(c.committed);
+    m.changes = (uint32_t)(c.changes);
+    m.errors = (uint32_t)(c.errors);
+}
+
+// A condition of a query: field compare value. All conditions must hold.
+struct M_RfStoreCondition {
+    std::string field;
+    RfStoreCompare compare{};
+    M_RfValue value;
+};
+inline void toC(const M_RfStoreCondition& m, RfStoreCondition& c, Scratch& s) {
+    c.field = m.field.data();
+    c.fieldLength = m.field.size();
+    c.compare = m.compare;
+    toC(m.value, c.value, s);
+}
+inline void fromC(const RfStoreCondition& c, M_RfStoreCondition& m) {
+    m.field.assign(c.field ? c.field : "", c.field ? c.fieldLength : 0);
+    m.compare = c.compare;
+    fromC(c.value, m.value);
+}
+
+// A sort key of a query.
+struct M_RfStoreSortKey {
+    std::string field;
+    bool descending{};
+};
+inline void toC(const M_RfStoreSortKey& m, RfStoreSortKey& c, Scratch& s) {
+    (void)s;
+    c.field = m.field.data();
+    c.fieldLength = m.field.size();
+    c.descending = (RfBool32)((m.descending) ? 1 : 0);
+}
+inline void fromC(const RfStoreSortKey& c, M_RfStoreSortKey& m) {
+    m.field.assign(c.field ? c.field : "", c.field ? c.fieldLength : 0);
+    m.descending = (c.descending) != 0;
+}
+
+// A query for rfCreateStoreQuery: which records, in which order, which part.
+struct M_RfStoreQueryInfo {
+    std::string collection;
+    ArrRef pConditions;
+    std::string text;
+    std::string textFields;
+    ArrRef pSortKeys;
+    uint32_t offset{};
+    uint32_t limit{};
+};
+inline void toC(const M_RfStoreQueryInfo& m, RfStoreQueryInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_STORE_QUERY_INFO;
+    c.pNext = nullptr;
+    c.collection = m.collection.data();
+    c.collectionLength = m.collection.size();
+    if (m.pConditions.p && m.pConditions.p->GetSize()) {
+        asUINT n = m.pConditions.p->GetSize();
+        RfStoreCondition* p = s.alloc<RfStoreCondition>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfStoreCondition*>(m.pConditions.p->At(i)), p[i], s);
+        c.pConditions = p;
+        c.conditionCount = (uint32_t)n;
+    }
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+    c.textFields = m.textFields.data();
+    c.textFieldsLength = m.textFields.size();
+    if (m.pSortKeys.p && m.pSortKeys.p->GetSize()) {
+        asUINT n = m.pSortKeys.p->GetSize();
+        RfStoreSortKey* p = s.alloc<RfStoreSortKey>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfStoreSortKey*>(m.pSortKeys.p->At(i)), p[i], s);
+        c.pSortKeys = p;
+        c.sortKeyCount = (uint32_t)n;
+    }
+    c.offset = (uint32_t)(m.offset);
+    c.limit = (uint32_t)(m.limit);
+}
+inline void fromC(const RfStoreQueryInfo& c, M_RfStoreQueryInfo& m) {
+    m.collection.assign(c.collection ? c.collection : "", c.collection ? c.collectionLength : 0);
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.textFields.assign(c.textFields ? c.textFields : "", c.textFields ? c.textFieldsLength : 0);
+    m.offset = (uint32_t)(c.offset);
+    m.limit = (uint32_t)(c.limit);
+}
+
+// The size of a live query's result.
+struct M_RfStoreQueryState {
+    uint32_t rowCount{};
+    uint32_t total{};
+    uint32_t pendingChanges{};
+    uint64_t version{};
+};
+inline void toC(const M_RfStoreQueryState& m, RfStoreQueryState& c, Scratch& s) {
+    (void)s;
+    c.rowCount = (uint32_t)(m.rowCount);
+    c.total = (uint32_t)(m.total);
+    c.pendingChanges = (uint32_t)(m.pendingChanges);
+    c.version = (uint64_t)(m.version);
+}
+inline void fromC(const RfStoreQueryState& c, M_RfStoreQueryState& m) {
+    m.rowCount = (uint32_t)(c.rowCount);
+    m.total = (uint32_t)(c.total);
+    m.pendingChanges = (uint32_t)(c.pendingChanges);
+    m.version = (uint64_t)(c.version);
+}
+
+// One change of a live query (rfEnumerateStoreChanges).
+struct M_RfStoreChange {
+    RfStoreChangeKind kind{};
+    uint32_t index{};
+    uint32_t toIndex{};
+    M_RfValue key;
+};
+inline void toC(const M_RfStoreChange& m, RfStoreChange& c, Scratch& s) {
+    c.kind = m.kind;
+    c.index = (uint32_t)(m.index);
+    c.toIndex = (uint32_t)(m.toIndex);
+    toC(m.key, c.key, s);
+}
+inline void fromC(const RfStoreChange& c, M_RfStoreChange& m) {
+    m.kind = c.kind;
+    m.index = (uint32_t)(c.index);
+    m.toIndex = (uint32_t)(c.toIndex);
+    fromC(c.key, m.key);
+}
+
+// Where rfBindStoreQuery shows a query.
+struct M_RfStoreViewInfo {
+    RfStoreViewKind kind{};
+    RfNode node{};
+    std::string path;
+    std::string fields;
+};
+inline void toC(const M_RfStoreViewInfo& m, RfStoreViewInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO;
+    c.pNext = nullptr;
+    c.kind = m.kind;
+    c.node = m.node;
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+    c.fields = m.fields.data();
+    c.fieldsLength = m.fields.size();
+}
+inline void fromC(const RfStoreViewInfo& c, M_RfStoreViewInfo& m) {
+    m.kind = c.kind;
+    m.node = c.node;
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+    m.fields.assign(c.fields ? c.fields : "", c.fields ? c.fieldsLength : 0);
+}
+
 void fa_RfValue_number_get(asIScriptGeneric* gen) {
     M_RfValue* m = static_cast<M_RfValue*>(gen->GetObject());
     asUINT i = gen->GetArgDWord(0);
@@ -2367,6 +2656,43 @@ void fa_RfScene3d_light_set(asIScriptGeneric* gen) {
     asUINT i = gen->GetArgDWord(0);
     if (i >= 3) { setException("index out of range"); return; }
     m->light[i] = (float)((float)gen->GetArgFloat(1));
+}
+
+void ctor_RfStoreCollectionInfo(asIScriptGeneric* gen) {
+    M_RfStoreCollectionInfo* m = new (gen->GetObject()) M_RfStoreCollectionInfo();
+    m->pFields.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<StoreField>"));
+    m->pIndexes.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<StoreIndex>"));
+}
+
+void ctor_RfStoreWrite(asIScriptGeneric* gen) {
+    M_RfStoreWrite* m = new (gen->GetObject()) M_RfStoreWrite();
+    m->pFields.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<Field>"));
+}
+
+void ctor_RfStoreWriteInfo(asIScriptGeneric* gen) {
+    M_RfStoreWriteInfo* m = new (gen->GetObject()) M_RfStoreWriteInfo();
+    m->pWrites.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<StoreWrite>"));
+}
+
+void ctor_RfStoreApplyResult_fields(asIScriptGeneric* gen) {
+    M_RfStoreApplyResult* m = new (gen->GetObject()) M_RfStoreApplyResult();
+    m->committed = (uint32_t)((uint32_t)gen->GetArgDWord(0));
+    m->changes = (uint32_t)((uint32_t)gen->GetArgDWord(1));
+    m->errors = (uint32_t)((uint32_t)gen->GetArgDWord(2));
+}
+
+void ctor_RfStoreQueryInfo(asIScriptGeneric* gen) {
+    M_RfStoreQueryInfo* m = new (gen->GetObject()) M_RfStoreQueryInfo();
+    m->pConditions.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<StoreCondition>"));
+    m->pSortKeys.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<StoreSortKey>"));
+}
+
+void ctor_RfStoreQueryState_fields(asIScriptGeneric* gen) {
+    M_RfStoreQueryState* m = new (gen->GetObject()) M_RfStoreQueryState();
+    m->rowCount = (uint32_t)((uint32_t)gen->GetArgDWord(0));
+    m->total = (uint32_t)((uint32_t)gen->GetArgDWord(1));
+    m->pendingChanges = (uint32_t)((uint32_t)gen->GetArgDWord(2));
+    m->version = (uint64_t)((uint64_t)gen->GetArgQWord(3));
 }
 
 // ---- Value constructors ----
@@ -4896,6 +5222,115 @@ void g_rfMarkTargetDirty(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfMarkTargetDirty", r); return; }
 }
 
+void g_rfCreateStore(asIScriptGeneric* gen) {
+    Scratch s;
+    RfStoreInfo c0{};
+    toC(*static_cast<const M_RfStoreInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfStore o1{};
+    RfResult r = rfCreateStore(&c0, &o1);
+    if (r < 0) { fail("rfCreateStore", r); return; }
+    gen->SetReturnObject((void*)(o1));
+}
+
+void g_rfDestroyStore(asIScriptGeneric* gen) {
+    RfStore self = static_cast<RfStore>(gen->GetObject());
+    RfResult r = rfDestroyStore(self);
+    if (r < 0) { fail("rfDestroyStore", r); return; }
+}
+
+void g_rfDefineStoreCollection(asIScriptGeneric* gen) {
+    RfStore self = static_cast<RfStore>(gen->GetObject());
+    Scratch s;
+    RfStoreCollectionInfo c0{};
+    toC(*static_cast<const M_RfStoreCollectionInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfDefineStoreCollection(self, &c0);
+    if (r < 0) { fail("rfDefineStoreCollection", r); return; }
+}
+
+void g_rfWriteStore(asIScriptGeneric* gen) {
+    RfStore self = static_cast<RfStore>(gen->GetObject());
+    Scratch s;
+    RfStoreWriteInfo c0{};
+    toC(*static_cast<const M_RfStoreWriteInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfWriteStore(self, &c0);
+    if (r < 0) { fail("rfWriteStore", r); return; }
+}
+
+void g_rfApplyStore(asIScriptGeneric* gen) {
+    RfStore self = static_cast<RfStore>(gen->GetObject());
+    RfStoreApplyResult o1{};
+    RfResult r = rfApplyStore(self, &o1);
+    if (r < 0) { fail("rfApplyStore", r); return; }
+    M_RfStoreApplyResult rv_; fromC(o1, rv_); gen->SetReturnObject(&rv_);
+}
+
+void g_rfFlushStore(asIScriptGeneric* gen) {
+    RfStore self = static_cast<RfStore>(gen->GetObject());
+    RfResult r = rfFlushStore(self);
+    if (r < 0) { fail("rfFlushStore", r); return; }
+}
+
+void g_rfCreateStoreQuery(asIScriptGeneric* gen) {
+    RfStore self = static_cast<RfStore>(gen->GetObject());
+    Scratch s;
+    RfStoreQueryInfo c0{};
+    toC(*static_cast<const M_RfStoreQueryInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfStoreQuery o2{};
+    RfResult r = rfCreateStoreQuery(self, &c0, &o2);
+    if (r < 0) { fail("rfCreateStoreQuery", r); return; }
+    gen->SetReturnObject((void*)(o2));
+}
+
+void g_rfDestroyStoreQuery(asIScriptGeneric* gen) {
+    RfStoreQuery self = static_cast<RfStoreQuery>(gen->GetObject());
+    RfResult r = rfDestroyStoreQuery(self);
+    if (r < 0) { fail("rfDestroyStoreQuery", r); return; }
+}
+
+void g_rfGetStoreQueryState(asIScriptGeneric* gen) {
+    RfStoreQuery self = static_cast<RfStoreQuery>(gen->GetObject());
+    RfStoreQueryState o1{};
+    RfResult r = rfGetStoreQueryState(self, &o1);
+    if (r < 0) { fail("rfGetStoreQueryState", r); return; }
+    M_RfStoreQueryState rv_; fromC(o1, rv_); gen->SetReturnObject(&rv_);
+}
+
+void g_rfGetStoreValue(asIScriptGeneric* gen) {
+    RfStoreQuery self = static_cast<RfStoreQuery>(gen->GetObject());
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfValue o4{};
+    RfResult r = rfGetStoreValue(self, v0, a1.data(), a1.size(), &o4);
+    if (r < 0) { fail("rfGetStoreValue", r); return; }
+    M_RfValue rv_; fromC(o4, rv_); gen->SetReturnObject(&rv_);
+}
+
+void g_rfEnumerateStoreChanges(asIScriptGeneric* gen) {
+    RfStoreQuery self = static_cast<RfStoreQuery>(gen->GetObject());
+    uint32_t o2n = 0;
+    std::vector<RfStoreChange> o2;
+    RfResult r = rfEnumerateStoreChanges(self, &o2n, nullptr);
+    if (r < 0) { fail("rfEnumerateStoreChanges", r); return; }
+    o2.resize(o2n);
+    r = rfEnumerateStoreChanges(self, &o2n, o2.data());
+    if (r < 0) { fail("rfEnumerateStoreChanges", r); return; }
+    o2.resize(o2n);
+    CScriptArray* ao2 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<StoreChange>"), (asUINT)(o2n));
+    for (asUINT i = 0; i < (asUINT)(o2n); i++) fromC(o2.data()[i], *static_cast<M_RfStoreChange*>(ao2->At(i)));
+    gen->SetReturnObject(ao2);
+    ao2->Release();
+}
+
+void g_rfBindStoreQuery(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfStoreQuery v0 = static_cast<RfStoreQuery>(gen->GetArgObject(0));
+    RfStoreViewInfo c1{};
+    toC(*static_cast<const M_RfStoreViewInfo*>(gen->GetArgAddress(1)), c1, s);
+    RfResult r = rfBindStoreQuery(self, v0, &c1);
+    if (r < 0) { fail("rfBindStoreQuery", r); return; }
+}
+
 // ---- native widgets written in script ----
 
 constexpr size_t kWidgetMethodCount = 9;
@@ -5166,6 +5601,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "Primitive",
         "Cull",
         "GpuApi",
+        "StoreBackend",
+        "StoreFieldKind",
+        "StoreWriteKind",
+        "StoreCompare",
+        "StoreChangeKind",
+        "StoreViewKind",
     };
     for (const char* n : kEnums)
         if ((r = e->RegisterEnum(n)) < 0) return bad(r, n);
@@ -5232,6 +5673,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_PROPERTY_VALUE", 41},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", 42},
         {"StructureType", "RF_STRUCTURE_TYPE_TOOLS_INFO", 43},
+        {"StructureType", "RF_STRUCTURE_TYPE_STORE_INFO", 44},
+        {"StructureType", "RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO", 45},
+        {"StructureType", "RF_STRUCTURE_TYPE_STORE_WRITE_INFO", 46},
+        {"StructureType", "RF_STRUCTURE_TYPE_STORE_QUERY_INFO", 47},
+        {"StructureType", "RF_STRUCTURE_TYPE_STORE_VIEW_INFO", 48},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -5510,6 +5956,34 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"GpuApi", "RF_GPU_API_D3D12", 2},
         {"GpuApi", "RF_GPU_API_METAL", 3},
         {"GpuApi", "RF_GPU_API_WEBGPU", 4},
+        {"StoreBackend", "RF_STORE_BACKEND_MEMORY", 0},
+        {"StoreBackend", "RF_STORE_BACKEND_LOG", 1},
+        {"StoreBackend", "RF_STORE_BACKEND_SQLITE", 2},
+        {"StoreBackend", "RF_STORE_BACKEND_INDEXED_DB", 3},
+        {"StoreFieldKind", "RF_STORE_FIELD_KIND_BOOL", 0},
+        {"StoreFieldKind", "RF_STORE_FIELD_KIND_INT", 1},
+        {"StoreFieldKind", "RF_STORE_FIELD_KIND_FLOAT", 2},
+        {"StoreFieldKind", "RF_STORE_FIELD_KIND_TEXT", 3},
+        {"StoreFieldKind", "RF_STORE_FIELD_KIND_COLOR", 4},
+        {"StoreFieldKind", "RF_STORE_FIELD_KIND_ANY", 5},
+        {"StoreWriteKind", "RF_STORE_WRITE_PUT", 0},
+        {"StoreWriteKind", "RF_STORE_WRITE_PATCH", 1},
+        {"StoreWriteKind", "RF_STORE_WRITE_DELETE", 2},
+        {"StoreCompare", "RF_STORE_COMPARE_EQUAL", 0},
+        {"StoreCompare", "RF_STORE_COMPARE_NOT_EQUAL", 1},
+        {"StoreCompare", "RF_STORE_COMPARE_LESS", 2},
+        {"StoreCompare", "RF_STORE_COMPARE_LESS_OR_EQUAL", 3},
+        {"StoreCompare", "RF_STORE_COMPARE_GREATER", 4},
+        {"StoreCompare", "RF_STORE_COMPARE_GREATER_OR_EQUAL", 5},
+        {"StoreCompare", "RF_STORE_COMPARE_IS_NULL", 6},
+        {"StoreChangeKind", "RF_STORE_CHANGE_INSERT", 0},
+        {"StoreChangeKind", "RF_STORE_CHANGE_REMOVE", 1},
+        {"StoreChangeKind", "RF_STORE_CHANGE_MOVE", 2},
+        {"StoreChangeKind", "RF_STORE_CHANGE_UPDATE", 3},
+        {"StoreChangeKind", "RF_STORE_CHANGE_RESET", 4},
+        {"StoreViewKind", "RF_STORE_VIEW_LIST", 0},
+        {"StoreViewKind", "RF_STORE_VIEW_DATA_GRID", 1},
+        {"StoreViewKind", "RF_STORE_VIEW_TREE_VIEW", 2},
     };
     for (const EnumValue& v : kEnumValues)
         if ((r = e->RegisterEnumValue(v.type, v.name, v.value)) < 0) return bad(r, v.name);
@@ -5530,7 +6004,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 33554432u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 67108864u, 33554432u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -5585,6 +6059,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const FeatureFlags RF_FEATURE_PSD_BIT",
         "const FeatureFlags RF_FEATURE_HDR_BIT",
         "const FeatureFlags RF_FEATURE_DDS_BIT",
+        "const FeatureFlags RF_FEATURE_STORE_BIT",
         "const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT",
         "const AppFlags RF_APP_HEADLESS_BIT",
         "const ToolFlags RF_TOOL_PROFILER_BIT",
@@ -5609,6 +6084,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "App",
         "Window",
         "InspectBuilder",
+        "Store",
+        "StoreQuery",
     };
     for (const char* n : kRefTypes)
         if ((r = e->RegisterObjectType(n, 0, asOBJ_REF | asOBJ_NOCOUNT)) < 0) return bad(r, n);
@@ -5672,6 +6149,19 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Draw3d", (int)sizeof(M_RfDraw3d), asOBJ_VALUE | asGetTypeTraits<M_RfDraw3d>()},
         {"Scene3d", (int)sizeof(M_RfScene3d), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScene3d>()},
         {"TargetPass", (int)sizeof(M_RfTargetPass), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTargetPass>()},
+        {"StoreInfo", (int)sizeof(M_RfStoreInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreInfo>()},
+        {"StoreField", (int)sizeof(M_RfStoreField), asOBJ_VALUE | asGetTypeTraits<M_RfStoreField>()},
+        {"StoreIndex", (int)sizeof(M_RfStoreIndex), asOBJ_VALUE | asGetTypeTraits<M_RfStoreIndex>()},
+        {"StoreCollectionInfo", (int)sizeof(M_RfStoreCollectionInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreCollectionInfo>()},
+        {"StoreWrite", (int)sizeof(M_RfStoreWrite), asOBJ_VALUE | asGetTypeTraits<M_RfStoreWrite>()},
+        {"StoreWriteInfo", (int)sizeof(M_RfStoreWriteInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreWriteInfo>()},
+        {"StoreApplyResult", (int)sizeof(M_RfStoreApplyResult), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfStoreApplyResult>()},
+        {"StoreCondition", (int)sizeof(M_RfStoreCondition), asOBJ_VALUE | asGetTypeTraits<M_RfStoreCondition>()},
+        {"StoreSortKey", (int)sizeof(M_RfStoreSortKey), asOBJ_VALUE | asGetTypeTraits<M_RfStoreSortKey>()},
+        {"StoreQueryInfo", (int)sizeof(M_RfStoreQueryInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreQueryInfo>()},
+        {"StoreQueryState", (int)sizeof(M_RfStoreQueryState), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfStoreQueryState>()},
+        {"StoreChange", (int)sizeof(M_RfStoreChange), asOBJ_VALUE | asGetTypeTraits<M_RfStoreChange>()},
+        {"StoreViewInfo", (int)sizeof(M_RfStoreViewInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreViewInfo>()},
     };
     for (const ValueType& t : kValueTypes)
         if ((r = e->RegisterObjectType(t.name, t.size, t.flags)) < 0) return bad(r, t.name);
@@ -5817,6 +6307,43 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Draw3d", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfDraw3d>},
         {"Scene3d", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScene3d>},
         {"TargetPass", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTargetPass>},
+        {"StoreInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreInfo>},
+        {"StoreInfo", asBEHAVE_CONSTRUCT, "void f(const StoreInfo &in other)", valueCopy<M_RfStoreInfo>},
+        {"StoreInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreInfo>},
+        {"StoreField", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreField>},
+        {"StoreField", asBEHAVE_CONSTRUCT, "void f(const StoreField &in other)", valueCopy<M_RfStoreField>},
+        {"StoreField", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreField>},
+        {"StoreIndex", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreIndex>},
+        {"StoreIndex", asBEHAVE_CONSTRUCT, "void f(const StoreIndex &in other)", valueCopy<M_RfStoreIndex>},
+        {"StoreIndex", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreIndex>},
+        {"StoreCollectionInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfStoreCollectionInfo},
+        {"StoreCollectionInfo", asBEHAVE_CONSTRUCT, "void f(const StoreCollectionInfo &in other)", valueCopy<M_RfStoreCollectionInfo>},
+        {"StoreCollectionInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreCollectionInfo>},
+        {"StoreWrite", asBEHAVE_CONSTRUCT, "void f()", ctor_RfStoreWrite},
+        {"StoreWrite", asBEHAVE_CONSTRUCT, "void f(const StoreWrite &in other)", valueCopy<M_RfStoreWrite>},
+        {"StoreWrite", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreWrite>},
+        {"StoreWriteInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfStoreWriteInfo},
+        {"StoreWriteInfo", asBEHAVE_CONSTRUCT, "void f(const StoreWriteInfo &in other)", valueCopy<M_RfStoreWriteInfo>},
+        {"StoreWriteInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreWriteInfo>},
+        {"StoreApplyResult", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreApplyResult>},
+        {"StoreApplyResult", asBEHAVE_CONSTRUCT, "void f(uint committed, uint changes, uint errors)", ctor_RfStoreApplyResult_fields},
+        {"StoreCondition", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreCondition>},
+        {"StoreCondition", asBEHAVE_CONSTRUCT, "void f(const StoreCondition &in other)", valueCopy<M_RfStoreCondition>},
+        {"StoreCondition", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreCondition>},
+        {"StoreSortKey", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreSortKey>},
+        {"StoreSortKey", asBEHAVE_CONSTRUCT, "void f(const StoreSortKey &in other)", valueCopy<M_RfStoreSortKey>},
+        {"StoreSortKey", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreSortKey>},
+        {"StoreQueryInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfStoreQueryInfo},
+        {"StoreQueryInfo", asBEHAVE_CONSTRUCT, "void f(const StoreQueryInfo &in other)", valueCopy<M_RfStoreQueryInfo>},
+        {"StoreQueryInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreQueryInfo>},
+        {"StoreQueryState", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreQueryState>},
+        {"StoreQueryState", asBEHAVE_CONSTRUCT, "void f(uint rowCount, uint total, uint pendingChanges, uint64 version)", ctor_RfStoreQueryState_fields},
+        {"StoreChange", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreChange>},
+        {"StoreChange", asBEHAVE_CONSTRUCT, "void f(const StoreChange &in other)", valueCopy<M_RfStoreChange>},
+        {"StoreChange", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreChange>},
+        {"StoreViewInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreViewInfo>},
+        {"StoreViewInfo", asBEHAVE_CONSTRUCT, "void f(const StoreViewInfo &in other)", valueCopy<M_RfStoreViewInfo>},
+        {"StoreViewInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreViewInfo>},
     };
     for (const Behaviour& b : kBehaviours)
         if ((r = e->RegisterObjectBehaviour(b.type, b.beh, b.decl, asFUNCTION(b.fn), asCALL_GENERIC)) < 0) return bad(r, b.decl);
@@ -6184,6 +6711,48 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TargetPass", "uint height", asOFFSET(M_RfTargetPass, height)},
         {"TargetPass", "uint frameIndex", asOFFSET(M_RfTargetPass, frameIndex)},
         {"TargetPass", "uint framesInFlight", asOFFSET(M_RfTargetPass, framesInFlight)},
+        {"StoreInfo", "StoreBackend backend", asOFFSET(M_RfStoreInfo, backend)},
+        {"StoreInfo", "string path", asOFFSET(M_RfStoreInfo, path)},
+        {"StoreField", "string name", asOFFSET(M_RfStoreField, name)},
+        {"StoreField", "StoreFieldKind kind", asOFFSET(M_RfStoreField, kind)},
+        {"StoreIndex", "string fields", asOFFSET(M_RfStoreIndex, fields)},
+        {"StoreIndex", "bool unique", asOFFSET(M_RfStoreIndex, unique)},
+        {"StoreCollectionInfo", "string name", asOFFSET(M_RfStoreCollectionInfo, name)},
+        {"StoreCollectionInfo", "array<StoreField>@ fields", asOFFSET(M_RfStoreCollectionInfo, pFields)},
+        {"StoreCollectionInfo", "array<StoreIndex>@ indexes", asOFFSET(M_RfStoreCollectionInfo, pIndexes)},
+        {"StoreWrite", "StoreWriteKind kind", asOFFSET(M_RfStoreWrite, kind)},
+        {"StoreWrite", "string collection", asOFFSET(M_RfStoreWrite, collection)},
+        {"StoreWrite", "Value key", asOFFSET(M_RfStoreWrite, key)},
+        {"StoreWrite", "array<Field>@ fields", asOFFSET(M_RfStoreWrite, pFields)},
+        {"StoreWriteInfo", "array<StoreWrite>@ writes", asOFFSET(M_RfStoreWriteInfo, pWrites)},
+        {"StoreWriteInfo", "uint origin", asOFFSET(M_RfStoreWriteInfo, origin)},
+        {"StoreApplyResult", "uint committed", asOFFSET(M_RfStoreApplyResult, committed)},
+        {"StoreApplyResult", "uint changes", asOFFSET(M_RfStoreApplyResult, changes)},
+        {"StoreApplyResult", "uint errors", asOFFSET(M_RfStoreApplyResult, errors)},
+        {"StoreCondition", "string field", asOFFSET(M_RfStoreCondition, field)},
+        {"StoreCondition", "StoreCompare compare", asOFFSET(M_RfStoreCondition, compare)},
+        {"StoreCondition", "Value value", asOFFSET(M_RfStoreCondition, value)},
+        {"StoreSortKey", "string field", asOFFSET(M_RfStoreSortKey, field)},
+        {"StoreSortKey", "bool descending", asOFFSET(M_RfStoreSortKey, descending)},
+        {"StoreQueryInfo", "string collection", asOFFSET(M_RfStoreQueryInfo, collection)},
+        {"StoreQueryInfo", "array<StoreCondition>@ conditions", asOFFSET(M_RfStoreQueryInfo, pConditions)},
+        {"StoreQueryInfo", "string text", asOFFSET(M_RfStoreQueryInfo, text)},
+        {"StoreQueryInfo", "string textFields", asOFFSET(M_RfStoreQueryInfo, textFields)},
+        {"StoreQueryInfo", "array<StoreSortKey>@ sortKeys", asOFFSET(M_RfStoreQueryInfo, pSortKeys)},
+        {"StoreQueryInfo", "uint offset", asOFFSET(M_RfStoreQueryInfo, offset)},
+        {"StoreQueryInfo", "uint limit", asOFFSET(M_RfStoreQueryInfo, limit)},
+        {"StoreQueryState", "uint rowCount", asOFFSET(M_RfStoreQueryState, rowCount)},
+        {"StoreQueryState", "uint total", asOFFSET(M_RfStoreQueryState, total)},
+        {"StoreQueryState", "uint pendingChanges", asOFFSET(M_RfStoreQueryState, pendingChanges)},
+        {"StoreQueryState", "uint64 version", asOFFSET(M_RfStoreQueryState, version)},
+        {"StoreChange", "StoreChangeKind kind", asOFFSET(M_RfStoreChange, kind)},
+        {"StoreChange", "uint index", asOFFSET(M_RfStoreChange, index)},
+        {"StoreChange", "uint toIndex", asOFFSET(M_RfStoreChange, toIndex)},
+        {"StoreChange", "Value key", asOFFSET(M_RfStoreChange, key)},
+        {"StoreViewInfo", "StoreViewKind kind", asOFFSET(M_RfStoreViewInfo, kind)},
+        {"StoreViewInfo", "Node node", asOFFSET(M_RfStoreViewInfo, node)},
+        {"StoreViewInfo", "string path", asOFFSET(M_RfStoreViewInfo, path)},
+        {"StoreViewInfo", "string fields", asOFFSET(M_RfStoreViewInfo, fields)},
     };
     for (const Property& p : kProperties)
         if ((r = e->RegisterObjectProperty(p.type, p.decl, p.offset)) < 0) return bad(r, p.decl);
@@ -6249,6 +6818,17 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Scene3d", "void set_projection(uint index, float value) property", fa_RfScene3d_projection_set, 0},
         {"Scene3d", "float get_light(uint index) const property", fa_RfScene3d_light_get, 0},
         {"Scene3d", "void set_light(uint index, float value) property", fa_RfScene3d_light_set, 0},
+        {"StoreInfo", "StoreInfo &opAssign(const StoreInfo &in other)", valueAssign<M_RfStoreInfo>, 0},
+        {"StoreField", "StoreField &opAssign(const StoreField &in other)", valueAssign<M_RfStoreField>, 0},
+        {"StoreIndex", "StoreIndex &opAssign(const StoreIndex &in other)", valueAssign<M_RfStoreIndex>, 0},
+        {"StoreCollectionInfo", "StoreCollectionInfo &opAssign(const StoreCollectionInfo &in other)", valueAssign<M_RfStoreCollectionInfo>, 0},
+        {"StoreWrite", "StoreWrite &opAssign(const StoreWrite &in other)", valueAssign<M_RfStoreWrite>, 0},
+        {"StoreWriteInfo", "StoreWriteInfo &opAssign(const StoreWriteInfo &in other)", valueAssign<M_RfStoreWriteInfo>, 0},
+        {"StoreCondition", "StoreCondition &opAssign(const StoreCondition &in other)", valueAssign<M_RfStoreCondition>, 0},
+        {"StoreSortKey", "StoreSortKey &opAssign(const StoreSortKey &in other)", valueAssign<M_RfStoreSortKey>, 0},
+        {"StoreQueryInfo", "StoreQueryInfo &opAssign(const StoreQueryInfo &in other)", valueAssign<M_RfStoreQueryInfo>, 0},
+        {"StoreChange", "StoreChange &opAssign(const StoreChange &in other)", valueAssign<M_RfStoreChange>, 0},
+        {"StoreViewInfo", "StoreViewInfo &opAssign(const StoreViewInfo &in other)", valueAssign<M_RfStoreViewInfo>, 0},
         {nullptr, "uint getApiVersion()", g_rfGetApiVersion, 0},
         {"Context", "string getSchemaJson()", g_rfGetSchemaJson, 0},
         {"Context", "Atom intern(const string &in name)", g_rfIntern, 0},
@@ -6507,6 +7087,18 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "bool destroyMesh(const string &in name)", g_rfDestroyMesh, 0},
         {"Context", "void setTargetScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws)", g_rfSetTargetScene, 0},
         {"Context", "void markTargetDirty(const string &in name)", g_rfMarkTargetDirty, 0},
+        {nullptr, "Store@ createStore(const StoreInfo &in info)", g_rfCreateStore, RF_FEATURE_STORE_BIT},
+        {"Store", "void destroy()", g_rfDestroyStore, RF_FEATURE_STORE_BIT},
+        {"Store", "void defineCollection(const StoreCollectionInfo &in info)", g_rfDefineStoreCollection, RF_FEATURE_STORE_BIT},
+        {"Store", "void write(const StoreWriteInfo &in info)", g_rfWriteStore, RF_FEATURE_STORE_BIT},
+        {"Store", "StoreApplyResult apply()", g_rfApplyStore, RF_FEATURE_STORE_BIT},
+        {"Store", "void flush()", g_rfFlushStore, RF_FEATURE_STORE_BIT},
+        {"Store", "StoreQuery@ createQuery(const StoreQueryInfo &in info)", g_rfCreateStoreQuery, RF_FEATURE_STORE_BIT},
+        {"StoreQuery", "void destroy()", g_rfDestroyStoreQuery, RF_FEATURE_STORE_BIT},
+        {"StoreQuery", "StoreQueryState getState()", g_rfGetStoreQueryState, RF_FEATURE_STORE_BIT},
+        {"StoreQuery", "Value getStoreValue(uint row, const string &in field)", g_rfGetStoreValue, RF_FEATURE_STORE_BIT},
+        {"StoreQuery", "array<StoreChange>@ enumerateStoreChanges()", g_rfEnumerateStoreChanges, RF_FEATURE_STORE_BIT},
+        {"Context", "void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info)", g_rfBindStoreQuery, RF_FEATURE_STORE_BIT},
         {"Context", "TypeId registerWidget(const TypeCreateInfo &in info, const string &in className)", g_registerWidget, 0},
     };
     for (const Method& m : kMethods) {
@@ -6912,6 +7504,97 @@ int setArg(asIScriptContext* context, asUINT arg, const RfTargetPass & value, Ho
     M_RfTargetPass* m = new M_RfTargetPass();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfTargetPass*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreInfo & value, Holder& holder) {
+    M_RfStoreInfo* m = new M_RfStoreInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreField & value, Holder& holder) {
+    M_RfStoreField* m = new M_RfStoreField();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreField*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreIndex & value, Holder& holder) {
+    M_RfStoreIndex* m = new M_RfStoreIndex();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreIndex*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreCollectionInfo & value, Holder& holder) {
+    M_RfStoreCollectionInfo* m = new M_RfStoreCollectionInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreCollectionInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreWrite & value, Holder& holder) {
+    M_RfStoreWrite* m = new M_RfStoreWrite();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreWrite*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreWriteInfo & value, Holder& holder) {
+    M_RfStoreWriteInfo* m = new M_RfStoreWriteInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreWriteInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreApplyResult & value, Holder& holder) {
+    M_RfStoreApplyResult* m = new M_RfStoreApplyResult();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreApplyResult*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreCondition & value, Holder& holder) {
+    M_RfStoreCondition* m = new M_RfStoreCondition();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreCondition*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreSortKey & value, Holder& holder) {
+    M_RfStoreSortKey* m = new M_RfStoreSortKey();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreSortKey*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreQueryInfo & value, Holder& holder) {
+    M_RfStoreQueryInfo* m = new M_RfStoreQueryInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreQueryInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreQueryState & value, Holder& holder) {
+    M_RfStoreQueryState* m = new M_RfStoreQueryState();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreQueryState*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreChange & value, Holder& holder) {
+    M_RfStoreChange* m = new M_RfStoreChange();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreChange*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreViewInfo & value, Holder& holder) {
+    M_RfStoreViewInfo* m = new M_RfStoreViewInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfStoreViewInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
