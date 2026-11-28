@@ -62,7 +62,7 @@ do {
     try ui.update(480, 360)
     for node in try ui.querySelectorAll(Node.null, "#list > text") {
         let row = try ui.getNodeUserData(node).map { Unmanaged<Row>.fromOpaque($0).takeUnretainedValue() }
-        print("\(try ui.getText(node)) at y \(try ui.getNodeBox(node).borderBox.y), row object: \(row?.title ?? "none")")
+        print("\(try ui.getText(node)) at y \(try ui.getNodeBox(node)?.borderBox.y ?? 0), row object: \(row?.title ?? "none")")
     }
 
     // a picture without a window: the struct's init takes keyword arguments
@@ -80,8 +80,7 @@ do {
     try app.run {
         do {
             while true {
-                let action = try ui.nextAction()
-                if action.name == nil { break } // no more actions (RF_EMPTY)
+                guard let action = try ui.nextAction() else { break } // no more actions (RF_EMPTY)
                 switch action.nameText {
                 case "add":
                     clicks += 1

@@ -49,7 +49,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen`, `rfSetWindowMaterial` |
 | the run loop | `rfRun` (a callback per turn), `rfPollEvents` and `rfRenderWindow` (for hosts with their own loop), `rfWakeApp`, `rfQuit`, `rfNextAppEvent` |
 | widgets | `rfEnableWidgets`: rf-widgets (button, select, slider, menus, tree-view, property-grid, dock, dialogs, code-editor...) in a context, with the look Rust apps get (the default skin: theme colors, the dock's tabs and drag preview). `rfSetSkin` (default, harbor, mono, slate, platform), `rfSetSkinCss`, `rfSetSkinScheme` (dark, light) |
-| tree-view | `rfTreeClear`, `rfTreeAddItem`, `rfTreeRemoveItem`, `rfTreeSetItem` (label, icon, kind, expanded, lazy, selected, active, data, toggleN, or a field for `{item.x}`), `rfTreeGetEvent` (`RfTreeEvent`: what the last tree action was about), `rfTreeGetSelection`, `rfTreeGetMovedItems`, `rfTreeApplyMove` |
+| tree-view | `rfTreeClear`, `rfTreeAddItem`, `rfTreeRemoveItem`, `rfTreeSetItem` (label, icon, kind, expanded, lazy, selected, active, data, toggleN, or a field for `{item.x}`), `rfTreeGetEvent` (`RfTreeEvent`: what the last tree action was about), `rfTreeGetSelection`, `rfTreeGetMovedItems`, `rfTreeApplyMove`, `rfTreeSetSort` (sort by `label` or a field and keep the order; a click on a `tree-column` with a `sort` key does it too) |
 | services | `rfSetClipboardText`, `rfRequestClipboardText`, `rfSetClipboardKeys`, `rfShowFileDialog`, `rfOpenUrl` |
 | docking | `rfDockAttach` (a `<dock>` from markup becomes live), `rfDockSaveLayout`, `rfDockRestoreLayout`, `rfDockMovePanel` (also adds a new panel), `rfDockRemovePanel`, `rfDockActivatePanel`, `rfDockToggleMaximize` |
 | property grid | `rfPropertyGridSetValues`, `rfPropertyGridNextEvent` (`RfPropertyEvent`), `rfPropertyGridPaste`; `RfPropertyField.editor` makes any node type the editor of a field |
@@ -632,7 +632,10 @@ What it saves (`cargo run --release -p rf-capi --example call_overhead`, 20000 c
 - A single out pointer becomes the return value.
 - A negative `RfResult` throws `rf::Error` (with `code` and the message of `rfGetLastError`).
 - `rf::value(...)` makes an `RfValue` from a `std::string_view`, a `double` or a `bool`. `ui.atom("name")` interns a name.
-- `ui.nextAction()` leaves the struct empty (`name == nullptr`) when there are no more actions: `RF_EMPTY` is not an error, so it does not throw. The same holds for the tree reads: "no such node" is node 0.
+- A function marked `empty` in the spec (it may return `RF_EMPTY`) returns a `std::optional` when it gives back a struct: `ui.nextAction()` has no value when there are no more actions. `RF_EMPTY` is not an error, so it does not throw. The tree reads give back a node: "no such node" is node 0.
+- A handle the caller owns (`destroy=` in the spec) comes back in a class that frees it: `ui.createOwner("tools")` is an `rf::Owner` (move only; `release()` keeps the handle).
+- A function whose answer comes later (`async=` in the spec) is a method of `rf::Pending` that returns a `std::future`: `std::future<rf::ActionAnswer> due = pending.setTimer(ui.handle(), "tick", 100, 0);`. Give the `Pending` every action and app event you take (`pending.feed(*action)`); the answer completes the future, and a failure event sets `rf::Error`.
+- A method's doc says how long what it gives back is valid (`life=` in the spec): a `std::string_view` result points into library memory.
 - `rf::init<T>()` makes a zeroed extensible struct with its `sType` set.
 - A struct with an `sType` or a string has a C++ form without the `Rf` prefix (`rf::RenderToImageInfo`): `sType` is set, every other field starts at zero (`pNext` is `nullptr`), and a string is one `std::string_view`. A method that takes the C struct also takes the C++ one, so C++20 designated initializers work: `ui.renderToImage({.path = "out.png", .width = 560, .height = 180})`. In C++17, set the fields one by one. `x.c()` gives the C struct; the C ABI is the same.
 - Optional pointers at the end of a function default to `nullptr`. An optional byte array out becomes a returned `rf::Bytes` (`data`, `size`): `rf::Bytes jpeg = ui.renderToImage({.format = RF_IMAGE_FORMAT_JPEG, .width = 560, .height = 180});`.
@@ -691,9 +694,9 @@ static int click(rf::Context& ui, RfNode node, std::string_view expect) {
 
     int found = 0;
     for (;;) {
-        RfAction a = ui.nextAction();
-        if (!a.name) break;  // the queue is empty (RF_EMPTY leaves the struct as it was)
-        std::string_view name(a.name, a.nameLength);  // valid until the next input or update
+        std::optional<RfAction> a = ui.nextAction();
+        if (!a) break;  // the queue is empty (RF_EMPTY: nothing to give back)
+        std::string_view name(a->name, a->nameLength);  // valid until the next input or update
         std::printf("action %.*s\n", (int)name.size(), name.data());
         if (name == expect) found++;
     }
@@ -724,7 +727,7 @@ static size_t read_tree(rf::Context& ui) {
     std::vector<RfNode> rows = ui.querySelectorAll(0, "repeat > text");  // 0: the whole tree
     for (RfNode row : rows) {
         std::string_view text = ui.getText(row);
-        RfNodeBox box = ui.getNodeBox(row);
+        RfNodeBox box = ui.getNodeBox(row).value();  // no value (RF_EMPTY) for a node that is not laid out
         std::printf("%.*s at %.0f,%.0f\n", (int)text.size(), text.data(), box.borderBox.x, box.borderBox.y);
     }
     RfNode list = ui.getParent(rows.at(0));
@@ -780,6 +783,25 @@ Build and run: `scripts/build_cpp_example.sh` for `examples/cpp/hello.cpp`, or `
 - Structs take keyword arguments; fields left out are zero, and an extensible struct gets its `sType` by itself. A `str` for a string field sets the pointer and the length, and the struct keeps the bytes: `rf.RfRenderToImageInfo(path="out.png", width=640, height=200)`. Setting the field later works the same way (`info.path = "b.png"`). Keep the struct alive while C reads it.
 - Strings given to functions are UTF-8 pointer + length (`rf.utf8`). Keep the Python `bytes` alive while the pointer is used (the code below keeps them in a list).
 - Check every result: a negative number is an error.
+- The spec's marks give a few helpers on top. A function marked `empty` (it may return `RF_EMPTY`) with one result has a snake-case helper that returns `None` for `RF_EMPTY`: `rf.next_action(lib, ctx)`, `rf.get_root(lib, ctx)`. A function that makes a handle the caller owns (`destroy=`) has one that returns an `rf.Owned`: in a `with` block it is the handle, and the block's end frees it (`close()` frees it at once). A function whose answer comes later (`async=`) is a method of `rf.Pending` that returns a future: an asyncio future inside a running loop (await it), else a `concurrent.futures.Future`. Give the `Pending` every action and app event you take (`pending.feed(e)`). They raise `rf.RenderFiError` for a negative result.
+
+```python
+# from: examples/python/guide.py#py-marks
+def marks():
+    """The helpers made from the spec's marks: a context freed by `with`, None
+    for RF_EMPTY, and a future for an answer that comes later."""
+    info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=0)
+    with rf.create_context(lib, info) as ctx:  # rfDestroyContext at the end of the block
+        assert rf.get_root(lib, ctx) is None  # no root yet: RF_EMPTY
+        pending = rf.Pending()
+        due = pending.set_timer(lib, ctx, "tick", 1, 0)  # no asyncio loop runs: a concurrent future
+        while not due.done():
+            time.sleep(0.005)
+            check(lib.rfUpdate(ctx, 100.0, 100.0))  # rfUpdate queues the timer's action
+            while (action := rf.next_action(lib, ctx)) is not None:
+                pending.feed(action)  # the answer completes the future
+        return due.result().texts["name"]
+```
 - A widget drawn and driven by Python: `rf.NativeWidget` and `rf.register_native_widget`, see [native-widgets.md](native-widgets.md#python).
 
 ```python
@@ -979,7 +1001,7 @@ Run: `cargo build --release -p rf-capi && python3 examples/python/guide.py`.
 `examples/swift` is a Swift package with three targets:
 
 - `CRenderFi`: the C header as a Swift module (a module map over `include/renderfi/renderfi.h`). Every C function, struct and enum is there with its C name.
-- `RenderFi`: a thin wrapper, **generated** by rf-gen (`crates/rf-gen/src/emit_swift.rs`) into `Sources/RenderFi/RenderFi.swift`, by rules and with no glue per function. Every spec enum is a Swift enum (`RfInputType` is `InputType`, `RF_INPUT_POINTER_MOVE` is `.pointerMove`, `.c` gives the C value) and flags are an `OptionSet`. `Node` is a struct over the `RfNode` handle (`Node.null` is "no node"). `Context` owns an `RfContext`, and every function that takes the context first is a method: `rfGetParent(ctx, node, &parent)` is `try ui.getParent(node)`. A negative `RfResult` throws `RenderFiError` with the message of `rfGetLastError`. Strings are `String`, arrays are arrays, an out value is the return value, and a callback with its `userData` is a closure that the context keeps alive. A struct with an `sType` or a string, taken by a function, is a Swift struct without the `Rf` prefix whose init takes every field as a keyword argument with a default; the function sets `sType` and copies the strings for the call: `try ui.renderToImage(RenderToImageInfo(path: "out.png", width: 560, height: 180))`. An optional byte array out is a returned `[UInt8]`. A function that does not fit the rules is left out with a comment: call the C function.
+- `RenderFi`: a thin wrapper, **generated** by rf-gen (`crates/rf-gen/src/emit_swift.rs`) into `Sources/RenderFi/RenderFi.swift`, by rules and with no glue per function. Every spec enum is a Swift enum (`RfInputType` is `InputType`, `RF_INPUT_POINTER_MOVE` is `.pointerMove`, `.c` gives the C value) and flags are an `OptionSet`. `Node` is a struct over the `RfNode` handle (`Node.null` is "no node"). `Context` owns an `RfContext`, and every function that takes the context first is a method: `rfGetParent(ctx, node, &parent)` is `try ui.getParent(node)`. A negative `RfResult` throws `RenderFiError` with the message of `rfGetLastError`. Strings are `String`, arrays are arrays, an out value is the return value, and a callback with its `userData` is a closure that the context keeps alive. A struct with an `sType` or a string, taken by a function, is a Swift struct without the `Rf` prefix whose init takes every field as a keyword argument with a default; the function sets `sType` and copies the strings for the call: `try ui.renderToImage(RenderToImageInfo(path: "out.png", width: 560, height: 180))`. An optional byte array out is a returned `[UInt8]`. The spec's marks shape the rest: a struct result of a function that may return `RF_EMPTY` is an optional (`guard let action = try ui.nextAction() else { break }`); a handle the caller owns is a class that frees it in `deinit` (`App`, `Window`, `Owner` from `ui.createOwner("tools")`); a function whose answer comes later has an `...Async` twin (`let answer = try await app.showFileDialogAsync(info)`; `nextEvent()` and `nextAction()` give the waiting calls their answers); a closure for a callback that comes off the owner thread is `@Sendable`. A function that does not fit the rules is left out with a comment: call the C function.
   `App` and `Window` own an `RfApp` and an `RfWindow`; their functions are methods without the class name (`rfSetWindowTitle` is `window.setTitle`).
 - `Demo` (`Sources/Demo/main.swift`): a real window with a button that updates a text and a slider, the tree reads, and Swift objects kept as node user data (`Unmanaged.passRetained`) and released in the destroy callback.
 
@@ -1262,17 +1284,66 @@ The generator (`rf-gen`) enforces these rules, so that **every** language can bi
 - No unions, no varargs, no bitfields, no structs passed by value.
 - Fixed-width integers. Enums are `int32_t`. Flags are `uint32_t` (Vulkan style: a `FlagBits` enum plus a `Flags` typedef).
 - Strings are UTF-8 pointer plus length, never NUL-terminated by contract.
-- Every parameter is marked in, out or inout, and optional where it can be null. Arrays say which parameter holds their length (`len=`). Returned pointers have a documented lifetime.
+- Every parameter is marked in, out or inout, and optional where it can be null. Arrays say which parameter holds their length (`len=`). Everything a function gives back says how long it lives and who frees it (the marks below).
 - Every struct that can grow starts with `sType` and `pNext`. Enum values from `RF_EXTENSION_ENUM_BASE` up are kept for extensions.
 - Errors are only result codes. Panics are caught at the boundary and become `RF_ERROR_INTERNAL`.
 - Handles: contexts are opaque pointers. Nodes are 64-bit generational ids: safe to store in any language, and a destroyed node's handle stays invalid forever.
 - Few callbacks, all with `void* userData`: native widgets (the engine calls them during layout and paint) and the destroy callback (batched, at the end of `rfUpdate`). Everything else is input in, actions out, so a script never runs in the middle of a frame.
 - Properties are generic (`rfSetProperty` with an atom), not one function per property. New widgets and properties are new reflection entries, so the ABI barely changes between versions.
 
+### Binding marks in the spec
+
+The spec says, with a few marks, what a binding would otherwise have to guess from names or doc text. rf-gen refuses a spec where a mark is missing or does not fit, and its error names the function, the parameter and the mark to add, for example:
+
+```text
+rf-gen: spec/renderfi.rfspec: rfDumpTree(pText): an out pointer given back needs its lifetime: add life=next|callback|change|context|static|borrowed
+```
+
+Every emitter reads the marks; none guesses.
+
+| mark | where | what it says |
+|---|---|---|
+| `own=caller destroy=<fn>` | `handle` line | The caller owns the handle and frees it with `fn` (`RfContext`, `RfApp`, `RfWindow`, `RfOwner`). The destroy function takes the handle, or a dispatchable parent handle and then the handle (`rfDestroyOwner(context, owner)`). |
+| `own=callback` | `handle` line | The handle is lent to a callback and is valid only until it returns (`RfWidget`, `RfPainter`, `RfTextLayout`). |
+| `own=weak` | `handle` line | A generational id (`RfNode`). A stale one gives an error, never a crash, so it can be kept anywhere. |
+| `destroy=<fn>` | out parameter | The function makes a new handle and gives it to the caller, who frees it with `fn`. Must match the handle's `destroy=`. |
+| `life=next` | out parameter | Valid until the next call of the same function (for the `Next` functions: until the next event is taken). |
+| `life=callback` | out parameter | Valid until the running callback returns. Required for handles that are `own=callback`. |
+| `life=change` | out parameter | Valid until what it describes changes (the node, the tree, the next update). |
+| `life=context`, `life=static` | out parameter | Valid as long as the context, or as long as the process. |
+| `life=borrowed` | out parameter | Lent: someone else owns it and frees it (`rfSetCurrentOwner`'s previous owner). |
+| `optional` | parameter | In: may be NULL (or 0). Out: the caller may pass NULL. |
+| `nullable` | out parameter, struct field, return | NULL (or the null handle) can come back, or NULL has a meaning of its own (none, the default) that differs from an empty value. A function that returns a pointer, a dispatchable handle or a callback says `nullable` or `nonnull` after the type: `fn rfGetProcAddress -> RfVoidFunction nullable`. |
+| `empty` | `fn` line | The function may return `RF_EMPTY`: nothing to give back. |
+| `thread=owner\|any\|worker` | `callback` line | The thread the library calls it on: the context's owner thread, any thread, or a library worker or render thread. |
+| `reenter=all\|limited\|none` | `callback` line | May the callback call the library: any function of its thread, only some (its doc says which; the others return `RF_ERROR_BUSY`), or none. A callback off the owner thread cannot be `reenter=all`. |
+| `async=app-event\|action key=<param>:<field> done=<EVENT> fail=<EVENT>` | `fn` line | The answer comes later, as an `RfAppEvent` or an `RfAction` whose `<field>` equals the value of `<param>`. `done` names the event type of the answer, `fail` the one of a failure; one of them may be left out. |
+
+What rf-gen checks:
+
+- Every out parameter that gives back a pointer (`T**`), a handle that is not weak, or a struct holding pointers has `life=` or `destroy=`; a plain value has neither.
+- A function whose doc mentions `RF_EMPTY` is marked `empty`, and `empty` needs an `RfResult` return. Its single out handle or pointer is `nullable` (node 0 with `RF_EMPTY`).
+- A pointer-like field or out parameter whose doc says NULL is `nullable`; `nullable` is only on pointers, handles and callbacks.
+- Every callback says `thread=` and `reenter=`.
+- A function that gives a request id (`out uint64_t* pRequest`) is `async=`, and the event values, the key parameter and the event field exist and match in type.
+- A string's length comes right after it, and the count of the two-call idiom right before its array, so every binding pairs them the same way.
+
+What the bindings make of the marks:
+
+| mark | C, Rust | C++ | Python | Swift | AngelScript |
+|---|---|---|---|---|---|
+| `own=caller` + `destroy=` | in the doc | a move-only class that frees the handle in its destructor (`rf::App`, `rf::Window`, `rf::Owner`) | `create_app(lib, info)` and friends return an `Owned`: `with ... as app:` frees it | a class with `deinit` (`App`, `Window`, `Owner`) | made and freed by the host only |
+| `own=callback` | in the doc | a small class around the handle | a wrapper valid during the callback | not wrapped | checked on every call; a stale one throws a script exception |
+| `life=` | in the doc | in the method's doc (`string_view` results point into library memory) | copy the result before the next call | strings and arrays are copied | strings and arrays are copied |
+| `empty` | in the doc | a struct result is `std::optional` | `next_action(lib, ctx)` and friends return `None` | a struct result is an optional (`nil`) | returns `bool`, outs as `&out`; a single node or string is returned (0 or "") |
+| `nullable` | in the doc | `nullptr` / node 0 | `None` | `String?` for a string field | an empty string is NULL |
+| `thread=` | in the doc | in the doc | in the doc | a closure for a callback off the owner thread is `@Sendable` | a function whose callback comes off the owner thread is not bound |
+| `async=` | in the doc | `rf::Pending`: methods return a `std::future`; `pending.feed(event)` for each event taken | `rf.Pending()`: methods return a future (an asyncio future inside a running loop); `pending.feed(event)` | `...Async` methods (`try await app.showFileDialogAsync(info)`); `nextEvent()` and `nextAction()` feed them | not bound as awaitables (AngelScript has none): read the event |
+
 **Binding another language.** Three ways, from least to most work:
 
 1. Load `docs/api.json` (or call `rfGetSchemaJson`) at run time. It lists every function with parameters, directions and thread rules, every struct, enum and built-in type with all properties. A dynamic language can generate its calls from it.
 2. Use the C header with the language's FFI.
-3. Add an emitter to `crates/rf-gen` (see `emit_python.rs`, about 100 lines, for an example). The spec is the input, so the new binding is complete from the first run.
+3. Add an emitter to `crates/rf-gen`. It reads the shared model (`crates/rf-gen/src/model.rs`: types, parameter shapes and marks) and maps it to the language; see [scripting.md](scripting.md#adding-another-language). The spec is the input, so the new binding is complete from the first run.
 
 At run time, any language can discover the node types, their properties and the events they send: `rfEnumerateTypes`, `rfGetTypeInfo`, `rfGetPropertyInfo`, `rfGetEventInfo` (base-type entries first). This is how tools, inspectors and AI find out what exists.

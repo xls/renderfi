@@ -158,7 +158,7 @@ impl TreeView {
     }
 
     /// Find the drop target again (the pointer or the rows moved).
-    fn retarget(&mut self, ui: &Ui, rh: f32, now: f64) {
+    pub(super) fn retarget(&mut self, ui: &Ui, rh: f32, now: f64) {
         let Some((_, y)) = ui.pointer() else { return };
         let target = self.drop_target(ui, rh, y);
         // a closed item under the pointer opens after a while
@@ -198,6 +198,7 @@ impl Widgets {
         };
         let now = ui.now();
         let t = &mut self.trees[ti];
+        t.sync_rows();
         if t.rows.is_empty() {
             return Ok(false);
         }
@@ -322,6 +323,7 @@ impl Widgets {
         let tn = self.n.tree;
         let Some(view) = crate::tree::closest(ui, a.node, tn.view) else { return Ok(()) };
         let Some(ti) = self.tree_index(view) else { return Ok(()) };
+        self.trees[ti].sync_rows();
         // which row and part
         let in_widget = self.tree_row_widget(ui, ti, a.target, a.node);
         let hit = {
@@ -386,8 +388,9 @@ impl Widgets {
                     self.tree_toggle_row(ui, ti, i, open, false);
                 }
             }
-            // a press on a loading row
-            ("press", None) if a.node != view => {}
+            // a press on a loading row, or on the column headers (a click
+            // there sorts; it keeps the selection)
+            ("press", None) if a.node != view || self.trees[ti].header.is_some_and(|h| crate::tree::inside(ui, a.target, h)) => {}
             ("press", None) => {
                 // empty space below the rows
                 self.commit_rename(ui)?;
@@ -542,6 +545,7 @@ impl Widgets {
         self.commit_rename(ui)?;
         self.commit_edit(ui)?;
         let t = &mut self.trees[ti];
+        t.sync_rows();
         if !t.model.contains(item) || t.index_of(item).is_none() {
             return Ok(());
         }

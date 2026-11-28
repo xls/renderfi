@@ -451,6 +451,16 @@ pub trait GridSource: Any + Send {
         let _ = row;
         None
     }
+    /// A number that names the record of a row. It stays with the record
+    /// when the rows get another order (a sort, rows that come and go).
+    /// With keys an open cell editor and the keyboard focus in a template
+    /// cell stay with their record. None (the default): the rows have no
+    /// keys. Then a sort closes the editor without a commit, so that the
+    /// text does not go into another record.
+    fn row_key(&self, row: usize) -> Option<u64> {
+        let _ = row;
+        None
+    }
 }
 
 /// Write a number the way a column shows it.
@@ -522,8 +532,8 @@ fn compare(a: &CellValue, b: &CellValue) -> Ordering {
         }
     }
     match (a, b) {
-        (Number(x), Number(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
-        (Text(x), Text(y)) => x.to_lowercase().cmp(&y.to_lowercase()).then_with(|| x.cmp(y)),
+        (Number(x), Number(y)) => crate::sort::number_cmp(*x, *y),
+        (Text(x), Text(y)) => crate::sort::natural_cmp(x, y),
         (Bool(x), Bool(y)) => x.cmp(y),
         (Color(x), Color(y)) => x.cmp(y),
         _ => rank(a).cmp(&rank(b)),
@@ -652,6 +662,10 @@ impl GridSource for VecSource {
     }
     fn groups(&self) -> Vec<Group> {
         self.groups.clone()
+    }
+    fn row_key(&self, row: usize) -> Option<u64> {
+        // the place in `rows`: a sort does not change it
+        self.order.get(row).map(|&i| i as u64)
     }
 }
 

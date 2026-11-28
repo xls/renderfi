@@ -157,7 +157,6 @@ fn all_tokens(h: &mut Highlighter, lines: &[String]) -> Vec<Vec<Token>> {
 /// Random line edits with updates of random budgets in between: at the
 /// end the incremental highlighter gives the tokens of a new one.
 #[test]
-#[ignore = "bug: incremental highlight keeps stale lines after an edit inside a half-done pass"]
 fn fuzz_incremental_highlight_equals_full() {
     incremental(true);
 }
@@ -221,7 +220,6 @@ fn incremental(partial: bool) {
 /// highlighter then takes all lines up to its frontier as right, but the
 /// lines after the first update's stop were never done again.
 #[test]
-#[ignore = "bug: incremental highlight keeps stale lines after an edit inside a half-done pass"]
 fn edit_inside_a_half_done_pass() {
     let g = grammar("rust").unwrap();
     let mut lines: Vec<String> = (0..100).map(|i| format!("let x{i} = {i};")).collect();
