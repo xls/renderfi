@@ -68,6 +68,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_GRID_COLUMN = 40,
     RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41,
     RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42,
+    RF_STRUCTURE_TYPE_TOOLS_INFO = 43,
 }
 
 // Kind of an RfInputEvent.
@@ -395,6 +396,13 @@ enum ToastKind {
     RF_TOAST_ERROR = 3,
 }
 
+// When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it.
+enum InspectProtocol {
+    RF_INSPECT_PROTOCOL_LOCAL_ONLY = 0,
+    RF_INSPECT_PROTOCOL_OFF = 1,
+    RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE = 2,
+}
+
 // How bad a diagnostic is.
 enum CodeSeverity {
     RF_CODE_SEVERITY_ERROR = 0,
@@ -509,6 +517,7 @@ typedef uint PropertyFieldFlags;
 typedef uint DocumentFlags;
 typedef uint FeatureFlags;
 typedef uint AppFlags;
+typedef uint ToolFlags;
 typedef uint GridColumnFlags;
 typedef uint Atom;
 typedef uint TypeId;
@@ -567,9 +576,10 @@ const FeatureFlags RF_FEATURE_PSD_BIT = 4194304;
 const FeatureFlags RF_FEATURE_HDR_BIT = 8388608;
 const FeatureFlags RF_FEATURE_DDS_BIT = 16777216;
 const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT = 33554432;
-const AppFlags RF_APP_PROFILER_BIT = 1;
-const AppFlags RF_APP_INSPECTOR_BIT = 2;
 const AppFlags RF_APP_HEADLESS_BIT = 4;
+const ToolFlags RF_TOOL_PROFILER_BIT = 1;
+const ToolFlags RF_TOOL_INSPECTOR_BIT = 2;
+const ToolFlags RF_TOOL_EDITOR_BIT = 4;
 const GridColumnFlags RF_GRID_COLUMN_READ_ONLY_BIT = 1;
 const GridColumnFlags RF_GRID_COLUMN_NOT_SORTABLE_BIT = 2;
 const GridColumnFlags RF_GRID_COLUMN_THOUSANDS_BIT = 4;
@@ -831,6 +841,10 @@ class Context {
     Node showToast(const string &in text, ToastKind kind, uint timeoutMs, const string &in actionLabel, const string &in actionName);
     // Close a toast now.
     void dismissToast(Node toast);
+    // Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
+    void installTools(const ToolsInfo &in info);
+    // Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
+    void installTools();
     // Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
     void codeEditorRegister();
     // Give a code editor a new text (undo, folds and diagnostics start over).
@@ -1858,6 +1872,18 @@ class PropertyEvent {
     PropertyEvent();
     PropertyEvent(const PropertyEvent &in other);
     PropertyEvent &opAssign(const PropertyEvent &in other);
+}
+
+// Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only.
+class ToolsInfo {
+    // The tools. 0: all of them.
+    ToolFlags flags;
+    InspectProtocol protocol;
+    // The name tools show for the app (rf-inspect list). Empty: the program's file name.
+    string appName;
+    ToolsInfo();
+    ToolsInfo(const ToolsInfo &in other);
+    ToolsInfo &opAssign(const ToolsInfo &in other);
 }
 
 // A place in a code editor's text: line (from 0) and byte column.

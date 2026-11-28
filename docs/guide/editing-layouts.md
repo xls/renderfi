@@ -6,7 +6,7 @@ It is part of the developer tools ([inspecting.md](inspecting.md)): the same hos
 
 | You want | Do this |
 |---|---|
-| edit an app that uses `rf_app::ToolHost` | press **Ctrl+Shift+E** in the app (a debug build, or `RF_MODE=debug`) |
+| edit an app with the developer tools (`rf_app::tools::install`, or `RF_TOOLS=1`) | press **Ctrl+Shift+E** in the app (a debug build, or `RF_MODE=debug`) |
 | a menu item for it | call `tools.set_editing(&mut ui, on)` (the modeler: View > Edit Layout) |
 | start in editor mode, with the editor on | `RF_MODE=editor ./app` |
 | edit from a script or an AI agent | `rf-inspect edit on`, then `rf-inspect edit ...` (a release build serves the protocol only when the app allows it: the modeler with `--inspect`, see [inspecting.md](inspecting.md)) |
@@ -209,11 +209,11 @@ editor.undo(&mut ui);
 - `rf_editor::Canvas` is editing with the pointer: give it the window's input, and draw its marks with `ui.set_marks(canvas.marks(&editor, &ui))`.
 - `rf_editor::handles(&ui, node)` and `handle_at` are the handles where they are drawn and hit.
 - `rf_editor::palette(&ui)` is the palette from the type registry.
-- `rf_app::ToolHost` does all of it for an app: `tools.set_editing(&mut ui, true)`.
+- `rf_app::tools::install` does all of it for an app; `rf_app::tools::set_editing(&mut ui, true)` starts it from code.
 
 ## What it costs
 
-Nothing when it is off: the editor is made at the first `Editor.*` call, and `tools.event` and `tools.frame` have one more branch. In release mode the parsers keep no source positions, so there is nothing to edit and nothing is stored.
+Nothing when it is off: the editor is made at the first `Editor.*` call, and the tools' event and frame hooks have one more branch. In release mode the parsers keep no source positions, so there is nothing to edit and nothing is stored.
 
 In editor mode each operation parses the text of one file again and changes only the nodes it names: 0.3 ms for an attribute of the modeler's page, with the layout brought up to date. While the editor is on, each turn of the app's loop works out the handles and marks again: 0.06 ms for one selected element.
 
@@ -232,9 +232,9 @@ In editor mode each operation parses the text of one file again and changes only
 
 ## Problems
 
-- **`rf-inspect` finds no app.** A release build opens the protocol's socket only when the app says so in code (`tools.allow_inspection(true)`; the modeler and vterm: `--inspect`). The editor in the app's own window (Ctrl+Shift+E) does not need the socket.
+- **`rf-inspect` finds no app.** A release build opens the protocol's socket only when the app says so in code (`Protocol::LocalOnlyInRelease`; the modeler and vterm: `--inspect`). The editor in the app's own window (Ctrl+Shift+E) does not need the socket.
 - **"the app is not in editor mode".** Call `Editor.enable` (`rf-inspect edit on`), press Ctrl+Shift+E, or start with `RF_MODE=editor`.
-- **Ctrl+Shift+E does nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_MODE=editor`. Or it does not use `rf_app::ToolHost`.
+- **Ctrl+Shift+E does nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_MODE=editor`. Or it has no tools: start it with `RF_TOOLS=1`, or add `rf_app::tools::install(&mut ui)`.
 - **"was not made from markup".** The node was made in code, or the markup was loaded in release mode (no source positions). Select the element around it, or start the app in debug or editor mode.
 - **Save skips a file.** It is in a bundle or was text in code: use the export, or run the app with `RF_ASSETS_DIR`.
 - **The menu does not react in editor mode.** Clicks select. Ctrl+Shift+E or the panel's Edit button ends editing.

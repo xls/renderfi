@@ -13,8 +13,8 @@
 //! }
 //! // once per loop turn, before `ui.needs_render`:
 //! let redraw = profiler.frame(&mut ui);
-//! // draw the frame with the viewer on top: `rf_app::Renderer::draw_profiled`,
-//! // or by hand with `Profiler::overlay`
+//! // draw the frame with the viewer on top: `Profiler::overlay`
+//! // (`rf_app::tools::install` does all of this for an app)
 //! ```
 //!
 //! # Three places ([`Mode`])
@@ -25,7 +25,7 @@
 //!   inside a node of the app (a dock panel); then give it the app's
 //!   actions with [`Profiler::handle`].
 //! - **Its own window** ([`Mode::Window`]): a top-level window of the
-//!   app's process. This crate has no OS code: `rf_app::ProfilerHost`
+//!   app's process. This crate has no OS code: rf-app (`rf_app::tools`)
 //!   makes the window and feeds it ([`Profiler::window_event`],
 //!   [`Profiler::window_frame`]).
 //!
@@ -700,7 +700,7 @@ impl Profiler {
     /// since the last time, or `force` (the window was resized or exposed).
     /// `None`: nothing to draw (or not in its own window). Draw it inside
     /// `lane.enter()` and without a frame mark: the window's frames are not
-    /// the app's (`rf_app::ProfilerHost` does all of it).
+    /// the app's (rf-app's tools do all of it).
     pub fn window_frame(&mut self, width: f32, height: f32, force: bool) -> Option<OverlayFrame<'_>> {
         if !self.view.place.open || self.mode() != Mode::Window {
             return None;
@@ -741,8 +741,8 @@ impl Profiler {
     /// The viewer's picture over the app for a frame of `width x height`
     /// logical pixels: its own UI, laid out, and the lane to record its
     /// drawing on. `None` when the viewer is closed or docked. The renderer
-    /// draws it after the app's display list: `rf_app::Renderer::draw_profiled`
-    /// does all of it.
+    /// draws it after the app's display list: with `rf_app::tools::install`
+    /// `rf_app::Renderer::draw` does all of it.
     pub fn overlay(&mut self) -> Option<OverlayFrame<'_>> {
         if !self.view.place.open || self.mode() != Mode::Overlay {
             return None;
@@ -1197,7 +1197,7 @@ fn json_name(path: &str) -> PathBuf {
     Path::new(path).with_extension("json")
 }
 
-/// The profiler as a tool of an app (`rf_app::ToolHost` shows it).
+/// The profiler as a tool of an app (rf-app shows it: `rf_app::tools`).
 impl rf_tool::Tool for Profiler {
     fn window(&self) -> (&'static str, u32, u32) {
         ("Profiler", 1200, 720)
@@ -1261,5 +1261,11 @@ impl rf_tool::Tool for Profiler {
     }
     fn timeout(&self, app: &Ui) -> Option<Duration> {
         Profiler::timeout(self, app)
+    }
+    fn hotkeys(&self) -> Vec<Hotkey> {
+        self.view.options.hotkey.iter().cloned().collect()
+    }
+    fn holds_pointer(&self) -> bool {
+        self.view.place.open && self.mode() == Mode::Overlay && (self.view.options.modal || self.view.router.holds())
     }
 }

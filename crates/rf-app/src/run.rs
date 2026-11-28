@@ -41,9 +41,10 @@ pub trait App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error>;
 
     /// First in every turn, with the events the window system gave (often
-    /// none). Returns the events the app handles in this turn: tools use
-    /// this to take events away or to add input of their own
-    /// ([`crate::ToolHost::events`]).
+    /// none). Returns the events the app handles in this turn: the app may
+    /// take events away or add its own. (The add-ins of the app's UIs,
+    /// such as the developer tools, need nothing here: the loop and
+    /// [`crate::AppWindow`] give them their events.)
     fn begin(&mut self, _platform: &mut pf::Platform, events: Vec<pf::Event>) -> Vec<pf::Event> {
         events
     }
@@ -71,6 +72,10 @@ pub trait App {
 fn turn(app: &mut impl App, platform: &mut pf::Platform, wait: Option<Duration>) -> Flow {
     let events = platform.wait_events(wait);
     for event in app.begin(platform, events) {
+        // events of the add-ins' own windows are theirs (`crate::add_in`)
+        if crate::add_in::claim(None, &event) {
+            continue;
+        }
         if app.event(platform, event) == Flow::Exit {
             return Flow::Exit;
         }

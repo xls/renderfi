@@ -21,7 +21,7 @@
 
 use renderfi::time::Instant;
 use renderfi::{Action, Input, Ui};
-use rf_app::{AppWindow, Flow, ToolHost, WindowUi};
+use rf_app::{AppWindow, Flow, WindowUi};
 use rf_platform as pf;
 use rf_widgets::skin::{Scheme, Skin};
 use showcase::{Effect, Showcase};
@@ -56,8 +56,6 @@ impl WindowUi for Stage {
 /// The parts of the running app, made in `init`.
 struct Running {
     win: AppWindow<Stage>,
-    /// The developer tools: the profiler (Ctrl+Shift+P), the inspector and the editor.
-    tools: ToolHost,
     access: rf_app::rf_access::Bridge,
     auto_close: Option<Duration>,
     started: Instant,
@@ -93,30 +91,20 @@ impl rf_app::App for App {
         if let Some(i) = showcase::demos::find(&env("RF_DEMO")) {
             show.open(&mut ui, i);
         }
-        let mut tools = ToolHost::new(&mut ui).expect("tools");
-        tools.set_app_name("showcase");
+        // the developer tools: the profiler (Ctrl+Shift+P), the inspector and the editor
+        rf_app::tools::install(&mut ui);
+        rf_app::tools::set_app_name(&mut ui, "showcase");
 
         let desc = pf::WindowDesc { title: "renderfi Showcase".into(), width: 1280, height: 820, app_id: "renderfi.showcase".into(), ..Default::default() };
         let win = AppWindow::open(platform, &desc, Stage { ui, show }, None)?;
         println!("window system: {:?}, renderer: {}", platform.backend(), win.renderer.name());
         let access = rf_app::accessibility(platform, &desc.title);
-        self.0 = Some(Running { win, tools, access, auto_close: rf_app::auto_close(), started: Instant::now() });
+        self.0 = Some(Running { win, access, auto_close: rf_app::auto_close(), started: Instant::now() });
         Ok(())
     }
 
-    fn begin(&mut self, _platform: &mut pf::Platform, events: Vec<pf::Event>) -> Vec<pf::Event> {
-        // (input that tools send goes through the app like the user's)
-        let Running { win, tools, .. } = self.running();
-        tools.events(&win.window, events)
-    }
-
     fn event(&mut self, _platform: &mut pf::Platform, event: pf::Event) -> Flow {
-        let Running { win, tools, .. } = self.running();
-        if tools.event(&mut win.ui.ui, &event) {
-            // a tool's shortcut, its own window or input over it
-            win.force |= event.window() == win.id();
-            return Flow::Continue;
-        }
+        let Running { win, .. } = self.running();
         if let pf::Event::CloseRequested { window } = event
             && window == win.id()
         {
@@ -129,8 +117,8 @@ impl rf_app::App for App {
         Flow::Continue
     }
 
-    fn frame(&mut self, platform: &mut pf::Platform) -> Flow {
-        let Running { win, tools, access, auto_close, started } = self.running();
+    fn frame(&mut self, _platform: &mut pf::Platform) -> Flow {
+        let Running { win, access, auto_close, started } = self.running();
         let actions = win.access_actions(access);
         let Stage { ui, show } = &mut win.ui;
         show.take(ui, actions);
@@ -139,7 +127,7 @@ impl rf_app::App for App {
                 Effect::Profiler => {
                     // (the web build has no developer tools)
                     #[cfg(not(target_arch = "wasm32"))]
-                    let _ = tools.profiler.toggle(ui);
+                    let _ = rf_app::tools::with_profiler(ui, |p, ui| p.tool.toggle(ui));
                     win.force = true;
                 }
             }
@@ -148,7 +136,7 @@ impl rf_app::App for App {
             return Flow::Exit;
         }
         win.ui.show.tick_clock(&mut win.ui.ui, Instant::now());
-        let drew = win.draw_profiled(platform, tools);
+        let drew = win.draw();
         if drew {
             let Stage { ui, show } = &mut win.ui;
             show.frame_drawn(ui, Instant::now());
@@ -158,8 +146,8 @@ impl rf_app::App for App {
     }
 
     fn timeout(&self) -> Option<Duration> {
-        let Running { win, tools, auto_close, .. } = self.0.as_ref()?;
-        [win.timeout(), tools.timeout(&win.ui.ui), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
+        let Running { win, auto_close, .. } = self.0.as_ref()?;
+        [win.timeout(), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
     }
 }
 

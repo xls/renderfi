@@ -264,7 +264,11 @@ pub(crate) struct SplitDrag {
 impl Ui {
     /// Feed one input event. Returns the actions it triggered.
     /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
+    /// The UI's hook ([`Ui::set_hook`]) sees the event first and can keep it.
     pub fn input(&mut self, event: Input) -> Vec<Action> {
+        if self.has_hook() && self.hook_input(&event) {
+            return Vec::new();
+        }
         let mut out = self.input_event(event);
         self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
         if self.html.is_some() {

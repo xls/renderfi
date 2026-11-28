@@ -15,7 +15,8 @@
 //! - [`OverlayFrame`]: the tool's UI ready to draw, with the trace lane
 //!   its drawing is recorded on;
 //! - [`Tool`]: what a host needs from a tool to give it events, frames
-//!   and a window. `rf_app::ToolHost` is the host: it has the OS windows.
+//!   and a window. rf-app is the host (`rf_app::tools`): a tool there is
+//!   an add-in of the app's UI, and rf-app has the OS windows.
 //!
 //! This crate has no OS code.
 
@@ -32,7 +33,7 @@ pub enum Mode {
     Overlay,
     /// A panel of the app (the app gives the tool a node to fill).
     Panel,
-    /// Its own top-level window (`rf_app::ToolHost` makes it).
+    /// Its own top-level window (rf-app makes it).
     Window,
 }
 
@@ -148,6 +149,12 @@ pub struct Router {
 }
 
 impl Router {
+    /// True while a drag that started over the tool goes on: the pointer
+    /// is the tool's wherever it is.
+    pub fn holds(&self) -> bool {
+        self.owner == Owner::Tool
+    }
+
     /// Forget everything (the tool was closed).
     pub fn reset(&mut self) {
         *self = Router::default();
@@ -324,8 +331,9 @@ impl Placement {
 }
 
 /// What a host needs from a tool to show it in all three places. The host
-/// (`rf_app::ToolHost`) gives it the app's events, a turn per loop, and a
-/// window when the tool wants one. `app` is always the app's UI.
+/// (rf-app: `rf_app::tools::ToolAddIn`) gives it the app's events, a turn
+/// per loop, and a window when the tool wants one. `app` is always the
+/// app's UI.
 pub trait Tool {
     /// The title of the tool's own window, and its first size.
     fn window(&self) -> (&'static str, u32, u32);
@@ -399,4 +407,16 @@ pub trait Tool {
 
     /// How long the app's loop may sleep before the tool wants a turn.
     fn timeout(&self, app: &Ui) -> Option<Duration>;
+
+    /// The tool's shortcuts in the app's window. The host takes these
+    /// keys before the app looks at them.
+    fn hotkeys(&self) -> Vec<Hotkey> {
+        Vec::new()
+    }
+
+    /// The tool has all pointer input of the app's window over the app
+    /// (the inspector picks an element, a drag started over the tool).
+    fn holds_pointer(&self) -> bool {
+        false
+    }
 }

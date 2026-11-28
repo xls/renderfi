@@ -163,6 +163,7 @@ pub const RF_STRUCTURE_TYPE_GRID_EVENT: RfStructureType = 39;
 pub const RF_STRUCTURE_TYPE_GRID_COLUMN: RfStructureType = 40;
 pub const RF_STRUCTURE_TYPE_PROPERTY_VALUE: RfStructureType = 41;
 pub const RF_STRUCTURE_TYPE_NODE_CREATE_INFO: RfStructureType = 42;
+pub const RF_STRUCTURE_TYPE_TOOLS_INFO: RfStructureType = 43;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1334,7 +1335,7 @@ pub const RF_FEATURE_WIDGETS_BIT: RfFeatureFlags = 1;
 pub const RF_FEATURE_CODE_EDITOR_BIT: RfFeatureFlags = 2;
 /// Language servers for the code editor (feature lsp).
 pub const RF_FEATURE_LANGUAGE_SERVER_BIT: RfFeatureFlags = 4;
-/// The profiler and the inspector of RF_APP_PROFILER_BIT (feature tools).
+/// The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools).
 pub const RF_FEATURE_TOOLS_BIT: RfFeatureFlags = 8;
 /// Screen readers: the accessibility tree and the bridge of the OS (feature accessibility).
 pub const RF_FEATURE_ACCESSIBILITY_BIT: RfFeatureFlags = 16;
@@ -1392,10 +1393,6 @@ pub const RF_RENDERER_PREFERENCE_CPU: RfRendererPreference = 2;
 
 /// Options of an app.
 pub type RfAppFlags = u32;
-/// The profiler (rf-profiler) over the first window: Ctrl+Shift+P opens it.
-pub const RF_APP_PROFILER_BIT: RfAppFlags = 1;
-/// Kept for the inspector (devtools); it has no effect yet.
-pub const RF_APP_INSPECTOR_BIT: RfAppFlags = 2;
 /// Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same.
 pub const RF_APP_HEADLESS_BIT: RfAppFlags = 4;
 
@@ -1705,6 +1702,38 @@ pub const RF_TOAST_INFO: RfToastKind = 0;
 pub const RF_TOAST_SUCCESS: RfToastKind = 1;
 pub const RF_TOAST_WARNING: RfToastKind = 2;
 pub const RF_TOAST_ERROR: RfToastKind = 3;
+
+/// The developer tools rfInstallTools puts into a context.
+pub type RfToolFlags = u32;
+/// The profiler: Ctrl+Shift+P shows and hides it.
+pub const RF_TOOL_PROFILER_BIT: RfToolFlags = 1;
+/// The inspector: Ctrl+Shift+I shows and hides it, Ctrl+Shift+C picks an element.
+pub const RF_TOOL_INSPECTOR_BIT: RfToolFlags = 2;
+/// The layout editor: Ctrl+Shift+E. Its panel is the inspector's.
+pub const RF_TOOL_EDITOR_BIT: RfToolFlags = 4;
+
+/// When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it.
+pub type RfInspectProtocol = i32;
+/// In a debug build of the library, in debug and editor mode (RF_MODE) or when RF_INSPECT is set. Local only: a socket in a folder only the user can read (TCP on 127.0.0.1 on Windows).
+pub const RF_INSPECT_PROTOCOL_LOCAL_ONLY: RfInspectProtocol = 0;
+/// Never.
+pub const RF_INSPECT_PROTOCOL_OFF: RfInspectProtocol = 1;
+/// As LOCAL_ONLY, in a release build too. Only for an app that asks the user first (a command line flag, a setting).
+pub const RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE: RfInspectProtocol = 2;
+
+/// Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfToolsInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The tools. 0: all of them.
+    pub flags: RfToolFlags,
+    pub protocol: RfInspectProtocol,
+    /// The name tools show for the app (rf-inspect list). Empty: the program's file name.
+    pub appName: *const c_char,
+    pub appNameLength: usize,
+}
 
 /// How bad a diagnostic is.
 pub type RfCodeSeverity = i32;
@@ -2348,6 +2377,7 @@ pub type PFN_rfPropertyGridPaste = unsafe extern "C" fn(RfContext, RfNode, *cons
 pub type PFN_rfOpenContextMenu = unsafe extern "C" fn(RfContext, RfNode, f32, f32) -> RfResult;
 pub type PFN_rfShowToast = unsafe extern "C" fn(RfContext, *const c_char, usize, RfToastKind, u32, *const c_char, usize, *const c_char, usize, *mut RfNode) -> RfResult;
 pub type PFN_rfDismissToast = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfInstallTools = unsafe extern "C" fn(RfContext, *const RfToolsInfo) -> RfResult;
 pub type PFN_rfCreateWindow = unsafe extern "C" fn(RfApp, *const RfWindowCreateInfo, *mut RfWindow) -> RfResult;
 pub type PFN_rfDestroyWindow = unsafe extern "C" fn(RfWindow);
 pub type PFN_rfGetWindowState = unsafe extern "C" fn(RfWindow, *mut RfWindowState) -> RfResult;
@@ -2655,6 +2685,13 @@ pub unsafe extern "C" fn rfShowToast(_: RfContext, _: *const c_char, _: usize, _
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDismissToast(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `tools` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "tools"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInstallTools(_: RfContext, _: *const RfToolsInfo) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -3014,6 +3051,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfOpenContextMenu = rfOpenContextMenu;
         const _: $crate::generated::PFN_rfShowToast = rfShowToast;
         const _: $crate::generated::PFN_rfDismissToast = rfDismissToast;
+        const _: $crate::generated::PFN_rfInstallTools = rfInstallTools;
         const _: $crate::generated::PFN_rfCreateWindow = rfCreateWindow;
         const _: $crate::generated::PFN_rfDestroyWindow = rfDestroyWindow;
         const _: $crate::generated::PFN_rfGetWindowState = rfGetWindowState;
@@ -3211,6 +3249,7 @@ macro_rules! rf_proc_table {
             ("rfInspectSetAccessId", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInspectSetAccessId, unsafe extern "C" fn()>(rfInspectSetAccessId) })),
             ("rfInspectSetLabel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInspectSetLabel, unsafe extern "C" fn()>(rfInspectSetLabel) })),
             ("rfInspectSetState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInspectSetState, unsafe extern "C" fn()>(rfInspectSetState) })),
+            ("rfInstallTools", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInstallTools, unsafe extern "C" fn()>(rfInstallTools) })),
             ("rfIntern", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfIntern, unsafe extern "C" fn()>(rfIntern) })),
             ("rfLanguageServerConfigure", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLanguageServerConfigure, unsafe extern "C" fn()>(rfLanguageServerConfigure) })),
             ("rfLanguageServerSetWakeCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLanguageServerSetWakeCallback, unsafe extern "C" fn()>(rfLanguageServerSetWakeCallback) })),
@@ -3548,6 +3587,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfOpenContextMenu", "owner"),
     ("rfShowToast", "owner"),
     ("rfDismissToast", "owner"),
+    ("rfInstallTools", "owner"),
     ("rfCreateWindow", "owner"),
     ("rfDestroyWindow", "owner"),
     ("rfGetWindowState", "owner"),
@@ -4085,6 +4125,13 @@ const _: () = {
     assert!(offset_of!(RfPropertyEvent, oldValue) == 112);
     assert!(offset_of!(RfPropertyEvent, text) == 176);
     assert!(offset_of!(RfPropertyEvent, textLength) == 184);
+    assert!(size_of::<RfToolsInfo>() == 40 && align_of::<RfToolsInfo>() == 8);
+    assert!(offset_of!(RfToolsInfo, sType) == 0);
+    assert!(offset_of!(RfToolsInfo, pNext) == 8);
+    assert!(offset_of!(RfToolsInfo, flags) == 16);
+    assert!(offset_of!(RfToolsInfo, protocol) == 20);
+    assert!(offset_of!(RfToolsInfo, appName) == 24);
+    assert!(offset_of!(RfToolsInfo, appNameLength) == 32);
     assert!(size_of::<RfCodePosition>() == 8 && align_of::<RfCodePosition>() == 4);
     assert!(offset_of!(RfCodePosition, line) == 0);
     assert!(offset_of!(RfCodePosition, column) == 4);

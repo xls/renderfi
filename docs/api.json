@@ -77,7 +77,8 @@
       {"name": "RF_STRUCTURE_TYPE_GRID_EVENT", "value": 39, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_GRID_COLUMN", "value": 40, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_PROPERTY_VALUE", "value": 41, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", "value": 42, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", "value": 42, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TOOLS_INFO", "value": 43, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -1616,7 +1617,7 @@
       {"name": "RF_FEATURE_WIDGETS_BIT", "value": 1, "doc": "rf-widgets: rfEnableWidgets, the data grid (feature widgets)."},
       {"name": "RF_FEATURE_CODE_EDITOR_BIT", "value": 2, "doc": "The code editor: the rfCodeEditor functions (feature code-editor)."},
       {"name": "RF_FEATURE_LANGUAGE_SERVER_BIT", "value": 4, "doc": "Language servers for the code editor (feature lsp)."},
-      {"name": "RF_FEATURE_TOOLS_BIT", "value": 8, "doc": "The profiler and the inspector of RF_APP_PROFILER_BIT (feature tools)."},
+      {"name": "RF_FEATURE_TOOLS_BIT", "value": 8, "doc": "The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools)."},
       {"name": "RF_FEATURE_ACCESSIBILITY_BIT", "value": 16, "doc": "Screen readers: the accessibility tree and the bridge of the OS (feature accessibility)."},
       {"name": "RF_FEATURE_SANDBOX_BIT", "value": 32, "doc": "Documents that are not trusted: rfLoadDocument (feature sandbox)."},
       {"name": "RF_FEATURE_COMPONENTS_BIT", "value": 64, "doc": "Markup components: rfLoadComponents, <component> (feature components)."},
@@ -1653,8 +1654,6 @@
       {"name": "RF_RENDERER_PREFERENCE_CPU", "value": 2, "doc": "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT)."}
     ]},
     {"kind": "flags", "name": "RfAppFlags", "type": "uint32_t", "doc": "Options of an app.", "values": [
-      {"name": "RF_APP_PROFILER_BIT", "value": 1, "doc": "The profiler (rf-profiler) over the first window: Ctrl+Shift+P opens it."},
-      {"name": "RF_APP_INSPECTOR_BIT", "value": 2, "doc": "Kept for the inspector (devtools); it has no effect yet."},
       {"name": "RF_APP_HEADLESS_BIT", "value": 4, "doc": "Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same."}
     ]},
     {"kind": "struct", "name": "RfAppCreateInfo", "sType": "RF_STRUCTURE_TYPE_APP_CREATE_INFO", "doc": "Parameters for rfCreateApp.", "fields": [
@@ -1995,6 +1994,28 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "toast", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "flags", "name": "RfToolFlags", "type": "uint32_t", "doc": "The developer tools rfInstallTools puts into a context.", "values": [
+      {"name": "RF_TOOL_PROFILER_BIT", "value": 1, "doc": "The profiler: Ctrl+Shift+P shows and hides it."},
+      {"name": "RF_TOOL_INSPECTOR_BIT", "value": 2, "doc": "The inspector: Ctrl+Shift+I shows and hides it, Ctrl+Shift+C picks an element."},
+      {"name": "RF_TOOL_EDITOR_BIT", "value": 4, "doc": "The layout editor: Ctrl+Shift+E. Its panel is the inspector's."}
+    ]},
+    {"kind": "enum", "name": "RfInspectProtocol", "type": "int32_t", "doc": "When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it.", "values": [
+      {"name": "RF_INSPECT_PROTOCOL_LOCAL_ONLY", "value": 0, "doc": "In a debug build of the library, in debug and editor mode (RF_MODE) or when RF_INSPECT is set. Local only: a socket in a folder only the user can read (TCP on 127.0.0.1 on Windows)."},
+      {"name": "RF_INSPECT_PROTOCOL_OFF", "value": 1, "doc": "Never."},
+      {"name": "RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE", "value": 2, "doc": "As LOCAL_ONLY, in a release build too. Only for an app that asks the user first (a command line flag, a setting)."}
+    ]},
+    {"kind": "struct", "name": "RfToolsInfo", "sType": "RF_STRUCTURE_TYPE_TOOLS_INFO", "doc": "Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "flags", "type": "RfToolFlags", "array": null, "len": null, "doc": "The tools. 0: all of them."},
+      {"name": "protocol", "type": "RfInspectProtocol", "array": null, "len": null, "doc": ""},
+      {"name": "appName", "type": "const char*", "array": null, "len": null, "doc": "The name tools show for the app (rf-inspect list). Empty: the program's file name."},
+      {"name": "appNameLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInstallTools", "returns": "RfResult", "thread": "owner", "read": false, "feature": "tools", "doc": "Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pInfo", "type": "const RfToolsInfo*", "dir": "in", "len": null, "optional": true, "doc": "NULL: all of them, the protocol in debug builds only."}
+    ]},
     {"kind": "function", "name": "rfCreateWindow", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCreateInfo", "type": "const RfWindowCreateInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -2065,12 +2086,12 @@
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pEvent", "type": "RfAppEvent*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfRun", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the profiler wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.", "params": [
+    {"kind": "function", "name": "rfRun", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "frame", "type": "RfFrameFn", "dir": "in", "len": null, "optional": true, "doc": "NULL: no callback."},
       {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfPollEvents", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the profiler), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).", "params": [
+    {"kind": "function", "name": "rfPollEvents", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "timeoutNs", "type": "uint64_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},

@@ -1699,6 +1699,27 @@ inline void fromC(const RfPropertyEvent& c, M_RfPropertyEvent& m) {
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
 }
 
+// Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only.
+struct M_RfToolsInfo {
+    RfToolFlags flags{};
+    RfInspectProtocol protocol{};
+    std::string appName;
+};
+inline void toC(const M_RfToolsInfo& m, RfToolsInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_TOOLS_INFO;
+    c.pNext = nullptr;
+    c.flags = m.flags;
+    c.protocol = m.protocol;
+    c.appName = m.appName.data();
+    c.appNameLength = m.appName.size();
+}
+inline void fromC(const RfToolsInfo& c, M_RfToolsInfo& m) {
+    m.flags = c.flags;
+    m.protocol = c.protocol;
+    m.appName.assign(c.appName ? c.appName : "", c.appName ? c.appNameLength : 0);
+}
+
 // A place in a code editor's text: line (from 0) and byte column.
 struct M_RfCodePosition {
     uint32_t line{};
@@ -4303,6 +4324,21 @@ void g_rfDismissToast(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfDismissToast", r); return; }
 }
 
+void g_rfInstallTools(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfToolsInfo c0{};
+    toC(*static_cast<const M_RfToolsInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfInstallTools(self, &c0);
+    if (r < 0) { fail("rfInstallTools", r); return; }
+}
+
+void g_rfInstallTools_1(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfResult r = rfInstallTools(self, nullptr);
+    if (r < 0) { fail("rfInstallTools", r); return; }
+}
+
 void g_rfGetWindowState(asIScriptGeneric* gen) {
     RfWindow self = static_cast<RfWindow>(gen->GetObject());
     RfWindowState o1{};
@@ -5118,6 +5154,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "DockZone",
         "PropertyEventType",
         "ToastKind",
+        "InspectProtocol",
         "CodeSeverity",
         "CodeMarkerKind",
         "CodeEventType",
@@ -5194,6 +5231,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_GRID_COLUMN", 40},
         {"StructureType", "RF_STRUCTURE_TYPE_PROPERTY_VALUE", 41},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", 42},
+        {"StructureType", "RF_STRUCTURE_TYPE_TOOLS_INFO", 43},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -5407,6 +5445,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ToastKind", "RF_TOAST_SUCCESS", 1},
         {"ToastKind", "RF_TOAST_WARNING", 2},
         {"ToastKind", "RF_TOAST_ERROR", 3},
+        {"InspectProtocol", "RF_INSPECT_PROTOCOL_LOCAL_ONLY", 0},
+        {"InspectProtocol", "RF_INSPECT_PROTOCOL_OFF", 1},
+        {"InspectProtocol", "RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE", 2},
         {"CodeSeverity", "RF_CODE_SEVERITY_ERROR", 0},
         {"CodeSeverity", "RF_CODE_SEVERITY_WARNING", 1},
         {"CodeSeverity", "RF_CODE_SEVERITY_INFO", 2},
@@ -5482,13 +5523,14 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"DocumentFlags", "uint"},
         {"FeatureFlags", "uint"},
         {"AppFlags", "uint"},
+        {"ToolFlags", "uint"},
         {"GridColumnFlags", "uint"},
         {"Atom", "uint"},
         {"TypeId", "uint"},
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 33554432u, 1u, 2u, 4u, 1u, 2u, 4u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 33554432u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -5544,9 +5586,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const FeatureFlags RF_FEATURE_HDR_BIT",
         "const FeatureFlags RF_FEATURE_DDS_BIT",
         "const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT",
-        "const AppFlags RF_APP_PROFILER_BIT",
-        "const AppFlags RF_APP_INSPECTOR_BIT",
         "const AppFlags RF_APP_HEADLESS_BIT",
+        "const ToolFlags RF_TOOL_PROFILER_BIT",
+        "const ToolFlags RF_TOOL_INSPECTOR_BIT",
+        "const ToolFlags RF_TOOL_EDITOR_BIT",
         "const GridColumnFlags RF_GRID_COLUMN_READ_ONLY_BIT",
         "const GridColumnFlags RF_GRID_COLUMN_NOT_SORTABLE_BIT",
         "const GridColumnFlags RF_GRID_COLUMN_THOUSANDS_BIT",
@@ -5613,6 +5656,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"FileDialogInfo", (int)sizeof(M_RfFileDialogInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFileDialogInfo>()},
         {"TreeEvent", (int)sizeof(M_RfTreeEvent), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTreeEvent>()},
         {"PropertyEvent", (int)sizeof(M_RfPropertyEvent), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyEvent>()},
+        {"ToolsInfo", (int)sizeof(M_RfToolsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfToolsInfo>()},
         {"CodePosition", (int)sizeof(M_RfCodePosition), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodePosition>()},
         {"CodeDiagnostic", (int)sizeof(M_RfCodeDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfCodeDiagnostic>()},
         {"CodeMarker", (int)sizeof(M_RfCodeMarker), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodeMarker>()},
@@ -5736,6 +5780,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"PropertyEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPropertyEvent>},
         {"PropertyEvent", asBEHAVE_CONSTRUCT, "void f(const PropertyEvent &in other)", valueCopy<M_RfPropertyEvent>},
         {"PropertyEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPropertyEvent>},
+        {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfToolsInfo>},
+        {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f(const ToolsInfo &in other)", valueCopy<M_RfToolsInfo>},
+        {"ToolsInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfToolsInfo>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodePosition>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f(uint line, uint column)", ctor_RfCodePosition_fields},
         {"CodeDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodeDiagnostic>},
@@ -6050,6 +6097,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"PropertyEvent", "Value value", asOFFSET(M_RfPropertyEvent, value)},
         {"PropertyEvent", "Value oldValue", asOFFSET(M_RfPropertyEvent, oldValue)},
         {"PropertyEvent", "string text", asOFFSET(M_RfPropertyEvent, text)},
+        {"ToolsInfo", "ToolFlags flags", asOFFSET(M_RfToolsInfo, flags)},
+        {"ToolsInfo", "InspectProtocol protocol", asOFFSET(M_RfToolsInfo, protocol)},
+        {"ToolsInfo", "string appName", asOFFSET(M_RfToolsInfo, appName)},
         {"CodePosition", "uint line", asOFFSET(M_RfCodePosition, line)},
         {"CodePosition", "uint column", asOFFSET(M_RfCodePosition, column)},
         {"CodeDiagnostic", "CodePosition start", asOFFSET(M_RfCodeDiagnostic, start)},
@@ -6176,6 +6226,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEvent", "AppEvent &opAssign(const AppEvent &in other)", valueAssign<M_RfAppEvent>, 0},
         {"FileDialogInfo", "FileDialogInfo &opAssign(const FileDialogInfo &in other)", valueAssign<M_RfFileDialogInfo>, 0},
         {"PropertyEvent", "PropertyEvent &opAssign(const PropertyEvent &in other)", valueAssign<M_RfPropertyEvent>, 0},
+        {"ToolsInfo", "ToolsInfo &opAssign(const ToolsInfo &in other)", valueAssign<M_RfToolsInfo>, 0},
         {"CodeDiagnostic", "CodeDiagnostic &opAssign(const CodeDiagnostic &in other)", valueAssign<M_RfCodeDiagnostic>, 0},
         {"CodeTextEdit", "CodeTextEdit &opAssign(const CodeTextEdit &in other)", valueAssign<M_RfCodeTextEdit>, 0},
         {"CodeEvent", "CodeEvent &opAssign(const CodeEvent &in other)", valueAssign<M_RfCodeEvent>, 0},
@@ -6392,6 +6443,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void openMenu(Node menu, float x, float y)", g_rfOpenContextMenu, RF_FEATURE_WIDGETS_BIT},
         {"Context", "Node showToast(const string &in text, ToastKind kind, uint timeoutMs, const string &in actionLabel, const string &in actionName)", g_rfShowToast, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dismissToast(Node toast)", g_rfDismissToast, RF_FEATURE_WIDGETS_BIT},
+        {"Context", "void installTools(const ToolsInfo &in info)", g_rfInstallTools, RF_FEATURE_TOOLS_BIT},
+        {"Context", "void installTools()", g_rfInstallTools_1, RF_FEATURE_TOOLS_BIT},
         {"Window", "WindowState getState()", g_rfGetWindowState, 0},
         {"Window", "void setTitle(const string &in title)", g_rfSetWindowTitle, 0},
         {"Window", "void setSize(uint width, uint height)", g_rfSetWindowSize, 0},
@@ -6747,6 +6800,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfPropertyEvent & value,
     M_RfPropertyEvent* m = new M_RfPropertyEvent();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfPropertyEvent*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfToolsInfo & value, Holder& holder) {
+    M_RfToolsInfo* m = new M_RfToolsInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfToolsInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

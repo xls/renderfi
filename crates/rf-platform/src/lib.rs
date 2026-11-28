@@ -79,7 +79,9 @@
 //! camera that turns as far as the hand moves, and for drags without an
 //! end. [`Event::PointerLockChanged`] tells when the system ends the lock.
 
+use std::cell::RefCell;
 use std::fmt;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 mod appearance;
@@ -602,6 +604,12 @@ pub enum Backend {
 
 /// The connection to the windowing system. Owned by one thread (the UI thread).
 pub struct Platform {
+    shared: Rc<RefCell<Shared>>,
+}
+
+/// The backend behind a [`Platform`] and the handles that
+/// [`Window::platform`] gives.
+struct Shared {
     backend: Box<dyn BackendImpl>,
     next_id: u64,
 }
@@ -611,6 +619,8 @@ pub struct Window {
     imp: Box<dyn WindowImpl>,
     /// The material asked for last (`set_material` does nothing for the same one).
     material_asked: Material,
+    /// The window system the window belongs to ([`Window::platform`]).
+    platform: Weak<RefCell<Shared>>,
 }
 
 /// Wakes the UI thread from any thread. Get one from [`Platform::waker`].
@@ -689,21 +699,30 @@ impl Platform {
     /// Connect to the best available backend (see module docs).
     pub fn new() -> Result<Platform, Error> {
         let _start = rf_trace::startup::span("platform (connect to the window system)");
-        Ok(Platform { backend: backend::select()?, next_id: 1 })
+        Ok(Platform::from_backend(backend::select()?))
     }
     /// A backend that creates invisible windows and only produces events you inject (tests).
     pub fn headless() -> Platform {
-        Platform { backend: Box::new(backend::headless::HeadlessBackend::new()), next_id: 1 }
+        Platform::from_backend(Box::new(backend::headless::HeadlessBackend::new()))
+    }
+    fn from_backend(backend: Box<dyn BackendImpl>) -> Platform {
+        Platform { shared: Rc::new(RefCell::new(Shared { backend, next_id: 1 })) }
+    }
+    /// The backend, for one call. A call from inside `wait_events` (an
+    /// app handler) cannot have it: that is a bug of the caller.
+    fn imp(&self) -> std::cell::RefMut<'_, Box<dyn BackendImpl>> {
+        std::cell::RefMut::map(self.shared.borrow_mut(), |s| &mut s.backend)
     }
     pub fn backend(&self) -> Backend {
-        self.backend.kind()
+        self.imp().kind()
     }
     pub fn create_window(&mut self, desc: &WindowDesc) -> Result<Window, Error> {
         let _start = rf_trace::startup::span("window");
-        let id = WindowId(self.next_id);
-        let imp = self.backend.create_window(id, desc)?;
-        self.next_id += 1;
-        Ok(Window { imp, material_asked: desc.material })
+        let mut shared = self.shared.borrow_mut();
+        let id = WindowId(shared.next_id);
+        let imp = shared.backend.create_window(id, desc)?;
+        shared.next_id += 1;
+        Ok(Window { imp, material_asked: desc.material, platform: Rc::downgrade(&self.shared) })
     }
     /// Wait up to `timeout` (None = forever) for events, then return all pending
     /// events. Returns immediately when events are already queued.
@@ -712,7 +731,7 @@ impl Platform {
     /// The headless backend never blocks forever: with `None` and nothing
     /// queued it returns at once, unless a [`Waker`] exists that could wake it.
     pub fn wait_events(&mut self, timeout: Option<std::time::Duration>) -> Vec<Event> {
-        self.backend.wait_events(timeout)
+        self.imp().wait_events(timeout)
     }
     /// Headless only: queue an event as if the system produced it.
     ///
@@ -724,31 +743,31 @@ impl Platform {
     /// adds the `PointerLockChanged` event). Real backends accept the
     /// call too and return the event from the next `wait_events`.
     pub fn inject(&mut self, event: Event) {
-        self.backend.inject(event);
+        self.imp().inject(event);
     }
     /// Headless only: the user changed the desktop settings. Real
     /// backends ignore the call.
     pub fn inject_appearance(&mut self, appearance: Appearance) {
-        self.backend.inject_appearance(appearance);
+        self.imp().inject_appearance(appearance);
     }
     /// Headless only: the pretend OS has these materials
     /// ([`Window::set_material`] gives the closest one, as a real window
     /// system does). Real backends ignore the call.
     pub fn inject_materials(&mut self, has: &[Material]) {
-        self.backend.inject_materials(has);
+        self.imp().inject_materials(has);
     }
     /// Headless only: `window` is now on a screen with this stripe layout
     /// ([`Window::subpixel`]), as if the user moved it to another monitor.
     /// The window gets a `RedrawRequested`. Real backends ignore the call.
     pub fn inject_subpixel(&mut self, window: WindowId, subpixel: Subpixel) {
-        self.backend.inject_subpixel(window, subpixel);
+        self.imp().inject_subpixel(window, subpixel);
     }
     /// Headless only: the user drops `data` on `window` at (x, y). Queues
     /// `Event::Drop` with the item of the format the window accepted (see
     /// [`Window::accept_drop`]), or `DragLeave` when it refused. Real
     /// backends queue a `Drop` with the first item.
     pub fn inject_drop(&mut self, window: WindowId, x: f32, y: f32, data: &MimeData) {
-        self.backend.inject_drop(window, x, y, data);
+        self.imp().inject_drop(window, x, y, data);
     }
     /// The system's look: dark mode, accent colour, reduced motion, high
     /// contrast. Cheap (the backend keeps it up to date). When the user
@@ -758,7 +777,7 @@ impl Platform {
     /// `RF_COLOR_SCHEME=dark` or `light` overrides the system's dark mode
     /// (for trying a look).
     pub fn appearance(&self) -> Appearance {
-        appearance::with_env(self.backend.appearance())
+        appearance::with_env(self.imp().appearance())
     }
     /// Gives `handler` what the OS asks of the app as a whole
     /// ([`AppEvent`]). It is called on the UI thread, from inside
@@ -767,7 +786,7 @@ impl Platform {
     /// `rf_app::wake_services` connects it to `rf-services`. Backends
     /// without such requests drop the handler.
     pub fn set_app_handler(&self, handler: impl Fn(AppEvent) + 'static) {
-        self.backend.set_app_handler(Box::new(handler));
+        self.imp().set_app_handler(Box::new(handler));
     }
     /// Headless only: frames follow a virtual clock from now on, with one
     /// display frame every `interval`. The clock starts at zero and only
@@ -775,17 +794,17 @@ impl Platform {
     /// display's frames happen. Frame times have
     /// [`FrameSource::Virtual`]. Real backends ignore the call.
     pub fn set_virtual_clock(&mut self, interval: std::time::Duration) {
-        self.backend.set_virtual_clock(interval);
+        self.imp().set_virtual_clock(interval);
     }
     /// Headless only: move the virtual clock forward by `by`. Windows that
     /// wait for a frame ([`Window::request_frame`]) get one
     /// [`Event::Frame`] when a display frame passed, however many passed.
     pub fn advance_clock(&mut self, by: std::time::Duration) {
-        self.backend.advance_clock(by);
+        self.imp().advance_clock(by);
     }
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {
-        Waker { imp: self.backend.waker() }
+        Waker { imp: self.imp().waker() }
     }
     /// Headless only: a handle that moves the virtual clock
     /// ([`Platform::set_virtual_clock`]) from another thread, like a real
@@ -795,11 +814,19 @@ impl Platform {
     /// event. Tests use it to check that frames follow the display, not
     /// the mouse. `None` on real backends.
     pub fn display_ticker(&self) -> Option<DisplayTicker> {
-        self.backend.display_ticker().map(|imp| DisplayTicker { imp })
+        self.imp().display_ticker().map(|imp| DisplayTicker { imp })
     }
 }
 
 impl Window {
+    /// Another handle to the window system this window belongs to, for
+    /// code that has the window but not the [`Platform`] (rf-app's
+    /// add-ins open windows of their own through it, and give the app
+    /// input as events). `None` once the platform is dropped. Do not call
+    /// it from inside [`Platform::wait_events`] (an app handler).
+    pub fn platform(&self) -> Option<Platform> {
+        self.platform.upgrade().map(|shared| Platform { shared })
+    }
     pub fn id(&self) -> WindowId {
         self.imp.id()
     }
