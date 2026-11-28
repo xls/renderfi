@@ -234,11 +234,11 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        let env = std::env::var("RF_PROFILE").unwrap_or_default();
+        let env = rf_util::env::choice("RF_PROFILE").unwrap_or_default();
         Options {
             hotkey: Some(Hotkey::ctrl_shift('p')),
             keep_seconds: 10.0,
-            background: matches!(&*env, "1" | "open" | "window" | "panel"),
+            background: matches!(env, "1" | "open" | "window" | "panel"),
             path: "capture.rftrace".into(),
             open_at_start: matches!(&*env, "open" | "window" | "panel"),
             mode: Mode::from_env_value(&env),

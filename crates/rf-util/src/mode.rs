@@ -58,7 +58,7 @@ impl Mode {
     /// profile counts: debug with `cargo build`, release with `--release`.
     pub fn from_env(debug_assertions: bool) -> Mode {
         let build = if debug_assertions { Mode::Debug } else { Mode::Release };
-        std::env::var("RF_MODE").ok().and_then(|v| Mode::parse(&v)).unwrap_or(build)
+        crate::env::parsed("RF_MODE", Mode::parse).unwrap_or(build)
     }
 }
 

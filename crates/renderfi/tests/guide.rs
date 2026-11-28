@@ -206,7 +206,7 @@ fn guide_dir() -> PathBuf {
 }
 
 fn sync_mode() -> bool {
-    std::env::var("RF_GUIDE_SYNC").is_ok()
+    rf_util::env::on("RF_GUIDE_SYNC")
 }
 
 /// The guide files, sorted: (file name, text).

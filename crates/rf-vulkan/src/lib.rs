@@ -180,7 +180,7 @@ unsafe impl Send for VulkanRenderer {}
 impl VulkanRenderer {
     /// Load Vulkan and make a device. Needs no window.
     pub fn new(options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
-        let validation = options.validation.unwrap_or_else(|| std::env::var("RF_VULKAN_VALIDATION").is_ok_and(|v| v == "1"));
+        let validation = options.validation.unwrap_or_else(|| rf_util::env::on("RF_VULKAN_VALIDATION"));
         let gpu = {
             let _start = rf_trace::startup::span("vulkan: load, instance, device");
             Arc::new(Gpu::new(validation, options.lcd_text.unwrap_or(true))?)

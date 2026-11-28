@@ -479,6 +479,7 @@ impl Ui {
         match e {
             Error::UnknownProperty { nearest: Some(n), .. } => format!("unknown attribute '{name}'; did you mean '{n}'?"),
             Error::UnknownProperty { .. } => format!("unknown attribute '{name}'"),
+            Error::TypeMismatch { expected, got, .. } => format!("attribute '{name}': expected a {expected} value, got {got}"),
             other => format!("attribute '{name}': {other}"),
         }
     }

@@ -327,12 +327,12 @@ impl Bridge {
     /// rf-platform: `Waker::wake`). Without the `bridge` feature this is
     /// [`Bridge::off`].
     pub fn start(options: Options, wake: impl Fn() + Send + Sync + 'static) -> Bridge {
-        let off = match std::env::var("RF_ACCESSIBILITY").as_deref() {
-            Ok("0") => true,
-            Ok("1") => false,
-            _ => std::env::var("NO_AT_BRIDGE").as_deref() == Ok("1"),
+        let asked = rf_util::env::flag("RF_ACCESSIBILITY");
+        let off = match asked {
+            Some(on) => !on,
+            None => std::env::var("NO_AT_BRIDGE").as_deref() == Ok("1"),
         };
-        let force = options.force || std::env::var("RF_ACCESSIBILITY").as_deref() == Ok("1");
+        let force = options.force || asked == Some(true);
         let mut b = Bridge::with_wake(Arc::new(wake), &options);
         // (without the `bridge` feature the OS code is left out)
         if cfg!(feature = "bridge") && !off {

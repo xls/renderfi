@@ -227,5 +227,5 @@ Known limits, most important first. None of them lets a document run code, leave
 It runs 400 documents in the normal test run. A long run:
 
 ```text
-RF_FUZZ_ITERS=200000 RF_FUZZ_SEED=1 cargo test --release -p renderfi --test fuzz_documents -- --nocapture
+RF_CASES=200000 RF_SEED=1 cargo test --release -p renderfi --test fuzz_documents -- --nocapture
 ```

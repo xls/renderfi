@@ -13,6 +13,7 @@ pub fn main() {
     stylesheet_errors_change_nothing();
     typing_after_clearing_a_field();
     unknown_names_in_code();
+    environment_variables();
 }
 
 // region: trouble-row-key
@@ -101,10 +102,25 @@ pub fn typing_after_clearing_a_field() {
 /// In code, a wrong type or property name is an `Err`, never a silent no-op.
 pub fn unknown_names_in_code() {
     let mut ui = Ui::new();
-    assert_eq!(ui.add(None, "div", "").unwrap_err().to_string(), "unknown type");
+    assert!(ui.add(None, "div", "").unwrap_err().to_string().starts_with("unknown type 'div'"));
     let node = ui.add(None, "box", "").unwrap();
-    assert_eq!(ui.set(node, "colour", "red").unwrap_err().to_string(), "the node's type has no such property");
-    assert_eq!(ui.set(node, "flex-direction", "diagonal").unwrap_err().to_string(), "expected a enum value, got string");
+    assert_eq!(ui.set(node, "colour", "red").unwrap_err().to_string(), "type 'box' has no property 'colour'; did you mean 'color'?");
+    assert_eq!(ui.set(node, "flex-direction", "diagonal").unwrap_err().to_string(), "property 'flex-direction' takes a enum value, got string");
     assert_eq!(ui.set_style(node, "width").unwrap_err().to_string(), "invalid argument: expected `name: value`");
 }
 // endregion
+
+/// The API side of the environment variables (docs/guide/environment.md).
+pub fn environment_variables() {
+    // region: env-api
+    // the API twin of a variable with no setting of its own
+    rf_util::env::set("RF_MAX_FPS", Some("30"));
+    assert_eq!(rf_util::env::number::<u32>("RF_MAX_FPS"), Some(30));
+    rf_util::env::set("RF_MAX_FPS", None);
+
+    // an app reads its own variables with the same parser
+    let verbose: bool = rf_util::env::on("MYAPP_VERBOSE");
+    let size: Option<f32> = rf_util::env::number("MYAPP_FONT_SIZE");
+    // endregion
+    assert!(!verbose && size.is_none());
+}

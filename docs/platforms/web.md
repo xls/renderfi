@@ -175,7 +175,7 @@ Three more things differ from native code:
   builds of the apps: they use threads, sockets and files.
 - **The C API** is not built for the web. `rfRun` already has the shape
   the web needs (the app gives a frame function).
-- **Environment variables** (`RF_DEMO`, `RF_SKIN`, ...) do not exist in a
+- **Environment variables** (`SHOWCASE_DEMO`, `RF_SKIN`, ...) do not exist in a
   browser: the defaults apply.
 
 ## Screen readers

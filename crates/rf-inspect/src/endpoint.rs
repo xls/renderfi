@@ -40,8 +40,8 @@ pub struct Endpoint {
 /// temp directory (on Windows `%LOCALAPPDATA%\renderfi\inspect`).
 pub fn dir() -> PathBuf {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(d) = var("RF_INSPECT_DIR") {
-        return d;
+    if let Some(d) = rf_util::env::text("RF_INSPECT_DIR") {
+        return d.into();
     }
     if cfg!(windows) {
         if let Some(d) = var("LOCALAPPDATA") {

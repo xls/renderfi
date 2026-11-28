@@ -43,7 +43,7 @@ pub fn on() -> bool {
 
 #[cold]
 fn init() -> bool {
-    let on = std::env::var_os("RF_STARTUP_TRACE").is_some_and(|v| v != "0" && !v.is_empty());
+    let on = rf_util::env::on("RF_STARTUP_TRACE");
     if on {
         START.get_or_init(Instant::now);
     }

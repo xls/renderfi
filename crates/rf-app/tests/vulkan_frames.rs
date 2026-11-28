@@ -28,8 +28,8 @@ const SHEET: &str = "
 fn run(options: AppOptions, run_for: Duration) -> Option<(u64, u64)> {
     // the layer, with synchronization validation (before the instance is made)
     // SAFETY: tests of this file run one at a time (see the file text).
+    rf_util::env::set("RF_VULKAN_VALIDATION", Some("1"));
     unsafe {
-        std::env::set_var("RF_VULKAN_VALIDATION", "1");
         std::env::set_var("VK_LAYER_VALIDATE_SYNC", "1");
     }
     let Ok(mut platform) = pf::Platform::new() else {

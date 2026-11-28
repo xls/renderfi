@@ -724,7 +724,7 @@ pub fn mixer_parts() -> Vec<String> {
 
 Its actions have event `"emit"` and a text payload: `graph.select`, `graph.move` (`noise 70 80`), `graph.connect` and `graph.disconnect` (`noise.value -> mix.b`), `graph.delete`, `graph.view`. From code: `nodegraph::set_graph(ui, node, graph)` and `nodegraph::graph(ui, node)`. Colors come from the CSS variables `--graph-bg`, `--graph-grid`, `--graph-node`, `--graph-header`, `--graph-text`, `--graph-wire` and `--accent`.
 
-See it: `cargo run --release -p rf-widgets --example nodegraph` (PNGs) and `cargo run --release -p nodegraph` (a window; `RF_NODES=2000` for a large graph).
+See it: `cargo run --release -p rf-widgets --example nodegraph` (PNGs) and `cargo run --release -p nodegraph` (a window; `NODEGRAPH_NODES=2000` for a large graph).
 
 ## C and C++
 

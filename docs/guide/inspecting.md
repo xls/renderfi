@@ -61,9 +61,9 @@ See [security.md](../security.md).
 |---|---|
 | the tools with no code | `RF_TOOLS=1 ./app` (or `RF_MODE=debug`) |
 | the protocol in a release build | `RF_INSPECT=1 ./app`, and `Protocol::LocalOnlyInRelease` in the app |
-| never, also in a debug build | `RF_INSPECT=0` (the protocol), `RF_INSPECTOR=0` (the panel), `RF_TOOLS=0` (no tools by themselves) |
-| the panel open at the start | `RF_INSPECTOR=open` (over the window), `RF_INSPECTOR=window` (its own window) |
-| TCP instead of a Unix socket | `RF_INSPECT=tcp` |
+| never, also in a debug build | `RF_INSPECT=0` (the protocol and the panel), `RF_INSPECT=no-panel` (the protocol without the panel), `RF_TOOLS=0` (no tools by themselves) |
+| the panel open at the start | `RF_INSPECT=open` (over the window), `RF_INSPECT=window` (its own window) |
+| TCP instead of a Unix socket | `RF_INSPECT=tcp` (the value is a list: `RF_INSPECT=window,tcp`) |
 
 ### Add-ins of your own
 

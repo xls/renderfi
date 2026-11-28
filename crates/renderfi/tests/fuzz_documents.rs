@@ -11,7 +11,7 @@
 //! - the app around it keeps its own styles.
 //!
 //! The run is the same every time. A longer one:
-//! `RF_FUZZ_ITERS=200000 RF_FUZZ_SEED=7 cargo test --release -p renderfi --test fuzz_documents -- --nocapture`
+//! `RF_CASES=200000 RF_SEED=7 cargo test --release -p renderfi --test fuzz_documents -- --nocapture`
 
 use renderfi::{AssetSource, DocumentLimits, DocumentPolicy, DocumentSource, Input, Modifiers, NodeId, OriginPolicy, PayloadKind, PointerButton, Ui};
 use std::borrow::Cow;
@@ -544,8 +544,8 @@ fn run(seed: u64, baseline: &[u32]) -> (bool, usize) {
 
 #[test]
 fn random_documents_stay_in_the_sandbox() {
-    let iters: u64 = std::env::var("RF_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
-    let first: u64 = std::env::var("RF_FUZZ_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let iters: u64 = rf_util::env::number("RF_CASES").unwrap_or(400);
+    let first: u64 = rf_util::env::number("RF_SEED").unwrap_or(1);
     let baseline = {
         let (mut ui, _, _) = app(0);
         picture(&mut ui)
@@ -568,7 +568,7 @@ fn random_documents_stay_in_the_sandbox() {
 /// The parsers alone, with plain random bytes and damaged text: no panic.
 #[test]
 fn random_text_does_not_crash_the_parsers() {
-    let iters: u64 = std::env::var("RF_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
+    let iters: u64 = rf_util::env::number("RF_CASES").unwrap_or(400);
     for seed in 1..=iters * 5 {
         let mut r = Rng::new(seed ^ 0xabcdef);
         let mut text = String::new();

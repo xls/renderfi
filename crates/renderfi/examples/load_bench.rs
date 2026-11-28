@@ -550,9 +550,9 @@ fn scroll_case(nodes: usize, frames: usize) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let wanted = |name: &str| args.is_empty() || args.iter().any(|a| a == name);
-    let nodes: usize = std::env::var("RF_LOAD_NODES").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
-    let reps: usize = std::env::var("RF_LOAD_REPS").ok().and_then(|v| v.parse().ok()).unwrap_or(9);
-    rf_trace::set_enabled(std::env::var_os("RF_LOAD_TRACE").is_some());
+    let nodes: usize = rf_util::env::number("RF_LOAD_NODES").unwrap_or(2000);
+    let reps: usize = rf_util::env::number("RF_LOAD_REPS").unwrap_or(9);
+    rf_trace::set_enabled(rf_util::env::on("RF_LOAD_TRACE"));
     if wanted("form") {
         let src = form_markup(nodes);
         view_case(&format!("form from markup ({} KB of markup)", src.len() / 1024), reps, &|app, run| markup_view(app, run, &src));

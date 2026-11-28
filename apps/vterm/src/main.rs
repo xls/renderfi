@@ -19,9 +19,9 @@
 //!   text to type it.
 //! - `--install-terminfo` installs the `rf-term` terminfo entry into
 //!   `~/.terminfo`; the shell then gets `TERM=rf-term`.
-//! - Settings: `RF_TERM_WORD_CHARS`, `RF_TERM_OPEN_LINKS=0`,
-//!   `RF_TERM_CLIPBOARD_READ=1` (programs may read the clipboard with OSC
-//!   52; off by default), `RF_TERM_CLIPBOARD_WRITE=0`.
+//! - Settings: `VTERM_WORD_CHARS`, `VTERM_OPEN_LINKS=0`,
+//!   `VTERM_CLIPBOARD_READ=1` (programs may read the clipboard with OSC
+//!   52; off by default), `VTERM_CLIPBOARD_WRITE=0`.
 //! - `RF_RENDERER=cpu` uses the CPU renderer; `RF_AUTOCLOSE_MS=n` closes
 //!   the window after n ms; `RF_VERBOSE=1` prints frame times.
 //!
@@ -70,7 +70,7 @@ fn main() {
     // typed text goes to the shell, so input methods (CJK) are always on;
     // the text being composed is shown at the cursor, commits come as Event::Text
     window.set_ime_allowed(true);
-    let verbose = std::env::var("RF_VERBOSE").is_ok();
+    let verbose = rf_util::env::on("RF_VERBOSE");
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
     // screen readers (Orca): off until one runs; they read the rows as text
     let mut access = rf_app::accessibility(&platform, &desc.title);
@@ -150,7 +150,7 @@ fn main() {
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
     // the render thread and the present mode, as the environment asks
-    renderer = renderer.with_options(&platform, ui.render_threads(), &rf_app::AppOptions::default());
+    renderer = renderer.with_options(&platform, ui.render_threads(), &rf_app::AppOptions::from_env());
     // frames follow the display; the program's output between two frames
     // is fed at once and shown in one frame
     let mut clock = rf_app::FrameClock::new();

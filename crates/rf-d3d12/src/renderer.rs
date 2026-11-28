@@ -129,7 +129,7 @@ unsafe impl Send for D3d12Renderer {}
 impl D3d12Renderer {
     /// Load Direct3D 12 and make a device. Needs no window.
     pub fn new(options: &D3d12Options) -> Result<D3d12Renderer, Error> {
-        let debug = options.debug.unwrap_or_else(|| std::env::var("RF_D3D12_DEBUG").is_ok_and(|v| v == "1"));
+        let debug = options.debug.unwrap_or_else(|| rf_util::env::on("RF_D3D12_DEBUG"));
         Self::with_gpu(Arc::new(Gpu::new(debug)?), options)
     }
 

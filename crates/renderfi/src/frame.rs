@@ -2713,7 +2713,7 @@ impl FrameState {
     /// one piece, with nothing kept from the frame before: for measuring,
     /// and for telling whether a wrong picture comes from a kept piece.
     pub(crate) fn new() -> FrameState {
-        let mut frame = FrameState { flat: std::env::var_os("RF_PAINT_FLAT").is_some_and(|v| v != "0"), ..Default::default() };
+        let mut frame = FrameState { flat: rf_util::env::on("RF_PAINT_FLAT"), ..Default::default() };
         if frame.flat {
             // nothing is kept: no need to note what changed
             frame.kept.drop_all();

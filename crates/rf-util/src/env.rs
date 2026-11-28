@@ -1,0 +1,497 @@
+//! The `RF_*` environment variables: one table and one parser.
+//!
+//! Every variable that renderfi code reads is in [`VARS`], with its kind,
+//! its default, the API it mirrors and one line of text. The guide page
+//! `docs/guide/environment.md` is made from the table (a test keeps the
+//! two the same). Code reads a variable only through the functions
+//! here, so every variable is parsed in the same way:
+//!
+//! - [`flag`]: `1`, `true`, `yes`, `on` are on. `0`, `false`, `no`, `off`
+//!   and an empty value are off.
+//! - [`number`]: a number.
+//! - [`list`]: words with commas or spaces between them.
+//! - [`parsed`]: one word of a set, read by the caller's own parser.
+//! - [`text`]: any text (a path, a name).
+//!
+//! A value that does not fit gives one warning on stderr. The warning
+//! names the variable, the value and what is allowed. The variable then
+//! counts as not set.
+//!
+//! # The API wins
+//!
+//! A variable is the default of a setting, for trying something with no
+//! code change. Each one mirrors an API ([`Var::api`]), and what the
+//! app sets through the API wins. [`set`] is the API for the variables
+//! with no setting of their own: it gives a variable a value for this
+//! process, with no change of the real environment (which is not safe
+//! to change while threads run).
+//!
+//! ```
+//! use rf_util::env;
+//! env::set("RF_MAX_FPS", Some("30"));
+//! assert_eq!(env::number::<u32>("RF_MAX_FPS"), Some(30));
+//! env::set("RF_MAX_FPS", None);
+//! ```
+
+use std::str::FromStr;
+use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// What kind of value a variable takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// On or off ([`flag`]).
+    Flag,
+    /// A number ([`number`]).
+    Number,
+    /// Any text.
+    Text,
+    /// A file or a folder.
+    Path,
+    /// One of these words.
+    Choice(&'static [&'static str]),
+    /// Some of these words, with commas between them ([`list`]).
+    List(&'static [&'static str]),
+}
+
+impl Kind {
+    /// What a value may be, for the guide and for warnings: `0 or 1`,
+    /// `a number`, `dark or light`.
+    pub fn allowed(&self) -> String {
+        match self {
+            Kind::Flag => "1 (on) or 0 (off)".into(),
+            Kind::Number => "a number".into(),
+            Kind::Text => "text".into(),
+            Kind::Path => "a path".into(),
+            Kind::Choice(words) => words.join(", "),
+            Kind::List(words) => format!("a list of: {}", words.join(", ")),
+        }
+    }
+}
+
+/// Who reads a variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// The library, in every app.
+    Library,
+    /// The developer tools: the inspector, the profiler, logs.
+    Tools,
+    /// One platform or one renderer.
+    Backend,
+    /// The example apps of this repository (not the library).
+    Apps,
+    /// Tests, benchmarks and examples. No effect on an app's users.
+    Tests,
+    /// The build.
+    Build,
+}
+
+impl Scope {
+    pub const ALL: [Scope; 6] = [Scope::Library, Scope::Tools, Scope::Backend, Scope::Apps, Scope::Tests, Scope::Build];
+
+    /// The heading of the scope in the guide.
+    pub fn title(self) -> &'static str {
+        match self {
+            Scope::Library => "The library",
+            Scope::Tools => "Developer tools and logs",
+            Scope::Backend => "Platforms and renderers",
+            Scope::Apps => "The example apps",
+            Scope::Tests => "Tests, benchmarks and examples",
+            Scope::Build => "The build",
+        }
+    }
+}
+
+/// One environment variable.
+#[derive(Clone, Copy, Debug)]
+pub struct Var {
+    pub name: &'static str,
+    pub kind: Kind,
+    /// What holds when the variable is not set.
+    pub default: &'static str,
+    /// The API that does the same from code. It wins over the variable.
+    pub api: &'static str,
+    pub doc: &'static str,
+    pub scope: Scope,
+}
+
+const fn var(scope: Scope, name: &'static str, kind: Kind, default: &'static str, api: &'static str, doc: &'static str) -> Var {
+    Var { name, kind, default, api, doc, scope }
+}
+
+/// The API of the variables with no setting of their own.
+const SET: &str = "`rf_util::env::set`";
+
+use Kind::{Choice, Flag, List, Number, Path, Text};
+use Scope::{Apps, Backend, Build, Library, Tests, Tools};
+
+/// Every `RF_*` variable, sorted by scope and then by name.
+pub const VARS: &[Var] = &[
+    // ---- the library
+    var(Library, "RF_ACCESSIBILITY", Flag, "on when a screen reader asks", "`rf_access::Options::force`", "`0` keeps the bridge to screen readers off. `1` starts it at once, also when no screen reader runs."),
+    var(Library, "RF_ASSETS_DIR", Path, "not set", "`Ui::set_assets`", "A folder that asset files come from first, with hot reload. The shipped assets come after it. For editing an app's files while it runs."),
+    var(Library, "RF_COLOR_SCHEME", Choice(&["dark", "light"]), "the system's", "`Ui::set_preferred_color_scheme`", "The color scheme, whatever the system says: `@media (prefers-color-scheme)` follows it, and so do the example apps' skins."),
+    var(Library, "RF_CPU_CACHE_MB", Number, "96", SET, "The most megabytes of clip masks that the CPU renderer keeps from one frame for the next."),
+    var(Library, "RF_CPU_THREADS", Number, "one per CPU core", "`Renderer::with_options` (`cpu_threads`)", "The threads of the CPU renderer when the app asks for the default. `1` renders on the calling thread."),
+    var(Library, "RF_FRAME_CLOCK", Choice(&["timer", "early", "off"]), "the display's frame events", SET, "`timer`: a timer at the refresh rate in place of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing."),
+    var(Library, "RF_MAX_FPS", Number, "the display's rate", SET, "The most frames per second the frame clock asks for (1 to 1000)."),
+    var(Library, "RF_MODE", Choice(&["release", "debug", "editor"]), "debug in a debug build, else release", "`Ui::set_mode`", "The mode the UI starts in. Debug mode turns the developer tools on."),
+    var(Library, "RF_PLATFORM", Choice(&["auto", "headless", "wayland", "x11", "macos", "windows", "ios", "web"]), "auto", "`Platform::headless`, `rf_app::run_on`", "The window system to use. `headless` opens no window: for tests and servers."),
+    var(Library, "RF_PRESENT_MODE", Choice(&["low-latency", "vsync", "immediate"]), "low-latency", "`AppOptions::present_mode`", "How frames go to the display."),
+    var(Library, "RF_RENDERER", Choice(&["vulkan", "metal", "d3d12", "webgpu", "cpu"]), "the best one that works", "`Renderer::cpu`, `Renderer::new`", "The renderer of a window. `cpu` needs no GPU."),
+    var(Library, "RF_RENDER_THREAD", Flag, "0", "`AppOptions::render_thread`", "Record and present on a render thread."),
+    var(Library, "RF_SCALE", Number, "the screen's", "`Ui::update` with the scale of your choice", "The scale factor of windows on X11 (1, 1.5, 2)."),
+    var(Library, "RF_SCROLLBAR_JUMP", Flag, "the system's", "`Platform::inject_appearance`", "A click on a scroll bar track jumps to that place (`1`) or pages (`0`)."),
+    var(Library, "RF_SUBPIXEL", Choice(&["unknown", "none", "rgb", "bgr", "vrgb", "vbgr"]), "the screen's", "`Ui::set_subpixel_order`", "The order of the color stripes of the screen, for LCD text. `none` gives gray text."),
+    // ---- developer tools and logs
+    var(Tools, "RF_AUDIO_LOG", Flag, "0", SET, "rf-audio prints what its devices and streams do."),
+    var(Tools, "RF_INSPECT", List(&["0", "1", "tcp", "open", "window", "panel", "no-panel"]), "on in debug and editor mode", "`rf_app::tools::Tools`, `rf_inspector::Options`", "The inspector and the inspection protocol. `0`: both off. `1`: both on, also in a release build that allows it. `tcp`: the protocol listens on TCP, not on a Unix socket. `open`: the panel is open at the start. `window` or `panel`: open, in its own window or in a panel of the app. `no-panel`: the protocol without the panel."),
+    var(Tools, "RF_INSPECT_DIR", Path, "`$XDG_RUNTIME_DIR/renderfi-inspect`", "`rf_inspect::ServerOptions::dir`", "The folder where apps that can be inspected write their endpoint files."),
+    var(Tools, "RF_MEMORY_LOG", Number, "off", "`Ui::set_memory_log`", "Print the memory use every so many seconds (`1` means every 5 seconds)."),
+    var(Tools, "RF_PAINT_FLAT", Flag, "0", SET, "Build every display list in one piece, with no kept pieces. It tells whether a wrong picture comes from a kept piece."),
+    var(Tools, "RF_PLATFORM_LOG", Flag, "0", SET, "rf-platform prints what the window system says."),
+    var(Tools, "RF_PROFILE", Choice(&["0", "1", "open", "window", "panel"]), "0", "`rf_profiler::Options::background`", "The profiler records from the start. `open`, `window` and `panel` also show it."),
+    var(Tools, "RF_RENDER_LOG", Flag, "0", SET, "The renderers print what they choose: the device, the swapchain, the present mode."),
+    var(Tools, "RF_SHOW_DAMAGE", Flag, "0", SET, "The CPU renderer tints what it drew again in each frame."),
+    var(Tools, "RF_SHOW_FPS", Flag, "0", SET, "Print the frames per second of each window once a second."),
+    var(Tools, "RF_STARTUP_TRACE", Flag, "0", "`rf_trace::startup`", "Print where the time from the start of `main` to the first frame went."),
+    var(Tools, "RF_TOOLS", Flag, "on with `RF_MODE=debug` or `editor`", "`rf_app::tools::install`", "`1` puts the developer tools into every app window with no code. `0` keeps them out."),
+    var(Tools, "RF_TRACE_CLOCK", Choice(&["tsc", "instant"]), "tsc where the CPU has a steady one", SET, "The clock of trace records. `instant` uses the system clock."),
+    // ---- platforms and renderers
+    var(Backend, "RF_D3D12_DEBUG", Flag, "0", "`D3d12Options::debug`", "Direct3D 12: turn the debug layer on."),
+    var(Backend, "RF_D3D12_SHADER_CACHE", Flag, "1", SET, "Direct3D 12: `0` does not keep compiled shaders on disk."),
+    var(Backend, "RF_D3D12_WARP", Flag, "0", SET, "Direct3D 12: use the software device (WARP)."),
+    var(Backend, "RF_METAL_FAST_MATH", Flag, "1", SET, "Metal: `0` compiles the shaders without fast math."),
+    var(Backend, "RF_VULKAN_ALL_DRIVERS", Flag, "0", SET, "Vulkan: load every installed driver, also the ones for GPUs that are not in the machine."),
+    var(Backend, "RF_VULKAN_VALIDATION", Flag, "0", "`VulkanOptions::validation`", "Vulkan: turn the validation layers on."),
+    var(Backend, "RF_WIN32_FIBERS", Flag, "1", SET, "Windows: `0` runs the message loop on the app's stack. The app then does not draw during a resize."),
+    // ---- the example apps
+    var(Apps, "RF_SKIN", Choice(&["default", "harbor", "mono", "slate", "platform"]), "default", "`rf_widgets::skin::set`", "The showcase and the skins app: the widget skin."),
+    var(Apps, "RF_SKIN_FILE", Path, "not set", "`rf_widgets::skin::set_file`", "The skins app: a skin from a CSS file. The file loads again when it changes."),
+    var(Apps, "RF_SYSTEM_FONTS", Flag, "1 in the showcase, 0 in the skins app", "`Ui::enable_system_fonts`", "The showcase and the skins app: use the fonts of the system too (color emoji, other scripts)."),
+    var(Apps, "RF_VERBOSE", Flag, "0", "none", "The modeler, the node graph and the terminal print what they do (the renderer, frame times)."),
+    // ---- tests, benchmarks and examples
+    var(Tests, "RF_AUTOCLOSE_MS", Number, "not set", "`rf_app::auto_close`", "Close the app after this many milliseconds. For checking a window with no person there. `rf_app::run` and `rfRun` read it."),
+    var(Tests, "RF_BENCH_FULL", Flag, "0", "none", "The CPU benchmark runs every scene at every size."),
+    var(Tests, "RF_BLESS", Flag, "0", "none", "Tests write their golden files new and do not compare. Look at the difference before you commit."),
+    var(Tests, "RF_CASES", Number, "set by each test", "none", "How many random cases the random tests run."),
+    var(Tests, "RF_DUMP", Flag, "0", "none", "The modeler example of renderfi prints its node tree."),
+    var(Tests, "RF_GPU_KEEP", Flag, "0", "none", "The GPU tests keep their pictures, also when they pass."),
+    var(Tests, "RF_GUIDE_SYNC", Flag, "0", "none", "The guide tests write the code blocks of the guide pages new from the examples (and this page's tables from the variable table)."),
+    var(Tests, "RF_LATENCY_MS", Number, "3000", "none", "The latency benchmark of rf-app: how long it runs."),
+    var(Tests, "RF_LATENCY_SCENE", Text, "anim", "none", "The latency benchmark of rf-app: the scene."),
+    var(Tests, "RF_LOAD_NODES", Number, "2000", "none", "The load benchmark of renderfi: how many nodes."),
+    var(Tests, "RF_LOAD_REPS", Number, "9", "none", "The load benchmark of renderfi: how many runs."),
+    var(Tests, "RF_LOAD_TRACE", Flag, "0", "none", "The load benchmark of renderfi records a trace."),
+    var(Tests, "RF_POINTER_LOCK", Flag, "0", "none", "The window example of rf-platform locks the pointer."),
+    var(Tests, "RF_RECORD", Path, "not set", "`rf_testkit::Recorder`", "rf-testkit writes the steps of a test to this file."),
+    var(Tests, "RF_SEED", Number, "set by each test", "none", "The seed of the random tests. A failing test prints the seed to run again."),
+    var(Tests, "RF_TREE_PNG", Flag, "0", "none", "The tree picture tests of rf-widgets write their pictures as PNG files."),
+    // ---- the build
+    var(Build, "RF_BUILD_VERBOSE", Flag, "0", "none", "The build script of fatmap-sys prints the compiler commands."),
+    var(Build, "RF_CHECK_ONLY", Flag, "0", "none", "The build script of fatmap-sys compiles no C++ (for `cargo check` and clippy on machines with no C++ compiler)."),
+];
+
+/// The table entry of a variable.
+pub fn find(name: &str) -> Option<&'static Var> {
+    VARS.iter().find(|v| v.name == name)
+}
+
+// ---- reading ----------------------------------------------------------------
+
+static HAS_OVERRIDES: AtomicBool = AtomicBool::new(false);
+static OVERRIDES: RwLock<Vec<(String, String)>> = RwLock::new(Vec::new());
+
+/// Give a variable a value for this process (`None`: take the value
+/// away again, so that the real environment counts). This is the API
+/// twin of the variables with no setting of their own. Call it before
+/// the code that reads the variable runs: many variables are read once.
+pub fn set(name: &str, value: Option<&str>) {
+    check_name(name);
+    let mut all = OVERRIDES.write().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(n, _)| n != name);
+    if let Some(v) = value {
+        all.push((name.to_string(), v.to_string()));
+    }
+    HAS_OVERRIDES.store(!all.is_empty(), Ordering::Release);
+}
+
+/// A name with the library's prefix must be in the table (debug builds).
+#[inline]
+fn check_name(name: &str) {
+    debug_assert!(!name.starts_with("RF_") || find(name).is_some(), "the environment variable {name} is not in the table of rf_util::env: add it there (and to docs/guide/environment.md)");
+}
+
+/// The value of a variable as it is written: from [`set`], else from the
+/// environment. `None` when it is not set or is not Unicode.
+pub fn raw(name: &str) -> Option<String> {
+    check_name(name);
+    if HAS_OVERRIDES.load(Ordering::Acquire) {
+        let all = OVERRIDES.read().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, v)) = all.iter().find(|(n, _)| n == name) {
+            return Some(v.clone());
+        }
+    }
+    std::env::var(name).ok()
+}
+
+/// Is the variable set at all (to any value, also an empty one)?
+pub fn is_set(name: &str) -> bool {
+    raw(name).is_some()
+}
+
+/// The value without spaces around it. `None` when the variable is not
+/// set or is empty.
+pub fn text(name: &str) -> Option<String> {
+    let v = raw(name)?;
+    let t = v.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+/// On or off from a word: `1`, `true`, `yes`, `on` or `0`, `false`,
+/// `no`, `off`. Letter case does not count.
+pub fn parse_flag(value: &str) -> Option<bool> {
+    let v = value.trim();
+    let is = |words: &[&str]| words.iter().any(|w| v.eq_ignore_ascii_case(w));
+    if is(&["1", "true", "yes", "on"]) {
+        Some(true)
+    } else if is(&["0", "false", "no", "off"]) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// A flag: `Some(true)` for `1`, `true`, `yes`, `on`; `Some(false)` for
+/// `0`, `false`, `no`, `off`; `None` when the variable is not set or
+/// empty. Any other value gives a warning and `None`.
+pub fn flag(name: &str) -> Option<bool> {
+    let v = text(name)?;
+    let on = parse_flag(&v);
+    if on.is_none() {
+        warn(name, &v, "use 1 (or true, yes, on) or 0 (or false, no, off)");
+    }
+    on
+}
+
+/// Is the flag on? Not set counts as off.
+pub fn on(name: &str) -> bool {
+    flag(name) == Some(true)
+}
+
+/// A number. A value that is not a number gives a warning and `None`.
+pub fn number<T: FromStr>(name: &str) -> Option<T> {
+    let v = text(name)?;
+    let n = v.parse::<T>().ok();
+    if n.is_none() {
+        warn(name, &v, "use a number");
+    }
+    n
+}
+
+/// The words of a list, in lower case. Commas and spaces part the
+/// words. Empty when the variable is not set.
+pub fn list(name: &str) -> Vec<String> {
+    let words: Vec<String> = text(name).map(|v| v.split([',', ' ']).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect()).unwrap_or_default();
+    if let Some(Var { kind: Kind::List(known), .. }) = find(name) {
+        for w in words.iter().filter(|w| !known.contains(&w.as_str())) {
+            warn(name, w, &format!("the words are: {}", known.join(", ")));
+        }
+    }
+    words
+}
+
+/// A value read by `parse` (a word of a set: `vsync`, `dark`). When
+/// `parse` does not know the value there is a warning and `None`.
+pub fn parsed<T>(name: &str, parse: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+    let v = text(name)?;
+    let out = parse(&v);
+    if out.is_none() {
+        let allowed = find(name).map(|var| var.kind.allowed()).unwrap_or_default();
+        warn(name, &v, &format!("use one of: {allowed}"));
+    }
+    out
+}
+
+/// The word of a variable whose table entry is a set of words
+/// ([`Kind::Choice`]): the value in lower case when it is one of them.
+/// Any other value gives a warning and `None`.
+pub fn choice(name: &str) -> Option<&'static str> {
+    let Some(Var { kind: Kind::Choice(words), .. }) = find(name) else {
+        debug_assert!(false, "{name} is not a variable with a set of words");
+        return None;
+    };
+    parsed(name, |v| words.iter().copied().find(|w| v.eq_ignore_ascii_case(w)))
+}
+
+/// One warning per variable and value, on stderr and in the log.
+#[cold]
+fn warn(name: &str, value: &str, fix: &str) {
+    static SEEN: RwLock<Vec<String>> = RwLock::new(Vec::new());
+    let key = format!("{name}={value}");
+    let mut seen = SEEN.write().unwrap_or_else(|e| e.into_inner());
+    if seen.contains(&key) {
+        return;
+    }
+    seen.push(key);
+    drop(seen);
+    let line = format!("the environment variable {name} has the value '{value}', which is not valid: {fix}. The variable is ignored (see docs/guide/environment.md)");
+    eprintln!("renderfi: {line}");
+    crate::log_warn!("env", "{line}");
+}
+
+// ---- the guide page ------------------------------------------------------------
+
+/// The tables of `docs/guide/environment.md`: one per scope, one row per
+/// variable.
+pub fn guide_tables() -> String {
+    let mut out = String::new();
+    for scope in Scope::ALL {
+        out.push_str(&format!("### {}\n\n| Variable | Values | Default | API | What it does |\n|---|---|---|---|---|\n", scope.title()));
+        for v in VARS.iter().filter(|v| v.scope == scope) {
+            let values = match v.kind {
+                Kind::Flag => "`1` or `0`".to_string(),
+                Kind::Number => "a number".to_string(),
+                Kind::Text => "text".to_string(),
+                Kind::Path => "a path".to_string(),
+                Kind::Choice(words) => words.iter().map(|w| format!("`{w}`")).collect::<Vec<_>>().join(", "),
+                Kind::List(words) => format!("a list of {}", words.iter().map(|w| format!("`{w}`")).collect::<Vec<_>>().join(", ")),
+            };
+            out.push_str(&format!("| `{}` | {} | {} | {} | {} |\n", v.name, values, v.default, v.api, v.doc));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_is_sorted_and_complete() {
+        let mut last = (0usize, "");
+        for v in VARS {
+            let scope = Scope::ALL.iter().position(|s| *s == v.scope).unwrap();
+            assert!((scope, v.name) > last, "{} is out of order or there twice", v.name);
+            last = (scope, v.name);
+            assert!(v.name.starts_with("RF_") && v.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'), "{}", v.name);
+            assert!(!v.doc.is_empty() && !v.default.is_empty() && !v.api.is_empty(), "{} needs a text, a default and an API", v.name);
+            assert!(v.doc.ends_with('.') || v.doc.ends_with(')'), "{}: the text ends with a full stop", v.name);
+        }
+    }
+
+    #[test]
+    fn one_parser() {
+        for (value, want) in [("1", Some(true)), ("true", Some(true)), ("ON", Some(true)), ("yes", Some(true)), ("0", Some(false)), ("off", Some(false)), ("No", Some(false)), ("False", Some(false)), ("2", None), ("maybe", None)] {
+            assert_eq!(parse_flag(value), want, "{value}");
+        }
+        // (each test has its own variable: the overrides are for the whole process)
+        set("RF_SHOW_FPS", Some(" on "));
+        assert!(on("RF_SHOW_FPS"));
+        set("RF_SHOW_FPS", Some(""));
+        assert_eq!(flag("RF_SHOW_FPS"), None);
+        set("RF_SHOW_FPS", Some("sometimes"));
+        assert_eq!(flag("RF_SHOW_FPS"), None, "a wrong word is ignored, with a warning");
+        set("RF_SHOW_FPS", None);
+
+        set("RF_CPU_CACHE_MB", Some("32"));
+        assert_eq!(number::<usize>("RF_CPU_CACHE_MB"), Some(32));
+        set("RF_CPU_CACHE_MB", Some("many"));
+        assert_eq!(number::<usize>("RF_CPU_CACHE_MB"), None);
+        set("RF_CPU_CACHE_MB", None);
+
+        set("RF_INSPECT", Some("Window, tcp"));
+        assert_eq!(list("RF_INSPECT"), ["window", "tcp"]);
+        set("RF_INSPECT", None);
+
+        set("RF_COLOR_SCHEME", Some("Dark"));
+        let scheme = |v: &str| ["dark", "light"].into_iter().find(|w| v.eq_ignore_ascii_case(w));
+        assert_eq!(parsed("RF_COLOR_SCHEME", scheme), Some("dark"));
+        set("RF_COLOR_SCHEME", Some("blue"));
+        assert_eq!(parsed("RF_COLOR_SCHEME", scheme), None);
+        set("RF_COLOR_SCHEME", None);
+    }
+
+    /// The root of the repository.
+    fn root() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    /// `docs/guide/environment.md` has the tables of this module between
+    /// its two marks. `RF_GUIDE_SYNC=1` writes them new.
+    #[test]
+    fn the_guide_page_matches_the_table() {
+        const BEGIN: &str = "<!-- the tables below are made from rf_util::env::VARS; RF_GUIDE_SYNC=1 cargo test -p rf-util writes them new -->\n";
+        const END: &str = "<!-- end of the tables -->";
+        let path = root().join("docs/guide/environment.md");
+        let page = std::fs::read_to_string(&path).expect("docs/guide/environment.md");
+        let (start, end) = (page.find(BEGIN).expect("the begin mark") + BEGIN.len(), page.find(END).expect("the end mark"));
+        let want = format!("\n{}", guide_tables());
+        if page[start..end] != want {
+            if on("RF_GUIDE_SYNC") {
+                std::fs::write(&path, format!("{}{}{}", &page[..start], want, &page[end..])).unwrap();
+            } else {
+                panic!("docs/guide/environment.md does not match rf_util::env::VARS. Run: RF_GUIDE_SYNC=1 cargo test -p rf-util");
+            }
+        }
+    }
+
+    /// Every `RF_*` name that Rust code of the repository reads is in the
+    /// table, and code reads the environment only through this module.
+    #[test]
+    fn code_reads_only_variables_of_the_table() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                let name = e.file_name();
+                if p.is_dir() {
+                    if !matches!(name.to_str(), Some("target" | "third_party" | ".git" | "out")) {
+                        walk(&p, out);
+                    }
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        for top in ["crates", "apps", "examples", "tools", "bench"] {
+            walk(&root().join(top), &mut files);
+        }
+        assert!(files.len() > 100, "the source files were not found");
+        let mut problems = Vec::new();
+        for f in files {
+            let text = std::fs::read_to_string(&f).unwrap_or_default();
+            let shown = f.strip_prefix(root()).unwrap_or(&f).display().to_string();
+            // (this file, build scripts and rf-gen's text are not readers)
+            if shown.ends_with("rf-util/src/env.rs") || shown.ends_with("build.rs") {
+                continue;
+            }
+            for (i, line) in text.lines().enumerate() {
+                // a direct read of an RF_ variable
+                for call in ["env::var(\"RF_", "env::var_os(\"RF_"] {
+                    if line.contains(call) {
+                        problems.push(format!("{shown}:{}: reads the environment directly; use rf_util::env", i + 1));
+                    }
+                }
+                // a read through this module
+                let mut rest = line;
+                while let Some(at) = rest.find("env::") {
+                    rest = &rest[at + 5..];
+                    let Some(open) = rest.find('(') else { break };
+                    if !matches!(&rest[..open], "flag" | "on" | "number" | "text" | "list" | "parsed" | "raw" | "is_set" | "set") && !rest[..open].starts_with("number::<") {
+                        continue;
+                    }
+                    let arg = &rest[open + 1..];
+                    if let Some(name) = arg.strip_prefix("\"RF_") {
+                        let name = format!("RF_{}", &name[..name.find('"').unwrap_or(0)]);
+                        if find(&name).is_none() {
+                            problems.push(format!("{shown}:{}: {name} is not in the table of rf_util::env", i + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+}

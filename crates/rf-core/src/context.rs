@@ -708,7 +708,8 @@ impl Context {
         let tinfo = self.registry.get(ty).ok_or_else(|| self.registry.unknown_type_id(ty))?;
         let pinfo = tinfo.property(prop).ok_or_else(|| self.unknown_property(ty, prop))?;
         let mut interner = self.shared.interner.write().unwrap();
-        coerce_prop(prop, value, &pinfo.kind, &mut interner).map_err(|e| e.for_property(interner.name(prop).map_or("", |n| &**n)))
+        // (no property name in a mismatch: the callers put it in front)
+        coerce_prop(prop, value, &pinfo.kind, &mut interner)
     }
 
     /// Does the type of `node` have the property `prop`? A cheap check
