@@ -57,6 +57,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
 | `:focus-visible` | `.btn:focus-visible` | the node has the focus and should show a ring: the focus came from the keyboard or from code, or the node is a text field |
 | `:enabled` | `input:enabled` | not `:disabled` |
+| `:read-write` | `input:read-write` | a text field (`input`, `textarea`) the user can change: not `readonly`, not `disabled` |
+| `:read-only` | `input:read-only` | not `:read-write` (every other node, too) |
 | `:placeholder-shown` | `input:placeholder-shown` | a field with a `placeholder` and no text |
 | `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
 | `:nth-child()`, `:nth-last-child()` | `.row:nth-child(odd)`, `:nth-child(3n+1)`, `:nth-child(-n+3)`, `:nth-child(2 of .on)` | a number, `odd`, `even` or `an+b`, counted from 1; `of S` counts only the siblings `S` matches |
@@ -198,7 +200,7 @@ What it costs: nothing when no sheet has a `::before` or `::after` rule. With on
 |---|---|
 | `li::marker` | the marker of a list item: the `li-marker` child the [HTML preset](porting-from-the-web.md) gives each `li`. Any property works |
 | `input::placeholder` | the placeholder text of a field. `color` is its color (property `placeholder-color`); other properties are left out with a warning |
-| `::selection` | selected text: `background-color` (property `selection-background-color`, inherited) is drawn behind it; `color` is read and kept, the text keeps its own color |
+| `::selection` | selected text: `color` (property `selection-color`) draws it in that color, `background-color` (property `selection-background-color`) is drawn behind it; both inherited |
 | `:dir(rtl)`, `:dir(ltr)` | the `dir` attribute of the node or the nearest node above it with one (ltr without one). `direction` set in CSS does not count, as on the web |
 | `:lang(en, fr-CA)` | the `lang` attribute of the node or the nearest node above it is one of these, or starts with one and `-` |
 | `:link`, `:any-link` | a node with an `href` (the `a` of the HTML preset) |
@@ -340,6 +342,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-wrap` | `wrap`, `nowrap`, `balance`, `pretty`, `stable` | `wrap` | yes |
 | `placeholder-color` | color (CSS writes `::placeholder { color }`) | transparent: the text color, faded | yes |
 | `selection-color`, `selection-background-color` | color (CSS writes `::selection`) | transparent | yes |
+| `caret-color` | `auto`, a color, `transparent` (hides the caret): the caret of a text field and of the code editor | `auto`: the text color | yes |
 | `lang` | a language code, like `en` or `fr-CA` (for `:lang()`) | empty | the attribute is read from above |
 | `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
 | `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
@@ -350,9 +353,10 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 |---|---|---|
 | `id`, `class` | text | empty |
 | `dir` | `auto` (no effect), `ltr`, `rtl`: sets `direction` for the node and all below it, like the HTML attribute | `auto` |
-| `cursor` | every CSS cursor keyword (inherited): `default`, `pointer`, `text`, `move`, `grab`, `grabbing`, `not-allowed`, `crosshair`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `col-resize`, `row-resize`, `help`, `wait`, `zoom-in` ... A keyword the platform has no cursor for shows the nearest one (`col-resize` the horizontal arrows, `wait` the default arrow); `rf_app::cursor_for` has the table | `default` |
+| `cursor` | every CSS cursor keyword (inherited): `default`, `pointer`, `text`, `move`, `grab`, `grabbing`, `not-allowed`, `crosshair`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `col-resize`, `row-resize`, `help`, `wait`, `zoom-in` ... A keyword the platform has no cursor for shows the nearest one (`col-resize` the horizontal arrows, `wait` the default arrow); `rf_app::cursor_for` has the table. `auto`: the text cursor over text that can be selected and over text fields, else the arrow | `auto` |
 | `pointer-events` | `auto`, `none` (the node and its children ignore the pointer; a child with `pointer-events: auto` takes it again, as on the web). `disabled` and `inert` switch the pointer off for everything below, whatever `pointer-events` says | `auto` |
-| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited): who can select the text of text nodes with the mouse (see "Selecting text" in [Text extras](#text-extras)). Text fields always select | `auto` |
+| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited): who can select the text of text nodes with the mouse (see "Selecting text" in [Text extras](#text-extras)). `auto` at the top is `text`, as in browsers; widget chrome is `none`. Text fields always select | `auto` |
+| `draggable` | true or false: a press on the node (or below it) starts a drag and no text selection, like the HTML attribute | false |
 | `disabled`, `checked` | true or false | false |
 | `focusable` | true or false | false |
 | `transition` | see below | none |
@@ -1003,26 +1007,31 @@ So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line 
 **`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
 On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
 
-**Selecting text.** With `user-select: text` the user can select the text of text nodes with the mouse, and the app copies it with `Ui::selected_text` (the same call that gives the selection of a text field).
+**Selecting text.** As in a browser, the user can select the text of text nodes with the mouse, and copy it with Ctrl+C (Cmd+C on macOS) or the right-click menu. The app reads it with `Ui::selected_text` (the same call that gives the selection of a text field).
 A press starts the selection and a drag extends it; a double click selects a word, a third click the whole text node; Shift with a press extends the selection there is.
 
 ```css
-.article { user-select: text }      /* the text in it can be selected */
-.article .menu { user-select: none } /* but not the menu */
+.toolbar-label { user-select: none } /* this text cannot be selected */
 .code { user-select: all }           /* one click selects the whole block */
 .card { user-select: contain }       /* a selection started here stays here */
 ```
 
 How renderfi selects text, and where it differs from browsers:
 
-- The default `auto` takes the value from above, and at the top it means **not selectable**. Browsers select text by default; renderfi apps do not, so labels and buttons do not change. A page that wants the web's behaviour sets `user-select: text` on its root.
+- The default `auto` takes the value from above, and at the top it means `text`: plain text can be selected, as in browsers. Widget chrome is `none` by default, as in browsers: buttons, menus, tabs, tree rows and the other parts that [Widgets](widgets.md#selecting-text) lists. A stylesheet can set `text` on them again.
 - A selection runs in tree order from the press to the pointer, over whole text nodes in between. A text node is one unit: its spans take the node's value (`user-select` on a span is not used).
 - `none` leaves the text node out of the selection and the copy; a press on it starts no selection. A child can set `text` again.
 - `all`: a press selects the whole box at once (all text nodes in it), and a selection that reaches into the box takes all of it.
 - `contain`: a selection that starts inside the box stays inside it.
-- A drag selects only while the pointer is over text: over a gap or a box without text the selection stays as it was. A press on a node with `on-drag` drags and does not select.
+- A drag selects only while the pointer is over text: over a gap or a box without text the selection stays as it was.
+- A press that starts a drag does not select: on a node with `on-drag` or `draggable` (or below one), and in a `scroll-drag: mouse` container. `draggable` is the HTML attribute; the HTML drag-and-drop API is not supported.
 - Text fields (`input`, `textarea`) keep their own selection and always select, whatever `user-select` says. A press in a field drops the selection of plain text. There is one selection at a time.
-- The copy joins the text nodes with line breaks. Keys (Shift with arrows, Ctrl+A) do not select plain text.
+- A `readonly` field works like a browser's readonly input: the user can select and copy its text and use Select All, but not change it, and it shows no caret. A `disabled` field takes no input at all: no focus, no selection, no copy.
+- The copy joins the text nodes with line breaks. Keys (Shift with arrows, Ctrl+A) do not select plain text; the Select All of the right-click menu (rf-widgets) selects all the text of the UI, or of the `contain` box around the click.
+- `cursor: auto` (the default) shows the text cursor (I-beam) over text that can be selected and over text fields, and the arrow over everything else. `cursor: pointer` on a link or a button, or any other value, wins.
+- `::selection { color }` draws selected text in that color, and `::selection { background-color }` fills behind it (both inherited). Without them the text keeps its color and the background is the text color at 30%.
+- `caret-color` colors the caret of a text field and of the code editor; `auto` (the default) is the text color, and `transparent` hides the caret.
+- `contenteditable` is not supported: markup with it gets a warning. Use an `input`, a `textarea` (with `rich` for styled text) or the code editor.
 
 **`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 one width, so numbers line up in columns. When the font has tabular digits (the OpenType feature `tnum`), its own digit shapes are used. When it has none, each digit gets the width of the widest digit and keeps its shape. This works with every font. The built-in fonts already have digits of one width.
 
@@ -1058,7 +1067,7 @@ Set them on `:root` for the whole app. A theme can override them like any other 
 
 ### Fonts, emoji and other scripts
 
-Two fonts are built in: `sans` (Noto Sans, regular and bold) and `mono` (Noto Sans Mono). With only these a UI looks the same on every machine. A bold or italic face that is missing is made from the regular one (bolder strokes, a slant), so `font-weight: bold` and `font-style: italic` always do something.
+Two fonts are built in: `sans` (Noto Sans, regular and bold) and `mono` (Noto Sans Mono). With only these a UI looks the same on every machine. A bold or italic face that is missing is made from the regular one (bolder strokes, a slant), so `font-weight: bold` and `font-style: italic` always do something. Every other weight is drawn too: see [how weights are drawn](#how-weights-are-drawn).
 
 `ui.enable_system_fonts()` adds the fonts installed on the machine. It is off by default and cheap to turn on: the list of fonts is read (from a cache file) the first time it is needed, and a font file is opened the first time one of its glyphs is used. Text that the built-in fonts cover costs nothing extra. With system fonts on:
 
@@ -1118,6 +1127,21 @@ TrueType outlines (`glyf`) vary, with the advances (`HVAR`, or the phantom point
 ```css
 .light { font-family: Inter; font-weight: 300 }
 .wide { font-family: "Roboto Flex"; font-variation-settings: "wdth" 120, "GRAD" -50 }
+```
+
+#### How weights are drawn
+
+Every `font-weight` from 1 to 1000 looks different, with any font:
+
+- **A variable font with a `wght` axis** draws the weight with the axis. This is the real design of the font, and it always wins.
+- **Other fonts** (static fonts, like the built-in Noto Sans) use the face of the family with the nearest weight (the CSS rule: the built-in `sans` has 400 and 700, so 100 to 500 use the regular face and 525 to 1000 the bold one). When the weight is not the weight of that face, its strokes are drawn wider or thinner by the difference: 300 heavier makes strokes about 1/20 em wider (regular 400 drawn as 700 has about as much ink as the real bold face), and 300 lighter makes them 1/20 em thinner. Horizontal bars change by about two thirds of that, as in real faces. Thinning slows down before a bar loses half of its height, so glyphs never break apart. The text size scales all of it.
+- **Advances** grow with the strokes, as in real bold faces. When the family has a real face on the way (regular drawn heavier goes towards bold, bold drawn lighter towards regular), each glyph's advance is mixed from both faces by how far the weight is between them. So the width of a line changes a little with each step, with no jump where the face changes. Without such a face, a weight drawn 300 heavier is about 1/32 em wider per glyph. Monospace fonts keep their advances (their columns stay).
+- **Steps**: weights that are drawn this way are rounded to steps of 25 (`450` and `460` look the same). Each step is a glyph in the glyph caches, so a weight animation from 100 to 900 makes at most 33 versions of each glyph, however long it runs.
+
+```css
+.thin { font-weight: 200 }    /* regular face, drawn thinner */
+.semi { font-weight: 600 }    /* bold face, drawn a little thinner */
+.black { font-weight: 900 }   /* bold face, drawn heavier */
 ```
 
 Text is handled in **grapheme clusters** (Unicode UAX #29): a letter with its accents, a flag (two code points), a family emoji (seven code points joined by `U+200D`), a thumb with a skin tone. A cluster is one glyph or one group, a line never breaks inside it, and in an `input` or `textarea` the caret, the selection, Backspace and Delete treat it as one character. The same functions are public as `renderfi::rf_text::grapheme` for your own text code.
@@ -1432,7 +1456,7 @@ How the new values blend:
 - **Shadows** (`box-shadow`, `text-shadow`) blend shadow by shadow. A list that is shorter counts as filled up with shadows that show nothing, so `none` grows into a shadow.
 - **Backgrounds** (`background-image`): two gradients of the same kind with the same number of stops blend stop by stop, with the angle and the center. All other pairs cross-fade.
 - **`mask-image`** blends like a background when both are gradients with the same stops.
-- **`font-weight`** goes through the numbers between. The text shows the nearest face on the way.
+- **`font-weight`** goes through the numbers between. The text follows smoothly: a variable font moves along its `wght` axis, and other fonts are drawn heavier or lighter in steps of 25 (see [how weights are drawn](#how-weights-are-drawn)).
 - **`transform`** blends function by function as long as both lists have the same kind of function at the same place. From the first pair that differs, the rest of both lists is blended as one matrix. So `translate(10px) rotate(20deg)` to `translate(50px) scale(2)` moves in a straight line.
 - Some pairs have nothing in between: two blend modes, a picture and a gradient, an outer shadow and an `inset` one. A transition of `all` switches them at once. A transition that names the property, and keyframes, switch them half way.
 
@@ -1574,7 +1598,6 @@ Each row says what you write, what happens, and what to use.
 | you write | what happens | use instead |
 |---|---|---|
 | `::first-line`, `::first-letter`, `::backdrop` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::part(name)` or a real child |
-| `::selection { color }` | read and kept or selected text keeps its color | `background-color` in `::selection` works |
 | `:visited` | never matches | a class |
 | `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings or `ol` markers of the HTML preset |
 | `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
@@ -1595,7 +1618,6 @@ Each row says what you write, what happens, and what to use.
 | `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum` | read, no effect | not supported |
 | `hyphens: auto` | works like `manual` (soft hyphens only) | put `&shy;` in long words |
 | variable CFF fonts (CFF2) | their default instance is drawn | TrueType variable fonts |
-| `user-select` with no value set | plain text is not selectable (browsers: it is or the HTML preset sets `text` on the root) | `user-select: text` on the root |
 | `em` in a keyframe of a node whose `font-size` the keyframes change | measured with the font size without the keyframes | px, or move the font size on a parent |
 
 Properties and values that are not supported give warnings:

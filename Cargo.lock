@@ -415,6 +415,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-shadergen"
+version = "0.1.0"
+
+[[package]]
 name = "rf-store"
 version = "0.1.0"
 dependencies = [
@@ -585,6 +589,7 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-platform",
+ "rf-trace",
 ]
 
 [[package]]

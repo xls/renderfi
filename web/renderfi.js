@@ -224,6 +224,23 @@ export async function instantiate(wasm, host) {
       if (commands) gpu().device.queue.submit([commands.finish()]);
       commands = null;
     },
+    // reading pixels of render targets back (crates/rf-webgpu/src/js.rs)
+    rf_gpu_copy_to_buffer: (texture, x, y, width, height, buffer, bytesPerRow) => {
+      commands ??= gpu().device.createCommandEncoder();
+      commands.copyTextureToBuffer({ texture: objects[texture], origin: [x, y] }, { buffer: objects[buffer], bytesPerRow, rowsPerImage: height }, [width, height]);
+    },
+    rf_gpu_map_read: (buffer) => {
+      const b = objects[buffer];
+      b.rfMapped = false;
+      b.mapAsync(GPUMapMode.READ).then(() => (b.rfMapped = true), () => {});
+    },
+    rf_gpu_mapped: (buffer) => (objects[buffer]?.rfMapped ? 1 : 0),
+    rf_gpu_read_mapped: (buffer, ptr, len) => {
+      const b = objects[buffer];
+      memory().set(new Uint8Array(b.getMappedRange(0, len)), ptr);
+      b.unmap();
+      b.rfMapped = false;
+    },
   };
 
   // Imports of the app itself (its own `extern "C"` functions) come from

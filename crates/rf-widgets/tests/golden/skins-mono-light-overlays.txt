@@ -34,8 +34,8 @@ box #root .light [0 0 1360x860]
   box .body [0 34 1360x826]
     box .side .sidebar [0 34 190x826]
       search-field #filter [8 42 174x24] on-change="gallery.filter" placeholder="Filter"
-        search-icon [15 47 14x14] part="icon" src="rf-search"
-        search-input [33 46.5 145x15] part="input" placeholder="Filter"
+        search-icon [15 48 12x12] part="icon" src="rf-search"
+        search-input [31 46.5 147x15] part="input" placeholder="Filter"
         search-clear [8 42 0x0] part="clear"
           svg [8 42 0x0] part="icon" src="rf-close"
       tree-view #outline [8 72 174x780] on-change="gallery.tree"
@@ -102,7 +102,7 @@ box #root .light [0 0 1360x860]
             tree-label [30 254.5 130x15] part="label" text="Materials"
             tree-toggle [162 254 16x16] label="visible" part="toggle" src="rf-eye"
         tree-rename [8 72 0x0] part="rename"
-    box .page [190 34 1170x826]
+    box #page .page [190 34 1170x826]
       box .cards [200 44 1150x210]
         box .card [200 44 376.66666x210]
           text .caption [211 55 354.66666x14] text="Buttons and choices"
@@ -154,70 +154,66 @@ box #root .light [0 0 1360x860]
               segment [310 164 71x20] focusable=false value="cols"
                 text [320 166.5 51x15] text="Columns"
           box .row [211 193 354.66666x22]
-            select #select .fill [211 193 155.83333x22] value="solid"
-              select-text [220 196.5 127.83333x15] part="text" text="Solid"
-              svg .select-arrow [351.8333 199 10x10] part="arrow" src="rf-down"
+            select #select .fill [211 193 173.33333x22] value="solid"
+              select-text [220 196.5 145.33333x15] part="text" text="Solid"
+              svg .select-arrow [369.3333 199 10x10] part="arrow" src="rf-down"
               option [211 193 0x0] text="Wireframe" value="wire"
               option [211 193 0x0] text="Solid" value="solid"
               option [211 193 0x0] text="Rendered" value="rendered"
-            combo-box #combo .fill [374.8333 193 190.83333x22] value="Noto Sans"
-              combo-input [375.8333 196.5 168.83333x15] part="input" text="Noto Sans"
+            combo-box #combo .fill [392.3333 193 173.33333x22] value="Noto Sans"
+              combo-input [393.3333 196.5 151.33333x15] part="input" text="Noto Sans"
               combo-arrow [544.6666 195 18x18] part="arrow" src="rf-down"
-              option [374.8333 193 0x0] text="Noto Sans"
-              option [374.8333 193 0x0] text="Noto Serif"
-              option [374.8333 193 0x0] text="Fira Code"
+              option [392.3333 193 0x0] text="Noto Sans"
+              option [392.3333 193 0x0] text="Noto Serif"
+              option [392.3333 193 0x0] text="Fira Code"
         box .card [586.6666 44 376.66666x210]
           text .caption [597.6666 55 354.66666x14] text="Fields"
-          box .row [597.6666 77 354.66666x24]
-            input #name .fill [597.6666 78 149.33333x22] placeholder="Name" text="Lamp"
-            password-field .fill [754.99994 77 197.33333x24] placeholder="Password"
-              password-input [761.99994 81.5 164.33333x15] part="input" password=true placeholder="Password"
+          box .form [597.6666 77 354.66666x152]
+            input #name [597.6666 78 173.33333x22] placeholder="Name" text="Lamp"
+            password-field [778.99994 77 173.33333x24] placeholder="Password"
+              password-input [785.99994 81.5 140.33333x15] part="input" password=true placeholder="Password"
               password-toggle [930.33325 80 18x18] checked=false label="Show password" part="toggle"
-                svg [932.33325 82 14x14] part="icon" src="rf-eye"
-          box .row [597.6666 109 354.66666x20]
-            number-field #number .fill [597.6666 109 158.83333x20] precision=2 step=0.1 text="X" unit=" m" value=1.25 value-text="1.25 m"
-              number-arrow .dec [598.6666 110 14x18] left=0px part="arrow dec"
-                svg [599.6666 113 12x12] part="icon" src="rf-left"
-              number-label [598.6666 112 13x14] part="label" text="X"
-              number-value [611.6666 112 143.83333x14] part="value" text="1.25 m"
-              number-arrow .inc [741.49994 110 14x18] part="arrow inc" right=0px
-                svg [742.49994 113 12x12] part="icon" src="rf-right"
+                svg [933.33325 83 12x12] part="icon" src="rf-eye"
+            number-field #number [597.6666 109 173.33333x20] precision=2 step=0.1 text="X" unit=" m" value=1.25 value-text="1.25 m"
+              number-arrow .dec [598.6666 110 14x18] part="arrow dec"
+                svg [600.1666 113.5 11x11] part="icon" src="rf-left"
+              number-label [612.6666 112 9x14] part="label" text="X"
+              number-value [621.6666 112 134.33333x14] part="value" text="1.25 m"
+              number-arrow .inc [755.99994 110 14x18] part="arrow inc"
+                svg [757.49994 113.5 11x11] part="icon" src="rf-right"
               number-editor [597.6666 109 0x0] part="editor"
-            number-field .fill [764.49994 109 125.83333x20] max=360 min=0 precision=0 step=5 unit="°" value=45 value-text="45°"
-              number-arrow .dec [765.49994 110 14x18] left=0px part="arrow dec"
-                svg [766.49994 113 12x12] part="icon" src="rf-left"
-              number-label [764.49994 109 0x0] display=none part="label"
-              number-value [765.49994 112 123.83333x14] part="value" text="45°"
-              number-arrow .inc [875.33325 110 14x18] part="arrow inc" right=0px
-                svg [876.33325 113 12x12] part="icon" src="rf-right"
-              number-editor [764.49994 109 0x0] part="editor"
-            color-picker #color [898.33325 109 54x20] value=#b87333ff value-text="#b87333" width=54px
-              color-swatch [901.33325 112 48x14] background-color=#b87333ff part="swatch"
-          box .row [597.6666 137 354.66666x16]
-            slider #slider .fill [597.6666 137 173.33333x16] max=1 min=0 value=0.35 value-text="0.35"
+            number-field [778.99994 109 173.33333x20] max=360 min=0 precision=0 step=5 unit="°" value=45 value-text="45°"
+              number-arrow .dec [779.99994 110 14x18] part="arrow dec"
+                svg [781.49994 113.5 11x11] part="icon" src="rf-left"
+              number-label [778.99994 109 0x0] display=none part="label"
+              number-value [793.99994 112 143.33333x14] part="value" text="45°"
+              number-arrow .inc [937.33325 110 14x18] part="arrow inc"
+                svg [938.83325 113.5 11x11] part="icon" src="rf-right"
+              number-editor [778.99994 109 0x0] part="editor"
+            slider #slider [597.6666 137 173.33333x16] max=1 min=0 value=0.35 value-text="0.35"
               slider-track [597.6666 144.5 173.33333x1] part="track"
                 slider-fill [597.6666 143.5 60.666664x3] part="fill" width=35%
               slider-rail [597.6666 137 165.33333x16] part="rail"
                 slider-thumb [655.53326 137 8x16] left=35% part="thumb"
-            slider .fill [778.99994 137 173.33333x16] disabled=true max=10 min=0 step=1 value=7 value-text="7"
+            slider [778.99994 137 173.33333x16] disabled=true max=10 min=0 step=1 value=7 value-text="7"
               slider-track [778.99994 144.5 173.33333x1] part="track"
                 slider-fill [778.99994 143.5 121.33333x3] part="fill" width=70%
               slider-rail [778.99994 137 165.33333x16] part="rail"
                 slider-thumb [894.7333 137 8x16] left=70% part="thumb"
-          box .row [597.6666 161 354.66666x22]
-            date-picker #date [597.6666 161 130x22] value="2026-11-27" week-start=1 width=130px
-              date-input [598.6666 164.5 108x15] part="input" text="2026-11-27"
-              date-button [706.6666 163 18x18] part="button" src="rf-calendar"
-            time-picker #time [735.6666 161 62x22] value="14:05"
-              time-segment .hour [742.6666 163.5 19x17] label="hour" part="segment hour" text="14" value-text="14"
-              time-separator [762.6666 164.5 8x15] part="separator" text=":"
-              time-segment .minute [771.6666 163.5 19x17] label="minute" part="segment minute" text="05" value-text="05"
-            spinner [805.6666 164 16x16] src="rf-spinner"
-          box .row [597.6666 191 354.66666x10]
-            progress .fill [597.6666 191 173.33333x10] value=0.4 value-text="40%"
-              progress-fill [600.6666 194 68.53333x4] part="fill" width=40%
-            progress .fill [778.99994 191 173.33333x10] max=60 value=45 value-text="75%"
-              progress-fill [781.99994 194 128.5x4] part="fill" width=75%
+            date-picker #date [597.6666 161 173.33333x22] value="2026-11-27" week-start=1
+              date-input [598.6666 164.5 151.33333x15] part="input" text="2026-11-27"
+              date-button [749.99994 163 18x18] part="button" src="rf-calendar"
+            time-picker #time [778.99994 161 173.33333x22] value="14:05"
+              time-segment .hour [785.99994 163.5 19x17] label="hour" part="segment hour" text="14" value-text="14"
+              time-separator [805.99994 164.5 8x15] part="separator" text=":"
+              time-segment .minute [814.99994 163.5 19x17] label="minute" part="segment minute" text="05" value-text="05"
+            color-picker #color [597.6666 191 54x20] value=#b87333ff value-text="#b87333" width=54px
+              color-swatch [600.6666 194 48x14] background-color=#b87333ff part="swatch"
+            spinner [778.99994 193 16x16] src="rf-spinner"
+            progress [597.6666 219 173.33333x10] value=0.4 value-text="40%"
+              progress-fill [600.6666 222 68.53333x4] part="fill" width=40%
+            progress [778.99994 219 173.33333x10] max=60 value=45 value-text="75%"
+              progress-fill [781.99994 222 128.5x4] part="fill" width=75%
         box .card [973.3333 44 376.66666x210]
           text .caption [984.3333 55 354.66666x14] text="Navigation"
           toolbar [984.3333 77 354.66666x22] label="Edit"
@@ -316,7 +312,7 @@ box #root .light [0 0 1360x860]
               ruler-label [1484.252 225 48x13] left=95.16807% part="label" text="00:07:00"
               ruler-tick [1498.0336 238 1x4] left=97.68908% part="tick"
             ruler-badge [1093.6218 225 62x16] left=calc(39.4958% - 31px) part="badge" text="00:02:00" width=62px
-      box .cards .fill [200 264 1150x586]
+      box .cards .rest [200 264 1150x586]
         box .card .col [200 264 250x586] flex-basis=250px flex-grow=0
           text .caption [211 275 228x14] text="Accordion and property grid"
           accordion [211 295 228x76]
@@ -367,12 +363,12 @@ box #root .light [0 0 1360x860]
                 prop-label [225 496.5 72.72x15] part="label" text="Power"
                 prop-cells [301.72 494 125.28x20] part="cells"
                   number-field [301.72 494 125.28x20] max=2000 min=0 on-change="widget:prop" precision=0 step=10 unit=" W" value=650 value-text="650 W"
-                    number-arrow .dec [302.72 495 14x18] left=0px part="arrow dec"
-                      svg [303.72 498 12x12] part="icon" src="rf-left"
+                    number-arrow .dec [302.72 495 14x18] part="arrow dec"
+                      svg [304.22 498.5 11x11] part="icon" src="rf-left"
                     number-label [301.72 494 0x0] display=none part="label"
-                    number-value [302.72 497 123.28x14] part="value" text="650 W"
-                    number-arrow .inc [412 495 14x18] part="arrow inc" right=0px
-                      svg [413 498 12x12] part="icon" src="rf-right"
+                    number-value [316.72 497 95.28x14] part="value" text="650 W"
+                    number-arrow .inc [412 495 14x18] part="arrow inc"
+                      svg [413.5 498.5 11x11] part="icon" src="rf-right"
                     number-editor [301.72 494 0x0] part="editor"
               prop-row [225 519 202x22]
                 prop-label [225 522.5 72.72x15] part="label" text="Shadows"

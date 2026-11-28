@@ -322,10 +322,12 @@ fn system_fonts_fill_in_missing_characters() {
     let named = fc.match_family("Twemoji Mozilla", 400, false).unwrap();
     assert!(named.0 & FontId::SYSTEM != 0);
     assert!(fc.match_family("No Such Family", 400, false).is_none());
-    // a bold face made by drawing: wider ink, the same advance
+    // a bold face made by drawing: wider ink, and a little wider advance
+    // (as a real bold face has)
     let regular = lay(&fc, "l", None);
     let style = TextStyle { font: FontId(sans.0 | FontId::BOLD), size: 20.0, ..TextStyle::default() };
     let bold = layout(&fc, &[Span { text: "l", style }], &LayoutOptions::default());
-    assert_eq!(bold.width, regular.width);
+    let grows = fc.get(sans).unwrap().synth_advance(300) * 20.0;
+    assert!(grows > 0.0 && (bold.width - regular.width - grows).abs() < 1e-3, "{} {} {grows}", bold.width, regular.width);
     assert_eq!(bold.glyphs[0].font, FontId(sans.0 | FontId::BOLD));
 }
