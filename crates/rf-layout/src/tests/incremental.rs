@@ -8,6 +8,13 @@ use rf_util::Rng;
 use AvailableSpace::{Definite, MaxContent, MinContent};
 use Dimension::{Auto, Calc, Percent, Px};
 
+/// The lines of `maxc` px of text in `width` (a width a rounding error
+/// short of a line still holds it: as with real text, which gets half a
+/// pixel more to wrap in).
+fn lines(maxc: f32, width: f32) -> usize {
+    ((maxc / width) - 1e-4).ceil().max(1.0) as usize
+}
+
 #[derive(Clone)]
 struct Node {
     style: Style,
@@ -58,8 +65,12 @@ impl LayoutTree for Tree {
             MinContent => minc,
             MaxContent => maxc,
         });
-        let lines = if w > 0.0 { (maxc / w).ceil().max(1.0) } else { 1.0 };
+        let lines = if w > 0.0 { lines(maxc, w) as f32 } else { 1.0 };
         Some(Size { width: w, height: known.height.unwrap_or(lines * 15.5) })
+    }
+    /// Text keeps its one line at the width of that line.
+    fn keeps_height_at_max_width(&self, node: usize) -> bool {
+        self.nodes[node].chars > 0
     }
     /// The baseline follows the content, also in a box of a fixed size.
     fn baseline(&self, node: usize, _size: Size<f32>) -> Option<f32> {
@@ -72,7 +83,7 @@ impl LayoutTree for Tree {
         if chars == 0 {
             return None;
         }
-        let lines = if width > 0.0 { (chars as f32 * 7.3 / width).ceil().max(1.0) as usize } else { 1 };
+        let lines = if width > 0.0 { lines(chars as f32 * 7.3, width) } else { 1 };
         Some((1..=lines).map(|i| i as f32 * 15.5).collect())
     }
     fn set_fragments(&mut self, node: usize, fragments: &[Fragment]) {

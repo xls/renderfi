@@ -599,6 +599,18 @@ pub trait LayoutTree {
         let _ = node;
         true
     }
+
+    /// True when [`LayoutTree::measure`] of this leaf, asked with a known
+    /// width that is the width it gave for max-content (with no known
+    /// height and the same available height), gives the same height again:
+    /// text that keeps its lines when it gets the width of its longest
+    /// line, say. The layout then takes the answer it has (a flex item is
+    /// measured for its base size and then for its height at that width).
+    /// Default: false.
+    fn keeps_height_at_max_width(&self, node: Self::NodeId) -> bool {
+        let _ = node;
+        false
+    }
     /// The first baseline of a leaf whose content box is `size`: the
     /// distance from the top of the content box to the baseline of its
     /// first line of text. `None` (the default): it has none, and the
