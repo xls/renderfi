@@ -88,6 +88,8 @@ fn run(app: &mut Timed, platform: &mut pf::Platform, moving: bool, seconds: f64,
     (app.events, app.in_events, app.in_frame, app.worst_event, app.worst_frame) = (0, Duration::ZERO, Duration::ZERO, Duration::ZERO, Duration::ZERO);
     let start = Instant::now();
     let (mut sent, mut ticks, mut turns) = (0u64, 0u64, 0u64);
+    // turns after which the app asked for no wait at all (`App::timeout` of zero)
+    let mut no_wait = 0u64;
     // the times between frames
     let (mut frames, mut last_frame, mut gaps) = (frames_before, start, Vec::new());
     // how often another node got the pointer
@@ -132,6 +134,7 @@ fn run(app: &mut Timed, platform: &mut pf::Platform, moving: bool, seconds: f64,
             break;
         }
         turns += 1;
+        no_wait += app.timeout().is_some_and(|t| t.is_zero()) as u64;
         let over = app.app.window().ui.ui.hovered();
         if over != hovered {
             (hovers, hovered) = (hovers + 1, over);
@@ -151,13 +154,14 @@ fn run(app: &mut Timed, platform: &mut pf::Platform, moving: bool, seconds: f64,
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
     let at = |part: f64| gaps.get(((gaps.len() as f64 * part) as usize).min(gaps.len().saturating_sub(1))).copied().map_or(0.0, ms);
     println!(
-        "{:<6} {:>6.1} fps | frame gap ms: half {:>6.2}, 99% {:>6.2}, worst {:>6.2} | {:>5} turns, {:>5} events, {:>4} hovers, {:>4} cursors | events {:>4.0}% (avg {:>6.1} us, worst {:>5.2} ms), frame {:>4.0}% (worst {:>5.2} ms)",
+        "{:<6} {:>6.1} fps | frame gap ms: half {:>6.2}, 99% {:>6.2}, worst {:>6.2} | {:>5} turns ({:>4} ask for no wait), {:>5} events, {:>4} hovers, {:>4} cursors | events {:>4.0}% (avg {:>6.1} us, worst {:>5.2} ms), frame {:>4.0}% (worst {:>5.2} ms)",
         if moving { "moving" } else { "still" },
         (frames - frames_before) as f64 / seconds,
         at(0.5),
         at(0.99),
         at(1.0),
         turns,
+        no_wait,
         app.events,
         hovers,
         cursors,
