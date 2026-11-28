@@ -54,7 +54,8 @@ fn c_pos(p: Pos) -> RfCodePosition {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorRegister(context: RfContext) -> RfResult {
     guard(|| match unsafe { owner_ui(context) } {
-        Ok((_, ui)) => match code::register(ui) {
+        // (only the code editor: no other widget type, no look)
+        Ok((_, ui)) => match rf_widgets::install(ui, &rf_widgets::WidgetsInfo { style: false, dock: false, code_editor: true, data_grid: false, node_graph: false }) {
             Ok(_) => RF_SUCCESS,
             Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, e.to_string()),
         },
@@ -64,7 +65,7 @@ pub unsafe extern "C" fn rfCodeEditorRegister(context: RfContext) -> RfResult {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorSetText(context: RfContext, node: RfNode, text: *const c_char, textLength: usize) -> RfResult {
-    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return crate::bad_text("text") };
     with_editor(context, node, |ui, n| {
         code::set_text(ui, n, text);
         RF_SUCCESS
@@ -74,7 +75,7 @@ pub unsafe extern "C" fn rfCodeEditorSetText(context: RfContext, node: RfNode, t
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorGetText(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
     if pText.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
+        return crate::null_arg("pText or pLength");
     }
     with_editor(context, node, |ui, n| {
         let text = code::text(ui, n).unwrap_or_default();
@@ -93,7 +94,7 @@ pub unsafe extern "C" fn rfCodeEditorGetText(context: RfContext, node: RfNode, p
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorSetLanguage(context: RfContext, node: RfNode, language: *const c_char, languageLength: usize) -> RfResult {
-    let Some(lang) = (unsafe { str_arg(language, languageLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(lang) = (unsafe { str_arg(language, languageLength) }) else { return crate::bad_text("language") };
     with_editor(context, node, |ui, n| if code::set_language(ui, n, lang) { RF_SUCCESS } else { RF_ERROR_INVALID_ARGUMENT })
 }
 
@@ -166,7 +167,7 @@ pub unsafe extern "C" fn rfCodeEditorFold(context: RfContext, node: RfNode, line
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorPaste(context: RfContext, node: RfNode, text: *const c_char, textLength: usize) -> RfResult {
-    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return crate::bad_text("text") };
     with_editor(context, node, |ui, n| {
         code::paste(ui, n, text);
         RF_SUCCESS
@@ -187,7 +188,7 @@ pub unsafe extern "C" fn rfCodeEditorApplyEdits(context: RfContext, node: RfNode
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode, pEvent: *mut RfCodeEvent) -> RfResult {
     if pEvent.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
+        return crate::null_arg("pEvent");
     }
     with_editor(context, node, |ui, n| {
         let new = code::take_events(ui, n);

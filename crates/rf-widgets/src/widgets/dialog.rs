@@ -263,7 +263,7 @@ impl Widgets {
     // ---- opening and closing ------------------------------------------------
 
     fn build_dialog(&mut self, ui: &mut Ui, spec: &DialogSpec) -> Result<NodeId, Error> {
-        let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
+        let (root, _) = root_rect(ui).ok_or(Error::NO_NODE)?;
         let d = self.n.dialog;
         let node = ui.add(Some(root), "dialog", "")?;
         for (p, v) in [(d.title, spec.title), (d.title_key, spec.title_key), (d.on_close, spec.on_close)] {
@@ -320,7 +320,7 @@ impl Widgets {
         }
         // the root node, not its rect: a dialog with `open` in markup opens
         // before the first layout (Widgets::new syncs at once)
-        let root = ui.context().root().ok_or(Error::InvalidHandle)?;
+        let root = ui.context().root().ok_or(Error::NO_NODE)?;
         let home = match parent(ui, dialog) {
             Some(p) if !owned => Some((p, children(ui, p).iter().position(|&c| c == dialog).unwrap_or(0))),
             _ => None,

@@ -200,6 +200,7 @@ fn step(item: &Item, up: bool) -> Option<Request> {
             let r = item.range?;
             let by = if r.step > 0.0 { r.step } else { (max - min) / 10.0 };
             let v = if up { r.value + by } else { r.value - by };
+            // (max then min, not clamp: an app's range can have min above max)
             Some(Request::SetValue(item.id, v.max(min).min(max)))
         }
         _ => None,

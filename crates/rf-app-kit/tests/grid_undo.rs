@@ -37,8 +37,7 @@ fn frame(ui: &mut Ui, w: &mut Widgets) {
 #[test]
 fn a_checkbox_toggled_in_a_cell_undoes_and_redoes() {
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     let root = ui.load_markup(r#"<box style="width: 400; height: 300"><data-grid id="g" on-change="edit" style="flex-grow: 1"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     let mut w = Widgets::new(&mut ui).unwrap();

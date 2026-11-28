@@ -116,8 +116,7 @@ pub fn install_with(ui: &mut Ui, tools: Tools) {
     // profiler is drawn last, with the newest numbers on top)
     if tools.inspector || tools.editor || tools.protocol != Protocol::Off {
         let mut options = rf_inspector::Options::for_ui(ui);
-        let env = std::env::var("RF_INSPECTOR").unwrap_or_default();
-        options.enabled = (tools.inspector || tools.editor) && env != "0";
+        options.enabled = (tools.inspector || tools.editor) && rf_inspector::InspectEnv::read().panel();
         if !tools.inspector {
             (options.hotkey, options.pick_hotkey) = (None, None);
         }
@@ -196,11 +195,9 @@ fn env_asks() -> bool {
     }
     static ASKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ASKS.get_or_init(|| {
-        let var = |name: &str| std::env::var(name).unwrap_or_default();
-        match var("RF_TOOLS").as_str() {
-            "0" => false,
-            "" => matches!(var("RF_MODE").to_ascii_lowercase().as_str(), "debug" | "editor"),
-            _ => true,
+        match rf_util::env::flag("RF_TOOLS") {
+            Some(on) => on,
+            None => matches!(rf_util::env::choice("RF_MODE"), Some("debug" | "editor")),
         }
     })
 }
@@ -208,7 +205,7 @@ fn env_asks() -> bool {
 /// At each frame of an app window ([`crate::FrameClock::begin`]): the
 /// tools come in by themselves when the environment asks, once per UI.
 pub(crate) fn auto_install(ui: &mut Ui) {
-    if ui.has_hook() {
+    if crate::add_in::has_host(ui) {
         let asked = with_host(ui, |host, _| std::mem::replace(&mut host.env_asked, true));
         if asked || !env_asks() || with_host(ui, |host, _| host.has::<ProfilerTool>() || host.has::<InspectorTool>()) {
             return;
@@ -392,18 +389,14 @@ impl InspectorTool {
         if !allowed {
             return;
         }
-        let env = std::env::var("RF_INSPECT").unwrap_or_default();
+        let env = rf_inspector::InspectEnv::read();
         let (debug, mode) = (cx.ui.is_debug(), cx.ui.mode().name().to_string());
         let Some(platform) = cx.platform() else { return };
-        let on = match env.as_str() {
-            "0" => false,
-            "" => debug && platform.backend() != pf::Backend::Headless,
-            _ => true,
-        };
+        let on = !env.off && (env.asked || (debug && platform.backend() != pf::Backend::Headless));
         if !on {
             return;
         }
-        let options = rf_inspect::ServerOptions { app: self.tool.tool.agent.app.clone(), mode, dir: None, tcp: env == "tcp" };
+        let options = rf_inspect::ServerOptions { app: self.tool.tool.agent.app.clone(), mode, dir: None, tcp: env.tcp };
         match rf_inspect::Server::start(options) {
             Ok(server) => {
                 let waker = platform.waker();

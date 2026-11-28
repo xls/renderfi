@@ -68,9 +68,9 @@ impl TimeAxis {
     /// range, and inside the range (the span wins over the place).
     /// Returns true if the view changed.
     pub fn set_view(&mut self, start: f64, end: f64) -> bool {
-        let span = (end - start).clamp(self.least_span(), self.total());
-        // (min, then max: `last - span` can round to just below `first`,
-        // and `clamp` panics when its bounds cross)
+        // max and min, not clamp: `last - span` can be one rounding step
+        // below `first` (a view of the whole range), and clamp panics then
+        let span = (end - start).max(self.least_span()).min(self.total());
         let start = start.min(self.last - span).max(self.first);
         let old = self.view();
         (self.start, self.end) = (start, start + span);
@@ -80,8 +80,8 @@ impl TimeAxis {
     /// Zoom by `factor` (below 1 zooms in); `anchor` (a position) keeps
     /// its place in the view.
     pub fn zoom_by(&mut self, factor: f64, anchor: f64) -> bool {
-        let span = (self.span() * factor).clamp(self.least_span(), self.total());
-        let anchor = anchor.clamp(self.start, self.end);
+        let span = (self.span() * factor).max(self.least_span()).min(self.total());
+        let anchor = anchor.max(self.start).min(self.end);
         let start = anchor - (anchor - self.start) * span / self.span();
         self.set_view(start, start + span)
     }

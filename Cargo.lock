@@ -67,6 +67,7 @@ dependencies = [
  "rf-testkit",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -91,6 +92,7 @@ dependencies = [
  "rf-app",
  "rf-bundle",
  "rf-platform",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -171,6 +173,7 @@ version = "0.1.0"
 dependencies = [
  "rf-dbus",
  "rf-syslib",
+ "rf-util",
 ]
 
 [[package]]
@@ -212,6 +215,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-timeline",
+ "rf-util",
 ]
 
 [[package]]
@@ -239,6 +243,9 @@ dependencies = [
 [[package]]
 name = "rf-dbus"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-editor"
@@ -266,6 +273,9 @@ dependencies = [
 [[package]]
 name = "rf-image"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-inspect"
@@ -306,6 +316,7 @@ dependencies = [
  "rf-testkit",
  "rf-tool",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -334,6 +345,7 @@ dependencies = [
  "renderfi",
  "rf-math",
  "rf-syntax",
+ "rf-util",
 ]
 
 [[package]]
@@ -350,6 +362,7 @@ dependencies = [
  "renderfi",
  "rf-layout",
  "rf-testkit",
+ "rf-util",
 ]
 
 [[package]]
@@ -389,6 +402,7 @@ dependencies = [
  "rf-timeline",
  "rf-tool",
  "rf-trace",
+ "rf-util",
  "rf-vulkan",
  "rf-widgets",
 ]
@@ -420,6 +434,9 @@ version = "0.1.0"
 [[package]]
 name = "rf-svg"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-syntax"
@@ -449,12 +466,16 @@ dependencies = [
  "renderfi",
  "rf-layout",
  "rf-render",
+ "rf-util",
  "rf-widgets",
 ]
 
 [[package]]
 name = "rf-text"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-timeline"
@@ -535,6 +556,7 @@ dependencies = [
  "rf-testkit",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -546,6 +568,7 @@ dependencies = [
  "rf-app",
  "rf-bundle",
  "rf-platform",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -567,6 +590,7 @@ dependencies = [
  "rf-app",
  "rf-platform",
  "rf-trace",
+ "rf-util",
 ]
 
 [[package]]
@@ -579,6 +603,7 @@ dependencies = [
  "rf-profiler",
  "rf-term",
  "rf-trace",
+ "rf-util",
 ]
 
 [[package]]

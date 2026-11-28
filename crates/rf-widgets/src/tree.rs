@@ -57,8 +57,8 @@ pub fn put(ui: &mut Ui, parent: NodeId, index: usize, child: NodeId) -> Result<(
 
 /// Put `new` where `old` is in its parent. `old` is detached, not destroyed.
 pub fn replace(ui: &mut Ui, old: NodeId, new: NodeId) -> Result<(), Error> {
-    let p = parent(ui, old).ok_or(Error::InvalidHandle)?;
-    let at = children(ui, p).iter().position(|&k| k == old).ok_or(Error::InvalidHandle)?;
+    let p = parent(ui, old).ok_or(Error::InvalidHandle { node: old })?;
+    let at = children(ui, p).iter().position(|&k| k == old).ok_or(Error::NO_NODE)?;
     ui.context_mut().detach(old)?;
     ui.insert_child(p, at, new)
 }
@@ -218,6 +218,16 @@ pub fn add_type(ctx: &mut Context, name: &str, base: &str, doc: &str, defaults: 
     ctx.add_type(name, base, doc, &defaults, props)
 }
 
+/// The error for a type name that is not registered. It names the type
+/// and the closest registered name.
+#[cold]
+pub fn unknown_type(ui: &Ui, name: &str) -> Error {
+    let ctx = ui.context();
+    let r = ctx.registry();
+    let names: Vec<_> = r.ids().filter_map(|t| r.get(t).and_then(|i| ctx.atom_name(i.name))).collect();
+    Error::unknown_type(name, names.iter().map(|n| &**n))
+}
+
 /// Widget chrome: the user cannot select its text with the mouse, as in
 /// browsers (a drag on a button, a menu or a tab does not select its text,
 /// and a selection that runs over it leaves its text out). Plain text,
@@ -241,7 +251,7 @@ pub const NO_TEXT_SELECT: &[&str] = &[
 /// Look up a type id by name.
 pub fn type_id(ui: &Ui, name: &str) -> Result<TypeId, Error> {
     let ctx = ui.context();
-    ctx.registry().find(ctx.intern(name)).ok_or(Error::UnknownType)
+    ctx.registry().find(ctx.intern(name)).ok_or_else(|| unknown_type(ui, name))
 }
 
 /// The root node and its size: popups are placed inside it.
@@ -362,7 +372,7 @@ pub fn icon(ui: &mut Ui, parent: NodeId, index: usize, src: &str, class: &str) -
 
 /// The `i`-th child of `node`.
 pub fn part(ui: &Ui, node: NodeId, i: usize) -> Result<NodeId, Error> {
-    children(ui, node).get(i).copied().ok_or(Error::InvalidHandle)
+    children(ui, node).get(i).copied().ok_or(Error::NO_NODE)
 }
 
 /// Show or hide a node (`display: none`).

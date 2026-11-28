@@ -95,6 +95,9 @@ const NEEDS_CONTENT: &[(&str, &str, &str)] = &[
     ("search-field", "*", "typed text"),
     ("accordion", "*", "sections"),
     ("carousel", "*", "slides (crates/rf-widgets/tests/carousel.rs tests each property)"),
+    ("dock-area", "*", "a live dock around it (crates/rf-widgets/tests/dock.rs tests the dock)"),
+    ("dock-panel", "*", "a live dock around it"),
+    ("dock-split", "*", "a live dock around it"),
 ];
 
 /// Types whose picture changes by itself (an animation, the clock).
@@ -115,8 +118,7 @@ impl Stage {
         ui.set_mode(renderfi::Mode::Debug);
         ui.set_time(0.0);
         ui.load_default_fonts();
-        rf_widgets::register(&mut ui).unwrap();
-        ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
         ui.set_language_text("en", "k.one = Translated one\nk.two = Translated two");
         let root = ui.load_markup(&format!("<box id=\"stage\" style=\"width: {W}; height: {H}; color: #ffffff; background-color: #202020; padding: 20; align-items: flex-start\">{markup}</box>")).ok()?;
         ui.set_root(root).unwrap();

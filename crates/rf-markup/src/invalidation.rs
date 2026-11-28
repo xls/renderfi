@@ -273,9 +273,10 @@ pub struct Invalidation {
     /// Every sibling, before and after (`:nth-child(... of S)` counts the
     /// siblings that match S); `Some(true)`: with their subtrees.
     pub all_siblings: Option<bool>,
-    /// `:has()`: the elements whose `:has()` can see the change (above
-    /// the element, and before it with `+` or `~` inside the `:has()`).
-    pub has: Option<HasReach>,
+    /// `:has()`: the numbers of the `:has()` arguments that can see the
+    /// change (see [`HasRule`] and `StyleIndex::has_rules`), sorted. Each
+    /// one says where its subjects are and what to restyle at them.
+    pub has: Vec<u32>,
     /// For a child list change: the children that became, or stopped
     /// being, the first child (`:first-child`); `Some(true)`: with their
     /// subtrees (the pseudo-class is left of a combinator).
@@ -285,20 +286,109 @@ pub struct Invalidation {
     /// For a child list change: every child (`:nth-child()`, the `-of-type`
     /// forms); `Some(true)`: with their subtrees.
     pub all_children: Option<bool>,
+    /// For a child list change: the children after a child that was added
+    /// or removed that could match (`.a + .b`, `.a ~ .b`: a new `.a`
+    /// changes the `.b` after it) and, with `depth` above 0, elements in
+    /// their subtrees.
+    pub later_children: Option<Targets>,
+    /// How many children after the changed one `later_children` is about:
+    /// 1 when the rules only use `+`, `u32::MAX` with a `~`.
+    pub later_reach: u32,
     /// Restyle the element and its whole subtree (what is not followed
     /// more closely).
     pub subtree: bool,
 }
 
-/// Where the `:has()` subjects of a change can be (see `Invalidation::has`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct HasReach {
-    /// Also before the element and before each element above it (`+` or
-    /// `~` in a `:has()`).
+/// One argument of a `:has()` in the rules: which elements it is on (the
+/// subjects), where they are seen from an element the argument can match,
+/// which elements the argument can match at all, and what changes when a
+/// subject starts or stops matching.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HasRule {
+    /// The compound the `:has()` is in, cut down (see `cascade::cut_down`).
+    subject: Compound,
+    /// Subjects are also before the element and before each element
+    /// above it (`+` or `~` in the `:has()`).
     pub siblings: bool,
-    /// Restyle each subject with its subtree and the siblings after it
-    /// (the `:has()` is not in the subject of its rule); else the subject.
-    pub subtree: bool,
+    /// How many levels above an element of the argument a subject can
+    /// be: 1 for `:has(> .a)` (the parent), `u32::MAX` when a descendant
+    /// combinator is in the way.
+    pub up: u32,
+    /// The argument looks only at the children of the subject, or at its
+    /// siblings (`:has(> .a)`, `:has(~ .a)`): what is below a child that
+    /// was added or removed does not count.
+    pub shallow: bool,
+    /// What to restyle at each subject found, as if a feature of the
+    /// subject changed: the subject itself when the `:has()` is in the
+    /// subject of its rule, else the elements the rest of the rule reaches
+    /// (`#hud:has(> .overlay) .crosshair`: the crosshairs below it).
+    pub at_subject: Invalidation,
+    /// The tag, id and classes of each compound of the argument: an
+    /// element that is added or removed can change the `:has()` only when
+    /// it fits one of them. None: any element can (the argument counts
+    /// siblings or children, or looks at the next sibling).
+    arg: Option<Vec<Compound>>,
+}
+
+impl HasRule {
+    fn new(subject: &Compound, r: &crate::Relative, at_subject: Invalidation) -> HasRule {
+        let sibling = |c: &Combinator| matches!(c, Combinator::NextSibling | Combinator::SubsequentSibling);
+        let all = || std::iter::once(&r.first).chain(&r.selector.combinators);
+        // what a new or a removed element changes without matching itself:
+        // positions and counts, and what is next to what
+        let mut counts = all().any(|c| *c == Combinator::NextSibling);
+        r.selector.visit(&mut |c| {
+            counts |= c.host || c.part.is_some() || c.generated.is_some();
+            counts |= c.pseudo.iter().any(|p| {
+                use PseudoClass::*;
+                matches!(p, Nth(_) | FirstChild | LastChild | OnlyChild | FirstOfType | LastOfType | OnlyOfType | Empty | Has(_))
+            });
+        });
+        let feature = |c: &Compound| Compound { tag: c.tag.clone(), id: c.id.clone(), classes: c.classes.clone(), ..Compound::default() };
+        HasRule {
+            subject: crate::cascade::cut_down(subject),
+            siblings: all().any(sibling),
+            up: levels_up(r.first, &r.selector),
+            shallow: r.first != Combinator::Descendant && r.selector.combinators.iter().all(sibling),
+            at_subject,
+            arg: (!counts).then(|| r.selector.parts.iter().map(feature).collect()),
+        }
+    }
+
+    /// True if `el` can be a subject: the compound the `:has()` is in
+    /// fits it (its tag, id, classes and attributes; not its states).
+    pub fn is_subject<E: Element>(&self, el: E) -> bool {
+        crate::selector::compound_matches(&self.subject, el)
+    }
+
+    /// [`HasRule::up`] counted from the element whose child list changed
+    /// (the changed elements are one level below it). 0: only that element.
+    pub fn up_from_parent(&self) -> u32 {
+        if self.up == u32::MAX { u32::MAX } else { self.up.saturating_sub(1) }
+    }
+
+    /// True if an element with this tag, id and class list, when it is
+    /// added to or removed from the tree, can change what the `:has()`
+    /// says. False for `:has(> .overlay)` and an element without the
+    /// class `overlay`.
+    pub fn could_match(&self, tag: &str, id: Option<&str>, classes: Option<&str>) -> bool {
+        let Some(arg) = &self.arg else { return true };
+        arg.iter().any(|c| {
+            c.tag.as_ref().is_none_or(|t| t.eq_ignore_ascii_case(tag))
+                && c.id.as_ref().is_none_or(|i| id == Some(i.as_str()))
+                && c.classes.iter().all(|class| classes.is_some_and(|list| list.split_ascii_whitespace().any(|x| x == class)))
+        })
+    }
+}
+
+/// How many levels above an element in a `:has()` argument the subject
+/// can be (see `HasRule::up`).
+fn levels_up(first: Combinator, sel: &Selector) -> u32 {
+    std::iter::once(&first).chain(&sel.combinators).fold(0u32, |n, c| match c {
+        Combinator::Child => n.saturating_add(1),
+        Combinator::Descendant => u32::MAX,
+        Combinator::NextSibling | Combinator::SubsequentSibling => n,
+    })
 }
 
 impl Invalidation {
@@ -334,11 +424,13 @@ impl Invalidation {
         self.last_child = either(self.last_child, o.last_child);
         self.all_children = either(self.all_children, o.all_children);
         self.all_siblings = either(self.all_siblings, o.all_siblings);
-        self.has = match (self.has, o.has) {
-            (None, x) | (x, None) => x,
-            (Some(a), Some(b)) => Some(HasReach { siblings: a.siblings || b.siblings, subtree: a.subtree || b.subtree }),
-        };
-        for (mine, theirs) in [(&mut self.children, &o.children), (&mut self.descendants, &o.descendants), (&mut self.siblings, &o.siblings)] {
+        self.later_reach = self.later_reach.max(o.later_reach);
+        if !o.has.is_empty() {
+            self.has.extend_from_slice(&o.has);
+            self.has.sort_unstable();
+            self.has.dedup();
+        }
+        for (mine, theirs) in [(&mut self.children, &o.children), (&mut self.descendants, &o.descendants), (&mut self.siblings, &o.siblings), (&mut self.later_children, &o.later_children)] {
             match (mine.as_mut(), theirs) {
                 (_, None) => {}
                 (Some(m), Some(t)) => m.merge(t),
@@ -360,7 +452,9 @@ pub enum Change<'a> {
     /// These `state::*` bits changed.
     State(u32),
     /// The element's child list changed (the result is about its children
-    /// and itself).
+    /// and itself). It leaves `:has()` out: ask each of
+    /// `StyleIndex::has_rules` whether an added or removed child can
+    /// match its argument ([`HasRule::could_match`]).
     Children,
 }
 
@@ -415,8 +509,11 @@ pub(crate) struct Structure {
     pub all: Option<bool>,
     /// `:empty`: what the parent's emptiness restyles, at the parent.
     pub parent: Invalidation,
-    /// `:has()`: where its subjects can be when a child list changes.
-    pub has: Option<HasReach>,
+    /// `+` and `~`: the elements right of them that a new or a removed
+    /// element left of them can change (and how deep below those), and
+    /// how many siblings after it (see `Invalidation::later_reach`).
+    pub siblings: Option<Targets>,
+    pub sibling_reach: u32,
 }
 
 /// The invalidation sets of all rules, by feature.
@@ -431,6 +528,9 @@ pub(crate) struct Sets {
     /// one of these compounds matches the element.
     states: Vec<(Compound, u32, Invalidation)>,
     structure: Structure,
+    /// Every `:has()` argument of the rules (`Invalidation::has` has
+    /// their numbers).
+    pub(crate) has_rules: Vec<HasRule>,
 }
 
 impl Sets {
@@ -446,8 +546,31 @@ impl Sets {
     /// already (`:is()`, `:not()`, `:where()`), with its states.
     fn add_with(&mut self, sel: &Selector, same: bool, wrap: &dyn Fn(Invalidation) -> Invalidation) {
         let n = sel.parts.len();
+        // the longest run of `+`; a `~` reaches every later sibling
+        let mut run = 0u32;
+        for c in &sel.combinators {
+            run = match c {
+                Combinator::NextSibling => run + 1,
+                Combinator::SubsequentSibling => u32::MAX,
+                Combinator::Descendant | Combinator::Child => 0,
+            };
+            self.structure.sibling_reach = self.structure.sibling_reach.max(run);
+            if run == u32::MAX {
+                break;
+            }
+        }
         for (k, c) in sel.parts.iter().enumerate() {
             let inv = wrap(position(sel, k));
+            // left of a `+` or `~`: an element like this one that comes or
+            // goes changes the siblings after it
+            if matches!(sel.combinators.get(k), Some(Combinator::NextSibling | Combinator::SubsequentSibling))
+                && let Some(t) = &inv.siblings
+            {
+                match &mut self.structure.siblings {
+                    Some(mine) => mine.merge(t),
+                    None => self.structure.siblings = Some(t.clone()),
+                }
+            }
             for class in &c.classes {
                 self.classes.entry(class.clone()).or_default().merge(&inv);
             }
@@ -495,16 +618,20 @@ impl Sets {
                     }
                     PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| self.add_with(s, true, &inner)),
                     PseudoClass::Has(list) => {
+                        // what a subject that starts or stops matching restyles
+                        // (a `:has()` inside another one: not followed)
+                        let at_subject = if inv.has.is_empty() { inv.clone() } else { Invalidation::unknown() };
                         for r in list {
-                            let siblings = matches!(r.first, Combinator::NextSibling | Combinator::SubsequentSibling)
-                                || r.selector.combinators.iter().any(|c| matches!(c, Combinator::NextSibling | Combinator::SubsequentSibling));
-                            let reach = HasReach { siblings, subtree: subtrees };
-                            self.structure.has = Some(match self.structure.has {
-                                Some(h) => HasReach { siblings: h.siblings || siblings, subtree: h.subtree || subtrees },
-                                None => reach,
-                            });
+                            let rule = HasRule::new(c, r, at_subject.clone());
+                            let number = match self.has_rules.iter().position(|x| *x == rule) {
+                                Some(i) => i,
+                                None => {
+                                    self.has_rules.push(rule);
+                                    self.has_rules.len() - 1
+                                }
+                            } as u32;
                             // anything inside: the subjects above (or before)
-                            let up = move |_: Invalidation| Invalidation { has: Some(reach), ..Invalidation::default() };
+                            let up = move |_: Invalidation| Invalidation { has: vec![number], ..Invalidation::default() };
                             self.add_with(&r.selector, false, &up);
                         }
                     }
@@ -549,7 +676,7 @@ impl Sets {
             }
             Change::Children => {
                 let s = &self.structure;
-                out.merge(&Invalidation { first_child: s.first, last_child: s.last, all_children: s.all, has: s.has, ..s.parent.clone() });
+                out.merge(&Invalidation { first_child: s.first, last_child: s.last, all_children: s.all, later_children: s.siblings.clone(), later_reach: s.sibling_reach, ..s.parent.clone() });
                 None
             }
         };

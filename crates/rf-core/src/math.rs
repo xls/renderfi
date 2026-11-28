@@ -260,7 +260,7 @@ fn intern(text: &str, math: Math) -> u32 {
 /// Parse a length that is a math function or has a unit: `calc(...)`,
 /// `min(...)`, `max(...)`, `clamp(...)`, `2em`, `10vw`.
 pub(crate) fn parse(s: &str) -> Option<Length> {
-    let mut p = Parser { s: s.as_bytes(), i: 0 };
+    let mut p = Parser { s: s.as_bytes(), i: 0, depth: 0, terms: 0 };
     let (math, number) = p.sum()?;
     p.ws();
     if p.i != p.s.len() {
@@ -290,7 +290,15 @@ pub(crate) fn parse(s: &str) -> Option<Length> {
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
+    /// How many terms are open around `i` (brackets and functions).
+    depth: usize,
+    /// How many terms were read so far.
+    terms: usize,
 }
+
+/// The most terms of one expression. A sum of n terms is a tree n deep,
+/// and the layout walks it with one call per level.
+const MAX_TERMS: usize = 256;
 
 /// (the expression, it is a plain number)
 type Part = (Math, bool);
@@ -360,7 +368,20 @@ impl Parser<'_> {
         Some((list, number))
     }
 
+    /// One term, inside the limits: not nested deeper than
+    /// `MAX_NESTING`, and not more than `MAX_TERMS` terms in all.
     fn term(&mut self) -> Option<Part> {
+        self.terms += 1;
+        if self.terms > MAX_TERMS || self.depth > rf_util::text::MAX_NESTING {
+            return None;
+        }
+        self.depth += 1;
+        let part = self.term_inner();
+        self.depth -= 1;
+        part
+    }
+
+    fn term_inner(&mut self) -> Option<Part> {
         self.ws();
         let rest = &self.s[self.i..];
         let name = rest.iter().take_while(|c| c.is_ascii_alphabetic()).count();

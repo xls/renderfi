@@ -195,9 +195,8 @@ fn the_timeline_survives_tiny_windows_and_a_huge_scale() {
     use rf_widgets::Widgets;
     let mut ui = Ui::with_threads(0);
     ui.set_time(0.0);
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     rf_timeline::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
     ui.set_stylesheet("page", "#root { flex-direction: column } #timeline { flex-grow: 1 }").unwrap();
     let root = ui.load_markup(r#"<box id="root"><timeline id="timeline"/></box>"#).unwrap();

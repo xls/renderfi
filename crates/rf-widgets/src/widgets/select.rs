@@ -86,7 +86,7 @@ impl Widgets {
     pub(crate) fn open_select(&mut self, ui: &mut Ui, select: NodeId) -> Result<(), Error> {
         let sources = options_of(ui, select, self.n.option);
         let current = index(ui, select);
-        let anchor = Anchor::Below(screen_rect(ui, select).ok_or(Error::InvalidHandle)?);
+        let anchor = Anchor::Below(screen_rect(ui, select).ok_or(Error::InvalidHandle { node: select })?);
         self.open_list(ui, select, anchor, ListSpec { sources: &sources, class: "select-popup", role: "listbox", item_role: "option", current, keep_focus: false })
     }
 

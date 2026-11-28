@@ -32,7 +32,7 @@ pub(crate) fn init() {
     ONCE.call_once(|| {
         instant_ns(); // sets the epoch
         #[cfg(target_arch = "x86_64")]
-        if std::env::var("RF_TRACE_CLOCK").as_deref() != Ok("instant")
+        if rf_util::env::choice("RF_TRACE_CLOCK") != Some("instant")
             && let Some((tsc0, mult)) = tsc::calibrate()
         {
             TSC0.store(tsc0, Relaxed);

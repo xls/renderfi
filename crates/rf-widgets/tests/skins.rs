@@ -325,7 +325,7 @@ fn a_component_is_the_template_of_a_part() {
     // defined before the widgets build their parts
     let mut ui = Ui::with_threads(1);
     ui.set_time(0.0);
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     skin::set(&mut ui, Skin::Default).unwrap();
     ui.load_components(
         r#"<component name="slider-thumb-skin" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; justify-content: center; align-items: center">

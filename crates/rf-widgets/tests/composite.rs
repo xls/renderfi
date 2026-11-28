@@ -113,8 +113,7 @@ const PAGE: &str = r#"
 
 fn setup() -> (Test, Arc<Calls>) {
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     let mut w = Widgets::new(&mut ui).unwrap();
     let calls = Arc::new(Calls::default());
     let row = [("flex-direction", "row"), ("focusable", "true")];
@@ -131,7 +130,7 @@ fn setup() -> (Test, Arc<Calls>) {
     (t, calls)
 }
 
-fn part_at(t: &Test, id: &str, i: usize) -> (f32, f32) {
+fn region_at(t: &Test, id: &str, i: usize) -> (f32, f32) {
     t.center_of(part(&t.ui, t.by_id(id), i).unwrap())
 }
 
@@ -181,14 +180,14 @@ fn idle_frames_do_no_sync() {
 #[test]
 fn actions_of_parts_reach_the_widget_and_changes_reach_the_app() {
     let (mut t, _) = setup();
-    let at = part_at(&t, "a", 1);
+    let at = region_at(&t, "a", 1);
     let actions = t.click(at);
     assert_eq!(Test::names(&actions), ["a.changed/change"], "only the app's action comes out");
     assert_eq!(actions[0].node, t.by_id("a"));
     assert_eq!(value(&t.ui, t.by_id("a")), 4.0);
     assert_eq!(text(&t, "a"), "4");
     // b has no on-change: it changes, the app hears nothing
-    let at = part_at(&t, "b", 1);
+    let at = region_at(&t, "b", 1);
     assert!(t.click(at).is_empty());
     assert_eq!(value(&t.ui, t.by_id("b")), 8.0);
     // other nodes work as before
@@ -217,7 +216,7 @@ fn keys_go_to_the_focused_widget() {
 fn a_popup_of_its_own_takes_the_focus_and_gives_it_back() {
     let (mut t, _) = setup();
     let a = t.by_id("a");
-    let open = part_at(&t, "a", 0);
+    let open = region_at(&t, "a", 0);
     t.click(open);
     let popup = t.popup().expect("the popup is open");
     assert_eq!(t.app.popup_of(a), Some(popup));
@@ -280,7 +279,7 @@ fn a_popup_list_reports_the_chosen_row() {
 #[test]
 fn tooltips_work_like_on_built_in_widgets() {
     let (mut t, _) = setup();
-    let at = part_at(&t, "a", 1);
+    let at = region_at(&t, "a", 1);
     t.input(Input::PointerMove { x: at.0, y: at.1 });
     assert!(t.app.wake_at().is_some());
     t.ui.set_time(rf_widgets::TOOLTIP_DELAY + 0.1);
@@ -294,7 +293,7 @@ fn tooltips_work_like_on_built_in_widgets() {
 fn destroyed_widgets_are_forgotten() {
     let (mut t, calls) = setup();
     let a = t.by_id("a");
-    let open = part_at(&t, "a", 0);
+    let open = region_at(&t, "a", 0);
     t.click(open);
     assert!(t.popup().is_some());
     t.ui.destroy(a).unwrap();
@@ -336,7 +335,7 @@ impl Composite for Stepper {
 #[test]
 fn a_markup_component_gets_composite_behavior() {
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let types = ui
         .load_components(
             r#"<component name="stepper" props="value:float=0 label" actions="change" role="spinbutton" style="flex-direction: row">

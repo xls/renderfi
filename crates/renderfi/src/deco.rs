@@ -5,7 +5,7 @@
 //! A node without decorations never comes here: `frame.rs` draws it with
 //! one `Rect` and one `Border`.
 
-use rf_core::deco::{BgBox, BgLayer, BgSize, BoxDeco, Image as CssImage, Line};
+use rf_core::deco::{BgBox, BgLayer, BgSize, BoxDeco, Image as CssImage, Line, Repeat};
 use rf_core::effects::{Len, MaskImage};
 use rf_core::style::PaintStyle;
 use rf_render::{BorderSide, BorderStyle, BoxFill, BoxShadow, DisplayList, Image, Layer, Radii, Rect, Stops, StyledBox, with_opacity};
@@ -181,8 +181,89 @@ fn premultiply(c: u32) -> u32 {
 /// One tile of a background layer: `background-size` and
 /// `background-position` in the area `area` (the padding box). `own` is the
 /// picture's own size, when it has one.
-fn tile(layer: &BgLayer, area: &Rect, own: Option<(f32, f32)>) -> Rect {
-    tile_of(layer.size, layer.x, layer.y, area, own)
+fn tile(layer: &BgLayer, area: &Rect, own: Option<(f32, f32)>) -> Tiles {
+    tiles_of(layer.size, layer.x, layer.y, (layer.repeat_x, layer.repeat_y), area, own)
+}
+
+/// The tiles of an image: one tile, how far the next one is (across and
+/// down), and whether there are more tiles than the one.
+pub(crate) struct Tiles {
+    pub tile: Rect,
+    pub step: (f32, f32),
+    pub repeat: (bool, bool),
+}
+
+impl Tiles {
+    /// The tiles that can touch `paint`: the first and the one after the
+    /// last, across and down.
+    pub(crate) fn range(&self, paint: &Rect) -> ((i64, i64), (i64, i64)) {
+        (rf_render::tile_range(self.repeat.0, self.tile.x, self.step.0, paint.x, paint.x + paint.width), rf_render::tile_range(self.repeat.1, self.tile.y, self.step.1, paint.y, paint.y + paint.height))
+    }
+
+    /// The tile `x` across and `y` down.
+    pub(crate) fn at(&self, x: i64, y: i64) -> Rect {
+        Rect::new(self.tile.x + self.step.0 * x as f32, self.tile.y + self.step.1 * y as f32, self.tile.width, self.tile.height)
+    }
+}
+
+/// The tiles of an image of `size` placed at `px`, `py` in `area` and
+/// repeated as `repeat` says (across, down): CSS `background-size`,
+/// `-position` and `-repeat`, and the same for a mask.
+pub(crate) fn tiles_of(size: BgSize, px: Len, py: Len, repeat: (Repeat, Repeat), area: &Rect, own: Option<(f32, f32)>) -> Tiles {
+    let mut tile = tile_of(size, px, py, area, own);
+    let (w, h) = (tile.width, tile.height);
+    // `round`: the number of whole tiles that fits best, and the tile made
+    // longer or shorter so that they fill the area
+    let fit = |len: f32, room: f32| if len > 0.0 && room > 0.0 { room / (room / len).round().max(1.0) } else { len };
+    if repeat.0 == Repeat::Round {
+        tile.width = fit(w, area.width);
+    }
+    if repeat.1 == Repeat::Round {
+        tile.height = fit(h, area.height);
+    }
+    // round one way only, and the other size is `auto`: the tile keeps its shape
+    let (auto_w, auto_h) = match size {
+        BgSize::Auto => (true, true),
+        BgSize::Size(w, h) => (w.is_none(), h.is_none()),
+        _ => (false, false),
+    };
+    if repeat.0 == Repeat::Round && repeat.1 != Repeat::Round && auto_h && w > 0.0 {
+        tile.height = h * tile.width / w;
+    }
+    if repeat.1 == Repeat::Round && repeat.0 != Repeat::Round && auto_w && h > 0.0 {
+        tile.width = w * tile.height / h;
+    }
+    if (tile.width, tile.height) != (w, h) {
+        tile = placed(area, tile.width, tile.height, px, py);
+    }
+    // `space`: whole tiles, the first and the last one at the edges of the
+    // area, and the room that is left shared between them. With room for
+    // one tile only, that tile stays where the position puts it.
+    let mut step = (tile.width, tile.height);
+    let mut more = (repeat.0 != Repeat::NoRepeat, repeat.1 != Repeat::NoRepeat);
+    let space = |len: f32, room: f32| {
+        let count = if len > 0.0 { (room / len).floor() } else { 0.0 };
+        (count >= 2.0).then(|| len + (room - count * len) / (count - 1.0))
+    };
+    if repeat.0 == Repeat::Space {
+        match space(tile.width, area.width) {
+            Some(s) => (tile.x, step.0) = (area.x, s),
+            None => more.0 = false,
+        }
+    }
+    if repeat.1 == Repeat::Space {
+        match space(tile.height, area.height) {
+            Some(s) => (tile.y, step.1) = (area.y, s),
+            None => more.1 = false,
+        }
+    }
+    Tiles { tile, step, repeat: more }
+}
+
+/// A tile `w` x `h` in `area`: a percentage of the position lines up that
+/// point of the tile with that point of the area.
+fn placed(area: &Rect, w: f32, h: f32, px: Len, py: Len) -> Rect {
+    Rect::new(area.x + (area.width - w) * px.percent / 100.0 + px.px, area.y + (area.height - h) * py.percent / 100.0 + py.px, w, h)
 }
 
 /// The tile of an image of `size` placed at `x`, `y` in `area` (see `tile`).
@@ -209,10 +290,7 @@ pub(crate) fn tile_of(size: BgSize, px: Len, py: Len, area: &Rect, own: Option<(
             }
         }
     };
-    // a percentage lines up that point of the tile with that point of the area
-    let x = area.x + (aw - w) * px.percent / 100.0 + px.px;
-    let y = area.y + (ah - h) * py.percent / 100.0 + py.px;
-    Rect::new(x, y, w, h)
+    placed(area, w, h, px, py)
 }
 
 /// Everything `paint` needs to know about where the node is drawn.
@@ -387,21 +465,19 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, r: &Rect, inner: &Rect, ra
         },
         _ => None,
     };
-    let tile = tile(layer, inner, picture.map(|i| (i.natural_size().0 as f32, i.natural_size().1 as f32)));
-    if tile.is_empty() {
+    let tiles = tile(layer, inner, picture.map(|i| (i.natural_size().0 as f32, i.natural_size().1 as f32)));
+    if tiles.tile.is_empty() {
         return;
     }
     let layered = dl.push_clip_radii(*r, radii);
     match picture {
-        Some(image) => dl.image_tiled(*r, tile, image.clone(), opacity, layer.repeat_x, layer.repeat_y, args.scale),
+        Some(image) => dl.image_tiled_spaced(*r, tiles.tile, tiles.step, image.clone(), opacity, tiles.repeat.0, tiles.repeat.1, args.scale),
         None => {
-            let range = |repeat: bool, from: f32, size: f32, lo: f32, hi: f32| if repeat { (((lo - from) / size).floor() as i64, ((hi - from) / size).ceil() as i64) } else { (0, 1) };
-            let (x0, x1) = range(layer.repeat_x, tile.x, tile.width, r.x, r.x + r.width);
-            let (y0, y1) = range(layer.repeat_y, tile.y, tile.height, r.y, r.y + r.height);
+            let ((x0, x1), (y0, y1)) = tiles.range(r);
             if (x1 - x0) * (y1 - y0) <= MAX_TILES {
                 for y in y0..y1 {
                     for x in x0..x1 {
-                        let rect = Rect::new(tile.x + tile.width * x as f32, tile.y + tile.height * y as f32, tile.width, tile.height);
+                        let rect = tiles.at(x, y);
                         if let Some(fill) = gradient_fill(&layer.image, &rect, opacity) {
                             dl.styled_box(StyledBox { rect, radii: Radii::ZERO, fill, border: [BorderSide::NONE; 4] });
                         } else if let Some(picture) = conic_picture(&layer.image, rect.width, rect.height) {

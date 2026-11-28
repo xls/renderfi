@@ -122,7 +122,7 @@ impl Widgets {
     /// menu when the click was on something editable and nobody else took
     /// it. `rest` are the actions for the app.
     pub(crate) fn edit_menu_click(&mut self, ui: &mut Ui, x: f32, y: f32, rest: &[Action]) -> Result<(), Error> {
-        let app_took = rest.iter().chain(&self.out).any(|a| a.button == 1);
+        let app_took = rest.iter().chain(&self.out).any(|a| a.button == renderfi::PointerButton::Secondary);
         if self.edit_menu.off || app_took || self.popup.is_some() {
             return Ok(());
         }
@@ -133,9 +133,9 @@ impl Widgets {
         // the menu goes near what was clicked, so the styles of that part
         // of the page reach its list (see `add_overlay`)
         let (EditTarget::Field(at, _) | EditTarget::Text(at, _)) = target;
-        // (in a sandboxed document that keeps its popups, it stays at the root as before)
-        let home = match ui.document_popup_scope(at) {
-            Some(_) => ui.context().root().ok_or(Error::InvalidHandle)?,
+        // (the menu of a sandboxed document stays at the root as before)
+        let home = match ui.document_of(at) {
+            Some(_) => ui.context().root().ok_or(Error::NO_NODE)?,
             None => self.overlay_parent(ui, at)?,
         };
         if crate::tree::parent(ui, menu) != Some(home) {
@@ -156,7 +156,7 @@ impl Widgets {
         let menu = match self.edit_menu.menu.filter(|&m| ui.context().node(m).is_some()) {
             Some(m) => m,
             None => {
-                let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
+                let (root, _) = root_rect(ui).ok_or(Error::NO_NODE)?;
                 let menu = ui.add(Some(root), "context-menu", "")?;
                 ui.set(menu, atoms::ID, "rf-edit-menu")?;
                 self.edit_menu.menu = Some(menu);

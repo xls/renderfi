@@ -333,6 +333,13 @@ RF_POINTER_KIND_MOUSE = 0
 RF_POINTER_KIND_PEN = 1
 RF_POINTER_KIND_TOUCH = 2
 
+RfPointerButton = ctypes.c_int32
+RF_POINTER_BUTTON_PRIMARY = 0
+RF_POINTER_BUTTON_MIDDLE = 1
+RF_POINTER_BUTTON_SECONDARY = 2
+RF_POINTER_BUTTON_BACK = 3
+RF_POINTER_BUTTON_FORWARD = 4
+
 
 class RfInputEvent(_Struct):
     """One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored."""
@@ -344,7 +351,7 @@ class RfInputEvent(_Struct):
         ("y", ctypes.c_float),
         ("dx", ctypes.c_float),
         ("dy", ctypes.c_float),
-        ("button", ctypes.c_uint32),
+        ("button", RfPointerButton),
         ("key", RfKey),
         ("character", ctypes.c_uint32),
         ("modifiers", RfModifierFlags),
@@ -392,7 +399,7 @@ class RfAction(_Struct):
         ("y", ctypes.c_float),
         ("dx", ctypes.c_float),
         ("dy", ctypes.c_float),
-        ("button", ctypes.c_uint32),
+        ("button", RfPointerButton),
         ("key", RfKey),
         ("character", ctypes.c_uint32),
         ("modifiers", RfModifierFlags),
@@ -505,7 +512,7 @@ class RfWidgetEvent(_Struct):
         ("y", ctypes.c_float),
         ("dx", ctypes.c_float),
         ("dy", ctypes.c_float),
-        ("button", ctypes.c_uint32),
+        ("button", RfPointerButton),
         ("buttons", ctypes.c_uint32),
         ("key", RfKey),
         ("character", ctypes.c_uint32),
@@ -609,7 +616,7 @@ class RfNativeWidgetInfo(_Struct):
     _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
 
 RfWidgetInspectFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, RfInspectBuilder)
-RfWidgetSetPartFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue))
+RfWidgetSetRegionFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue))
 
 class RfNativeWidgetInspectInfo(_Struct):
     """Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback."""
@@ -617,15 +624,15 @@ class RfNativeWidgetInspectInfo(_Struct):
         ("sType", RfStructureType),
         ("pNext", ctypes.c_void_p),
         ("inspect", RfWidgetInspectFn),
-        ("setPart", RfWidgetSetPartFn),
+        ("setRegion", RfWidgetSetRegionFn),
     ]
     _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO
 
-RfPartStateFlags = ctypes.c_uint32
-RF_PART_STATE_SELECTED_BIT = 1
-RF_PART_STATE_HOVER_BIT = 2
-RF_PART_STATE_FOCUSED_BIT = 4
-RF_PART_STATE_DISABLED_BIT = 8
+RfRegionStateFlags = ctypes.c_uint32
+RF_REGION_STATE_SELECTED_BIT = 1
+RF_REGION_STATE_HOVER_BIT = 2
+RF_REGION_STATE_FOCUSED_BIT = 4
+RF_REGION_STATE_DISABLED_BIT = 8
 
 
 class RfRow(_Struct):
@@ -1144,9 +1151,9 @@ RF_SKIN_MONO = 2
 RF_SKIN_SLATE = 3
 RF_SKIN_PLATFORM = 4
 
-RfColorScheme = ctypes.c_int32
-RF_COLOR_SCHEME_DARK = 0
-RF_COLOR_SCHEME_LIGHT = 1
+RfSkinScheme = ctypes.c_int32
+RF_SKIN_SCHEME_DARK = 0
+RF_SKIN_SCHEME_LIGHT = 1
 
 RfTreeEventType = ctypes.c_int32
 RF_TREE_EVENT_NONE = 0
@@ -1640,12 +1647,12 @@ _SIGNATURES = {
     "rfInspectBegin": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfRect)]),
     "rfInspectEnd": (RfResult, [RfInspectBuilder]),
     "rfInspectSetLabel": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
-    "rfInspectSetState": (RfResult, [RfInspectBuilder, RfPartStateFlags]),
+    "rfInspectSetState": (RfResult, [RfInspectBuilder, RfRegionStateFlags]),
     "rfInspectAddProperty": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue), RfBool32]),
     "rfInspectAddChoice": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfBool32]),
     "rfInspectAddVariable": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfInspectSetAccessId": (RfResult, [RfInspectBuilder, ctypes.c_uint64]),
-    "rfWidgetSetPartError": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfWidgetSetRegionError": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfFindType": (RfResult, [RfContext, RfAtom, ctypes.POINTER(RfTypeId)]),
     "rfGetTypeInfo": (RfResult, [RfContext, RfTypeId, ctypes.POINTER(RfTypeInfo)]),
     "rfGetPropertyInfo": (RfResult, [RfContext, RfTypeId, ctypes.c_uint32, ctypes.POINTER(RfPropertyInfo)]),
@@ -1702,8 +1709,8 @@ _SIGNATURES = {
     "rfGetImeArea": (RfResult, [RfContext, ctypes.POINTER(RfRect)]),
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDumpAccessibility": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
-    "rfDumpParts": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
-    "rfSetPartProperty": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
+    "rfDumpRegions": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfSetRegionProperty": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfSetDebugOverlay": (RfResult, [RfContext, RfBool32]),
     "rfGetMode": (RfResult, [RfContext, ctypes.POINTER(RfMode)]),
     "rfSetMode": (RfResult, [RfContext, RfMode]),
@@ -1751,7 +1758,7 @@ _SIGNATURES = {
     "rfEnableWidgets": (RfResult, [RfContext]),
     "rfSetSkin": (RfResult, [RfContext, RfSkin]),
     "rfSetSkinCss": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
-    "rfSetColorScheme": (RfResult, [RfContext, RfColorScheme]),
+    "rfSetSkinScheme": (RfResult, [RfContext, RfSkinScheme]),
     "rfDataGridSetColumnTemplate": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfTreeClear": (RfResult, [RfContext, RfNode, ctypes.c_uint32]),
     "rfTreeAddItem": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32)]),
@@ -2190,11 +2197,11 @@ class InspectBuilder:
         _check(self._lib.rfInspectSetLabel(self.handle, p, n), "rfInspectSetLabel")
 
     def state(self, selected=False, hover=False, focused=False, disabled=False):
-        flags = (RF_PART_STATE_SELECTED_BIT if selected else 0) | (RF_PART_STATE_HOVER_BIT if hover else 0) | (RF_PART_STATE_FOCUSED_BIT if focused else 0) | (RF_PART_STATE_DISABLED_BIT if disabled else 0)
+        flags = (RF_REGION_STATE_SELECTED_BIT if selected else 0) | (RF_REGION_STATE_HOVER_BIT if hover else 0) | (RF_REGION_STATE_FOCUSED_BIT if focused else 0) | (RF_REGION_STATE_DISABLED_BIT if disabled else 0)
         _check(self._lib.rfInspectSetState(self.handle, flags), "rfInspectSetState")
 
     def prop(self, name, value, editable=False):
-        """A property. editable: a tool may change it (NativeWidget.set_part gets it)."""
+        """A property. editable: a tool may change it (NativeWidget.set_region gets it)."""
         p, n = utf8(name)
         v = to_value(value)
         _check(self._lib.rfInspectAddProperty(self.handle, p, n, ctypes.byref(v), int(editable)), "rfInspectAddProperty")
@@ -2280,7 +2287,7 @@ class NativeWidget:
         """Describe the parts inside for tools with the InspectBuilder. Not
         overridden: the parts are the nodes of access()."""
 
-    def set_part(self, widget, path, name, value):
+    def set_region(self, widget, path, name, value):
         """A tool changes an editable property of a part (path: 'row:12/cell:3').
         Return None when done, or a text that says why it cannot be done."""
         return "the widget does not change parts"
@@ -2383,17 +2390,17 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
     def inspect(instance, widget, builder):
         instances[instance].inspect(Widget(lib, widget), InspectBuilder(lib, builder))
 
-    def set_part(instance, widget, path, path_length, name, name_length, value):
+    def set_region(instance, widget, path, path_length, name, name_length, value):
         try:
             text = lambda p, n: ctypes.string_at(p, n).decode("utf-8")
-            error = instances[instance].set_part(Widget(lib, widget), text(path, path_length), text(name, name_length), from_value(value[0]))
+            error = instances[instance].set_region(Widget(lib, widget), text(path, path_length), text(name, name_length), from_value(value[0]))
         except Exception as e:
             traceback.print_exc()
             error = str(e) or type(e).__name__
         if error is None:
             return RF_SUCCESS
         p, n = utf8(str(error))
-        lib.rfWidgetSetPartError(widget, p, n)
+        lib.rfWidgetSetRegionError(widget, p, n)
         return RF_ERROR_INVALID_ARGUMENT
 
     info = RfNativeWidgetInfo()
@@ -2419,12 +2426,12 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
     tools.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO
     if overrides("inspect"):
         tools.inspect = RfWidgetInspectFn(inspect)
-    if overrides("set_part"):
-        tools.setPart = RfWidgetSetPartFn(set_part)
-    if overrides("inspect") or overrides("set_part"):
+    if overrides("set_region"):
+        tools.setRegion = RfWidgetSetRegionFn(set_region)
+    if overrides("inspect") or overrides("set_region"):
         info.pNext = ctypes.cast(ctypes.pointer(tools), ctypes.c_void_p)
 
-    keep = [info, tools, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout, inspect, set_part]
+    keep = [info, tools, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout, inspect, set_region]
 
     def chars(text):
         b = text.encode("utf-8")

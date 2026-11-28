@@ -344,7 +344,7 @@ fn widgets_from_c_have_the_skin_and_the_dock_drag_preview() {
         assert_eq!(rfUpdate(ctx, 600.0, 400.0), RF_SUCCESS);
         assert_eq!(computed(ctx, "#ok", "border-radius").number[0], 0.0, "Mono: square corners");
         assert_eq!(rfSetSkin(ctx, RF_SKIN_DEFAULT), RF_SUCCESS);
-        assert_eq!(rfSetColorScheme(ctx, RF_COLOR_SCHEME_LIGHT), RF_SUCCESS);
+        assert_eq!(rfSetSkinScheme(ctx, RF_SKIN_SCHEME_LIGHT), RF_SUCCESS);
         assert_eq!(rfUpdate(ctx, 600.0, 400.0), RF_SUCCESS);
         assert_eq!(computed(ctx, "dock-tabs", "background-color").integer as u32, 0xFFDF_E2E8, "the light side");
         let (bad, badl) = s("button { color: }}}");

@@ -6,6 +6,7 @@ license.workspace = true
 description = "A headless UI test driver for renderfi apps: locators, input, waiting, assertions, screenshots and goldens"
 
 [dependencies]
+rf-util = { path = "../rf-util" }
 renderfi = { path = "../renderfi" }
 rf-layout = { path = "../rf-layout" }
 rf-render = { path = "../rf-render" }

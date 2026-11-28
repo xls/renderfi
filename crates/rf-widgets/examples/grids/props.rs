@@ -102,8 +102,7 @@ pub fn run() {
     for (theme, css) in [("dark", THEME_DARK), ("light", THEME_LIGHT)] {
         let mut ui = Ui::with_threads(0);
         ui.set_time(0.0);
-        rf_widgets::register(&mut ui).unwrap();
-        ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
         ui.set_stylesheet("theme", css).unwrap();
         ui.set_stylesheet("base", BASE_CSS).unwrap();
         ui.set_stylesheet("page", CSS).unwrap();
@@ -176,8 +175,7 @@ fn best(mut run: impl FnMut() -> Duration) -> Duration {
 fn timings() {
     let mut ui = Ui::with_threads(1);
     ui.set_time(0.0);
-    rf_widgets::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     let root = ui.load_markup(r#"<box style="width: 400; height: 600"><property-grid id="grid" style="flex-grow: 1; min-height: 0"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     let mut w = Widgets::new(&mut ui).unwrap();

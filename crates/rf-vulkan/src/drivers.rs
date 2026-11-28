@@ -70,8 +70,8 @@ pub(crate) fn skip_absent() {
         use std::sync::Once;
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            const SET_BY_USER: &[&str] = &["VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES", "RF_VULKAN_ALL_DRIVERS"];
-            if SET_BY_USER.iter().any(|name| std::env::var_os(name).is_some()) {
+            const SET_BY_USER: &[&str] = &["VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"];
+            if rf_util::env::on("RF_VULKAN_ALL_DRIVERS") || SET_BY_USER.iter().any(|name| std::env::var_os(name).is_some()) {
                 return;
             }
             let patterns = absent(&pci_vendors());

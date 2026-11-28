@@ -144,7 +144,7 @@ fn text_matches() {
     gpu.render_to_surface(&dl, &fonts, 800, 380, 2.0, 0xFF00_0000).unwrap();
     let s = gpu.stats();
     assert_eq!((s.atlas_bytes, s.build.sprites_drawn), (0, 0));
-    assert_eq!(s.buffer_bytes, s.build.instances * 48 + s.build.clips * 112);
+    assert_eq!(s.buffer_bytes, s.build.instances * 48 + s.build.clips * 128);
 }
 
 #[test]

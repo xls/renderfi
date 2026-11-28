@@ -208,11 +208,12 @@ impl TimelineView {
         let Some(Drag::Work((from, to))) = self.drag else { return Ok(()) };
         let frames = if a.event == "drag-cancel" { 0.0 } else { self.drag_frames(ui, a).round() };
         model.work_area = match name {
+            // max and min, not clamp: a work area of one frame at the start
+            // or the end has its lower bound above its upper one
             "work-start" => ((from + frames).min(to - 1.0).max(model.start), to),
             "work-end" => (from, (to + frames).max(from + 1.0).min(model.end)),
             _ => {
-                // (min, then max: a work area outside the timeline must not panic)
-                let frames = frames.min(model.end - to).max(model.start - from);
+                let frames = frames.max(model.start - from).min(model.end - to);
                 (from + frames, to + frames)
             }
         };

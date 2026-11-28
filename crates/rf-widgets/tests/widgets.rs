@@ -300,7 +300,7 @@ fn context_menu_on_right_click() {
     let (x, y) = t.at("area");
     let actions = t.mouse_down_with((x, y), PointerButton::Secondary, Modifiers::default());
     let press = actions.iter().find(|a| &*a.name == "area.press").expect("press action");
-    assert_eq!(press.button, 1, "right button");
+    assert_eq!(press.button, PointerButton::Secondary, "right button");
     let ctx = t.by_id("ctx");
     t.app.open_context_menu(&mut t.ui, ctx, press.x, press.y).unwrap();
     t.update();

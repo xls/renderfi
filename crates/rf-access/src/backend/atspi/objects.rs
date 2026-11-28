@@ -1040,6 +1040,7 @@ impl Object for Tree {
             // a new value for a slider or number field: the app sets it (rf_access::SET_VALUE)
             (Some(Target::Node(f, i)), "CurrentValue") => {
                 let (Some(r), Some(v)) = (i.range, value.as_f64()) else { return Err(Fault::failed("no value")) };
+                // (max then min, not clamp: an app's range can have min above max)
                 self.link.request(f.key, Request::SetValue(i.id, v.max(r.min).min(r.max)));
                 Ok(())
             }

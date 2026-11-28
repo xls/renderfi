@@ -55,7 +55,7 @@ pub unsafe extern "C" fn rfPropertyGridSetValues(context: RfContext, grid: RfNod
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(field) = (unsafe { str_arg(field, fieldLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(field) = (unsafe { str_arg(field, fieldLength) }) else { return crate::bad_text("field") };
         if pValues.is_null() && valueCount > 0 {
             return RF_ERROR_INVALID_ARGUMENT;
         }
@@ -82,7 +82,7 @@ pub unsafe extern "C" fn rfPropertyGridNextEvent(context: RfContext, grid: RfNod
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { pEvent.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pEvent.as_mut() }) else { return crate::null_arg("pEvent") };
         let k = kit(c);
         let queue = k.events.entry(grid).or_default();
         queue.extend(w.property_events(NodeId(grid)));

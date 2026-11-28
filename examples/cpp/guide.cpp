@@ -51,7 +51,7 @@ static int click(rf::Context& ui, RfNode node, std::string_view expect) {
     RfRect r = ui.getLayout(node);  // out parameters became return values
     float x = r.x + r.width / 2, y = r.y + r.height / 2;
     ui.input({.type = RF_INPUT_POINTER_MOVE, .x = x, .y = y});
-    ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = 0});
+    ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = RF_POINTER_BUTTON_PRIMARY});
     ui.input({.type = RF_INPUT_POINTER_UP, .x = x, .y = y});
 
     int found = 0;

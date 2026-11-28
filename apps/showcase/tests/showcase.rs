@@ -545,9 +545,7 @@ fn has_word(text: &str, word: &str) -> bool {
 fn every_widget_type_has_a_demo() {
     let mut ui = showcase::new_ui(Some(1));
     let before = ui.context().registry().len();
-    rf_widgets::register(&mut ui).unwrap();
-    rf_widgets::dock::register(&mut ui).unwrap();
-    rf_widgets::nodegraph::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let ctx = ui.context();
     let mut types = Vec::new();
     for i in before + 1..=ctx.registry().len() {

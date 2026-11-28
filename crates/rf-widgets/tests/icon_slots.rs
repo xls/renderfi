@@ -153,7 +153,7 @@ fn a_huge_icon_changes_the_size_of_no_control() {
 fn an_app_icon_fits_its_slot() {
     let mut ui = Ui::with_threads(1);
     ui.set_time(0.0);
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     rf_widgets::skin::set(&mut ui, Skin::Default).unwrap();
     ui.add_svg("huge", HOSTILE[0]).unwrap();
     ui.set_stylesheet("app", "#big { --icon-size: 24 }").unwrap();

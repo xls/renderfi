@@ -466,8 +466,9 @@ pub fn shadow_alpha(px: f32, py: f32, rect: [f32; 4], radii: &Radii, sigma: f32)
     }
     let (x, y) = (px - (rect[0] + rect[2]) * 0.5, py - (rect[1] + rect[3]) * 0.5);
     let (low, high) = (y - half.1, y + half.1);
-    let start = (-3.0 * sigma).clamp(low, high);
-    let end = (3.0 * sigma).clamp(low, high);
+    // (max then min, not clamp: a box with a size that is not finite has NaN bounds)
+    let start = (-3.0 * sigma).max(low).min(high);
+    let end = (3.0 * sigma).max(low).min(high);
     let step = (end - start) / 4.0;
     let mut t = start + step * 0.5;
     let mut value = 0.0;

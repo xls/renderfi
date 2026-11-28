@@ -6,7 +6,7 @@
 //! picture drawn from scratch (stale pixels).
 //!
 //!   cargo test --release -p showcase --test audit -- --ignored --nocapture
-//!   RF_AUDIT_DEMO=scrolling cargo test ...   # only the demos whose id has this
+//!   SHOWCASE_AUDIT_DEMO=scrolling cargo test ...   # only the demos whose id has this
 
 use renderfi::{Action, FatmapRenderer, Input, Surface, Ui};
 use rf_testkit::{Driver, TestApp, css};
@@ -113,7 +113,7 @@ struct Sheet {
     cell: (u32, u32),
     cols: u32,
     n: u32,
-    /// `RF_AUDIT_FULL=1`: each picture at full size too, named after this.
+    /// `SHOWCASE_AUDIT_FULL=1`: each picture at full size too, named after this.
     full: Option<String>,
 }
 
@@ -181,9 +181,9 @@ fn try_control(t: &mut TestApp<App>) {
 #[test]
 #[ignore]
 fn audit() {
-    let only = std::env::var("RF_AUDIT_DEMO").unwrap_or_default();
+    let only = std::env::var("SHOWCASE_AUDIT_DEMO").unwrap_or_default();
     let mut report = Vec::new();
-    let scheme_only = std::env::var("RF_AUDIT_SCHEME").ok();
+    let scheme_only = std::env::var("SHOWCASE_AUDIT_SCHEME").ok();
     for scheme in [Scheme::Dark, Scheme::Light] {
         if scheme_only.as_deref().is_some_and(|s| s != if scheme == Scheme::Dark { "dark" } else { "light" }) {
             continue;
@@ -203,7 +203,7 @@ fn audit() {
             };
             let mut sheet = Sheet::new(cell, 3, 3);
             let name = format!("{}-{}", d.id.replace('/', "-"), if scheme == Scheme::Dark { "dark" } else { "light" });
-            if std::env::var_os("RF_AUDIT_FULL").is_some() {
+            if rf_util::env::on("SHOWCASE_AUDIT_FULL") {
                 sheet.full = Some(name.clone());
             }
             sheet.add(&stage(&mut t));
