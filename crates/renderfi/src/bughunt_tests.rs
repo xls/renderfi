@@ -1,0 +1,583 @@
+//! Bug hunt 2026-11-28: the incremental update against a full one, for
+//! what `incremental_tests.rs` leaves out: a clock that moves
+//! (transitions and keyframe animations), paint-only styles (transforms,
+//! filters, shadows, clips, masks, blend modes, 3D), grid placement, and
+//! input (wheel, keys, typed text, presses).
+//!
+//! Two UIs get the same steps. One updates the normal way. The other
+//! starts over before every update (`frame.invalidate()`). Styles, boxes
+//! and display lists must be the same.
+//!
+//! `RF_SEED` and `RF_CASES` make a longer run.
+
+use crate::incremental_tests::{Op, apply, live, new_ui, random_op, type_name};
+use crate::*;
+use rf_util::Rng;
+
+const EXTRA_CSS: &str = "
+    @keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+    @keyframes grow { from { width: 20px; opacity: 0.2 } 50% { height: 60px } to { width: 120px; opacity: 1 } }
+    @keyframes tint { from { background-color: #ff0000; color: #00ff00 } to { background-color: #0000ff; color: #ffffff } }
+    @keyframes pad { from { padding: 0; margin-left: 0 } to { padding: 12px; margin-left: 30px } }
+    .t-all { transition: all 0.3s }
+    .t-size { transition: width 0.2s linear, height 0.4s ease-in 0.1s }
+    .t-paint { transition: opacity 0.25s, transform 0.25s, background-color 0.5s, color 0.1s }
+    .t-layout { transition: padding 0.2s, margin 0.2s, gap 0.3s, font-size 0.2s, left 0.2s, top 0.2s }
+    .a-spin { animation: spin 0.7s linear infinite }
+    .a-grow { animation: grow 0.5s ease-out 0.1s 2 alternate both }
+    .a-tint { animation: tint 0.3s infinite alternate }
+    .a-pad { animation: pad 0.4s 3, tint 0.9s forwards }
+    .a-paused { animation: grow 0.5s infinite; animation-play-state: paused }
+    .tf { transform: translate(7px, 3px) rotate(8deg) }
+    .tf2 { transform: scale(0.8); transform-origin: 0 0 }
+    .tf:hover { transform: translate(20px, 0) scale(1.1) }
+    .op { opacity: 0.6 }
+    .op:hover { opacity: 0.9 }
+    .blur { filter: blur(2px) }
+    .sh { box-shadow: 0 2px 6px #000000; border-radius: 6px }
+    .sh:hover { box-shadow: 0 6px 16px #000000, inset 0 0 3px #ffffff }
+    .grad { background-image: linear-gradient(to right, #ff0000, #0000ff); background-size: 50% 100%; background-repeat: no-repeat }
+    .clipc { clip-path: circle(40%) }
+    .clipi { clip-path: inset(4px round 6px) }
+    .mask { mask-image: linear-gradient(#000000, transparent) }
+    .blend { mix-blend-mode: multiply; background-color: #808000 }
+    .back { backdrop-filter: blur(3px) }
+    .p3d { perspective: 300px }
+    .r3d { transform: rotateY(30deg); transform-style: preserve-3d }
+    .will { will-change: transform }
+    .out { outline: 2px dashed #ff00ff; outline-offset: 3px }
+    .tsh { text-shadow: 1px 1px 2px #000000 }
+    .clamp { line-clamp: 2 }
+    .rtl { direction: rtl }
+    .snap { overflow: scroll; scroll-snap-type: y mandatory; max-height: 70px }
+    .snap > * { scroll-snap-align: start }
+    .smooth { overflow: auto; scroll-behavior: smooth; max-height: 50px; max-width: 120px }
+    .g2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); grid-auto-rows: 20px; gap: 2px }
+    .g3 { display: grid; grid-template-areas: 'a a b' 'c d b'; grid-template-rows: auto 1fr }
+    .ga { grid-area: a } .gb { grid-area: b } .gs { grid-column: span 2; grid-row: 2 / 4 }
+    .jc { justify-content: space-between; align-content: center; flex-wrap: wrap }
+    .bd { border: 3px dotted #00ffff; border-left-width: 9px; border-top-style: double }
+    .t-all:hover { width: 77px; padding: 5px; background-color: #445566 }
+    .t-size:focus-within { height: 33px }
+    .t-paint:active { transform: scale(0.9); opacity: 0.5 }
+    .t-all::before { content: 'm'; transition: all 0.2s }
+    .t-all:hover::before { margin-left: 10px; color: #ff0000 }
+    @container (min-width: 100px) { .t-layout { padding: 8px } .a-grow { animation-duration: 0.2s } }
+    @media (min-width: 500px) { .t-size { width: 55px } .tf { transform: none } }
+";
+
+const EXTRA_CLASSES: &[&str] = &[
+    "t-all", "t-size", "t-paint", "t-layout", "a-spin", "a-grow", "a-tint", "a-pad", "a-paused", "tf", "tf2", "op", "blur", "sh", "grad", "clipc", "clipi", "mask", "blend", "back", "p3d", "r3d", "will", "out", "tsh", "clamp", "rtl", "snap", "smooth", "g2", "g3", "ga",
+    "gb", "gs", "jc", "bd",
+];
+
+const EXTRA_PROPS: &[(&str, &[&str])] = &[
+    ("transform", &["none", "translate(5px, 9px)", "rotate(15deg)", "scale(1.3)", "scale(0)", "translate(50%, 0) rotate(3deg)", "matrix(1, 0.2, 0, 1, 4, 0)", "rotateX(40deg)", "perspective(200px) rotateY(20deg)"]),
+    ("transform-origin", &["center", "0 0", "100% 50%", "10px 20px"]),
+    ("opacity", &["1", "0.5", "0", "0.99"]),
+    ("filter", &["none", "blur(1px)", "brightness(1.2)", "drop-shadow(1px 1px 2px #000000)", "grayscale(1) blur(2px)"]),
+    ("backdrop-filter", &["none", "blur(2px)"]),
+    ("box-shadow", &["none", "0 1px 3px #000000", "inset 0 0 4px #ff0000", "2px 2px 0 1px #00ff00, 0 0 9px #0000ff"]),
+    ("border-radius", &["0", "4", "50%", "2px 8px"]),
+    ("background-image", &["none", "linear-gradient(#ff0000, #00ff00)", "radial-gradient(circle, #ffffff, #000000)", "conic-gradient(#ff0000, #0000ff)", "repeating-linear-gradient(45deg, #000000 0, #ffffff 6px)"]),
+    ("background-size", &["auto", "cover", "10px 10px", "50%"]),
+    ("clip-path", &["none", "circle(30%)", "inset(3px)", "polygon(50% 0, 100% 100%, 0 100%)", "ellipse(40% 20%)"]),
+    ("mask-image", &["none", "linear-gradient(to right, #000000, transparent)"]),
+    ("mix-blend-mode", &["normal", "multiply", "screen", "difference"]),
+    ("perspective", &["none", "150px", "600px"]),
+    ("transform-style", &["flat", "preserve-3d"]),
+    ("backface-visibility", &["visible", "hidden"]),
+    ("will-change", &["auto", "transform", "opacity"]),
+    ("outline", &["none", "1px solid #ff0000", "3px dotted #00ff00"]),
+    ("outline-offset", &["0", "4", "-2"]),
+    ("text-shadow", &["none", "1px 1px #000000", "0 0 3px #ff0000"]),
+    ("line-clamp", &["none", "1", "3"]),
+    ("direction", &["ltr", "rtl"]),
+    ("transition", &["none", "all 0.2s", "width 0.3s linear", "opacity 0.1s, transform 0.4s ease-in-out 0.05s", "height 0.2s steps(3)", "layout 0.2s", "all 0.15s allow-discrete"]),
+    ("animation", &["none", "spin 0.5s infinite", "grow 0.3s", "tint 0.2s 2 alternate", "pad 0.4s both", "grow 0.5s -0.2s infinite reverse", "spin 1s steps(4) infinite"]),
+    ("animation-play-state", &["running", "paused"]),
+    ("grid-template-columns", &["none", "1fr 1fr", "repeat(3, 30px)", "repeat(auto-fill, 50px)", "minmax(20px, 1fr) auto", "[a] 40px [b] 1fr"]),
+    ("grid-template-rows", &["none", "20px auto", "repeat(2, 1fr)"]),
+    ("grid-auto-flow", &["row", "column", "row-dense"]),
+    ("grid-column", &["auto", "1", "2 / 4", "span 2", "-1", "1 / -1"]),
+    ("grid-row", &["auto", "2", "span 2", "1 / 3"]),
+    ("justify-content", &["flex-start", "center", "space-between", "space-evenly", "flex-end"]),
+    ("align-content", &["stretch", "center", "space-around"]),
+    ("justify-items", &["stretch", "center", "flex-end"]),
+    ("justify-self", &["auto", "center", "flex-end"]),
+    ("border-style", &["solid", "dashed", "double", "none"]),
+    ("border-width", &["0", "1", "5"]),
+    ("border-left-width", &["0", "4px"]),
+    ("scroll-snap-type", &["none", "y mandatory", "x proximity"]),
+    ("scroll-snap-align", &["none", "start", "center"]),
+    ("scroll-behavior", &["auto", "smooth"]),
+    ("overscroll-behavior", &["auto", "contain"]),
+    ("user-select", &["auto", "none", "text"]),
+    ("text-wrap", &["wrap", "balance", "nowrap"]),
+    ("hyphens", &["manual", "auto"]),
+    ("word-spacing", &["0", "3px"]),
+    ("background-color", &["#00000000", "#336699", "#ff000080"]),
+    ("width", &["auto", "44", "130"]),
+    ("height", &["auto", "25", "80"]),
+    ("padding", &["0", "6"]),
+    ("left", &["auto", "15"]),
+];
+
+/// A step of a run.
+#[derive(Clone, Debug)]
+enum Step {
+    Op(Op),
+    Time(f64),
+    In(Input),
+    Update,
+}
+
+fn extra_ui() -> Ui {
+    let mut ui = new_ui();
+    ui.set_stylesheet("extra", EXTRA_CSS).unwrap();
+    ui
+}
+
+/// What a text layout shows (see `incremental_tests::text_shape`).
+fn text_shape(t: &rf_text::TextLayout) -> impl PartialEq + std::fmt::Debug + use<> {
+    let glyphs: Vec<_> = t.glyphs.iter().map(|g| (g.font, g.glyph, g.x.to_bits(), g.y.to_bits(), g.size.to_bits(), g.cluster)).collect();
+    (glyphs, t.lines.clone(), t.inlines.clone(), t.pieces.clone(), t.width.to_bits(), t.height.to_bits())
+}
+
+/// Two printed commands are the same but for numbers that differ by less
+/// than a thousandth (see `incremental_tests::nearly`).
+fn nearly(a: &str, b: &str) -> bool {
+    let number = |c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | 'e');
+    let (mut a, mut b) = (a, b);
+    loop {
+        let (i, j) = (a.find(number).unwrap_or(a.len()), b.find(number).unwrap_or(b.len()));
+        if a[..i] != b[..j] {
+            return false;
+        }
+        (a, b) = (&a[i..], &b[j..]);
+        if a.is_empty() || b.is_empty() {
+            return a.is_empty() && b.is_empty();
+        }
+        let (i, j) = (a.find(|c| !number(c)).unwrap_or(a.len()), b.find(|c| !number(c)).unwrap_or(b.len()));
+        let close = match (a[..i].parse::<f64>(), b[..j].parse::<f64>()) {
+            (Ok(x), Ok(y)) => (x - y).abs() < 1e-3,
+            _ => a[..i] == b[..j],
+        };
+        if !close {
+            return false;
+        }
+        (a, b) = (&a[i..], &b[j..]);
+    }
+}
+
+/// The printed form of a command without the ids of its paths.
+fn without_path_ids(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("Path { id: ") {
+        let after = &rest[at + 11..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        out.push_str(&rest[..at + 11]);
+        out.push('_');
+        rest = &after[digits..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn picture(ui: &mut Ui) -> rf_render::DisplayList {
+    let mut list = ui.display_list().flatten();
+    for c in &mut list.cmds {
+        if let rf_render::Cmd::PushLayer(layer) = c {
+            layer.cache = None;
+        }
+    }
+    list
+}
+
+/// The same checks as `incremental_tests::assert_same`.
+#[track_caller]
+fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
+    for n in a.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
+        let (la, lb) = (a.layout(n), b.layout(n));
+        let path: Vec<String> = std::iter::successors(Some(n), |&n| a.context().node(n)?.parent).map(|n| type_name(a, n)).collect();
+        let name = format!("{what}: {} {n:?}", path.join(" in "));
+        let (Some(la), Some(lb)) = (la, lb) else {
+            assert_eq!(la.is_some(), lb.is_some(), "{name}: has a layout");
+            continue;
+        };
+        assert_eq!(la.style, lb.style, "{name}: style");
+        assert_eq!(la.rect, lb.rect, "{name}: rect");
+        assert_eq!(la.content, lb.content, "{name}: content box");
+        assert_eq!(la.content_size, lb.content_size, "{name}: content size");
+        assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
+        assert_eq!((la.inert, la.modal), (lb.inert, lb.modal), "{name}: inert, modal");
+        assert_eq!(la.spans(), lb.spans(), "{name}: spans");
+        assert_eq!(la.decorations, lb.decorations, "{name}: text decorations");
+        assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
+    }
+    assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
+    assert_eq!(a.is_animating(), b.is_animating(), "{what}: is_animating");
+    for n in live(a) {
+        assert_eq!(a.scroll_offset(n), b.scroll_offset(n), "{what}: scroll offset of {n:?}");
+    }
+    assert_eq!((a.focused(), a.hovered()), (b.focused(), b.hovered()), "{what}: focus and hover");
+    let (pa, pb) = (picture(a), picture(b));
+    let mut depth = 0;
+    let same = |x: &rf_render::Cmd, y: &rf_render::Cmd, depth: i32| match (x, y) {
+        (rf_render::Cmd::Path { path: p, transform: t, fill: f, stroke: s }, rf_render::Cmd::Path { path: q, transform: u, fill: g, stroke: r }) => (&p.verbs, t, f, s) == (&q.verbs, u, g, r),
+        _ => {
+            x == y || {
+                // (a path inside a mask is a new object in a full update: same shape, new id)
+                let (a, b) = (without_path_ids(&format!("{x:?}")), without_path_ids(&format!("{y:?}")));
+                a == b || ((depth > 0 || matches!(x, rf_render::Cmd::PushLayer(_))) && nearly(&a, &b))
+            }
+        }
+    };
+    let differ = pa.cmds.iter().zip(&pb.cmds).position(|(x, y)| {
+        let ok = same(x, y, depth);
+        depth += matches!(x, rf_render::Cmd::PushLayer(_)) as i32 - matches!(x, rf_render::Cmd::PopLayer) as i32;
+        !ok
+    });
+    if let Some(i) = differ.or((pa.len() != pb.len()).then_some(pa.len().min(pb.len()))) {
+        panic!("{what}: display lists differ at command {i} of {} and {}:\n{:?}\n{:?}", pa.len(), pb.len(), pa.cmds.get(i), pb.cmds.get(i));
+    }
+    for (x, y) in [(5.0, 5.0), (40.0, 30.0), (120.0, 60.0), (250.0, 90.0), (60.0, 150.0), (290.0, 190.0)] {
+        assert_eq!(a.hit_test(x, y), b.hit_test(x, y), "{what}: hit test at {x} {y}");
+    }
+}
+
+/// Features a run may use. A failing run with fewer features is easier
+/// to read, and one family of bugs does not hide the next.
+#[derive(Clone, Copy)]
+struct Mix {
+    clock: bool,
+    input: bool,
+    /// Classes and properties with transitions and animations.
+    moving: bool,
+}
+
+fn random_step(r: &mut Rng, ui: &Ui, size: (f32, f32), now: f64, mix: Mix) -> Option<Step> {
+    let nodes = live(ui);
+    let n = *r.pick(&nodes);
+    let moving = |name: &str| name.starts_with("t-") || name.starts_with("a-") || name == "transition" || name.starts_with("animation");
+    Some(match r.below(30) {
+        0..=7 => Step::Op(random_op(r, ui, size)?),
+        8..=11 => {
+            let class = *r.pick(EXTRA_CLASSES);
+            if !mix.moving && moving(class) {
+                return None;
+            }
+            Step::Op(Op::Toggle(n, class))
+        }
+        12..=17 => {
+            let (name, values) = *r.pick(EXTRA_PROPS);
+            if !mix.moving && moving(name) {
+                return None;
+            }
+            Step::Op(Op::Style(n, format!("{name}: {}", r.pick(values))))
+        }
+        18..=20 if mix.clock => Step::Time(now + *r.pick(&[0.0, 0.004, 0.016, 0.016, 0.05, 0.1, 0.33, 1.0, 5.0])),
+        21..=28 if mix.input => {
+            let (x, y) = (r.below(size.0 as usize) as f32, r.below(size.1 as usize) as f32);
+            let mods = Modifiers { shift: r.one_in(5), ctrl: r.one_in(6), ..Default::default() };
+            Step::In(match r.below(16) {
+                0 | 1 => Input::Wheel { dx: 0.0, dy: *r.pick(&[30.0, -30.0, 120.0, 7.0]) },
+                2 => Input::Scroll { dx: *r.pick(&[0.0, 12.0]), dy: *r.pick(&[9.0, -40.0]), source: *r.pick(&[ScrollSource::Wheel, ScrollSource::Touchpad]) },
+                3 | 4 => Input::PointerDown { x, y, button: PointerButton::Primary, mods },
+                5 | 6 => Input::PointerUp { x, y, button: PointerButton::Primary },
+                7 => Input::PointerMove { x, y },
+                8 | 9 => Input::Text(r.pick(&["a", "hello world ", "\u{e9}", "\u{5d0}\u{5d1}", "\n"]).to_string()),
+                10 => Input::PointerCancel,
+                11 => Input::ImePreedit(r.pick(&["", "ka", "\u{304b}"]).to_string()),
+                _ => Input::Key { key: r.pick(&[Key::Tab, Key::Backspace, Key::Left, Key::Right, Key::Home, Key::End, Key::Enter, Key::Down, Key::PageDown, Key::Char('a'), Key::Char(' '), Key::Delete, Key::Escape]).clone(), pressed: true, mods },
+            })
+        }
+        _ => return None,
+    })
+}
+
+type Ids = std::collections::HashMap<NodeId, NodeId>;
+
+/// Make one step in a UI. `full`: this UI starts over before an update.
+fn make(step: &Step, ui: &mut Ui, size: &mut (f32, f32), ids: Option<&mut Ids>, full: bool) -> Option<NodeId> {
+    match step {
+        Step::Op(op) => return apply(op, ui, size, ids),
+        Step::Time(t) => ui.set_time(*t),
+        Step::In(e) => drop(ui.input(e.clone())),
+        Step::Update => {
+            if full {
+                ui.frame.invalidate();
+            }
+            ui.update(size.0, size.1);
+        }
+    }
+    None
+}
+
+fn panic_message(e: Box<dyn std::any::Any + Send>) -> String {
+    e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
+}
+
+/// Make `steps` in two new UIs. Gives the first difference (or panic).
+fn replay(steps: &[Step]) -> Option<String> {
+    let run = || {
+        let (mut inc, mut full) = (extra_ui(), extra_ui());
+        let root = inc.context().root().unwrap();
+        let (mut a, mut b) = (Ids::from([(root, root)]), Ids::from([(root, root)]));
+        let mut size = (480.0, 600.0);
+        for (i, step) in steps.iter().enumerate() {
+            let start = size;
+            make(step, &mut inc, &mut size, Some(&mut a), false);
+            size = start;
+            make(step, &mut full, &mut size, Some(&mut b), true);
+            if matches!(step, Step::Update) {
+                assert_same(&mut inc, &mut full, &format!("step {i}"));
+            }
+        }
+    };
+    std::panic::catch_unwind(run).err().map(panic_message)
+}
+
+/// The first line of a failure, without the step number: two runs fail
+/// the same way when these agree.
+fn kind_of(message: &str) -> String {
+    let line = message.lines().next().unwrap_or_default();
+    let line = line.replace("assertion `left == right` failed: ", "");
+    let line = line.split_once(": ").map_or(line.as_str(), |x| x.1);
+    // "input in box NodeId(7): content size" is the kind "input: content size"
+    let what = line.rsplit(": ").next().unwrap_or_default();
+    let node = line.split(" NodeId").next().unwrap_or(line).split(' ').next().unwrap_or_default();
+    let kind = if line.contains(" NodeId") { format!("{node}: {what}") } else { line.to_string() };
+    kind.chars().filter(|c| !c.is_ascii_digit()).take(90).collect()
+}
+
+/// The shortest list of steps found that still fails the same way.
+fn shrink(mut steps: Vec<Step>, kind: &str) -> Vec<Step> {
+    let fails = |s: &[Step]| replay(s).is_some_and(|m| kind_of(&m) == kind);
+    let mut chunk = steps.len() / 2;
+    while chunk > 0 {
+        let mut at = 0;
+        let mut less = false;
+        while at < steps.len() {
+            let mut shorter = steps.clone();
+            shorter.drain(at..(at + chunk).min(steps.len()));
+            if fails(&shorter) {
+                steps = shorter;
+                less = true;
+            } else {
+                at += chunk;
+            }
+        }
+        if !less {
+            chunk /= 2;
+        }
+    }
+    steps
+}
+
+fn env_number(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+/// Runs random cases with `mix`. Gives each kind of failure found once,
+/// with its shortest run.
+fn hunt(seed: u64, cases: u64, mix: Mix) -> Vec<String> {
+    let mut r = Rng::new(seed);
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut found: Vec<(String, String)> = Vec::new();
+    for case in 0..cases {
+        let (mut inc, mut full) = (extra_ui(), extra_ui());
+        let mut size = (480.0, 600.0);
+        let mut now = 0.0;
+        let mut steps: Vec<Step> = Vec::new();
+        for _round in 0..60 {
+            let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for _ in 0..1 + r.below(4) {
+                    let Some(mut step) = random_step(&mut r, &inc, size, now, mix) else { continue };
+                    if let Step::Time(t) = step {
+                        now = t;
+                    }
+                    let start = size;
+                    let made = make(&step, &mut inc, &mut size, None, false);
+                    if let (Some(c), Step::Op(Op::Add { made, .. })) = (made, &mut step) {
+                        *made = c;
+                    }
+                    size = start;
+                    make(&step, &mut full, &mut size, None, true);
+                    steps.push(step);
+                }
+                steps.push(Step::Update);
+                make(&Step::Update, &mut inc, &mut size, None, false);
+                make(&Step::Update, &mut full, &mut size, None, true);
+                assert_same(&mut inc, &mut full, "live");
+            }))
+            .err()
+            .map(panic_message);
+            if let Some(message) = failed {
+                let kind = kind_of(&message);
+                if !found.iter().any(|(k, _)| *k == kind) {
+                    // the run made again from the start must fail the same way
+                    let again = replay(&steps).map(|m| kind_of(&m));
+                    let text = if again.as_deref() == Some(kind.as_str()) {
+                        let short = shrink(steps.clone(), &kind);
+                        format!("case {case}: {}\nshortest run ({} steps):\n{short:#?}\n", replay(&short).unwrap_or_default(), short.len())
+                    } else {
+                        format!("case {case}: {message}\n(made again from the start it gives: {again:?})\n")
+                    };
+                    found.push((kind, text));
+                }
+                break;
+            }
+        }
+        if found.len() >= 6 {
+            break;
+        }
+    }
+    std::panic::set_hook(hook);
+    found.into_iter().map(|x| x.1).collect()
+}
+
+fn report(name: &str, found: Vec<String>) {
+    assert!(found.is_empty(), "{name}: {} kinds of difference between the incremental and the full update:\n\n{}", found.len(), found.join("\n----\n"));
+}
+
+/// Paint-only styles and grid placement, the clock stands still, no input.
+#[test]
+#[ignore = "bug: masked text keeps its hinting under a new transform; clip-path hit test panics"]
+fn bughunt_paint_styles_match_a_full_update() {
+    report("paint styles", hunt(env_number("RF_SEED", 0xB06_0002), env_number("RF_CASES", 40), Mix { clock: false, input: false, moving: false }));
+}
+
+/// With input: wheel, keys, typed text, presses.
+#[test]
+#[ignore = "bug: IME preedit stays at the old caret; and the bugs of the paint test"]
+fn bughunt_input_matches_a_full_update() {
+    report("input", hunt(env_number("RF_SEED", 0xB06_0003), env_number("RF_CASES", 40), Mix { clock: false, input: true, moving: false }));
+}
+
+/// With a clock that moves, transitions and keyframe animations.
+#[test]
+#[ignore = "bug: transitions and animations differ after FrameState::invalidate (not triaged)"]
+fn bughunt_moving_styles_match_a_full_update() {
+    report("moving styles", hunt(env_number("RF_SEED", 0xB06_0004), env_number("RF_CASES", 40), Mix { clock: true, input: false, moving: true }));
+}
+
+/// Everything together.
+#[test]
+#[ignore = "bug: all of the above together"]
+fn bughunt_everything_matches_a_full_update() {
+    report("everything", hunt(env_number("RF_SEED", 0xB06_0005), env_number("RF_CASES", 40), Mix { clock: true, input: true, moving: true }));
+}
+
+/// The first pixel that differs.
+fn pixel_difference(a: &rf_render::Surface, b: &rf_render::Surface) -> Option<(u32, u32, u32, u32)> {
+    let ((pa, stride), (pb, _)) = (a.pixels(), b.pixels());
+    let at = pa.iter().zip(pb.iter()).position(|(x, y)| x != y)? as u32;
+    Some((at % stride, at / stride, pa[at as usize], pb[at as usize]))
+}
+
+/// Make `steps` in one UI that draws only what changed into a window that
+/// keeps its pixels (`render_changes_into`, what every window does).
+/// After each frame the window must show the same pixels as a full
+/// drawing of the same UI. Gives the first difference (or panic).
+fn replay_pixels(steps: &[Step]) -> Option<String> {
+    std::panic::catch_unwind(|| {
+        let mut ui = extra_ui();
+        let root = ui.context().root().unwrap();
+        let mut ids = Ids::from([(root, root)]);
+        let mut size = (480.0, 600.0);
+        let mut window = rf_render::Surface::new(240, 300);
+        let mut damage = Vec::new();
+        for (i, step) in steps.iter().enumerate() {
+            if matches!(step, Step::Update) {
+                ui.render_changes_into(&mut window, 0.5, &mut damage);
+                let mut all = rf_render::Surface::new(240, 300);
+                ui.render_into(&mut all, 0.5);
+                if let Some((x, y, got, want)) = pixel_difference(&window, &all) {
+                    panic!("step {i}: pixels differ at {x},{y}: the window shows {got:08x}, a full drawing {want:08x}");
+                }
+            } else {
+                make(step, &mut ui, &mut size, Some(&mut ids), false);
+            }
+        }
+    })
+    .err()
+    .map(panic_message)
+}
+
+fn hunt_pixels(seed: u64, cases: u64, mix: Mix) -> Vec<String> {
+    let mut r = Rng::new(seed);
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut found: Vec<(String, String)> = Vec::new();
+    for case in 0..cases {
+        let mut ui = extra_ui();
+        let size = (480.0, 600.0);
+        let mut now = 0.0;
+        let mut steps: Vec<Step> = Vec::new();
+        for _round in 0..40 {
+            for _ in 0..1 + r.below(3) {
+                let Some(mut step) = random_step(&mut r, &ui, size, now, mix) else { continue };
+                // (the window has one size: its pixels are kept)
+                if matches!(step, Step::Op(Op::Size(..))) {
+                    continue;
+                }
+                if let Step::Time(t) = step {
+                    now = t;
+                }
+                let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&step, &mut ui, &mut (480.0, 600.0), None, false))).unwrap_or(None);
+                if let (Some(c), Step::Op(Op::Add { made, .. })) = (made, &mut step) {
+                    *made = c;
+                }
+                steps.push(step);
+            }
+            steps.push(Step::Update);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ui.update(size.0, size.1)));
+        }
+        if let Some(message) = replay_pixels(&steps) {
+            let kind = kind_of(&message);
+            if !found.iter().any(|(k, _)| *k == kind) {
+                // the shortest run that still fails the same way
+                let mut short = steps.clone();
+                let mut chunk = short.len() / 2;
+                while chunk > 0 {
+                    let (mut at, mut less) = (0, false);
+                    while at < short.len() {
+                        let mut shorter = short.clone();
+                        shorter.drain(at..(at + chunk).min(short.len()));
+                        if replay_pixels(&shorter).is_some_and(|m| kind_of(&m) == kind) {
+                            short = shorter;
+                            less = true;
+                        } else {
+                            at += chunk;
+                        }
+                    }
+                    if !less {
+                        chunk /= 2;
+                    }
+                }
+                found.push((kind, format!("case {case}: {}\nshortest run ({} steps):\n{short:#?}\n", replay_pixels(&short).unwrap_or_default(), short.len())));
+            }
+        }
+        if found.len() >= 4 {
+            break;
+        }
+    }
+    std::panic::set_hook(hook);
+    found.into_iter().map(|x| x.1).collect()
+}
+
+/// Drawing only the changes shows the same pixels as drawing everything:
+/// static styles and input.
+#[test]
+fn bughunt_changes_drawn_equal_everything_drawn() {
+    report("pixels", hunt_pixels(env_number("RF_SEED", 0xB06_0006), env_number("RF_CASES", 25), Mix { clock: false, input: true, moving: false }));
+}
+
+/// The same with a clock that moves, transitions and animations.
+#[test]
+fn bughunt_changes_drawn_equal_everything_drawn_while_moving() {
+    report("pixels, moving", hunt_pixels(env_number("RF_SEED", 0xB06_0007), env_number("RF_CASES", 25), Mix { clock: true, input: true, moving: true }));
+}
