@@ -40,6 +40,7 @@ mod sandbox;
 mod select;
 mod frame;
 mod kept;
+mod match_memo;
 mod generated;
 mod html;
 mod hook;
@@ -1268,6 +1269,8 @@ mod web_tests;
 mod inspect_tests;
 #[cfg(test)]
 mod invalidation_tests;
+#[cfg(test)]
+mod match_memo_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]

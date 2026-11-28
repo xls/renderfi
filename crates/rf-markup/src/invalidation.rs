@@ -274,7 +274,8 @@ pub struct Invalidation {
     /// siblings that match S); `Some(true)`: with their subtrees.
     pub all_siblings: Option<bool>,
     /// `:has()`: the elements whose `:has()` can see the change (above
-    /// the element, and before it with `+` or `~` inside the `:has()`).
+    /// the element, and before it with `+` or `~` inside the `:has()`),
+    /// and what to restyle at each of them.
     pub has: Option<HasReach>,
     /// For a child list change: the children that became, or stopped
     /// being, the first child (`:first-child`); `Some(true)`: with their
@@ -290,15 +291,41 @@ pub struct Invalidation {
     pub subtree: bool,
 }
 
-/// Where the `:has()` subjects of a change can be (see `Invalidation::has`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Where the `:has()` subjects of a change can be (see `Invalidation::has`),
+/// and what changes when one is found.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HasReach {
     /// Also before the element and before each element above it (`+` or
     /// `~` in a `:has()`).
     pub siblings: bool,
-    /// Restyle each subject with its subtree and the siblings after it
-    /// (the `:has()` is not in the subject of its rule); else the subject.
-    pub subtree: bool,
+    /// How many levels above the element a subject can be: 1 for
+    /// `:has(> .a)` (the parent), `u32::MAX` when a descendant combinator
+    /// is in the way. For a child list change it counts from the element
+    /// whose children changed (0: only that element).
+    pub up: u32,
+    /// What to restyle at each subject found, as if a feature of the
+    /// subject changed: the subject itself when the `:has()` is in the
+    /// subject of its rule, else the elements the rest of the rule reaches
+    /// (`#hud:has(> .overlay) .crosshair`: the crosshairs below it).
+    pub at_subject: Box<Invalidation>,
+}
+
+impl HasReach {
+    fn merge(&mut self, o: &HasReach) {
+        self.siblings |= o.siblings;
+        self.up = self.up.max(o.up);
+        self.at_subject.merge(&o.at_subject);
+    }
+}
+
+/// How many levels above an element in a `:has()` argument the subject
+/// can be (see `HasReach::up`).
+fn levels_up(first: Combinator, sel: &Selector) -> u32 {
+    std::iter::once(&first).chain(&sel.combinators).fold(0u32, |n, c| match c {
+        Combinator::Child => n.saturating_add(1),
+        Combinator::Descendant => u32::MAX,
+        Combinator::NextSibling | Combinator::SubsequentSibling => n,
+    })
 }
 
 impl Invalidation {
@@ -334,10 +361,11 @@ impl Invalidation {
         self.last_child = either(self.last_child, o.last_child);
         self.all_children = either(self.all_children, o.all_children);
         self.all_siblings = either(self.all_siblings, o.all_siblings);
-        self.has = match (self.has, o.has) {
-            (None, x) | (x, None) => x,
-            (Some(a), Some(b)) => Some(HasReach { siblings: a.siblings || b.siblings, subtree: a.subtree || b.subtree }),
-        };
+        match (&mut self.has, &o.has) {
+            (_, None) => {}
+            (Some(a), Some(b)) => a.merge(b),
+            (None, Some(b)) => self.has = Some(b.clone()),
+        }
         for (mine, theirs) in [(&mut self.children, &o.children), (&mut self.descendants, &o.descendants), (&mut self.siblings, &o.siblings)] {
             match (mine.as_mut(), theirs) {
                 (_, None) => {}
@@ -495,16 +523,22 @@ impl Sets {
                     }
                     PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| self.add_with(s, true, &inner)),
                     PseudoClass::Has(list) => {
+                        // what a subject that starts or stops matching restyles
+                        // (a `:has()` inside another one: not followed)
+                        let at_subject = Box::new(if inv.has.is_some() { Invalidation::unknown() } else { inv.clone() });
                         for r in list {
                             let siblings = matches!(r.first, Combinator::NextSibling | Combinator::SubsequentSibling)
                                 || r.selector.combinators.iter().any(|c| matches!(c, Combinator::NextSibling | Combinator::SubsequentSibling));
-                            let reach = HasReach { siblings, subtree: subtrees };
-                            self.structure.has = Some(match self.structure.has {
-                                Some(h) => HasReach { siblings: h.siblings || siblings, subtree: h.subtree || subtrees },
-                                None => reach,
-                            });
+                            let reach = HasReach { siblings, up: levels_up(r.first, &r.selector), at_subject: at_subject.clone() };
+                            // a child list change: the changed nodes are one level
+                            // below the element whose list changed
+                            let children = HasReach { up: if reach.up == u32::MAX { u32::MAX } else { reach.up.saturating_sub(1) }, ..reach.clone() };
+                            match &mut self.structure.has {
+                                Some(h) => h.merge(&children),
+                                None => self.structure.has = Some(children),
+                            }
                             // anything inside: the subjects above (or before)
-                            let up = move |_: Invalidation| Invalidation { has: Some(reach), ..Invalidation::default() };
+                            let up = move |_: Invalidation| Invalidation { has: Some(reach.clone()), ..Invalidation::default() };
                             self.add_with(&r.selector, false, &up);
                         }
                     }
@@ -547,7 +581,7 @@ impl Sets {
             }
             Change::Children => {
                 let s = &self.structure;
-                out.merge(&Invalidation { first_child: s.first, last_child: s.last, all_children: s.all, has: s.has, ..s.parent.clone() });
+                out.merge(&Invalidation { first_child: s.first, last_child: s.last, all_children: s.all, has: s.has.clone(), ..s.parent.clone() });
                 None
             }
         };

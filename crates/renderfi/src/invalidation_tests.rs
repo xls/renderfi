@@ -168,6 +168,30 @@ fn has_restyles_the_nodes_above_whose_compound_fits() {
 }
 
 #[test]
+fn has_with_a_child_combinator_looks_at_the_parent_only() {
+    let (mut ui, list, rows) = ui("#list:has(> .overlay:not(.hidden)) .label { color: #ff0000 } .label { color: #00ff00 }");
+    let label = ui.context().node(rows[0]).unwrap().children[1];
+    // a child list change deep inside: no `:has()` subject can see it
+    let badge = ui.context().node(rows[0]).unwrap().children[2];
+    let t = ui.context_mut().create("text").unwrap();
+    ui.append_child(badge, t).unwrap();
+    assert_eq!(work(&mut ui).1, 1, "the new node only");
+    // a new overlay in the list: the list's labels (and the new node)
+    let overlay = ui.context_mut().create("box").unwrap();
+    ui.set(overlay, "class", "overlay").unwrap();
+    ui.append_child(list, overlay).unwrap();
+    assert_eq!(work(&mut ui).1, 4, "the new node and the 3 labels");
+    assert_eq!(ui.layout(label).unwrap().style.text.color, 0xFFFF_0000);
+    // hiding it: the labels again, not the whole list
+    ui.add_class(overlay, "hidden").unwrap();
+    assert_eq!(work(&mut ui).1, 3, "the 3 labels");
+    assert_eq!(ui.layout(label).unwrap().style.text.color, 0xFF00_FF00);
+    // a class change on a row (not a child that can match): nothing
+    ui.add_class(rows[1], "other").unwrap();
+    assert_eq!(work(&mut ui).1, 0);
+}
+
+#[test]
 fn nth_child_restyles_every_child_when_the_list_changes() {
     let (mut ui, list, rows) = ui(".row:nth-child(2n) { padding: 3 }");
     assert_eq!(padding(&ui, rows[1]), rf_layout::Dimension::Px(3.0));

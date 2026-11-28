@@ -593,6 +593,34 @@ mod tests {
         eprintln!("frame cost: mean {:.3} ms, 99% {:.3} ms, max {:.3} ms", mean / 1000.0, times[times.len() * 99 / 100] as f64 / 1000.0, *times.last().unwrap() as f64 / 1000.0);
     }
 
+    #[test]
+    #[ignore]
+    fn ssm_style_cost() {
+        let mut rig = Rig::new();
+        rig.game.skip_to_wave(6);
+        rig.game.view = (1920.0, 1080.0);
+        let (mut times, mut styled, mut matched) = (Vec::new(), 0usize, 0usize);
+        for frame in 0..60 * 40 {
+            rig.game.autopilot();
+            rig.frames(1);
+            let s = rig.hud.ui.stats();
+            if frame > 60 {
+                times.push(s.style_micros as u32);
+                styled += s.styled;
+                matched += s.matched;
+            }
+            if rig.game.mode == Mode::Over {
+                rig.game.restart();
+                rig.game.skip_to_wave(6);
+                rig.game.view = (1920.0, 1080.0);
+            }
+        }
+        let n = times.len();
+        times.sort_unstable();
+        let mean = times.iter().map(|&t| t as f64).sum::<f64>() / n as f64;
+        eprintln!("SSM style: mean {:.1} us, 50% {} us, 95% {} us, 99% {} us; per frame styled {:.1}, matched {:.1}", mean, times[n / 2], times[n * 95 / 100], times[n * 99 / 100], styled as f64 / n as f64, matched as f64 / n as f64);
+    }
+
     /// At no health the game over screen shows the score; Restart starts
     /// again and keeps the best score.
     #[test]

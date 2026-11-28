@@ -227,3 +227,23 @@ fn the_filter_never_changes_what_matches() {
         assert_eq!(f.depth(), 0);
     }
 }
+
+#[test]
+fn has_reach_follows_the_combinators_and_the_rest_of_the_rule() {
+    let (t, [_, main, title, _]) = tree();
+    let ix = index("#hud:has(> .overlay:not(.hidden)) .crosshair { color: red } .a:has(.deep) { color: blue }");
+    // `.overlay` in a `:has(> ...)`: the subject is the parent, and it
+    // restyles the crosshairs below it, not itself or its whole subtree
+    let h = inv(&ix, &t, title, Change::Class("overlay")).has.unwrap();
+    assert_eq!((h.up, h.siblings), (1, false));
+    assert!(!h.at_subject.own && !h.at_subject.subtree);
+    assert_eq!(classes(&h.at_subject.descendants), ["crosshair"]);
+    // a descendant combinator: any level up, the subject itself
+    let h = inv(&ix, &t, title, Change::Class("deep")).has.unwrap();
+    assert_eq!(h.up, u32::MAX);
+    assert!(h.at_subject.own);
+    // a child list change: the element itself for `> ...`, any level for the other
+    assert_eq!(inv(&ix, &t, main, Change::Children).has.unwrap().up, u32::MAX);
+    let only = index("#hud:has(> .overlay) .crosshair { color: red }");
+    assert_eq!(inv(&only, &t, main, Change::Children).has.unwrap().up, 0);
+}
