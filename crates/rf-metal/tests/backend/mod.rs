@@ -7,7 +7,7 @@ pub use rf_metal::{MetalOptions as Options, MetalRenderer as Gpu};
 pub const NAME: &str = "Metal";
 /// In the names of the images a failed comparison writes.
 pub const FILE: &str = "metal";
-/// How the backend's CPU zones start in a trace ("mtl.record").
-pub const ZONES: &str = "mtl";
+/// How the CPU zones of the shared frame code start in a trace ("gpu.record").
+pub const ZONES: &str = "gpu";
 /// The profiler gets a GPU zone for each part of a frame, not only for the frame.
 pub const TIMES_PASSES: bool = false;
