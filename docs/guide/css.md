@@ -273,7 +273,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `background-image` | layers separated by commas: `linear-gradient(...)`, `radial-gradient(...)`, their `repeating-` forms, `url(name)`, or `none` (see [Backgrounds](#backgrounds)) | none |
 | `background-size` | per layer: `auto`, `cover`, `contain`, or a width and a height | `auto` |
 | `background-position` | per layer: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the top left corner |
-| `background-repeat` | per layer: `repeat`, `no-repeat`, `repeat-x`, `repeat-y` | `repeat` |
+| `background-repeat` | per layer: `repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`, or two words (across, down) | `repeat` |
 | `background-clip`, `background-origin` | per layer: `border-box`, `padding-box`, `content-box` (and `text` for the clip) | `border-box`, `padding-box` |
 | `background` | shorthand: a color, or layers with an image, a place `/` a size and a repeat | |
 | `border-width` | number (all four sides). In a stylesheet, two to four numbers set the sides | `0` |
@@ -298,7 +298,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `backdrop-filter` | the same functions, for what is behind the node | none |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion` | `normal` |
 | `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, `url(name)`, or `none` | none |
-| `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` | `auto`, top left, `repeat` |
+| `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`) | `auto`, top left, `repeat` |
 | `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
@@ -883,7 +883,7 @@ A gradient without a `background-size` fills the border box. A picture has its o
 
 - `background-size`: `auto`, `cover` (fills the box, some of the picture may be cut), `contain` (the whole picture fits), or a width and a height in `px`, `%` of the box or `auto`.
 - `background-position`: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage. `50%` puts the middle of the picture on the middle of the box.
-- `background-repeat`: `repeat` (the default), `no-repeat`, `repeat-x`, `repeat-y`.
+- `background-repeat`: `repeat` (the default), `no-repeat`, `repeat-x`, `repeat-y`. `space` shows whole tiles only: the first and the last one touch the edges, and the room that is left is shared between the tiles (with room for one tile only, the position places it). `round` shows whole tiles only too: the tiles are made longer or shorter until they fill the box. Two words set across and down: `space no-repeat`.
 - `background-origin`: the box the place and the size measure from: `padding-box` (the default), `border-box`, `content-box`.
 - `background-clip`: the box the layer is painted in: `border-box` (the default), `padding-box`, `content-box`, or `text`: only where the node's text is (give the text `color: transparent` to see the background through it). `background-color` takes the clip of the bottom layer.
 
@@ -903,7 +903,7 @@ The background follows the corners of the box. Things to know:
 - A gradient with a `background-size` is drawn as tiles. More than 1024 tiles in one box are not drawn: make the tiles larger, or use a repeating gradient.
 - A background changes in a transition or in keyframes. Two gradients of the same kind with the same number of stops blend stop by stop. All other backgrounds cross-fade.
 - A gradient that fills the box fills the clip box (CSS sizes it to the origin box).
-- Not supported: `background-attachment`, the sizes `closest-side` and `farthest-side` of a radial gradient, and the keywords `space` and `round` of `background-repeat`.
+- Not supported: `background-attachment` and the sizes `closest-side` and `farthest-side` of a radial gradient.
 
 ### Borders and outlines
 
@@ -1315,7 +1315,7 @@ A smaller distance is a stronger perspective. `transform-origin` can have a thir
 **`transform-style`** says what happens to the children of a node in space.
 
 - `flat` (default): the children are drawn into the node's plane. A child that is turned in 3D looks turned, but it is a picture on the parent's plane.
-- `preserve-3d`: the children stay in the node's 3D space. A face moved by `translateZ(50px)` inside a cube that turns is in front of the cube's plane and turns with it. The children are painted from back to front.
+- `preserve-3d`: the children stay in the node's 3D space. A face moved by `translateZ(50px)` inside a cube that turns is in front of the cube's plane and turns with it. The children are painted from back to front. Two children that go through each other are each in front where they are nearer to the eye, as in a browser: they are drawn in parts, cut along the line where they meet.
 
 These make a `preserve-3d` node flat, as in a browser: `overflow` other than `visible`, `opacity` below 1, `filter`, `mix-blend-mode`, `mask-image`, `clip-path` and `will-change`.
 
@@ -1340,13 +1340,14 @@ Animation works as for 2D transforms. `rotateY(0deg)` to `rotateY(180deg)` blend
 .door.open { transform: perspective(800px) rotateY(-70deg) }
 ```
 
-Hit testing follows the picture. A click goes to the node that is drawn at that point, a hidden back face lets it through, and the front child of a `preserve-3d` node wins. For a node in a perspective, `ui.node_to_screen(node)` is only close, because a 2D transform cannot hold a perspective. It is exact at the middle of the node's box. Exact values come from `ui.node_to_screen_3d(node)`, a 3 x 3 matrix, and from `ui.screen_point_to_node(node, x, y)` for a pointer position. `ui.screen_rect(node)` is the box around the four corners.
+Hit testing follows the picture. A click goes to the node that is drawn at that point, a hidden back face lets it through, and of the children of a `preserve-3d` node the one that is nearest to the eye at that point wins. For a node in a perspective, `ui.node_to_screen(node)` is only close, because a 2D transform cannot hold a perspective. It is exact at the middle of the node's box. Exact values come from `ui.node_to_screen_3d(node)`, a 3 x 3 matrix, and from `ui.screen_point_to_node(node, x, y)` for a pointer position. `ui.screen_rect(node)` is the box around the four corners.
 
 Limits:
 
 - Text inside a 3D transform is drawn gray, not with LCD smoothing, and it is not hinted.
-- `preserve-3d` children are sorted by the depth of the middle of each box. Two planes that cross are not cut along the line where they meet. One of them is in front as a whole.
-- Only the direct children of a `preserve-3d` node are sorted, each with its whole subtree.
+- `preserve-3d` children that do not cross are sorted by the depth of the middle of each box. Children that cross are cut along the lines where their planes meet (a BSP tree). The edge of such a cut is hard: it has no soft step, so no line of the background shows between the two parts.
+- A child is cut by at most 4 lines, and a `preserve-3d` node with more than 128 children is never cut. A child that would need more stays whole, on the side where its middle is. Text in a child that is drawn in parts is gray.
+- Only the direct children of a `preserve-3d` node are sorted and cut, each with its whole subtree. The node's own background is always behind its children.
 - A node placed by a native widget (`place_clipped`) is flat.
 - `perspective` and `transform-style` do not work as the default of a custom node type. Set them in CSS or on the node.
 

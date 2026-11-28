@@ -449,9 +449,9 @@ impl NativeWidget for Deck {
 |---|---|
 | `perspective` | the distance of the eye from the widget's plane in pixels, for all placed children (CSS `perspective`) |
 | `origin` | where the eye looks at, in local coordinates. `None` is the middle of the content box |
-| `shared` | the children are in one 3D space. They are painted from back to front, and the front one gets the pointer. Planes that cross are not split |
+| `shared` | the children are in one 3D space. They are painted from back to front. Children whose planes cross are drawn in parts, so each one is in front where it is nearer to the eye, and the one nearest to the eye under the pointer gets it |
 | `backface_hidden` | a child that shows its back is not drawn and not hit |
-| `order` | the paint order: child indices from back to front. It wins over `shared` |
+| `order` | the paint order: child indices from back to front. Children that are not listed come first (with `shared`: in the order of the 3D space), the listed ones after them |
 | `animating` | the transforms change from frame to frame |
 
 While `animating` is true, each placed child is a kept picture. The engine records it once and then only moves or fades it. A GPU backend keeps its texture. Text in a moving child is gray, as under an animated CSS transform. Set `animating` back to false when the motion ends. The children are then drawn sharp again.

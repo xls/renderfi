@@ -318,7 +318,7 @@ fn page_format(format: PageFormat) -> i32 {
     }
 }
 
-const _: () = assert!(size_of::<Clip>() == 112, "the clip table layout in shaders/hlsl/ui.vs.hlsl");
+const _: () = assert!(size_of::<Clip>() == 128, "the clip table layout in shaders/hlsl/ui.vs.hlsl");
 
 impl Drop for D3d12Device {
     fn drop(&mut self) {

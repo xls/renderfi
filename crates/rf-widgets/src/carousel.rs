@@ -141,10 +141,11 @@ pub fn slide_placement(effect: Effect, d: f32, width: f32) -> Option<(Matrix, f3
                 return None;
             }
             // one slide away it stands at the side, turned to the middle;
-            // further ones stack behind it
+            // further ones stack behind it (a little further back each, so
+            // the order by depth is the order of the stack)
             let side = far.min(1.0);
             let x = d.signum() * (side * 0.62 + (far - side) * 0.22) * width;
-            let m = matrix::mul(&matrix::translate(x, 0.0, -side * 0.45 * width), &matrix::rotate(0.0, 1.0, 0.0, -d.clamp(-1.0, 1.0) * 55.0));
+            let m = matrix::mul(&matrix::translate(x, 0.0, -(side * 0.45 + (far - side) * 0.01) * width), &matrix::rotate(0.0, 1.0, 0.0, -d.clamp(-1.0, 1.0) * 55.0));
             Some((m, (2.5 - far).min(1.0)))
         }
         Effect::Cube => (d.abs() < 1.0).then(|| {
@@ -532,7 +533,12 @@ impl Carousel {
             }
         }
         slides.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut order: Vec<usize> = slides.into_iter().map(|s| s.1).collect();
+        // Coverflow: the slides share one 3D space. The engine paints them
+        // from back to front, and two slides that cross on their way are
+        // each in front where they are nearer (no slide jumps over the
+        // other in one frame). The parts are listed: they stay on top.
+        let shared = self.effect == Effect::Coverflow;
+        let mut order: Vec<usize> = if shared { Vec::new() } else { slides.into_iter().map(|s| s.1).collect() };
         order.extend(order_parts);
         order.extend(blobs);
         let css = cx.style().and_then(|s| s.paint.transform.as_ref()).map_or(0.0, |t| t.perspective);
@@ -546,7 +552,7 @@ impl Carousel {
         ChildSpace {
             perspective: (eye > 0.0).then_some(eye),
             origin: None,
-            shared: false,
+            shared,
             backface_hidden: self.effect == Effect::Cube,
             order: Some(order),
             animating: self.moving,

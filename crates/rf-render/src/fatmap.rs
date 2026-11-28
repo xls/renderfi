@@ -754,39 +754,65 @@ impl FatmapRenderer {
     }
 
     /// The commands inside a `PushTransform3d` whose matrix is `matrix`
-    /// (logical pixels inside it to device pixels, not made flat).
+    /// (logical pixels inside it to device pixels, not made flat). `cut`:
+    /// the push's own cut. `above`: the lines of the cuts around it, in
+    /// device pixels.
     ///
     /// # Safety
     /// As for `draw`.
-    unsafe fn draw_3d(&mut self, pass: &mut Pass, cmds: &[Cmd], matrix: &Matrix3d, backface_hidden: bool, animating: bool) {
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_3d(&mut self, pass: &mut Pass, cmds: &[Cmd], matrix: &Matrix3d, backface_hidden: bool, animating: bool, cut: Option<&effect::Cut>, above: &Lines) {
         let h = effect::homography(matrix);
         if (backface_hidden && effect::faces_away(&h)) || effect::invert_homography(&h).is_none() {
             return;
         }
-        if let Some(t) = effect::homography_to_2d(&h) {
+        let mut lines = *above;
+        if let Some(cut) = cut {
+            effect::device_cut(&h, cut, &mut lines.0, &mut lines.1);
+        }
+        if lines.1 == 0
+            && let Some(t) = effect::homography_to_2d(&h)
+        {
             // no perspective: the plain 2D way, sharp
             return unsafe { self.draw_transformed(pass, cmds, &t, *matrix, animating) };
         }
-        // With perspective: runs of commands are drawn flat and warped.
-        // A child that keeps 3D (`flatten: false`, not inside a clip or a
-        // layer) is drawn by itself with the two matrices multiplied.
+        unsafe { self.draw_plane(pass, cmds, matrix, animating, &lines) };
+    }
+
+    /// `draw_3d` for a plane with perspective or with a cut: runs of
+    /// commands are drawn flat and warped. A child that keeps 3D
+    /// (`flatten: false`, not inside a clip or a layer) is drawn by itself
+    /// with the two matrices multiplied, also when it is in a nested list.
+    ///
+    /// # Safety
+    /// As for `draw`.
+    unsafe fn draw_plane(&mut self, pass: &mut Pass, cmds: &[Cmd], matrix: &Matrix3d, animating: bool, lines: &Lines) {
+        let h = effect::homography(matrix);
         let (mut run, mut i, mut clips) = (0, 0, 0usize);
         while i < cmds.len() {
             match &cmds[i] {
-                Cmd::PushTransform3d { matrix: child, flatten: false, backface_hidden, animating: child_animating } if clips == 0 => {
+                Cmd::PushTransform3d { matrix: child, flatten: false, backface_hidden, animating: child_animating, cut } if clips == 0 => {
                     let end = crate::matching_pop(cmds, i);
                     unsafe {
-                        self.warp(pass, &cmds[run..i], &h);
-                        self.draw_3d(pass, &cmds[i + 1..end], &effect::mul3d(matrix, child), *backface_hidden, animating || *child_animating);
+                        self.warp(pass, &cmds[run..i], &h, lines);
+                        self.draw_3d(pass, &cmds[i + 1..end], &effect::mul3d(matrix, child), *backface_hidden, animating || *child_animating, cut.as_deref(), lines);
                     }
                     i = end + 1;
                     run = i.min(cmds.len());
                     continue;
                 }
+                Cmd::List { list, offset } if clips == 0 && keeps_3d(&list.cmds) => {
+                    let inside = if *offset == (0.0, 0.0) { *matrix } else { effect::mul3d(matrix, &effect::translate3d(offset.0, offset.1, 0.0)) };
+                    unsafe {
+                        self.warp(pass, &cmds[run..i], &h, lines);
+                        self.draw_plane(pass, &list.cmds, &inside, animating, lines);
+                    }
+                    run = i + 1;
+                }
                 // what is behind the box is in the target, not in a flat picture
                 Cmd::Backdrop { rect, radii, filter, .. } if clips == 0 => {
                     unsafe {
-                        self.warp(pass, &cmds[run..i], &h);
+                        self.warp(pass, &cmds[run..i], &h, lines);
                         self.warp_backdrop(pass, rect, radii, filter, &h);
                     }
                     run = i + 1;
@@ -798,7 +824,7 @@ impl FatmapRenderer {
             }
             i += 1;
         }
-        unsafe { self.warp(pass, &cmds[run.min(cmds.len())..], &h) };
+        unsafe { self.warp(pass, &cmds[run.min(cmds.len())..], &h, lines) };
     }
 
     /// `Cmd::Backdrop` inside a perspective `h` (logical pixels to device
@@ -886,11 +912,13 @@ impl FatmapRenderer {
     /// Draw `cmds` flat into a picture and draw that picture through the
     /// homography `h` (logical pixels of `cmds` to device pixels): each
     /// device pixel is mapped back to the picture and read with bilinear
-    /// filtering. Nothing behind the eye is drawn.
+    /// filtering. Nothing behind the eye is drawn, and nothing on the
+    /// wrong side of a line of `lines` (device pixels: the middle of a
+    /// pixel is in or out).
     ///
     /// # Safety
     /// As for `draw`.
-    unsafe fn warp(&mut self, pass: &mut Pass, cmds: &[Cmd], h: &effect::Homography) {
+    unsafe fn warp(&mut self, pass: &mut Pass, cmds: &[Cmd], h: &effect::Homography, lines: &Lines) {
         let (Some(b), Some(back)) = (crate::bounds_of(cmds), effect::invert_homography(h)) else { return };
         let clip = *pass.clips.last().expect("the target is always there");
         // where the picture's corners land
@@ -921,7 +949,11 @@ impl FatmapRenderer {
             let mut out = Pixels::new((x1 - x0) as u32, (y1 - y0) as u32);
             for y in 0..out.height {
                 for x in 0..out.width {
-                    let (lx, ly, lw) = effect::homography_point(&back, (x0 + x as i32) as f32 + 0.5, (y0 + y as i32) as f32 + 0.5);
+                    let (dx, dy) = ((x0 + x as i32) as f32 + 0.5, (y0 + y as i32) as f32 + 0.5);
+                    if !lines.0[..lines.1].iter().all(|l| l[0] * dx + l[1] * dy + l[2] >= 0.0) {
+                        continue; // cut away
+                    }
+                    let (lx, ly, lw) = effect::homography_point(&back, dx, dy);
                     if lw.abs() < 1e-12 {
                         continue;
                     }
@@ -1079,7 +1111,7 @@ impl FatmapRenderer {
                             self.draw_backdrop(pass, &at(rect), radii, filter);
                         }
                     }
-                    Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => {
+                    Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut } => {
                         let end = crate::matching_pop(cmds, i);
                         skip_to = end + 1;
                         if pass.begin() {
@@ -1087,7 +1119,7 @@ impl FatmapRenderer {
                             let outer = if *flatten { effect::flatten3d(&outer) } else { outer };
                             let matrix = effect::mul3d(&outer, &effect::mul3d(&effect::translate3d(dx, dy, 0.0), matrix));
                             pass.untracked += 1;
-                            self.draw_3d(pass, &cmds[i + 1..end], &matrix, *backface_hidden, *animating);
+                            self.draw_3d(pass, &cmds[i + 1..end], &matrix, *backface_hidden, *animating, cut.as_deref(), &NO_LINES);
                             pass.untracked -= 1;
                         }
                     }
@@ -1373,6 +1405,31 @@ impl TextBounds for TextSizes<'_> {
     fn mask_bounds(&mut self, content: Hash128, color: u32, glyphs: &[GlyphInstance], render: &TextRender, offset: (f32, f32), lcd: bool) -> PixelRect {
         self.text.bounds(Some(content), &crate::fatmap_text::RunArgs { fonts: self.fonts, color, glyphs, render, scale: self.view.scale, lcd, size: self.view.size, offset })
     }
+}
+
+/// The lines of the cuts around a plane, in device pixels, and how many
+/// of them are in use (`effect::Cut`).
+type Lines = (effect::Cut, usize);
+
+const NO_LINES: Lines = ([effect::NO_CUT; effect::MAX_CUT], 0);
+
+/// True when `cmds` has a child that keeps 3D where `draw_plane` finds it:
+/// a `PushTransform3d` with `flatten: false` outside every clip, layer and
+/// transform, here or in a nested list.
+fn keeps_3d(cmds: &[Cmd]) -> bool {
+    let (mut i, mut clips) = (0, 0usize);
+    while i < cmds.len() {
+        match &cmds[i] {
+            Cmd::PushTransform3d { flatten: false, .. } if clips == 0 => return true,
+            Cmd::List { list, .. } if clips == 0 && keeps_3d(&list.cmds) => return true,
+            Cmd::PushLayer(_) | Cmd::PushTransform { .. } | Cmd::PushTransform3d { .. } => i = crate::matching_pop(cmds, i),
+            Cmd::PushClip { .. } => clips += 1,
+            Cmd::PopClip => clips = clips.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// True when fatmap draws `r` (logical pixels, no transform but the scale)
