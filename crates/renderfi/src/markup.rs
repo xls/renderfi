@@ -482,6 +482,9 @@ impl Ui {
 
     pub(crate) fn explain_attr_error(&self, node: NodeId, name: &str, e: &Error) -> String {
         match e {
+            Error::UnknownProperty if name.eq_ignore_ascii_case("contenteditable") => {
+                "contenteditable is not supported: use a textarea (with rich for styled text) or the code editor".to_string()
+            }
             Error::UnknownProperty => {
                 let props: Vec<String> = self
                     .ctx

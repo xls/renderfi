@@ -234,11 +234,42 @@ impl<'a> Ctx<'a> {
     }
     #[inline]
     fn advance_px(&self, font: u32, glyph: u16, size: f32) -> f32 {
+        self.advance_em(font, GlyphId(glyph)) * size
+    }
+    /// The advance of a glyph in em: the font's, and wider for a face drawn
+    /// heavier ([`Font::synth_advance`]; glyphs without advance, like
+    /// marks, stay at 0).
+    #[inline]
+    fn advance_em(&self, font: u32, glyph: GlyphId) -> f32 {
         let fd = self.fd(font);
-        match fd.font {
-            Some(f) => f.advance(GlyphId(glyph)) * fd.inv_upem * size,
-            None => 0.0,
+        let Some(f) = fd.font else { return 0.0 };
+        let units = f.advance(glyph);
+        let em = units * fd.inv_upem;
+        if font & (FontId::BOLD | FontId::WEIGHT) == 0 || units == 0.0 { em } else { em + f.synth_advance(FontId(font).synth_weight()) }
+    }
+    /// Like `advance_em`, for the glyph of `ch`. A face drawn at another
+    /// weight takes an advance between its own and that of the real face
+    /// it goes towards ([`FontCollection::weight_partner`]), so widths
+    /// grow glyph by glyph to those of that face, with no jump where the
+    /// face changes.
+    #[inline]
+    fn advance_char(&self, font: u32, glyph: GlyphId, ch: char) -> f32 {
+        if font & (FontId::BOLD | FontId::WEIGHT) == 0 {
+            return self.advance_em(font, glyph);
         }
+        self.mixed_advance(font, glyph, ch).unwrap_or_else(|| self.advance_em(font, glyph))
+    }
+    #[cold]
+    fn mixed_advance(&self, font: u32, glyph: GlyphId, ch: char) -> Option<f32> {
+        let fd = self.fd(font);
+        let own = fd.font?.advance(glyph);
+        if own == 0.0 {
+            return Some(0.0);
+        }
+        let (partner, t) = self.fonts.weight_partner(FontId(font))?;
+        let pf = self.fonts.get(partner)?;
+        let theirs = pf.advance(pf.glyph_id(ch)?) / pf.metrics().units_per_em.max(1) as f32;
+        Some(own * fd.inv_upem * (1.0 - t) + theirs * t)
     }
     fn space_glyph(&self, font: FontId) -> (FontId, GlyphId) {
         self.fonts.glyph_for(' ', font)
@@ -466,8 +497,7 @@ pub(crate) fn layout(
                     let i = ch as usize;
                     if !cache.valid[i] {
                         let (f, g) = fonts.glyph_for(ch, st.font);
-                        let fd = ctx.fd(f.0);
-                        let units = fd.font.map_or(0.0, |ff| ff.advance(g) * fd.inv_upem);
+                        let units = ctx.advance_char(f.0, g, ch);
                         cache.entries[i] = (f.0, g.0, units);
                         cache.valid[i] = true;
                     }
@@ -484,7 +514,7 @@ pub(crate) fn layout(
                     let (f, g) = if emoji { fonts.glyph_for_emoji(ch, st.font) } else { fonts.glyph_for(ch, st.font) };
                     font = f.0;
                     glyph = g.0;
-                    advance = ctx.advance_px(font, glyph, st.size);
+                    advance = ctx.advance_char(font, g, ch) * st.size;
                 }
                 advance += st.letter_spacing;
                 flags = classify(ch);

@@ -3,10 +3,11 @@
 // It draws 4 vertices per instance as a triangle strip.
 // All positions are device pixels, y down, origin top left.
 //
-// Translated by hand to MSL in shaders/msl/ui.metal, to HLSL in shaders/hlsl
-// and to WGSL in shaders/wgsl: keep the functions there in sync with this file
-// (the lists are at their heads; crates/rf-d3d12/tests/shader_sync.rs checks
-// the HLSL and the WGSL).
+// This file is the source of the UI vertex shader in every language: the
+// HLSL (shaders/hlsl/ui.vs.hlsl), MSL (shaders/msl/ui.metal) and WGSL
+// (shaders/wgsl/ui.vert.wgsl) are made from it by rf-shadergen
+// (`cargo run -p rf-shadergen`). It uses only the part of GLSL that
+// rf-shadergen knows: see crates/rf-shadergen/src/lib.rs.
 
 layout(push_constant) uniform Push {
     vec2 viewport; // target size in pixels
@@ -16,11 +17,11 @@ layout(push_constant) uniform Push {
 // "Local pixels" are the pixels before the transform.
 struct Clip {
     vec4 bounds;    // device pixels: x0 y0 x1 y1
-    vec4 round;     // x0 y0 x1 y1 of the rounded clip, in the pixels it was pushed in
+    vec4 round_rect; // x0 y0 x1 y1 of the rounded clip, in the pixels it was pushed in
     vec4 local;     // local pixels: the clips inside the transform
     vec4 transform; // local to device pixels: a b c d
-    vec4 rest;      // x y = e f of the transform, z = corner radius of `round`, w = i of the transform (1 in 2D), 0 without one
-    vec4 round_space; // device pixels to the pixels of `round`: a b c d
+    vec4 rest;      // x y = e f of the transform, z = corner radius of `round_rect`, w = i of the transform (1 in 2D), 0 without one
+    vec4 round_space; // device pixels to the pixels of `round_rect`: a b c d
     vec4 round_rest;  // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
 };
 layout(std430, set = 0, binding = 0) readonly buffer Clips {
@@ -85,7 +86,7 @@ void main() {
     v_color1 = premultiply(in_color1);
     v_border = premultiply(in_border);
     v_clip_bounds = clip.bounds;
-    v_clip_round = clip.round;
+    v_clip_round = clip.round_rect;
     v_clip_radius = clip.rest.z;
     uint kind = in_clip_kind.y;
     // Without a transform the fragment shader gets what it always got. With

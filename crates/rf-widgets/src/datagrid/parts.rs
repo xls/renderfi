@@ -13,11 +13,11 @@ use super::{DataGrid, RowRef};
 use renderfi::native::{Rect, WidgetCx};
 use renderfi::{InspectBuilder, PartPath, Value};
 
-const HEADER_VARS: &[&str] = &["--grid-header-bg", "--grid-header-fg", "--grid-header-height", "--grid-header-font-weight", "--grid-line", "--grid-accent", "--grid-icon-sort-asc", "--grid-icon-sort-desc"];
+const HEADER_VARS: &[&str] = &["--grid-header-bg", "--grid-header-fg", "--grid-header-height", "--grid-header-font-weight", "--grid-line", "--grid-accent", "--grid-icon-sort-asc", "--grid-icon-sort-desc", "--icon-size"];
 const ROW_VARS: &[&str] = &["--grid-row-height", "--grid-bg", "--grid-stripe", "--grid-cell-line"];
 const CELL_VARS: &[&str] = &["--grid-fg", "--grid-cell-padding", "--grid-cell-line", "--grid-selection", "--grid-selection-inactive", "--grid-accent"];
 const CHECK_VARS: &[&str] = &["--grid-check-size", "--grid-check-radius", "--grid-accent-fg", "--grid-icon-check", "--grid-muted"];
-const GROUP_VARS: &[&str] = &["--grid-header-bg", "--grid-line", "--grid-muted", "--grid-selection", "--grid-icon-group-open", "--grid-icon-group-closed"];
+const GROUP_VARS: &[&str] = &["--grid-header-bg", "--grid-line", "--grid-muted", "--grid-selection", "--grid-icon-group-open", "--grid-icon-group-closed", "--icon-size"];
 const FOOTER_VARS: &[&str] = &["--grid-header-bg", "--grid-header-fg", "--grid-muted", "--grid-line"];
 const THUMB_VARS: &[&str] = &[
     "--grid-scrollbar-color",

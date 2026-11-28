@@ -291,3 +291,63 @@ fn broken_pictures_match_broken() {
     assert!(!ui.matches(a, ":broken").unwrap());
     ui.take_warnings();
 }
+
+/// A photo gallery: one flex-wrap box of 3,000 pictures in boxes of a set
+/// size, scrolled with a mouse wheel for 2 seconds of 60 Hz frames (a notch
+/// every third frame). Pictures arrive all the time while it scrolls; a
+/// picture in a box of a set size changes no layout, so no frame lays the
+/// list out again. Prints the frame times.
+#[test]
+fn a_wheel_scroll_of_a_gallery_lays_nothing_out() {
+    use renderfi::{Input, ScrollSource};
+    let log: Log = Arc::default();
+    let mut ui = Ui::with_threads(1);
+    ui.image_codecs_mut().add_decoder_first(Arc::new(Fake(log.clone())));
+    ui.set_image_threads(2);
+    let count = 3000;
+    let files = (0..count).map(|n| (format!("p/{n}.fake"), fake_file(n, 64, 48))).collect();
+    ui.set_assets(Mem(files));
+    let items: String = (0..count).map(|n| format!(r#"<image src="p/{n}.fake"/>"#)).collect();
+    let root = ui.load_markup(&format!(r#"<box id="grid" style="width: 100%; height: 100%; overflow: scroll; flex-direction: row; flex-wrap: wrap; gap: 4; align-content: flex-start">{items}</box>"#)).unwrap();
+    ui.set_stylesheet("t", "image { width: 60; height: 45; flex-shrink: 0; border-radius: 4 } image:loading { background-color: #888 }").unwrap();
+    ui.set_root(root).unwrap();
+    let grid = ui.find("grid").unwrap();
+    let (w, h) = (640.0, 480.0);
+    ui.set_time(0.0);
+    ui.update(w, h);
+    ui.input(Input::PointerMove { x: 100.0, y: 100.0 });
+    let frames = 120;
+    let (mut times, mut relayouts, mut arrived) = (Vec::new(), 0, 0);
+    for k in 0..frames {
+        ui.set_time(k as f64 / 60.0);
+        if k % 3 == 0 && k < 90 {
+            ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+        }
+        let before = ui.image_stats().decodes;
+        let t = std::time::Instant::now();
+        let s = ui.update(w, h);
+        let _ = ui.display_list();
+        times.push(t.elapsed().as_secs_f64() * 1000.0);
+        arrived += (ui.image_stats().decodes - before) as usize;
+        relayouts += usize::from(s.relayout);
+        // (decodes run on 2 threads meanwhile)
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    times.sort_by(f64::total_cmp);
+    let p = |q: f64| times[((times.len() - 1) as f64 * q).round() as usize];
+    println!("gallery wheel scroll: {frames} frames, p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms; {arrived} pictures arrived; {relayouts} frames laid out", p(0.5), p(0.95), p(1.0));
+    assert_eq!(ui.scroll_offset(grid).1, 30.0 * 48.0, "30 notches of 48 px");
+    assert!(arrived > 20, "pictures arrived while it scrolled ({arrived})");
+    assert_eq!(relayouts, 0, "no frame lays the list out again");
+    // and the pictures show: the first one in view is picture 300 (rows of
+    // 10 pictures, 49 px apart: row 30 is 30 px down)
+    let t = std::time::Instant::now();
+    while ui.images_loading() > 0 {
+        assert!(t.elapsed().as_secs() < 10, "pictures did not load");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        ui.update(w, h);
+    }
+    let shot = ui.render(w as u32, h as u32, 1.0);
+    let want = 0xFF00_0000 | ((300u32.wrapping_mul(0x0010_2030)) & 0xFF_FFFF);
+    assert_eq!(shot.pixel(30, 52), want, "picture 300 shows");
+}

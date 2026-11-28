@@ -35,7 +35,7 @@ fn stroke(width: f32) -> StrokeStyle {
 }
 
 fn small() -> Builder {
-    Builder::new(BuilderOptions { page_size: 64, atlas_budget: 64 * 64 * 4 })
+    Builder::new(BuilderOptions { page_size: 64, atlas_budget: 64 * 64 * 4, ..Default::default() })
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn a_page_change_splits_the_batch() {
         dl.rect(Rect::new(0.0, 0.0, 4.0, 4.0), 0.0, Fill::Solid(0xFF00_0000));
         dl.path(path.clone(), [2.0, 0.0, 0.0, 2.0 + i as f32 * 0.01, 0.0, 0.0], Some((Paint::Solid(0xFFFF_FFFF), FillRule::NonZero)), None);
     }
-    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX });
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX, ..Default::default() });
     let f = b.build(&dl, &FontCollection::new(), 100, 100, 1.0);
     assert_eq!(
         f.batches,
@@ -270,7 +270,7 @@ fn a_huge_path_is_cut_to_the_clip_and_tiled() {
     // 2000 x 1600 device pixels, far larger than a 64 pixel page
     dl.path(path, [100.0, 0.0, 0.0, 100.0, -500.0, -300.0], Some((Paint::Solid(0xFFFF_FFFF), FillRule::NonZero)), None);
     dl.pop_clip();
-    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX });
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX, ..Default::default() });
     let f = b.build(&dl, &FontCollection::new(), 300, 300, 1.0);
     // the clip is 100 x 50: 2 x 1 tiles of at most 64
     let rects: Vec<_> = f.instances.iter().map(|i| i.rect).collect();
@@ -438,7 +438,7 @@ fn images_carry_their_opacity_and_large_ones_join_their_tiles() {
     dl.image_with_opacity(Rect::new(0.0, 0.0, 100.0, 40.0), image.clone(), 0.0); // not seen: no command
     assert_eq!(dl.len(), 4);
     // pages of 64: tiles of 62 with one texel of the next tile
-    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX });
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX, ..Default::default() });
     let f = b.build(&dl, &FontCollection::new(), 200, 200, 1.0);
     let got: Vec<_> = f.instances.iter().map(|i| (i.kind, i.color0, i.rect)).collect();
     assert_eq!(
@@ -592,7 +592,7 @@ fn a_nested_list_is_not_copied_and_an_offset_moves_everything() {
 #[test]
 fn photos_scrolled_through_reuse_the_least_recently_drawn_pages() {
     // 64 x 64 pages, a budget of 8 pages: pictures may take 4 of them
-    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: 8 * 64 * 64 * 4 });
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: 8 * 64 * 64 * 4, ..Default::default() });
     let photo = |n: u32| Arc::new(crate::Image::new(30, 30, vec![0xFF00_0000 | n; 900]));
     let photos: Vec<Arc<crate::Image>> = (0..80).map(photo).collect();
     // each frame shows four photos (one page), then the next four
@@ -612,4 +612,27 @@ fn photos_scrolled_through_reuse_the_least_recently_drawn_pages() {
     }
     b.build(&dl, &FontCollection::new(), 200, 40, 1.0);
     assert_eq!(b.stats().sprites_drawn, 0);
+}
+
+#[test]
+fn new_pictures_over_the_upload_budget_wait_for_later_frames() {
+    // no time for new pictures: one comes per frame, the others wait
+    let mut b = Builder::new(BuilderOptions { upload_budget: Some(std::time::Duration::ZERO), ..Default::default() });
+    let mut dl = DisplayList::new();
+    for i in 0..4u32 {
+        let image = Arc::new(crate::Image::new(30, 20, vec![0xFF00_0000 | i; 600]));
+        dl.image(Rect::new(i as f32 * 40.0, 0.0, 30.0, 20.0), image);
+    }
+    let mut shown = Vec::new();
+    for _ in 0..5 {
+        b.build(&dl, &FontCollection::new(), 200, 50, 1.0);
+        let s = b.stats();
+        shown.push((s.instances, s.sprites_drawn, s.images_waiting));
+    }
+    // (instances, new sprites, waiting) per frame
+    assert_eq!(shown, [(1, 1, 3), (2, 1, 2), (3, 1, 1), (4, 1, 0), (4, 0, 0)]);
+    // without a budget (the default) all come at once
+    let mut b = Builder::new(BuilderOptions::default());
+    b.build(&dl, &FontCollection::new(), 200, 50, 1.0);
+    assert_eq!((b.stats().instances, b.stats().images_waiting), (4, 0));
 }

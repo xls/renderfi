@@ -87,7 +87,7 @@ pub fn fling(ui: &mut Ui, strip: NodeId) {
 // endregion
 
 // region: notches
-/// Wheel notches glide; quick notches in a row go further each time.
+/// Wheel notches glide; a notch during a glide adds to its target.
 pub fn notches(ui: &mut Ui, strip: NodeId) {
     let list = ui.find("list").unwrap();
     ui.input(Input::PointerMove { x: 100.0, y: 200.0 });

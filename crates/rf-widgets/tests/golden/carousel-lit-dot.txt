@@ -1,0 +1,40 @@
+worm 0
+  tail [175.00 180.00 8.00x8.00] opacity 1.00
+  bridge hidden
+  head hidden
+worm 0.25
+  tail [175.24 180.24 7.52x7.52] opacity 1.00
+  bridge [179.00 180.90 7.00x6.20] opacity 1.00
+  head [182.24 180.24 7.52x7.52] opacity 1.00
+worm 0.5
+  tail [175.48 180.48 7.04x7.04] opacity 1.00
+  bridge [179.00 181.80 14.00x4.40] opacity 1.00
+  head [189.48 180.48 7.04x7.04] opacity 1.00
+worm 0.75
+  tail [182.24 180.24 7.52x7.52] opacity 1.00
+  bridge [186.00 180.90 7.00x6.20] opacity 1.00
+  head [189.24 180.24 7.52x7.52] opacity 1.00
+worm 1
+  tail [189.00 180.00 8.00x8.00] opacity 1.00
+  bridge hidden
+  head hidden
+dots 0
+  tail [175.00 180.00 8.00x8.00] opacity 1.00
+  bridge hidden
+  head hidden
+dots 0.25
+  tail [175.25 180.25 7.50x7.50] opacity 0.75
+  bridge hidden
+  head [189.75 180.75 6.50x6.50] opacity 0.25
+dots 0.5
+  tail [175.50 180.50 7.00x7.00] opacity 0.50
+  bridge hidden
+  head [189.50 180.50 7.00x7.00] opacity 0.50
+dots 0.75
+  tail [175.75 180.75 6.50x6.50] opacity 0.25
+  bridge hidden
+  head [189.25 180.25 7.50x7.50] opacity 0.75
+dots 1
+  tail [189.00 180.00 8.00x8.00] opacity 1.00
+  bridge hidden
+  head hidden

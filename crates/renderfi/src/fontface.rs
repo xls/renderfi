@@ -179,7 +179,7 @@ impl Ui {
         let family: String = lower.split_whitespace().filter(|w| !words.contains(w)).collect::<Vec<_>>().join(" ");
         let id = fonts.match_family(&lower, 400, false).or_else(|| fonts.match_family(&family, if bold { 700 } else { 400 }, italic))?;
         // (a face made by drawing is not the face asked for)
-        if id.synth_bold() || id.synth_oblique() {
+        if id.synth_weight() != 0 || id.synth_oblique() {
             return None;
         }
         fonts.get(id).cloned()
