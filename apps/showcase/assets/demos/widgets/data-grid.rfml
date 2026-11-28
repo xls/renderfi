@@ -1,0 +1,9 @@
+<box class="demo w-grid">
+  <text class="hint">The app gives the grid its rows (a GridSource). Click a header to sort, drag across cells, double-click to edit, Ctrl+C copies.</text>
+  <box class="widget-card flush">
+    <data-grid class="orders try" frozen-columns="1" footer>
+      <!-- the Gift column (3) as real toggle widgets: a grid-template per column -->
+      <grid-template column="3" type="toggle" props="checked:value"/>
+    </data-grid>
+  </box>
+</box>

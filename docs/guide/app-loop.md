@@ -22,9 +22,6 @@ pub struct App {
     /// Show a frame even if nothing changed (the window was exposed).
     force: bool,
     last_cursor: pf::CursorIcon,
-    /// The developer tools: the profiler (Ctrl+Shift+P) and, in debug mode,
-    /// the inspector (Ctrl+Shift+C) and the protocol for `rf-inspect`.
-    pub tools: rf_app::ToolHost,
     /// Frames in step with the display: one per display frame while
     /// something animates, none while nothing does.
     pub clock: rf_app::FrameClock,
@@ -38,8 +35,11 @@ impl App {
         let root = ui.load_markup(NOTES).expect("markup");
         ui.set_root(root).unwrap();
         let widgets = Widgets::new(&mut ui).unwrap(); // after the markup: it builds the widgets' parts
-        let tools = rf_app::ToolHost::new(&mut ui).unwrap();
-        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, tools, clock: rf_app::FrameClock::new(), clipboard: rf_app::ClipboardHost::new() };
+        // The developer tools: the profiler (Ctrl+Shift+P), the inspector
+        // (Ctrl+Shift+I), the layout editor (Ctrl+Shift+E) and the protocol
+        // for `rf-inspect`. They are add-ins of the UI: the loop has no line for them.
+        rf_app::tools::install(&mut ui);
+        let mut app = App { ui, widgets, notes: Vec::new(), shout: false, force: true, last_cursor: pf::CursorIcon::Default, clock: rf_app::FrameClock::new(), clipboard: rf_app::ClipboardHost::new() };
         app.show_notes();
         app
     }
@@ -72,12 +72,9 @@ impl App {
 
     /// One window event. Returns false when the app should quit.
     pub fn event(&mut self, window: &mut pf::Window, event: pf::Event) -> bool {
-        // The display's frame events are the clock's.
+        // The display's frame events are the clock's, and so are the events the
+        // tools take (their shortcuts, their own windows, keys for their fields).
         if self.clock.event(window.id(), &event) {
-            return true;
-        }
-        // Then the tools: their shortcuts, their own windows, input over them.
-        if self.tools.event(&mut self.ui, &event) {
             return true;
         }
         let ui = &mut self.ui;
@@ -113,7 +110,8 @@ impl App {
                 }
                 // F2: the layout editor on or off (Ctrl+Shift+E does the same in every app with the tools).
                 if pressed && key == pf::Key::F(2) {
-                    self.tools.set_editing(ui, !self.tools.is_editing());
+                    let editing = rf_app::tools::is_editing(ui);
+                    rf_app::tools::set_editing(ui, !editing);
                     return true;
                 }
                 match map_key(&key) {
@@ -142,21 +140,20 @@ impl App {
     /// How long the loop may sleep: until the next event, or until a timer is due.
     /// A running transition needs no timer: the display's frame events wake the loop.
     pub fn timeout(&self) -> Option<Duration> {
-        // a tooltip is waiting to show, or a tool wants a turn
+        // a tooltip is waiting to show (the clock also waits for the tools)
         let tooltip = self.widgets.wake_at().map(|t| Duration::from_secs_f64((t - self.ui.now()).max(0.0)));
-        [self.clock.timeout(), tooltip, self.tools.timeout(&self.ui)].into_iter().flatten().min()
+        [self.clock.timeout(), tooltip].into_iter().flatten().min()
     }
 
     /// Update, and draw only if the picture would change. Idle apps do no work.
     /// Returns true when it drew.
-    pub fn draw(&mut self, platform: &mut pf::Platform, window: &mut pf::Window, renderer: &mut Renderer) -> bool {
+    pub fn draw(&mut self, window: &mut pf::Window, renderer: &mut Renderer) -> bool {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
-        // The tools' turn: they answer `rf-inspect`, and draw their own windows.
-        self.force |= self.tools.frame(platform, renderer, &mut self.ui);
         // May the window draw now? Not while the last frame is on its way to the
         // screen: then the display's next frame event wakes the loop, and the
-        // frame made then has all the input that came meanwhile.
+        // frame made then has all the input that came meanwhile. (The tools get
+        // their turn here: they answer `rf-inspect` and draw their own windows.)
         if !self.clock.begin(window, renderer, &mut self.ui) {
             return false;
         }
@@ -170,7 +167,7 @@ impl App {
         }
         self.force = false;
         // (the app's frame, with the tools that are open over it on top)
-        if let Err(e) = self.tools.draw(renderer, &mut self.ui, window, pw, ph, scale) {
+        if let Err(e) = renderer.draw(&mut self.ui, window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         // The frame is out. While something animates, the next one is asked of the display.
@@ -212,8 +209,7 @@ pub fn run() -> Result<(), pf::Error> {
     let mut app = App::new();
     loop {
         // (input that `rf-inspect click ...` sent comes with the events)
-        let events = platform.wait_events(app.timeout());
-        for event in app.tools.events(&window, events) {
+        for event in platform.wait_events(app.timeout()) {
             if let pf::Event::Focused { focused, .. } = event {
                 access.set_window("Notes", focused);
             }
@@ -229,7 +225,7 @@ pub fn run() -> Result<(), pf::Error> {
         if !app.asked(asked) {
             return Ok(());
         }
-        let drew = app.draw(&mut platform, &mut window, &mut renderer);
+        let drew = app.draw(&mut window, &mut renderer);
         rf_app::update_access(&mut access, &window, &app.ui, drew);
     }
 }
@@ -237,6 +233,37 @@ pub fn run() -> Result<(), pf::Error> {
 
 Run it with `cargo run --release -p renderfi --example guide_app -- window`.
 The same `App` runs on the headless backend in the tests (`guide_app::headless_demo`), so you can test your own loop the same way.
+
+### The developer tools need no line in the loop
+
+`rf_app::tools::install(&mut ui)` in `App::new` is the only line for the profiler (Ctrl+Shift+P), the inspector (Ctrl+Shift+I), the layout editor (Ctrl+Shift+E) and the inspection protocol. They are **add-ins** of the UI (`rf_app::AddIn`), and the building blocks of the loop call them by themselves:
+
+| building block | what it does for the add-ins |
+|---|---|
+| `FrameClock::event` | takes their events: their shortcuts, the events of their own windows, keys while a tool's field has the keyboard, the pointer over a tool |
+| `Ui::input` | gives them every other input first: input over a tool never reaches the app |
+| `FrameClock::begin` | gives them their turn: protocol answers, their own windows |
+| `FrameClock::timeout` | wakes the loop for them |
+| `Renderer::draw` | draws them over the app |
+
+A loop without a frame clock still gets them: `Renderer::draw` gives them their turn before it draws. `AppWindow` and `run` use the same parts. With `RF_TOOLS=1` (or `RF_MODE=debug`) the tools come in even without the line. See [Inspecting a running app](inspecting.md#turn-it-on-in-your-app).
+
+### The short way: `AppWindow`
+
+The listing above shows every part. Most apps need less: `rf_app::AppWindow` is a window with its `Ui`, renderer, frame clock and clipboard, and its `event` and `draw` do the work of `App::event` and `App::draw`. A loop with it:
+
+```text
+let mut win = rf_app::AppWindow::open(&mut platform, &desc, ui, None)?;
+loop {
+    for event in platform.wait_events(win.timeout()) {
+        if let pf::Event::CloseRequested { .. } = event { return Ok(()); }
+        for action in win.event(&event) { /* the app's actions */ }
+    }
+    win.draw();
+}
+```
+
+Widgets and other code around the UI go into a `WindowUi` (see `apps/skins` and `apps/showcase`). Write the loop by hand only when the app does something between the steps, as the modeler does with its 3D views.
 
 ## The platform window
 
@@ -381,11 +408,21 @@ fn main() {
 `bundled-fonts` are for its build that loads its font from the page.)
 `Flow::Exit` from `event` or `frame` ends the app (`exit` is called).
 `begin` gets the events of a turn first and can take some away or add
-some (`ToolHost::events`). Natively `run` is the loop and returns at the
+some. Natively `run` is the loop and returns at the
 end. On the web it returns at once and the page calls the turns: see
 [the web](../platforms/web.md). `examples/web_hello`, the showcase and
 the game HUD are written this way. Use `renderfi::time::Instant` for the
 clock in such an app: `std::time::Instant` does not work in a browser.
+
+A game loop calls `wait_events` in every turn, also while the game is
+paused: that call reads the window system's connection (on Wayland, a
+loop that stops reading makes the compositor wait, see
+[Linux](../platforms/linux.md)). Its timeout is the time to the next
+frame, so the loop does not spin. Many pointer moves between two turns come
+as one `PointerMoved` (the newest position; `PointerDelta` values add up),
+so a key behind them is handled in the same turn. A held key repeats
+(`Event::Key { repeat: true }`): a key that opens or closes a menu
+should ignore repeats, as the game HUD does.
 
 ## Input mapping
 

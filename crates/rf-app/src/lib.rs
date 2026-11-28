@@ -37,12 +37,14 @@
 //! - [`accessibility`], [`update_access`], [`clipboard_actions`]: the screen
 //!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
 //!   gives it each window of an app with several.
-//! - [`ToolHost`]: the developer tools of an app with a few lines in its
-//!   loop: the profiler (rf-profiler) and the inspector (rf-inspector),
-//!   each over the app, in a panel or in its own window, and the socket
-//!   of the inspection protocol (rf-inspect) for outside tools.
-//!   [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]
-//!   are parts for apps that only want the profiler.
+//! - [`add_in`]: add-ins, code that joins the app's loop with no line in
+//!   the loop ([`AddIn`]): the building blocks above call them by
+//!   themselves. [`tools`]: the developer tools as add-ins, with one line
+//!   (`rf_app::tools::install(&mut ui)`) or none (`RF_TOOLS=1`): the
+//!   profiler (rf-profiler) and the inspector (rf-inspector), each over
+//!   the app, in a panel or in its own window, the layout editor, and the
+//!   socket of the inspection protocol (rf-inspect) for outside tools.
+//!   [`ProfilerFiles`] gives the profiler the desktop's file dialogs.
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -70,22 +72,26 @@ pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
 
+mod add_in;
 mod clipboard;
 #[cfg(feature = "tools")]
 mod fps;
 mod frame_clock;
+mod html_files;
 pub mod render_thread;
 mod run;
 #[cfg(feature = "tools")]
-mod tools;
+pub mod tools;
 // without the `tools` feature: the same names, doing nothing
 #[cfg(not(feature = "tools"))]
 #[path = "no_tools.rs"]
-mod tools;
+pub mod tools;
 #[cfg(not(feature = "tools"))]
 use tools::fps;
+pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in_event, remove_add_in, with_add_in};
 pub use clipboard::{ClipboardHost, clipboard_actions};
 pub use frame_clock::{FrameClock, FrameStats};
+pub use html_files::{FILE_ACTION, HtmlFiles, accept_patterns, dialog_for};
 pub use run::{App, Flow, run, run_on};
 #[cfg(feature = "tools")]
 pub use rf_inspect;
@@ -96,10 +102,7 @@ use rf_render::gpu::{RenderTargets, TargetRenderer};
 pub use rf_inspector;
 #[cfg(feature = "tools")]
 pub use rf_tool;
-pub use tools::{OverlayFrame, ToolHost};
-
-/// The old name of [`ToolHost`], from when the profiler was the only tool.
-pub type ProfilerHost = ToolHost;
+pub use tools::OverlayFrame;
 
 /// The GPU backend of this system: Metal on macOS and iOS, Direct3D 12 on
 /// Windows, WebGPU on the web, Vulkan elsewhere.
@@ -361,8 +364,9 @@ impl<U: WindowUi> AppWindow<U> {
     /// clipboard ([`ClipboardHost`]). Events of other windows are ignored.
     /// Quit, close and app shortcuts are the app's: look at the event first.
     pub fn event(&mut self, event: &pf::Event) -> Vec<Action> {
-        // (the frame events of the window are the clock's)
-        if event.window() != self.id() || self.clock.event(self.id(), event) {
+        // (the frame events of the window are the clock's, and the events
+        // the add-ins take)
+        if self.clock.event(self.id(), event) || event.window() != self.id() {
             return Vec::new();
         }
         if let Some(pasted) = self.clipboard.answer(self.ui.ui_mut(), event) {
@@ -409,27 +413,12 @@ impl<U: WindowUi> AppWindow<U> {
     /// the screen, nothing is updated or drawn here; the display's next
     /// frame event wakes the loop, and this call then makes the frame
     /// with all the input that came meanwhile.
+    ///
+    /// The UI's add-ins ([`add_in`], the developer tools) get their turn
+    /// in the clock's `begin` and draw over the app.
     pub fn draw(&mut self) -> bool {
-        self.draw_with(None)
-    }
-
-    /// [`AppWindow::draw`] for the window the profiler watches: the
-    /// profiler is brought up to date ([`ProfilerHost::frame`]: its own
-    /// window opens, closes and draws), and the window draws with the
-    /// viewer on top while it is over the app. Call it once per loop turn
-    /// instead of `draw`, and give events to [`ProfilerHost::event`] first.
-    pub fn draw_profiled(&mut self, platform: &mut pf::Platform, profiler: &mut ProfilerHost) -> bool {
-        self.draw_with(Some((platform, profiler)))
-    }
-
-    fn draw_with(&mut self, mut profiler: Option<(&mut pf::Platform, &mut ProfilerHost)>) -> bool {
         if !self.window.is_ready() {
             return false;
-        }
-        // the tools first: their own windows open, close and draw by
-        // themselves, whatever the app's frame clock says
-        if let Some((platform, p)) = profiler.as_mut() {
-            self.force |= p.frame(platform, &self.renderer, self.ui.ui_mut());
         }
         // what the app, the tools or a timer asked of the clipboard
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
@@ -449,11 +438,7 @@ impl<U: WindowUi> AppWindow<U> {
         if drew {
             self.force = false;
             let ui = self.ui.ui_mut();
-            let drawn = match profiler {
-                Some((_, p)) => p.draw(&mut self.renderer, ui, &mut self.window, pw, ph, scale),
-                None => self.renderer.draw(ui, &mut self.window, pw, ph, scale),
-            };
-            if let Err(e) = drawn {
+            if let Err(e) = self.renderer.draw(ui, &mut self.window, pw, ph, scale) {
                 note!("render failed: {e}");
             }
             follow_ui(ui, &mut self.window, &mut self.last_cursor);
@@ -1004,8 +989,10 @@ impl Renderer {
         }
     }
 
-    /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
-    /// For the profiler (rf-trace) this is the end of a frame.
+    /// Render `ui` at `pw x ph` physical pixels and show it in `window`,
+    /// with the pictures of the UI's add-ins ([`add_in`], the developer
+    /// tools) on top. For the profiler (rf-trace) this is the end of a
+    /// frame.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         let drawn = {
             rf_trace::zone!("app.draw");
@@ -1015,23 +1002,12 @@ impl Renderer {
         drawn
     }
 
-    #[cfg(feature = "tools")]
-    /// [`Renderer::draw`] with the profiler's viewer on top while it is
-    /// open over the app. The viewer is a UI of its own: its layout and
-    /// drawing are recorded as the profiler's work, not the app's.
-    pub fn draw_profiled(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        let drawn = {
-            rf_trace::zone!("app.draw");
-            self.draw_frame(ui, profiler.overlay().into_iter().collect(), window, pw, ph, scale)
-        };
-        rf_trace::frame_mark();
-        drawn
-    }
-
-    /// Render `ui` and show it, with the tools' own UIs in `overlays` on
-    /// top, in order. Each tool's layout and drawing are recorded on its
-    /// own lane, not as the app's work. No zone of its own and no frame
-    /// mark: the caller says whose work the frame is.
+    /// Render `ui` and show it, with the UI's add-ins' pictures and then
+    /// the tools' own UIs in `overlays` on top, in order. Each tool's
+    /// layout and drawing are recorded on its own lane, not as the app's
+    /// work. No zone of its own and no frame mark: the caller says whose
+    /// work the frame is. A loop without a [`FrameClock`] gives the
+    /// add-ins their turn here.
     ///
     /// With `RF_SHOW_FPS=1` the frame rate line is drawn last, on its own
     /// lane. With a render thread the frame is handed over and this call
@@ -1045,13 +1021,19 @@ impl Renderer {
         let _start = rf_trace::startup::on().then(|| (rf_trace::startup::span("first frame"), FirstFrame));
         follow_screen(ui, window);
         let mut fps = fps::take(window.id(), ui);
+        // the add-ins are out of the UI while it draws
+        let mut hook = add_in::take(ui);
         let drawn = {
-            let mut all: Vec<OverlayFrame<'_>> = overlays;
+            let mut all = add_in::overlays(hook.as_mut(), ui, window, self);
+            all.extend(overlays);
             if let Some(f) = &mut fps {
                 all.push(OverlayFrame { ui: &mut f.ui, lane: f.lane.lock().unwrap_or_else(|e| e.into_inner()) });
             }
             self.draw_layers(ui, all, window, pw, ph, scale)
         };
+        if let Some(hook) = hook {
+            add_in::put_back(ui, hook);
+        }
         if let Some(f) = fps {
             fps::put(window.id(), f);
         }
@@ -1493,19 +1475,6 @@ pub fn encode_image(pixels: &[u32], width: u32, height: u32, format: renderfi::r
     let mut out = Vec::new();
     Registry::standard().encoder_for(format, None)?.encode(&image, &EncodeOptions::default(), &mut out)?;
     Ok(out)
-}
-
-#[cfg(feature = "tools")]
-/// Give a window event to the profiler before the app uses it: one line at
-/// the top of the event loop,
-/// `if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }`.
-/// True when the profiler used the event: its shortcut (Ctrl+Shift+P),
-/// pointer input over the viewer, keys after a click into the viewer, or
-/// all input while it is modal. Draw with [`Renderer::draw_profiled`], and
-/// add [`rf_profiler::Profiler::timeout`] to the loop's timeout so that the
-/// live view refreshes while the app is idle.
-pub fn profiler_event(profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &pf::Event) -> bool {
-    tools::tool_event(profiler, ui, event)
 }
 
 /// The `cursor` CSS value under the pointer as a platform cursor.

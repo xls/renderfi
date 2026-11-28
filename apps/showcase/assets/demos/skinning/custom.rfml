@@ -1,0 +1,33 @@
+<box class="demo s-custom">
+  <text class="hint">The same widgets twice: at the left in the skin of the switch, at the right in a skin written in the CSS tab, from nothing. Every rule there starts with .retro: write :root in its place and the whole app is retro.</text>
+  <box class="row top">
+    <box class="widget-card side">
+      <text class="label">The skin of the switch</text>
+      <box class="col">
+        <box class="row"><button class="primary"><text>Save</text></button><button><text>Cancel</text></button></box>
+        <checkbox checked>Shadows</checkbox>
+        <toggle checked>Snap to grid</toggle>
+        <radio-group value="b" class="across"><radio value="a">Low</radio><radio value="b">High</radio></radio-group>
+        <slider value="0.6"/>
+        <progress value="0.45"/>
+        <select value="b"><option value="a">Wireframe</option><option value="b">Solid</option></select>
+        <input text="Desk lamp"/>
+        <segmented value="grid"><segment value="list"><text>List</text></segment><segment value="grid"><text>Grid</text></segment></segmented>
+      </box>
+    </box>
+    <box class="widget-card side retro">
+      <text class="label">A retro skin, in plain CSS</text>
+      <box class="col">
+        <box class="row"><button class="primary try"><text>Save</text></button><button><text>Cancel</text></button></box>
+        <checkbox checked>Shadows</checkbox>
+        <toggle checked>Snap to grid</toggle>
+        <radio-group value="b" class="across"><radio value="a">Low</radio><radio value="b">High</radio></radio-group>
+        <slider value="0.6"/>
+        <progress value="0.45"/>
+        <select value="b"><option value="a">Wireframe</option><option value="b">Solid</option></select>
+        <input text="Desk lamp"/>
+        <segmented value="grid"><segment value="list"><text>List</text></segment><segment value="grid"><text>Grid</text></segment></segmented>
+      </box>
+    </box>
+  </box>
+</box>

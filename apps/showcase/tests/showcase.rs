@@ -1,7 +1,10 @@
 //! The showcase, headless: every demo opens, runs without CSS warnings and
-//! changes its picture over time; a few demos have golden frames (tree
-//! text and pixel hash); editing the CSS applies it; the stress and
-//! reduced motion switches work; demos that wait for work show their card.
+//! changes its picture over time (the widget demos at rest only open
+//! without warnings); a few demos have golden frames (tree text and pixel
+//! hash); editing the CSS applies it; the stress and reduced motion
+//! switches work; demos that wait for work show their card; every widget
+//! type has a demo; every skin and side opens every widget demo; a skin
+//! switch builds nothing again.
 
 use renderfi::{Action, Input, NodeId, Ui};
 use rf_testkit::{Driver, Golden, TestApp, css, text};
@@ -29,10 +32,15 @@ impl Driver for App {
 }
 
 fn open_app() -> TestApp<App> {
+    open_app_with("default", Scheme::Dark)
+}
+
+/// The app with a skin (a skin's name or `platform`) and a side.
+fn open_app_with(skin: &str, scheme: Scheme) -> TestApp<App> {
     let mut ui = showcase::new_ui(Some(1));
     // the test clock from the start, so the demos' animations start on it
     ui.set_time(0.0);
-    let show = showcase::load(&mut ui, Skin::Default, Scheme::Dark);
+    let show = showcase::load_named(&mut ui, skin, scheme);
     let mut t = TestApp::new(ui, App(show), showcase::SIZE);
     t.settle();
     t
@@ -69,6 +77,21 @@ fn every_demo_runs_without_warnings_and_moves() {
             continue;
         }
         t.expect(css("#gate")).hidden();
+        if d.still {
+            // widgets at rest: they open (their popups too) without problems
+            if let Some(node) = try_node(&t) {
+                t.click(rf_testkit::node(node));
+                t.advance(0.3);
+            }
+            if !t.app.0.problems().is_empty() {
+                failures.push(format!("{}: {:?}", d.id, t.app.0.problems()));
+            }
+            let warnings = t.ui.take_warnings();
+            if !warnings.is_empty() {
+                failures.push(format!("{}: {warnings:?}", d.id));
+            }
+            continue;
+        }
         let mut hashes = HashSet::new();
         hashes.insert(stage_hash(&mut t));
         if let Some(node) = try_node(&t) {
@@ -135,17 +158,27 @@ fn stage_text(ui: &Ui, node: NodeId, depth: usize, out: &mut String) {
 
 #[test]
 fn golden_frames() {
+    golden_cases(&[
+        ("transitions/easings", "transitions-easings", None, &[0.5, 1.0]),
+        ("keyframes/spinner", "keyframes-spinner", None, &[0.3]),
+        ("modern/container", "modern-container", Some("Narrow / wide"), &[0.75, 2.0]),
+    ]);
+}
+
+/// The golden frames of the filtered grid, which moves in one step (FLIP).
+#[test]
+fn filter_golden_frames() {
+    golden_cases(&[("layout/filter", "layout-filter-flip", Some("Red"), &[0.2, 1.0])]);
+}
+
+/// Golden frames of demos: (demo, the name of its goldens, a control to
+/// click first, the times to look at). A golden is named by the name and
+/// the time.
+fn golden_cases(cases: &[(&str, &str, Option<&str>, &[f64])]) {
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let golden = Golden::new(here.join("tests/golden"), here.join("../../out/golden/showcase"));
     let mut t = open_app();
-    // (demo, a control to click first, the times to look at)
-    let cases: [(&str, Option<&str>, &[f64]); 4] = [
-        ("transitions/easings", None, &[0.5, 1.0]),
-        ("keyframes/spinner", None, &[0.3]),
-        ("layout/filter", Some("Red"), &[0.2, 1.0]),
-        ("modern/container", Some("Narrow / wide"), &[0.75, 2.0]),
-    ];
-    for (id, click, times) in cases {
+    for &(id, golden_name, click, times) in cases {
         open_demo(&mut t, id);
         let start = t.now();
         if let Some(label) = click {
@@ -158,8 +191,7 @@ fn golden_frames() {
             let copies = t.app.0.copies().expect("the demo is on the stage");
             stage_text(&t.ui, copies, 0, &mut dump);
             let shot = t.screenshot_of(&css("#stage"));
-            let name = format!("{}-{at}", id.replace('/', "-"));
-            golden.check(&name).text("txt", &dump).hash(&shot).finish();
+            golden.check(&format!("{golden_name}-{at}")).text("txt", &dump).hash(&shot).finish();
         }
     }
 }
@@ -378,67 +410,82 @@ fn the_accordion_opens_without_overshoot() {
     assert!(heights.iter().all(|&h| h <= rest + 0.01), "the body opens past its height {rest}: {heights:?}");
 }
 
-/// The top left corners of the boxes drawn with this background color, in
-/// reading order.
-fn drawn_boxes(t: &mut TestApp<App>, color: u32) -> Vec<(f32, f32)> {
+/// The middle points of the boxes drawn with this background color (the
+/// middle does not move when a card shrinks around it).
+fn drawn_middles(t: &mut TestApp<App>, color: u32) -> Vec<(f32, f32)> {
     let (w, h) = showcase::SIZE;
     let (dl, _) = t.ui.prepare_frame(w, h);
-    let mut out: Vec<(f32, f32)> = dl
-        .flatten()
+    dl.flatten()
         .cmds
         .iter()
         .filter_map(|c| match c {
-            renderfi::Cmd::Rect { rect, fill: renderfi::Fill::Solid(f), .. } if *f == color => Some((rect.x, rect.y)),
+            renderfi::Cmd::Rect { rect, fill: renderfi::Fill::Solid(f), .. } if *f == color => Some((rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)),
             _ => None,
         })
-        .collect();
-    out.sort_by(|a, b| (a.1, a.0).partial_cmp(&(b.1, b.0)).unwrap());
-    out
+        .collect()
 }
 
-/// The filtered grid: the cards that leave fade out first while nothing
-/// else moves; then they give up their space and the red cards glide from
-/// their old places to the new ones (the layout jumps, the drawing does
-/// not).
+/// The filtered grid, frame by frame, in one step (FLIP): the cards that
+/// leave fade out where they are and never move, the cards that stay glide
+/// to their new places at once. A second filter before the first one ends
+/// starts from what is drawn: the cards that leave now stay where they are
+/// drawn (they never glide back to their old places), and the cards that
+/// come in end at their places.
 #[test]
-fn the_filtered_grid_fades_then_glides() {
+fn the_filtered_grid_moves_in_one_step() {
     const RED: u32 = 0xFFC9_483F;
+    const BLUE: u32 = 0xFF3A_6FD8;
+    const GREEN: u32 = 0xFF2F_9A4A;
     let mut t = open_app();
     open_demo(&mut t, "layout/filter");
     t.advance(0.5);
-    let reds = t.ui.select(".copy .card.red").unwrap();
-    let laid = |t: &TestApp<App>| -> Vec<(f32, f32)> {
-        let mut v: Vec<(f32, f32)> = reds.iter().map(|&n| t.ui.layout(n).unwrap().rect).map(|r| (r.x, r.y)).collect();
+    let laid = |t: &TestApp<App>, class: &str| -> Vec<(f32, f32)> {
+        let mut v: Vec<(f32, f32)> = t.ui.select(&format!(".copy .card.{class}")).unwrap().iter().map(|&n| t.ui.screen_rect(n).unwrap()).map(|r| (r.x + r.width / 2.0, r.y + r.height / 2.0)).collect();
         v.sort_by(|a, b| (a.1, a.0).partial_cmp(&(b.1, b.0)).unwrap());
         v
     };
-    let near = |a: &[(f32, f32)], b: &[(f32, f32)]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p.0 - q.0).abs() < 1.0 && (p.1 - q.1).abs() < 1.0);
-    let before = drawn_boxes(&mut t, RED);
-    assert_eq!(before.len(), 4);
-    assert!(near(&before, &laid(&t)));
-
-    let start = t.now();
-    t.click(text("Red").within(css(".copy")));
-    // frames at 60 per second, up to `at` seconds after the click
-    let run_to = |t: &mut TestApp<App>, at: f64| {
-        while t.now() < start + at - 1e-9 {
-            t.advance((1.0f64 / 60.0).min(start + at - t.now()));
-        }
+    let close = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() < 1.0 && (p.1 - q.1).abs() < 1.0;
+    let same = |a: &[(f32, f32)], b: &[(f32, f32)]| {
+        let mut a = a.to_vec();
+        a.sort_by(|p, q| (p.1, p.0).partial_cmp(&(q.1, q.0)).unwrap());
+        a.len() == b.len() && a.iter().zip(b).all(|(p, q)| close(*p, *q))
     };
-    run_to(&mut t, 0.15);
-    assert!(near(&drawn_boxes(&mut t, RED), &before), "the others fade out first: the red cards stay");
-    let blue = t.ui.select(".copy .card.blue").unwrap()[0];
-    let fading = t.ui.layout(blue).unwrap().style.paint.opacity;
-    assert!(fading < 1.0, "a blue card fades: {fading}");
+    // every drawn card of this colour is at one of these places
+    let stays = |now: &[(f32, f32)], at: &[(f32, f32)]| now.iter().all(|p| at.iter().any(|q| close(*p, *q)));
+    let before_red = drawn_middles(&mut t, RED);
+    let (before_blue, before_green) = (drawn_middles(&mut t, BLUE), drawn_middles(&mut t, GREEN));
+    assert_eq!((before_red.len(), before_blue.len(), before_green.len()), (4, 4, 4));
 
-    // the space goes: the layout has the new places, the cards glide there
-    run_to(&mut t, 0.4);
-    let (drawn, target) = (drawn_boxes(&mut t, RED), laid(&t));
-    assert!(!near(&target, &before), "the red cards have new places");
-    assert!(!near(&drawn, &target) && !near(&drawn, &before), "half way: {drawn:?} from {before:?} to {target:?}");
+    // All -> Red, frames at 60 per second
+    t.click(text("Red").within(css(".copy")));
+    let mut red_moved = false;
+    for frame in 0..9 {
+        t.advance(1.0 / 60.0);
+        let (blue, green) = (drawn_middles(&mut t, BLUE), drawn_middles(&mut t, GREEN));
+        assert!(stays(&blue, &before_blue) && stays(&green, &before_green), "frame {frame}: a card that leaves moved: {blue:?} {green:?}");
+        red_moved |= !same(&drawn_middles(&mut t, RED), &before_red);
+    }
+    assert!(red_moved, "the red cards glide at once, with the others fading");
+    let red_target = laid(&t, "red");
+    assert!(!same(&red_target, &before_red), "the red cards have new places");
 
-    run_to(&mut t, 1.5);
-    assert!(near(&drawn_boxes(&mut t, RED), &laid(&t)), "landed");
+    // Red -> Green half way: the red cards stay where they are drawn now
+    let red_now = drawn_middles(&mut t, RED);
+    assert!(!same(&red_now, &red_target) && !same(&red_now, &before_red), "half way: {red_now:?}");
+    t.click(text("Green").within(css(".copy")));
+    for frame in 0..60 {
+        t.advance(1.0 / 60.0);
+        let red = drawn_middles(&mut t, RED);
+        assert!(stays(&red, &red_now), "frame {frame}: a red card that leaves moved: {red:?}, it was at {red_now:?}");
+        assert!(stays(&drawn_middles(&mut t, BLUE), &before_blue), "frame {frame}: a blue card moved");
+    }
+    t.advance(1.0);
+    assert!(same(&drawn_middles(&mut t, GREEN), &laid(&t, "green")), "the green cards are at their places");
+    for class in ["red", "blue"] {
+        let n = t.ui.select(&format!(".copy .card.{class}")).unwrap()[0];
+        assert_eq!(t.ui.layout(n).unwrap().style.paint.opacity, 0.0, "{class} cards are gone");
+    }
+    assert!(t.ui.take_warnings().is_empty());
 }
 
 /// The ripple button: a press at its left side starts the ripple there
@@ -472,6 +519,155 @@ fn the_ripple_starts_at_the_press_point() {
     let fading = t.ui.layout(ripple).unwrap().style.paint.opacity;
     assert!(fading < shown && fading > 0.0, "it fades after the release: {shown} -> {fading}");
     assert!((after - x).abs() < 1.0, "it fades where it started: {after}");
+}
+
+/// The Widgets and Skinning demos.
+fn widget_demos() -> impl Iterator<Item = (usize, &'static showcase::demos::Demo)> {
+    DEMOS.iter().enumerate().filter(|(_, d)| matches!(d.group(), "widgets" | "skinning"))
+}
+
+/// `word` stands in `text` as a whole name (not as a piece of a longer
+/// name: `menu` is not in `menu-bar`).
+fn has_word(text: &str, word: &str) -> bool {
+    let name = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + word.len()..].chars().next();
+        !before.is_some_and(name) && !after.is_some_and(name)
+    })
+}
+
+/// Every node type that rf-widgets registers for apps to use (its docs do
+/// not say "Made by", which marks the parts a widget makes itself) is in
+/// the markup or the CSS of a Widgets or Skinning demo. A new widget type
+/// with no demo fails here.
+#[test]
+fn every_widget_type_has_a_demo() {
+    let mut ui = showcase::new_ui(Some(1));
+    let before = ui.context().registry().len();
+    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::dock::register(&mut ui).unwrap();
+    rf_widgets::nodegraph::register(&mut ui).unwrap();
+    let ctx = ui.context();
+    let mut types = Vec::new();
+    for i in before + 1..=ctx.registry().len() {
+        let info = ctx.registry().get(renderfi::TypeId(i as u32)).unwrap();
+        if info.doc.contains("Made by") {
+            continue;
+        }
+        types.push(ctx.atom_name(info.name).unwrap().to_string());
+    }
+    assert!(types.len() > 40, "the widget types: {types:?}");
+    let mut text = String::new();
+    for (_, d) in widget_demos() {
+        for path in [d.markup_path(), d.css_path()] {
+            text.push_str(&String::from_utf8(ui.read_asset(&path).unwrap()).unwrap());
+        }
+    }
+    let missing: Vec<&String> = types.iter().filter(|t| !has_word(&text, t)).collect();
+    assert!(missing.is_empty(), "widget types with no demo in apps/showcase/assets/demos/widgets: {missing:?}");
+    // the content widgets of their own crates too (not in the web build)
+    for t in ["chart", "markdown", "input", "textarea", "splitter", "span", "b", "i", "code"] {
+        assert!(has_word(&text, t), "{t} has no demo");
+    }
+}
+
+/// Every skin (and `platform`), dark and light: every widget demo opens
+/// without problems or warnings.
+#[test]
+fn every_skin_opens_every_widget_demo() {
+    let mut failures = Vec::new();
+    let skins: Vec<&str> = Skin::ALL.iter().map(|s| s.name()).chain(["platform"]).collect();
+    for skin in skins {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut t = open_app_with(skin, scheme);
+            for (i, d) in widget_demos() {
+                t.app.0.open(&mut t.ui, i);
+                t.frame();
+                t.advance(0.2);
+                if t.app.0.is_gated() || !t.app.0.problems().is_empty() {
+                    failures.push(format!("{skin} {scheme:?} {}: {:?}", d.id, t.app.0.problems()));
+                }
+                let warnings = t.ui.take_warnings();
+                if !warnings.is_empty() {
+                    failures.push(format!("{skin} {scheme:?} {}: {warnings:?}", d.id));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The skin and side switches restyle the whole app in place: the demo on
+/// the stage is not built again, the editors keep their text, and the
+/// switches show the choice. Prints the time of each switch (the new
+/// sheet and the frame after it).
+#[test]
+fn a_skin_switch_restyles_without_building_again() {
+    let mut t = open_app();
+    open_demo(&mut t, "skinning/variables");
+    t.advance(0.5);
+    let copies = t.app.0.copies().unwrap();
+    let css = t.app.0.css().to_string();
+    let fg = |t: &TestApp<App>| t.ui.css_var(t.app.0.copies().unwrap(), "--fg").map(str::to_string).unwrap_or_default();
+    let mut seen = HashSet::new();
+    seen.insert(fg(&t));
+    let mut times = Vec::new();
+    for (name, scheme) in [("harbor", Scheme::Dark), ("mono", Scheme::Dark), ("slate", Scheme::Light), ("platform", Scheme::Light), ("default", Scheme::Dark)] {
+        let start = std::time::Instant::now();
+        assert!(t.app.0.set_skin(&mut t.ui, name, scheme));
+        t.frame();
+        times.push(format!("{name} {scheme:?}: {:.1} ms", start.elapsed().as_secs_f64() * 1e3));
+        assert_eq!(t.app.0.copies(), Some(copies), "{name}: the stage was built again");
+        assert_eq!(t.app.0.css(), css, "{name}: the CSS editor changed");
+        assert_eq!(t.app.0.skin_choice(), name);
+        seen.insert(fg(&t));
+        assert!(t.ui.take_warnings().is_empty(), "{name}");
+    }
+    assert!(seen.len() >= 3, "the skins give the text other colours: {seen:?}");
+    // the switch in the bar does the same
+    t.click(text("Mono"));
+    assert_eq!(t.app.0.skin, Skin::Mono);
+    assert_eq!(t.app.0.copies(), Some(copies));
+    t.click(text("Dark"));
+    assert_eq!(t.app.0.scheme, Scheme::Light);
+    println!("skin switches (sheet and one frame): {times:#?}");
+}
+
+/// Golden frames of a few widget demos in each skin (dark): the text of
+/// the stage's nodes and a pixel hash.
+#[test]
+fn widget_golden_frames() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let golden = Golden::new(here.join("tests/golden"), here.join("../../out/golden/showcase"));
+    for skin in Skin::ALL {
+        let mut t = open_app_with(skin.name(), Scheme::Dark);
+        for id in ["widgets/buttons", "widgets/checkbox", "widgets/select", "skinning/custom"] {
+            open_demo(&mut t, id);
+            t.advance(1.0);
+            let mut dump = String::new();
+            stage_text(&t.ui, t.app.0.copies().expect("the demo is on the stage"), 0, &mut dump);
+            let shot = t.screenshot_of(&css("#stage"));
+            golden.check(&format!("{}-{}", id.replace('/', "-"), skin.name())).text("txt", &dump).hash(&shot).finish();
+        }
+    }
+}
+
+/// Pictures of the widget demos in two skins, for people to look at
+/// (out/showcase/widgets/*.png; never compared, never committed).
+#[test]
+fn widget_pictures() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = here.join("../../out/showcase/widgets");
+    for (skin, scheme) in [("default", Scheme::Dark), ("harbor", Scheme::Light)] {
+        let mut t = open_app_with(skin, scheme);
+        for (i, d) in widget_demos() {
+            t.app.0.open(&mut t.ui, i);
+            t.frame();
+            t.advance(1.0);
+            t.save_screenshot(&out.join(format!("{}-{skin}.png", d.id.replace('/', "-"))));
+        }
+    }
 }
 
 /// The brightest green channel of `s` in the box x0..x1, y0..y1 (screen pixels).

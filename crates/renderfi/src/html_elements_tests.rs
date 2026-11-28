@@ -1,0 +1,423 @@
+//! The HTML preset, element by element: what React output uses. One test
+//! page per element or group (see the guide page "Porting from the web").
+
+use crate::*;
+
+fn load(src: &str) -> (Ui, NodeId) {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(src).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 900.0);
+    (ui, root)
+}
+
+fn id(ui: &Ui, name: &str) -> NodeId {
+    ui.find(name).unwrap_or_else(|| panic!("no #{name}"))
+}
+
+fn rect(ui: &Ui, name: &str) -> Rect {
+    ui.layout(id(ui, name)).unwrap().rect
+}
+
+fn type_name(ui: &Ui, node: NodeId) -> String {
+    let n = ui.context().node(node).unwrap();
+    ui.context().atom_name(ui.context().registry().get(n.ty).unwrap().name).unwrap().to_string()
+}
+
+fn kids(ui: &Ui, node: NodeId) -> Vec<String> {
+    ui.context().node(node).unwrap().children.iter().map(|&c| type_name(ui, c)).collect()
+}
+
+fn click_at(ui: &mut Ui, x: f32, y: f32) -> Vec<Action> {
+    ui.input(Input::PointerMove { x, y });
+    let mut out = ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+    out.extend(ui.input(Input::PointerUp { x, y, button: PointerButton::Primary }));
+    out
+}
+
+fn click(ui: &mut Ui, name: &str) -> Vec<Action> {
+    let r = rect(ui, name);
+    click_at(ui, r.x + r.width / 2.0, r.y + r.height / 2.0)
+}
+
+fn key(ui: &mut Ui, key: Key) -> Vec<Action> {
+    ui.input(Input::Key { key, pressed: true, mods: Modifiers::default() })
+}
+
+// ---- button ---------------------------------------------------------------------
+
+const BUTTONS: &str = r#"<link rel="preset" href="html">
+<div>
+  <style>.btn { gap: 8px }</style>
+  <button id="save" class="btn" on-click="save"><img id="icon" src="icon" width="16" height="16"> <span id="label">Save</span></button>
+  <button id="plain" on-click="plain">Plain</button>
+  <button id="deep" on-click="deep"><span><b>Deep</b> <i>nested</i></span> text</button>
+  <p id="line">Press <button id="inline">here</button> to go on.</p>
+</div>"#;
+
+#[test]
+fn a_button_holds_elements() {
+    let (mut ui, _) = load(BUTTONS);
+    let save = id(&ui, "save");
+    assert_eq!(type_name(&ui, save), "button");
+    // a box: the icon and the text are items of its row
+    assert_eq!(kids(&ui, save), ["img", "text"]);
+    let (icon, label, button) = (rect(&ui, "icon"), ui.layout(ui.context().node(save).unwrap().children[1]).unwrap().rect, rect(&ui, "save"));
+    assert!(label.x >= icon.x + icon.width + 8.0 - 0.01, "the gap of the button's row: {icon:?} {label:?}");
+    assert!((icon.y + icon.height / 2.0 - (button.y + button.height / 2.0)).abs() < 1.0, "the content is centered: {icon:?} in {button:?}");
+    // text only: one text child
+    assert_eq!(kids(&ui, id(&ui, "plain")), ["text"]);
+    // spans in spans and text: one text child that holds them
+    assert_eq!(kids(&ui, id(&ui, "deep")), ["text"]);
+    // a click on the icon or on the text is a click on the button
+    let a = click(&mut ui, "icon");
+    assert!(a.iter().any(|a| &*a.name == "save" && a.node == save), "{a:?}");
+    let a = click(&mut ui, "plain");
+    assert!(a.iter().any(|a| &*a.name == "plain"), "{a:?}");
+    // a button can take the focus; Enter clicks it
+    assert!(ui.can_focus(save));
+    ui.focus(Some(save));
+    let a = key(&mut ui, Key::Enter);
+    assert!(a.iter().any(|a| &*a.name == "save"), "{a:?}");
+    // the button is named by the text inside it
+    assert_eq!(ui.accessible_name(save), "Save");
+    // a button in a line of text is a box in that line
+    let line = id(&ui, "line");
+    assert_eq!(kids(&ui, line), ["span", "button", "span"]);
+    assert_eq!(ui.layout(line).unwrap().text.as_ref().unwrap().lines.len(), 1);
+    assert!(ui.take_warnings().iter().all(|w| w.contains("no image named")));
+}
+
+/// A point on the letters of `piece` (a span or a link in a text): `k`
+/// bytes after its start, in the middle of its line.
+pub(crate) fn piece_point(ui: &Ui, piece: NodeId, k: usize) -> (f32, f32) {
+    let mut t = piece;
+    while ui.layout(t).unwrap().is_span {
+        t = ui.context().node(t).unwrap().parent.unwrap();
+    }
+    let l = ui.layout(t).unwrap();
+    let spans = l.spans();
+    let i = spans.iter().position(|s| s.1 == piece).expect("a piece of the text");
+    let start = if i == 0 { 0 } else { spans[i - 1].0 };
+    let (x, top, h) = l.text.as_ref().unwrap().caret(start + k);
+    (l.content.x + x + 1.5, l.content.y + top + h / 2.0)
+}
+
+fn press_at(ui: &mut Ui, (x, y): (f32, f32)) -> Vec<Action> {
+    click_at(ui, x, y)
+}
+
+// ---- label ---------------------------------------------------------------------
+
+const LABELS: &str = r#"<link rel="preset" href="html">
+<form>
+  <div><label id="l-name" for="name">Name</label> <input id="name"></div>
+  <label id="l-mail">Email <input id="mail" type="email"></label>
+  <div><label id="l-go" for="go">Start</label> <button id="go" on-click="go">Go</button></div>
+  <label id="l-none">Nothing here</label>
+</form>"#;
+
+#[test]
+fn a_label_works_and_names_its_control() {
+    let (mut ui, _) = load(LABELS);
+    let (name, mail, go) = (id(&ui, "name"), id(&ui, "mail"), id(&ui, "go"));
+    // a click on the label focuses the field it is for
+    click(&mut ui, "l-name");
+    assert_eq!(ui.focused(), Some(name));
+    // a label around a field: a click on its text focuses the field
+    let text = ui.context().node(id(&ui, "l-mail")).unwrap().children[0];
+    let p = piece_point(&ui, text, 1);
+    click_at(&mut ui, p.0, p.1);
+    assert_eq!(ui.focused(), Some(mail));
+    // a label for a button clicks it
+    let a = click(&mut ui, "l-go");
+    assert!(a.iter().any(|a| &*a.name == "go" && a.node == go), "{a:?}");
+    // a label for nothing does nothing
+    let a = click(&mut ui, "l-none");
+    assert!(a.is_empty(), "{a:?}");
+    // screen readers hear the label as the name
+    assert_eq!(ui.accessible_name(name), "Name");
+    assert_eq!(ui.accessible_name(mail), "Email");
+    assert_eq!(ui.accessible_name(go), "Start");
+}
+
+// ---- nested inline elements and links ------------------------------------------
+
+const INLINE: &str = r#"<link rel="preset" href="html">
+<div style="width: 220px">
+  <style>
+    .note b { color: red }
+    a:hover { color: green }
+  </style>
+  <p id="deep" class="note">x <b id="b1">bold <i id="i1">both <u id="u1">all</u></i></b> y</p>
+  <p id="wrap">Words before <a id="long" href="/docs" target="_blank">a link that is long enough to break</a> after.</p>
+  <p id="inner">See <a id="a2" href="/x"><span id="s2">nested</span> <b id="b2">link</b></a>.</p>
+  <p id="plain">No link <b id="b3">here</b>.</p>
+</div>"#;
+
+#[test]
+fn inline_elements_nest_and_inherit() {
+    let (ui, _) = load(INLINE);
+    // the tree is the markup's
+    assert_eq!(kids(&ui, id(&ui, "deep")), ["span", "b", "span"]);
+    assert_eq!(kids(&ui, id(&ui, "b1")), ["span", "i"]);
+    assert_eq!(kids(&ui, id(&ui, "i1")), ["span", "u"]);
+    // the innermost piece has the look of every element around it, rules too
+    let s = ui.layout(id(&ui, "u1")).unwrap().style.text;
+    assert!(s.bold() && s.italic, "bold from <b>, italic from <i>");
+    assert_eq!(s.color, 0xFFFF_0000, "'.note b' is red, and the color is inherited");
+    // the text is one line of pieces in order
+    let deep = ui.layout(id(&ui, "deep")).unwrap();
+    assert_eq!(deep.text.as_ref().unwrap().lines.len(), 1);
+    let text: Vec<NodeId> = deep.spans().iter().map(|s| s.1).collect();
+    assert!(text.contains(&id(&ui, "u1")) && text.contains(&id(&ui, "b1")));
+    // text without a link: the pointer finds the text node, not a piece
+    let plain = id(&ui, "plain");
+    let p = piece_point(&ui, id(&ui, "b3"), 1);
+    assert_eq!(ui.hit_test(p.0, p.1), Some(plain));
+}
+
+#[test]
+fn a_link_that_breaks_across_lines_is_one_link() {
+    let (mut ui, _) = load(INLINE);
+    let long = id(&ui, "long");
+    let wrap = ui.layout(id(&ui, "wrap")).unwrap();
+    assert!(wrap.text.as_ref().unwrap().lines.len() >= 2, "the link breaks");
+    // its first and its last letters are on two lines; both are the link
+    let len = ui.get(long, "text").unwrap().as_str().unwrap().len();
+    let (first, last) = (piece_point(&ui, long, 0), piece_point(&ui, long, len - 2));
+    assert!(last.1 > first.1 + 5.0, "{first:?} {last:?}");
+    assert_eq!(ui.hit_test(first.0, first.1), Some(long));
+    assert_eq!(ui.hit_test(last.0, last.1), Some(long));
+    // a click on either piece sends the link's action
+    for at in [first, last] {
+        let a = press_at(&mut ui, at);
+        assert!(a.iter().any(|a| &*a.name == "link" && a.node == long), "{a:?}");
+    }
+    // hover on the second line: the whole link is hovered
+    ui.input(Input::PointerMove { x: last.0, y: last.1 });
+    ui.update(600.0, 900.0);
+    assert_eq!(ui.layout(long).unwrap().style.text.color, 0xFF00_8000, "a:hover");
+    // the text before it is not the link
+    let before = piece_point(&ui, ui.context().node(id(&ui, "wrap")).unwrap().children[0], 1);
+    assert_eq!(ui.hit_test(before.0, before.1), Some(id(&ui, "wrap")));
+    // a link takes the focus; Enter follows it
+    assert!(ui.can_focus(long));
+    ui.focus(Some(long));
+    let a = key(&mut ui, Key::Enter);
+    assert!(a.iter().any(|a| &*a.name == "link" && a.node == long), "{a:?}");
+    // it is a link for screen readers, named by its text
+    ui.update(600.0, 900.0);
+    let dump = ui.dump_accessibility();
+    assert!(dump.contains("link \"a link that is long enough to break\""), "{dump}");
+}
+
+#[test]
+fn elements_inside_a_link_are_the_link() {
+    let (mut ui, _) = load(INLINE);
+    let (a2, b2) = (id(&ui, "a2"), id(&ui, "b2"));
+    assert_eq!(kids(&ui, a2), ["span", "span", "b"]);
+    // the pointer is on the bold word; the action is the link's
+    let p = piece_point(&ui, b2, 1);
+    assert_eq!(ui.hit_test(p.0, p.1), Some(b2));
+    let a = press_at(&mut ui, p);
+    assert!(a.iter().any(|a| &*a.name == "link" && a.node == a2 && a.target == b2), "{a:?}");
+    assert_eq!(ui.accessible_name(a2), "nested link");
+    // a link's action has its href
+    assert!(a.iter().any(|a| a.payload == Value::from("/x")), "{a:?}");
+}
+
+/// Is `name` shown (laid out with a size)?
+fn shown(ui: &Ui, name: &str) -> bool {
+    ui.layout(id(ui, name)).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && l.rect.height > 0.0)
+}
+
+// ---- form elements (without rf-widgets) ------------------------------------------
+
+const FORM: &str = r#"<link rel="preset" href="html">
+<form id="f" on-submit="save">
+  <fieldset id="fs">
+    <legend id="lg">Account</legend>
+    <label for="email">Email</label> <input id="email" name="email" type="email" required maxlength="40" value="a@b.c">
+    <input id="age" name="age" type="number" min="1" max="120" step="1" value="30">
+    <input id="day" name="day" type="date" value="2026-11-28">
+    <input id="token" name="token" type="hidden" value="xyz">
+    <input id="pic" name="pic" type="file" accept="image/*">
+    <output id="out" name="total" for="age">30</output>
+  </fieldset>
+  <button id="ok">Save</button>
+  <button id="rs" type="reset">Reset</button>
+  <button id="other" type="button" on-click="other">Other</button>
+</form>"#;
+
+#[test]
+fn form_elements_map_to_nodes() {
+    let (mut ui, _) = load(FORM);
+    let ty = |ui: &Ui, n: &str| type_name(ui, id(ui, n));
+    assert_eq!([ty(&ui, "fs"), ty(&ui, "lg"), ty(&ui, "email"), ty(&ui, "age"), ty(&ui, "day")], ["fieldset", "legend", "input", "input", "input"]);
+    assert_eq!([ty(&ui, "token"), ty(&ui, "pic"), ty(&ui, "out")], ["hidden-input", "file-input", "output"]);
+    let email = id(&ui, "email");
+    // the HTML names of the rules are the engine's
+    assert_eq!(ui.get(email, "max-length").unwrap(), Value::Int(40));
+    assert_eq!(ui.get(email, "required").unwrap(), Value::Bool(true));
+    assert_eq!(ui.get(email, "pattern").unwrap(), Value::from("[^@ ]+@[^@ ]+"), "type=email");
+    let age = id(&ui, "age");
+    assert_eq!((ui.get(age, "min").unwrap(), ui.get(age, "step").unwrap(), ui.get(age, "text").unwrap()), (Value::from("1"), Value::from("1"), Value::from("30")));
+    // a legend names its fieldset; a hidden input is not shown
+    assert_eq!(ui.accessible_name(id(&ui, "fs")), "Account");
+    assert!(!shown(&ui, "token"));
+    assert!(shown(&ui, "pic") && shown(&ui, "out"));
+    // without rf-widgets a date is a text field, and a warning names the widget
+    let w = ui.take_warnings();
+    assert!(w.iter().any(|w| w.contains("type=\"date\"") && w.contains("date-picker")), "{w:?}");
+    // a click on the file input asks the app for a file dialog
+    let a = click(&mut ui, "pic");
+    assert!(a.iter().any(|a| &*a.name == "html:file"), "{a:?}");
+}
+
+#[test]
+fn a_form_submits_its_data_and_resets() {
+    let (mut ui, _) = load(FORM);
+    let (f, email) = (id(&ui, "f"), id(&ui, "email"));
+    let data = "email=a%40b.c&age=30&day=2026-11-28&token=xyz&pic=";
+    assert_eq!(ui.form_data(f)[0], ("email".to_string(), "a@b.c".to_string()));
+    // Enter in a field submits the form, with its data
+    ui.focus(Some(email));
+    let a = key(&mut ui, Key::Enter);
+    assert!(a.iter().any(|a| &*a.name == "save" && a.event == "submit" && a.node == f && a.payload == Value::from(data)), "{a:?}");
+    // so does a submit button (a button in a form is one)
+    let a = click(&mut ui, "ok");
+    assert!(a.iter().any(|a| &*a.name == "save" && a.payload == Value::from(data)), "{a:?}");
+    // a type="button" button does not submit
+    let a = click(&mut ui, "other");
+    assert!(a.iter().any(|a| &*a.name == "other") && !a.iter().any(|a| a.event == "submit"), "{a:?}");
+    // a reset puts the first values back
+    ui.set(email, "text", "changed").unwrap();
+    let a = click(&mut ui, "rs");
+    assert!(a.iter().any(|a| &*a.name == "reset" && a.event == "reset" && a.node == f), "{a:?}");
+    assert_eq!(ui.get(email, "text").unwrap(), Value::from("a@b.c"));
+    // the rules are rf-app-kit's: a warning says so
+    assert!(ui.take_warnings().iter().any(|w| w.contains("rf-app-kit")));
+}
+
+// ---- details, dialog, picture, media, inline svg -----------------------------------
+
+const INTERACTIVE: &str = r#"<link rel="preset" href="html">
+<div>
+  <details id="d" on-toggle="tog"><summary id="s">More</summary><p id="body">Hidden text</p></details>
+  <details id="d2" open><summary>Open</summary><p id="body2">Shown</p></details>
+  <dialog id="dlg" open modal on-close="closed"><p>Hi</p><button id="in-dlg">OK</button></dialog>
+  <picture><source srcset="a.avif" type="image/avif"><source srcset="b.webp 1x, b2.webp 2x" type="image/webp"><img id="pimg" src="c.jpg" alt="x"></picture>
+  <video id="v" poster="poster.png" controls></video>
+  <svg id="icon" viewBox="0 0 24 24" width="24" height="24" fill="none"><path d="M2 2 L22 22" stroke="black" stroke-width="2"/></svg>
+</div>"#;
+
+#[test]
+fn details_open_and_close() {
+    let (mut ui, _) = load(INTERACTIVE);
+    let d = id(&ui, "d");
+    assert!(!shown(&ui, "body") && shown(&ui, "body2"));
+    ui.set(id(&ui, "dlg"), "open", false).unwrap(); // (the modal dialog would take the clicks)
+    ui.update(600.0, 900.0);
+    let a = click(&mut ui, "s");
+    assert!(a.iter().any(|a| &*a.name == "tog" && a.event == "toggle" && a.node == d && a.payload == Value::Bool(true)), "{a:?}");
+    ui.update(600.0, 900.0);
+    assert!(shown(&ui, "body"));
+    let a = click(&mut ui, "s");
+    assert!(a.iter().any(|a| a.payload == Value::Bool(false)), "{a:?}");
+    ui.update(600.0, 900.0);
+    assert!(!shown(&ui, "body"));
+}
+
+#[test]
+fn a_modal_dialog_is_a_focus_scope_that_escape_closes() {
+    let (mut ui, _) = load(INTERACTIVE);
+    let dlg = id(&ui, "dlg");
+    assert!(shown(&ui, "dlg"));
+    assert_eq!(ui.modal_scope(), Some(dlg));
+    let a = key(&mut ui, Key::Escape);
+    assert!(a.iter().any(|a| &*a.name == "closed" && a.event == "close"), "{a:?}");
+    ui.update(600.0, 900.0);
+    assert!(!shown(&ui, "dlg"));
+    assert_eq!(ui.modal_scope(), None);
+}
+
+#[test]
+fn picture_video_and_inline_svg() {
+    let (mut ui, _) = load(INTERACTIVE);
+    // the first source of a known type
+    assert_eq!(ui.get(id(&ui, "pimg"), "src").unwrap(), Value::from("b.webp"));
+    // a video is a placeholder with its poster, and a warning says so
+    let v = id(&ui, "v");
+    assert_eq!(kids(&ui, v), ["img"]);
+    assert!(ui.take_warnings().iter().any(|w| w.contains("<video> is a placeholder")));
+    // inline svg: the markup is the picture; no children
+    let icon = id(&ui, "icon");
+    assert!(kids(&ui, icon).is_empty());
+    assert!(ui.get(icon, "src").unwrap().as_str().unwrap().starts_with("inline-svg:"));
+    assert_eq!(rect(&ui, "icon").width, 24.0);
+}
+
+// ---- global attributes -------------------------------------------------------
+
+const ATTRS: &str = r#"<link rel="preset" href="html">
+<div id="top" data-page="home">
+  <style>
+    [data-state="open"] { color: red }
+    [aria-expanded="true"] { color: blue }
+  </style>
+  <p id="p1" data-state="open" title="Tip" aria-label="Para" foo="1">text</p>
+  <button id="b" aria-expanded="true" aria-describedby="hint">B</button>
+  <p id="hint">Hint</p>
+  <div id="hid" hidden>gone</div>
+  <div id="ah" aria-hidden="true"><button id="hb">Hidden button</button></div>
+  <div id="t0" tabindex="0">focus me</div>
+  <button id="tm" tabindex="-1">no tab</button>
+  <input id="ro" readonly value="fixed">
+  <input id="af" autofocus>
+  <div id="r" role="presentation">x</div>
+  <div id="live" aria-live="polite">msg</div>
+  <button id="dis" aria-disabled="true">D</button>
+  <img src="i" loading="lazy" alt="pic">
+</div>"#;
+
+#[test]
+fn global_attributes() {
+    let (mut ui, top) = load(ATTRS);
+    ui.update(600.0, 900.0); // (autofocus: after the first update)
+    // data-* and aria-* are kept, readable and seen by selectors
+    assert_eq!(ui.get(top, "data-page").unwrap(), Value::from("home"));
+    let p1 = id(&ui, "p1");
+    assert_eq!(ui.layout(p1).unwrap().style.text.color, 0xFFFF_0000);
+    assert_eq!(ui.layout(id(&ui, "b")).unwrap().style.text.color, 0xFF00_00FF);
+    ui.set(p1, "data-state", "closed").unwrap();
+    ui.update(600.0, 900.0);
+    assert_ne!(ui.layout(p1).unwrap().style.text.color, 0xFFFF_0000, "a selector sees the change");
+    // title, aria-label, aria-describedby, aria-expanded
+    assert_eq!(ui.get(p1, "title").unwrap(), Value::from("Tip"));
+    assert_eq!(ui.accessible_name(p1), "Para");
+    let dump = ui.dump_accessibility();
+    assert!(dump.contains("description=\"Hint\"") && dump.contains("expanded"), "{dump}");
+    // aria-hidden leaves the subtree out; aria-disabled is a disabled node for screen readers
+    assert!(!dump.contains("Hidden button"), "{dump}");
+    assert!(dump.contains("button \"D\"") && dump.lines().any(|l| l.contains("\"D\"") && l.contains("disabled")), "{dump}");
+    // hidden, tabindex, role, aria-live
+    assert!(!shown(&ui, "hid"));
+    assert!(ui.can_focus(id(&ui, "t0")) && !ui.can_focus(id(&ui, "tm")));
+    let role = |ui: &Ui, n: &str| match ui.get(id(ui, n), "role").unwrap() {
+        Value::Atom(a) => ui.context().atom_name(a).unwrap().to_string(),
+        v => format!("{v:?}"),
+    };
+    assert_eq!((role(&ui, "r"), role(&ui, "live")), ("none".to_string(), "status".to_string()));
+    // autofocus
+    assert_eq!(ui.focused(), Some(id(&ui, "af")));
+    // readonly: typing changes nothing
+    let ro = id(&ui, "ro");
+    ui.focus(Some(ro));
+    ui.input(Input::Text("x".into()));
+    assert_eq!(ui.get(ro, "text").unwrap(), Value::from("fixed"));
+    // an attribute the engine does not know is a warning, not an error
+    let w = ui.take_warnings();
+    assert!(w.iter().any(|w| w.contains("'foo'")), "{w:?}");
+    assert!(!w.iter().any(|w| w.contains("loading")), "{w:?}");
+}

@@ -1,0 +1,7 @@
+/* tree-view: tree-row (.selected, .open, .leaf), tree-indent, tree-twirl,
+   tree-icon, tree-label and, with columns, tree-columns, tree-column and
+   tree-cell. */
+.w-tree .top { align-items: flex-start }
+.w-tree tree-view.plain { width: 220; height: 260 }
+.w-tree tree-view.cols { width: 330; height: 260 }
+.w-tree .size { color: var(--muted) }

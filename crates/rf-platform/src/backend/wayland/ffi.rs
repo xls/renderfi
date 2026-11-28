@@ -69,6 +69,7 @@ dylib! {
     /// libwayland-client. Needs version 1.20 or newer (`*_flags` functions).
     pub struct WaylandLib {
         fn wl_display_connect(*const c_char) -> *mut wl_display;
+        fn wl_display_connect_to_fd(c_int) -> *mut wl_display;
         fn wl_display_disconnect(*mut wl_display);
         fn wl_display_get_fd(*mut wl_display) -> c_int;
         fn wl_display_dispatch_pending(*mut wl_display) -> c_int;

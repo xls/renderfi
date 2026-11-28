@@ -1,0 +1,503 @@
+//! The HTML preset's form, media and interactive elements, and the
+//! attributes HTML writes its own way (see html.rs for the rest).
+//!
+//! - Form controls: `input` by its `type` (a text field, or a widget of
+//!   rf-widgets: checkbox, radio, slider, number-field, date-picker,
+//!   time-picker, color-picker), `select`, `progress` and `meter`
+//!   (rf-widgets' progress bar), `output`, `fieldset` and `legend`,
+//!   `datalist` (the suggestions of a combo-box), `input type="file"` (a
+//!   button that sends `html:file`) and `type="hidden"`.
+//! - `details` and `summary` (html_forms.rs opens and closes them),
+//!   `dialog` (rf-widgets' dialog, or a plain box that shows while `open`),
+//!   `picture` and `source`, `video` and `audio` (a placeholder that shows
+//!   the poster), and inline `<svg>` written as markup.
+//! - Global attributes: `data-*`, `aria-*` (also mapped onto the
+//!   accessibility properties), `role`, `title`, `hidden`, `tabindex`,
+//!   `autofocus`, `name`; `maxlength` and `minlength`.
+
+use crate::{Diagnostic, Kind, NodeId, PropDesc, Ui, Value, atoms};
+use rf_markup::{Attr, AttrValue, Document, NodeKind};
+use std::sync::Arc;
+
+/// Attributes every node of an HTML page keeps as text (see
+/// `Context::allow_free_attribute`), besides `data-*` and `aria-*`.
+const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download"];
+
+/// The image formats the image decoders read (`<source type>`).
+const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon"];
+
+/// The rf-widgets action that starts a tooltip (`widget:tip`).
+const TIP: &str = "widget:tip";
+
+/// Input types that are a text field, with a pattern the whole text must
+/// match when the type asks for one (for form validation, rf-app-kit).
+fn text_type(t: &str) -> Option<&'static str> {
+    Some(match t {
+        "text" | "search" | "tel" | "password" | "number" => "",
+        "email" => "[^@ ]+@[^@ ]+",
+        "url" => "[a-zA-Z][a-zA-Z0-9+.-]*:[^ ]+",
+        // (no widget for these yet: a text field in the ISO form)
+        "month" => "[0-9][0-9][0-9][0-9]-[0-9][0-9]",
+        "week" => "[0-9][0-9][0-9][0-9]-W[0-9][0-9]",
+        "datetime-local" => "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9](:[0-9][0-9])?",
+        // (without rf-widgets: a text field, see `html_type`)
+        "date" => "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]",
+        "time" => "[0-9][0-9]:[0-9][0-9](:[0-9][0-9])?",
+        "color" => "#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]",
+        _ => return None,
+    })
+}
+
+/// The `role` HTML allows, as the closest role of the engine (None: the
+/// role is not known).
+fn map_role(role: &str) -> Option<&'static str> {
+    const SAME: &[&str] = &[
+        "none", "button", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "group",
+        "toolbar", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox", "table", "grid", "treegrid", "row", "cell", "gridcell", "columnheader", "rowheader", "math",
+    ];
+    if let Some(&r) = SAME.iter().find(|&&r| r == role) {
+        return Some(r);
+    }
+    Some(match role {
+        "presentation" => "none",
+        "img" | "figure" => "image",
+        "menuitemcheckbox" | "menuitemradio" => "menuitem",
+        "main" | "banner" | "contentinfo" | "complementary" | "form" | "search" | "article" | "document" | "application" => "region",
+        "note" | "rowgroup" | "directory" | "term" | "definition" => "group",
+        "feed" => "list",
+        "log" | "marquee" | "timer" => "status",
+        "meter" | "scrollbar" => "progressbar",
+        "text" => "text",
+        _ => return None,
+    })
+}
+
+impl Ui {
+    /// The preset's types for forms, media and interactive elements (see
+    /// the module docs). A name that is already a type (a widget of
+    /// rf-widgets) keeps it.
+    pub(crate) fn html_more_types(&mut self) {
+        let text = |name: &str| PropDesc::new(name, Kind::String, "");
+        let flag = |name: &str| PropDesc::new(name, Kind::Bool, false);
+        let add = |ui: &mut Ui, name: &str, base: &str, doc: &str, defaults: &[(&str, Value)], props: Vec<PropDesc>| {
+            if ui.ctx.registry().find(ui.ctx.intern(name)).is_none() {
+                let _ = ui.ctx.add_type(name, base, doc, defaults, props);
+            }
+        };
+        let block = || ("display", Value::from("block"));
+        add(self, "fieldset", "box", "HTML preset: a group of form fields with a frame; its legend names it.", &[block(), ("role", Value::from("group"))], vec![]);
+        add(self, "legend", "text", "HTML preset: the title of a fieldset.", &[], vec![]);
+        add(self, "output", "text", "HTML preset: the result of a calculation, as text.", &[("role", Value::from("status"))], vec![text("for")]);
+        add(self, "datalist", "box", "HTML preset: suggestions for an input with list=\"id\" (with rf-widgets the input is a combo-box with these options).", &[("display", Value::from("none"))], vec![]);
+        add(self, "details", "box", "HTML preset: content that opens and closes; its summary is the title. A click on the summary toggles `open` and sends on-toggle (event 'toggle').", &[block(), ("role", Value::from("group"))], vec![
+            flag("open").with_doc("The content shows."),
+            text("on-toggle").with_doc("Action name sent (event 'toggle') when the user opens or closes it. Default: the action 'toggle'."),
+        ]);
+        add(self, "summary", "text", "HTML preset: the title of a details element; a click opens or closes it.", &[("focusable", Value::Bool(true)), ("role", Value::from("button")), ("on-click", Value::from(crate::html_forms::SUMMARY))], vec![]);
+        // (with rf-widgets, `dialog` is its widget: the same `open` and `modal`)
+        add(self, "dialog", "box", "HTML preset: a box that shows while `open` is set; with `modal` it is a focus scope over a dimmed page (showModal), and Escape closes it.", &[block(), ("role", Value::from("dialog")), ("on-dismiss", Value::from(crate::html_forms::DIALOG_CLOSE))], vec![
+            flag("open").with_doc("The dialog shows."),
+            text("on-close").with_doc("Action name sent (event 'close') when Escape closes a modal dialog."),
+        ]);
+        add(self, "picture", "box", "HTML preset: an img with sources to choose from; the first source with a known image type gives the img its src.", &[("display", Value::from("contents"))], vec![]);
+        add(self, "source", "box", "HTML preset: one choice of a picture (srcset, type, media). Not shown.", &[("display", Value::from("none"))], vec![text("srcset"), text("type"), text("media"), text("sizes"), text("src")]);
+        let media = |what: &str| format!("HTML preset: a placeholder for {what}. Media is not played yet: it shows the poster (or a dark box).");
+        for (name, what) in [("video", "a video"), ("audio", "a sound")] {
+            add(self, name, "box", &media(what), &[block(), ("role", Value::from("image"))], vec![
+                text("src"), text("poster"), flag("controls"), flag("autoplay"), flag("loop"), flag("muted"), text("preload"), flag("playsinline"),
+            ]);
+        }
+        add(self, "file-input", "text", "HTML preset: <input type=\"file\">. A button that sends the action 'html:file'; the app opens the file dialog (rf-app: HtmlFiles) and sets `files`.", &[
+            ("text", Value::from("Choose file\u{2026}")), ("focusable", Value::Bool(true)), ("role", Value::from("button")), ("on-click", Value::from(crate::html_forms::FILE)),
+        ], vec![
+            text("accept").with_doc("The file types to offer: '.png,.jpg' or 'image/*'."),
+            flag("multiple").with_doc("More than one file can be chosen."),
+            text("files").with_doc("The chosen paths, one per line (set by the app)."),
+            text("on-change").with_doc("Action name sent (event 'change') when files were chosen; the payload is the paths, one per line."),
+        ]);
+        add(self, "hidden-input", "box", "HTML preset: <input type=\"hidden\">. Not shown; its name and value are part of the form's data.", &[("display", Value::from("none"))], vec![]);
+        for name in FREE {
+            self.ctx.allow_free_attribute(name);
+        }
+        // what is left out, and what to write instead
+        for tag in ["iframe", "frame", "frameset", "object", "embed"] {
+            self.explain_missing_element(tag, "embedded documents are not supported; load the other document as a sandboxed document into a box (Ui::load_document; guide page 'Assets', 'Loading remote UI safely')");
+        }
+        for (tag, use_) in [("font", "a span with color, font-family and font-size"), ("center", "text-align: center, or a flex box with justify-content: center"), ("big", "a span with font-size: larger"), ("tt", "<code>"), ("strike", "<s>"), ("marquee", "a CSS animation"), ("blink", "a CSS animation")] {
+            self.explain_missing_element(tag, &format!("old HTML is not supported; use {use_}"));
+        }    }
+
+    /// The type an HTML element is made as, when it is not its tag: an
+    /// `input` by its `type`, `meter`, `select` and the like. Widgets of
+    /// rf-widgets where they fit; without them the controls that need one
+    /// are errors that say so, and date and time fields are text fields.
+    pub(crate) fn html_type(&self, tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, String> {
+        let have = |ty: &str| self.ctx.registry().find(self.ctx.intern(ty)).is_some();
+        let widget = |what: &str, ty: &'static str| match have(ty) {
+            true => Ok(Some(ty)),
+            false => Err(format!("{what} is the '{ty}' widget of rf-widgets: register the widgets before the markup is loaded (rf_widgets::register(&mut ui) in Rust)")),
+        };
+        let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
+        match tag {
+            "input" => {
+                let t = match attr("type") {
+                    Some(AttrValue::String(t)) => t.to_ascii_lowercase(),
+                    _ => String::new(),
+                };
+                match t.as_str() {
+                    "checkbox" => widget("<input type=\"checkbox\">", "checkbox"),
+                    "radio" => widget("<input type=\"radio\">", "radio"),
+                    "range" => widget("<input type=\"range\">", "slider"),
+                    "number" if have("number-field") => Ok(Some("number-field")),
+                    "date" if have("date-picker") => Ok(Some("date-picker")),
+                    "time" if have("time-picker") => Ok(Some("time-picker")),
+                    "color" if have("color-picker") => Ok(Some("color-picker")),
+                    "file" => Ok(Some("file-input")),
+                    "hidden" => Ok(Some("hidden-input")),
+                    // a text field with suggestions
+                    "" | "text" | "search" | "email" | "url" | "tel" if attr("list").is_some() && have("combo-box") => Ok(Some("combo-box")),
+                    _ => Ok(None),
+                }
+            }
+            "select" => {
+                widget("<select>", "select")?;
+                Ok(None)
+            }
+            "datalist" | "option" if !have("option") => Err(format!("<{tag}> needs the widgets of rf-widgets (its options are 'option' nodes): register them before the markup is loaded")),
+            "progress" => widget("<progress>", "progress"),
+            "meter" => widget("<meter>", "progress"),
+            _ => Ok(None),
+        }
+    }
+
+    /// An attribute HTML writes differently: `Some` when it was handled here.
+    pub(crate) fn html_attr(&mut self, node: NodeId, tag: &str, a: &Attr) -> Option<Result<(), String>> {
+        if !self.html_preset() {
+            return None;
+        }
+        let name = a.name.as_str();
+        // (the option's select takes it when its children are made: `html_built`)
+        if (tag, name) == ("option", "selected") {
+            return Some(Ok(()));
+        }
+        let set = |ui: &mut Ui, prop: &str, v: Value| Some(ui.ctx.set(node, prop, v).map_err(|e| e.to_string()));
+        let has = |ui: &Ui, prop: &str| ui.ctx.type_info(node).is_some_and(|t| t.property(ui.ctx.intern(prop)).is_some());
+        // ARIA: kept as written (for `[aria-expanded=true]` rules), and
+        // what the engine knows of it goes to its own properties
+        if let Some(aria) = name.strip_prefix("aria-") {
+            let v = match &a.value {
+                AttrValue::String(s) => s.clone(),
+                AttrValue::Flag => "true".into(),
+                AttrValue::Binding(_) => return None,
+            };
+            if let Err(e) = self.ctx.set(node, name, v.as_str()) {
+                return Some(Err(e.to_string()));
+            }
+            let truth = || Value::Bool(v == "true");
+            let _ = match aria {
+                "label" => self.ctx.set(node, atoms::LABEL, v.as_str()),
+                "labelledby" => self.ctx.set(node, atoms::LABELLED_BY, v.split_whitespace().next().unwrap_or("")),
+                "describedby" => self.ctx.set(node, atoms::DESCRIBED_BY, v.split_whitespace().next().unwrap_or("")),
+                "controls" => self.ctx.set(node, atoms::CONTROLS, v.as_str()),
+                "activedescendant" => self.ctx.set(node, atoms::ACTIVE_DESCENDANT, v.as_str()),
+                "expanded" => self.ctx.set(node, atoms::EXPANDED, if v == "true" { "true" } else { "false" }),
+                "selected" => self.ctx.set(node, atoms::SELECTED, truth()),
+                "checked" if v != "mixed" => self.ctx.set(node, atoms::CHECKED, truth()),
+                "level" => self.ctx.set(node, atoms::LEVEL, v.as_str()),
+                "modal" => self.ctx.set(node, atoms::MODAL, truth()),
+                // a live region is a status (polite) or an alert (assertive)
+                "live" if v == "polite" || v == "assertive" => match self.ctx.get_set(node, atoms::ROLE) {
+                    None => self.ctx.set(node, atoms::ROLE, if v == "polite" { "status" } else { "alert" }),
+                    Some(_) => Ok(()),
+                },
+                // (aria-hidden and aria-disabled are read where they count, access.rs)
+                _ => Ok(()),
+            };
+            return Some(Ok(()));
+        }
+        let v = match &a.value {
+            AttrValue::String(s) => s.clone(),
+            AttrValue::Flag => String::new(),
+            AttrValue::Binding(_) => return None,
+        };
+        let flag = matches!(a.value, AttrValue::Flag);
+        // an input that is a widget (see `html_type`), not a text field
+        let widget = tag == "input" && !self.is_type(node, atoms::INPUT);
+        match (tag, name) {
+            ("input", "type") => Some(match v.to_ascii_lowercase().as_str() {
+                "password" if !widget => self.ctx.set(node, "password", true).map_err(|e| e.to_string()),
+                // (made as its widget by `html_type`)
+                _ if widget => Ok(()),
+                t if !widget && text_type(t).is_some() => {
+                    if matches!(t, "date" | "time" | "color" | "month" | "week" | "datetime-local") {
+                        let with = match t {
+                            "date" => "the date-picker widget of rf-widgets (its feature 'pickers')",
+                            "time" => "the time-picker widget of rf-widgets (its feature 'pickers')",
+                            "color" => "the color-picker widget of rf-widgets (its feature 'pickers')",
+                            _ => "a date-picker and a time-picker of rf-widgets side by side",
+                        };
+                        self.frame.warn(format!("<input type=\"{t}\"> is a text field here (the value in ISO form is checked by rf-app-kit's form validation); for a picker use {with}"));
+                    }
+                    Ok(())
+                }
+                "submit" | "reset" | "button" | "image" => Err(format!("<input type=\"{v}\"> is not in the HTML preset; write <button type=\"{v}\">...</button> instead")),
+                other => Err(format!("<input type=\"{other}\"> is not an input type; use text, password, email, url, tel, search, number, date, time, color, file, hidden, checkbox, radio or range")),
+            }),
+            // a text field's value is its text (a widget's `value` is its
+            // own; a checkbox keeps it as text, for the form's data)
+            ("input" | "textarea", "value") if !widget => set(self, "text", Value::from(v)),
+            ("input", "list") => {
+                if widget {
+                    // the options come from the datalist when the page is built
+                    if let Some(h) = self.html.as_mut() {
+                        h.lists.push((node, v.clone()));
+                    }
+                } else {
+                    self.frame.warn("<input list> shows no suggestions without rf-widgets: register the widgets, then it is a combo-box".into());
+                }
+                set(self, "list", Value::from(v))
+            }
+            ("input" | "textarea", "maxlength" | "minlength") if widget => Some(Ok(())),
+            ("input" | "textarea", "maxlength") => set(self, "max-length", Value::from(v)),
+            ("input" | "textarea", "minlength") => set(self, "min-length", Value::from(v)),
+            ("input" | "textarea", "readonly") if !self.is_type(node, atoms::INPUT) => {
+                self.frame.warn(format!("readonly on a widget (<{tag}>) is not supported; use disabled"));
+                Some(Ok(()))
+            }
+            // a meter is a progress bar from min to max
+            ("meter", "min" | "low" | "high" | "optimum") => {
+                if name == "min" {
+                    // (value and max are made relative to min in `html_built`)
+                    if let Some(h) = self.html.as_mut() {
+                        h.meter_min.push((node, v.trim().parse().unwrap_or(0.0)));
+                    }
+                }
+                Some(Ok(()))
+            }
+            ("select", "multiple") => {
+                self.frame.warn("<select multiple> chooses one option here: the select widget of rf-widgets holds one value; use checkboxes or a list".into());
+                Some(Ok(()))
+            }
+            (_, "tabindex") => {
+                let n: i64 = v.trim().parse().unwrap_or(0);
+                if n > 0 {
+                    self.frame.warn(format!("tabindex=\"{n}\": a positive tabindex is taken as 0; Tab goes in the order of the tree (move the element instead)"));
+                }
+                set(self, "focusable", Value::Bool(n >= 0))
+            }
+            (_, "autofocus") => {
+                if let Some(h) = self.html.as_mut() {
+                    h.autofocus = Some(node);
+                }
+                Some(Ok(()))
+            }
+            (_, "role") => match map_role(v.trim()) {
+                Some(r) => set(self, "role", Value::from(r)),
+                None => {
+                    self.frame.warn(format!("role=\"{v}\" is not a role the engine knows; the role comes from the element (see the 'role' property for the list)"));
+                    Some(Ok(()))
+                }
+            },
+            // a tooltip (rf-widgets shows `title` like `tooltip`)
+            (_, "title") if !has(self, "title") => {
+                let r = self.ctx.set(node, "title", v.as_str());
+                if self.ctx.registry().find(self.ctx.intern("tooltip")).is_some() && self.ctx.get_set(node, atoms::ON_HOVER).is_none() {
+                    let _ = self.ctx.set(node, atoms::ON_HOVER, TIP);
+                }
+                Some(r.map_err(|e| e.to_string()))
+            }
+            (_, "hidden") if !has(self, "hidden") => Some(self.ctx.set(node, "hidden", if flag { "" } else { v.as_str() }).map_err(|e| e.to_string())),
+            _ => None,
+        }
+    }
+
+    /// After an HTML element and its children were made: what needs both
+    /// (a select's chosen option, a picture's source, a meter's range, an
+    /// inline svg's picture, a video's poster).
+    pub(crate) fn html_built(&mut self, doc: &Arc<Document>, i: usize, node: NodeId) {
+        let NodeKind::Element { tag, attrs } = &doc.nodes[i].kind else { return };
+        let attr = |name: &str| attrs.iter().find(|a| a.name == name).and_then(|a| match &a.value {
+            AttrValue::String(s) => Some(s.as_str()),
+            AttrValue::Flag => Some(""),
+            AttrValue::Binding(_) => None,
+        });
+        match tag.as_str() {
+            "select" => self.html_select(doc, i, node),
+            "picture" => self.html_picture(node),
+            // a progress bar without a value: the progress is not known
+            "progress" if attr("value").is_none() => {
+                let _ = self.ctx.set(node, "indeterminate", true);
+            }
+            "meter" => {
+                let min = self.html.as_mut().and_then(|h| h.meter_min.iter().position(|m| m.0 == node).map(|k| h.meter_min.swap_remove(k).1)).unwrap_or(0.0);
+                let num = |s: Option<&str>, d: f64| s.and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(d);
+                let (value, max) = (num(attr("value"), 0.0), num(attr("max"), 1.0));
+                let _ = self.ctx.set(node, "max", (max - min).max(0.0));
+                let _ = self.ctx.set(node, "value", (value - min).clamp(0.0, (max - min).max(0.0)));
+            }
+            "input" if self.is_type(node, atoms::INPUT) => {
+                // the pattern of the type (email, url ...) when none is written
+                let t = attr("type").unwrap_or("text").to_ascii_lowercase();
+                if attr("pattern").is_none()
+                    && let Some(p) = text_type(&t).filter(|p| !p.is_empty())
+                {
+                    let _ = self.ctx.set(node, "pattern", p);
+                }
+            }
+            "video" | "audio" => {
+                let what = if tag == "video" { "<video> is a placeholder: video is not played yet; it shows the poster. Play video in the app (a native widget or a render target) and show it in a canvas" } else { "<audio> is not played yet: play sound from the app with rf-audio" };
+                self.frame.warn(what.into());
+                if let Some(poster) = attr("poster").filter(|p| !p.is_empty())
+                    && let Ok(img) = self.ctx.create("img")
+                {
+                    let _ = self.ctx.set(img, atoms::SRC, poster);
+                    let _ = self.set_style(img, "width: 100%; height: 100%; object-fit: contain");
+                    let _ = self.ctx.append_child(node, img);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// An `svg` element written with SVG markup inside (`<svg viewBox=..>
+    /// <path d=../></svg>`, with or without the HTML preset): the markup
+    /// is its picture, registered as a vector image. The children are not
+    /// made as nodes.
+    pub(crate) fn inline_svg(&mut self, doc: &Arc<Document>, i: usize, node: NodeId, errors: &mut Vec<Diagnostic>) {
+        let source = svg_source(doc, i);
+        let name = format!("inline-svg:{:x}", node.0);
+        match self.add_svg(&name, &source) {
+            Ok(()) => {
+                let _ = self.ctx.set(node, atoms::SRC, name.as_str());
+            }
+            Err(e) => errors.push(Diagnostic { pos: doc.nodes[i].pos, message: format!("<svg>: the SVG inside does not parse: {e:?}") }),
+        }
+    }
+
+    /// An attribute of an inline `<svg>` that the node does not take
+    /// (`viewBox`, `fill`, `xmlns` ...): it is part of the picture.
+    pub(crate) fn is_svg_own_attr(&self, node: NodeId, a: &Attr) -> bool {
+        let name = self.ctx.intern(&a.name);
+        self.ctx.type_info(node).is_some_and(|t| t.property(name).is_none()) && !self.ctx.is_free_attribute(name)
+    }
+
+    /// After the options of a `select` were made: the select's value is
+    /// that of its first option with `selected`.
+    fn html_select(&mut self, doc: &Arc<Document>, i: usize, select: NodeId) {
+        let attr = |c: usize, name: &str| match &doc.nodes[c].kind {
+            NodeKind::Element { tag, attrs } if tag == "option" => attrs.iter().find(|a| a.name == name).map(|a| a.value.clone()),
+            _ => None,
+        };
+        let Some(c) = doc.nodes[i].children.iter().copied().find(|&c| attr(c, "selected").is_some()) else { return };
+        let value = match attr(c, "value") {
+            Some(AttrValue::String(v)) => v,
+            _ => doc.nodes[c].children.iter().filter_map(|&t| match &doc.nodes[t].kind {
+                NodeKind::Text(t) => Some(t.trim()),
+                _ => None,
+            }).collect::<Vec<_>>().join(" "),
+        };
+        let _ = self.ctx.set(select, "value", value);
+    }
+
+    /// A picture's img gets the first URL of the first source whose type
+    /// the decoders read (any source without a type counts), else keeps its own.
+    fn html_picture(&mut self, picture: NodeId) {
+        let kids = self.ctx.node(picture).map(|n| n.children.clone()).unwrap_or_default();
+        let source = self.ctx.registry().find(self.ctx.intern("source"));
+        let text = |ui: &Ui, n: NodeId, p: &str| ui.ctx.get_set(n, ui.ctx.intern(p)).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let Some(img) = kids.iter().copied().find(|&k| self.is_type(k, atoms::IMAGE)) else { return };
+        for &s in kids.iter().filter(|&&k| self.ctx.node(k).map(|n| n.ty) == source) {
+            let ty = text(self, s, "type");
+            if !ty.is_empty() && !IMAGE_TYPES.contains(&ty.to_ascii_lowercase().as_str()) {
+                continue;
+            }
+            let set = text(self, s, "srcset");
+            let url = set.split(',').next().and_then(|c| c.split_whitespace().next()).map(str::to_string).filter(|u| !u.is_empty()).unwrap_or_else(|| text(self, s, "src"));
+            if !url.is_empty() {
+                let _ = self.ctx.set(img, atoms::SRC, url.as_str());
+                return;
+            }
+        }
+    }
+
+    /// After a page was built: the combo-boxes of `<input list>` get the
+    /// options of their datalist.
+    pub(crate) fn html_page_built(&mut self) {
+        let Some(lists) = self.html.as_mut().map(|h| std::mem::take(&mut h.lists)) else { return };
+        for (combo, id) in lists {
+            let Some(list) = self.ctx.find_by_id(&id) else {
+                self.frame.warn(format!("<input list=\"{id}\">: there is no <datalist id=\"{id}\">"));
+                continue;
+            };
+            let options = self.ctx.node(list).map(|n| n.children.clone()).unwrap_or_default();
+            for o in options {
+                let Ok(copy) = self.ctx.create("option") else { continue };
+                for p in [atoms::TEXT, self.ctx.intern("value")] {
+                    if let Some(v) = self.ctx.get_set(o, p).cloned() {
+                        let _ = self.ctx.set(copy, p, v);
+                    }
+                }
+                // (an option written with a value only shows the value)
+                if self.ctx.get_set(copy, atoms::TEXT).is_none()
+                    && let Some(v) = self.ctx.get_set(o, self.ctx.intern("value")).cloned()
+                {
+                    let _ = self.ctx.set(copy, atoms::TEXT, v);
+                }
+                let _ = self.ctx.append_child(combo, copy);
+            }
+        }
+    }
+}
+
+/// The SVG text of the inline `<svg>` element `i`, written back from the
+/// markup (with the SVG namespace when it has none).
+fn svg_source(doc: &Document, i: usize) -> String {
+    fn esc(s: &str, out: &mut String) {
+        for c in s.chars() {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '"' => out.push_str("&quot;"),
+                c => out.push(c),
+            }
+        }
+    }
+    fn write(doc: &Document, i: usize, top: bool, out: &mut String) {
+        match &doc.nodes[i].kind {
+            NodeKind::Text(t) => esc(t, out),
+            NodeKind::Element { tag, attrs } => {
+                out.push('<');
+                out.push_str(tag);
+                if top && !attrs.iter().any(|a| a.name == "xmlns") {
+                    out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
+                }
+                for a in attrs {
+                    // (renderfi's own attributes are not part of the picture)
+                    if top && (matches!(a.name.as_str(), "id" | "class" | "style") || a.name.starts_with("on-")) {
+                        continue;
+                    }
+                    let v = match &a.value {
+                        AttrValue::String(s) => s.as_str(),
+                        AttrValue::Flag => "",
+                        AttrValue::Binding(_) => continue,
+                    };
+                    out.push(' ');
+                    out.push_str(&a.name);
+                    out.push_str("=\"");
+                    esc(v, out);
+                    out.push('"');
+                }
+                out.push('>');
+                for &c in &doc.nodes[i].children {
+                    write(doc, c, false, out);
+                }
+                out.push_str("</");
+                out.push_str(tag);
+                out.push('>');
+            }
+        }
+    }
+    let mut out = String::new();
+    write(doc, i, true, &mut out);
+    out
+}

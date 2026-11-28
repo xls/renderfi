@@ -262,13 +262,15 @@ impl Dialogs {
     }
 
     /// Answers of the dialogs and notifications.
-    pub fn events(&mut self, ui: &mut Ui, doc: &mut Doc, loader: &mut Loader, profiler: &mut rf_profiler::Profiler) {
+    pub fn events(&mut self, ui: &mut Ui, doc: &mut Doc, loader: &mut Loader) {
         use rf_services::Event;
+        // (the profiler is an add-in of the UI: `rf_app::tools`)
         if let Some(p) = &mut self.profiler {
-            p.ask(profiler, &mut self.services);
+            rf_app::tools::with_profiler(ui, |tool, _| p.ask(&mut tool.tool, &mut self.services));
         }
         for e in self.services.take_events() {
-            if self.profiler.as_mut().is_some_and(|p| p.answer(profiler, ui, &e)) {
+            let profilers = self.profiler.as_mut().and_then(|p| rf_app::tools::with_profiler(ui, |tool, ui| p.answer(&mut tool.tool, ui, &e)));
+            if profilers == Some(true) {
                 continue;
             }
             match e {

@@ -1,0 +1,8 @@
+/* The skins set their variables for :root and .dark, and for .light. A
+   box with one of the classes gets that side's variables, so it needs
+   its own background and text colour from them. */
+.s-schemes .top { align-items: flex-start }
+.s-schemes .side { flex-direction: column; gap: 8; width: 280; padding: 14; border-radius: 8;
+                   border-width: 1; border-color: var(--line); background-color: var(--bg); color: var(--fg) }
+.s-schemes .title { font-weight: bold }
+.s-schemes .code { height: 70 }

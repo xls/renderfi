@@ -1,0 +1,5 @@
+/* checkbox and toggle. Their parts: check-box and .check-mark, or
+   toggle-track and toggle-knob, and check-label. The skin styles them;
+   a wrong value shows with :user-invalid. */
+.w-check checkbox:user-invalid check-box { border-color: var(--danger, #e5534b) }
+.w-check checkbox:user-invalid check-label { color: var(--danger, #e5534b) }

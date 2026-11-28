@@ -27,7 +27,7 @@ widgets = ["dep:rf-widgets"]
 code-editor = ["widgets", "rf-widgets/code-editor"]
 # Language servers for the code editor (rf-lsp).
 lsp = ["code-editor", "dep:rf-lsp"]
-# The profiler and the inspector (RF_APP_PROFILER_BIT).
+# The developer tools (rfInstallTools): the profiler, the inspector, the layout editor, the inspection protocol.
 tools = ["rf-app/tools"]
 accessibility = ["renderfi/accessibility", "rf-app/accessibility"]
 # The features of renderfi, under the same names.

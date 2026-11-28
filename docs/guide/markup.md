@@ -72,7 +72,7 @@ Every type has the properties of `box` (below). Types are matched by their exact
 ### text and rich text
 
 `text` shows its `text` property. Content in the tag is the same thing.
-Inside, `<span>`, `<b>`, `<i>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight`, `font-style`, `font-family` and `letter-spacing` (pixels added after each character). Pieces do not nest: for bold italic use one `<span>` with both properties. A bold or italic face comes from the family when it has one (see [Fonts, emoji and other scripts](css.md#fonts-emoji-and-other-scripts)), else it is made from the regular face.
+Inside, `<span>`, `<b>`, `<i>` and `<code>` are pieces of rich text (with the HTML preset also `<strong>`, `<em>`, `<a>` and the rest). A piece can have its own `color`, `font-size`, `font-weight`, `font-style`, `font-family` and `letter-spacing` (pixels added after each character). Pieces nest: `<b>bold <i>bold italic</i></b>`; a piece inside another inherits its look, as on the web. A bold or italic face comes from the family when it has one (see [Fonts, emoji and other scripts](css.md#fonts-emoji-and-other-scripts)), else it is made from the regular face.
 
 ```html
 <text style="font-size: 14">Plain, <b>bold</b>, <i>italic</i>, <code>mono</code>, <span style="color: #ffa040">orange</span>
@@ -85,7 +85,9 @@ Emoji and text in any script can go straight into the markup. With only the buil
 <text>Done 🎉 Three files saved, one skipped ⚠️. 日本語, 한국어, Ελληνικά.</text>
 ```
 
-Any other child of a `text` flows in the text like a word (HTML `inline-block`). It can be a box, an `svg`, an `image` or a widget.
+Any other child of a `text` flows in the text like a word (HTML `inline-block`). It can be a box, an `svg`, an `image` or a widget. A box can also be inside a piece (`<span>`): it flows where it stands.
+
+A `text` inside a `text` with `display: inline` is a piece of the outer text, like a span: its text, its pieces and its boxes flow in the outer lines and break across them. With any other `display` it is a box in the line. A piece with an `on-click` (or another handler) takes the pointer: a click on any of its letters, on any line, is a click on it, and it can take the focus. This is how a link that breaks across lines stays one link.
 A line breaks next to it only where the text can break. `vertical-align` (`baseline`, `middle`, `top`, `bottom`) says where it sits on the line.
 
 ```html
@@ -111,7 +113,8 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 - Clicking or tabbing to an input starts editing with all text selected.
 - To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`. This is fine while the user is typing in it: the caret moves back inside the new text.
 - `password` shows every character as a dot (•). The `text` is unchanged. `ui.selected_text()` gives nothing for it, so a password is never copied, and screen readers hear dots. Ctrl+Left/Right go to the ends, and input methods are off. The `password-field` widget adds a show/hide button.
-- Validation rules, checked inside a `form` by `rf-app-kit` ([App kit](app-kit.md#form-validation)): `required` (not empty), `min-length` and `max-length` (characters; `max-length` does not stop typing), `pattern` (the whole text matches a small regex subset), `min` and `max` (the text is a number in this range, written as text, like `min="0.5"`), and `validate` (validators the app registered, by name).
+- `readonly`: the user can select and copy the text but not change it (typing, pasting, cutting and undo do nothing). Code can still set it.
+- Validation rules, checked inside a `form` by `rf-app-kit` ([App kit](app-kit.md#form-validation)): `required` (not empty), `min-length` and `max-length` (characters; `max-length` does not stop typing), `pattern` (the whole text matches a small regex subset), `min` and `max` (the text is a number in this range, written as text, like `min="0.5"`), `step` (the number is `min`, or 0, plus a whole number of steps), and `validate` (validators the app registered, by name).
 
 ```html
 <input id="zip" required pattern="\d{5}" min-length="5" max-length="5" style="height: 24"/>
@@ -184,7 +187,7 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 </box>
 ```
 
-- `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md). `icon` is for stylesheets: it shows another picture in place of `src` (a registered name, `url(file.svg)`, or inline SVG in quotes). Skins replace the icons of widgets with it: see [skinning](skinning.md#icons).
+- `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). SVG markup written inside the element is its picture too: `<svg viewBox="0 0 24 24" style="width: 24"><path d="M4 12h16"/></svg>`. The attributes the node does not know (`viewBox`, `fill`, `stroke` ...) belong to the picture; `id`, `class`, `style`, `width`, `height` and handlers belong to the node. The elements inside are not nodes. `currentColor` is the node's `color`. See [drawing](drawing.md). `icon` is for stylesheets: it shows another picture in place of `src` (a registered name, `url(file.svg)`, or inline SVG in quotes). Skins replace the icons of widgets with it: see [skinning](skinning.md#icons).
 - `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`. Animated files (GIF, APNG, WebP) play while the node is on screen; `playing="false"` pauses them (see [Animated images](drawing.md#animated-images)).
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
 - When the app has [asset files](assets.md) and `src` of an `svg` or `image` is not a registered name, it is a file: `src="icons/save.svg"`, `src="images/logo.png"`, or a URL. The file loads without blocking the frame. Meanwhile the node matches `:loading` and shows `placeholder` (a registered name) if it has one. `on-load` and `on-error` name the actions sent when the file arrives or fails.
@@ -231,6 +234,7 @@ Every CSS property is also an attribute, and the other way round. These are the 
 - An unknown name inside `style` is reported as `unknown attribute 'style'`. Look at the names inside it.
 - `class` is a list of names for CSS rules. `id` finds nodes with `ui.find("id")`.
 - `dir="rtl"` makes the node and everything below it right to left (`dir="ltr"` turns a part back). On the root it mirrors the whole UI: see [right-to-left languages](themes-and-languages.md#right-to-left-languages).
+- `data-*` and `aria-*` attributes are free: every node keeps them as text, though no type declares them. Read them with `ui.get(node, "data-id")`, match them in CSS (`[data-state="open"]`, `[aria-expanded="true"]`) and show them with `content: attr(data-label)`. They change no layout and no paint. (The HTML preset also maps the `aria-*` it knows onto the accessibility properties below.)
 
 The list of properties is in [CSS](css.md#properties). `docs/api.json` has the same list as data (also from C: `rfGetSchemaJson`).
 

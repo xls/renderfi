@@ -165,7 +165,7 @@ impl Demo {
         }
         self.profiler.frame(ui);
         // the app's frame, with the viewer over it while it is open (what
-        // rf_app::Renderer::draw_profiled does in a window)
+        // rf_app::Renderer::draw does in a window with the tools installed)
         let (list, fonts) = ui.prepare_frame(W, H);
         match (&mut self.gpu, self.profiler.overlay()) {
             (Some(gpu), Some(rf_profiler::OverlayFrame { ui: viewer, mut lane })) => {

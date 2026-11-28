@@ -61,6 +61,7 @@ template <> inline RfWindowState init<RfWindowState>() { RfWindowState v{}; v.sT
 template <> inline RfAppEvent init<RfAppEvent>() { RfAppEvent v{}; v.sType = RF_STRUCTURE_TYPE_APP_EVENT; return v; }
 template <> inline RfFileDialogInfo init<RfFileDialogInfo>() { RfFileDialogInfo v{}; v.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO; return v; }
 template <> inline RfPropertyEvent init<RfPropertyEvent>() { RfPropertyEvent v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; return v; }
+template <> inline RfToolsInfo init<RfToolsInfo>() { RfToolsInfo v{}; v.sType = RF_STRUCTURE_TYPE_TOOLS_INFO; return v; }
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
 template <> inline RfCodeMarker init<RfCodeMarker>() { RfCodeMarker v{}; v.sType = RF_STRUCTURE_TYPE_CODE_MARKER; return v; }
 template <> inline RfCodeEvent init<RfCodeEvent>() { RfCodeEvent v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EVENT; return v; }
@@ -1353,6 +1354,29 @@ struct PropertyEvent {
     operator RfPropertyEvent() const { return c(); }
 };
 
+/// Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only.
+/// The C++ form of RfToolsInfo: `c()` gives the C struct.
+struct ToolsInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TOOLS_INFO;
+    const void* pNext = nullptr;
+    /// The tools. 0: all of them.
+    RfToolFlags flags{};
+    RfInspectProtocol protocol{};
+    /// The name tools show for the app (rf-inspect list). Empty: the program's file name.
+    std::string_view appName{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfToolsInfo c() const {
+        RfToolsInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.flags = flags;
+        v.protocol = protocol;
+        v.appName = appName.data(); v.appNameLength = appName.size();
+        return v;
+    }
+    operator RfToolsInfo() const { return c(); }
+};
+
 /// A problem in the text: a squiggly line with a message on hover.
 /// The C++ form of RfCodeDiagnostic: `c()` gives the C struct.
 struct CodeDiagnostic {
@@ -2009,6 +2033,8 @@ public:
     RfResult showToast(std::string_view text, RfToastKind kind, uint32_t timeoutMs, std::string_view actionLabel, std::string_view actionName, RfNode* pToast = nullptr) { return check(ctx_, rfShowToast(ctx_, text.data(), text.size(), kind, timeoutMs, actionLabel.data(), actionLabel.size(), actionName.data(), actionName.size(), pToast), "rfShowToast"); }
     /// Close a toast now.
     RfResult dismissToast(RfNode toast) { return check(ctx_, rfDismissToast(ctx_, toast), "rfDismissToast"); }
+    /// Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
+    RfResult installTools(const RfToolsInfo* pInfo = nullptr) { return check(ctx_, rfInstallTools(ctx_, pInfo), "rfInstallTools"); }
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
     RfResult codeEditorRegister() { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
     /// Give a code editor a new text (undo, folds and diagnostics start over).
@@ -2352,9 +2378,9 @@ public:
     uint64_t openUrl(std::string_view url) { uint64_t pRequest{}; check(nullptr, rfOpenUrl(h_, url.data(), url.size(), &pRequest), "rfOpenUrl"); return pRequest; }
     /// Take the next app or window event, or RF_EMPTY.
     RfAppEvent nextEvent() { RfAppEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_APP_EVENT; check(nullptr, rfNextAppEvent(h_, &pEvent), "rfNextAppEvent"); return pEvent; }
-    /// Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the profiler wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.
+    /// Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.
     RfResult run(RfFrameFn frame, void* userData) { return check(nullptr, rfRun(h_, frame, userData), "rfRun"); }
-    /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the profiler), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).
+    /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).
     RfResult pollEvents(uint64_t timeoutNs) { return check(nullptr, rfPollEvents(h_, timeoutNs), "rfPollEvents"); }
     /// Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).
     RfResult wake() { return check(nullptr, rfWakeApp(h_), "rfWakeApp"); }

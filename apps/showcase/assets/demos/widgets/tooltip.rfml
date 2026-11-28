@@ -1,0 +1,16 @@
+<box class="demo w-tooltip">
+  <text class="hint">Rest the pointer on a widget: after --tooltip-delay its tooltip shows. Any widget takes the tooltip attribute.</text>
+  <box class="widget-states">
+    <box class="widget-state"><text class="label">A button</text><button class="try" tooltip="Saves the scene (Ctrl+S)"><text>Save</text></button></box>
+    <box class="widget-state"><text class="label">A checkbox</text><checkbox tooltip="Shadows cost time on every frame">Shadows</checkbox></box>
+    <box class="widget-state"><text class="label">A slider</text><slider value="0.4" tooltip="How rough the surface is"/></box>
+    <box class="widget-state"><text class="label">A disabled button</text><button disabled tooltip="Nothing to export yet"><text>Export</text></button></box>
+  </box>
+  <box class="widget-card fast">
+    <text class="label">In this card the delay is 100 ms and the tooltips are yellow (see the CSS tab)</text>
+    <box class="row">
+      <button tooltip="Fast"><text>Fast</text></button>
+      <button tooltip="Faster"><text>Faster</text></button>
+    </box>
+  </box>
+</box>

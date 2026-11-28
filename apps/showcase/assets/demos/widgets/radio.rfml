@@ -1,0 +1,57 @@
+<box class="demo w-radio">
+  <text class="hint">One choice of a few. The arrow keys move the choice; the group's value is the chosen one's value.</text>
+  <box class="widget-card">
+    <text class="label">radio-group and radio</text>
+    <box class="widget-states">
+      <box class="widget-state">
+        <text class="label">Normal</text>
+        <radio-group value="solid">
+          <radio class="try" value="wire">Wireframe</radio>
+          <radio value="solid">Solid</radio>
+          <radio value="rendered" disabled>Rendered (disabled)</radio>
+        </radio-group>
+      </box>
+      <box class="widget-state">
+        <text class="label">In a row</text>
+        <radio-group class="across" value="m">
+          <radio value="s">S</radio>
+          <radio value="m">M</radio>
+          <radio value="l">L</radio>
+        </radio-group>
+      </box>
+      <box class="widget-state">
+        <text class="label">Disabled group</text>
+        <radio-group value="a" disabled>
+          <radio value="a">Auto</radio>
+          <radio value="b">Manual</radio>
+        </radio-group>
+      </box>
+      <box class="widget-state">
+        <text class="label">Invalid (required, none chosen)</text>
+        <radio-group required validity="user-invalid">
+          <radio value="card">Card</radio>
+          <radio value="bank">Bank</radio>
+        </radio-group>
+      </box>
+    </box>
+  </box>
+  <box class="widget-card">
+    <text class="label">segmented and segment: the thumb slides to the chosen one</text>
+    <box class="row">
+      <segmented value="grid">
+        <segment value="list"><text>List</text></segment>
+        <segment value="grid"><text>Grid</text></segment>
+        <segment value="cols"><text>Columns</text></segment>
+      </segmented>
+      <segmented value="b">
+        <segment value="a" tooltip="Search"><svg src="rf-search"/></segment>
+        <segment value="b" tooltip="Files"><svg src="rf-folder"/></segment>
+        <segment value="c" tooltip="Pictures"><svg src="rf-image"/></segment>
+      </segmented>
+      <segmented value="day" disabled>
+        <segment value="day"><text>Day</text></segment>
+        <segment value="week"><text>Week</text></segment>
+      </segmented>
+    </box>
+  </box>
+</box>

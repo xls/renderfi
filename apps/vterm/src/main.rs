@@ -140,13 +140,13 @@ fn main() {
     let send = |bytes: &[u8]| {
         writer.send(bytes);
     };
-    // the developer tools: Ctrl+Shift+P shows the profiler; in debug mode
-    // (RF_MODE=debug) Ctrl+Shift+C picks an element for the inspector and
-    // `rf-inspect` can look into the terminal
-    let mut tools = rf_app::ToolHost::new(&mut ui).expect("tools");
-    // a release build can be inspected only when started with --inspect
-    tools.allow_inspection(std::env::args().any(|a| a == "--inspect"));
-    tools.set_app_name("vterm");
+    // the developer tools: Ctrl+Shift+P shows the profiler, Ctrl+Shift+I
+    // the inspector, and `rf-inspect` can look into the terminal (a
+    // release build only when started with --inspect)
+    let inspect = std::env::args().any(|a| a == "--inspect");
+    let protocol = if inspect { rf_app::tools::Protocol::LocalOnlyInRelease } else { rf_app::tools::Protocol::LocalOnly };
+    rf_app::tools::install_with(&mut ui, rf_app::tools::Tools { protocol, ..Default::default() });
+    rf_app::tools::set_app_name(&mut ui, "vterm");
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
     // the render thread and the present mode, as the environment asks
@@ -169,20 +169,14 @@ fn main() {
         let timeout = if pending {
             Some(Duration::ZERO)
         } else {
-            [clock.timeout(), blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), tools.timeout(&ui)]
+            [clock.timeout(), blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now))]
                 .into_iter()
                 .flatten()
                 .min()
         };
-        // (input sent by tools such as rf-inspect comes with the events)
-        for event in tools.events(&window, platform.wait_events(timeout)) {
+        for event in platform.wait_events(timeout) {
             if clock.event(window.id(), &event) {
-                continue; // the display's frame events
-            }
-            if tools.event(&mut ui, &event) {
-                // (a tool's own window never makes the terminal draw)
-                force |= event.window() == window.id();
-                continue;
+                continue; // the display's frame events, and the tools' events
             }
             // any input shows the cursor again
             let input = matches!(event, pf::Event::Key { pressed: true, .. } | pf::Event::Text { .. });
@@ -330,8 +324,6 @@ fn main() {
         }
         vt.view.set_blink(blink_on || !blinking);
 
-        // (the profiler's own window draws by itself)
-        force |= tools.frame(&mut platform, &renderer, &mut ui);
         // May the window draw now? While a frame is on its way to the
         // screen, the output is only fed (above); the display's next frame
         // event wakes the loop and one frame shows all of it.
@@ -359,7 +351,7 @@ fn main() {
         let layout = ui.stats();
         force = false;
         let t = Instant::now();
-        if let Err(e) = tools.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
+        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         clock.end(&mut window, &mut renderer, &ui, true);

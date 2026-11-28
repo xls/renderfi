@@ -151,6 +151,11 @@ impl Ui {
         self.is_type(node, atoms::INPUT)
     }
 
+    /// A field with `readonly` set: the user cannot change its text.
+    fn is_readonly(&self, node: NodeId) -> bool {
+        matches!(self.ctx.get_set(node, atoms::READONLY), Some(Value::Bool(true)))
+    }
+
     pub(crate) fn is_textarea(&self, node: NodeId) -> bool {
         self.is_type(node, atoms::TEXTAREA)
     }
@@ -555,6 +560,9 @@ impl Ui {
     /// The one way text changes: replace `from..to` with `insert`, record it
     /// for undo, put the caret after it.
     pub(crate) fn replace(&mut self, e: EditState, (from, to): (usize, usize), insert: &RichText, kind: Kind) -> Vec<Action> {
+        if self.is_readonly(e.node) {
+            return Vec::new();
+        }
         let f = self.field(e.node);
         let removed = f.doc.slice_rich(from, to);
         let version = f.version;
@@ -622,7 +630,7 @@ impl Ui {
 
     /// Undo (Ctrl+Z) or redo: take back the last step, or do it again.
     pub(crate) fn undo(&mut self, redo: bool) -> Vec<Action> {
-        let Some(e) = self.edit_state() else { return Vec::new() };
+        let Some(e) = self.edit_state().filter(|e| !self.is_readonly(e.node)) else { return Vec::new() };
         let version = self.field(e.node).version;
         let Some(h) = self.input.history.get_mut(&e.node).filter(|h| h.version == version) else { return Vec::new() };
         let Some(s) = (if redo { h.redo.pop() } else { h.undo.pop() }) else { return Vec::new() };

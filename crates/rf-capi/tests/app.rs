@@ -375,3 +375,37 @@ fn the_windowed_c_example_runs_headless() {
     assert!(run.status.success(), "window.c failed:\n{stdout}{}", String::from_utf8_lossy(&run.stderr));
     assert!(stdout.contains("window open"), "{stdout}");
 }
+
+/// rfInstallTools: one call, and the run loop (rfPollEvents and
+/// rfRenderWindow) gives the tools their keys and draws them.
+#[cfg(feature = "tools")]
+#[test]
+fn installed_tools_work_in_the_c_run_loop() {
+    unsafe {
+        let app = app();
+        let ctx = context(MARKUP);
+        let bad = RfToolsInfo { sType: RF_STRUCTURE_TYPE_APP_EVENT, pNext: std::ptr::null(), flags: 0, protocol: RF_INSPECT_PROTOCOL_OFF, appName: std::ptr::null(), appNameLength: 0 };
+        assert_eq!(rfInstallTools(ctx, &bad), RF_ERROR_INVALID_ARGUMENT);
+        let (name, n) = s("c-test");
+        let info = RfToolsInfo { sType: RF_STRUCTURE_TYPE_TOOLS_INFO, pNext: std::ptr::null(), flags: RF_TOOL_PROFILER_BIT, protocol: RF_INSPECT_PROTOCOL_OFF, appName: name, appNameLength: n };
+        assert_eq!(rfInstallTools(ctx, &info), RF_SUCCESS);
+        let mut win: RfWindow = std::ptr::null_mut();
+        assert_eq!(rfCreateWindow(app, &window_info(ctx, "Tools"), &mut win), RF_SUCCESS);
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(rfRenderWindow(win), RF_SUCCESS);
+        let (before, _, _) = test_last_frame(win).expect("a frame");
+        // Ctrl+Shift+P: the profiler over the window; the key is not the app's
+        let mods = pf::Modifiers { ctrl: true, shift: true, ..Default::default() };
+        test_inject(app, win, pf::Event::Key { window: pf::WindowId(0), key: pf::Key::Char('P'), pressed: true, repeat: false, mods });
+        for _ in 0..3 {
+            assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+            rfRenderWindow(win);
+        }
+        let (after, _, _) = test_last_frame(win).expect("a frame");
+        assert_ne!(before, after, "the profiler is drawn over the window");
+        assert!(actions(ctx).is_empty());
+        rfDestroyWindow(win);
+        rfDestroyContext(ctx);
+        rfDestroyApp(app);
+    }
+}

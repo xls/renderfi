@@ -1,0 +1,47 @@
+box.copies 220 105 1060x410 o1.00
+  box.copy 220 105 1060x410 o1.00
+    box.copy-in 220 105 1060x410 o1.00
+      box.demo w-buttons 220 105 1060x410 o1.00
+        text.hint 238 123 1024x15 o1.00
+        box.widget-states 238 152 1024x44 o1.00
+          box.widget-state 238 152 130x44 o1.00
+            text.label 238 152 130x14 o1.00
+            button. 238 174 130x22 o1.00
+              text. 288 178 29x15 o1.00
+          box.widget-state 386 152 166x44 o1.00
+            text.label 386 152 166x14 o1.00
+            button.primary try 386 174 166x22 o1.00
+              text. 444 178 51x15 o1.00
+          box.widget-state 570 152 130x44 o1.00
+            text.label 570 152 130x14 o1.00
+            button. 570 174 130x22 o0.40
+              text. 613 178 44x15 o1.00
+          box.widget-state 718 152 130x44 o1.00
+            text.label 718 152 130x14 o1.00
+            button. 718 174 130x22 o1.00
+              svg. 758 178 14x14 o1.00
+              text. 778 178 29x15 o1.00
+          box.widget-state 866 152 130x44 o1.00
+            text.label 866 152 130x14 o1.00
+            button.icon 866 174 30x22 o1.00
+              svg. 874 178 14x14 o1.00
+        box.widget-card 238 210 1024x70 o1.00
+          text.label 251 223 998x14 o1.00
+          toolbar. 251 245 998x22 o1.00
+            button. 251 245 43x22 o1.00
+              text. 258 248 29x15 o1.00
+            button. 294 245 58x22 o1.00
+              text. 301 248 44x15 o1.00
+            button. 352 245 50x22 o1.00
+              text. 359 248 36x15 o1.00
+            toolbar-overflow. 251 245 0x0 o1.00
+              svg. 251 245 0x0 o1.00
+        box.widget-card 238 294 1024x70 o1.00
+          text.label 251 307 998x14 o1.00
+          box.row 251 329 998x22 o1.00
+            button.danger 251 329 70x22 o1.00
+              text. 264 332 44x15 o1.00
+            button.pill 333 329 82x22 o1.00
+              text. 352 332 44x15 o1.00
+            button.link 427 329 98x22 o1.00
+              text. 440 332 72x15 o1.00

@@ -323,3 +323,44 @@ fn fields_added_later_are_found() {
     t.type_into("late", "x");
     assert_eq!(t.validity("late"), "valid");
 }
+
+// ---- an HTML page (the HTML preset) ---------------------------------------------
+
+const HTML_FORM: &str = r#"<link rel="preset" href="html">
+<form id="f" on-submit="signup" on-reset="cleared">
+  <label for="email">Email</label> <input id="email" name="email" type="email" required>
+  <input id="name" name="name" minlength="3" maxlength="8" value="Ada">
+  <input id="qty" name="qty" type="text" min="0" max="10" step="2" value="4">
+  <input id="terms" name="terms" type="checkbox" required>
+  <button id="go">Sign up</button>
+  <button id="clear" type="reset">Clear</button>
+</form>"#;
+
+#[test]
+fn an_html_form_is_validated_and_submits_its_data() {
+    let mut t = T::with(HTML_FORM);
+    assert_eq!(t.ui.get(t.node("name"), "min-length").unwrap(), Value::Int(3));
+    // a submit button of an HTML form: the form is checked first
+    let a = t.click("go");
+    assert!(!a.iter().any(|a| a.event == "submit"), "{a:?}");
+    assert_eq!(t.validity("email"), "user-invalid");
+    assert_eq!(t.forms.error(t.node("email")).map(|m| m.key.as_str()), Some("validation.required"));
+    t.type_into("email", "nope");
+    assert_eq!(t.forms.error(t.node("email")).map(|m| m.key.as_str()), Some("validation.pattern"), "type=email has a pattern");
+    t.type_into("email", "ada@example.org");
+    // step: 4 is 0 + 2 steps, 5 is not
+    t.type_into("qty", "5");
+    assert_eq!(t.forms.error(t.node("qty")).map(|m| m.key.as_str()), Some("validation.step"));
+    t.type_into("qty", "6");
+    let terms = t.node("terms");
+    rf_widgets::check::set_checked(&mut t.ui, terms, true).unwrap();
+    t.frame();
+    let a = t.click("go");
+    let s = a.iter().find(|a| a.event == "submit").unwrap_or_else(|| panic!("{a:?}"));
+    assert_eq!((&*s.name, s.payload.as_str()), ("signup", Some("email=ada%40example.org&name=Ada&qty=6&terms=on")));
+    // a reset button: the first values come back
+    let a = t.click("clear");
+    assert!(a.iter().any(|a| &*a.name == "cleared" && a.event == "reset"), "{a:?}");
+    assert_eq!(t.ui.get(t.node("qty"), "text").unwrap(), Value::from("4"));
+    assert_eq!(t.ui.get(t.node("email"), "text").unwrap(), Value::from(""));
+}
