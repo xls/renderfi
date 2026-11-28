@@ -427,8 +427,9 @@ impl Screen {
         }
         let [x, y, w, h] = cmd.src;
         let (x, y) = (x.min(iw), y.min(ih));
-        let w = if w == 0 || x + w > iw { iw - x } else { w };
-        let h = if h == 0 || y + h > ih { ih - y } else { h };
+        // (`w > iw - x`, not `x + w > iw`: the sum can be more than a u32 holds)
+        let w = if w == 0 || w > iw - x { iw - x } else { w };
+        let h = if h == 0 || h > ih - y { ih - y } else { h };
         if w == 0 || h == 0 {
             return Err("EINVAL:empty source rectangle");
         }

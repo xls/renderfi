@@ -208,8 +208,10 @@ pub struct Group {
 /// An embedded picture (`<image href="data:...">`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
-    /// The encoded file (PNG, JPEG, ...).
-    pub data: Vec<u8>,
+    /// The encoded file (PNG, JPEG, ...). The copies of one `<image>`
+    /// that `<use>` makes share it: compare with `Arc::ptr_eq` to decode
+    /// each file once.
+    pub data: std::sync::Arc<[u8]>,
     /// The image's box `[x, y, w, h]` in its user space.
     pub rect: [f32; 4],
     pub transform: [f32; 6],

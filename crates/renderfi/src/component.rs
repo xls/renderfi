@@ -1187,6 +1187,17 @@ impl Ui {
         actions.retain_mut(|a| {
             while let Some(name) = a.name.strip_prefix('@') {
                 let Some(host) = self.component_host(a.node) else { return true };
+                // a node of a sandboxed document: only a component inside
+                // the same document takes its `@name`. The container (the
+                // style host of the document's nodes) can be a component
+                // of the app; its actions are not the document's to send.
+                // The name stays as it is, and the document's filter drops it.
+                if self.sandbox.active()
+                    && let Some(doc) = self.document_of(a.node)
+                    && self.document_of(host) != Some(doc)
+                {
+                    return true;
+                }
                 let Some(inst) = self.components.instances.get(&host) else { return false };
                 let Some(&(_, prop)) = inst.def.actions.iter().find(|(n, _)| &**n == name) else {
                     return false;

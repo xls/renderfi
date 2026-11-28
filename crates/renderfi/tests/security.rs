@@ -377,7 +377,7 @@ fn the_documents_css_styles_only_the_document() {
     assert_eq!(bg(&ui, inner), 0xFFFF_0000);
     let w = warnings(&mut ui);
     assert!(w.contains(":host and ::part() are for components"), "{w}");
-    assert!(w.contains("[attr=value] selectors are off"), "{w}");
+    assert!(w.contains("selectors that test the value of an attribute are off"), "{w}");
 
     // the app's CSS reaches in only when the policy says so
     let open = DocumentPolicy { app_styles: true, ..DocumentPolicy::untrusted() };

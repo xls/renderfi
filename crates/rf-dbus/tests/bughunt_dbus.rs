@@ -12,7 +12,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// environment (`DBUS_SESSION_BUS_ADDRESS`) or from another process (the
 /// accessibility bus address).
 #[test]
-#[ignore = "bug: a bus address with % before a non-ASCII character panics"]
 fn an_address_with_a_percent_before_a_wide_character_does_not_panic() {
     let r = catch_unwind(|| parse_address("unix:path=/tmp/%a\u{e9}/bus"));
     assert!(r.is_ok(), "parse_address panicked");
@@ -37,7 +36,6 @@ fn other_odd_escapes_are_kept() {
 /// This test ENDS THE TEST PROCESS with "has overflowed its stack" when the
 /// bug is there. Run it alone.
 #[test]
-#[ignore = "bug: deeply nested variants overflow the stack (kills the process)"]
 fn deeply_nested_variants_are_refused() {
     let depth = 200_000;
     let mut body = Vec::with_capacity(depth * 3 + 8);

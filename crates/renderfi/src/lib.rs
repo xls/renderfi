@@ -72,6 +72,7 @@ pub use anchor::Anchor3d;
 pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use image_cache::ImageStats;
+pub use targets::MAX_TARGET_SIDE;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use hook::UiHook;
@@ -777,10 +778,14 @@ impl Ui {
 
     /// Register an SVG under `name`, for `<svg src="name"/>`.
     pub fn add_svg(&mut self, name: &str, source: &str) -> Result<(), rf_svg::Error> {
-        self.vectors.add(name, VectorImage::parse(source)?);
+        self.add_vector(name, VectorImage::parse(source)?);
+        Ok(())
+    }
+
+    pub(crate) fn add_vector(&mut self, name: &str, image: VectorImage) {
+        self.vectors.add(name, image);
         self.assets.registered += 1;
         self.frame.invalidate();
-        Ok(())
     }
 
     // ---- images -----------------------------------------------------------

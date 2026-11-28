@@ -436,6 +436,14 @@ fn aspect_ratio(s: &str) -> Option<f64> {
 /// keywords are checked against the allowed values.
 pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, Error> {
     let mismatch = || Error::TypeMismatch { expected: kind.name(), got: v.kind_name() };
+    // a value with brackets nested deeper than the limit is no value: the
+    // value parsers call themselves once per level. (Plain text is not parsed.)
+    if let Value::String(s) = v
+        && !matches!(kind, Kind::String)
+        && rf_util::text::nested_deeper_than(s, rf_util::text::MAX_NESTING)
+    {
+        return Err(mismatch());
+    }
     Ok(match (kind, v) {
         (_, Value::Null) => Value::Null,
         (Kind::Bool, Value::Bool(b)) => Value::Bool(*b),

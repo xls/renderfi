@@ -27,7 +27,14 @@ enum Item<'a> {
 struct Reader<'a> {
     src: &'a str,
     pos: usize,
+    /// How many elements are open around `pos`.
+    depth: usize,
 }
+
+/// How deep elements can be inside each other. The reader, the layout
+/// and the writers call themselves once per level, so MathML from
+/// outside must not choose the depth.
+pub const MAX_DEPTH: usize = 100;
 
 type Res<T> = Result<T, ParseError>;
 
@@ -126,8 +133,13 @@ impl<'a> Reader<'a> {
                 return Ok(Element { name, attrs, children: Vec::new() });
             }
             if rest.starts_with('>') {
+                if self.depth >= MAX_DEPTH {
+                    return self.fail("the elements are nested too deep");
+                }
                 self.pos += 1;
+                self.depth += 1;
                 let children = self.items(Some(name))?;
+                self.depth -= 1;
                 return Ok(Element { name, attrs, children });
             }
             let attr = self.name();
@@ -309,7 +321,7 @@ impl Element<'_> {
 /// Parse MathML: a `<math>` element, or the elements inside one.
 /// `display="block"` on `<math>` gives a tree in display style.
 pub fn parse(src: &str) -> Result<Node, ParseError> {
-    let mut reader = Reader { src, pos: 0 };
+    let mut reader = Reader { src, pos: 0, depth: 0 };
     let top = Element { name: "mrow", attrs: Vec::new(), children: reader.items(None)? };
     Ok(Node::row(top.nodes()))
 }

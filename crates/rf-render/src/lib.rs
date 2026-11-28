@@ -5,6 +5,9 @@
 //! (Vulkan / Metal / D3D12, later) will batch rects into instanced quads and
 //! glyphs into atlas draws.
 
+pub mod bsp;
+#[cfg(test)]
+mod bsp_tests;
 pub mod camera;
 pub mod color_glyph;
 pub mod damage;
@@ -404,9 +407,13 @@ pub enum Cmd {
     /// - `backface_hidden`: nothing inside is drawn while the plane shows
     ///   its back (CSS `backface-visibility: hidden`).
     /// - `animating`: as for `PushTransform`.
+    /// - `cut`: only a part of what is inside is drawn (see
+    ///   [`effect::Cut`]). It is for planes of one 3D space that cross:
+    ///   each plane is drawn in parts, from back to front
+    ///   ([`bsp::paint_order`]). `None` nearly always.
     ///
     /// Text inside a transform with perspective is gray and filtered.
-    PushTransform3d { matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool },
+    PushTransform3d { matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool, cut: Option<Box<effect::Cut>> },
     /// A box with a radius per corner, a gradient fill and a border per
     /// side (see [`StyledBox`]). Use [`DisplayList::styled_box`]: it makes
     /// the cheaper `Rect` and `Border` when the box needs no more.
@@ -462,6 +469,13 @@ impl Cmd {
             Cmd::PopClip | Cmd::PopTransform | Cmd::PopLayer => {}
         }
     }
+}
+
+/// The tiles of a row of tiles that can touch the room from `lo` to `hi`:
+/// the first one and the one after the last (tile 0 starts at `from`, the
+/// next one `step` further). Without `repeat`: tile 0 only.
+pub fn tile_range(repeat: bool, from: f32, step: f32, lo: f32, hi: f32) -> (i64, i64) {
+    if repeat { (((lo - from) / step).floor() as i64, ((hi - from) / step).ceil() as i64) } else { (0, 1) }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -595,30 +609,31 @@ impl DisplayList {
     /// they are). At most 4096 tiles are drawn.
     #[allow(clippy::too_many_arguments)]
     pub fn image_tiled(&mut self, area: Rect, tile: Rect, image: Arc<Image>, opacity: f32, repeat_x: bool, repeat_y: bool, scale: f32) {
-        if area.is_empty() || tile.is_empty() || opacity <= 0.0 {
+        self.image_tiled_spaced(area, tile, (tile.width, tile.height), image, opacity, repeat_x, repeat_y, scale);
+    }
+    /// [`DisplayList::image_tiled`] with room between the tiles (CSS
+    /// `background-repeat: space`): `step` is how far the next tile is
+    /// from a tile, across and down. A step that is the tile's size leaves
+    /// no room.
+    #[allow(clippy::too_many_arguments)]
+    pub fn image_tiled_spaced(&mut self, area: Rect, tile: Rect, step: (f32, f32), image: Arc<Image>, opacity: f32, repeat_x: bool, repeat_y: bool, scale: f32) {
+        if area.is_empty() || tile.is_empty() || opacity <= 0.0 || !(step.0 > 0.0 && step.1 > 0.0) {
             return;
         }
-        let range = |repeat: bool, from: f32, size: f32, lo: f32, hi: f32| {
-            if !repeat {
-                return (0i32, 1i32);
-            }
-            (((lo - from) / size).floor() as i32, ((hi - from) / size).ceil() as i32)
-        };
-        let (x0, x1) = range(repeat_x, tile.x, tile.width, area.x, area.x + area.width);
-        let (y0, y1) = range(repeat_y, tile.y, tile.height, area.y, area.y + area.height);
-        if x1 <= x0 || y1 <= y0 || (x1 - x0) as i64 * (y1 - y0) as i64 > 4096 {
+        let ((x0, x1), (y0, y1)) = (tile_range(repeat_x, tile.x, step.0, area.x, area.x + area.width), tile_range(repeat_y, tile.y, step.1, area.y, area.y + area.height));
+        if x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) > 4096 {
             return;
         }
         // one number per edge, so neighbours agree on where it is
-        let edge = |from: f32, size: f32, i: i32| {
-            let at = from + size * i as f32;
-            if scale > 0.0 { (at * scale).round() / scale } else { at }
-        };
+        let snap = |at: f32| if scale > 0.0 { (at * scale).round() / scale } else { at };
+        let edge = |from: f32, step: f32, i: i64| snap(from + step * i as f32);
+        // the far edge of tile `i`: the near edge of the next one when they touch
+        let far = |from: f32, step: f32, size: f32, i: i64| if step == size { edge(from, step, i + 1) } else { snap(from + step * i as f32 + size) };
         self.push_clip(area, 0.0);
         for y in y0..y1 {
             for x in x0..x1 {
-                let (left, top) = (edge(tile.x, tile.width, x), edge(tile.y, tile.height, y));
-                let r = Rect::new(left, top, edge(tile.x, tile.width, x + 1) - left, edge(tile.y, tile.height, y + 1) - top);
+                let (left, top) = (edge(tile.x, step.0, x), edge(tile.y, step.1, y));
+                let r = Rect::new(left, top, far(tile.x, step.0, tile.width, x) - left, far(tile.y, step.1, tile.height, y) - top);
                 self.image_with_opacity(r, image.clone(), opacity);
             }
         }
@@ -684,7 +699,7 @@ impl DisplayList {
     /// Open a 3D transform (see [`Cmd::PushTransform3d`]). Close it with
     /// `pop_transform`.
     pub fn push_transform3d(&mut self, matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool) {
-        self.cmds.push(Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating });
+        self.cmds.push(Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut: None });
     }
     /// Draw `list` here, moved by `offset`, without copying its commands
     /// (see [`Cmd::List`]).

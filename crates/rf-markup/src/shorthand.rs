@@ -372,7 +372,7 @@ fn background(value: &str) -> Option<[Option<String>; 8]> {
                 if image.replace(*tok).is_some() {
                     return None;
                 }
-            } else if matches!(low.as_str(), "repeat" | "no-repeat" | "repeat-x" | "repeat-y") {
+            } else if matches!(low.as_str(), "repeat" | "no-repeat" | "repeat-x" | "repeat-y" | "space" | "round") {
                 repeat.push(low);
             } else if matches!(low.as_str(), "border-box" | "padding-box" | "content-box" | "text") && boxes.len() < 2 {
                 boxes.push(low);

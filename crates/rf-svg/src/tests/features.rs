@@ -235,7 +235,7 @@ fn images_from_data_urls() {
     let n = nodes(r#"<svg><image x="1" y="2" width="3" height="4" preserveAspectRatio="xMinYMax slice" href="data:image/png;base64,iVBO Rw=="/></svg>"#);
     match &n[0] {
         Node::Image(i) => {
-            assert_eq!(i.data, vec![0x89, 0x50, 0x4e, 0x47]);
+            assert_eq!(&i.data[..], &[0x89, 0x50, 0x4e, 0x47]);
             assert_eq!(i.rect, [1.0, 2.0, 3.0, 4.0]);
             assert_eq!(i.align, Some((0.0, 1.0)));
             assert!(i.slice);

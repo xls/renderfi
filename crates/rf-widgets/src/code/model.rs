@@ -242,7 +242,7 @@ impl EditMap {
 
 /// Columns in UTF-16 code units of byte column `col` in `line`.
 pub fn utf16_col(line: &str, col: usize) -> usize {
-    let col = col.min(line.len());
+    let col = line.floor_char_boundary(col);
     // ASCII is one unit per byte: count only the rest
     line[..col].chars().map(char::len_utf16).sum()
 }
@@ -277,7 +277,7 @@ pub struct Mono {
 
 impl Metrics for Mono {
     fn x(&mut self, _line: usize, text: &str, col: usize) -> f32 {
-        text[..col.min(text.len())].chars().map(|c| if c == '\t' { 4.0 } else { 1.0 }).sum::<f32>() * self.advance
+        text[..text.floor_char_boundary(col)].chars().map(|c| if c == '\t' { 4.0 } else { 1.0 }).sum::<f32>() * self.advance
     }
 
     fn col(&mut self, _line: usize, text: &str, x: f32) -> usize {
@@ -416,15 +416,26 @@ impl Doc {
         self.buf.text()
     }
 
+    /// The text from `a` to `b` (byte offsets, fitted to the text: see [`Doc::fit`]).
     pub fn slice(&self, a: usize, b: usize) -> String {
-        self.buf.slice(a, b)
+        let a = self.fit(a);
+        self.buf.slice(a, self.fit(b).max(a))
     }
 
-    /// Line and column of a byte offset.
+    /// Line and column of a byte offset. An offset past the end is the
+    /// end; one inside a character is the start of that character.
     pub fn pos(&self, offset: usize) -> Pos {
         let offset = offset.min(self.len());
         let line = self.buf.paragraph_of(offset);
-        Pos::new(line, offset - self.line_start(line))
+        Pos::new(line, self.line(line).floor_char_boundary(offset - self.line_start(line)))
+    }
+
+    /// A byte offset from outside (the app, a language server, an answer
+    /// that comes late) as an offset of this text: not past the end and
+    /// not inside a character.
+    pub fn fit(&self, offset: usize) -> usize {
+        let p = self.pos(offset);
+        self.line_start(p.line) + p.col
     }
 
     /// The byte offset of a place (clamped to the line and the text).
@@ -610,7 +621,8 @@ impl Doc {
         // overlapping edits: keep the first of each overlap
         let mut kept: Vec<TextEdit> = Vec::with_capacity(edits.len());
         for e in edits {
-            let e = TextEdit { start: e.start.min(self.len()), end: e.end.min(self.len()).max(e.start.min(self.len())), text: normalize(&e.text).into_owned() };
+            let start = self.fit(e.start);
+            let e = TextEdit { start, end: self.fit(e.end).max(start), text: normalize(&e.text).into_owned() };
             if kept.last().is_none_or(|l| l.end <= e.start) {
                 kept.push(e);
             }
@@ -699,9 +711,8 @@ impl Doc {
     /// text. `primary` is the index of the main one in `sels` (usize::MAX:
     /// the last).
     pub fn set_sels(&mut self, sels: Vec<Sel>, primary: usize) {
-        let len = self.len();
         let primary = primary.min(sels.len().saturating_sub(1));
-        let mut v: Vec<(Sel, bool)> = sels.into_iter().enumerate().map(|(i, s)| (Sel { anchor: s.anchor.min(len), head: s.head.min(len), goal: s.goal }, i == primary)).collect();
+        let mut v: Vec<(Sel, bool)> = sels.into_iter().enumerate().map(|(i, s)| (Sel { anchor: self.fit(s.anchor), head: self.fit(s.head), goal: s.goal }, i == primary)).collect();
         if v.is_empty() {
             v.push((Sel::caret(0), true));
         }

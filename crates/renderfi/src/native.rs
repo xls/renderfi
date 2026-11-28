@@ -295,15 +295,19 @@ pub struct ChildSpace {
     pub origin: Option<(f32, f32)>,
     /// The children share one 3D space, like the children of a CSS
     /// `transform-style: preserve-3d` node: they are painted from back to
-    /// front by the depth of the middle of each box, and the front one
-    /// gets the pointer. Planes that cross are not split.
+    /// front by the depth of the middle of each box. Children whose planes
+    /// cross are drawn in parts, so each one is in front where it is
+    /// nearer to the eye, and the child that is nearest to the eye under
+    /// the pointer gets it. The children listed in `order` are not part
+    /// of the space.
     pub shared: bool,
     /// A child that shows its back is not drawn and not hit (CSS
     /// `backface-visibility: hidden`).
     pub backface_hidden: bool,
     /// The paint order: child indices from back to front. Children that
-    /// are not listed come first, in tree order. It wins over `shared`.
-    /// `None`: tree order.
+    /// are not listed come first: in tree order, or with `shared` in the
+    /// order of the 3D space. The listed ones are painted after them (the
+    /// buttons of a carousel over its slides). `None`: tree order.
     pub order: Option<Vec<usize>>,
     /// The transforms change from frame to frame. The engine then keeps
     /// the picture of each moving child and only moves it (text in it is
@@ -1997,7 +2001,16 @@ impl Ui {
         {
             s.ime = area;
         }
-        self.input.pending.extend(out.actions);
+        if self.sandbox.active() {
+            // (a widget in a sandboxed document: the policy decides now,
+            // while the node is known to be the document's)
+            for a in out.actions {
+                let doc = self.document_for(a.node);
+                self.queue_action_of(doc, a);
+            }
+        } else {
+            self.input.pending.extend(out.actions);
+        }
         self.input.clip.requests.extend(out.clipboard);
         if out.selection_changed {
             self.input.clip.native_changes += 1;
