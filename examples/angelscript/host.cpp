@@ -80,9 +80,15 @@ static void returnContext(asIScriptEngine*, asIScriptContext* c, void*) {
 // ---- the host ----
 
 static const char* kShell = R"(
-<box id="host-root" style="flex-direction: column; background-color: #16181b; color: #d8dbe0; font-size: 13">
-  <box id="host-main" style="flex-direction: column; flex-grow: 1"/>
+<box id="host-root">
+  <box id="host-main"/>
 </box>)";
+
+// The shell's look: the skin's theme colors (rfEnableWidgets loads the skin).
+static const char* kShellStyle = R"(
+#host-root { flex-direction: column; background-color: var(--bg); color: var(--fg); font-size: 12 }
+#host-main { flex-direction: column; flex-grow: 1 }
+)";
 
 static std::string readFile(const std::string& path, bool* ok) {
     std::ifstream f(path, std::ios::binary);
@@ -116,8 +122,11 @@ public:
         ci.apiVersion = RF_HEADER_VERSION;
         ci.loadDefaultFonts = 1;
         if (rfCreateContext(&ci, &ui) < 0) return false;
-        rfEnableWidgets(ui);
-        rfLoadMarkup(ui, kShell, std::strlen(kShell), &root);
+        // the widgets, with the look the Rust apps have (the default skin)
+        if (rfEnableWidgets(ui) < 0) return false;
+        static const char kHost[] = "host";
+        if (rfSetStylesheet(ui, kHost, sizeof kHost - 1, kShellStyle, std::strlen(kShellStyle)) < 0) return false;
+        if (rfLoadMarkup(ui, kShell, std::strlen(kShell), &root) < 0) return false;
         rfSetRoot(ui, root);
 
         engine = asCreateScriptEngine();
@@ -408,6 +417,22 @@ static bool edit(const std::string& path, const std::string& from, const std::st
     return true;
 }
 
+// A node is laid out with a size (not hidden behind another tab).
+static bool shown(Host& h, const char* id) {
+    RfNodeBox box{};
+    box.sType = RF_STRUCTURE_TYPE_NODE_BOX;
+    return rfGetNodeBox(h.ui, node(h, id), &box) == RF_SUCCESS && box.screenBox.width > 1 && box.screenBox.height > 1;
+}
+
+// The computed color of a CSS property at the first node a selector finds.
+static uint32_t colorAt(Host& h, const char* selector, const char* property) {
+    RfNode n = 0;
+    if (rfQuerySelector(h.ui, 0, selector, std::strlen(selector), &n) != RF_SUCCESS) return 0;
+    RfValue v{};
+    if (rfGetComputedValue(h.ui, n, rfIntern(h.ui, property, std::strlen(property)), &v) != RF_SUCCESS) return 0;
+    return (uint32_t)v.integer;
+}
+
 static bool isInside(Host& h, RfNode n, RfNode ancestor) {
     for (int i = 0; n && i < 64; i++) {
         if (n == ancestor) return true;
@@ -533,6 +558,8 @@ static void testEditor(Test& t, const std::string& dir, const std::string& work)
     t.check(globalInt(modeler, "viewportRenders") >= 1, "the viewport scene was set");
     h.call(*modeler, "void select(int)", [](asIScriptContext* c) { c->SetArgDWord(0, 1); });
     t.check(globalInt(modeler, "selected") == 1, "selecting an object");
+    t.check(colorAt(h, "dock-tabs", "background-color") == 0xFF2F3238u, "the widgets' default skin is on (the dock's tab strip has its color)");
+    t.check(shown(h, "props-panel") && shown(h, "outliner-panel"), "the modeler's panels show");
     {
         std::string e = errors(h);
         t.check(e.empty(), "no errors in the modeler" + (e.empty() ? std::string() : ": " + e));
@@ -544,11 +571,12 @@ static void testEditor(Test& t, const std::string& dir, const std::string& work)
     if (!plugin) return;
     h.frame();
     RfNode panel = node(h, "lights-panel");
-    t.check(panel && isInside(h, panel, node(h, "area-right")), "the plugin's panel is docked in the editor");
+    t.check(panel && isInside(h, panel, node(h, "dock")), "the plugin's panel is docked in the editor");
     RfNode item = node(h, "lights-menu");
     t.check(item && isInside(h, item, node(h, "menu-view")), "the plugin's menu item is in the View menu");
-    rfDockActivatePanel(h.ui, panel); // the new tab is behind the Properties tab
-    h.frame();
+    t.check(shown(h, "lights-panel") && shown(h, "props-panel") && shown(h, "outliner-panel") && shown(h, "viewport-panel"),
+            "the plugin's panel is added next to the editor's panels, which all still show");
+    h.frame(); // the grid fills on the plugin's one-shot timer
     h.frame();
     t.check(dump(h).find("Intensity") != std::string::npos, "the property grid shows the script type's fields");
     h.call(*plugin, "void setIntensity(float)", [](asIScriptContext* c) { c->SetArgFloat(0, 2.5f); });
@@ -565,7 +593,7 @@ static void testEditor(Test& t, const std::string& dir, const std::string& work)
     t.check(node(h, "dock") && node(h, "outliner"), "the editor stays");
     plugin = h.load(pluginPath);
     h.frame();
-    t.check(plugin && node(h, "lights-panel") && isInside(h, node(h, "lights-panel"), node(h, "area-right")), "loading it again docks the panel again");
+    t.check(plugin && node(h, "lights-panel") && isInside(h, node(h, "lights-panel"), node(h, "dock")), "loading it again docks the panel again");
     {
         std::string e = errors(h);
         t.check(e.empty(), "no errors in the editor" + (e.empty() ? std::string() : ": " + e));

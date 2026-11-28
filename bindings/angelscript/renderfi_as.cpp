@@ -4035,6 +4035,28 @@ void g_rfEnableWidgets(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfEnableWidgets", r); return; }
 }
 
+void g_rfSetSkin(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfSkin v0 = (RfSkin)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfSetSkin(self, v0);
+    if (r < 0) { fail("rfSetSkin", r); return; }
+}
+
+void g_rfSetSkinCss(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfSetSkinCss(self, a0.data(), a0.size());
+    if (r < 0) { fail("rfSetSkinCss", r); return; }
+}
+
+void g_rfSetColorScheme(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfColorScheme v0 = (RfColorScheme)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfSetColorScheme(self, v0);
+    if (r < 0) { fail("rfSetColorScheme", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfDataGridSetColumnTemplate(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
@@ -5059,6 +5081,8 @@ int registerAll(asIScriptEngine* e) {
         "WindowMaterial",
         "AppEventType",
         "FileDialogType",
+        "Skin",
+        "ColorScheme",
         "TreeEventType",
         "TreeDropPosition",
         "DockZone",
@@ -5311,6 +5335,13 @@ int registerAll(asIScriptEngine* e) {
         {"FileDialogType", "RF_FILE_DIALOG_OPEN_MULTIPLE", 1},
         {"FileDialogType", "RF_FILE_DIALOG_SAVE", 2},
         {"FileDialogType", "RF_FILE_DIALOG_FOLDER", 3},
+        {"Skin", "RF_SKIN_DEFAULT", 0},
+        {"Skin", "RF_SKIN_HARBOR", 1},
+        {"Skin", "RF_SKIN_MONO", 2},
+        {"Skin", "RF_SKIN_SLATE", 3},
+        {"Skin", "RF_SKIN_PLATFORM", 4},
+        {"ColorScheme", "RF_COLOR_SCHEME_DARK", 0},
+        {"ColorScheme", "RF_COLOR_SCHEME_LIGHT", 1},
         {"TreeEventType", "RF_TREE_EVENT_NONE", 0},
         {"TreeEventType", "RF_TREE_EVENT_SELECT", 1},
         {"TreeEventType", "RF_TREE_EVENT_EXPAND", 2},
@@ -6291,6 +6322,9 @@ int registerAll(asIScriptEngine* e) {
         {nullptr, "FeatureFlags getFeatures()", g_rfGetFeatures},
         {nullptr, "array<ExtensionProperties>@ enumerateExtensions()", g_rfEnumerateExtensions},
         {"Context", "void enableWidgets()", g_rfEnableWidgets},
+        {"Context", "void setSkin(Skin skin)", g_rfSetSkin},
+        {"Context", "void setSkinCss(const string &in css)", g_rfSetSkinCss},
+        {"Context", "bool setColorScheme(ColorScheme scheme)", g_rfSetColorScheme},
         {"Context", "void dataGridSetColumnTemplate(Node grid, uint column, const string &in type, const string &in props)", g_rfDataGridSetColumnTemplate},
         {"Context", "void treeClear(Node tree, uint toggleCount)", g_rfTreeClear},
         {"Context", "uint treeAddItem(Node tree, uint parent, const string &in label)", g_rfTreeAddItem},

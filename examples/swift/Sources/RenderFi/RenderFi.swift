@@ -678,6 +678,35 @@ public enum FileDialogType: Int32 {
     public init?(_ c: RfFileDialogType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// A built-in skin: a whole look for every widget (docs/guide/skinning.md).
+public enum Skin: Int32 {
+    /// The default look, the one the Rust apps use.
+    case `default` = 0
+    /// Inspired by macOS: round push buttons, a blue focus ring.
+    case harbor = 1
+    /// Flat: square corners, outlines, monospace.
+    case mono = 2
+    /// Inspired by Windows 11.
+    case slate = 3
+    /// The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default.
+    case platform = 4
+    /// The C value, for the C functions.
+    public var c: RfSkin { RfSkin(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfSkin) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The dark or the light side of a skin.
+public enum ColorScheme: Int32 {
+    /// The dark side (what a skin shows without a class).
+    case dark = 0
+    case light = 1
+    /// The C value, for the C functions.
+    public var c: RfColorScheme { RfColorScheme(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfColorScheme) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 public enum TreeEventType: Int32 {
     /// No event yet.
@@ -1785,9 +1814,28 @@ public final class Context {
         return pNodes_.map { Node($0) }
     }
 
-    /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing.
+    /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
     @discardableResult public func enableWidgets() throws -> Int32 {
         let res__ = try check(rfEnableWidgets(handle), "rfEnableWidgets")
+        return res__
+    }
+
+    /// Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.
+    @discardableResult public func setSkin(_ skin: Skin) throws -> Int32 {
+        let res__ = try check(rfSetSkin(handle, skin.c), "rfSetSkin")
+        return res__
+    }
+
+    /// Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
+    @discardableResult public func setSkinCss(_ css: String) throws -> Int32 {
+        let css_ = Array(css.utf8CString)
+        let res__ = try check(rfSetSkinCss(handle, css_, css_.count - 1), "rfSetSkinCss")
+        return res__
+    }
+
+    /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
+    @discardableResult public func setColorScheme(_ scheme: ColorScheme) throws -> Int32 {
+        let res__ = try check(rfSetColorScheme(handle, scheme.c), "rfSetColorScheme")
         return res__
     }
 

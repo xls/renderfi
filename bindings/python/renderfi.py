@@ -1180,6 +1180,17 @@ class RfFileDialogInfo(ctypes.Structure):
             self.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO
 
 RfFrameFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfApp)
+RfSkin = ctypes.c_int32
+RF_SKIN_DEFAULT = 0
+RF_SKIN_HARBOR = 1
+RF_SKIN_MONO = 2
+RF_SKIN_SLATE = 3
+RF_SKIN_PLATFORM = 4
+
+RfColorScheme = ctypes.c_int32
+RF_COLOR_SCHEME_DARK = 0
+RF_COLOR_SCHEME_LIGHT = 1
+
 RfTreeEventType = ctypes.c_int32
 RF_TREE_EVENT_NONE = 0
 RF_TREE_EVENT_SELECT = 1
@@ -1781,6 +1792,9 @@ _SIGNATURES = {
     "rfCreateApp": (RfResult, [ctypes.POINTER(RfAppCreateInfo), ctypes.POINTER(RfApp)]),
     "rfDestroyApp": (None, [RfApp]),
     "rfEnableWidgets": (RfResult, [RfContext]),
+    "rfSetSkin": (RfResult, [RfContext, RfSkin]),
+    "rfSetSkinCss": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSetColorScheme": (RfResult, [RfContext, RfColorScheme]),
     "rfDataGridSetColumnTemplate": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfTreeClear": (RfResult, [RfContext, RfNode, ctypes.c_uint32]),
     "rfTreeAddItem": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32)]),
