@@ -427,6 +427,8 @@ pub(crate) struct EditView {
     pub preedit: usize,
     /// The caret is at the end of a wrapped line, not at the start of the next.
     pub upstream: bool,
+    /// The caret is drawn (a `readonly` field shows only its selection).
+    pub caret_shown: bool,
 }
 
 /// The custom properties the sheets register with `@property`.
@@ -1827,7 +1829,8 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
             }
         }
         atoms::CHECKED => index.invalidation(el, Change::State(rf_markup::state::CHECKED), inv),
-        atoms::DISABLED => index.invalidation(el, Change::State(rf_markup::state::DISABLED), inv),
+        atoms::DISABLED => index.invalidation(el, Change::State(rf_markup::state::DISABLED | rf_markup::state::READ_WRITE), inv),
+        atoms::READONLY => index.invalidation(el, Change::State(rf_markup::state::READ_WRITE), inv),
         atoms::VALIDITY => {
             use rf_markup::state::{INVALID, USER_INVALID, VALID};
             index.invalidation(el, Change::State(VALID | INVALID | USER_INVALID), inv);
@@ -2030,6 +2033,14 @@ impl Element for El<'_> {
         }
         if self.node().get_set(atoms::CHECKED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::CHECKED;
+        }
+        // :read-write: a text field that is not readonly and not disabled
+        if s & rf_markup::state::DISABLED == 0
+            && self.node().get_set(atoms::READONLY) != Some(&Value::Bool(true))
+            && let Some(input) = self.ctx.registry().find(atoms::INPUT)
+            && self.ctx.registry().is_a(self.node().ty, input)
+        {
+            s |= rf_markup::state::READ_WRITE;
         }
         if let Some(Value::Atom(v)) = self.node().get_set(atoms::VALIDITY) {
             use rf_markup::state::{INVALID, USER_INVALID, VALID};
@@ -4144,7 +4155,7 @@ impl FrameState {
             any_running: false,
             matched: 0,
         };
-        let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::DEFAULT, pointer: 0, inert: false };
+        let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::AUTO, pointer: 0, inert: false };
         if all {
             pass.marks.insert(root, MATCH_ALL);
             self.style_walk(ctx, &mut pass, root, top);

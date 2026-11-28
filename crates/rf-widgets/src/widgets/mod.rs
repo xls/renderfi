@@ -173,6 +173,9 @@ pub(crate) mod action {
     pub const PROP_COPY: &str = "widget:prop-copy";
     pub const PROP_PASTE: &str = "widget:prop-paste";
     pub const PROP_RESET: &str = "widget:prop-reset";
+    /// Copy and Select All in a property grid's menu: on the text clicked.
+    pub const PROP_TEXT_COPY: &str = "widget:prop-text-copy";
+    pub const PROP_TEXT_SELECT_ALL: &str = "widget:prop-text-select-all";
 }
 
 /// Every action with this prefix belongs to [`Widgets::handle`].
@@ -319,6 +322,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
             f("speed", 0.0, "Change per pixel of dragging. 0: step / 4."),
             prop("precision", Kind::Int, 3, "Digits after the point."),
             s("unit", "Text after the number, like '°' or ' m'."),
+            prop("readonly", Kind::Bool, false, "Like a readonly input: the number shows, and its text can be selected and copied, but the user cannot change it (no dragging, typing, arrows or keys)."),
             change(),
             validate(),
         ], label()), tip()))?;
@@ -429,6 +433,7 @@ pub(crate) struct Names {
     pub speed: Atom,
     pub precision: Atom,
     pub unit: Atom,
+    pub readonly: Atom,
     pub placeholder: Atom,
     pub title: Atom,
     pub title_key: Atom,
@@ -485,6 +490,7 @@ impl Names {
             step: a("step"),
             speed: a("speed"),
             precision: a("precision"),
+            readonly: a("readonly"),
             unit: a("unit"),
             placeholder: a("placeholder"),
             title: a("title"),
