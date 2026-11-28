@@ -258,7 +258,6 @@ fn undo_free_callback_in_end_group_cannot_reenter() {
 /// legal size times a legal scale panics. The boundary turns the panic into
 /// RF_ERROR_INTERNAL; the caller gets no message about the limit.
 #[test]
-#[ignore = "bug: rfRenderToImage panics for width * scale above 32767"]
 fn render_to_image_checks_the_scaled_size() {
     catch_panics();
     unsafe {
@@ -301,7 +300,6 @@ unsafe fn draw(mesh: &str) -> RfDraw3d {
 /// (RF_ERROR_INTERNAL). Before that the function removed the target
 /// (`ui.remove_image(name)`), so the failed call also destroys the target.
 #[test]
-#[ignore = "bug: rfSetTargetScene panics for a target wider than 32767 and loses the target"]
 fn set_target_scene_on_a_wide_target() {
     catch_panics();
     unsafe {
@@ -603,7 +601,6 @@ unsafe fn widgets_context(markup: &str) -> RfContext {
 /// a language server are UTF-16, so a caller that converts them wrong hits
 /// this at once. The panic is caught (RF_ERROR_INTERNAL).
 #[test]
-#[ignore = "bug: rfCodeEditorApplyEdits panics for an offset inside a character"]
 fn code_editor_edit_inside_a_character() {
     catch_panics();
     unsafe {
@@ -626,7 +623,6 @@ fn code_editor_edit_inside_a_character() {
 /// its node for the call and is not put back, so from then on every
 /// rfCodeEditor function says "not a code-editor node".
 #[test]
-#[ignore = "bug: rfCodeEditorFold of a line past the end panics, and the editor is gone after it"]
 fn code_editor_fold_of_a_line_past_the_end() {
     catch_panics();
     unsafe {
@@ -672,7 +668,6 @@ fn dock_remove_the_last_panel_of_a_split_with_one_area() {
 /// 32767 at most. A long list (40000 pixels tall) cannot be saved as an
 /// image: the call panics, caught as RF_ERROR_INTERNAL.
 #[test]
-#[ignore = "bug: rfRenderToImage of a node taller than 32767 pixels panics"]
 fn render_to_image_of_a_tall_node() {
     catch_panics();
     unsafe {
@@ -698,7 +693,6 @@ fn render_to_image_of_a_tall_node() {
 /// a character of more than one byte, `col - 1` is inside that character
 /// and the slice panics. No misuse is needed: paste or type "é" and draw.
 #[test]
-#[ignore = "bug: the code editor panics in paint with the caret after a character of more than one byte"]
 fn code_editor_caret_after_a_wide_character() {
     catch_panics();
     unsafe {

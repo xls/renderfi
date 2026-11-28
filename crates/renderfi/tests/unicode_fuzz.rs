@@ -27,8 +27,12 @@ fn run(seed: u64) {
         let field = *r.pick(&fields);
         match r.below(16) {
             0 => ui.focus(Some(field)),
-            1..=3 => ui.input(Input::Text(r.unicode(3))),
-            4 | 5 => ui.input(Input::ImePreedit(r.unicode(2))),
+            1..=3 => {
+                let _ = ui.input(Input::Text(r.unicode(3)));
+            }
+            4 | 5 => {
+                let _ = ui.input(Input::ImePreedit(r.unicode(2)));
+            }
             6 | 7 => {
                 let k = r.pick(&[Key::Left, Key::Right, Key::Up, Key::Down, Key::Home, Key::End, Key::Backspace, Key::Delete, Key::Enter, Key::Char('a'), Key::Char('z')]).clone();
                 let mods = Modifiers { shift: r.one_in(3), ctrl: r.one_in(3), alt: false, logo: false };

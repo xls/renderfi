@@ -246,7 +246,6 @@ fn child_nesting_500() {
 /// formula of many `{` (in a Markdown document: `$...$`) overflows the
 /// stack and the process aborts.
 #[test]
-#[ignore = "bug: deeply nested TeX braces overflow the stack"]
 fn tex_nested_braces_overflow_the_stack() {
     let (ok, how) = child("child_tex_nested_braces");
     assert!(ok, "the child process ended with {how}");
@@ -269,7 +268,6 @@ fn child_tex_nested_braces() {
 
 /// The same for a chain of fractions: `\frac{1}{\frac{1}{...}}`.
 #[test]
-#[ignore = "bug: deeply nested TeX braces overflow the stack"]
 fn tex_nested_fractions_overflow_the_stack() {
     let (ok, how) = child("child_tex_nested_fractions");
     assert!(ok, "the child process ended with {how}");
@@ -291,7 +289,6 @@ fn child_tex_nested_fractions() {
 }
 
 #[test]
-#[ignore = "bug: deeply nested MathML overflows the stack"]
 fn mathml_nested_elements_overflow_the_stack() {
     let (ok, how) = child("child_mathml_nested_elements");
     assert!(ok, "the child process ended with {how}");
@@ -315,7 +312,6 @@ fn child_mathml_nested_elements() {
 /// A tree that the parser takes (2000 levels) laid out, spoken and
 /// written: these walk the tree with recursion too.
 #[test]
-#[ignore = "bug: a deep formula tree overflows the stack in layout"]
 fn deep_tree_layout_overflows_the_stack() {
     let (ok, how) = child("child_deep_tree_layout");
     assert!(ok, "the child process ended with {how}");
