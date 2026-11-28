@@ -5339,9 +5339,10 @@ impl FrameState {
         // The frame's list is built from kept pieces (kept.rs); the list of
         // a subtree (a render target) is not.
         let mut keep = self.paint_root.is_none() && !self.flat;
-        let mut kept = std::mem::take(&mut self.kept);
         let fresh = self.tree_fresh(ctx);
+        // (before the kept pieces are taken out: they hold the changed nodes)
         self.ink_sync(ctx);
+        let mut kept = std::mem::take(&mut self.kept);
         let mut ink = std::mem::take(&mut self.ink.get_mut().at);
         if !fresh {
             // the tree changed after the last update: nothing says where
