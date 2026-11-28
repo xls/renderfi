@@ -129,6 +129,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-dbus",
+ "rf-objc",
  "rf-util",
  "rf-widgets",
 ]

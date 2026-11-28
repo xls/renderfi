@@ -32,10 +32,13 @@
               background: linear-gradient(135deg, #ff5a5f, #ffc145) }
 
     /* masks */
+    /* (the mask of .fade is on its whole subtree: its text fades too; the
+       mask of .spot is a quarter of the box, in four tiles) */
     .fade { width: 80%; height: 110; border-radius: 10; background: linear-gradient(90deg, #4a8cff, #3ddc97);
+            justify-content: center; padding: 0 14; font-size: 16; font-weight: 700; color: #ffffff; white-space: nowrap;
             mask-image: linear-gradient(to right, #000000 55%, #00000000) }
     .spot { width: 110; height: 110; background: repeating-linear-gradient(45deg, #ffc145, #ffc145 8px, #ff5a5f 8px, #ff5a5f 16px);
-            mask-image: radial-gradient(circle at 50% 50%, #000000 45%, #00000000 70%) }
+            mask-image: radial-gradient(circle at 50% 50%, #000000 45%, #00000000 70%); mask-size: 50% 50%; mask-position: 25% 0 }
 
     /* a card that flips in 3D */
     .scene { perspective: 600px; width: 150; height: 110 }
@@ -111,7 +114,7 @@
     <box class="cell">
       <text class="name">Masks</text>
       <box class="stage stripes" style="gap: 10">
-        <box class="fade"/>
+        <box class="fade"><text>The text fades out too</text></box>
         <box class="spot"/>
       </box>
     </box>

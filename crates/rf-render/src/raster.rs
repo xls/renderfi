@@ -1,4 +1,5 @@
-//! A small path rasterizer in Rust, for builds without fatmap (the web).
+//! A small path rasterizer in Rust, for builds without fatmap (the web, and
+//! builds without the feature `cpu-renderer`).
 //!
 //! The GPU builder draws glyphs and vector paths once on the CPU and keeps
 //! them in an atlas ([`crate::gpu`]). Native builds draw them with fatmap.
@@ -17,7 +18,7 @@
 //! (text at scale 1, `scripts/test_web.sh`) they are the same; that is not
 //! promised for every shape.
 
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#![cfg_attr(all(feature = "cpu-renderer", not(target_arch = "wasm32")), allow(dead_code))]
 
 use crate::damage::PixelRect;
 use crate::{FillRule, LineCap, LineJoin, Paint, PathVerb, Spread, StrokeStyle, Transform, invert, map_point, mul};
