@@ -62,6 +62,9 @@ box #root [0 0 1100x800]
             carousel-dot .selected [550.0588 543.5 0x0] part="dot"
             carousel-dot [550.0588 543.5 0x0] part="dot"
             carousel-dot [550.0588 543.5 0x0] part="dot"
+          carousel-blob .tail [518.0588 539.5 8x8] part="blob tail"
+          carousel-blob .bridge [518.0588 539.5 8x8] part="blob bridge"
+          carousel-blob .head [518.0588 539.5 8x8] part="blob head"
     box .cell [776.94116 331 307.0588x266]
       text .name [789.94116 344 281.0588x17] text="Morphing (click)"
       box .stage .stripes [789.94116 369 281.0588x215]
@@ -93,9 +96,9 @@ box #root [0 0 1100x800]
       box .sample .raised [393 715 84x56]
         text [420.5 736.5 29x13] text="raised"
       box .sample [489 715 84x56]
-        text .glow [513.5 734 35x18] text="Glow"
+        text .glow [513 734 36x18] text="Glow"
       box .weights [585 734.5 122x17]
-        text [585 734.5 23x17] font-weight=300 text="300"
-        text [618 734.5 23x17] font-weight=500 text="500"
-        text [651 734.5 23x17] font-weight=700 text="700"
-        text [684 734.5 23x17] font-weight=900 text="900"
+        text [585 734.5 22x17] font-weight=300 text="300"
+        text [617 734.5 23x17] font-weight=500 text="500"
+        text [650 734.5 23x17] font-weight=700 text="700"
+        text [683 734.5 24x17] font-weight=900 text="900"
