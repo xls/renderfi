@@ -106,6 +106,7 @@ impl Ui {
     /// Make `parent`'s children match the description `f` gives. See the module docs.
     /// Problems (unknown types or properties) become warnings (`take_warnings`).
     pub fn build(&mut self, parent: NodeId, f: impl FnOnce(&mut Builder)) {
+        rf_trace::zone!("load.builder");
         let mut b = Builder::default();
         f(&mut b);
         self.reconcile(parent, b.level);

@@ -85,6 +85,8 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
+/// What changed in a node (`Context::take_changes`).
+pub use rf_core::tree::dirty;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
@@ -239,9 +241,15 @@ pub struct Ui {
     generated: generated::GeneratedNodes,
     /// Why some element types are not there, by tag (markup.rs).
     missing_elements: HashMap<Box<str>, Box<str>>,
+    /// Code that runs for new nodes of some types (`set_type_hook`).
+    type_hooks: HashMap<TypeId, TypeHook>,
     /// `RF_MEMORY_LOG`: a memory summary now and then (memory.rs).
     memory_log: Option<Box<memory::MemoryLog>>,
 }
+
+/// Code that runs for each new node of a type, at the start of the next
+/// update (see [`Ui::set_type_hook`]).
+pub type TypeHook = std::sync::Arc<dyn Fn(&mut Ui, NodeId) + Send + Sync>;
 
 impl Ui {
     /// A UI with the bundled fonts (feature `default-fonts`) and one render thread per core.
@@ -293,6 +301,7 @@ impl Ui {
             html: None,
             generated: Default::default(),
             missing_elements: HashMap::new(),
+            type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
         };
         #[cfg(feature = "default-fonts")]
@@ -441,6 +450,7 @@ impl Ui {
     }
 
     pub fn destroy(&mut self, node: NodeId) -> Result<(), Error> {
+        rf_trace::zone!("ui.destroy");
         self.ctx.destroy(node)?;
         self.native_drop_dead(); // native widgets (native.rs) go with their nodes
         Ok(())
@@ -806,6 +816,40 @@ impl Ui {
         }
     }
 
+    /// Run `hook` for every new node of type `ty` (and a node moved to
+    /// another parent) at the start of the next update, before styles and
+    /// layout: a widget crate builds the parts of its widgets there, so
+    /// the first layout already has them. None takes the hook away.
+    pub fn set_type_hook(&mut self, ty: TypeId, hook: Option<TypeHook>) {
+        match hook {
+            Some(h) => self.type_hooks.insert(ty, h),
+            None => self.type_hooks.remove(&ty),
+        };
+    }
+
+    /// The hooks of the new nodes (`set_type_hook`). Nothing to do without hooks.
+    fn run_type_hooks(&mut self) {
+        if self.type_hooks.is_empty() {
+            return;
+        }
+        rf_trace::zone!("ui.type_hooks");
+        let tree = self.ctx.tree();
+        // (new and moved nodes are the ones whose selectors may match anew)
+        let new: Vec<(NodeId, TypeHook)> = tree
+            .changed()
+            .iter()
+            .filter_map(|&id| {
+                let n = tree.get(id).filter(|n| n.dirty & rf_core::tree::dirty::SELECTORS != 0)?;
+                Some((id, self.type_hooks.get(&n.ty)?.clone()))
+            })
+            .collect();
+        for (id, hook) in new {
+            if self.ctx.node(id).is_some() {
+                hook(self, id);
+            }
+        }
+    }
+
     // ---- frames -----------------------------------------------------------
 
     /// Frame boundary: apply queued changes, cascade, style and lay out.
@@ -826,6 +870,7 @@ impl Ui {
         self.prune_sources(); // of destroyed nodes (inspect.rs)
         self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        self.run_type_hooks(); // new nodes of types with a hook: before they are styled
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
         }
