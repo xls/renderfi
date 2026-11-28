@@ -419,7 +419,7 @@ struct RfAction stype=RF_STRUCTURE_TYPE_ACTION "Something the user did that the 
   RfStructureType sType ""
   const void* pNext ""
   RfActionEvent event ""
-  const char* name "The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate."
+  const char* name "The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it."
   size_t nameLength ""
   RfNode node "The node with the handler."
   RfNode target "The deepest node under the pointer (the drop target for drag-end)."
@@ -800,7 +800,7 @@ fn rfCreateContext -> RfResult thread=free "Create a context. The calling thread
   out RfContext* pContext destroy=rfDestroyContext ""
 end
 
-fn rfDestroyContext -> void thread=owner "Destroy a context and everything it owns."
+fn rfDestroyContext -> void thread=owner "Destroy a context and everything it owns. Allowed inside a callback of the context (a native widget, the destroy callback, an undo step) and while its window handles events or draws: then the context is destroyed when the function that uses it returns, and the handle is valid until then. Do not use the handle after that."
   in RfContext context ""
 end
 
@@ -829,7 +829,7 @@ fn rfEnumerateTypes -> RfResult thread=free read "Two-call idiom: pass NULL to g
   out RfTypeId* pTypes len=pCount optional ""
 end
 
-fn rfRegisterType -> RfResult thread=owner "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget."
+fn rfRegisterType -> RfResult thread=owner "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT."
   in RfContext context ""
   in const RfTypeCreateInfo* pCreateInfo ""
   out RfTypeId* pType ""
@@ -2148,7 +2148,7 @@ fn rfCreateApp -> RfResult thread=free "Connect to the window system. The callin
   out RfApp* pApp destroy=rfDestroyApp ""
 end
 
-fn rfDestroyApp -> void thread=owner "Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not."
+fn rfDestroyApp -> void thread=owner "Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. Allowed inside the frame callback of rfRun and inside engine callbacks: then rfRun returns as soon as it can, the app is destroyed when the function that uses it returns, and the handle is valid until then."
   in RfApp app ""
 end
 
@@ -2456,7 +2456,7 @@ fn rfCreateWindow -> RfResult thread=owner "Open a window that shows a context. 
   out RfWindow* pWindow destroy=rfDestroyWindow ""
 end
 
-fn rfDestroyWindow -> void thread=owner "Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow."
+fn rfDestroyWindow -> void thread=owner "Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow. The events of the window that still wait for rfNextAppEvent are dropped, so no event names a destroyed window. Inside an engine callback while the app hands out events or draws, the window is destroyed when that step is over."
   in RfWindow window ""
 end
 
@@ -2531,7 +2531,7 @@ fn rfOpenUrl -> RfResult thread=owner async=app-event fail=RF_APP_EVENT_REQUEST_
   out uint64_t* pRequest ""
 end
 
-fn rfNextAppEvent -> RfResult thread=owner empty "Take the next app or window event, or RF_EMPTY."
+fn rfNextAppEvent -> RfResult thread=owner empty "Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped."
   in RfApp app ""
   out RfAppEvent* pEvent life=next ""
 end
@@ -2925,7 +2925,7 @@ struct RfUndoState stype=RF_STRUCTURE_TYPE_UNDO_STATE "What rfUndoGetState tells
   uint32_t redoCount ""
 end
 
-fn rfUndoPush -> RfResult thread=owner "Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group."
+fn rfUndoPush -> RfResult thread=owner "Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns."
   in RfContext context ""
   in const char* label len=labelLength "What an Edit menu shows after 'Undo': 'Move Cube' (or a language key)."
   in size_t labelLength ""
@@ -3371,7 +3371,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   category Behavior
   prop cursor enum(auto|default|none|context-menu|help|pointer|progress|wait|cell|crosshair|text|vertical-text|alias|copy|move|no-drop|not-allowed|grab|grabbing|all-scroll|col-resize|row-resize|n-resize|e-resize|s-resize|w-resize|ne-resize|nw-resize|se-resize|sw-resize|ew-resize|ns-resize|nesw-resize|nwse-resize|zoom-in|zoom-out) auto flags=inherited "Mouse cursor shown over the node: every CSS cursor keyword. auto (the default): the text cursor over text the user can select and over text fields, else the arrow (default). The platform shows the nearest cursor it has (col-resize is the horizontal resize arrow, wait is the default arrow, and so on)."
   prop pointer-events enum(auto|none) auto flags= "none: the node and its children ignore the pointer. A child with pointer-events: auto set on it (or by a rule) takes the pointer again."
-  prop user-select enum(auto|text|none|all|contain) auto flags=inherited "Who can select the text of text nodes with the mouse: text, all (the whole box at once) and contain (a selection that starts inside stays inside) make it selectable, none not; auto takes the value from above, and at the top means text (as in browsers). Widget chrome (buttons, menus, tabs, rows) is none by default. Text fields always select."
+  prop user-select enum(auto|text|none|all|contain) auto flags=inherited "Who can select the text of text nodes with the mouse: text, all (the whole box at once) and contain (a selection that starts inside stays inside) make it selectable, none not; auto takes the value from above, and at the top means none: selection is opt-in (the HTML preset sets text on :root, as browsers do). Widget chrome (buttons, menus, tabs, rows) is none by default. Text fields always select."
   prop disabled bool false flags=paint "Disabled nodes get no input and match :disabled."
   prop draggable bool false flags= "Like the HTML attribute: true says a press on the node starts a drag, so the press does not start a text selection. A node with on-drag is the same. The HTML drag-and-drop API is not supported."
   prop checked bool false flags=paint "On/off state of checkboxes, toggles and menu items; matches :checked."

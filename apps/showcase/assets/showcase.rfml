@@ -85,7 +85,7 @@
 
   <box id="body">
     <box id="side">
-      <search-field id="filter" placeholder="Filter demos" on-change="app.filter"/>
+      <search-field id="filter" placeholder="Filter demos" delay="0" on-change="app.filter"/>
       <box id="list" role="list" label="Demos">
         <repeat each={demos}>
           <demo-link class={item.class} on-click={item.open} label={item.label} tag={item.tag}/>

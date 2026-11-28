@@ -205,7 +205,7 @@ struct Action {
     RfStructureType sType = RF_STRUCTURE_TYPE_ACTION;
     const void* pNext = nullptr;
     RfActionEvent event{};
-    /// The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate.
+    /// The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it.
     std::string_view name{};
     /// The node with the handler.
     RfNode node{};
@@ -1814,7 +1814,7 @@ public:
     std::string_view getAtomName(RfAtom atom) { const char* pName = nullptr; size_t pNameLength = 0; check(ctx_, rfGetAtomName(ctx_, atom, &pName, &pNameLength), "rfGetAtomName"); return std::string_view(pName, pNameLength); }
     /// Two-call idiom: pass NULL to get the count, then an array.
     std::vector<RfTypeId> enumerateTypes() { uint32_t pCount = 0; check(ctx_, rfEnumerateTypes(ctx_, &pCount, nullptr), "rfEnumerateTypes"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateTypes(ctx_, &pCount, out.data()), "rfEnumerateTypes"); out.resize(pCount); return out; }
-    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.
+    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
     RfTypeId registerType(const RfTypeCreateInfo* pCreateInfo) { RfTypeId pType{}; check(ctx_, rfRegisterType(ctx_, pCreateInfo, &pType), "rfRegisterType"); return pType; }
     RfTypeId registerType(const rf::TypeCreateInfo& pCreateInfo) { RfTypeCreateInfo pCreateInfo_ = pCreateInfo.c(); return registerType(&pCreateInfo_); }
     /// Look a type up by name.
@@ -2107,7 +2107,7 @@ public:
     std::vector<RfGridRange> dataGridGetSelection(RfNode grid, uint32_t* pActiveRow = nullptr, uint32_t* pActiveColumn = nullptr) { uint32_t pCount = 0; check(ctx_, rfDataGridGetSelection(ctx_, grid, pActiveRow, pActiveColumn, &pCount, nullptr), "rfDataGridGetSelection"); std::vector<RfGridRange> out(pCount); check(ctx_, rfDataGridGetSelection(ctx_, grid, pActiveRow, pActiveColumn, &pCount, out.data()), "rfDataGridGetSelection"); out.resize(pCount); return out; }
     /// Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
     RfResult dataGridPaste(RfNode grid, std::string_view text) { return check(ctx_, rfDataGridPaste(ctx_, grid, text.data(), text.size()), "rfDataGridPaste"); }
-    /// Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group.
+    /// Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns.
     RfResult undoPush(std::string_view label, uint64_t mergeKey, RfUndoFn callback, void* userData, RfUndoFreeFn freeData, RfBool32 applyNow) { return check(ctx_, rfUndoPush(ctx_, label.data(), label.size(), mergeKey, callback, userData, freeData, applyNow), "rfUndoPush"); }
     /// Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
     RfResult undo() { return check(ctx_, rfUndo(ctx_), "rfUndo"); }
@@ -2401,7 +2401,7 @@ public:
     uint64_t showFileDialog(const rf::FileDialogInfo& pInfo) { RfFileDialogInfo pInfo_ = pInfo.c(); return showFileDialog(&pInfo_); }
     /// Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED.
     uint64_t openUrl(std::string_view url) { uint64_t pRequest{}; check(nullptr, rfOpenUrl(h_, url.data(), url.size(), &pRequest), "rfOpenUrl"); return pRequest; }
-    /// Take the next app or window event, or RF_EMPTY. [The result is valid until the next call of this function.]
+    /// Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. [The result is valid until the next call of this function.]
     std::optional<RfAppEvent> nextEvent() { RfAppEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_APP_EVENT; if (check(nullptr, rfNextAppEvent(h_, &pEvent), "rfNextAppEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
     /// Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.
     RfResult run(RfFrameFn frame, void* userData) { return check(nullptr, rfRun(h_, frame, userData), "rfRun"); }

@@ -550,9 +550,12 @@ dependencies = [
  "rf-bundle",
  "rf-charts",
  "rf-markdown",
+ "rf-math",
  "rf-platform",
+ "rf-render",
  "rf-testkit",
  "rf-util",
+ "rf-vulkan",
  "rf-widgets",
 ]
 

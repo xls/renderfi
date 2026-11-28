@@ -32,6 +32,10 @@ rf-widgets = { path = "../../crates/rf-widgets" }
 rf-app = { path = "../../crates/rf-app" }
 rf-charts = { path = "../../crates/rf-charts" }
 rf-markdown = { path = "../../crates/rf-markdown" }
+rf-math = { path = "../../crates/rf-math" }
 
 [dev-dependencies]
 rf-testkit = { path = "../../crates/rf-testkit" }
+# The 3D demos are drawn by the CPU renderer and by Vulkan, frame by frame.
+rf-render = { path = "../../crates/rf-render" }
+rf-vulkan = { path = "../../crates/rf-vulkan" }

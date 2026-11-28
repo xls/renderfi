@@ -1,6 +1,7 @@
-//! Selecting and copying text as in a browser: plain text (labels, values)
-//! can be selected with the mouse and copied with Ctrl+C or the right-click
-//! menu; widget chrome (buttons, sliders, menus) cannot. The copy is a
+//! Selecting and copying text: selection is opt-in, so the page sets
+//! `user-select: text` on its root. Then plain text (labels, values) can be
+//! selected with the mouse and copied with Ctrl+C or the right-click menu;
+//! widget chrome (buttons, sliders, menus) cannot. The copy is a
 //! request to the host (the headless clipboard: read from the UI here,
 //! never the real one).
 
@@ -10,7 +11,7 @@ mod common;
 use common::{Test, WidgetTest};
 
 const PAGE: &str = r#"
-<box id="root" style="flex-direction: column; padding: 10; gap: 8; align-items: flex-start">
+<box id="root" style="flex-direction: column; padding: 10; gap: 8; align-items: flex-start; user-select: text">
   <text id="title" text="Vertices 1024"/>
   <button id="ok" style="width: 120"><text id="ok-text" text="Press me"/></button>
   <text id="below" text="Edges 2048"/>
