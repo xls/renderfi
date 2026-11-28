@@ -177,6 +177,8 @@ if self.entries > 8192 { self.map.clear(); self.words.clear(); self.entries = 0;
 
 **Change.** Two generations: when the young map is full, drop the old map and swap. An entry that is used moves to the young map. Keep the widest word on the `TextLayout` of the unwrapped measure, not in a second map. **Size** S. **Risk** low.
 
+**Done.** The text cache has two generations with a byte budget (8 MB each). Used entries move to the young one; a full young one drops the old one. The widest word is still a second map, now in the same generations (`frame.rs`, `TextCache`; tests in `cache_tests.rs`).
+
 ### 3.4 Process-global tables that only grow, with a silent limit [V]
 
 **What.** Four tables keep style structs `Copy` by storing a number in the style and the data in a global list behind an `RwLock`:
@@ -192,6 +194,8 @@ An insert takes the write lock and searches the list from the start (`style.rs:1
 **Why it matters.** Animation friendly, thread safety, and clear warnings. The tables are shared by all contexts, so one document in the sandbox can use up a table for the host app. The linear search under a global write lock is in the style pass.
 
 **Change.** Keep the tables per `Ui`, with reference counts or a sweep when no style uses an entry. For animated values, do not intern: keep the interpolated list on the animation and pass it to the text shaper. Warn once when a table is full. **Size** S to M. **Risk** low.
+
+**Done.** The four tables are one `rf_core::intern::Table` with a hash index. Handles carry a generation. The frame pins the values its box styles and style cache hold, the animator those of its target styles; a sweep drops values nothing pins and nobody used for two seconds. A full table warns once and gives no handle (never another value). `linear()` easings are kept for ever (copies live where no pin reaches). Animations keep text shadows as lists. The tables stay global, not per `Ui`. `tests/style_tables.rs` animates a font axis for an hour.
 
 ### 3.5 Node death is found by polling [A, V]
 
@@ -342,6 +346,8 @@ Because of that, the emitters guess:
 3. Move the AngelScript runtime text to a `.cpp` file that the emitter includes.
 4. Give Python the same method layer that C++ and Swift have.
 
+**Done (the guard).** Every exported function starts with `guard` or `guard_or` (`rf-capi/src/lib.rs`): a panic becomes `RF_ERROR_INTERNAL` with its message in rfGetLastError. rf-gen checks it for every function of the spec. The rest of the prologue is still typed by hand.
+
 **Size** M. **Risk** low for 1, 3, 4. Medium for 2: 259 functions move, in steps.
 
 ### 5.3 What still forces Rust [A+]
@@ -399,17 +405,23 @@ Web apps ported from React use `z-index` and `position: fixed` on almost every p
 
 **Change.** Cull per subtree, not per frame: skip culling only inside a lifted node, a 3D space or a native widget's children, and keep it everywhere else. **Size** S to M. **Risk** medium: the reasons for the exclusions (ink bounds of lifted nodes) need tests.
 
+**Done.** Culling stays on with native widgets, 3D and lifted nodes. Only the lifted nodes and the nodes above them (`lift_path`) are always visited.
+
 ### 6.2 `native_sync` walks the whole tree on every structural change [V]
 
 `crates/renderfi/src/native.rs:1997-2012`: when `layout_version` changed, the loop is `for n in self.ctx.tree().iter()` to find nodes that have no widget yet. Adding one row to a 50,000-node tree visits 50,000 nodes. The component pass next to it uses `tree.changed()` (`crates/renderfi/src/component.rs:1077`) and is correct.
 
 **Change.** Use the changed list. **Size** S. **Risk** low.
 
+**Done.** `native_adopt` uses the changed and detached lists of the tree, and runs again before styling for nodes the hooks made. `Ui::destroy` drops only the widgets of the removed nodes.
+
 ### 6.3 `native_props` compares every native widget on every paint change [V]
 
 `crates/renderfi/src/native.rs:2125-2134`: when `paint_version` changed, the loop visits every slot and compares its saved property list with the node's. Each slot also keeps a full copy of the node's properties (made in `native_create`, `:2065`), which doubles their memory for native widgets.
 
 **Change.** Take the changed nodes from the tree's list and ask the tree which properties changed (rf-core already has `track_changes` and `take_changes`, `crates/rf-core/src/context.rs:218-232`). Drop the copy. **Size** S. **Risk** low.
+
+**Done** (first half). Only native widgets whose node is in the changed list are compared. The copy of the properties stays: `take_changes` has one reader, the widgets.
 
 ### 6.4 `Widgets::frame_pass` polls every instance every frame [A+]
 
@@ -419,12 +431,16 @@ The property sync beside it is change-driven and good (`sync_changed`, `:1212-12
 
 **Change.** Drive these steps from the settle hook of 3.1 with the list of nodes whose box changed. **Size** M, together with 3.1. **Risk** low.
 
+**Done** (without the settle hook). Rulers sync only when their range, width or value changed; tree-views that are idle skip their frame while `Ui::paint_state` is the same; toolbar, tab, breadcrumb and segment placement is skipped while the paint state is the same.
+
 ### 6.5 Smaller per-frame costs [V]
 
 - `image_cache_pass` (`crates/renderfi/src/image_cache.rs:330-345`): on any restyle or relayout it copies and sorts all image nodes and computes the screen box of each. It should look at `image_touched` plus the nodes in a moved scroll container.
 - `sync_virtual` (`crates/renderfi/src/data.rs:362-396`): every update, for every virtual list, walks up to the scroll container. It should run when a scroll offset or a box changed.
 - `build_layers` (`crates/renderfi/src/frame.rs:4351-4388`): every update that changes anything sorts all lifted nodes into tree order and walks each one's ancestors. With many `z-index` nodes that is O(lifted x depth) per frame.
 - The re-style list is built with `depth_under` per marked node and a sort (`frame.rs:4052-4055`). Fine for small changes.
+
+**Done** (`image_cache_pass`). After a style change the pass runs only when a transform moved boxes; the sorted node list is kept until the set changes.
 
 Each is S and low risk.
 
