@@ -1376,6 +1376,7 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 | `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides. `mode` is another name for it |
 | `arrows` | true | show the two arrows |
 | `dots` | true | show one dot per slide |
+| `indicator` | | how the dots show where the slides are: `dots` or `worm` (`blob` is another name). Empty: the CSS variable `--carousel-indicator` decides, else `dots` |
 | `lazy` | 1 | how many slides on each side of the current one have a place |
 | `on-change` | | the action sent when the current slide changes (event `emit`, the payload is the index) |
 
@@ -1386,18 +1387,21 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 - **Keys.** Left and Right (also Page Up and Page Down) go one slide. Home and End go to the first and the last slide. Space pauses and resumes autoplay.
 - **Autoplay waits** while the pointer is over the carousel, while the keyboard focus is in it, and after Space paused it. It never runs when the user asked for less motion (`ui.set_reduced_motion`). Then glides also jump. The app can sleep between slides: `ui.next_frame_in()` gives the time of the next one.
 - **Lazy slides.** Only the slides near the current one have a place. The others are hidden and their images are not loaded or decoded. "Near" is `lazy` slides on each side (two for `coverflow`), counted from the current slide and from the slide a motion goes to.
-- **Parts.** The arrows are `carousel-arrow` nodes with the class `prev` or `next`. The dots are `carousel-dot` nodes in a `carousel-dots` row. The dot of the current slide has the class `selected`. `Widgets` makes the parts. An app without `Widgets` calls `carousel::sync(ui, node)`.
+- **Parts.** The arrows are `carousel-arrow` nodes with the class `prev` or `next`. The dots are `carousel-dot` nodes in a `carousel-dots` row. The dot of the current slide has the class `selected`. The lit dot is three `carousel-blob` nodes over the dots (the classes `tail`, `bridge` and `head`). `Widgets` makes the parts. An app without `Widgets` calls `carousel::sync(ui, node)`.
+- **The lit dot follows the slides in the same frame.** A drag, a fling, a glide, a key or a change from code moves it at once. It does not wait until the slides come to rest. `indicator: dots` moves the light from one dot over to the next one: the lit dot fades out and gets smaller, the next one fades in and grows. `indicator: worm` stretches one blob from the dot to the next one like a drop of liquid: in the first half of the way the head moves on, in the second half the tail follows. Fully stretched, the middle is thinner. From the last dot to the first one (with `loop`) the light fades over. When the user asks for less motion, the nearest dot is lit and nothing stretches.
+- **Style the dots** with the variables `--carousel-dot-size` (8), `--carousel-dot-gap` (6), `--carousel-dot-color` (the dots), `--carousel-dot-active-color` (the lit dot) and `--carousel-dots` (the row behind them). The carousel reads the size and the gap to place the lit dot, so set them with the variables, not with `width` on `carousel-dot`.
+- **Tools.** The inspector shows the part `indicator` with its `progress` (2.37: a bit past the third dot) and one `blob` part per piece. `carousel::indicator(ui, node)` gives the same to tests.
 - **Screen readers** find the buttons "Previous slide" and "Next slide", one tab per slide ("Slide 2 of 5", the current one selected) and the slides in view as groups with the same names. Give a slide a `label` of its own to name it.
-- **Cost.** While the slides move, each one is a kept picture. A frame of a swipe or a glide does no style and no layout work, and records no slide again. At rest the current slide is drawn in place with sharp text.
+- **Cost.** While the slides move, each one is a kept picture. A frame of a swipe or a glide does no style and no layout work, and records no slide again. The lit dot is moved the same way. At rest the current slide is drawn in place with sharp text.
 
 ```css
-carousel { --carousel-effect: coverflow; perspective: 900 }
+carousel { --carousel-effect: coverflow; --carousel-indicator: worm; perspective: 900 }
+carousel { --carousel-dot-size: 10; --carousel-dot-gap: 8; --carousel-dot-active-color: #ffcc00 }
 carousel-arrow { background-color: #00000080; border-radius: 4 }
-carousel-dot.selected { background-color: #ffcc00 }
 carousel::part(dots) { background-color: transparent }
 ```
 
-Helpers: `carousel::index(ui, node)`, `carousel::go_to(ui, node, 2)`, `carousel::next(ui, node)`, `carousel::previous(ui, node)`, `carousel::position(ui, node)`.
+Helpers: `carousel::index(ui, node)`, `carousel::go_to(ui, node, 2)`, `carousel::next(ui, node)`, `carousel::previous(ui, node)`, `carousel::position(ui, node)`, `carousel::indicator(ui, node)`.
 
 Limits: a drag that ends over the node it started on still counts as a click on that node. There is no live region yet.
 
