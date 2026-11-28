@@ -309,7 +309,6 @@ fn fuzz_find_matches_follow_edits() {
 /// every paint for a single caret, so a caret after "é" (and no bracket
 /// at the caret) is enough.
 #[test]
-#[ignore = "bug: matching_bracket panics after a multi-byte character"]
 fn matching_bracket_after_a_multi_byte_character() {
     let mut d = Doc::new("é");
     assert_eq!(d.matching_bracket(2), None);
@@ -320,7 +319,6 @@ fn matching_bracket_after_a_multi_byte_character() {
 /// the text, and `TextBuffer::slice` panics. Ctrl+D (`select_next_match`)
 /// with a selection over a line break gets there.
 #[test]
-#[ignore = "bug: Ctrl+D with a multi-line selection panics on a multi-byte character"]
 fn select_next_match_of_a_multi_line_selection() {
     // "a\nb" is selected; later a line ends with "a" and the next starts with "é"
     let mut d = Doc::new("a\nb\na\né");
@@ -333,7 +331,6 @@ fn select_next_match_of_a_multi_line_selection() {
 /// are; an offset inside a character panics at once or at the next edit.
 /// (The text field's `Ui::select_text` snaps such offsets.)
 #[test]
-#[ignore = "bug: code editor API panics on offsets inside a character"]
 fn api_offsets_inside_a_character() {
     let mut d = Doc::new("éé");
     let _ = d.pos_utf16(1);
@@ -350,7 +347,6 @@ const MARKUP: &str = r#"<box style="flex-direction: column; width: 800; height: 
 /// The bug of `matching_bracket_after_a_multi_byte_character` as a user
 /// meets it: type "é" in the code editor; the next paint panics.
 #[test]
-#[ignore = "bug: matching_bracket panics after a multi-byte character"]
 fn typing_a_multi_byte_character_in_the_code_editor() {
     let mut t = Test::open(MARKUP);
     let ed = t.by_id("ed");
@@ -366,7 +362,6 @@ fn typing_a_multi_byte_character_in_the_code_editor() {
 
 /// The same for a text that the app gives: a caret after "é" at a paint.
 #[test]
-#[ignore = "bug: matching_bracket panics after a multi-byte character"]
 fn a_caret_after_a_multi_byte_character_in_the_code_editor() {
     let mut t = Test::open(MARKUP);
     let ed = t.by_id("ed");
@@ -382,7 +377,6 @@ fn a_caret_after_a_multi_byte_character_in_the_code_editor() {
 /// from `start` to the caret: a panic when `start` is inside a character
 /// of the text of now.
 #[test]
-#[ignore = "bug: code editor API panics on offsets inside a character"]
 fn a_late_completion_answer() {
     use rf_widgets::code::{CompletionItem, CompletionKind, Completions};
     let mut t = Test::open(MARKUP);

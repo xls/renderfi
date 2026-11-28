@@ -5,3 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+# Random Unicode text for the fuzz tests.
+rf-util = { path = "../rf-util" }

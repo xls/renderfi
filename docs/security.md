@@ -178,6 +178,23 @@ SVG has limits of its own, for every SVG (also the app's): 200000 elements, 1000
 | `decoded_bytes` | 256 MiB | before an image is decoded, for all images of the document. An SVG counts with its paths and the pixels inside it |
 | `fonts` | 0 | documents cannot load fonts (`@font-face` in a document's CSS is dropped) |
 
+Nesting limits. They hold for all text, not only for documents, and no policy changes them. The parsers call themselves once per level, so text from outside must not choose the depth.
+
+| What | Limit | Deeper input |
+|---|---|---|
+| Brackets in a CSS value, a condition of `@media`, `@supports` or `@container` | 32 | the declaration or the rule is skipped, with an error |
+| `:is()`, `:not()`, `:where()`, `:has()` inside each other | 32 | the rule is skipped, with an error |
+| `{}` blocks inside each other (nested rules and at-rules) | 32 | the block is skipped, with an error |
+| Terms of one `calc()` | 256 | the value is not valid |
+| Custom properties of one element that name each other in a chain | 64 | the value is not valid, like a missing variable |
+| Markdown: quotes and lists inside each other | 32 | read as paragraph text |
+| TeX and MathML formulas | about 100 levels | a parse error |
+| Regex groups | 50, and 16 repeats in a row | a pattern error |
+| D-Bus values | 64 (the D-Bus rule) | a protocol error |
+| Dock layout text: splits | 64 | `restore` gives an error and changes nothing |
+
+Size limits of pictures: a CPU surface has at most 32767 pixels on a side. `render_to_image` gives `InvalidInput` for a larger picture, a render target is made 32767 pixels at most (with a warning in the log), and an image with a larger side is not drawn. A blur is at most 10000 px.
+
 Functions:
 
 | Rust | C | |

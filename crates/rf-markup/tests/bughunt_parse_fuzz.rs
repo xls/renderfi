@@ -230,7 +230,6 @@ fn run(which: usize, r: &mut Rng) {
 /// Fails today at three places (see `docs/reviews/2026-11-28-bug-hunt.md`,
 /// the three slices inside a character). 6 million cases found no other.
 #[test]
-#[ignore = "bug: three string slices inside a character (selector.rs:446, selector.rs:993, lib.rs:620)"]
 fn random_text_never_panics_a_parser() {
     let seed = env_number("RF_SEED", 0xB06_4047);
     let cases = env_number("RF_CASES", 300_000);

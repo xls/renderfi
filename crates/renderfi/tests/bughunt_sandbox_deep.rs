@@ -130,13 +130,11 @@ fn explore() {
 /// the UI thread runs out and the process ends. `:is()` and `:where()`
 /// take the same path.
 #[test]
-#[ignore = "bug: deeply nested :not() in a document's CSS overflows the stack"]
 fn nested_not_selectors_cannot_end_the_process() {
     run_on(STACK, case("not", 40_000));
 }
 
 #[test]
-#[ignore = "bug: deeply nested :is() in a document's CSS overflows the stack"]
 fn nested_is_selectors_cannot_end_the_process() {
     run_on(STACK, case("is", 40_000));
 }
@@ -151,7 +149,6 @@ fn nested_is_selectors_cannot_end_the_process() {
 /// stack. 12000 properties (the most that fit a document) pass on 8 MiB
 /// in this build.
 #[test]
-#[ignore = "bug: a long chain of var() references overflows a 1 MiB stack"]
 fn a_chain_of_custom_properties_on_a_small_stack() {
     run_on(1 << 20, case("var_chain", 6_000));
 }

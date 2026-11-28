@@ -549,7 +549,7 @@ fn fuzz_font(path: &str, seeds: std::ops::Range<u64>) {
             }
             _ => {
                 // break bytes inside one table, mostly near its start (headers, offsets, counts)
-                let (_, off, len) = *r.pick(&tabs);
+                let (_, off, len) = *r.pick(tabs);
                 if len == 0 || off + len > data.len() {
                     return;
                 }

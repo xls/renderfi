@@ -17,4 +17,6 @@ rf-syntax = { path = "../rf-syntax" }
 rf-math = { path = "../rf-math", optional = true }
 
 [dev-dependencies]
+# Random Unicode text for the fuzz tests.
+rf-util = { path = "../rf-util" }
 rf-math = { path = "../rf-math" }

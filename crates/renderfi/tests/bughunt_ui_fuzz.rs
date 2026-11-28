@@ -480,7 +480,6 @@ fn run_case(seed: u64, case: u64) {
 /// `bughunt_core.rs`): the blur overflow (also through keyframes), the
 /// endless column rules, and blurs that take more than 15 s (case 367).
 #[test]
-#[ignore = "bug: blur overflow and slow blurs in the CPU effect code; long run"]
 fn a_random_ui_with_hard_values_never_panics() {
     let seed = env_number("RF_SEED", 0xB06_0001);
     let cases = env_number("RF_CASES", 400);

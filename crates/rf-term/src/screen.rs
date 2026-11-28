@@ -357,6 +357,8 @@ impl Screen {
         if (cols, rows) == (self.cols, self.rows) {
             return;
         }
+        // the cell of the last cluster moves or goes away
+        self.end_cluster();
         let alt_shift = self.resize_alt(cols, rows);
         self.reflow_primary(cols, rows);
         self.cols = cols;
@@ -1242,7 +1244,8 @@ impl Perform for Screen {
             ([], b'n') => match p.get(0) {
                 5 => self.report("\x1b[0n"),
                 6 => {
-                    let row = if self.modes.origin { y - self.top } else { y };
+                    // (a restored cursor can be above the scroll region: row 1 then)
+                    let row = if self.modes.origin { y.saturating_sub(self.top) } else { y };
                     let s = format!("\x1b[{};{}R", row + 1, x + 1);
                     self.report(&s);
                 }

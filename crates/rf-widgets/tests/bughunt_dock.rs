@@ -88,7 +88,7 @@ fn check(t: &Test, present: &[NodeId], log: &[String]) {
         match type_name(ui, node).as_str() {
             "dock-split" => {
                 let k = kids(ui, node);
-                if k.len() < 3 || k.len() % 2 == 0 {
+                if k.len() < 3 || k.len().is_multiple_of(2) {
                     fail(format!("a split has {} children", k.len()));
                 }
                 for (i, &c) in k.iter().enumerate() {

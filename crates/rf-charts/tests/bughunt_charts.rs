@@ -123,16 +123,24 @@ fn caught(f: impl FnOnce() + std::panic::UnwindSafe) -> Option<String> {
 /// The sweep: every kind with every data set. It lists what panics.
 /// BUGS it finds are also in the single tests below.
 #[test]
-#[ignore = "bug: charts panic for some data (see the single tests)"]
 fn every_kind_with_every_data_set() {
     let mut failed = Vec::new();
     for kind in ChartKind::ALL {
         for (name, data) in data_sets() {
+            // a pie does not read x, and a frame of 20000 slices takes about
+            // 0.4 s: one large data set is enough for the pies
+            if matches!(kind.name(), "pie" | "donut") && data.series.iter().any(|s| s.len() > 1000) && name != "many, a NaN y" {
+                continue;
+            }
+            let start = std::time::Instant::now();
             let r = caught(move || {
                 let (mut ui, c) = ui_with(kind.name());
                 rf_charts::set_data(&mut ui, c, data);
                 poke(&mut ui, c);
             });
+            if start.elapsed().as_secs_f64() > 2.0 {
+                eprintln!("slow: {} / {name}: {:.1} s", kind.name(), start.elapsed().as_secs_f64());
+            }
             if let Some(msg) = r {
                 failed.push(format!("{} / {name}: {msg}", kind.name()));
             }
@@ -145,7 +153,6 @@ fn every_kind_with_every_data_set() {
 /// range through `TimeAxis::set_view`, which panics when
 /// `last - (last - first) < first` in floats (x from 0.1 to 0.7).
 #[test]
-#[ignore = "bug: chart reset_view panics for x from 0.1 to 0.7 (TimeAxis clamp min > max)"]
 fn reset_view_fractional_x() {
     let (mut ui, c) = ui_with("line");
     rf_charts::set_data(&mut ui, c, ChartData::new(vec![Series::new("a", [(0.1, 1.0), (0.3, 2.0), (0.7, 3.0)])]));
@@ -159,7 +166,6 @@ fn reset_view_fractional_x() {
 /// time on x86): it sorts first, `seek` then makes the slice
 /// `x[lo + 1..hi]` with `lo + 1 > hi`.
 #[test]
-#[ignore = "bug: downsample panics on a series with a negative NaN x (slice index starts at 1 but ends at 0)"]
 fn downsample_odd_x() {
     let mut out = Vec::new();
     for bad in [f64::NAN, neg_nan(), f64::INFINITY, f64::NEG_INFINITY] {
@@ -202,7 +208,6 @@ fn ticks_at_the_edges() {
 /// gives (NaN, NaN) for the y axis, and the painter does
 /// `0.0f64.clamp(g.y.0, g.y.1)`.
 #[test]
-#[ignore = "bug: area and bar charts panic for an infinite value (f64::clamp with NaN bounds)"]
 fn infinite_value_in_a_bar_or_area_chart() {
     for kind in ["bar", "area"] {
         let (mut ui, c) = ui_with(kind);
@@ -214,7 +219,6 @@ fn infinite_value_in_a_bar_or_area_chart() {
 /// BUG: an x value that is infinite makes the x range NaN, and the time
 /// axis of every chart kind panics in `set_view` (clamp with a NaN bound).
 #[test]
-#[ignore = "bug: a chart with an infinite x panics (TimeAxis clamp with a NaN bound)"]
 fn infinite_x() {
     let (mut ui, c) = ui_with("line");
     rf_charts::set_data(&mut ui, c, ChartData::new(vec![Series::new("a", [(0.0, 1.0), (f64::INFINITY, 2.0), (2.0, 3.0)])]));
@@ -224,7 +228,6 @@ fn infinite_x() {
 /// BUG (the `downsample` bug in the widget): two line series, one of them
 /// with a negative NaN x among many points.
 #[test]
-#[ignore = "bug: a line chart with a negative NaN x in one of two series panics in downsample"]
 fn negative_nan_x_in_a_line_chart() {
     let (mut ui, c) = ui_with("line");
     rf_charts::set_data(

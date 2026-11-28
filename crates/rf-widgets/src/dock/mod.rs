@@ -70,6 +70,7 @@ mod edit;
 mod layout;
 
 pub use edit::Zone;
+pub use layout::MAX_SPLIT_DEPTH;
 
 use crate::tree::{add_type, children, closest, copy_props, is, parent, prop, put, type_id};
 use renderfi::{Action, Atom, Error, Kind, LengthUnit, NodeId, TypeId, Ui, Value, atoms};

@@ -16,7 +16,6 @@ use std::time::Duration;
 /// (`f64::INFINITY`, or a far time like 1e30) ends the app's loop with a
 /// panic in `AppWindow::timeout`.
 #[test]
-#[ignore = "bug: an infinite UI wait panics in FrameClock::ui_timeout"]
 fn a_very_long_ui_wait_is_a_long_timeout_not_a_panic() {
     let clock = FrameClock::unpaced();
     for wait in [f64::INFINITY, 1.0e30, f64::MAX] {
