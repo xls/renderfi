@@ -480,6 +480,7 @@ impl<U: WindowUi> AppWindow<U> {
         let active = access.is_active();
         let mut w = access.window(self.access_key());
         w.set_window(&self.title, self.focused);
+        w.set_native(native_window(&self.window));
         if active {
             w.set_geometry(self.window.screen_position(), self.window.scale());
             w.update(self.ui.ui(), drew);
@@ -1556,9 +1557,21 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
 }
 
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
+    access.set_native(native_window(window));
     if access.is_active() {
         access.set_geometry(window.screen_position(), window.scale());
         access.update(ui, drew);
+    }
+}
+
+/// The OS window behind `window` for the screen reader bridge: UIA and
+/// NSAccessibility answer through it (see `rf_access::Native`).
+pub fn native_window(window: &pf::Window) -> rf_access::Native {
+    match window.raw_handle() {
+        pf::RawHandle::Win32 { hwnd, .. } => rf_access::Native::Win32 { hwnd: hwnd as usize },
+        pf::RawHandle::AppKit { ns_view, ns_window } => rf_access::Native::AppKit { view: ns_view as usize, window: ns_window as usize },
+        pf::RawHandle::Web => rf_access::Native::Web,
+        _ => rf_access::Native::None,
     }
 }
 

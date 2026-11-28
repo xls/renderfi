@@ -5,7 +5,7 @@
 
 use super::consts::*;
 use crate::text::{self, TextGeometry};
-use crate::{AccessId, Change, ClipboardOp, Item, Link, RelationKind, Request, Snapshot, WindowKey};
+use crate::{AccessId, Change, ClipboardOp, Item, Link, Live, RelationKind, Request, Snapshot, WindowKey};
 use renderfi::{NodeId, Rect};
 use rf_dbus::{Call, Fault, Interface, Message, Method as M, Object, Property as P, Value};
 
@@ -321,6 +321,16 @@ fn actions(item: &Item) -> Vec<(&'static str, Request)> {
             _ => {}
         }
     }
+    // an item that opens, and a slider or spin button, as from the keyboard
+    match item.expanded {
+        Some(false) => out.push(("expand", Request::Expand(item.id, true))),
+        Some(true) => out.push(("collapse", Request::Expand(item.id, false))),
+        None => {}
+    }
+    if matches!(item.role.as_str(), "slider" | "spinbutton") && !item.disabled {
+        out.push(("increment", Request::Step(item.id, true)));
+        out.push(("decrement", Request::Step(item.id, false)));
+    }
     out
 }
 
@@ -485,10 +495,20 @@ impl Tree {
             "GetState" => vec![Value::Array("u".into(), state_words(self.states(t)).map(Value::U32).to_vec())],
             "GetAttributes" => {
                 let mut attrs = vec![(Value::str("toolkit"), Value::str("renderfi"))];
-                if let Target::Node(_, i) = t
-                    && i.level > 0
-                {
-                    attrs.push((Value::str("level"), Value::str(i.level.to_string())));
+                if let Target::Node(f, i) = t {
+                    if i.level > 0 {
+                        attrs.push((Value::str("level"), Value::str(i.level.to_string())));
+                    }
+                    // a live region and what is inside it (Orca reads changes there)
+                    let region = if i.live().is_some() { Some(*i) } else { f.snap.as_ref().and_then(|s| s.ancestor(i.id, |a| a.live().is_some())) };
+                    if let Some(live) = region.and_then(Item::live) {
+                        let word = if live == Live::Assertive { "assertive" } else { "polite" };
+                        if region.is_some_and(|r| r.id == i.id) {
+                            attrs.push((Value::str("live"), Value::str(word)));
+                        }
+                        attrs.push((Value::str("container-live"), Value::str(word)));
+                        attrs.push((Value::str("container-atomic"), Value::str("true")));
+                    }
                 }
                 vec![Value::Dict("s".into(), "s".into(), attrs)]
             }
@@ -542,6 +562,13 @@ impl Tree {
                 _ => b(false),
             },
             "GetAlpha" => vec![Value::F64(1.0)],
+            "ScrollTo" | "ScrollToPoint" => match t {
+                Target::Node(f, i) => {
+                    self.link.request(f.key, Request::ScrollIntoView(i.id));
+                    b(true)
+                }
+                _ => b(false),
+            },
             _ => b(false),
         })
     }
@@ -843,6 +870,11 @@ impl Tree {
                     out.push(event(&path(*id), "TextCaretMoved", "", offset as i32, 0, Value::I32(0)));
                 }
                 Change::TextSelection(id) => out.push(event(&path(*id), "TextSelectionChanged", "", 0, 0, Value::I32(0))),
+                // read out by Orca (object:announcement); detail1 is the politeness
+                Change::Announce { id, text, live } => {
+                    let politeness = if *live == Live::Assertive { LIVE_ASSERTIVE } else { LIVE_POLITE };
+                    out.push(event(&path(*id), "Announcement", "", politeness, 0, Value::str(text)));
+                }
                 Change::Bounds(_) => {}
             }
         }

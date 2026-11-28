@@ -129,8 +129,8 @@ Every widget is styled with CSS only and comes in three built-in skins
 | Pickers | colour, date and time pickers |
 | Overlays | menus, tooltips, dialogs, toasts, progress, spinner |
 
-The engine also has an accessibility tree (with a screen reader bridge on
-Linux), undo and redo, form validation, translations, and a sandbox for
+The engine also has an accessibility tree (with screen reader bridges on
+Linux, Windows, macOS and the web), undo and redo, form validation, translations, and a sandbox for
 markup that is not trusted.
 
 <p>
@@ -350,7 +350,9 @@ detailed notes on what works and what does not:
   that are newer were only type-checked there.
 - The web build runs with a real WebGPU in tests but has not been opened
   in a browser yet.
-- Planned next: screen reader bridges for Windows and macOS, more of the
+- The screen reader bridges for Windows and macOS are only type-checked;
+  they have not run with Narrator, NVDA or VoiceOver yet.
+- Planned next: more of the
   text stack (Indic scripts, variable fonts), a rich text editor,
   packaging, iOS and Android, and more script languages after AngelScript.
 

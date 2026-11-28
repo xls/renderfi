@@ -25,6 +25,8 @@ const ROLE_TABLE_CELL: u32 = 56;
 const ROLE_COLUMN_HEADER: u32 = 57;
 const ROLE_TERMINAL: u32 = 60;
 const ROLE_TREE_TABLE: u32 = 66;
+const ROLE_TREE_ITEM: u32 = 91;
+const ROLE_STATUS_BAR: u32 = 54;
 const ROLE_PUSH_BUTTON: u32 = 43;
 const ROLE_SLIDER: u32 = 51;
 const ROLE_FRAME: u32 = 23;
@@ -484,4 +486,83 @@ fn libatspi_reads_the_new_interfaces() {
         actions.extend(t.1.handle_all(&mut t.0, a));
         rf_widgets::slider::value(&t.0, t.0.find("rough").unwrap()) == 0.5 && t.0.selection() == Some((name_node, 3, 3))
     });
+}
+
+const MORE: &str = r#"<box style="flex-direction: column; width: 400; height: 600">
+  <slider id="rough" min="0" max="1" step="0.05" value="0.35" label="Roughness" on-change="roughness" style="width: 100"/>
+  <tree-view id="tree" label="Layers" style="width: 380; height: 120" row-height="24"/>
+  <box id="list" style="overflow: scroll; height: 100; flex-direction: column">
+    <box style="height: 300; flex-shrink: 0"/>
+    <box id="far" on-click="far" style="height: 20; flex-shrink: 0"><text>Far away</text></box>
+  </box>
+</box>"#;
+
+/// The names of the actions of an object.
+fn action_names(sr: &mut Reader, path: &str) -> Vec<String> {
+    let r = sr.call(path, "Action", "GetActions", &[]);
+    r[0].items().iter().map(|a| a.items()[0].as_str().unwrap().to_string()).collect()
+}
+
+fn do_action(sr: &mut Reader, path: &str, name: &str) {
+    let at = action_names(sr, path).iter().position(|a| a == name).unwrap_or_else(|| panic!("no action {name} on {path}"));
+    assert_eq!(sr.call(path, "Action", "DoAction", &[Value::I32(at as i32)]), [Value::Bool(true)]);
+}
+
+#[test]
+fn steps_expanding_scrolling_and_announcements() {
+    use rf_widgets::tree_view::TreeModel;
+    let Some(bus) = PrivateBus::start() else {
+        eprintln!("dbus-daemon not found: skipped");
+        return;
+    };
+    let mut t = widgets_ui(MORE);
+    let tree = t.0.find("tree").unwrap();
+    let mut m = TreeModel::new();
+    let group = m.add(None, "Group".to_string());
+    m.add(Some(group), "Inside".to_string());
+    t.1.set_tree_model(&mut t.0, tree, m).unwrap();
+    frame(&mut t);
+    let (mut bridge, mut sr) = connect(&bus, Options { snapshots_per_second: u32::MAX, ..Options::new("Test App") });
+    bridge.update(&t.0, false);
+
+    // a slider steps like the arrow keys
+    let rough = sr.find(ROLE_SLIDER, "Roughness");
+    assert_eq!(action_names(&mut sr, &rough), ["increment", "decrement"]);
+    do_action(&mut sr, &rough, "increment");
+    asked(&mut bridge, &mut t, "the step", |ui, _| (rf_widgets::slider::value(ui, ui.find("rough").unwrap()) - 0.40).abs() < 1e-9);
+
+    // a tree item opens and closes
+    frame(&mut t);
+    bridge.update(&t.0, true);
+    let item = sr.find(ROLE_TREE_ITEM, "Group");
+    assert!(action_names(&mut sr, &item).contains(&"expand".to_string()));
+    do_action(&mut sr, &item, "expand");
+    // (the tree-view makes its rows in `Widgets::frame`)
+    wait_for("the tree item to open", || {
+        let a = bridge.actions(&mut t.0);
+        t.1.handle_all(&mut t.0, a);
+        frame(&mut t);
+        t.0.dump_accessibility().contains("\"Inside\"")
+    });
+    bridge.update(&t.0, true);
+    let item = sr.find(ROLE_TREE_ITEM, "Group");
+    assert_eq!(sr.event(&item, "StateChanged", "expanded")[1], Value::I32(1));
+    assert!(action_names(&mut sr, &item).contains(&"collapse".to_string()));
+
+    // scroll into view
+    let list = t.0.find("list").unwrap();
+    let far = sr.find(ROLE_PUSH_BUTTON, "Far away");
+    assert_eq!(sr.call(&far, "Component", "ScrollTo", &[Value::U32(0)]), [Value::Bool(true)]);
+    asked(&mut bridge, &mut t, "the scrolling", |ui, _| ui.scroll_offset(list).1 > 0.0);
+
+    // a toast is a live region: it is announced, and says it is live
+    t.1.toast(&mut t.0, "File saved", rf_widgets::toast::ToastKind::Info, 0.0).unwrap();
+    frame(&mut t);
+    bridge.update(&t.0, true);
+    let toast = sr.walk().into_iter().find(|(_, r, _)| *r == ROLE_STATUS_BAR).expect("the toast").0;
+    let said = sr.event(&toast, "Announcement", "");
+    assert_eq!((&said[1], &said[3]), (&Value::I32(1), &Value::variant(Value::str("File saved"))));
+    let attrs = sr.call(&toast, "Accessible", "GetAttributes", &[]);
+    let attr = |k: &str| attrs[0].get(k).and_then(Value::as_str).map(str::to_string);
+    assert_eq!((attr("live"), attr("container-live")), (Some("polite".into()), Some("polite".into())), "{attrs:?}");
 }

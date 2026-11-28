@@ -13,4 +13,4 @@ box.copies 220 81 1060x434 o1.00
                 text.h 376 186 202x17 o1.00
                 text. 376 207 202x33 o1.00
                 text.more 376 186 0x0 o1.00
-          splitter.handle 602 166 8x5 o1.00
+          splitter.handle 602 166 8x230 o1.00

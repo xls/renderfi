@@ -14,7 +14,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Linux: Wayland, X11, headless; Vulkan; CPU (fatmap) | done |
 | Windows: Win32 platform layer, D3D12 backend | done; runs on the user's PC (modeler, multiwindow, vterm on ConPTY). Open: the CPU renderer is slower than on Linux (docs/platforms/windows.md, "CPU renderer: open work") |
 | macOS: AppKit platform layer, Metal backend | done; runs on the user's Mac (modeler, multiwindow, Swift demo) |
-| The web: WebAssembly (`wasm32-unknown-unknown`, no crates), a canvas as the window (`rf-platform` web backend), WebGPU (`rf-webgpu`, WGSL shaders), `fetch` for assets, `rf_app::run` for apps that cannot own a loop, a hand-written loader (`web/renderfi.js`) | done without a browser: the hello app, the showcase and the game HUD build, start and draw with a real WebGPU (Deno) in `scripts/test_web.sh`, and the hello app's pictures match rf-vulkan's. Not yet opened in Chrome, Firefox or Safari (docs/platforms/web.md, "First run in a browser"). Open: 3D scenes and mipmaps of render targets, vector colour glyphs (COLR, SVG), LCD text, a DOM mirror for screen readers, threads (decoding off the page's thread), the developer tools, the C API, popups as layers of the page |
+| The web: WebAssembly (`wasm32-unknown-unknown`, no crates), a canvas as the window (`rf-platform` web backend), WebGPU (`rf-webgpu`, WGSL shaders), `fetch` for assets, `rf_app::run` for apps that cannot own a loop, a hand-written loader (`web/renderfi.js`) | done without a browser: the hello app, the showcase and the game HUD build, start and draw with a real WebGPU (Deno) in `scripts/test_web.sh`, and the hello app's pictures match rf-vulkan's. Not yet opened in Chrome, Firefox or Safari (docs/platforms/web.md, "First run in a browser"). Open: 3D scenes and mipmaps of render targets, vector colour glyphs (COLR, SVG), LCD text, threads (decoding off the page's thread), the developer tools, the C API, popups as layers of the page |
 | iOS: UIKit platform layer on the Metal backend | later |
 | Android: NativeActivity/GameActivity, Vulkan (GLES fallback) | later |
 | Static and dynamic linking of every system library (`rf-syslib`) | done |
@@ -30,7 +30,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Pointer lock with relative motion (`set_pointer_lock`, `PointerDelta`, `PointerLockChanged`): Wayland, X11, Windows, macOS, headless | done on Linux; Windows and macOS type-checked |
 | Pinch events (`Event::Pinch`) on Linux: Wayland pointer gestures, X11 XInput2 gestures (macOS sends them) | planned (open gap) |
 | Number pad keys without NumLock: the modeler's number pad views (1, 3, 5, 7, `.`) need NumLock on | planned (open gap) |
-| Screen-reader bridges: UI Automation (Windows), NSAccessibility (macOS) | planned |
+| Screen-reader bridges: UI Automation (Windows), NSAccessibility (macOS), a DOM copy with ARIA (web); live regions (toasts) on all | written: Linux and the web tested without a person, Windows and macOS type-checked with their logic unit-tested; not yet tried with Narrator, NVDA or VoiceOver (docs/screen-reader-tests.md) |
 
 ## 2. Rendering and text
 
@@ -193,7 +193,7 @@ a host outside the core.
 | Frame clock, next: late frame starts on X11, Windows and macOS (they need the display's report of shown frames: Present CompleteNotify for our own pixmaps, DXGI frame statistics, `CAMetalDisplayLink`); `CVDisplayLink` before macOS 14 (a timer now); one GPU device for several windows with render threads (a queue lock); GPU time of tools apart with a render thread | next |
 | Selector invalidation sets, ancestor filter, memory per node, node id blocks (review 11, 12, 18) | done: 51,026 nodes and 2,003 rules, a class on the root 645 ms to 54 ms, inserting a row 31 ms to 0.26 ms; a plain box 1,516 to 376 bytes (DESIGN.md §2.5.2). Later: style groups shared one by one, a smaller `Node` |
 | Benchmark suite against Electron, Flutter, Qt Quick, Slint, egui (review §5) | in progress |
-| UI Automation (Windows) and NSAccessibility (macOS) bridges (review 13) | next |
+| UI Automation (Windows) and NSAccessibility (macOS) bridges (review 13) | written; needs a run with real screen readers (docs/screen-reader-tests.md) |
 | Decide the text stack: OS shapers through rf-syslib, Indic, variable fonts (review 8) | planned |
 | Host engines bring their own GPU device; texture import with sync; gamepad; tear-off panels (review 9) | planned |
 | Markup hot reload that keeps node ids (review 14) | planned |

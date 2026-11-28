@@ -433,10 +433,20 @@ UI.
 ### 2.4.4 Screen reader bridges (`rf-access`)
 
 - **Shape.** `rf_access::Bridge` is the same on every OS. Each OS is one
-  backend module behind one `#[cfg]` with one function, `start`, that runs
-  the backend's own threads (`rf-access/src/backend/`). Linux has AT-SPI2;
-  on other OSes the bridge stays off. UIA and NSAccessibility will be new
-  backends of the same shape (see "Other OSes" below).
+  backend module behind one `#[cfg]` with one function, `start`
+  (`rf-access/src/backend/`): AT-SPI2 on Linux, UI Automation on
+  Windows, NSAccessibility on macOS, and a DOM copy with ARIA roles on
+  the web. AT-SPI runs on threads of its own; the other three answer on
+  the UI thread and keep the windows in one `backend::local::Local`.
+  What each of those three says for a node (roles, patterns, attributes,
+  the events for a change, the request an action makes) is in a
+  `*_map` module without OS code, so it is unit-tested on every OS.
+- **The OS window.** UIA answers `WM_GETOBJECT` of the window, and
+  NSAccessibility asks the content view. So the app gives the bridge
+  each window's OS window (`Window::set_native`, an `rf_access::Native`);
+  rf-app's `update_access` does it from rf-platform's `RawHandle`. It is
+  sent while no screen reader runs too (one compare per turn), so the
+  first question can be answered.
 - **One bridge per app, a frame per window.** `Bridge::window(key)` names
   a window by the app's own key (rf-app: the platform window id); each
   window sends its own snapshots, title, focus and place, and gets its
@@ -500,52 +510,70 @@ UI.
   (`Ui::access_action`). rf-app's `accessibility()` starts the bridge for
   apps (off on the headless backend); the modeler, vterm, the node graph,
   the multiwindow example and the guide app use it.
+- **Live regions.** A node with the role `status` or `log` (polite) or
+  `alert` (assertive) is a live region, as in ARIA: when it shows new
+  text, or appears with text, `diff` gives `Change::Announce` with what
+  it says (its name, else the text inside it, without buttons). rf-widgets
+  toasts are `status` (`alert` for warnings and errors). AT-SPI sends an
+  `Announcement` event and the `live` / `container-live` attributes, UIA
+  `UiaRaiseNotificationEvent` (else `LiveRegionChanged`), macOS
+  `NSAccessibilityAnnouncementRequestedNotification` with a priority, the
+  web two hidden `aria-live` regions.
+- **More requests.** `Request::Step` (increment and decrement: the arrow
+  keys to the node, or a native part's own action), `Request::Expand`
+  (a tree item gets an `expand` or `collapse` action for its `on-click`
+  handler, which the tree-view takes; other nodes are clicked) and
+  `Request::ScrollIntoView` (`Ui::scroll_into_view`).
+- **Windows, UIA.** The bridge subclasses each window (`SetWindowSubclass`)
+  and answers `WM_GETOBJECT` with `UiaReturnRawElementProvider`. The
+  first request turns snapshots on. COM objects by hand (no crates): one
+  element per item, made when UIA first asks, released when the item
+  goes; a gone element answers `UIA_E_ELEMENTNOTAVAILABLE`. The window
+  is the fragment root (its title comes from the HWND host provider).
+  Patterns: Invoke, Toggle, Value, RangeValue, ExpandCollapse,
+  SelectionItem, Selection, ScrollItem, Text and TextRange (characters,
+  words, lines as drawn, `GetBoundingRectangles` from `TextGeometry`),
+  Grid, GridItem, Table, TableItem. Relations are `LabeledBy`,
+  `DescribedBy` and `ControllerFor`. `diff` becomes focus, property,
+  structure, text and selection events, raised only while
+  `UiaClientsAreListening`. Rectangles are screen pixels
+  (`ClientToScreen`, `GetDpiForWindow`). With
+  `ProviderOptions_UseComThreading` UIA calls the providers on the
+  window's thread.
+- **macOS, NSAccessibility.** A root element (`RfAccessElement`, a
+  subclass of `NSAccessibilityElement` made at run time with rf-objc)
+  hangs on the content view (`rf_objc::set_accessibility_root`, an
+  associated object); `RfView` gives it as its child and sends it hit
+  tests and focus questions. The first question turns snapshots on.
+  One element per item, made when VoiceOver first asks, answering role,
+  subrole, label, value, frame (screen points, y up), actions (press,
+  increment, decrement, show menu, cancel), setters (focus, value,
+  selected text range, disclosed), text by line and range (UTF-16
+  offsets), table and outline rows. Changes become
+  `NSAccessibilityPostNotification`. Public AppKit API only.
+- **Web.** A layer over the canvas (`web/renderfi.js`) holds one element
+  per item with its ARIA role and attributes, placed where the item is.
+  It is off until the page turns it on: one visually hidden button "Turn
+  on screen reader support" (or the loader option `accessibility: "on"`).
+  After the first build only the changes go to the page (one JSON array
+  per snapshot). The app's focus moves the DOM focus; keys on the layer
+  go to the same handlers as the hidden text field, and text fields are
+  real `<input>`s whose typing goes to the app. Clicks, focus moves and
+  range changes from the screen reader become requests. A wasm build
+  has no timer thread: the page's timer asks for a held-back snapshot.
 - **Limits.** On Wayland screen coordinates are window coordinates (see
   above). A native widget's part cannot take a new value or text yet
   (its own actions work). Text attributes (fonts, colors) are not given.
-  Tests run on a private `dbus-daemon` with the real registry and
-  libatspi, never on the user's session bus.
-- **Other OSes.** UIA (Windows) and NSAccessibility (macOS) are not
-  written yet; the bridge stays off there. They are new backends of the
-  same shape, `start(options, link)`, and use the same snapshots,
-  `diff`, requests and answers. What each one needs (the plans are also
-  in `rf-access/src/backend/uia.rs` and `macos.rs`):
-  - *Windows, UIA.* The window answers `WM_GETOBJECT` with
-    `UiaReturnRawElementProvider`: the Win32 backend of rf-platform
-    must hand that message from its window procedure to a hook the
-    bridge installs. With `ProviderOptions_UseComThreading` UIA calls the
-    providers on the window's thread, and they answer from the last
-    snapshot, never by asking the UI. One
-    `IRawElementProviderFragmentRoot` per window (a frame here), one
-    `IRawElementProviderFragment` per item, with the patterns that match
-    the AT-SPI interfaces: Invoke and Toggle (actions), RangeValue
-    (`Value`, `SetValue` makes `Request::SetValue`), Value and Text /
-    TextRange (text, `TextGeometry` for `GetBoundingRectangles`),
-    SelectionItem and Selection, ExpandCollapse, Grid and GridItem, Table
-    and TableItem (`Snapshot::table`). Relations become the properties
-    `LabeledBy`, `DescribedBy` and `ControllerFor`. Changes from `diff`
-    become `UiaRaiseAutomationEvent` and
-    `UiaRaisePropertyChangedEvent`; children changes become
-    `UiaRaiseStructureChangedEvent`. "A screen reader listens" is the
-    first `WM_GETOBJECT` for UIA (and `UiaClientsAreListening`).
-    Coordinates are screen pixels: Win32 always knows the window's place
-    (`ClientToScreen`), so `Window::screen_position` can give it there
-    too (today it is X11 only).
-  - *macOS, NSAccessibility.* VoiceOver asks in the process, on the main
-    thread, through the content view (`RfView`). The view gets
-    `accessibilityChildren`, `accessibilityHitTest:` and
-    `accessibilityFocusedUIElement`, and one small
-    `NSAccessibilityElement` subclass per item answers role, label,
-    value, frame, actions, `accessibilityLinkedUIElements` and the other
-    relations, rows and columns (`NSAccessibilityTable` roles) and text
-    ranges (`accessibilityFrameForRange:` from `TextGeometry`). As the
-    questions come on the UI thread, the backend keeps the last snapshot
-    there (no worker thread is needed; requests still go through the
-    link, so apps see the same actions). Changes become
-    `NSAccessibilityPostNotification`. "A screen reader listens" is the
-    first `accessibilityChildren` call. Frames are in screen points,
-    flipped (y up): `NSWindow convertRectToScreen:` gives the place.
-    Only public AppKit API.
+  UIA: no Scroll pattern yet (ScrollItem works), no row headers. macOS:
+  no "scroll to visible" action. The web: one window, and an app needs
+  rf-app's `accessibility` feature in its wasm build. UIA, macOS and the
+  web turn on at the first question and stay on. Linux tests run on a
+  private `dbus-daemon` with the real registry and libatspi, never on the
+  user's session bus; the UIA and macOS code is type-checked on Linux
+  (their `*_map` modules are unit-tested); the web copy is tested with
+  the showcase's wasm on a small fake DOM (`web/tests/access.mjs`). The
+  list of checks with real screen readers is in
+  `docs/screen-reader-tests.md`.
 
 ### 2.4.5 Desktop services (`rf-services`)
 
