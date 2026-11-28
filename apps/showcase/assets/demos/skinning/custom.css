@@ -7,7 +7,7 @@
 .s-custom radio-group.across { flex-direction: row; gap: 14 }
 
 /* 1. variables: what the default look and the widgets' code read */
-.retro { --accent: #ff4f9a; --accent-fg: #111111; --field: #fff6d6; --line: #111111; --fg: #111111;
+.s-custom .card.retro { --accent: #ff4f9a; --accent-fg: #111111; --field: #fff6d6; --line: #111111; --fg: #111111;
          --muted: #5a4a3a; --button: #ffd23f; --button-hover: #ffe27a; --popup: #fff6d6;
          background-color: #8ae3d0; border-color: #111111; border-width: 3; border-radius: 0;
          color: #111111; font-family: mono }
@@ -25,8 +25,8 @@
 .retro check-box { width: 18; height: 18; border-width: 2; border-color: #111111; border-radius: 0; background-color: #ffffff }
 .retro checkbox:checked check-box { background-color: var(--accent) }
 .retro .check-mark { color: #111111 }
-.retro toggle-track { width: 40; height: 20; border-width: 2; border-color: #111111; border-radius: 0; background-color: #ffffff }
-.retro toggle-knob { width: 20; height: 20; border-radius: 0; background-color: #111111 }
+.retro toggle toggle-track { width: 40; height: 20; border-width: 2; border-color: #111111; border-radius: 0; background-color: #ffffff }
+.retro toggle toggle-knob { width: 20; height: 20; border-radius: 0; background-color: #111111 }
 .retro toggle:checked toggle-track { background-color: var(--accent) }
 .retro toggle:checked toggle-knob { left: 20 }
 .retro radio-circle { border-width: 2; border-color: #111111; background-color: #ffffff }

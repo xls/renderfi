@@ -641,7 +641,7 @@ fn widget_pictures() {
             t.app.0.open(&mut t.ui, i);
             t.frame();
             t.advance(1.0);
-            t.save_png(&out.join(format!("{}-{skin}.png", d.id.replace('/', "-"))));
+            t.save_screenshot(&out.join(format!("{}-{skin}.png", d.id.replace('/', "-"))));
         }
     }
 }

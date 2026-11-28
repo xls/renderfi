@@ -1,5 +1,5 @@
 <box class="demo s-custom">
-  <text class="hint">The same widgets twice: at the left in the skin of the switch, at the right in a skin written in the CSS tab, from nothing. Every rule there starts with .retro; take it away and the whole app is retro.</text>
+  <text class="hint">The same widgets twice: at the left in the skin of the switch, at the right in a skin written in the CSS tab, from nothing. Every rule there starts with .retro: write :root in its place and the whole app is retro.</text>
   <box class="row top">
     <box class="card side">
       <text class="label">The skin of the switch</text>

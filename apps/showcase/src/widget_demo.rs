@@ -71,6 +71,7 @@ impl WidgetDemo {
                 g.set_value("kind", "spot");
                 g.set_value("color", 0xFFFF_D28Au32);
                 g.set_value("power", 650.0);
+                g.set_value("spread", 45.0);
                 g.set_value("shadows", true);
                 g.set_value("samples", 64);
             }

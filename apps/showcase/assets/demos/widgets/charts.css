@@ -4,4 +4,4 @@
 .w-charts .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12 }
 .w-charts chart { height: 150 }
 .w-charts chart.spark { width: 160; height: 28 }
-.w-charts { --chart-1: #3a95ff; --chart-2: #f2a600 }
+.w-charts { --chart-1: #3a95ff; --chart-2: #e0347c }
