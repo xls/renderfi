@@ -271,7 +271,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `background-image` | layers separated by commas: `linear-gradient(...)`, `radial-gradient(...)`, their `repeating-` forms, `url(name)`, or `none` (see [Backgrounds](#backgrounds)) | none |
 | `background-size` | per layer: `auto`, `cover`, `contain`, or a width and a height | `auto` |
 | `background-position` | per layer: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the top left corner |
-| `background-repeat` | per layer: `repeat`, `no-repeat`, `repeat-x`, `repeat-y` | `repeat` |
+| `background-repeat` | per layer: `repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`, or two words (across, down) | `repeat` |
 | `background-clip`, `background-origin` | per layer: `border-box`, `padding-box`, `content-box` (and `text` for the clip) | `border-box`, `padding-box` |
 | `background` | shorthand: a color, or layers with an image, a place `/` a size and a repeat | |
 | `border-width` | number (all four sides). In a stylesheet, two to four numbers set the sides | `0` |
@@ -296,7 +296,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `backdrop-filter` | the same functions, for what is behind the node | none |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion` | `normal` |
 | `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, `url(name)`, or `none` | none |
-| `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` | `auto`, top left, `repeat` |
+| `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`) | `auto`, top left, `repeat` |
 | `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
@@ -879,7 +879,7 @@ A gradient without a `background-size` fills the border box. A picture has its o
 
 - `background-size`: `auto`, `cover` (fills the box, some of the picture may be cut), `contain` (the whole picture fits), or a width and a height in `px`, `%` of the box or `auto`.
 - `background-position`: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage. `50%` puts the middle of the picture on the middle of the box.
-- `background-repeat`: `repeat` (the default), `no-repeat`, `repeat-x`, `repeat-y`.
+- `background-repeat`: `repeat` (the default), `no-repeat`, `repeat-x`, `repeat-y`. `space` shows whole tiles only: the first and the last one touch the edges, and the room that is left is shared between the tiles (with room for one tile only, the position places it). `round` shows whole tiles only too: the tiles are made longer or shorter until they fill the box. Two words set across and down: `space no-repeat`.
 - `background-origin`: the box the place and the size measure from: `padding-box` (the default), `border-box`, `content-box`.
 - `background-clip`: the box the layer is painted in: `border-box` (the default), `padding-box`, `content-box`, or `text`: only where the node's text is (give the text `color: transparent` to see the background through it). `background-color` takes the clip of the bottom layer.
 
@@ -899,7 +899,7 @@ The background follows the corners of the box. Things to know:
 - A gradient with a `background-size` is drawn as tiles. More than 1024 tiles in one box are not drawn: make the tiles larger, or use a repeating gradient.
 - A background changes in a transition or in keyframes. Two gradients of the same kind with the same number of stops blend stop by stop. All other backgrounds cross-fade.
 - A gradient that fills the box fills the clip box (CSS sizes it to the origin box).
-- Not supported: `background-attachment`, the sizes `closest-side` and `farthest-side` of a radial gradient, and the keywords `space` and `round` of `background-repeat`.
+- Not supported: `background-attachment` and the sizes `closest-side` and `farthest-side` of a radial gradient.
 
 ### Borders and outlines
 

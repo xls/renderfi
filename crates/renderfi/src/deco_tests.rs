@@ -270,7 +270,7 @@ fn shorthands_in_sheets_inline_styles_and_with_variables() {
     let mut ui = boxed("background: linear-gradient(#ff0000, #0000ff) center / 50px 20px no-repeat, #102030");
     let ps = ui.layout(node(&ui, "b")).unwrap().style.paint.clone();
     let d = ps.deco.unwrap();
-    assert_eq!((ps.background, d.layers.len(), d.layers[0].size, d.layers[0].repeat_x), (0xFF10_2030, 1, BgSize::Size(Some(rf_core::effects::Len::px(50.0)), Some(rf_core::effects::Len::px(20.0))), false));
+    assert_eq!((ps.background, d.layers.len(), d.layers[0].size, d.layers[0].repeat_x), (0xFF10_2030, 1, BgSize::Size(Some(rf_core::effects::Len::px(50.0)), Some(rf_core::effects::Len::px(20.0))), rf_core::deco::Repeat::NoRepeat));
     assert!(matches!(d.layers[0].image, Image::Linear { .. }));
     no_warnings(&mut ui);
     // `background: color` takes an image of a weaker rule away
@@ -629,4 +629,93 @@ fn mask_position_animates() {
     ui.update(400.0, 300.0);
     let b = mask(&mut ui);
     assert_ne!(a, b, "the mask moves");
+}
+
+#[test]
+fn repeat_space_and_round_place_whole_tiles() {
+    use crate::deco::tiles_of;
+    use rf_core::deco::Repeat::{NoRepeat, Repeat, Round, Space};
+    use rf_core::effects::Len;
+    let area = rf_render::Rect::new(10.0, 20.0, 110.0, 50.0);
+    let size = |w: f32, h: f32| BgSize::Size(Some(Len { px: 0.0, percent: w }), Some(Len { px: 0.0, percent: h }));
+    let quarter = Len { px: 0.0, percent: 25.0 };
+    // space: two tiles of 49.5 fit in 110. They touch the edges, the 11
+    // that are left are between them, and the position does not count.
+    let t = tiles_of(size(45.0, 100.0), quarter, Len::ZERO, (Space, Repeat), &area, None);
+    assert_eq!((t.tile.x, t.tile.width, t.step.0, t.repeat.0), (10.0, 49.5, 60.5, true));
+    assert_eq!(t.range(&area).0, (0, 2));
+    assert_eq!((t.at(1, 0).x + t.tile.width, t.at(1, 0).y), (120.0, 20.0), "the last tile ends at the edge");
+    // tiles that fill the area leave no room
+    let t = tiles_of(size(50.0, 50.0), quarter, Len::ZERO, (Space, Space), &area, None);
+    assert_eq!((t.tile.x, t.tile.y, t.step, t.range(&area)), (10.0, 20.0, (55.0, 25.0), ((0, 2), (0, 2))));
+    // room for one tile only: the position places it, and it is alone
+    let t = tiles_of(size(60.0, 100.0), quarter, Len::ZERO, (Space, Repeat), &area, None);
+    assert_eq!((t.tile.x, t.tile.width, t.repeat.0, t.range(&area).0), (10.0 + 44.0 * 0.25, 66.0, false, (0, 1)));
+    // round: the number of tiles that fits best, stretched or squeezed
+    for (percent, count) in [(30.0, 3.0), (45.0, 2.0), (80.0, 1.0), (10.0, 10.0), (7.0, 14.0)] {
+        let t = tiles_of(size(percent, 100.0), Len::ZERO, Len::ZERO, (Round, NoRepeat), &area, None);
+        assert!((t.tile.width - 110.0 / count).abs() < 1e-4 && t.tile.height == 50.0, "{percent}%: {:?}", t.tile);
+        assert_eq!((t.step.0, t.repeat), (t.tile.width, (true, false)));
+    }
+    // round one way, the other size `auto`: a picture keeps its shape
+    let t = tiles_of(BgSize::Auto, Len::ZERO, Len::ZERO, (Round, Repeat), &area, Some((20.0, 10.0)));
+    assert!((t.tile.width - 110.0 / 6.0).abs() < 1e-4 && (t.tile.height - 55.0 / 6.0).abs() < 1e-4, "{:?}", t.tile);
+    // (not when both are rounded, or the other size is given)
+    let t = tiles_of(BgSize::Auto, Len::ZERO, Len::ZERO, (Round, Round), &area, Some((20.0, 10.0)));
+    assert_eq!(t.tile.height, 10.0);
+    // plain repeat: the tile's size is the step, and tiles at the edges are cut
+    let t = tiles_of(size(50.0, 50.0), quarter, Len::ZERO, (Repeat, Repeat), &area, None);
+    assert_eq!((t.tile.x, t.step, t.range(&area).0), (10.0 + 55.0 * 0.25, (55.0, 25.0), (-1, 2)));
+}
+
+/// The boxes of the tiles of the mask of node `b`, in the node's coordinates.
+fn mask_tiles(ui: &mut Ui) -> Vec<[f32; 4]> {
+    let list = ui.display_list().flatten();
+    let layer = list.cmds.iter().find_map(|c| if let Cmd::PushLayer(l) = c { Some(l) } else { None }).expect("a masked layer");
+    let at = (layer.bounds.x, layer.bounds.y);
+    let mask = layer.mask.as_ref().unwrap().flatten();
+    mask.cmds.iter().filter(|c| matches!(c, Cmd::Path { .. })).map(|c| rf_render::bounds_of(std::slice::from_ref(c)).unwrap()).map(|b| [b[0] - at.0, b[1] - at.1, b[2] - at.0, b[3] - at.1]).collect()
+}
+
+#[test]
+fn mask_repeat_space_and_round() {
+    let mask = "background-color: red; mask-image: radial-gradient(circle at 50% 50%, black 45%, transparent 70%)";
+    // the box is 200 x 100. Plain repeat with a position: tiles are cut at the edges
+    let mut ui = boxed(&format!("{mask}; mask-size: 50% 50%; mask-position: 25% 0"));
+    let tiles = mask_tiles(&mut ui);
+    assert!(tiles.len() == 6 && tiles.iter().any(|t| t[0] < 0.0) && tiles.iter().any(|t| t[2] > 200.0), "{tiles:?}");
+    // space: whole tiles only, at the edges, with the room between them
+    let mut ui = boxed(&format!("{mask}; mask-size: 45% 45%; mask-repeat: space"));
+    no_warnings(&mut ui);
+    let near = |a: &[f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01);
+    let tiles = mask_tiles(&mut ui);
+    assert_eq!(tiles.len(), 4);
+    for (tile, want) in tiles.iter().zip([[0.0, 0.0, 90.0, 45.0], [110.0, 0.0, 200.0, 45.0], [0.0, 55.0, 90.0, 100.0], [110.0, 55.0, 200.0, 100.0]]) {
+        assert!(near(tile, want), "{tile:?} {want:?}");
+    }
+    // the position does not move them
+    let mut ui = boxed(&format!("{mask}; mask-size: 45% 45%; mask-repeat: space; mask-position: 25% 70%"));
+    assert_eq!(mask_tiles(&mut ui), tiles);
+    // round: 30% of 200 is 60, three and a third fit: three tiles of 66.67
+    let mut ui = boxed(&format!("{mask}; mask-size: 30% 100%; mask-repeat: round no-repeat"));
+    no_warnings(&mut ui);
+    let tiles = mask_tiles(&mut ui);
+    assert_eq!(tiles.len(), 3);
+    for (i, tile) in tiles.iter().enumerate() {
+        assert!(near(tile, [200.0 / 3.0 * i as f32, 0.0, 200.0 / 3.0 * (i + 1) as f32, 100.0]), "{tile:?}");
+    }
+    // the same words for a background, also in the shorthand
+    let mut ui = boxed("background: linear-gradient(#ff0000, #0000ff) 30% 0 / 45% 45% space");
+    no_warnings(&mut ui);
+    let list = ui.display_list().flatten();
+    let boxes: Vec<(f32, f32)> = styled(&list).iter().map(|b| (b.rect.x - styled(&list)[0].rect.x, b.rect.width)).collect();
+    assert_eq!(boxes, [(0.0, 90.0), (110.0, 90.0), (0.0, 90.0), (110.0, 90.0)]);
+    let mut ui = boxed("background-image: linear-gradient(#ff0000, #0000ff); background-size: 30% 100%; background-repeat: round");
+    no_warnings(&mut ui);
+    let list = ui.display_list().flatten();
+    assert_eq!(styled(&list).len(), 3);
+    assert!(styled(&list).iter().all(|b| (b.rect.width - 200.0 / 3.0).abs() < 0.01));
+    // a word that is not one of them
+    let mut ui = boxed(&format!("{mask}; mask-repeat: spaced"));
+    assert!(ui.take_warnings().iter().any(|w| w.contains("mask-repeat") && w.contains("space, round")));
 }
