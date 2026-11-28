@@ -379,6 +379,8 @@ impl Hud {
         let inventory = s.mode == Some(Mode::Inventory);
         if changed(&old, &s, |s| (s.mode, s.slot, s.items, s.weapon)) {
             ui.set_class(self.inventory, "hidden", !inventory)?;
+            // (a `:has()` rule would restyle the whole HUD at each new damage number)
+            ui.set_class(self.root, "menu-open", matches!(s.mode, Some(Mode::Paused | Mode::Inventory | Mode::Over)))?;
             if inventory {
                 self.slots(game)?;
             }
