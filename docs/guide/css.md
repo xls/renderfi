@@ -57,6 +57,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
 | `:focus-visible` | `.btn:focus-visible` | the node has the focus and should show a ring: the focus came from the keyboard or from code, or the node is a text field |
 | `:enabled` | `input:enabled` | not `:disabled` |
+| `:read-write` | `input:read-write` | a text field (`input`, `textarea`) the user can change: not `readonly`, not `disabled` |
+| `:read-only` | `input:read-only` | not `:read-write` (every other node, too) |
 | `:placeholder-shown` | `input:placeholder-shown` | a field with a `placeholder` and no text |
 | `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
 | `:nth-child()`, `:nth-last-child()` | `.row:nth-child(odd)`, `:nth-child(3n+1)`, `:nth-child(-n+3)`, `:nth-child(2 of .on)` | a number, `odd`, `even` or `an+b`, counted from 1; `of S` counts only the siblings `S` matches |
@@ -198,7 +200,7 @@ What it costs: nothing when no sheet has a `::before` or `::after` rule. With on
 |---|---|
 | `li::marker` | the marker of a list item: the `li-marker` child the [HTML preset](porting-from-the-web.md) gives each `li`. Any property works |
 | `input::placeholder` | the placeholder text of a field. `color` is its color (property `placeholder-color`); other properties are left out with a warning |
-| `::selection` | selected text: `background-color` (property `selection-background-color`, inherited) is drawn behind it; `color` is read and kept, the text keeps its own color |
+| `::selection` | selected text: `color` (property `selection-color`) draws it in that color, `background-color` (property `selection-background-color`) is drawn behind it; both inherited |
 | `:dir(rtl)`, `:dir(ltr)` | the `dir` attribute of the node or the nearest node above it with one (ltr without one). `direction` set in CSS does not count, as on the web |
 | `:lang(en, fr-CA)` | the `lang` attribute of the node or the nearest node above it is one of these, or starts with one and `-` |
 | `:link`, `:any-link` | a node with an `href` (the `a` of the HTML preset) |
@@ -340,6 +342,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-wrap` | `wrap`, `nowrap`, `balance`, `pretty`, `stable` | `wrap` | yes |
 | `placeholder-color` | color (CSS writes `::placeholder { color }`) | transparent: the text color, faded | yes |
 | `selection-color`, `selection-background-color` | color (CSS writes `::selection`) | transparent | yes |
+| `caret-color` | `auto`, a color, `transparent` (hides the caret): the caret of a text field and of the code editor | `auto`: the text color | yes |
 | `lang` | a language code, like `en` or `fr-CA` (for `:lang()`) | empty | the attribute is read from above |
 | `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
 | `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
@@ -350,9 +353,10 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 |---|---|---|
 | `id`, `class` | text | empty |
 | `dir` | `auto` (no effect), `ltr`, `rtl`: sets `direction` for the node and all below it, like the HTML attribute | `auto` |
-| `cursor` | every CSS cursor keyword (inherited): `default`, `pointer`, `text`, `move`, `grab`, `grabbing`, `not-allowed`, `crosshair`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `col-resize`, `row-resize`, `help`, `wait`, `zoom-in` ... A keyword the platform has no cursor for shows the nearest one (`col-resize` the horizontal arrows, `wait` the default arrow); `rf_app::cursor_for` has the table | `default` |
+| `cursor` | every CSS cursor keyword (inherited): `default`, `pointer`, `text`, `move`, `grab`, `grabbing`, `not-allowed`, `crosshair`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `col-resize`, `row-resize`, `help`, `wait`, `zoom-in` ... A keyword the platform has no cursor for shows the nearest one (`col-resize` the horizontal arrows, `wait` the default arrow); `rf_app::cursor_for` has the table. `auto`: the text cursor over text that can be selected and over text fields, else the arrow | `auto` |
 | `pointer-events` | `auto`, `none` (the node and its children ignore the pointer; a child with `pointer-events: auto` takes it again, as on the web). `disabled` and `inert` switch the pointer off for everything below, whatever `pointer-events` says | `auto` |
-| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited): who can select the text of text nodes with the mouse (see "Selecting text" in [Text extras](#text-extras)). Text fields always select | `auto` |
+| `user-select` | `auto`, `text`, `none`, `all`, `contain` (inherited): who can select the text of text nodes with the mouse (see "Selecting text" in [Text extras](#text-extras)). `auto` at the top is `text`, as in browsers; widget chrome is `none`. Text fields always select | `auto` |
+| `draggable` | true or false: a press on the node (or below it) starts a drag and no text selection, like the HTML attribute | false |
 | `disabled`, `checked` | true or false | false |
 | `focusable` | true or false | false |
 | `transition` | see below | none |
@@ -1002,26 +1006,31 @@ So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line 
 **`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
 On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
 
-**Selecting text.** With `user-select: text` the user can select the text of text nodes with the mouse, and the app copies it with `Ui::selected_text` (the same call that gives the selection of a text field).
+**Selecting text.** As in a browser, the user can select the text of text nodes with the mouse, and copy it with Ctrl+C (Cmd+C on macOS) or the right-click menu. The app reads it with `Ui::selected_text` (the same call that gives the selection of a text field).
 A press starts the selection and a drag extends it; a double click selects a word, a third click the whole text node; Shift with a press extends the selection there is.
 
 ```css
-.article { user-select: text }      /* the text in it can be selected */
-.article .menu { user-select: none } /* but not the menu */
+.toolbar-label { user-select: none } /* this text cannot be selected */
 .code { user-select: all }           /* one click selects the whole block */
 .card { user-select: contain }       /* a selection started here stays here */
 ```
 
 How renderfi selects text, and where it differs from browsers:
 
-- The default `auto` takes the value from above, and at the top it means **not selectable**. Browsers select text by default; renderfi apps do not, so labels and buttons do not change. A page that wants the web's behaviour sets `user-select: text` on its root.
+- The default `auto` takes the value from above, and at the top it means `text`: plain text can be selected, as in browsers. Widget chrome is `none` by default, as in browsers: buttons, menus, tabs, tree rows and the other parts that [Widgets](widgets.md#selecting-text) lists. A stylesheet can set `text` on them again.
 - A selection runs in tree order from the press to the pointer, over whole text nodes in between. A text node is one unit: its spans take the node's value (`user-select` on a span is not used).
 - `none` leaves the text node out of the selection and the copy; a press on it starts no selection. A child can set `text` again.
 - `all`: a press selects the whole box at once (all text nodes in it), and a selection that reaches into the box takes all of it.
 - `contain`: a selection that starts inside the box stays inside it.
-- A drag selects only while the pointer is over text: over a gap or a box without text the selection stays as it was. A press on a node with `on-drag` drags and does not select.
+- A drag selects only while the pointer is over text: over a gap or a box without text the selection stays as it was.
+- A press that starts a drag does not select: on a node with `on-drag` or `draggable` (or below one), and in a `scroll-drag: mouse` container. `draggable` is the HTML attribute; the HTML drag-and-drop API is not supported.
 - Text fields (`input`, `textarea`) keep their own selection and always select, whatever `user-select` says. A press in a field drops the selection of plain text. There is one selection at a time.
-- The copy joins the text nodes with line breaks. Keys (Shift with arrows, Ctrl+A) do not select plain text.
+- A `readonly` field works like a browser's readonly input: the user can select and copy its text and use Select All, but not change it, and it shows no caret. A `disabled` field takes no input at all: no focus, no selection, no copy.
+- The copy joins the text nodes with line breaks. Keys (Shift with arrows, Ctrl+A) do not select plain text; the Select All of the right-click menu (rf-widgets) selects all the text of the UI, or of the `contain` box around the click.
+- `cursor: auto` (the default) shows the text cursor (I-beam) over text that can be selected and over text fields, and the arrow over everything else. `cursor: pointer` on a link or a button, or any other value, wins.
+- `::selection { color }` draws selected text in that color, and `::selection { background-color }` fills behind it (both inherited). Without them the text keeps its color and the background is the text color at 30%.
+- `caret-color` colors the caret of a text field and of the code editor; `auto` (the default) is the text color, and `transparent` hides the caret.
+- `contenteditable` is not supported: markup with it gets a warning. Use an `input`, a `textarea` (with `rich` for styled text) or the code editor.
 
 **`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 one width, so numbers line up in columns. When the font has tabular digits (the OpenType feature `tnum`), its own digit shapes are used. When it has none, each digit gets the width of the widest digit and keeps its shape. This works with every font. The built-in fonts already have digits of one width.
 
@@ -1564,7 +1573,6 @@ Each row says what you write, what happens, and what to use.
 | you write | what happens | use instead |
 |---|---|---|
 | `::first-line`, `::first-letter`, `::backdrop` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::part(name)` or a real child |
-| `::selection { color }` | read and kept or selected text keeps its color | `background-color` in `::selection` works |
 | `:visited` | never matches | a class |
 | `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings or `ol` markers of the HTML preset |
 | `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
@@ -1585,7 +1593,6 @@ Each row says what you write, what happens, and what to use.
 | `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum` | read, no effect | not supported |
 | `hyphens: auto` | works like `manual` (soft hyphens only) | put `&shy;` in long words |
 | variable CFF fonts (CFF2) | their default instance is drawn | TrueType variable fonts |
-| `user-select` with no value set | plain text is not selectable (browsers: it is or the HTML preset sets `text` on the root) | `user-select: text` on the root |
 | `em` in a keyframe of a node whose `font-size` the keyframes change | measured with the font size without the keyframes | px, or move the font size on a parent |
 
 Properties and values that are not supported give warnings:

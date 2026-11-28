@@ -1101,7 +1101,10 @@ pub struct TextRare {
     pub placeholder_color: u32,
     pub selection_color: u32,
     pub selection_background: u32,
-    /// The `TextRare::NO_*` and `BALANCE` bits (`hyphens`, `text-wrap`,
+    /// `caret-color`, used when [`TextRare::CARET`] is set (else the text
+    /// color: `auto` and `currentcolor`). Transparent hides the caret.
+    pub caret_color: u32,
+    /// The `TextRare::NO_*`, `BALANCE` and `CARET` bits (`hyphens`, `text-wrap`,
     /// `font-variant-ligatures`).
     pub flags: u8,
 }
@@ -1113,6 +1116,13 @@ impl TextRare {
     pub const BALANCE: u8 = 2;
     /// `font-variant-ligatures: none` (or `no-common-ligatures`).
     pub const NO_LIGATURES: u8 = 4;
+    /// `caret-color` is a color of its own (`caret_color`).
+    pub const CARET: u8 = 8;
+
+    /// The caret color for text of the color `text`.
+    pub fn caret(&self, text: u32) -> u32 {
+        if self.flags & Self::CARET != 0 { self.caret_color } else { text }
+    }
 }
 
 /// Every different list of `font-variation-settings` and
@@ -1455,7 +1465,7 @@ impl StyleBase {
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
                 | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS
                 | a::WORD_SPACING | a::LINE_CLAMP | a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES
-                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR => {
+                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -1982,6 +1992,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                     a::PLACEHOLDER_COLOR => r.placeholder_color = c,
                     a::SELECTION_COLOR => r.selection_color = c,
                     _ => r.selection_background = c,
+                });
+            }
+        }
+        // `auto` and `currentColor` follow the text color when the caret is drawn
+        a::CARET_COLOR => {
+            let own = match value {
+                Value::Color(c) => Some(*c),
+                _ => None,
+            };
+            if own.is_some() || cs.text.rare != 0 {
+                cs.text.set_rare(|r| {
+                    r.caret_color = own.unwrap_or(0);
+                    r.flags = if own.is_some() { r.flags | TextRare::CARET } else { r.flags & !TextRare::CARET };
                 });
             }
         }

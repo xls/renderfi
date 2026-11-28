@@ -1127,13 +1127,15 @@ impl Ui {
 
     fn edit_view(&self) -> Option<frame::EditView> {
         let e = self.input.edit?;
+        // a readonly field shows its selection, no caret (as Chromium)
+        let readonly = self.ctx.get_set(e.node, atoms::READONLY) == Some(&Value::Bool(true));
         if self.is_password(e.node) {
             // the layout holds one dot per character
             let text = self.ctx.get_set(e.node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
             let at = |i| frame::mask_offset(text, i);
-            return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0, upstream: false });
+            return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0, upstream: false, caret_shown: !readonly });
         }
-        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len(), upstream: e.upstream })
+        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len(), upstream: e.upstream, caret_shown: !readonly })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).

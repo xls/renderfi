@@ -158,7 +158,8 @@ fn colors(cx: &WidgetCx) -> Colors {
         current: c("--code-current-line"),
         sel: c("--code-selection"),
         sel_other: c("--code-selection-other"),
-        caret: c("--code-caret"),
+        // CSS caret-color wins over the theme's (transparent hides the carets)
+        caret: cx.text_style().rare().caret(c("--code-caret")),
         matched: c("--code-match"),
         matched_cur: c("--code-match-current"),
         bracket: c("--code-bracket"),

@@ -219,6 +219,7 @@ A number like in Blender. Drag left or right to change it (hold Shift for ten ti
 | `unit` | empty | text after the number |
 | `text`, `text-key` | empty | a label on the left |
 | `validate` | empty | form validation: app validators by name ([App kit](app-kit.md#form-validation)) |
+| `readonly` | false | like a readonly input: the number shows and its text can be selected and copied, but there is no dragging, typing, arrows or keys. The field has the class `readonly` |
 
 The number is written the active language's way: `1,25 m` when the language table has `locale.decimal = ,` (see [App kit](app-kit.md#numbers-and-dates)). Typed numbers can use a point or a comma.
 
@@ -514,7 +515,7 @@ Shortcuts work while no text is typed and no popup is open. Disabled items are s
 
 ### The edit menu
 
-A right click on a text field (`input`), a text area (`textarea`, rich or plain) or a `code-editor` opens the edit menu by itself: Undo, Redo, Cut, Copy, Paste and Select All. The field gets the focus; a click outside its selection moves the caret there first. Cut and Copy are off when nothing is selected (and always in a password). Each item shows the keys of the platform (`Ctrl+C`, or `Cmd+C` on macOS), and a chosen item does what those keys do (`Ui::edit_command`): the clipboard goes through the window, as for the keys (see [the app loop](app-loop.md#clipboard)).
+A right click on a text field (`input`), a text area (`textarea`, rich or plain) or a `code-editor` opens the edit menu by itself: Undo, Redo, Cut, Copy, Paste and Select All. In a `readonly` field only Copy and Select All are on. A right click on plain text that can be selected (a label, a value, a message) opens a short menu: Copy (the selected text; off when nothing is selected) and Select All (all text of the UI, or of the `user-select: contain` box around the click). The field gets the focus; a click outside its selection moves the caret there first. Cut and Copy are off when nothing is selected (and always in a password). Each item shows the keys of the platform (`Ctrl+C`, or `Cmd+C` on macOS), and a chosen item does what those keys do (`Ui::edit_command`): the clipboard goes through the window, as for the keys (see [the app loop](app-loop.md#clipboard)).
 
 It opens only when the app does not take the right click itself:
 
@@ -522,7 +523,22 @@ It opens only when the app does not take the right click itself:
 - a widget that opens its own menu (a property grid) wins;
 - `widgets.set_edit_menu(false)` turns it off for an app with menus of its own.
 
+A property grid's menu has Copy and Select All first when the click was on text (a read-only value, a text field), and then its own items (Copy value, Paste value, Reset to default).
+
 The items have the language keys `rf.edit.undo`, `rf.edit.redo`, `rf.edit.cut`, `rf.edit.copy`, `rf.edit.paste` and `rf.edit.select-all`. `rf_widgets::LANG_EN` and `LANG_DE` have them; add your language's lines to your table. The menu is a `context-menu` with the id `rf-edit-menu`, made at the first right click, so skins style it like every menu.
+
+### Selecting text
+
+As in a browser, the user can select plain text with the mouse and copy it (Ctrl+C or Cmd+C, or the edit menu): labels, values, messages, the text in panels and dialogs. The mouse shows the text cursor over it. Widget chrome is left out, the way browsers leave out the text of buttons and controls: these types have `user-select: none` as a type default (`rf_widgets::tree::NO_TEXT_SELECT`):
+
+- buttons: `button`, `dialog-button`, `toast-action`, `search-clear`, `password-toggle`, `crumb`, `crumb-more`, `carousel-arrow`, `carousel-dots`;
+- controls with their labels: `select`, `checkbox`, `toggle`, `radio`, `segmented`, `slider`, `number-field` (unless `readonly`), `color-picker`, `time-picker`;
+- menus and popups: `menu-bar`, `menu`, `menu-item`, `context-menu`, `popup`, `tooltip`;
+- strips, bars and headers: `tab-strip`, `toolbar`, `accordion-header`, `prop-category`, the group rows of a property grid, `dialog-header` (the title bar), `dock-tabs`, `dock-handle` (the splitters), `time-ruler`, `timeline`;
+- rows that a press selects: `tree-row`, `tree-columns`;
+- the calendar: `calendar-day`, `calendar-nav`, `calendar-today`.
+
+A stylesheet can turn it back on (`button { user-select: text }`) or off for more (`.toolbar-label { user-select: none }`). Widgets that paint in code (the data grid, the code editor, the node graph, the 3D views) keep their own behavior. A press that starts a drag never selects: a node with `on-drag` (a slider, a dock tab, the node graph, the timeline's keys) or `draggable`, and a `scroll-drag: mouse` container (a carousel). Text fields always have their own selection. The property grid shows a read-only number as a `readonly` number-field and a read-only text as a `readonly` input, so their values can be selected and copied; other read-only editors (a checkbox, a select, a color) are disabled.
 
 ## time-ruler
 

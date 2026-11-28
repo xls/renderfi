@@ -62,7 +62,7 @@ const STYLES: &str = "
   sub { font-size: 0.83em; vertical-align: sub }
   sup { font-size: 0.83em; vertical-align: super }
   mark { color: black; background-color: yellow }
-  button { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default }
+  button { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default; user-select: none }
   table { display: grid; grid-auto-columns: minmax(0, 1fr) }
   thead, tbody, tfoot, tr { display: contents }
   td, th { padding: 1px }
