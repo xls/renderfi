@@ -108,8 +108,9 @@ struct Net {
     sockets: HashMap<u64, CSocket>,
     next: u64,
     storage: Option<Storage>,
-    /// The text of the last rfStorage call.
+    /// What the last rfStorageGetItem and the last rfStorageGetKey gave.
     text: String,
+    key_text: String,
 }
 
 thread_local! {
@@ -119,7 +120,7 @@ thread_local! {
 fn with_net<R>(context: RfContext, f: impl FnOnce(&mut Net) -> R) -> R {
     NETS.with(|n| {
         let mut n = n.borrow_mut();
-        let net = n.entry(context as usize).or_insert_with(|| Net { client: Client::new(), fetches: HashMap::new(), sockets: HashMap::new(), next: 1, storage: None, text: String::new() });
+        let net = n.entry(context as usize).or_insert_with(|| Net { client: Client::new(), fetches: HashMap::new(), sockets: HashMap::new(), next: 1, storage: None, text: String::new(), key_text: String::new() });
         f(net)
     })
 }
@@ -857,13 +858,13 @@ pub unsafe extern "C" fn rfSocketRelease(context: RfContext, socket: RfSocket) -
 
 /// Runs `f` with the context's store; RF_ERROR_INVALID_ARGUMENT before
 /// rfStorageOpen.
-fn on_storage(context: RfContext, f: impl FnOnce(&mut Storage, &mut String) -> RfResult) -> RfResult {
+fn on_storage(context: RfContext, f: impl FnOnce(&mut Storage, &mut String, &mut String) -> RfResult) -> RfResult {
     guard(|| {
         if let Err(r) = unsafe { owner_ui(context) } {
             return r;
         }
         with_net(context, |net| match &mut net.storage {
-            Some(s) => f(s, &mut net.text),
+            Some(s) => f(s, &mut net.text, &mut net.key_text),
             None => fail(RF_ERROR_INVALID_ARGUMENT, "call rfStorageOpen first"),
         })
     })
@@ -894,7 +895,7 @@ pub unsafe extern "C" fn rfStorageOpen(context: RfContext, appName: *const c_cha
     })
 }
 
-/// Hands out `t` (kept in the context's text).
+/// Hands out `t` (kept in `keep`, a text of the context).
 fn give_text(keep: &mut String, t: String, p: *mut *const c_char, n: *mut usize) -> RfResult {
     if p.is_null() || n.is_null() {
         return RF_ERROR_INVALID_ARGUMENT;
@@ -910,7 +911,7 @@ fn give_text(keep: &mut String, t: String, p: *mut *const c_char, n: *mut usize)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageGetItem(context: RfContext, key: *const c_char, keyLength: usize, pValue: *mut *const c_char, pValueLength: *mut usize) -> RfResult {
     let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    on_storage(context, |s, keep| match s.get_item(key) {
+    on_storage(context, |s, keep, _| match s.get_item(key) {
         Some(v) => give_text(keep, v, pValue, pValueLength),
         None => RF_EMPTY,
     })
@@ -919,13 +920,13 @@ pub unsafe extern "C" fn rfStorageGetItem(context: RfContext, key: *const c_char
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageSetItem(context: RfContext, key: *const c_char, keyLength: usize, value: *const c_char, valueLength: usize) -> RfResult {
     let (Some(key), Some(value)) = (unsafe { str_arg(key, keyLength) }, unsafe { str_arg(value, valueLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    on_storage(context, |s, _| storage_result(s.set_item(key, value)))
+    on_storage(context, |s, _, _| storage_result(s.set_item(key, value)))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageRemoveItem(context: RfContext, key: *const c_char, keyLength: usize) -> RfResult {
     let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    on_storage(context, |s, _| {
+    on_storage(context, |s, _, _| {
         if s.get_item(key).is_none() {
             return RF_EMPTY;
         }
@@ -935,12 +936,12 @@ pub unsafe extern "C" fn rfStorageRemoveItem(context: RfContext, key: *const c_c
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageClear(context: RfContext) -> RfResult {
-    on_storage(context, |s, _| storage_result(s.clear()))
+    on_storage(context, |s, _, _| storage_result(s.clear()))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageGetKey(context: RfContext, index: u32, pKey: *mut *const c_char, pKeyLength: *mut usize) -> RfResult {
-    on_storage(context, |s, keep| match s.key(index as usize) {
+    on_storage(context, |s, _, keep| match s.key(index as usize) {
         Some(k) => give_text(keep, k, pKey, pKeyLength),
         None => RF_EMPTY,
     })
@@ -948,7 +949,7 @@ pub unsafe extern "C" fn rfStorageGetKey(context: RfContext, index: u32, pKey: *
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageGetCount(context: RfContext, pCount: *mut u32) -> RfResult {
-    on_storage(context, |s, _| match unsafe { pCount.as_mut() } {
+    on_storage(context, |s, _, _| match unsafe { pCount.as_mut() } {
         Some(n) => {
             *n = s.len() as u32;
             RF_SUCCESS

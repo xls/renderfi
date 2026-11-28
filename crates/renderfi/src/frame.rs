@@ -333,7 +333,8 @@ struct Lifted {
     /// `position: fixed`: drawn from the window's corner, with none of the
     /// clips, scroll offsets and transforms of the nodes above it.
     fixed: bool,
-    /// For a fixed node: the opacity of the nodes above it, multiplied.
+    /// For a fixed node: the opacity of the nodes above it and below the
+    /// root, multiplied.
     opacity: f32,
 }
 
@@ -553,6 +554,14 @@ pub(crate) struct FrameState {
     /// Style and place of every node, by node index. Kept between updates:
     /// an update only touches the nodes that changed.
     layouts: Vec<Option<NodeLayout>>,
+    /// The layouts from before `invalidate`, while the nodes are styled
+    /// again: what was on screen. A transition starts from it (the size
+    /// of a node that was `auto`, the transform the app moved). Empty at
+    /// all other times.
+    before: Vec<Option<NodeLayout>>,
+    /// The boxes of the nodes in their parents from before `invalidate`
+    /// (as `before`): where a node that asks for layout glides was.
+    before_rects: Vec<Option<L::Layout>>,
     /// The selected bytes of plain text nodes (select.rs), for painting.
     pub(crate) selected: FastMap<NodeId, (usize, usize)>,
     /// Each node's box relative to its parent, as rf-layout wrote it.
@@ -1331,6 +1340,10 @@ struct InlineChild {
     bx: InlineBox,
     /// Left and top margin: where the border box starts in the margin box.
     margin: (f32, f32),
+    /// Left plus right margin. (Kept as it is: the margin box width minus
+    /// the border box width is not the same number in floats, and a limit
+    /// made from that changes a little with every layout.)
+    across: f32,
     /// Width of the border box when it has all the room it wants.
     natural: f32,
     /// Width limit of the layout that is in `Adapter::out` now.
@@ -2343,7 +2356,7 @@ impl<'a> Adapter<'a> {
     fn inline_child(&self, child: NodeId, room: Option<f32>, em: f32) -> InlineChild {
         let cached = self.inline.borrow().get(&child).copied();
         let c = cached.unwrap_or_else(|| self.lay_inline(child, None, None, em));
-        let margins = c.bx.width - self.rect(child).map_or(0.0, |r| r.width);
+        let margins = c.across;
         // whole pixels (this also drops the half pixel of slack in the final wrap width)
         let limit = room.map(|r| (r.floor() - margins).max(0.0)).filter(|&r| c.natural > r + 0.01);
         if c.limit == limit { c } else { self.lay_inline(child, limit, Some(c.natural), em) }
@@ -2372,7 +2385,7 @@ impl<'a> Adapter<'a> {
             raised => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b) + raised.raise(em, 1.25)),
         };
         let bx = InlineBox { offset: 0, width: w, height: h, align };
-        let c = InlineChild { bx, margin: (px(m.left), px(m.top)), natural: natural.unwrap_or(r.width), limit };
+        let c = InlineChild { bx, margin: (px(m.left), px(m.top)), across: px(m.left) + px(m.right), natural: natural.unwrap_or(r.width), limit };
         self.inline.borrow_mut().insert(child, c);
         c
     }
@@ -4069,18 +4082,28 @@ impl FrameState {
         match &transition {
             Some(t) => {
                 let specs = self.animator.specs(t, &mut pass.warnings);
-                let last = self.layout(id).map(|l| (l.rect.width, l.rect.height));
+                let last = self.layout(id).or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed)).map(|l| (l.rect.width, l.rect.height));
                 let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last);
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
                 layout_animating |= r.layout;
-                if self.glides.set(id, crate::animate::layout_glide(&specs)) {
+                let glide = crate::animate::layout_glide(&specs);
+                // (the box a placed node has in its parent now)
+                let placed = || {
+                    let r = match self.layouts[i].as_ref() {
+                        Some(l) => self.local.borrow().rects.get(i).copied().flatten().filter(|_| l.id == id && l.placed)?.rect,
+                        // (styled again after `invalidate`: where it was before)
+                        None => self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed).and(self.before_rects.get(i).copied().flatten())?.rect,
+                    };
+                    Some([r.x, r.y, r.width, r.height])
+                };
+                if self.glides.set(id, glide, placed) {
                     self.kept.touch(id);
                 }
             }
             _ => {
                 self.animator.clear(id);
-                if self.glides.set(id, None) {
+                if self.glides.set(id, None, || None) {
                     self.kept.touch(id);
                 }
             }
@@ -4112,7 +4135,7 @@ impl FrameState {
         }
         if !transform_animating {
             // no CSS animation moves it: does the app, frame after frame?
-            let before = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| &l.style.paint.transform);
+            let before = self.layouts[i].as_ref().or_else(|| self.before.get(i)?.as_ref()).filter(|l| l.id == id).map(|l| &l.style.paint.transform);
             transform_animating = match before {
                 Some(before) if *before != cs.paint.transform => self.code_moves.changed(id, now),
                 _ => !self.code_moves.is_empty() && self.code_moves.is_moving(id, now),
@@ -4424,7 +4447,21 @@ impl FrameState {
         // `invalidate` or another root: start over
         let fresh = self.force || self.root != root || root.is_none();
         if fresh {
+            // `invalidate` asks for every style and box to be made again.
+            // It does not ask for another picture: what moves goes on from
+            // where it is. So keep what the transitions, the layout glides
+            // and the `@container` rules know from the last frame.
+            let again = (root.is_some() && self.root == root).then(|| (std::mem::take(&mut self.layouts), std::mem::take(&mut self.local.get_mut().rects), std::mem::take(&mut self.containers), std::mem::take(&mut self.glides)));
             self.forget();
+            if let Some((before, rects, containers, glides)) = again {
+                (self.before, self.before_rects, self.containers, self.glides) = (before, rects, containers, glides);
+                // (the nodes that left the tree since: nothing else forgets
+                // them now, their kept layouts are gone)
+                if !self.glides.is_empty() {
+                    let under_root = |n: NodeId| std::iter::successors(Some(n), |&n| ctx.node(n)?.parent).last() == root && ctx.node(n).is_some();
+                    self.glides.keep(under_root);
+                }
+            }
         }
         // New stylesheets, or a new window size that changes what a media
         // query says, restyle every node. Else only the dirty ones: nodes
@@ -4630,6 +4667,10 @@ impl FrameState {
             self.styled_nodes.extend(restyled.iter().map(|r| r.0));
         }
         drop(restyled);
+        // (every node has its style: the frame before is not looked at again)
+        if !self.before.is_empty() {
+            (self.before, self.before_rects) = (Vec::new(), Vec::new());
+        }
         let t_style = t0.elapsed().as_micros();
         if relaid.is_empty() && same_size {
             // only paint changed: every box stays where it is
@@ -4701,7 +4742,9 @@ impl FrameState {
                 // because this can change the layout inside a box.
                 let resized = |seeds: &mut FastSet<NodeId>| seeds.extend(self.local.borrow().changed.iter().filter(|c| c.1 && owner(&c.0)).map(|c| c.0));
                 let inside = |seeds: &FastSet<NodeId>, n: &NodeId| std::iter::successors(Some(*n), |&n| parent(n)).any(|n| seeds.contains(&n));
-                seeds.extend(adapter.inline.borrow().keys().filter_map(|&c| parent(c)));
+                // (the text node of a box is not always its parent: the box
+                // can be inside a span, or a span in a span)
+                seeds.extend(adapter.inline.borrow().keys().filter_map(|&c| std::iter::successors(parent(c), |&n| parent(n)).find(|n| boxed.contains(n))));
                 resized(&mut seeds);
                 redo = by_depth(ctx, boxed.iter().copied().filter(|n| inside(&seeds, n)));
                 for &t in &redo {
@@ -4823,8 +4866,16 @@ impl FrameState {
 
     /// Move the layout glides on to `now` (paint only: nothing is laid out).
     fn step_glides(&mut self, now: f64) {
-        let kept = &mut self.kept;
-        self.animating |= self.glides.step(now, |n| kept.touch(n));
+        let (kept, mut moved) = (&mut self.kept, false);
+        self.animating |= self.glides.step(now, |n| {
+            kept.touch(n);
+            moved = true;
+        });
+        if moved {
+            // (a node that glides is drawn at another place inside the
+            // kept picture of a layer above it)
+            self.layers_stale();
+        }
     }
 
     /// The lifted nodes of every stacking context, in paint order. A node
@@ -4856,7 +4907,11 @@ impl FrameState {
                 };
                 if fixed {
                     // nothing above a fixed node holds it, but it fades and hides with them
-                    opacity *= pl.paint.opacity;
+                    // (the root's opacity is applied where the node is drawn:
+                    // by the root's layer when it has one, else there)
+                    if p != root {
+                        opacity *= pl.paint.opacity;
+                    }
                     shown &= pl.layout.display != L::Display::None;
                 } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) {
                     context = p;
@@ -5660,7 +5715,7 @@ impl FrameState {
                                 (key, list)
                             }));
                             versions += 1;
-                            let grid = if snapping { self.pixel_scale } else { 0.0 };
+                            let grid = snapping.then_some(self.pixel_scale);
                             let chunk = crate::layers::Chunk { list: Arc::new(list), bounds, mask, version: versions, recorded: clock, used: clock, grid, phase };
                             crate::layers::emit(&mut dl, id, &chunk, at, ps, opacity);
                             chunks.insert(id, chunk);
@@ -5781,7 +5836,7 @@ impl FrameState {
                     // (a child its widget moves: the kept picture is moved)
                     if group || moving || ps.effects.as_deref().is_some_and(|e| crate::layers::effect_layer(e, None)) {
                         let at = (r.x, r.y);
-                        let grid = if snapping { self.pixel_scale } else { 0.0 };
+                        let grid = snapping.then_some(self.pixel_scale);
                         // where the node's true corner is inside its pixel
                         let phase = (l.rect.x - off.0 - at.0, l.rect.y - off.1 - at.1);
                         let same_phase = |c: &crate::layers::Chunk| animating || ((c.phase.0 - phase.0).abs() < 1e-3 && (c.phase.1 - phase.1).abs() < 1e-3);
@@ -5936,7 +5991,7 @@ impl FrameState {
                 let Some(n) = ctx.node(id) else { continue };
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
                 // (the stack gives back the last entry first)
-                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
+                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity * op, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
                 }
@@ -5996,11 +6051,16 @@ impl FrameState {
         if step <= 0.0 || color >> 24 == 0 {
             return;
         }
-        // one row of columns: (top, bottom, the last column with content)
-        let mut row: Option<(f32, f32, usize)> = None;
-        let mut flush = |row: &mut Option<(f32, f32, usize)>| {
-            let Some((top, bottom, last)) = row.take() else { return };
-            for k in 1..=last {
+        // one row of columns: (top, bottom, the last column with content,
+        // the number of pieces in the row). Each column holds at least one
+        // piece (a child, or a part of a broken leaf), so a row has no more
+        // columns than pieces. The x position alone is no bound: a child
+        // with a large margin is far to the side of its column.
+        let local = self.local.borrow();
+        let mut row: Option<(f32, f32, usize, usize)> = None;
+        let mut flush = |row: &mut Option<(f32, f32, usize, usize)>| {
+            let Some((top, bottom, last, pieces)) = row.take() else { return };
+            for k in 1..=last.min(pieces - 1) {
                 // the middle of the gap before column k (from the right with rtl)
                 let middle = k as f32 * step - gap * 0.5;
                 let x = if s.rtl { l.content.x + l.content.width - middle } else { l.content.x + middle };
@@ -6020,9 +6080,10 @@ impl FrameState {
             let from_start = if s.rtl { l.content.x + l.content.width - (cl.rect.x + cl.rect.width) } else { cl.rect.x - l.content.x };
             let column = ((from_start + 0.5) / step).floor().max(0.0) as usize;
             let (top, bottom) = (cl.rect.y, cl.rect.y + cl.rect.height);
+            let pieces = 1 + local.frags.get(&c).map_or(0, |f| f.len());
             row = Some(match row {
-                Some((t, b, last)) => (t.min(top), b.max(bottom), last.max(column)),
-                None => (top, bottom, column),
+                Some((t, b, last, n)) => (t.min(top), b.max(bottom), last.max(column), n + pieces),
+                None => (top, bottom, column, pieces),
             });
         }
         flush(&mut row);

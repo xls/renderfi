@@ -664,11 +664,11 @@ inline void toC(const M_RfPropertyDesc& m, RfPropertyDesc& c, Scratch& s) {
     c.valueType = m.valueType;
     c.flags = m.flags;
     toC(m.defaultValue, c.defaultValue, s);
-    c.keywords = m.keywords.data();
+    c.keywords = m.keywords.empty() ? nullptr : m.keywords.data();
     c.keywordsLength = m.keywords.size();
     c.doc = m.doc.data();
     c.docLength = m.doc.size();
-    c.category = m.category.data();
+    c.category = m.category.empty() ? nullptr : m.category.data();
     c.categoryLength = m.category.size();
 }
 inline void fromC(const RfPropertyDesc& c, M_RfPropertyDesc& m) {
@@ -694,7 +694,7 @@ inline void toC(const M_RfEventDesc& m, RfEventDesc& c, Scratch& s) {
     c.pNext = nullptr;
     c.name = m.name.data();
     c.nameLength = m.name.size();
-    c.handler = m.handler.data();
+    c.handler = m.handler.empty() ? nullptr : m.handler.data();
     c.handlerLength = m.handler.size();
     c.payloadType = m.payloadType;
     c.doc = m.doc.data();
@@ -971,11 +971,11 @@ inline void toC(const M_RfPropertyField& m, RfPropertyField& c, Scratch& s) {
     c.idLength = m.id.size();
     c.label = m.label.data();
     c.labelLength = m.label.size();
-    c.labelKey = m.labelKey.data();
+    c.labelKey = m.labelKey.empty() ? nullptr : m.labelKey.data();
     c.labelKeyLength = m.labelKey.size();
     c.category = m.category.data();
     c.categoryLength = m.category.size();
-    c.parent = m.parent.data();
+    c.parent = m.parent.empty() ? nullptr : m.parent.data();
     c.parentLength = m.parent.size();
     c.kind = m.kind;
     c.flags = m.flags;
@@ -983,17 +983,17 @@ inline void toC(const M_RfPropertyField& m, RfPropertyField& c, Scratch& s) {
     c.maxValue = (double)(m.maxValue);
     c.step = (double)(m.step);
     c.precision = (int32_t)(m.precision);
-    c.unit = m.unit.data();
+    c.unit = m.unit.empty() ? nullptr : m.unit.data();
     c.unitLength = m.unit.size();
-    c.options = m.options.data();
+    c.options = m.options.empty() ? nullptr : m.options.data();
     c.optionsLength = m.options.size();
     toC(m.defaultValue, c.defaultValue, s);
-    c.visibleWhen = m.visibleWhen.data();
+    c.visibleWhen = m.visibleWhen.empty() ? nullptr : m.visibleWhen.data();
     c.visibleWhenLength = m.visibleWhen.size();
     toC(m.visibleValue, c.visibleValue, s);
-    c.doc = m.doc.data();
+    c.doc = m.doc.empty() ? nullptr : m.doc.data();
     c.docLength = m.doc.size();
-    c.editor = m.editor.data();
+    c.editor = m.editor.empty() ? nullptr : m.editor.data();
     c.editorLength = m.editor.size();
 }
 inline void fromC(const RfPropertyField& c, M_RfPropertyField& m) {
@@ -1177,13 +1177,13 @@ inline void toC(const M_RfNodeCreateInfo& m, RfNodeCreateInfo& c, Scratch& s) {
     c.parent = m.parent;
     c.hasInsertIndex = (RfBool32)((m.hasInsertIndex) ? 1 : 0);
     c.insertIndex = (uint32_t)(m.insertIndex);
-    c.id = m.id.data();
+    c.id = m.id.empty() ? nullptr : m.id.data();
     c.idLength = m.id.size();
-    c.classes = m.classes.data();
+    c.classes = m.classes.empty() ? nullptr : m.classes.data();
     c.classesLength = m.classes.size();
-    c.style = m.style.data();
+    c.style = m.style.empty() ? nullptr : m.style.data();
     c.styleLength = m.style.size();
-    c.text = m.text.data();
+    c.text = m.text.empty() ? nullptr : m.text.data();
     c.textLength = m.text.size();
     c.propertyCount = (uint32_t)(m.propertyCount);
 }
@@ -1751,7 +1751,7 @@ inline void toC(const M_RfCodeDiagnostic& m, RfCodeDiagnostic& c, Scratch& s) {
     c.severity = m.severity;
     c.message = m.message.data();
     c.messageLength = m.message.size();
-    c.source = m.source.data();
+    c.source = m.source.empty() ? nullptr : m.source.data();
     c.sourceLength = m.source.size();
 }
 inline void fromC(const RfCodeDiagnostic& c, M_RfCodeDiagnostic& m) {
@@ -1878,11 +1878,11 @@ inline void toC(const M_RfGridColumn& m, RfGridColumn& c, Scratch& s) {
     c.flags = m.flags;
     c.width = (float)(m.width);
     c.precision = (int32_t)(m.precision);
-    c.options = m.options.data();
+    c.options = m.options.empty() ? nullptr : m.options.data();
     c.optionsLength = m.options.size();
-    c.prefix = m.prefix.data();
+    c.prefix = m.prefix.empty() ? nullptr : m.prefix.data();
     c.prefixLength = m.prefix.size();
-    c.suffix = m.suffix.data();
+    c.suffix = m.suffix.empty() ? nullptr : m.suffix.data();
     c.suffixLength = m.suffix.size();
 }
 inline void fromC(const RfGridColumn& c, M_RfGridColumn& m) {
@@ -1976,9 +1976,9 @@ inline void toC(const M_RfUndoState& m, RfUndoState& c, Scratch& s) {
     c.canUndo = (RfBool32)((m.canUndo) ? 1 : 0);
     c.canRedo = (RfBool32)((m.canRedo) ? 1 : 0);
     c.clean = (RfBool32)((m.clean) ? 1 : 0);
-    c.undoLabel = m.undoLabel.data();
+    c.undoLabel = m.undoLabel.empty() ? nullptr : m.undoLabel.data();
     c.undoLabelLength = m.undoLabel.size();
-    c.redoLabel = m.redoLabel.data();
+    c.redoLabel = m.redoLabel.empty() ? nullptr : m.redoLabel.data();
     c.redoLabelLength = m.redoLabel.size();
     c.undoCount = (uint32_t)(m.undoCount);
     c.redoCount = (uint32_t)(m.redoCount);
@@ -2194,9 +2194,9 @@ inline void toC(const M_RfFormField& m, RfFormField& c, Scratch& s) {
     c.nameLength = m.name.size();
     c.value = m.value.data();
     c.valueLength = m.value.size();
-    c.fileName = m.fileName.data();
+    c.fileName = m.fileName.empty() ? nullptr : m.fileName.data();
     c.fileNameLength = m.fileName.size();
-    c.contentType = m.contentType.data();
+    c.contentType = m.contentType.empty() ? nullptr : m.contentType.data();
     c.contentTypeLength = m.contentType.size();
 }
 inline void fromC(const RfFormField& c, M_RfFormField& m) {
@@ -2232,7 +2232,7 @@ inline void toC(const M_RfFetchInfo& m, RfFetchInfo& c, Scratch& s) {
     c.url = m.url.data();
     c.urlLength = m.url.size();
     c.method = m.method;
-    c.customMethod = m.customMethod.data();
+    c.customMethod = m.customMethod.empty() ? nullptr : m.customMethod.data();
     c.customMethodLength = m.customMethod.size();
     if (m.pHeaders.p && m.pHeaders.p->GetSize()) {
         asUINT n = m.pHeaders.p->GetSize();
@@ -2256,20 +2256,20 @@ inline void toC(const M_RfFetchInfo& m, RfFetchInfo& c, Scratch& s) {
         c.pFields = p;
         c.fieldCount = (uint32_t)n;
     }
-    c.contentType = m.contentType.data();
+    c.contentType = m.contentType.empty() ? nullptr : m.contentType.data();
     c.contentTypeLength = m.contentType.size();
-    c.bearerToken = m.bearerToken.data();
+    c.bearerToken = m.bearerToken.empty() ? nullptr : m.bearerToken.data();
     c.bearerTokenLength = m.bearerToken.size();
-    c.userName = m.userName.data();
+    c.userName = m.userName.empty() ? nullptr : m.userName.data();
     c.userNameLength = m.userName.size();
-    c.password = m.password.data();
+    c.password = m.password.empty() ? nullptr : m.password.data();
     c.passwordLength = m.password.size();
     c.timeoutMs = (uint32_t)(m.timeoutMs);
     c.maxRedirects = (uint32_t)(m.maxRedirects);
     c.maxBytes = (uint64_t)(m.maxBytes);
     c.flags = m.flags;
     c.node = m.node;
-    c.actionName = m.actionName.data();
+    c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
     c.actionNameLength = m.actionName.size();
 }
 inline void fromC(const RfFetchInfo& c, M_RfFetchInfo& m) {
@@ -2343,7 +2343,7 @@ inline void toC(const M_RfSocketInfo& m, RfSocketInfo& c, Scratch& s) {
     c.url = m.url.data();
     c.urlLength = m.url.size();
     c.kind = m.kind;
-    c.protocols = m.protocols.data();
+    c.protocols = m.protocols.empty() ? nullptr : m.protocols.data();
     c.protocolsLength = m.protocols.size();
     if (m.pHeaders.p && m.pHeaders.p->GetSize()) {
         asUINT n = m.pHeaders.p->GetSize();
@@ -2352,12 +2352,12 @@ inline void toC(const M_RfSocketInfo& m, RfSocketInfo& c, Scratch& s) {
         c.pHeaders = p;
         c.headerCount = (uint32_t)n;
     }
-    c.bearerToken = m.bearerToken.data();
+    c.bearerToken = m.bearerToken.empty() ? nullptr : m.bearerToken.data();
     c.bearerTokenLength = m.bearerToken.size();
     c.timeoutMs = (uint32_t)(m.timeoutMs);
     c.flags = m.flags;
     c.node = m.node;
-    c.actionName = m.actionName.data();
+    c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
     c.actionNameLength = m.actionName.size();
 }
 inline void fromC(const RfSocketInfo& c, M_RfSocketInfo& m) {
@@ -2657,6 +2657,7 @@ int registerValueExtras(asIScriptEngine* e) {
 
 // ---- callback trampolines ----
 
+// called on thread=owner, may call the library: limited
 void RF_CALL t_RfNodesDestroyedFn(void* userData, const RfDestroyedNode* pNodes, uint32_t nodeCount) {
     Callback* cb = static_cast<Callback*>(userData);
     if (!cb) return;
@@ -2669,6 +2670,7 @@ void RF_CALL t_RfNodesDestroyedFn(void* userData, const RfDestroyedNode* pNodes,
     if (!call.run()) { callbackError(cb, call.ctx, "NodesDestroyedFn"); return; }
 }
 
+// called on thread=owner, may call the library: limited
 RfResult RF_CALL t_RfUndoFn(void* userData, RfBool32 redo) {
     Callback* cb = static_cast<Callback*>(userData);
     if (!cb) return RF_ERROR_INTERNAL;
@@ -2679,6 +2681,7 @@ RfResult RF_CALL t_RfUndoFn(void* userData, RfBool32 redo) {
     return (RfResult)(int32_t)call.ctx->GetReturnDWord();
 }
 
+// called on thread=owner, may call the library: limited
 void RF_CALL t_RfFetchFn(void* userData, RfFetch fetch, const RfFetchEvent* pEvent) {
     Callback* cb = static_cast<Callback*>(userData);
     if (!cb) return;
@@ -2691,6 +2694,7 @@ void RF_CALL t_RfFetchFn(void* userData, RfFetch fetch, const RfFetchEvent* pEve
     if (!call.run()) { callbackError(cb, call.ctx, "FetchFn"); return; }
 }
 
+// called on thread=owner, may call the library: limited
 void RF_CALL t_RfSocketFn(void* userData, RfSocket socket, const RfSocketEvent* pEvent) {
     Callback* cb = static_cast<Callback*>(userData);
     if (!cb) return;
@@ -4483,6 +4487,16 @@ void g_rfTreeApplyMove(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfTreeApplyMove", r); return; }
 }
 
+void g_rfTreeSetSort(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfBool32 v2 = (RfBool32)(gen->GetArgByte(2) != 0);
+    RfBool32 v3 = (RfBool32)(gen->GetArgByte(3) != 0);
+    RfResult r = rfTreeSetSort(self, v0, a1.data(), a1.size(), v2, v3);
+    if (r < 0) { fail("rfTreeSetSort", r); return; }
+}
+
 void g_rfDockAttach(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
@@ -4734,7 +4748,6 @@ void g_rfQuit(asIScriptGeneric* gen) {
     RfApp self = static_cast<RfApp>(gen->GetObject());
     RfResult r = rfQuit(self);
     if (r < 0) { fail("rfQuit", r); return; }
-    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfCodeEditorRegister(asIScriptGeneric* gen) {
@@ -7089,6 +7102,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "array<uint>@ treeGetSelection(Node tree)", g_rfTreeGetSelection, RF_FEATURE_WIDGETS_BIT},
         {"Context", "array<uint>@ treeGetMovedItems(Node tree)", g_rfTreeGetMovedItems, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void treeApplyMove(Node tree)", g_rfTreeApplyMove, RF_FEATURE_WIDGETS_BIT},
+        {"Context", "void treeSetSort(Node tree, const string &in key, bool descending, bool foldersFirst)", g_rfTreeSetSort, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dockAttach(Node dock)", g_rfDockAttach, RF_FEATURE_WIDGETS_BIT},
         {"Context", "string dockSaveLayout(Node dock)", g_rfDockSaveLayout, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dockRestoreLayout(Node dock, const string &in text)", g_rfDockRestoreLayout, RF_FEATURE_WIDGETS_BIT},
@@ -7119,7 +7133,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"App", "uint64 openUrl(const string &in url)", g_rfOpenUrl, 0},
         {"Window", "bool render()", g_rfRenderWindow, 0},
         {"App", "void wake()", g_rfWakeApp, 0},
-        {"App", "bool quit()", g_rfQuit, 0},
+        {"App", "void quit()", g_rfQuit, 0},
         {"Context", "void codeEditorRegister()", g_rfCodeEditorRegister, RF_FEATURE_CODE_EDITOR_BIT},
         {"Context", "void codeEditorSetText(Node node, const string &in text)", g_rfCodeEditorSetText, RF_FEATURE_CODE_EDITOR_BIT},
         {"Context", "string codeEditorGetText(Node node)", g_rfCodeEditorGetText, RF_FEATURE_CODE_EDITOR_BIT},

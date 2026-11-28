@@ -11,7 +11,7 @@ use common::{Test, WidgetTest};
 use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Value, atoms};
 use rf_util::Rng;
 use rf_widgets::tree::screen_rect;
-use rf_widgets::tree_view::{DropPosition, ItemId, Toggle, TreeEvent, TreeModel, TreeMove};
+use rf_widgets::tree_view::{DropPosition, ItemId, Toggle, TreeEvent, TreeModel, TreeMove, TreeSort};
 
 const MARKUP: &str = r#"
 <box id="root" style="padding: 10; flex-direction: column; gap: 10">
@@ -204,7 +204,9 @@ impl Fuzz {
             6 => {
                 let (desc, folders) = (self.rng.one_in(2), self.rng.one_in(2));
                 self.note(format!("sort desc={desc} folders={folders}"));
-                self.t.app.tree_model_mut(tree).unwrap().sort_by_label(desc, folders);
+                // (one sort; the model does not keep the order)
+                let sort = TreeSort { key: "label".into(), descending: desc, folders_first: folders };
+                self.t.app.tree_model_mut(tree).unwrap().sort_by(|a, b| sort.compare(a, b));
                 self.t.update();
             }
             7 => {
@@ -341,7 +343,10 @@ impl Fuzz {
                         0 => {
                             self.t.app.tree_model_mut(tree).unwrap().remove(id);
                         }
-                        1 => self.t.app.tree_model_mut(tree).unwrap().sort_by_label(true, false),
+                        1 => {
+                            let sort = TreeSort { key: "label".into(), descending: true, folders_first: false };
+                            self.t.app.tree_model_mut(tree).unwrap().sort_by(|a, b| sort.compare(a, b));
+                        }
                         2 => {
                             if let Some(p) = self.model().parent(id) {
                                 self.t.app.tree_model_mut(tree).unwrap().set_expanded(p, false);

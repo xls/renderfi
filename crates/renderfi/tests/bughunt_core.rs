@@ -16,7 +16,6 @@ use renderfi::{Input, Ui};
 /// walk finds no ancestors. The row keeps `:hover` for ever, and its
 /// `on-hover` handler never gets "leave".
 #[test]
-#[ignore = "bug: :hover stays on the ancestors of a hovered node that was destroyed"]
 fn hover_stays_on_the_parent_of_a_destroyed_node() {
     let mut ui = Ui::with_threads(1);
     ui.set_stylesheet("t", ".row { width: 100; height: 40 } .row:hover { width: 150 }").unwrap();
@@ -46,7 +45,6 @@ fn hover_stays_on_the_parent_of_a_destroyed_node() {
 /// The same with a node that moves to another parent while hovered (a
 /// drag that puts a card into another column).
 #[test]
-#[ignore = "bug: :hover stays on the old ancestors of a hovered node that was moved"]
 fn hover_stays_on_the_old_parent_of_a_moved_node() {
     let mut ui = Ui::with_threads(1);
     ui.set_stylesheet("t", ".col { width: 100; height: 40 } .col:hover { width: 150 }").unwrap();
@@ -70,7 +68,6 @@ fn hover_stays_on_the_old_parent_of_a_moved_node() {
 /// The same for `:active`: the pressed node is removed by its own
 /// `on-press` handler, then the button goes up.
 #[test]
-#[ignore = "bug: :active stays on the ancestors of a pressed node that was destroyed"]
 fn active_stays_on_the_parent_of_a_destroyed_node() {
     use renderfi::{Modifiers, PointerButton};
     let mut ui = Ui::with_threads(1);
@@ -328,7 +325,6 @@ fn a_virtual_list_with_tiny_rows_does_not_overflow() {
 /// The style of the node still holds the dead number: the next layout of
 /// the node gives it the width `auto`.
 #[test]
-#[ignore = "bug: a live clamp()/min()/max() length turns into auto after 4096 other expressions"]
 fn a_clamp_length_survives_many_other_expressions() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
@@ -423,7 +419,6 @@ fn masked_text_under_a_new_rotation_is_drawn_like_a_new_ui_draws_it() {
 /// display list grows until the memory is used up. The random UI test
 /// found it (seed 0xB060001, cases 246 and 303: no end after 15 s).
 #[test]
-#[ignore = "bug: column-rule draws one line per column up to a child far away (endless with 1e30px)"]
 fn column_rules_are_bounded() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "").unwrap();

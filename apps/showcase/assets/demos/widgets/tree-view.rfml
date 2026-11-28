@@ -7,10 +7,10 @@
     </box>
     <box class="widget-card">
       <text class="label">tree-columns, tree-column and a tree-template of tree-cells</text>
-      <tree-view class="cols" row-height="24" indent="14" guides="true" on-load="tree.load" on-sort="tree.sort">
+      <tree-view class="cols" row-height="24" indent="14" guides="true" folders-first="true" on-load="tree.load">
         <tree-columns>
           <tree-column sort="label">Name</tree-column>
-          <tree-column width="80">Size</tree-column>
+          <tree-column width="80" sort="bytes">Size</tree-column>
         </tree-columns>
         <tree-template>
           <tree-cell><tree-indent/><tree-twirl/><tree-icon/><tree-label/></tree-cell>

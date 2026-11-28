@@ -621,8 +621,12 @@ impl Mixer {
         if self.dirty {
             self.dirty = false;
             let g = self.compile();
-            // the new graph goes before every change made since the last commit
-            self.pending.push_front(Cmd::Swap(g));
+            // The new graph goes before every change made since the last
+            // commit, but after the graphs that still wait (the queue was
+            // full): each graph takes its state from the one before it, so
+            // the audio thread must get them in the order they were made.
+            let at = self.pending.iter().take_while(|c| matches!(c, Cmd::Swap(_))).count();
+            self.pending.insert(at, Cmd::Swap(g));
             self.free.append(&mut self.freed);
         }
         while let Some(c) = self.pending.pop_front() {

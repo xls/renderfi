@@ -682,13 +682,13 @@ funcdef void NodesDestroyedFn(const array<DestroyedNode>@ nodes);
 // Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked.
 funcdef Result UndoFn(bool redo);
 
-// Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch functions (rfFetchRelease too).
+// Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY.
 funcdef void FetchFn(Fetch fetch, const FetchEvent &in event);
 
-// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfSocket functions (rfSocketRelease too).
+// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY.
 funcdef void SocketFn(Socket socket, const SocketEvent &in event);
 
-// One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it.
+// One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it. [own: caller, destroy: rfDestroyContext]
 class Context {
     // The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime.
     string getSchemaJson();
@@ -913,6 +913,8 @@ class Context {
     array<uint>@ treeGetMovedItems(Node tree);
     // Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
     void treeApplyMove(Node tree);
+    // Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are).
+    void treeSetSort(Node tree, const string &in key, bool descending, bool foldersFirst);
     // Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
     void dockAttach(Node dock);
     // The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout.
@@ -1065,7 +1067,7 @@ class Context {
     void socketRelease(Socket socket);
     // Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read.
     void storageOpen(const string &in appName);
-    // The value of a key. RF_EMPTY when the key is not there. Valid until the next rfStorage call. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen.
+    // The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen.
     string storageGetItem(const string &in key);
     // Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB.
     void storageSetItem(const string &in key, const string &in value);
@@ -1073,7 +1075,7 @@ class Context {
     bool storageRemoveItem(const string &in key);
     // Remove every key.
     void storageClear();
-    // The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next rfStorage call.
+    // The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function.
     string storageGetKey(uint index);
     // How many keys the store has.
     uint storageGetCount();
@@ -1081,7 +1083,7 @@ class Context {
     TypeId registerWidget(const TypeCreateInfo &in info, const string &in className);
 }
 
-// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap).
+// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap). [own: callback]
 class TextLayout {
     // Width, height, line count and byte length.
     TextMetrics getMetrics();
@@ -1095,7 +1097,7 @@ class TextLayout {
     array<Rect>@ getSelectionRects(uint64 start, uint64 end);
 }
 
-// The child nodes of a native widget during the layout callback. Valid only until the callback returns.
+// The child nodes of a native widget during the layout callback. Valid only until the callback returns. [own: callback]
 class Children {
     // How many child nodes the widget has.
     uint getCount();
@@ -1111,7 +1113,7 @@ class Children {
     void setSpace(const ChildSpace &in space);
 }
 
-// A native widget's view of its node during one callback. Valid only until the callback returns.
+// A native widget's view of its node during one callback. Valid only until the callback returns. [own: callback]
 class Widget {
     // Size, scale, time, focus and computed text style of the widget's node.
     WidgetState getState();
@@ -1165,7 +1167,7 @@ class Widget {
     void fail(const string &in message);
 }
 
-// Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback.
+// Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback. [own: callback]
 class Painter {
     // Draw a text layout with its top left corner at (x, y).
     void textLayout(TextLayout@ layout, float x, float y, uint color);
@@ -1191,7 +1193,7 @@ class Painter {
     void popTransform();
 }
 
-// Builds the accessibility nodes inside a native widget. Valid only during the access callback.
+// Builds the accessibility nodes inside a native widget. Valid only during the access callback. [own: callback]
 class AccessBuilder {
     // Start an accessibility node inside the widget. Nodes begun before its rfAccessEnd are its children.
     void begin(uint64 id, const string &in role, const string &in name, const Rect &in bounds);
@@ -1203,7 +1205,7 @@ class AccessBuilder {
     void end();
 }
 
-// A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread).
+// A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). [own: caller, destroy: rfDestroyApp]
 class App {
     // Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id.
     uint64 showFileDialog(const FileDialogInfo &in info);
@@ -1211,11 +1213,11 @@ class App {
     uint64 openUrl(const string &in url);
     // Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).
     void wake();
-    // End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread.
-    bool quit();
+    // End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread.
+    void quit();
 }
 
-// A native window that shows one context. Owned by the app's thread.
+// A native window that shows one context. Owned by the app's thread. [own: caller, destroy: rfDestroyWindow]
 class Window {
     // Size, scale, place, visibility, focus and fullscreen of a window.
     WindowState getState();
@@ -1242,7 +1244,7 @@ class Window {
     bool render();
 }
 
-// Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback.
+// Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback. [own: callback]
 class InspectBuilder {
     // Start a part inside the widget. Parts begun before its rfInspectEnd are inside it.
     void begin(const string &in kind, const string &in id, const Rect &in rect);
@@ -1262,7 +1264,7 @@ class InspectBuilder {
     void setAccessId(uint64 accessId);
 }
 
-// Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever.
+// Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. [own: weak]
 class Node {
     uint64 id;
     Node();
@@ -1272,7 +1274,7 @@ class Node {
     bool isNull() const;
 }
 
-// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed.
+// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. [own: caller, destroy: rfDestroyOwner]
 class Owner {
     uint64 id;
     Owner();
@@ -1282,7 +1284,7 @@ class Owner {
     bool isNull() const;
 }
 
-// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed.
+// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease]
 class Fetch {
     uint64 id;
     Fetch();
@@ -1292,7 +1294,7 @@ class Fetch {
     bool isNull() const;
 }
 
-// A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed.
+// A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed. [own: caller, destroy: rfSocketRelease]
 class Socket {
     uint64 id;
     Socket();
@@ -2323,7 +2325,7 @@ class FetchInfo {
     // An absolute http:// or https:// URL.
     string url;
     HttpMethod method;
-    // RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'.
+    // RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL.
     string customMethod;
     array<HttpHeader>@ headers;
     FetchBodyKind bodyKind;
@@ -2337,6 +2339,7 @@ class FetchInfo {
     string bearerToken;
     // Authorization: Basic with this user and password, or NULL. Never logged.
     string userName;
+    // The password of userName, or NULL for an empty one.
     string password;
     // Limit for the whole request. 0: 30 seconds; 0xFFFFFFFF: none.
     uint timeoutMs;
