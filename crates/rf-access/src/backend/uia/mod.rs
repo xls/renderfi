@@ -182,6 +182,10 @@ pub(crate) fn access<R>(shared: &Weak<Shared>, key: WindowKey, id: Option<Access
 /// `HWND` and a client asks it.
 pub(crate) fn start(options: Options, link: Link) -> Option<Box<dyn Fn(Update) + Send>> {
     let inner = Inner { local: Local::new(&options.app_name), cache: Cache::default(), hosts: Vec::new() };
+    // forced on (`RF_ACCESSIBILITY=1`): snapshots before the first request
+    if options.force {
+        link.set_active(true);
+    }
     let shared = Arc::new(Shared { inner: Mutex::new(inner), link, notify: raise_notification_fn() });
     Some(Box::new(move |u| update(&shared, u)))
 }
