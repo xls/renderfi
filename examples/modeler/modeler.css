@@ -7,7 +7,7 @@
 .menubar { height: 26; padding: 0 8; gap: 2; background-color: var(--header) }
 .menubar > .brand { font-weight: bold; color: var(--accent); margin: 0 12 0 0 }
 .toolbar { height: 38; flex-direction: row; align-items: center; padding: 0 8; gap: 6; background-color: var(--panel) }
-.statusbar { height: 22; flex-direction: row; align-items: center; gap: 16; padding: 0 10; background-color: var(--header); color: var(--muted) }
+.statusbar { height: 22; flex-direction: row; align-items: center; gap: 16; padding: 0 10; background-color: var(--header); color: var(--muted); user-select: text }
 .spacer { flex-grow: 1 }
 .separator { width: 1; height: 22; background-color: var(--line); margin: 0 6 }
 
