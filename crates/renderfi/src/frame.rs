@@ -4492,7 +4492,10 @@ impl FrameState {
             nl.edit_rare(true, |r| r.clip = None);
         }
         // (a node with `transition: layout`: a new place in its parent starts a glide)
-        if !self.glides.is_empty() && self.glides.moved(id, [l.rect.x, l.rect.y, l.rect.width, l.rect.height], inputs.now, inputs.reduced_motion) {
+        if !self.glides.is_empty() && {
+            let flow = !matches!(nl.style.layout.position, L::Position::Absolute | L::Position::Fixed);
+            self.glides.moved(id, [l.rect.x, l.rect.y, l.rect.width, l.rect.height], flow, inputs.now, inputs.reduced_motion)
+        } {
             self.kept.touch(id);
         }
         if !full && !moved {

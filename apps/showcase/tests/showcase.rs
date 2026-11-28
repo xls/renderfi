@@ -158,17 +158,27 @@ fn stage_text(ui: &Ui, node: NodeId, depth: usize, out: &mut String) {
 
 #[test]
 fn golden_frames() {
+    golden_cases(&[
+        ("transitions/easings", "transitions-easings", None, &[0.5, 1.0]),
+        ("keyframes/spinner", "keyframes-spinner", None, &[0.3]),
+        ("modern/container", "modern-container", Some("Narrow / wide"), &[0.75, 2.0]),
+    ]);
+}
+
+/// The golden frames of the filtered grid, which moves in one step (FLIP).
+#[test]
+fn filter_golden_frames() {
+    golden_cases(&[("layout/filter", "layout-filter-flip", Some("Red"), &[0.2, 1.0])]);
+}
+
+/// Golden frames of demos: (demo, the name of its goldens, a control to
+/// click first, the times to look at). A golden is named by the name and
+/// the time.
+fn golden_cases(cases: &[(&str, &str, Option<&str>, &[f64])]) {
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let golden = Golden::new(here.join("tests/golden"), here.join("../../out/golden/showcase"));
     let mut t = open_app();
-    // (demo, a control to click first, the times to look at)
-    let cases: [(&str, Option<&str>, &[f64]); 4] = [
-        ("transitions/easings", None, &[0.5, 1.0]),
-        ("keyframes/spinner", None, &[0.3]),
-        ("layout/filter", Some("Red"), &[0.2, 1.0]),
-        ("modern/container", Some("Narrow / wide"), &[0.75, 2.0]),
-    ];
-    for (id, click, times) in cases {
+    for &(id, golden_name, click, times) in cases {
         open_demo(&mut t, id);
         let start = t.now();
         if let Some(label) = click {
@@ -181,8 +191,7 @@ fn golden_frames() {
             let copies = t.app.0.copies().expect("the demo is on the stage");
             stage_text(&t.ui, copies, 0, &mut dump);
             let shot = t.screenshot_of(&css("#stage"));
-            let name = format!("{}-{at}", id.replace('/', "-"));
-            golden.check(&name).text("txt", &dump).hash(&shot).finish();
+            golden.check(&format!("{golden_name}-{at}")).text("txt", &dump).hash(&shot).finish();
         }
     }
 }
@@ -401,67 +410,82 @@ fn the_accordion_opens_without_overshoot() {
     assert!(heights.iter().all(|&h| h <= rest + 0.01), "the body opens past its height {rest}: {heights:?}");
 }
 
-/// The top left corners of the boxes drawn with this background color, in
-/// reading order.
-fn drawn_boxes(t: &mut TestApp<App>, color: u32) -> Vec<(f32, f32)> {
+/// The middle points of the boxes drawn with this background color (the
+/// middle does not move when a card shrinks around it).
+fn drawn_middles(t: &mut TestApp<App>, color: u32) -> Vec<(f32, f32)> {
     let (w, h) = showcase::SIZE;
     let (dl, _) = t.ui.prepare_frame(w, h);
-    let mut out: Vec<(f32, f32)> = dl
-        .flatten()
+    dl.flatten()
         .cmds
         .iter()
         .filter_map(|c| match c {
-            renderfi::Cmd::Rect { rect, fill: renderfi::Fill::Solid(f), .. } if *f == color => Some((rect.x, rect.y)),
+            renderfi::Cmd::Rect { rect, fill: renderfi::Fill::Solid(f), .. } if *f == color => Some((rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)),
             _ => None,
         })
-        .collect();
-    out.sort_by(|a, b| (a.1, a.0).partial_cmp(&(b.1, b.0)).unwrap());
-    out
+        .collect()
 }
 
-/// The filtered grid: the cards that leave fade out first while nothing
-/// else moves; then they give up their space and the red cards glide from
-/// their old places to the new ones (the layout jumps, the drawing does
-/// not).
+/// The filtered grid, frame by frame, in one step (FLIP): the cards that
+/// leave fade out where they are and never move, the cards that stay glide
+/// to their new places at once. A second filter before the first one ends
+/// starts from what is drawn: the cards that leave now stay where they are
+/// drawn (they never glide back to their old places), and the cards that
+/// come in end at their places.
 #[test]
-fn the_filtered_grid_fades_then_glides() {
+fn the_filtered_grid_moves_in_one_step() {
     const RED: u32 = 0xFFC9_483F;
+    const BLUE: u32 = 0xFF3A_6FD8;
+    const GREEN: u32 = 0xFF2F_9A4A;
     let mut t = open_app();
     open_demo(&mut t, "layout/filter");
     t.advance(0.5);
-    let reds = t.ui.select(".copy .card.red").unwrap();
-    let laid = |t: &TestApp<App>| -> Vec<(f32, f32)> {
-        let mut v: Vec<(f32, f32)> = reds.iter().map(|&n| t.ui.layout(n).unwrap().rect).map(|r| (r.x, r.y)).collect();
+    let laid = |t: &TestApp<App>, class: &str| -> Vec<(f32, f32)> {
+        let mut v: Vec<(f32, f32)> = t.ui.select(&format!(".copy .card.{class}")).unwrap().iter().map(|&n| t.ui.screen_rect(n).unwrap()).map(|r| (r.x + r.width / 2.0, r.y + r.height / 2.0)).collect();
         v.sort_by(|a, b| (a.1, a.0).partial_cmp(&(b.1, b.0)).unwrap());
         v
     };
-    let near = |a: &[(f32, f32)], b: &[(f32, f32)]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p.0 - q.0).abs() < 1.0 && (p.1 - q.1).abs() < 1.0);
-    let before = drawn_boxes(&mut t, RED);
-    assert_eq!(before.len(), 4);
-    assert!(near(&before, &laid(&t)));
-
-    let start = t.now();
-    t.click(text("Red").within(css(".copy")));
-    // frames at 60 per second, up to `at` seconds after the click
-    let run_to = |t: &mut TestApp<App>, at: f64| {
-        while t.now() < start + at - 1e-9 {
-            t.advance((1.0f64 / 60.0).min(start + at - t.now()));
-        }
+    let close = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() < 1.0 && (p.1 - q.1).abs() < 1.0;
+    let same = |a: &[(f32, f32)], b: &[(f32, f32)]| {
+        let mut a = a.to_vec();
+        a.sort_by(|p, q| (p.1, p.0).partial_cmp(&(q.1, q.0)).unwrap());
+        a.len() == b.len() && a.iter().zip(b).all(|(p, q)| close(*p, *q))
     };
-    run_to(&mut t, 0.15);
-    assert!(near(&drawn_boxes(&mut t, RED), &before), "the others fade out first: the red cards stay");
-    let blue = t.ui.select(".copy .card.blue").unwrap()[0];
-    let fading = t.ui.layout(blue).unwrap().style.paint.opacity;
-    assert!(fading < 1.0, "a blue card fades: {fading}");
+    // every drawn card of this colour is at one of these places
+    let stays = |now: &[(f32, f32)], at: &[(f32, f32)]| now.iter().all(|p| at.iter().any(|q| close(*p, *q)));
+    let before_red = drawn_middles(&mut t, RED);
+    let (before_blue, before_green) = (drawn_middles(&mut t, BLUE), drawn_middles(&mut t, GREEN));
+    assert_eq!((before_red.len(), before_blue.len(), before_green.len()), (4, 4, 4));
 
-    // the space goes: the layout has the new places, the cards glide there
-    run_to(&mut t, 0.4);
-    let (drawn, target) = (drawn_boxes(&mut t, RED), laid(&t));
-    assert!(!near(&target, &before), "the red cards have new places");
-    assert!(!near(&drawn, &target) && !near(&drawn, &before), "half way: {drawn:?} from {before:?} to {target:?}");
+    // All -> Red, frames at 60 per second
+    t.click(text("Red").within(css(".copy")));
+    let mut red_moved = false;
+    for frame in 0..9 {
+        t.advance(1.0 / 60.0);
+        let (blue, green) = (drawn_middles(&mut t, BLUE), drawn_middles(&mut t, GREEN));
+        assert!(stays(&blue, &before_blue) && stays(&green, &before_green), "frame {frame}: a card that leaves moved: {blue:?} {green:?}");
+        red_moved |= !same(&drawn_middles(&mut t, RED), &before_red);
+    }
+    assert!(red_moved, "the red cards glide at once, with the others fading");
+    let red_target = laid(&t, "red");
+    assert!(!same(&red_target, &before_red), "the red cards have new places");
 
-    run_to(&mut t, 1.5);
-    assert!(near(&drawn_boxes(&mut t, RED), &laid(&t)), "landed");
+    // Red -> Green half way: the red cards stay where they are drawn now
+    let red_now = drawn_middles(&mut t, RED);
+    assert!(!same(&red_now, &red_target) && !same(&red_now, &before_red), "half way: {red_now:?}");
+    t.click(text("Green").within(css(".copy")));
+    for frame in 0..60 {
+        t.advance(1.0 / 60.0);
+        let red = drawn_middles(&mut t, RED);
+        assert!(stays(&red, &red_now), "frame {frame}: a red card that leaves moved: {red:?}, it was at {red_now:?}");
+        assert!(stays(&drawn_middles(&mut t, BLUE), &before_blue), "frame {frame}: a blue card moved");
+    }
+    t.advance(1.0);
+    assert!(same(&drawn_middles(&mut t, GREEN), &laid(&t, "green")), "the green cards are at their places");
+    for class in ["red", "blue"] {
+        let n = t.ui.select(&format!(".copy .card.{class}")).unwrap()[0];
+        assert_eq!(t.ui.layout(n).unwrap().style.paint.opacity, 0.0, "{class} cards are gone");
+    }
+    assert!(t.ui.take_warnings().is_empty());
 }
 
 /// The ripple button: a press at its left side starts the ripple there
