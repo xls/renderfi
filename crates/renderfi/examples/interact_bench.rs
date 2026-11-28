@@ -651,7 +651,9 @@ fn new_ui_case() {
             big[i] = (BIG.swap(0, Ordering::Relaxed), BIG_COUNT.swap(0, Ordering::Relaxed), BIGGEST.swap(0, Ordering::Relaxed));
             t = Instant::now();
         };
-        (BIG.store(0, Ordering::Relaxed), BIG_COUNT.store(0, Ordering::Relaxed), BIGGEST.store(0, Ordering::Relaxed));
+        BIG.store(0, Ordering::Relaxed);
+        BIG_COUNT.store(0, Ordering::Relaxed);
+        BIGGEST.store(0, Ordering::Relaxed);
         let mut ui = Ui::new();
         lap(0, &mut parts);
         rf_widgets::register(&mut ui).unwrap();
