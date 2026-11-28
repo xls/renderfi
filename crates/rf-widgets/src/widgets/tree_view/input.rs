@@ -376,6 +376,15 @@ impl Widgets {
                     _ => {}
                 }
             }
+            // a screen reader opens or closes a row (rf_access::EXPAND)
+            (event @ ("expand" | "collapse"), Some((i, _))) => {
+                let t = &self.trees[ti];
+                let id = t.rows[i].id;
+                let open = event == "expand";
+                if t.has_children(id) && t.is_open(id) != open {
+                    self.tree_toggle_row(ui, ti, i, open, false);
+                }
+            }
             // a press on a loading row
             ("press", None) if a.node != view => {}
             ("press", None) => {

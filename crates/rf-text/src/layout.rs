@@ -194,7 +194,8 @@ struct Ctx<'a> {
     spans: &'a [Span<'a>],
     inlines: &'a [InlineBox],
     fdata: Vec<FontData<'a>>,
-    /// System fonts seen in this layout: (face, data), filled in order.
+    /// System fonts and variable font instances seen in this layout:
+    /// (face, data), filled in order.
     system: [std::cell::OnceCell<(u32, FontData<'a>)>; MAX_SYSTEM_FONTS],
     gsub_mask: u8,
     missing: FontData<'a>,
@@ -213,20 +214,23 @@ impl<'a> Ctx<'a> {
     #[inline]
     fn fd(&self, id: u32) -> &FontData<'a> {
         let face = id & !FontId::STYLE;
-        if face & FontId::SYSTEM != 0 {
-            return self.system_fd(face);
+        if face & (FontId::SYSTEM | FontId::INSTANCE) != 0 {
+            return self.other_fd(face);
         }
         self.fdata.get(face as usize).unwrap_or(&self.missing)
     }
+    /// The data of a system font or of an instance of a variable font: not
+    /// in `fdata` (that has the added fonts by number), so kept as they
+    /// come up.
     #[cold]
-    fn system_fd(&self, face: u32) -> &FontData<'a> {
+    fn other_fd(&self, face: u32) -> &FontData<'a> {
         for slot in &self.system {
             let (f, fd) = slot.get_or_init(|| (face, FontData::new(self.fonts.get(FontId(face)), self.gsub_mask)));
             if *f == face {
                 return fd;
             }
         }
-        &self.missing // more system fonts than slots: draws nothing
+        &self.missing // more such fonts than slots: draws nothing
     }
     #[inline]
     fn advance_px(&self, font: u32, glyph: u16, size: f32) -> f32 {

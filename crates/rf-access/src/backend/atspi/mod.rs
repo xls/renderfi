@@ -214,7 +214,8 @@ fn remember(frames: &mut Vec<Frame>, u: &Update, app_name: &str) {
             (f.origin, f.scale) = (*origin, *scale);
         }
         Update::Close(key) => frames.retain(|f| f.key != *key),
-        Update::Quit => {}
+        // (AT-SPI needs no OS window)
+        Update::Native(..) | Update::Quit => {}
     }
 }
 
@@ -290,7 +291,7 @@ fn run(options: Options, link: Link, tx: mpsc::Sender<Event>, rx: mpsc::Receiver
                         (f.origin, f.scale) = (origin, scale);
                     }
                     Update::Close(key) => l.close(key),
-                    Update::Quit => {}
+                    Update::Native(..) | Update::Quit => {}
                 }
             }
             Event::Bus(Source::A11y, m) => {

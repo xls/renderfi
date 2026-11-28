@@ -2,6 +2,7 @@
 # Test the web build without a browser.
 #
 #   scripts/test_web.sh           # build and test hello, the effects gallery, the showcase, the game HUD
+#                                 # and the showcase's screen reader copy (showcase-access)
 #   scripts/test_web.sh web-hello # one app
 #
 # What runs (see web/tests/):
@@ -23,6 +24,11 @@
 #    So are the effects gallery's (web-effects): blur, backdrop-filter,
 #    blend modes, masks, group opacity, 3D (web/tests/effects.mjs).
 #    Pictures to look at are in out/web/test/.
+# 4. Screen reader support (showcase-access: the showcase with rf-app's
+#    `accessibility` feature): the loader's own DOM host runs on a small
+#    fake DOM; the test turns the copy of the tree on, as a screen reader
+#    user does, and checks roles, names, clicks, the focus, typing, a
+#    slider and the live region (web/tests/access.mjs).
 #
 # Nothing here opens a window. Without a toolchain for the target, or
 # without node and deno, the script says what it skips and ends with success.
@@ -48,7 +54,7 @@ run() {
     fi
 }
 
-apps=${*:-web-events web-hello web-hello-slim web-effects showcase game-hud}
+apps=${*:-web-events web-hello web-hello-slim web-effects showcase showcase-access game-hud}
 shots=out/web/test
 mkdir -p "$shots"
 # The native reference needs a native build; the system's cargo does it.
@@ -63,6 +69,7 @@ for app in $apps; do
     # fetches its font from the page (here: from the test's host)
     # web-events: the probe of the window backend, a second program of
     # the hello package
+    # showcase-access: the showcase with the screen reader bridge
     slim=
     package=$app
     binary=$app
@@ -74,6 +81,11 @@ for app in $apps; do
         ;;
     web-events)
         package=web-hello
+        ;;
+    showcase-access)
+        slim="--features rf-app/accessibility"
+        package=showcase
+        binary=showcase
         ;;
     esac
     RF_WEB_NAME=$app scripts/build_web.sh "$package" "$binary" $slim > "$shots/$app.build.log" 2>&1 || { cat "$shots/$app.build.log"; exit 1; }
@@ -96,6 +108,9 @@ for app in $apps; do
         ;;
     showcase)
         run web/tests/smoke.mjs "$wasm" 1280 820 --pixels "$shots" || status=1
+        ;;
+    showcase-access)
+        run web/tests/access.mjs "$wasm" || status=1
         ;;
     *)
         run web/tests/smoke.mjs "$wasm" 1280 720 --pixels "$shots" || status=1

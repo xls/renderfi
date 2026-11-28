@@ -137,6 +137,7 @@ Three more things differ from native code:
 | Frame clock | `requestAnimationFrame`; an idle page asks for no frames |
 | Assets | a bundle in the program (`rf_bundle`), or `fetch`: `ui.set_assets(HttpAssets::new())` loads paths relative to the page, `ui.set_url_source(HttpAssets::new())` loads URLs |
 | Pointer lock, full screen | the browser's (it only gives them after a click) |
+| Screen readers | a hidden copy of the accessibility tree in the page, with ARIA roles (see below) |
 
 ## Limits
 
@@ -161,8 +162,9 @@ Three more things differ from native code:
 - **Threads**: none. Large images decode on the page's thread.
 - **One window**: popups (`WindowDesc::popup`) and second windows fail to
   open; menus and tooltips that use in-window layers work.
-- **Accessibility**: nothing is exposed to screen readers. A canvas is
-  one opaque element; a DOM mirror of the access tree is not written.
+- **Screen readers** read a copy of the tree in the DOM (see "Screen
+  readers" below). It is not tested in a real browser with a real screen
+  reader yet.
 - **IME**: the composed text and its end arrive; the DOM does not tell
   where the caret is inside it (it is shown at the end). The candidate
   window opens at the place `set_ime_cursor_area` gave.
@@ -175,6 +177,41 @@ Three more things differ from native code:
   the web needs (the app gives a frame function).
 - **Environment variables** (`RF_DEMO`, `RF_SKIN`, ...) do not exist in a
   browser: the defaults apply.
+
+## Screen readers
+
+A canvas is one opaque element to a screen reader. So the loader keeps a
+hidden copy of the app's accessibility tree in the page: one element per
+node, with its ARIA role and attributes (`aria-label`, `aria-checked`,
+`aria-expanded`, `aria-selected`, `aria-valuenow`, ...), placed exactly
+over the place where the app draws the node. The browser gives this copy
+to the screen reader (NVDA, JAWS, VoiceOver, TalkBack, Orca).
+
+- **Turn it on.** The app needs rf-app's `accessibility` feature and
+  `rf_app::accessibility` (as on the desktop). The copy costs nothing until
+  it is turned on: the page then has one hidden button, "Turn on screen
+  reader support", which a screen reader finds first. Pressing it builds
+  the copy. The loader's option forces it on or off:
+  `start({ wasm, canvas, accessibility: "on" })` (`"auto"` is the default,
+  `"off"` leaves no button). `accessibilityLabel` changes the button's text.
+- **What a screen reader can do.** Read and move through the copy; click
+  (press, toggle, open and close, start editing); move the focus; change a
+  slider (a slider with a known range is an `<input type=range>`); type in
+  a text field (a real `<input>` or `<textarea>`, which also shows the
+  caret and selection). Live regions of the app (`status`, `alert`) are
+  said through two hidden live regions of the page.
+- **Focus and keyboard.** When the app's focus moves, the element of the
+  node gets the DOM focus (when the app had the keyboard). Keys on the copy
+  go to the app as keys on the canvas do, so Tab, the arrows and shortcuts
+  work the same. Typed text and the IME go to the app; the text field then
+  shows the app's own text again.
+- **Cost.** After the first build each snapshot of the tree becomes only
+  the edits it needs (a JSON array, applied in one call). Snapshots during
+  animations are held back as on the desktop; a timer of the page sends
+  the last one.
+
+The code: `crates/rf-access/src/backend/web.rs` and `web_map.rs` (what the
+copy says, the edits, the events), and `screenReader` in `web/renderfi.js`.
 
 ## Size
 
@@ -222,7 +259,8 @@ keeps the names).
 # no `images`: PNG is always in, add `jpeg` or `webp` when the app shows them;
 # add `animations`, `bidi`, `components`, `html-preset` when the app uses them
 renderfi = { path = "...", default-features = false }
-# no `tools`, no `accessibility`: they need threads, sockets and D-Bus
+# no `tools`: they need threads, sockets and files; add `accessibility`
+# for screen readers (see "Screen readers")
 rf-app = { path = "...", default-features = false }
 # only the widget groups the app uses
 rf-widgets = { path = "...", default-features = false, features = ["basic"] }
@@ -324,9 +362,17 @@ host of the test in the place of the page:
   pixels may differ). Blur, backdrop, blend modes, masks, opacity, 3D and
   styled boxes come out byte for byte the same (`web/tests/effects.mjs`).
 
-What no test covers: the DOM side of `renderfi.js` (`domHost`: the event
-listeners, the hidden text field, `navigator.clipboard`, the canvas's
-WebGPU context). It needs a browser.
+- screen reader support: the showcase, built with rf-app's
+  `accessibility` feature (`showcase-access`), runs with the loader's own
+  DOM host on a small fake DOM. The test turns the copy on with its
+  button and checks roles and names, that a click of the "screen reader"
+  reaches the app, that the focus follows the app and Tab works on the
+  copy, typing in a text field of the copy, a new slider value, and that
+  the status line is said in the polite live region (`web/tests/access.mjs`).
+
+What no test covers: the rest of the DOM side of `renderfi.js` in a real
+browser (the browser's own events, `navigator.clipboard`, the canvas's
+WebGPU context), and a real screen reader on the copy. It needs a browser.
 
 `cargo test -p rf-d3d12 --test shader_sync` checks that the WGSL shaders
 have the functions and constants of the GLSL ones, with the same
