@@ -17,9 +17,10 @@
 //! The Widgets demos have a few more (toasts, dialogs, context menus), in
 //! `widget_demo.rs`.
 //!
-//! The window loop is in `main.rs`; the tests drive the same [`Showcase`]
+//! The window loop is in `app.rs`; the tests drive the same [`Showcase`]
 //! headless.
 
+pub mod app;
 pub mod demos;
 mod tree_demo;
 mod widget_demo;
