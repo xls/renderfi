@@ -113,7 +113,8 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 - Clicking or tabbing to an input starts editing with all text selected.
 - To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`. This is fine while the user is typing in it: the caret moves back inside the new text.
 - `password` shows every character as a dot (•). The `text` is unchanged. `ui.selected_text()` gives nothing for it, so a password is never copied, and screen readers hear dots. Ctrl+Left/Right go to the ends, and input methods are off. The `password-field` widget adds a show/hide button.
-- Validation rules, checked inside a `form` by `rf-app-kit` ([App kit](app-kit.md#form-validation)): `required` (not empty), `min-length` and `max-length` (characters; `max-length` does not stop typing), `pattern` (the whole text matches a small regex subset), `min` and `max` (the text is a number in this range, written as text, like `min="0.5"`), and `validate` (validators the app registered, by name).
+- `readonly`: the user can select and copy the text but not change it (typing, pasting, cutting and undo do nothing). Code can still set it.
+- Validation rules, checked inside a `form` by `rf-app-kit` ([App kit](app-kit.md#form-validation)): `required` (not empty), `min-length` and `max-length` (characters; `max-length` does not stop typing), `pattern` (the whole text matches a small regex subset), `min` and `max` (the text is a number in this range, written as text, like `min="0.5"`), `step` (the number is `min`, or 0, plus a whole number of steps), and `validate` (validators the app registered, by name).
 
 ```html
 <input id="zip" required pattern="\d{5}" min-length="5" max-length="5" style="height: 24"/>

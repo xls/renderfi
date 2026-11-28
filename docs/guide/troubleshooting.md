@@ -48,14 +48,13 @@ pub fn button_needs_widgets() {
 
 ### unknown attribute
 
-Attribute names are property names. There is no `data-*`, `hidden`, `tabindex`, `href` or `onclick`. Use `display: none`, `focusable`, and `on-click="action.name"`.
+Attribute names are property names. There is no `hidden`, `tabindex`, `href` or `onclick` (the HTML preset maps the first three: see [porting from the web](porting-from-the-web.md#attributes)). Use `display: none`, `focusable`, and `on-click="action.name"`. `data-*` and `aria-*` attributes are free: any node keeps them.
 
 ```html bad
 <box data-id="7" hidden onclick="save()"/>
 ```
 
 ```text
-1:6: unknown attribute 'data-id'
 1:18: unknown attribute 'hidden'
 1:25: unknown attribute 'onclick'; did you mean 'on-click'?
 ```

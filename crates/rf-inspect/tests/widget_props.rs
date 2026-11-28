@@ -33,6 +33,7 @@ const BEHAVIOUR: &[(&str, &str)] = &[
     ("pattern", "validity shows after the user changed the value"),
     ("min-length", "validity shows after the user changed the value"),
     ("max-length", "it limits what can be typed"),
+    ("readonly", "it stops typing into the field"),
     ("text-args", "it fills {placeholders}, and the text has none"),
     ("group", "it joins buttons so that one is checked"),
     ("name", "it joins radios so that one is checked"),
