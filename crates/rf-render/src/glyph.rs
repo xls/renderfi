@@ -574,4 +574,32 @@ mod tests {
         let ink = |contrast: f32| mask(&fonts, font, 'l', 11.0, 0.0, &TextRender { contrast, ..TextRender::default() }).0.pixels.iter().map(|p| p >> 24).sum::<u32>();
         assert!(ink(1.0) > ink(0.0));
     }
+
+    /// The coverage of a text's glyph masks, added up.
+    fn ink_of(fonts: &FontCollection, font: FontId, text: &str, size: f32) -> f64 {
+        let render = TextRender::default();
+        text.chars().filter(|c| *c != ' ').map(|ch| mask(fonts, font, ch, size, 0.0, &render).0.pixels.iter().map(|p| (p >> 24) as f64).sum::<f64>()).sum()
+    }
+
+    #[test]
+    fn weights_made_by_drawing_get_darker_step_by_step() {
+        let (mut fonts, regular) = fonts();
+        let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSans-Bold.ttf")).unwrap();
+        let bold = fonts.add(rf_text::Font::from_bytes(data).unwrap());
+        const TEXT: &str = "Hamburgefonstiv";
+        for size in [13.0, 24.0, 40.0] {
+            // every step of 25 is darker than the one before, also where
+            // the face changes from regular to bold (500 to 525)
+            let mut last = (0, 0.0);
+            for weight in (100..=900).step_by(25) {
+                let ink = ink_of(&fonts, fonts.styled_weight(regular, weight, false), TEXT, size);
+                assert!(ink > last.1, "size {size}: weight {weight} has {ink:.0}, {} had {:.0}", last.0, last.1);
+                last = (weight, ink);
+            }
+            // 700 made from the regular face is close to the real bold face
+            let made = ink_of(&fonts, regular.with_synth_weight(300), TEXT, size);
+            let real = ink_of(&fonts, bold, TEXT, size);
+            assert!((made / real - 1.0).abs() < 0.06, "size {size}: made {made:.0}, real {real:.0}");
+        }
+    }
 }

@@ -110,7 +110,7 @@ pub(crate) mod action {
 pub fn register(ui: &mut Ui) -> Result<(), Error> {
     icons::register(ui)?;
     let ctx = ui.context_mut();
-    add_type(ctx, "timeline", "box", "A timeline editor. Give the node to TimelineView::new, which fills it.", &[("on-key", action::KEYBOARD), ("flex-direction", "row"), ("overflow", "hidden")], vec![])?;
+    add_type(ctx, "timeline", "box", "A timeline editor. Give the node to TimelineView::new, which fills it.", &[("on-key", action::KEYBOARD), ("flex-direction", "row"), ("overflow", "hidden"), ("user-select", "none")], vec![])?;
     // what every node of these types has is a default of the type, so the
     // many key nodes carry only their place, icon and state
     let part = |name: &'static str| [("position", "absolute"), ("on-press", name), ("on-click", name), ("on-drag", name), ("focusable", "false"), ("cursor", "pointer")];

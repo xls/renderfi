@@ -465,7 +465,8 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
         (Kind::Color, Value::Color(c)) => Value::Color(*c),
         (Kind::Color, Value::Int(i)) => Value::Color(*i as u32),
         // `currentColor` stays a keyword: the text color is known when the style is computed
-        (Kind::Color, Value::String(s)) if s.trim().eq_ignore_ascii_case("currentcolor") => Value::Atom(crate::builtin::atoms::CURRENTCOLOR),
+        // (`auto` is the same: `caret-color: auto` is the text color)
+        (Kind::Color, Value::String(s)) if s.trim().eq_ignore_ascii_case("currentcolor") || s.trim().eq_ignore_ascii_case("auto") => Value::Atom(crate::builtin::atoms::CURRENTCOLOR),
         (Kind::Color, Value::Atom(a)) if *a == crate::builtin::atoms::CURRENTCOLOR => Value::Atom(*a),
         (Kind::Color, Value::String(s)) => Value::Color(parse_color(s).ok_or_else(mismatch)?),
         (Kind::Length, Value::Length(l)) if l.value.is_finite() => Value::Length(*l),
