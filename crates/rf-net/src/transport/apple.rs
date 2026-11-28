@@ -444,9 +444,7 @@ impl Transport for Foundation {
         };
         // wait for the opening
         let protocol = loop {
-            if let Err(e) = time_left(req.deadline) {
-                return Err(e);
-            }
+            time_left(req.deadline)?;
             match rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(Ev::Open(p)) => break p,
                 Ok(Ev::Done(Some((code, text)))) => return Err(error_of(code, text)),

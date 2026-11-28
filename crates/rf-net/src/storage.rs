@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The most bytes (keys and values) a store holds, as browsers allow.
-pub const MAX_BYTES: usize = 5 << 20;
+/// On the web the browser has its own limit.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_BYTES: usize = 5 << 20;
 
 /// Keys and values of one app.
 ///
@@ -78,7 +80,7 @@ impl Storage {
     }
 
     /// Store a value. [`Error::TooLarge`] when the store would hold more
-    /// than [`MAX_BYTES`]; [`Error::Io`] when the file cannot be written
+    /// than 5 MB of keys and values; [`Error::Io`] when the file cannot be written
     /// (the value is then not stored).
     pub fn set_item(&mut self, key: &str, value: &str) -> Result<(), Error> {
         #[cfg(target_arch = "wasm32")]

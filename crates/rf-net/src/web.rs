@@ -45,10 +45,13 @@ unsafe extern "C" {
     fn rf_net_storage_key(index: u32, out: *mut u32) -> u32;
 }
 
+/// A task that runs on the browser's main thread.
+type Task = Pin<Box<dyn Future<Output = ()>>>;
+
 thread_local! {
     static FETCHES: RefCell<HashMap<u32, (Arc<Shared>, bool)>> = RefCell::new(HashMap::new());
     static SOCKETS: RefCell<HashMap<u32, Arc<crate::ws::Shared>>> = RefCell::new(HashMap::new());
-    static TASKS: RefCell<HashMap<u32, Pin<Box<dyn Future<Output = ()>>>>> = RefCell::new(HashMap::new());
+    static TASKS: RefCell<HashMap<u32, Task>> = RefCell::new(HashMap::new());
     /// Tasks woken while they ran.
     static AGAIN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     /// Timers of `sleep`: fired, and the waker.
