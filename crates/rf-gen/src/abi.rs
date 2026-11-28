@@ -30,11 +30,8 @@ pub struct StructLayout {
 /// The size and alignment of every named type, 64-bit target.
 fn named_sizes(spec: &Spec) -> HashMap<String, (usize, usize)> {
     let mut m: HashMap<String, (usize, usize)> = HashMap::new();
-    for (n, s) in [("char", 1), ("int8_t", 1), ("uint8_t", 1), ("int16_t", 2), ("uint16_t", 2), ("int32_t", 4), ("uint32_t", 4), ("float", 4)] {
-        m.insert(n.into(), (s, s));
-    }
-    for n in ["int64_t", "uint64_t", "double", "size_t"] {
-        m.insert(n.into(), (8, 8));
+    for p in crate::model::PRIMS.iter().filter(|p| p.size > 0) {
+        m.insert(p.c.into(), (p.size, p.size));
     }
     for item in &spec.items {
         match item {
@@ -42,7 +39,7 @@ fn named_sizes(spec: &Spec) -> HashMap<String, (usize, usize)> {
                 let v = m[&ty.base];
                 m.insert(name.clone(), v);
             }
-            Item::Handle { name, .. } => {
+            Item::Handle(crate::spec::Handle { name, .. }) => {
                 m.insert(name.clone(), (8, 8)); // a pointer or a u64
             }
             Item::Enum(e) => {
@@ -104,7 +101,7 @@ pub fn manifest(spec: &Spec) -> String {
             Item::Typedef { name, ty, .. } => {
                 let _ = writeln!(o, "typedef {name} {}", ty.c());
             }
-            Item::Handle { name, dispatchable, .. } => {
+            Item::Handle(crate::spec::Handle { name, dispatchable, .. }) => {
                 let _ = writeln!(o, "handle {name} {}", if *dispatchable { "pointer" } else { "uint64_t" });
             }
             Item::Enum(e) => {
