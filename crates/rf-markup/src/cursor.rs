@@ -8,11 +8,13 @@ pub(crate) struct Cursor<'a> {
     pub i: usize,
     pub line: u32,
     pub col: u32,
+    /// How many `:is(`, `:not(`, `:where(` or `:has(` are open (selectors).
+    pub depth: u32,
 }
 
 impl<'a> Cursor<'a> {
     pub fn new(src: &'a str, base: Pos) -> Cursor<'a> {
-        Cursor { src, i: 0, line: base.line.max(1), col: base.col.max(1) }
+        Cursor { src, i: 0, line: base.line.max(1), col: base.col.max(1), depth: 0 }
     }
 
     pub fn pos(&self) -> Pos {

@@ -389,7 +389,8 @@ fn autolink(s: &str) -> Option<(String, String, usize)> {
 /// An entity at the start of `s`: (text, bytes used). Numeric entities
 /// and the common named ones.
 fn entity(s: &str) -> Option<(String, usize)> {
-    let end = s[..s.len().min(34)].find(';')?;
+    // bytes, not a slice: byte 34 can be inside a character
+    let end = s.bytes().take(34).position(|b| b == b';')?;
     let name = &s[1..end];
     let text = if let Some(num) = name.strip_prefix('#') {
         let code = match num.strip_prefix(['x', 'X']) {
@@ -412,6 +413,11 @@ fn entity(s: &str) -> Option<(String, usize)> {
 /// Match emphasis delimiters (CommonMark's "process emphasis") and build
 /// the inline tree. Unmatched delimiters and brackets become text.
 fn emphasis(mut toks: Vec<Tok>) -> Vec<Inline> {
+    // how deep the node of each token is (0: no node), kept in step with
+    // `toks`. Every user of the tree calls itself once per level, so the
+    // text must not choose the depth: a closer that would make a node
+    // deeper than the block limit stays text.
+    let mut deep: Vec<usize> = vec![0; toks.len()];
     let mut c = 0;
     while c < toks.len() {
         let Tok::Delim { ch, n: cn, open: c_open, close: true, orig: c_orig } = toks[c] else {
@@ -436,8 +442,18 @@ fn emphasis(mut toks: Vec<Tok>) -> Vec<Inline> {
             c += 1;
             continue;
         };
+        let depth = 1 + deep[o + 1..c].iter().copied().max().unwrap_or(0);
+        if depth > crate::block::MAX_NESTING {
+            if let Tok::Delim { close, .. } = &mut toks[c] {
+                *close = false;
+            }
+            c += 1;
+            continue;
+        }
         let Tok::Delim { n: on, .. } = toks[o] else { unreachable!() };
         let used = if ch == b'~' { cn } else if on >= 2 && cn >= 2 { 2 } else { 1 };
+        deep.drain(o + 1..c);
+        deep.insert(o + 1, depth);
         let inner: Vec<Tok> = toks.drain(o + 1..c).collect();
         let children = to_inlines(inner);
         let node = match (ch, used) {
@@ -455,9 +471,11 @@ fn emphasis(mut toks: Vec<Tok>) -> Vec<Inline> {
         }
         if matches!(toks[c], Tok::Delim { n: 0, .. }) {
             toks.remove(c);
+            deep.remove(c);
         }
         if matches!(toks[o], Tok::Delim { n: 0, .. }) {
             toks.remove(o);
+            deep.remove(o);
             c -= 1;
         }
         // go on at the closer (a closer with more left may close again)

@@ -40,7 +40,9 @@ fn class_after(text: &str, i: usize) -> Option<u8> {
 }
 
 /// Ctrl+Left: back over spaces, then over one run of the same kind.
-pub fn prev_word(text: &str, mut i: usize) -> usize {
+pub fn prev_word(text: &str, i: usize) -> usize {
+    // (an offset from an older text can be past the end or inside a character)
+    let mut i = crate::grapheme::floor_boundary(text, i);
     while class_before(text, i) == Some(0) {
         i = prev(text, i);
     }
@@ -53,7 +55,8 @@ pub fn prev_word(text: &str, mut i: usize) -> usize {
 }
 
 /// Ctrl+Right: over spaces, then to the end of the run of the same kind.
-pub fn next_word(text: &str, mut i: usize) -> usize {
+pub fn next_word(text: &str, i: usize) -> usize {
+    let mut i = crate::grapheme::floor_boundary(text, i);
     while class_after(text, i) == Some(0) {
         i = next(text, i);
     }
@@ -68,6 +71,7 @@ pub fn next_word(text: &str, mut i: usize) -> usize {
 /// The word (or run of spaces or punctuation) at `i`, for a double click.
 /// Just after a word (on a space or at a line end) it is that word.
 pub fn word_at(text: &str, i: usize) -> (usize, usize) {
+    let i = crate::grapheme::floor_boundary(text, i);
     // a line break is no part of any run
     let kind = |c: Option<u8>, ch: Option<char>| c.filter(|_| ch != Some('\n'));
     let after = |i: usize| kind(class_after(text, i), text[i..].chars().next());

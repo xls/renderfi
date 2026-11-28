@@ -18,6 +18,10 @@ use rf_render::gpu::TargetJob;
 use rf_render::Image;
 use std::sync::Arc;
 
+/// The most pixels a render target has on one side: what a CPU surface
+/// can have ([`rf_render::Surface::MAX_SIDE`]).
+pub const MAX_TARGET_SIDE: u32 = rf_render::Surface::MAX_SIDE;
+
 impl Ui {
     /// Make `<image src="name"/>` show the render target `name`, a texture of
     /// `width x height` device pixels, or give the target a new size (its
@@ -25,7 +29,14 @@ impl Ui {
     ///
     /// The image node behaves like one with app pixels (fit, clip, corner
     /// radius). Its natural size is `width x height` logical pixels.
+    ///
+    /// A side is at most [`MAX_TARGET_SIDE`] pixels: a larger one is made
+    /// that size, with a warning in the log.
     pub fn create_target(&mut self, name: &str, width: u32, height: u32) {
+        if width > MAX_TARGET_SIDE || height > MAX_TARGET_SIDE {
+            rf_util::log_warn!("targets", "the render target '{name}' was asked for with {width} x {height} pixels; the most is {MAX_TARGET_SIDE} on a side");
+        }
+        let (width, height) = (width.min(MAX_TARGET_SIDE), height.min(MAX_TARGET_SIDE));
         let same = self.images.get(name).is_some_and(|i| i.target_name().is_some() && (i.width, i.height) == (width, height));
         if !same {
             if self.images.insert(name.to_string(), Arc::new(Image::target(name, width, height))).is_none() {

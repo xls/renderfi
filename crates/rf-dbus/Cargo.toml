@@ -6,3 +6,7 @@ license.workspace = true
 description = "A small D-Bus client with no dependencies: wire format, unix socket transport, method calls, signals and exported objects"
 
 [dependencies]
+
+[dev-dependencies]
+# Random Unicode text for the fuzz tests.
+rf-util = { path = "../rf-util" }
