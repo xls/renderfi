@@ -180,7 +180,7 @@ mod tests {
         }
         fn wait(&self) {
             // to the next message or the next display frame, whichever is first
-            let next = |every: u64| if every == 0 { u64::MAX } else { (self.now.get() / every + 1) * every };
+            let next = |every: u64| self.now.get().checked_div(every).map_or(u64::MAX, |n| (n + 1) * every);
             self.now.set(next(self.mouse).min(next(self.interval)));
             if self.frame_due() {
                 self.take_frame();
