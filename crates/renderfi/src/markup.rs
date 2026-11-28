@@ -56,17 +56,20 @@ impl Ui {
     /// Build markup. `watch`: build it again when its files change.
     fn load_markup_with(&mut self, src: &str, file: Option<&str>, watch: bool) -> Result<NodeId, Vec<Diagnostic>> {
         let _start = rf_trace::startup::span("markup");
+        rf_trace::zone!("load.markup");
         let in_file = |mut d: Vec<Diagnostic>| {
             if let Some(f) = file {
                 d.iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
             }
             d
         };
+        rf_trace::zone!(step = "load.parse");
         let mut doc = rf_markup::parse_document_with(src, self.parse_options()).map_err(in_file)?;
         if doc.html {
             self.use_html_preset(); // <link rel="preset" href="html"> (html.rs)
         }
         // <component> elements and <link rel="component"> (component.rs)
+        rf_trace::zone!(step => "load.components");
         self.take_components(&mut doc, file).map_err(in_file)?;
         self.assets.new_includes.clear();
         self.sandbox.depth = 0;
@@ -80,7 +83,9 @@ impl Ui {
         }
         let mut errors = Vec::new();
         let mut created = Vec::new();
+        rf_trace::zone!(step => "load.build");
         let root = self.build_element(&doc, roots[0], &mut errors, &mut created);
+        rf_trace::zone!(step => "load.sheets");
         if root.is_none() && errors.is_empty() {
             let mode = self.mode().name();
             errors.push(diag(doc.nodes[roots[0]].pos, format!("the root element is debug-only or editor-only and the mode is {mode}: nothing to build; put the attribute on an element inside the root")));

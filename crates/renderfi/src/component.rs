@@ -878,6 +878,7 @@ impl Ui {
             self.frame.warn(format!("component '{}': components nested more than {MAX_DEPTH} deep (does it use itself?)", def.name));
             return;
         }
+        rf_trace::zone!("load.instance");
         self.components.depth += 1;
         let light = self.ctx.node(host).map(|n| n.children.clone()).unwrap_or_default();
         for &c in &light {
@@ -1068,6 +1069,7 @@ impl Ui {
         if !cfg!(feature = "components") || self.components.defs.is_empty() {
             return;
         }
+        rf_trace::zone!("ui.components");
         let tree = self.ctx.tree();
         let reg = self.ctx.registry();
         let mut hosts = Vec::new();
