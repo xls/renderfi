@@ -5,6 +5,8 @@ Load the library with load(path). Every function keeps its C name and
 signature; strings are UTF-8 pointer + length (use the helpers below).
 """
 
+import asyncio
+import concurrent.futures
 import ctypes
 
 class _Struct(ctypes.Structure):
@@ -1768,6 +1770,7 @@ _SIGNATURES = {
     "rfTreeGetSelection": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
     "rfTreeGetMovedItems": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
     "rfTreeApplyMove": (RfResult, [RfContext, RfNode]),
+    "rfTreeSetSort": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfBool32, RfBool32]),
     "rfDockAttach": (RfResult, [RfContext, RfNode]),
     "rfDockSaveLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDockRestoreLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
@@ -1895,6 +1898,266 @@ def last_error(lib, ctx):
     n = ctypes.c_size_t()
     lib.rfGetLastError(ctx, ctypes.byref(msg), ctypes.byref(n))
     return ctypes.string_at(msg, n.value).decode("utf-8")
+
+# ---- helpers made from the spec's marks ----
+
+class RenderFiError(RuntimeError):
+    """A negative RfResult: `code`, and the message of rfGetLastError."""
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+def _ok(lib, ctx, result, what):
+    if result < 0:
+        raise RenderFiError(result, f"{what} failed ({result}): {last_error(lib, ctx)}")
+    return result
+
+class Owned:
+    """A handle the caller owns (destroy= in the spec). Free it with close(),
+    or use it in a `with` block (it is the value of the block):
+    `with rf.create_app(lib, info) as app: ...`."""
+    def __init__(self, destroy, handle, parent=None):
+        self.handle, self._destroy, self._parent = handle, destroy, parent
+
+    def close(self):
+        if self._destroy is not None:
+            destroy, self._destroy = self._destroy, None
+            if self._parent is None:
+                destroy(self.handle)
+            else:
+                destroy(self._parent, self.handle)
+
+    def __enter__(self):
+        return self.handle
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+def get_document(lib, context, node):
+    """The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node. Returns None for RF_EMPTY."""
+    pContainer = RfNode()
+    if _ok(lib, context, lib.rfGetDocument(context, node, ctypes.byref(pContainer)), "rfGetDocument") == RF_EMPTY:
+        return None
+    return pContainer.value
+
+def get_ime_area(lib, context):
+    """The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. Returns None for RF_EMPTY."""
+    pRect = RfRect()
+    if _ok(lib, context, lib.rfGetImeArea(context, ctypes.byref(pRect)), "rfGetImeArea") == RF_EMPTY:
+        return None
+    return pRect
+
+def next_action(lib, context):
+    """Take the next queued action, or RF_EMPTY. Returns None for RF_EMPTY."""
+    pAction = RfAction()
+    if _ok(lib, context, lib.rfNextAction(context, ctypes.byref(pAction)), "rfNextAction") == RF_EMPTY:
+        return None
+    return pAction
+
+def get_root(lib, context):
+    """The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none. Returns None for RF_EMPTY."""
+    pNode = RfNode()
+    if _ok(lib, context, lib.rfGetRoot(context, ctypes.byref(pNode)), "rfGetRoot") == RF_EMPTY:
+        return None
+    return pNode.value
+
+def get_parent(lib, context, node):
+    """The parent of a node. Node 0 and RF_EMPTY for a root or a detached node. Returns None for RF_EMPTY."""
+    pParent = RfNode()
+    if _ok(lib, context, lib.rfGetParent(context, node, ctypes.byref(pParent)), "rfGetParent") == RF_EMPTY:
+        return None
+    return pParent.value
+
+def get_first_child(lib, context, node):
+    """The first child of a node. Node 0 and RF_EMPTY when it has none. Returns None for RF_EMPTY."""
+    pChild = RfNode()
+    if _ok(lib, context, lib.rfGetFirstChild(context, node, ctypes.byref(pChild)), "rfGetFirstChild") == RF_EMPTY:
+        return None
+    return pChild.value
+
+def get_last_child(lib, context, node):
+    """The last child of a node. Node 0 and RF_EMPTY when it has none. Returns None for RF_EMPTY."""
+    pChild = RfNode()
+    if _ok(lib, context, lib.rfGetLastChild(context, node, ctypes.byref(pChild)), "rfGetLastChild") == RF_EMPTY:
+        return None
+    return pChild.value
+
+def get_next_sibling(lib, context, node):
+    """The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent. Returns None for RF_EMPTY."""
+    pSibling = RfNode()
+    if _ok(lib, context, lib.rfGetNextSibling(context, node, ctypes.byref(pSibling)), "rfGetNextSibling") == RF_EMPTY:
+        return None
+    return pSibling.value
+
+def get_previous_sibling(lib, context, node):
+    """The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent. Returns None for RF_EMPTY."""
+    pSibling = RfNode()
+    if _ok(lib, context, lib.rfGetPreviousSibling(context, node, ctypes.byref(pSibling)), "rfGetPreviousSibling") == RF_EMPTY:
+        return None
+    return pSibling.value
+
+def get_node_by_id(lib, context, id_):
+    """The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none. Returns None for RF_EMPTY."""
+    id__ = utf8(id_)
+    pNode = RfNode()
+    if _ok(lib, context, lib.rfGetNodeById(context, id__[0], id__[1], ctypes.byref(pNode)), "rfGetNodeById") == RF_EMPTY:
+        return None
+    return pNode.value
+
+def query_selector(lib, context, scope, selectors):
+    """The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector. Returns None for RF_EMPTY."""
+    selectors_ = utf8(selectors)
+    pNode = RfNode()
+    if _ok(lib, context, lib.rfQuerySelector(context, scope, selectors_[0], selectors_[1], ctypes.byref(pNode)), "rfQuerySelector") == RF_EMPTY:
+        return None
+    return pNode.value
+
+def hit_test(lib, context, x, y):
+    """The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing. Returns None for RF_EMPTY."""
+    pNode = RfNode()
+    if _ok(lib, context, lib.rfHitTest(context, x, y, ctypes.byref(pNode)), "rfHitTest") == RF_EMPTY:
+        return None
+    return pNode.value
+
+def get_node_box(lib, context, node):
+    """The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made). Returns None for RF_EMPTY."""
+    pBox = RfNodeBox()
+    if _ok(lib, context, lib.rfGetNodeBox(context, node, ctypes.byref(pBox)), "rfGetNodeBox") == RF_EMPTY:
+        return None
+    return pBox
+
+def get_computed_value(lib, context, node, property):
+    """The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call. Returns None for RF_EMPTY."""
+    pValue = RfValue()
+    if _ok(lib, context, lib.rfGetComputedValue(context, node, property, ctypes.byref(pValue)), "rfGetComputedValue") == RF_EMPTY:
+        return None
+    return pValue
+
+def property_grid_next_event(lib, context, grid):
+    """Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste'). Returns None for RF_EMPTY."""
+    pEvent = RfPropertyEvent()
+    if _ok(lib, context, lib.rfPropertyGridNextEvent(context, grid, ctypes.byref(pEvent)), "rfPropertyGridNextEvent") == RF_EMPTY:
+        return None
+    return pEvent
+
+def next_app_event(lib, app):
+    """Take the next app or window event, or RF_EMPTY. Returns None for RF_EMPTY."""
+    pEvent = RfAppEvent()
+    if _ok(lib, None, lib.rfNextAppEvent(app, ctypes.byref(pEvent)), "rfNextAppEvent") == RF_EMPTY:
+        return None
+    return pEvent
+
+def code_editor_next_event(lib, context, node):
+    """Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives. Returns None for RF_EMPTY."""
+    pEvent = RfCodeEvent()
+    if _ok(lib, context, lib.rfCodeEditorNextEvent(context, node, ctypes.byref(pEvent)), "rfCodeEditorNextEvent") == RF_EMPTY:
+        return None
+    return pEvent
+
+def data_grid_next_event(lib, context, grid):
+    """Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle). Returns None for RF_EMPTY."""
+    pEvent = RfGridEvent()
+    if _ok(lib, context, lib.rfDataGridNextEvent(context, grid, ctypes.byref(pEvent)), "rfDataGridNextEvent") == RF_EMPTY:
+        return None
+    return pEvent
+
+def next_diagnostic(lib, context):
+    """Take the oldest diagnostic, or RF_EMPTY when there is none. Returns None for RF_EMPTY."""
+    pDiagnostic = RfDiagnostic()
+    if _ok(lib, context, lib.rfNextDiagnostic(context, ctypes.byref(pDiagnostic)), "rfNextDiagnostic") == RF_EMPTY:
+        return None
+    return pDiagnostic
+
+def create_context(lib, pCreateInfo):
+    """Create a context. The calling thread becomes its owner. Returns an Owned: `with` (or close()) frees it with rfDestroyContext."""
+    pContext = RfContext()
+    _ok(lib, None, lib.rfCreateContext(ctypes.byref(pCreateInfo), ctypes.byref(pContext)), "rfCreateContext")
+    return Owned(lib.rfDestroyContext, pContext, None)
+
+def create_app(lib, pCreateInfo):
+    """Connect to the window system. The calling thread becomes the app's owner; on macOS it must be the main thread (else RF_ERROR_WRONG_THREAD). RF_ERROR_IO when there is no window system (rfGetLastError says why). One app per process. Returns an Owned: `with` (or close()) frees it with rfDestroyApp."""
+    pApp = RfApp()
+    _ok(lib, None, lib.rfCreateApp(ctypes.byref(pCreateInfo), ctypes.byref(pApp)), "rfCreateApp")
+    return Owned(lib.rfDestroyApp, pApp, None)
+
+def create_window(lib, app, pCreateInfo):
+    """Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. Returns an Owned: `with` (or close()) frees it with rfDestroyWindow."""
+    pWindow = RfWindow()
+    _ok(lib, None, lib.rfCreateWindow(app, ctypes.byref(pCreateInfo), ctypes.byref(pWindow)), "rfCreateWindow")
+    return Owned(lib.rfDestroyWindow, pWindow, None)
+
+def create_owner(lib, context, name):
+    """Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner. Returns an Owned: `with` (or close()) frees it with rfDestroyOwner."""
+    name_ = utf8(name)
+    pOwner = RfOwner()
+    _ok(lib, context, lib.rfCreateOwner(context, name_[0], name_[1], ctypes.byref(pOwner)), "rfCreateOwner")
+    return Owned(lib.rfDestroyOwner, pOwner, context)
+
+def _key(v):
+    """A key as a plain value: the address of a handle, the number of an id."""
+    return getattr(v, "value", v)
+
+def _text(e, name):
+    """A string field of a struct, copied."""
+    p, n = getattr(e, name), getattr(e, name + "Length")
+    return ctypes.string_at(p, n).decode("utf-8") if p and n else ""
+
+class Answer:
+    """The answer to a call whose result comes later: `event`, a copy of the
+    event (its pointers are valid only until the next event is taken), and
+    `texts`, its strings copied (by field name)."""
+    def __init__(self, event):
+        self.event = type(event).from_buffer_copy(event)
+        self.texts = {n: _text(event, n) for n in type(event)._strings_}
+
+class Pending:
+    """Calls whose answer comes later (async= in the spec), as futures. Give it
+    every app event and action you take (`pending.feed(event)`): the answer to a
+    waiting call completes its future; a failure sets RenderFiError. Inside a
+    running asyncio loop the futures are asyncio futures (await them); else
+    they are concurrent.futures.Future (call .result() after a feed)."""
+    def __init__(self):
+        self._waits = []
+
+    def _wait(self, kind, done, fail, field, key):
+        try:
+            fut = asyncio.get_running_loop().create_future()
+        except RuntimeError:
+            fut = concurrent.futures.Future()
+        self._waits.append((kind, done, fail, field, key, fut))
+        return fut
+
+    def feed(self, e):
+        """Settle the call this RfAppEvent or RfAction answers, if one waits for it."""
+        t = e.type if isinstance(e, RfAppEvent) else e.event
+        for i, (kind, done, fail, field, key, fut) in enumerate(self._waits):
+            if isinstance(e, kind) and t in (done, fail) and field(e) == key:
+                del self._waits[i]
+                answer = Answer(e)
+                if t == done:
+                    fut.set_result(answer)
+                else:
+                    fut.set_exception(RenderFiError(RF_ERROR_IO, next(iter(answer.texts.values()), "failed")))
+                return
+
+    def request_clipboard_text(self, lib, window):
+        """Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it). A future of the RfAppEvent type RF_APP_EVENT_CLIPBOARD_TEXT."""
+        _ok(lib, None, lib.rfRequestClipboardText(window), "rfRequestClipboardText")
+        return self._wait(RfAppEvent, RF_APP_EVENT_CLIPBOARD_TEXT, None, lambda e: _key(e.window), _key(window))
+
+    def show_file_dialog(self, lib, app, pInfo):
+        """Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id. A future of the RfAppEvent type RF_APP_EVENT_FILES_CHOSEN (RenderFiError for RF_APP_EVENT_REQUEST_FAILED)."""
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfShowFileDialog(app, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShowFileDialog")
+        return self._wait(RfAppEvent, RF_APP_EVENT_FILES_CHOSEN, RF_APP_EVENT_REQUEST_FAILED, lambda e: _key(e.request), pRequest.value)
+
+    def set_timer(self, lib, context, name, intervalMs, repeat):
+        """Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. A future of the RfAction event RF_ACTION_TIMER."""
+        name_ = utf8(name)
+        _ok(lib, context, lib.rfSetTimer(context, name_[0], name_[1], intervalMs, repeat), "rfSetTimer")
+        return self._wait(RfAction, RF_ACTION_TIMER, None, lambda e: _text(e, "name"), _key(name))
+
 
 # ---- native widgets ----
 #

@@ -67,7 +67,6 @@ fn typing() -> (Test, NodeId) {
 /// records undo steps from commits gets a step that sets "title" back to
 /// "Cube".
 #[test]
-#[ignore = "bug: a property change in progress commits to another field after set_schema"]
 fn typing_ends_after_another_schema() {
     let (mut t, grid) = typing();
     // the typing ends (the editor is gone; any event notices it)
@@ -83,7 +82,6 @@ fn typing_ends_after_another_schema() {
 /// The same with Escape: the old text of the other field is written into
 /// the new schema's row.
 #[test]
-#[ignore = "bug: Escape after set_schema writes the old value of another field into the new row"]
 fn escape_after_another_schema() {
     let (mut t, grid) = typing();
     t.input(Input::Key { key: Key::Escape, pressed: true, mods: NONE });

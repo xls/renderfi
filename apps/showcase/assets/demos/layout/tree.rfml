@@ -1,13 +1,13 @@
 <box class="demo l-tree">
-  <text class="hint">Open folders (they load), drag files, F2 or a double-click renames, type to find, * opens all.</text>
+  <text class="hint">Open folders (they load), drag files, F2 or a double-click renames, type to find, * opens all. Click Name or Size to sort; click again for the other way.</text>
   <box class="pane">
     <input class="filter try" placeholder="Filter" on-change="tree.filter"/>
-    <tree-view class="files" row-height="24" indent="14" guides="true"
-               on-move="tree.move" on-load="tree.load" on-sort="tree.sort">
+    <tree-view class="files" row-height="24" indent="14" guides="true" folders-first="true"
+               on-move="tree.move" on-load="tree.load">
       <tree-columns>
         <tree-column sort="label">Name</tree-column>
         <tree-column width="40">Sync</tree-column>
-        <tree-column width="96">Size</tree-column>
+        <tree-column width="96" sort="bytes">Size</tree-column>
       </tree-columns>
       <tree-template kind="folder">
         <tree-cell><tree-indent/><tree-twirl/><svg class="folder-icon" src="rf-folder"/><tree-label/></tree-cell>

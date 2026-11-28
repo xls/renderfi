@@ -235,6 +235,12 @@ pub(crate) fn new_ui() -> Ui {
     ui.register_native("meter", "box", vec![len], &[], |_| Box::new(Meter)).unwrap();
     ui.register_native("pile", "box", Vec::new(), &[], |_| Box::new(Pile)).unwrap();
     ui.context_mut().add_type("tagged", "box", "", &[], vec![native::prop("kind", Kind::String, "")]).unwrap();
+    // A font family list is a name the UI gives a number when it first
+    // styles a node with it. Two UIs that style nodes in another order
+    // would give other numbers: name the lists the tests use here.
+    for family in ["\"Noto Serif\", serif", "monospace", "no-such-font, sans-serif"] {
+        ui.context().intern(family);
+    }
     ui.set_stylesheet("main", CSS).unwrap();
     let root = ui.add(None, "box", "flex-direction: column").unwrap();
     ui.set_root(root).unwrap();

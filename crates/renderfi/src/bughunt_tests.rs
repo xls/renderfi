@@ -459,7 +459,6 @@ fn bughunt_input_matches_a_full_update() {
 
 /// With a clock that moves, transitions and keyframe animations.
 #[test]
-#[ignore = "bug: transitions and animations differ after FrameState::invalidate (not triaged)"]
 fn bughunt_moving_styles_match_a_full_update() {
     report("moving styles", hunt(env_number("RF_SEED", 0xB06_0004), env_number("RF_CASES", 40), Mix { clock: true, input: false, moving: true }));
 }
