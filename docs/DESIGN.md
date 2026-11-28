@@ -58,6 +58,7 @@ rf-inspect (tools)      the inspection and automation protocol: agent, socket se
 rf-tool, rf-inspector   what tools in an app share; the inspector panel (rf-profiler is the other tool)
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
+rf-shadergen    GLSL UI shaders → HLSL, MSL, WGSL (our own small translator)
 ```
 
 ### 2.1 Retained engine, immediate-style API on top
@@ -2047,11 +2048,34 @@ and rf-gen refuses a changed manifest without a new version and a note in
   drawn with SDF in the shader), glyph and path atlases (rasterized by
   fatmap, uploaded), and clips. A backend only uploads and draws. UI shaders
   are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
-  checked in), and translated by hand to MSL for Metal (`shaders/msl/`) and
-  to HLSL for D3D12 (`shaders/hlsl/`). A translation keeps the functions of
-  the GLSL; the list is at the head of each translated file.
+  checked in), and translated to HLSL for D3D12 (`shaders/hlsl/`), MSL for
+  Metal (`shaders/msl/`) and WGSL for WebGPU (`shaders/wgsl/`) by our own
+  small translator, rf-shadergen (`cargo run -p rf-shadergen`; the
+  generated files are checked in too). It reads a part of GLSL and keeps
+  every expression as it is, so each backend computes the same operations
+  in the same order. The 3D shaders (mesh3d) are still translated by hand;
+  such a translation keeps the functions of the GLSL, and the list is at
+  the head of each translated file.
 
-  What does not touch a GPU API is shared too (`rf-render::gpu`): the
+  The frame code is shared too: `rf_render::gpu::GpuRenderer<D>` over a
+  small `Device` trait. `GpuRenderer` holds the builder, the frame slots,
+  the atlas page textures, the pool textures of effect layers, the render
+  targets, the reads of target pixels and the offscreen picture, and it
+  records every frame in one order (`record`): uploads, target fills and
+  mipmaps, target reads, the frame's data, then the steps (passes into
+  pool textures, copies, the pass into the attachment), and a tool's
+  overlay last in a zone of its own. A backend implements `Device`: make
+  and free textures and buffers, upload atlas regions, begin and end a
+  pass, bind, draw, copy, copy pixels into a read buffer, submit, acquire
+  a window image and present it (with the `PresentHook` that Wayland
+  needs). `rf_vulkan::VulkanRenderer` is `GpuRenderer<VulkanDevice>`, and
+  so on: a feature of a frame (target read-back, the present hook, the
+  overlay) exists on every backend or on none. Tests of the frame code run
+  with a device that only writes down its calls
+  (`rf-render/src/gpu/renderer_tests.rs`), so Direct3D 12 and Metal get
+  the same order of calls as the backends that run here.
+
+  What does not touch a GPU API is shared as well (`rf-render::gpu`): the
   numbers of a frame, frame pacing, which pipeline and textures a batch
   uses and its draw call, the layout of atlas uploads, the bookkeeping of
   render targets and which of them a frame fills, the mesh cache and the
@@ -3101,7 +3125,7 @@ native builds are not changed by it.
 - **Several windows.** One `Platform`, any number of windows, one `Ui` per
   window (simple: each window has its own layout, focus and hover). Every
   event names its window. The GPU renderers of all windows share one
-  Vulkan device (`VulkanRenderer::share_device`), each with its own
+  GPU device (`GpuRenderer::share_device`), each with its own
   swapchain and glyph atlas. `rf_app::AppWindow` is the per-window glue.
 - **Popups**: `WindowDesc::popup` (parent, anchor rectangle, grab). Wayland
   `xdg_popup` with a positioner (flip and slide), X11 an override-redirect
@@ -3561,11 +3585,11 @@ its own window (`Options::mode`).
   shares the app's fonts and takes the app's theme values (the CSS
   variables at the app's root). The renderer draws the app's display list
   and then the viewer's into the same frame (`Profiler::overlay`,
-  `rf_render::Overlay`, `VulkanRenderer::present_with_overlay`; the CPU
-  renderer draws it with `Ui::render_over`). Its style, layout, display
-  list and drawing run on the profiler's lanes, so the app's zones hold
-  only the app's work. (Metal and Direct3D 12 draw the viewer's list
-  copied after the app's: its GPU time is not split there yet.) Docked,
+  `rf_render::Overlay`, `GpuRenderer::present_frame` on every GPU
+  backend; the CPU renderer draws it with `Ui::render_over`). Its style,
+  layout, display list and drawing run on the profiler's lanes, so the
+  app's zones hold only the app's work, and its GPU time goes to the lane
+  "GPU tools" where the backend has per-pass GPU times. Docked,
   the panel is part of the app's UI: its layout counts as the app's. In
   its own window nothing of it is in the app's frame.
 - **Not modal by default.** The viewer covers the lower part of the
@@ -4002,7 +4026,10 @@ others do no style or layout work.
   (section 6.5); run it before a release. `scripts/check_features.sh size`
   also builds the size table of docs/guide/slim-builds.md.
 - `scripts/compile_shaders.sh` rebuilds the SPIR-V after a shader change (the
-  `.spv` files are checked in).
+  `.spv` files are checked in). After a change to `shaders/ui.vert` or
+  `shaders/ui.frag` also run `cargo run -p rf-shadergen`: it makes the HLSL,
+  MSL and WGSL UI shaders from them (`cargo test -p rf-shadergen` fails
+  when they are not current).
 - Vulkan tests with the validation layer and its synchronization checks:
   `RF_VULKAN_VALIDATION=1 VK_LAYER_VALIDATE_SYNC=1
   VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1 cargo test --release -p rf-vulkan`.
