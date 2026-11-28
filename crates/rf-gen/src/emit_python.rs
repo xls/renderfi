@@ -11,6 +11,12 @@
 //! `RfRenderToImageInfo(path="out.png", width=640, height=200)`. Setting
 //! the field later (`info.path = "b.png"`) works the same way.
 //!
+//! Helpers made from the marks: a function marked `empty` with one result
+//! returns None for RF_EMPTY (`next_action(lib, ctx)`); one that makes a
+//! handle the caller owns (`destroy=`) returns an `Owned` for a `with`
+//! block; the `async=` functions are methods of `Pending` that return
+//! futures (asyncio ones inside a running loop).
+//!
 //! The native widget helper
 //! (`native_widget.py`: a base class, wrappers for the callback handles and
 //! `register_native_widget`, which keeps the ctypes callbacks alive).

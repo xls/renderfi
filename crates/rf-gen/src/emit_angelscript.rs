@@ -16,10 +16,10 @@
 //!   `Context`. Enum values and flag bits keep their C names (`RF_SUCCESS`).
 //! - Dispatchable handles (`RfContext`, `RfWidget`, ...) are reference types
 //!   without reference counting (`Context@`). The host owns the context and
-//!   the app. A handle that no `rfCreate` function makes (`Widget`,
-//!   `Painter`, `TextLayout`, ...) is valid only during the callback that
-//!   gave it: the glue checks that on every call and throws a script
-//!   exception instead of touching a dead handle.
+//!   the app. A handle marked `own=callback` (`Widget`, `Painter`,
+//!   `TextLayout`, ...) is valid only during the callback that gave it: the
+//!   glue checks that on every call and throws a script exception instead
+//!   of touching a dead handle.
 //! - `u64` handles (`RfNode`, `RfOwner`) are value types with `uint64 id`,
 //!   `==` and `isNull()`. A stale node gives an error, never a crash.
 //! - A function whose first parameter is a handle is a method of that type,
@@ -39,10 +39,10 @@
 //!   constructor with all fields (`Rect(x, y, w, h)`); `Value` has
 //!   `Value(string)`, `Value(double)`, `Value(int64)` and `Value(bool)`.
 //! - Out parameters: one out becomes the return value; several become
-//!   `&out` parameters. A function whose doc mentions RF_EMPTY returns
-//!   `bool` (true when there was something) with its outs as `&out`, except
-//!   a single node or string out, which is returned (node 0 or "" when
-//!   empty).
+//!   `&out` parameters. A function marked `empty` (it may return RF_EMPTY)
+//!   returns `bool` (true when there was something) with its outs as
+//!   `&out`, except a single node or string out, which is returned (node 0
+//!   or "" when empty). A `nullable` string field that is empty is NULL.
 //! - Errors: a negative RfResult throws a script exception with the text of
 //!   rfGetLastError. Other codes are not errors.
 //! - An optional struct parameter gets an overload without it (NULL). A
@@ -61,8 +61,10 @@
 //!   exception in one calls rfWidgetFail. Registering the type again (a hot
 //!   reload) moves each instance to the new class and copies its fields of
 //!   the same name and type.
-//! - What cannot be bound is in SKIP with the reason; a test fails when a
-//!   spec function is neither bound nor skipped.
+//! - What the host owns (`destroy=` on a dispatchable handle) and functions
+//!   whose callback comes off the owner thread (`thread=any|worker`) are left
+//!   out by [`ruled_out`]. What else cannot be bound is in SKIP with the
+//!   reason; a test fails when a spec function is neither bound nor skipped.
 
 use crate::emit_cpp::{common_prefix, member_name, method_name};
 use crate::model::{FieldShape, Model, Shape, Ty};

@@ -17,9 +17,9 @@
 //!   name drops the prefix those functions share: `rfPaintRect` -> `rect`.
 //!   The class converts to its handle, and a function that returns such a
 //!   handle returns the class (`widget.layoutText(...)` is an `rf::TextLayout`).
-//! - A handle made by an `rfCreate` function and freed by an `rfDestroy` one
-//!   (`RfApp`, `RfWindow`) gets a class that owns it (move only, destroyed
-//!   in the destructor); its method names drop the class name
+//! - A handle the caller owns (`own=caller destroy=` in the spec: `RfApp`,
+//!   `RfWindow`) gets a class that owns it (move only, destroyed in the
+//!   destructor); its method names drop the class name
 //!   (`rfSetWindowTitle` -> `window.setTitle`). `rf::App` also has a
 //!   constructor, `window(ctx, title)` and `run(callable)`.
 //! - Functions that take no handle and share a group name become free
@@ -40,6 +40,14 @@
 //! - Optional pointer parameters at the end default to nullptr. An optional
 //!   byte array out (`const uint8_t** p` + `size_t* n`) becomes a returned
 //!   `rf::Bytes` (empty when the function gave none).
+//! - A u64 handle the caller owns, freed with its parent (`RfOwner`,
+//!   `rfDestroyOwner(context, owner)`), comes back in a move-only class that
+//!   frees it (`rf::Owner`).
+//! - A function marked `empty` that gives back a struct returns a
+//!   `std::optional` (no value for RF_EMPTY).
+//! - The doc of a method says how long its result is valid (`life=`).
+//! - `rf::Pending` turns the `async=` functions into futures; `feed` it the
+//!   events taken.
 
 use crate::model::{FieldShape, Model, Shape, Ty};
 use crate::spec::{CType, Dir, Func, Item, Own, Spec, Struct};

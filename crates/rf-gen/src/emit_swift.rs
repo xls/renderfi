@@ -10,8 +10,8 @@
 //!   first becomes a method (`rfGetParent(ctx, ...)` -> `ui.getParent(...)`),
 //!   and the functions that take no handle become static functions of
 //!   `RenderFi`;
-//! - a handle made by an `rfCreate` function and freed by an `rfDestroy` one
-//!   (`RfApp`, `RfWindow`) becomes a class that owns it (`App`, `Window`):
+//! - a handle the caller owns (`own=caller destroy=` in the spec: `RfApp`,
+//!   `RfWindow`) becomes a class that owns it (`App`, `Window`):
 //!   its functions are methods without the class name (`rfSetWindowTitle` ->
 //!   `window.setTitle`); `App(name:)`, `app.window(ui, title:)`,
 //!   `app.run { ... }` (a closure kept alive with `Unmanaged`) and
@@ -32,6 +32,15 @@
 //!   string is a `String`, copied for the call;
 //! - an optional byte array out (`const uint8_t** p` + `size_t* n`)
 //!   becomes a returned `[UInt8]` (empty when the function gave none);
+//! - a u64 handle the caller owns, freed with the context (`RfOwner`),
+//!   comes back as a class that frees it in `deinit` (`Owner`);
+//! - a function marked `empty` that gives back a struct returns an optional
+//!   (nil for RF_EMPTY); a `nullable` string field is a `String?`;
+//! - an `async=` function also gets `nameAsync(...) async throws`, which
+//!   waits for the event that answers it (`App.nextEvent` and
+//!   `Context.nextAction` hand the events to the waiting calls);
+//! - a closure for a callback off the owner thread (`thread=any|worker`)
+//!   is `@Sendable`;
 //! - a function that does not fit the rules is left out: call the C function.
 
 use crate::model::{FieldShape, Model, Shape, Ty};
