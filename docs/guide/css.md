@@ -825,6 +825,7 @@ Where this is not the web's rule:
 `visibility: hidden` (and `collapse`) keeps the node's box but draws nothing of it and gives it no pointer input, no place in the Tab order and no accessible node. It is inherited; a child with `visibility: visible` shows again.
 
 `overflow: auto` is `scroll`: the scroll bar lies over the content and shows only when there is more than fits, so the two look the same. `overflow: clip` is `hidden`: both cut the content, and the wheel does not scroll them.
+A scroll container scrolls to all of its content, also to what sticks out of a child below it (a box stretched to the height of a row, with taller content in it, say), as on the web. What a box with `overflow: hidden` (or `clip`, or `scroll`) cuts off does not count for the containers above it.
 
 ```css
 .toast { position: fixed; right: 16px; bottom: 16px; z-index: 100 }
