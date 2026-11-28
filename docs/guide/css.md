@@ -1057,7 +1057,7 @@ Set them on `:root` for the whole app. A theme can override them like any other 
 
 ### Fonts, emoji and other scripts
 
-Two fonts are built in: `sans` (Noto Sans, regular and bold) and `mono` (Noto Sans Mono). With only these a UI looks the same on every machine. A bold or italic face that is missing is made from the regular one (bolder strokes, a slant), so `font-weight: bold` and `font-style: italic` always do something.
+Two fonts are built in: `sans` (Noto Sans, regular and bold) and `mono` (Noto Sans Mono). With only these a UI looks the same on every machine. A bold or italic face that is missing is made from the regular one (bolder strokes, a slant), so `font-weight: bold` and `font-style: italic` always do something. Every other weight is drawn too: see [how weights are drawn](#how-weights-are-drawn).
 
 `ui.enable_system_fonts()` adds the fonts installed on the machine. It is off by default and cheap to turn on: the list of fonts is read (from a cache file) the first time it is needed, and a font file is opened the first time one of its glyphs is used. Text that the built-in fonts cover costs nothing extra. With system fonts on:
 
@@ -1117,6 +1117,21 @@ TrueType outlines (`glyf`) vary, with the advances (`HVAR`, or the phantom point
 ```css
 .light { font-family: Inter; font-weight: 300 }
 .wide { font-family: "Roboto Flex"; font-variation-settings: "wdth" 120, "GRAD" -50 }
+```
+
+#### How weights are drawn
+
+Every `font-weight` from 1 to 1000 looks different, with any font:
+
+- **A variable font with a `wght` axis** draws the weight with the axis. This is the real design of the font, and it always wins.
+- **Other fonts** (static fonts, like the built-in Noto Sans) use the face of the family with the nearest weight (the CSS rule: the built-in `sans` has 400 and 700, so 100 to 500 use the regular face and 525 to 1000 the bold one). When the weight is not the weight of that face, its strokes are drawn wider or thinner by the difference: 300 heavier makes strokes about 1/20 em wider (regular 400 drawn as 700 has about as much ink as the real bold face), and 300 lighter makes them 1/20 em thinner. Horizontal bars change by about two thirds of that, as in real faces. Thinning slows down before a bar loses half of its height, so glyphs never break apart. The text size scales all of it.
+- **Advances** grow with the strokes, as in real bold faces. When the family has a real face on the way (regular drawn heavier goes towards bold, bold drawn lighter towards regular), each glyph's advance is mixed from both faces by how far the weight is between them. So the width of a line changes a little with each step, with no jump where the face changes. Without such a face, a weight drawn 300 heavier is about 1/32 em wider per glyph. Monospace fonts keep their advances (their columns stay).
+- **Steps**: weights that are drawn this way are rounded to steps of 25 (`450` and `460` look the same). Each step is a glyph in the glyph caches, so a weight animation from 100 to 900 makes at most 33 versions of each glyph, however long it runs.
+
+```css
+.thin { font-weight: 200 }    /* regular face, drawn thinner */
+.semi { font-weight: 600 }    /* bold face, drawn a little thinner */
+.black { font-weight: 900 }   /* bold face, drawn heavier */
 ```
 
 Text is handled in **grapheme clusters** (Unicode UAX #29): a letter with its accents, a flag (two code points), a family emoji (seven code points joined by `U+200D`), a thumb with a skin tone. A cluster is one glyph or one group, a line never breaks inside it, and in an `input` or `textarea` the caret, the selection, Backspace and Delete treat it as one character. The same functions are public as `renderfi::rf_text::grapheme` for your own text code.
@@ -1431,7 +1446,7 @@ How the new values blend:
 - **Shadows** (`box-shadow`, `text-shadow`) blend shadow by shadow. A list that is shorter counts as filled up with shadows that show nothing, so `none` grows into a shadow.
 - **Backgrounds** (`background-image`): two gradients of the same kind with the same number of stops blend stop by stop, with the angle and the center. All other pairs cross-fade.
 - **`mask-image`** blends like a background when both are gradients with the same stops.
-- **`font-weight`** goes through the numbers between. The text shows the nearest face on the way.
+- **`font-weight`** goes through the numbers between. The text follows smoothly: a variable font moves along its `wght` axis, and other fonts are drawn heavier or lighter in steps of 25 (see [how weights are drawn](#how-weights-are-drawn)).
 - **`transform`** blends function by function as long as both lists have the same kind of function at the same place. From the first pair that differs, the rest of both lists is blended as one matrix. So `translate(10px) rotate(20deg)` to `translate(50px) scale(2)` moves in a straight line.
 - Some pairs have nothing in between: two blend modes, a picture and a gradient, an outer shadow and an `inset` one. A transition of `all` switches them at once. A transition that names the property, and keyframes, switch them half way.
 
