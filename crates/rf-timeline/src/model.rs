@@ -1031,7 +1031,7 @@ impl Timeline {
 
     /// `frame` as a whole frame inside the timeline.
     pub fn clamp(&self, frame: f64) -> f64 {
-        frame.round().clamp(self.start, self.end)
+        frame.round().clamp(self.start.min(self.end), self.end)
     }
 
     /// Move the playhead to a whole frame inside the timeline. True if it moved.

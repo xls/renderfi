@@ -1,0 +1,23 @@
+/* drawer: side (left, right, top, bottom), modal, mode (overlay, push),
+   handle (the drawer-handle part). An open drawer has the class open, a
+   closing one closing, and a modal one lies in a dialog-backdrop with
+   the class drawer-backdrop. Size it with width (or height for top and
+   bottom); --drawer-time is the length of the slide. */
+.w-drawer .page { container: page / inline-size; flex-direction: row; height: 180; overflow: hidden; border-radius: 6;
+                  border-width: 1; border-color: var(--line); background-color: var(--bg) }
+.w-drawer .content { flex-direction: column; gap: 6; padding: 12; flex-grow: 1; min-width: 0 }
+.w-drawer .tools { width: 160; border-right-width: 1; border-color: var(--line) }
+.w-drawer .filters { width: 200 }
+/* (a modal drawer stays in the demo's part of the tree: scoped rules reach it) */
+.w-drawer drawer.nav { width: 260 }
+.w-drawer drawer.sheet { height: 180 }
+.w-drawer drawer button { justify-content: flex-start }
+/* a narrow page: the drawers take less room */
+@container page (max-width: 420px) {
+  .w-drawer .tools { width: 110 }
+  .w-drawer .filters { width: 70% }
+}
+/* a narrow window: the modal drawer takes it all */
+@media (max-width: 480px) {
+  .w-drawer drawer.nav { width: 100%; max-width: 100% }
+}

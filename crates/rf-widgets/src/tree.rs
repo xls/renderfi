@@ -126,6 +126,15 @@ pub fn flag(ui: &Ui, node: NodeId, prop: Atom) -> bool {
     ui.get(node, prop) == Ok(Value::Bool(true))
 }
 
+/// Whether `node` is in the top layer (`top-layer`): set on it or by its
+/// type (known before the first layout), or by a stylesheet (after it).
+pub fn in_top_layer(ui: &Ui, node: NodeId) -> bool {
+    match ui.context().get_set(node, atoms::TOP_LAYER) {
+        Some(v) => *v == Value::Bool(true),
+        None => flag(ui, node, atoms::TOP_LAYER) || ui.in_top_layer(node),
+    }
+}
+
 /// Whether `node` is laid out right to left (CSS `direction: rtl`, set by
 /// `dir="rtl"` on it or on a node above it). Before the first layout only
 /// the `dir` attributes count.
@@ -157,6 +166,10 @@ pub fn screen_rect(ui: &Ui, node: NodeId) -> Option<Rect> {
 /// the place it rests at, not by its picture of the moment.)
 pub fn resting_rect(ui: &Ui, node: NodeId) -> Option<Rect> {
     let r = ui.layout(node)?.rect;
+    // (the top layer is placed against the window, whatever is above it)
+    if in_top_layer(ui, node) {
+        return Some(r);
+    }
     let Some(p) = parent(ui, node) else { return Some(r) };
     // the parent's own scroll offset moves its children, not the parent
     let (sx, sy) = ui.scroll_offset(p);
@@ -214,8 +227,13 @@ pub fn root_rect(ui: &Ui) -> Option<(NodeId, Rect)> {
 
 /// Set `left` and `top` of an absolutely placed node, from screen
 /// coordinates. They count from its parent's padding box (the root, or a
-/// dialog for popups opened inside one).
+/// dialog for popups opened inside one), or from the window's corner for
+/// a node in the top layer.
 pub fn place_at(ui: &mut Ui, node: NodeId, x: f32, y: f32) -> Result<(), Error> {
+    if in_top_layer(ui, node) {
+        ui.set(node, atoms::LEFT, x.round())?;
+        return ui.set(node, atoms::TOP, y.round());
+    }
     let base = parent(ui, node).or_else(|| ui.context().root());
     // the point inside the parent, in the parent's own pixels (it may be scaled)
     let (x, y) = base.and_then(|p| Some((local_point(ui, p, x, y)?.0, ui.layout(p)?.style.layout.border))).map_or((x, y), |((x, y), b)| (x - b.left, y - b.top));

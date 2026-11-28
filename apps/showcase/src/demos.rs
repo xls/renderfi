@@ -129,6 +129,7 @@ pub const DEMOS: &[Demo] = &[
     still("widgets/tooltip", "Tooltips", "the tooltip attribute on any widget, and --tooltip-delay"),
     still("widgets/toast", "Toasts", "short messages at the corner: info, success, warning, error"),
     still("widgets/dialog", "Dialogs", "dialog, dialog-message, dialog-buttons and dialog-button"),
+    still("widgets/drawer", "Drawers", "drawer: a panel from an edge, modal or not, over the page or pushing it"),
     still("widgets/tree-view", "Tree view", "tree-view with columns; the Layout motion group has the big demo"),
     still("widgets/data-grid", "Data grid", "data-grid: a table for a lot of data, filled from code"),
     still("widgets/property-grid", "Property grid", "property-grid: an inspector made from a schema"),

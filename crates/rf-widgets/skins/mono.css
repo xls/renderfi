@@ -110,7 +110,12 @@ toggle:focus-visible toggle-track, slider:focus-visible slider-thumb, segment:fo
 color-picker:focus-visible, toolbar > button:focus-visible { box-shadow: 0 0 0 2px var(--fg) }
 dialog-button:focus, dialog-button[default]:focus, select:focus { border-color: var(--fg) }
 button:disabled, checkbox:disabled, toggle:disabled, radio:disabled, slider:disabled, select:disabled, input:disabled,
-number-field:disabled, combo-box:disabled, segmented:disabled { opacity: 0.4 }
+number-field:disabled, combo-box:disabled, segmented:disabled, date-picker:disabled, time-picker:disabled, color-picker:disabled,
+search-field:disabled, password-field:disabled, textarea:disabled { opacity: 0.4 }
+/* a wrong value: a dashed border (no colors in this skin) */
+input:user-invalid, textarea:user-invalid,
+select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-picker:user-invalid, time-picker:user-invalid,
+checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { border-style: dashed }
 
 /* (the text of a lone input starts at the top of its box: the padding puts it in the middle) */
 input { height: 22; padding: 2 6; cursor: text; overflow: hidden }

@@ -8,6 +8,7 @@
 //! |---|---|
 //! | `toast:info`, `toast:success`, `toast:warning`, `toast:error` | shows a toast of that kind |
 //! | `dialog:SELECTOR` | opens the dialog that matches, in the same copy of the demo |
+//! | `drawer:SELECTOR` | opens or closes the drawer that matches, in the same copy |
 //! | `menu:SELECTOR` | opens the context menu that matches, under the node that sent it |
 //!
 //! Everything else is markup and CSS.
@@ -88,7 +89,7 @@ impl WidgetDemo {
     pub fn clear(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
         self.docks.clear();
         widgets.close_popup(ui);
-        for d in widgets.open_dialogs() {
+        for d in widgets.open_dialogs().into_iter().chain(widgets.open_drawers()) {
             let _ = ui.set(d, "open", false);
         }
     }
@@ -126,6 +127,13 @@ impl WidgetDemo {
         if let Some(selector) = name.strip_prefix("dialog:") {
             if let Some(dialog) = in_copy(ui, a.node, selector) {
                 let _ = ui.set(dialog, "open", true);
+            }
+            return true;
+        }
+        if let Some(selector) = name.strip_prefix("drawer:") {
+            if let Some(drawer) = in_copy(ui, a.node, selector) {
+                let open = rf_widgets::drawer::is_open(ui, drawer);
+                let _ = widgets.set_drawer_open(ui, drawer, !open);
             }
             return true;
         }

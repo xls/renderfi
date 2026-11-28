@@ -69,7 +69,9 @@ impl TimeAxis {
     /// Returns true if the view changed.
     pub fn set_view(&mut self, start: f64, end: f64) -> bool {
         let span = (end - start).clamp(self.least_span(), self.total());
-        let start = start.clamp(self.first, self.last - span);
+        // (min, then max: `last - span` can round to just below `first`,
+        // and `clamp` panics when its bounds cross)
+        let start = start.min(self.last - span).max(self.first);
         let old = self.view();
         (self.start, self.end) = (start, start + span);
         old != self.view()

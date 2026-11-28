@@ -141,7 +141,7 @@ impl TimelineView {
             if let Some((ct, cp, d)) = drag.curve
                 && (ct, cp) == (t, p)
             {
-                key.value[d] = (v[d] + value).clamp(min, max);
+                key.value[d] = (v[d] + value).clamp(min.min(max), max);
             }
             if !props.contains(&(t, p)) {
                 props.push((t, p));

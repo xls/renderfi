@@ -1048,6 +1048,7 @@ enum RfToastKind
   RF_TOAST_ERROR 3
 fn rfShowToast(RfContext, const char*, size_t, RfToastKind, uint32_t, const char*, size_t, const char*, size_t, RfNode*) -> RfResult
 fn rfDismissToast(RfContext, RfNode) -> RfResult
+fn rfSetDrawerOpen(RfContext, RfNode, RfBool32) -> RfResult
 flags RfToolFlags
   RF_TOOL_PROFILER_BIT 1
   RF_TOOL_INSPECTOR_BIT 2

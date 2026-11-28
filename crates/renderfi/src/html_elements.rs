@@ -53,7 +53,7 @@ fn text_type(t: &str) -> Option<&'static str> {
 fn map_role(role: &str) -> Option<&'static str> {
     const SAME: &[&str] = &[
         "none", "button", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "group",
-        "toolbar", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox", "table", "grid", "treegrid", "row", "cell", "gridcell", "columnheader", "rowheader", "math",
+        "toolbar", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "complementary", "searchbox", "table", "grid", "treegrid", "row", "cell", "gridcell", "columnheader", "rowheader", "math",
     ];
     if let Some(&r) = SAME.iter().find(|&&r| r == role) {
         return Some(r);
@@ -62,7 +62,7 @@ fn map_role(role: &str) -> Option<&'static str> {
         "presentation" => "none",
         "img" | "figure" => "image",
         "menuitemcheckbox" | "menuitemradio" => "menuitem",
-        "main" | "banner" | "contentinfo" | "complementary" | "form" | "search" | "article" | "document" | "application" => "region",
+        "main" | "banner" | "contentinfo" | "form" | "search" | "article" | "document" | "application" => "region",
         "note" | "rowgroup" | "directory" | "term" | "definition" => "group",
         "feed" => "list",
         "log" | "marquee" | "timer" => "status",

@@ -134,7 +134,7 @@ A `box` that is a row, centers its children vertically (`align-items: center`), 
 | `tooltip`, `tooltip-key` | text shown after the pointer rests on it for 0.5 s (`rf_widgets::TOOLTIP_DELAY`). Every widget has these |
 | `group` | in a [toolbar](#toolbar): buttons with the same group are exclusive |
 
-The tooltip is a `tooltip` node at the end of the root. It sits under the pointer, or above when there is no room. A press hides it. Use `widgets.wake_at()` in your loop so it shows without more input.
+The tooltip is a `tooltip` node in the top layer, near its widget in the tree (see the end of [Styling each widget](#styling-each-widget)). It sits under the pointer, or above when there is no room. A press hides it. Use `widgets.wake_at()` in your loop so it shows without more input.
 In an HTML page (the HTML preset), the `title` attribute of any element is its tooltip too.
 
 ## select
@@ -277,10 +277,10 @@ A window inside the window: a title bar, content and a row of buttons. A `modal`
 | `dialog-button` `default` | Enter picks it (also Enter in a one-line input without its own `on-submit`) |
 | `dialog-button` `cancel` | Escape and the close button pick it. Without one, the result is `"cancel"` |
 
-- A dialog in markup is hidden until it opens. Then it moves to the end of the root (in a `dialog-backdrop` when modal), so it paints on top, and it moves back when it closes.
+- A dialog in markup is hidden until it opens. It stays where it is in the tree, so the rules and variables of its part of the page style it, and it shows in the top layer, above everything: a modal one in a `dialog-backdrop` that takes its place, which it leaves again when it closes.
 - Enter or Space on a focused `dialog-button` picks it. Keys no widget inside takes go to the dialog.
 - Dialogs stack: a dialog opened from a dialog is on top, Escape closes only the top one, and the focus goes back to the first one.
-- Popups opened inside a modal dialog (a select's list, a calendar) go inside it, so they still work.
+- Popups opened inside a modal dialog (a select's list, a calendar) go inside it, so they still work, and lie over it (the newer one in the top layer is on top).
 
 ```rust
 // from: crates/renderfi/examples/guide_overlays.rs#dialog-markup
@@ -353,6 +353,42 @@ pub fn answer(a: &Action, answers: &mut Answers) {
 | `open_dialogs() -> Vec<NodeId>` | the open dialogs, the top one last |
 
 `dialog::result(&action)` reads the payload. `rf_widgets::dialog::CLOSE_TIME` is the length of the closing animation. Parts: `dialog-header` (drag it), `dialog-title`, `dialog-close`, `dialog-message` (the message of dialogs made by code), `dialog-buttons`, `dialog-backdrop`.
+
+## drawer
+
+A panel that slides in from an edge (also called a sheet): navigation, filters, details. It works like a [dialog](#dialog) without a title bar or buttons, and uses the same machinery (opening and closing, the backdrop, the focus scope, the top layer).
+
+```html
+<drawer id="nav" side="left" modal title="Navigation" on-open="nav" on-close="nav" style="width: 260">
+  <button><text>Home</text></button>
+</drawer>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `open` | false | it shows. Set it to open the drawer; it is cleared when the drawer closes |
+| `side` | `left` | the edge it comes from: `left`, `right`, `top` or `bottom` |
+| `modal` | false | a backdrop in the top layer covers the window, the rest is inert, Tab stays inside, the focus goes back when it closes, a press on the backdrop closes it |
+| `mode` | `overlay` | not modal: `overlay` lies over its parent's content at the parent's edge (put it in the root for the window's edge); `push` takes room in its parent's flex row or column, so the content next to it gets narrower |
+| `swipe` | true | a drag towards its edge closes it (not for `push`) |
+| `handle` | false | show a grip (`drawer-handle`), as on a bottom sheet |
+| `title`, `title-key` | | its accessible name |
+| `on-open` | | action sent with the event `"open"` when it opens |
+| `on-close` | | action sent with the event `"close"` when it closes; its `payload` says why: `"escape"`, `"backdrop"`, `"swipe"` or `"app"` (the app cleared `open`) |
+
+- Escape closes it while the focus is inside. A modal drawer gives the focus to its first control when it opens; with none, keys go to the drawer itself, so Escape still closes it.
+- A swipe: the drawer follows the pointer (or a finger) towards its edge only. It closes when it moved more than half its size, or when the last move was a fling faster than `--drawer-fling-speed` (500 px/s by default); else it slides back.
+- Size it with CSS: `width` (left and right) or `height` (top and bottom), `max-width`, `@media` and `@container` rules. The widget sets its `position` and edges while it is open; keep a gap with a margin.
+- The default look slides it with CSS animations: `drawer.open` slides in, `drawer.closing` slides out (from where a swipe left it), a `push` drawer grows and shrinks. `--drawer-time` is the length of the slide and `--drawer-close-time` the time the widget waits before it hides the drawer; with reduced motion both are 0. While a swipe runs, the drawer has the class `dragging`.
+- Roles: `dialog` when modal, `complementary` when not.
+- Parts: `drawer-handle`; the `dialog-backdrop` of a modal drawer has the class `drawer-backdrop` and is `drawer::part(backdrop)`.
+
+| `Widgets` function | what it does |
+|---|---|
+| `set_drawer_open(&mut ui, node, open)` | open or close it now (the focus moves at once, `on-open` or `on-close` with `"app"` is sent) |
+| `open_drawers() -> Vec<NodeId>` | the open drawers, oldest first |
+
+`drawer::is_open(&ui, node)` and `drawer::side(&ui, node)` read its state; `drawer::CLOSE_TIME` and `drawer::FLING_SPEED` are the defaults. From C: `rfSetDrawerOpen(context, node, open)`.
 
 ## Toasts
 
@@ -1083,18 +1119,18 @@ A text field with a search icon and a clear button. Its change is debounced: it 
 
 | attribute | default | meaning |
 |---|---|---|
-| `value` | empty | the typed text (set it to change the text; no action) |
+| `text` | empty | the typed text, as on an `input` (set it to change the text; no action) |
 | `placeholder`, `placeholder-key` | empty | shown while empty |
 | `delay` | 0.3 | seconds without typing before `on-change` is sent. 0: after every edit |
 | `on-change` | | the search should run: after the pause, or at once when cleared |
 | `on-submit` | | Enter. A waiting change is sent first |
 
-- `value` follows every edit at once; only the action waits.
+- `text` follows every edit at once; only the action waits.
 - **A debounced change comes from time passing, not from an input event.** Read it with `widgets.take_actions()` after `widgets.frame()` (the next `widgets.input` also returns it), and wake up at `widgets.wake_at()`.
 - The clear button (`search-clear`) shows while there is text. A click on the field outside the text types in it. The field has the class `focused` while its input has the focus (CSS has no `:focus-within`).
 - Roles: the input is a `searchbox`.
 
-Helpers: `search::value(ui, field)`, `search::set_value(ui, field, "cube")`.
+Helpers: `search::text(ui, field)`, `search::set_text(ui, field, "cube")`.
 
 ## password-field
 
@@ -1106,7 +1142,7 @@ A text field that shows dots, with a button that shows the text.
 
 | attribute | meaning |
 |---|---|
-| `value` | the typed text |
+| `text` | the typed text, as on an `input` |
 | `placeholder`, `placeholder-key` | shown while empty |
 | `revealed` | the text shows instead of dots |
 | `on-change` | sent after every edit |
@@ -1115,7 +1151,7 @@ A text field that shows dots, with a button that shows the text.
 - The input has the core `password` flag ([markup](markup.md)): a dot per character, the text cannot be copied, and screen readers hear dots.
 - The eye button (`password-toggle`, `checked` while revealed, named "Show password" or "Hide password") flips `revealed`; a click keeps typing in the field, Enter or Space on the focused button keep the focus there.
 
-Helpers: `password::value(ui, field)`, `password::set_value(ui, field, "")`, `password::set_revealed(ui, field, true)`.
+Helpers: `password::text(ui, field)`, `password::set_text(ui, field, "")`, `password::set_revealed(ui, field, true)`.
 
 ## property-grid
 
@@ -1737,7 +1773,7 @@ Scroll bars of every scroll container (`tree-view`, `property-grid`, popups): th
 
 Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`, `--backdrop` (behind modal dialogs), `--ok`, `--warn`, `--danger` (toasts), `--tab-hover`, `--tab-indicator`, `--progress-track`, `--selection`, `--selection-fg`, `--tree-odd`, `--tree-hover`, `--tree-active`, `--tree-icon`, `--tree-guide`, `--tree-match`.
 
-Popups are absolutely placed nodes at the end of the root, so they paint on top. An open popup has the keyboard focus and gives it back when it closes. A press outside, or Escape, closes it.
+Popups, tooltips and dialogs are in the **top layer** (the core property `top-layer`, as browsers show popovers and modal dialogs): drawn above everything else, placed against the window, not clipped or moved by the nodes they lie in, and hit by the pointer first; the newest one is on top. They stay near their widget in the tree: a popup goes into the nearest plain box at or above its widget (not into a widget that keeps its own children, like a select or a toolbar, and not into text). So a skin or theme scoped to a part of the page (`.panel select`, `.panel popup-item`, variables, `dark` or `light` on a node) styles them as if they were in place. The actions of a node in the top layer go to its own handlers, then to the root's (a click on a list does not reach its select). A widget of a sandboxed document whose policy keeps popups inside gets its popup in the document's container instead. An open popup has the keyboard focus and gives it back when it closes. A press outside, or Escape, closes it.
 
 ## Docking
 

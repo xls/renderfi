@@ -634,6 +634,21 @@ fn a_skin_switch_restyles_without_building_again() {
     println!("skin switches (sheet and one frame): {times:#?}");
 }
 
+/// The skin written from scratch is scoped to its card (`.retro`): the
+/// list of its select is in the top layer near the select, so it takes
+/// that skin (its `--popup` variable), not the skin of the switch.
+#[test]
+fn the_custom_skin_styles_the_list_of_its_select() {
+    let mut t = open_app();
+    open_demo(&mut t, "skinning/custom");
+    t.click(css(".copy .retro select").first());
+    let popup = t.app.0.widgets.popup_node().expect("the list is open");
+    assert!(t.ui.in_top_layer(popup));
+    let retro = t.ui.select(".copy .retro").unwrap()[0];
+    assert!(rf_widgets::tree::inside(&t.ui, popup, retro), "the list lies in the retro card");
+    assert_eq!(t.ui.computed(popup, "background-color"), Some(renderfi::Value::Color(0xFFFF_F6D6)), "the retro --popup");
+}
+
 /// Golden frames of a few widget demos in each skin (dark): the text of
 /// the stage's nodes and a pixel hash.
 #[test]

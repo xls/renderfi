@@ -4,7 +4,7 @@
 //! <search-field placeholder="Search…" delay="0.3" on-change="find" on-submit="find.go"/>
 //! ```
 //!
-//! The field's `value` is the typed text. `on-change` is sent once typing
+//! The field's `text` is the typed text (as on an `input`). `on-change` is sent once typing
 //! stops for `delay` seconds (debounced; 0: after every edit), so a slow
 //! search does not run for every key. Enter sends a pending change at
 //! once, then `on-submit`. The clear button (it shows while there is
@@ -18,7 +18,7 @@
 //! Parts: `search-icon`, `search-input` (role searchbox) and
 //! `search-clear`.
 
-use super::field::{input_of, sync_input, text};
+use super::field::{input_of, sync_input, text as input_text};
 use super::pack::action;
 use super::shared::show_if;
 use super::{Names, Widgets, parts};
@@ -30,7 +30,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     add_type(ctx, "search-field", "box", "A text field with a search icon, a clear button and a debounced on-change.",
         &[("on-click", action::FIELD), ("focusable", "false"), ("cursor", "text"), ("flex-direction", "row"), ("align-items", "center"), ("overflow", "hidden")],
         vec![
-            s("value", "The typed text."),
+            s("text", "The typed text (as on an input)."),
             s("placeholder", "Shown while the field is empty."),
             s("placeholder-key", "Language key of the placeholder."),
             prop("delay", Kind::Float, 0.3, "Seconds without typing before on-change is sent. 0: after every edit."),
@@ -47,13 +47,13 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
 }
 
 /// The typed text of a search-field.
-pub fn value(ui: &Ui, field: NodeId) -> String {
-    crate::tree::string(ui, field, ui.context().intern("value"))
+pub fn text(ui: &Ui, field: NodeId) -> String {
+    crate::tree::string(ui, field, atoms::TEXT)
 }
 
 /// Set the text of a search-field. Sends no action.
-pub fn set_value(ui: &mut Ui, field: NodeId, v: &str) -> Result<(), Error> {
-    ui.set(field, "value", v)?;
+pub fn set_text(ui: &mut Ui, field: NodeId, v: &str) -> Result<(), Error> {
+    ui.set(field, atoms::TEXT, v)?;
     sync(ui, &Names::new(ui)?, field)
 }
 
@@ -66,8 +66,8 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
         parts::icon(ui, clear, 0, "rf-close", "")?;
     }
     let input = parts::part(ui, field, 1)?;
-    sync_input(ui, field, input, n.value)?;
-    let has_text = !text(ui, input).is_empty();
+    sync_input(ui, field, input)?;
+    let has_text = !input_text(ui, input).is_empty();
     show_if(ui, parts::part(ui, field, 2)?, has_text)
 }
 
@@ -121,7 +121,7 @@ impl Widgets {
     pub(crate) fn search_clear(&mut self, ui: &mut Ui, clear: NodeId) -> Result<(), Error> {
         let Some(field) = parent(ui, clear) else { return Ok(()) };
         self.pack.debounce.retain(|d| d.0 != field);
-        ui.set(field, self.n.value, "")?;
+        ui.set(field, atoms::TEXT, "")?;
         sync(ui, &self.n, field)?;
         self.emit_change(ui, field);
         if let Some(input) = input_of(ui, field, self.n.pack.search_input) {

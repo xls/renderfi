@@ -149,7 +149,8 @@ impl Geo {
     /// Where the label of the x tick at pixel `x` starts: centered on the
     /// tick, kept inside the widget. `w`: the label's width.
     fn x_label_x(&self, x: f32, w: f32) -> f32 {
-        (x - w * 0.5).clamp(0.0, self.plot.x + self.plot.width + PAD * 1.5 - w)
+        // (a label wider than the widget starts at 0)
+        (x - w * 0.5).min(self.plot.x + self.plot.width + PAD * 1.5 - w).max(0.0)
     }
     /// Where the label of the y tick at value `v` starts (left of the plot).
     fn y_label_at(&self, v: f64, w: f32, h: f32) -> (f32, f32) {

@@ -34,3 +34,10 @@ rf-markdown = { path = "../../crates/rf-markdown" }
 
 [dev-dependencies]
 rf-testkit = { path = "../../crates/rf-testkit" }
+
+# the tiny window test (tests/tiny_sizes.rs) also draws the tools
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rf-profiler = { path = "../../crates/rf-profiler" }
+rf-inspector = { path = "../../crates/rf-inspector" }
+rf-timeline = { path = "../../crates/rf-timeline" }
+rf-trace = { path = "../../crates/rf-trace" }

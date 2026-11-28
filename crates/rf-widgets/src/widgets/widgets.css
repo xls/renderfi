@@ -38,7 +38,7 @@ checkbox:checked .check-mark { opacity: 1 }
 toggle-track { border-radius: 7; border-width: 1; border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21) }
 toggle-knob { border-radius: 6; width: 12; height: 12; background-color: var(--muted, #9aa0aa); transition: left 150ms ease-out }
 toggle:checked toggle-track { background-color: var(--accent, #4a8cff); border-color: var(--accent, #4a8cff) }
-toggle:checked toggle-knob { left: 12; background-color: var(--accent-fg, #ffffff) }
+:where(toggle:checked) toggle-knob { left: 12; background-color: var(--accent-fg, #ffffff) }
 
 /* slider */
 slider-track { border-radius: 2; background-color: var(--slider-track, var(--line, #3a3d44)) }
@@ -233,6 +233,37 @@ dialog-button[default]:focus { border-color: var(--accent-fg, #ffffff) }
 .dialog-input { height: 26; padding: 0 8; justify-content: center; overflow: hidden; border-radius: 4; border-width: 1;
                 border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21); cursor: text }
 .dialog-input:focus { border-color: var(--accent, #4a8cff) }
+
+/* drawers: they slide in from their side (a push drawer grows) and out
+   again; after a swipe they slide back from where the drag left them.
+   --drawer-time is the length of the slide (0s: none) */
+drawer { --drawer-time: 200ms; width: 280; max-width: 85%; padding: 12; gap: 8; background-color: var(--popup, var(--panel, #26282d));
+         color: var(--fg, #d8dbe0); box-shadow: var(--drawer-shadow, 0 0 28px rgba(0, 0, 0, 0.45)); transition: transform var(--drawer-time) ease-out }
+drawer[side=top], drawer[side=bottom] { width: auto; max-width: 100%; height: 240; max-height: 85% }
+drawer.dragging { transition: none }
+drawer.open { animation: rf-drawer-left var(--drawer-time) ease-out }
+drawer.closing { animation: rf-drawer-left var(--drawer-time) ease-in reverse forwards }
+drawer[side=right].open { animation: rf-drawer-right var(--drawer-time) ease-out }
+drawer[side=right].closing { animation: rf-drawer-right var(--drawer-time) ease-in reverse forwards }
+drawer[side=top].open { animation: rf-drawer-top var(--drawer-time) ease-out }
+drawer[side=top].closing { animation: rf-drawer-top var(--drawer-time) ease-in reverse forwards }
+drawer[side=bottom].open { animation: rf-drawer-bottom var(--drawer-time) ease-out }
+drawer[side=bottom].closing { animation: rf-drawer-bottom var(--drawer-time) ease-in reverse forwards }
+@keyframes rf-drawer-left { from { transform: translateX(-100%) } }
+@keyframes rf-drawer-right { from { transform: translateX(100%) } }
+@keyframes rf-drawer-top { from { transform: translateY(-100%) } }
+@keyframes rf-drawer-bottom { from { transform: translateY(100%) } }
+drawer[mode=push] { box-shadow: none; overflow: hidden }
+drawer[mode=push].open { animation: rf-drawer-push-x var(--drawer-time) ease-out }
+drawer[mode=push].closing { animation: rf-drawer-push-x var(--drawer-time) ease-in reverse forwards }
+drawer[mode=push][side=top].open, drawer[mode=push][side=bottom].open { animation: rf-drawer-push-y var(--drawer-time) ease-out }
+drawer[mode=push][side=top].closing, drawer[mode=push][side=bottom].closing { animation: rf-drawer-push-y var(--drawer-time) ease-in reverse forwards }
+@keyframes rf-drawer-push-x { from { width: 0; min-width: 0; padding-left: 0; padding-right: 0 } }
+@keyframes rf-drawer-push-y { from { height: 0; min-height: 0; padding-top: 0; padding-bottom: 0 } }
+drawer-handle { width: 36; height: 4; margin: 0 0 4 0; border-radius: 2; background-color: var(--muted, #9aa0aa); opacity: 0.6 }
+@media (prefers-reduced-motion: reduce) {
+  drawer { --drawer-time: 0s; --drawer-close-time: 0 }
+}
 
 /* toasts: they slide in from the right and out again */
 toast-stack { padding: 14; gap: 8 }

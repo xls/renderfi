@@ -99,7 +99,8 @@ color-picker:focus-visible, toolbar > button:focus-visible { box-shadow: 0 0 0 2
 dialog-button:focus, select:focus { border-color: var(--button-line) }
 dialog-button[default]:focus { border-color: var(--accent) }
 button:disabled, checkbox:disabled, toggle:disabled, radio:disabled, slider:disabled, select:disabled, input:disabled,
-number-field:disabled, combo-box:disabled, segmented:disabled { opacity: 0.4 }
+number-field:disabled, combo-box:disabled, segmented:disabled, date-picker:disabled, time-picker:disabled, color-picker:disabled,
+search-field:disabled, password-field:disabled, textarea:disabled { opacity: 0.4 }
 select { padding: 0 8 0 11 }
 [dir=rtl] select { padding: 0 11 0 8 }
 .select-arrow, combo-arrow { color: var(--muted);
@@ -131,6 +132,8 @@ input:focus, textarea:focus, combo-box.open, date-picker.open, number-field:focu
 password-field.focused, color-hex:focus, prop-search:focus, .dialog-input:focus, .prop-input:focus {
   border-color: var(--button-line); box-shadow: 0 2px 0 0 var(--accent) }
 input:user-invalid, textarea:user-invalid { box-shadow: 0 2px 0 0 var(--danger) }
+select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-picker:user-invalid, time-picker:user-invalid,
+checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { border-color: var(--danger) }
 combo-input, date-input { padding: 0 10 }
 combo-arrow, date-button { width: 22; height: 22; padding: 3; border-radius: 4 }
 combo-arrow:hover, date-button:hover, search-clear:hover, password-toggle:hover, password-toggle:focus, number-arrow:hover { background-color: var(--hover) }

@@ -48,8 +48,8 @@
 //! keys to [`Widgets::handle`]. Their `on-hover` starts tooltips and
 //! switches open menus.
 //!
-//! Popups (select lists, menus, the color picker) are absolutely placed
-//! nodes at the end of the root, so they paint on top. An open popup has
+//! Popups (select lists, menus, the color picker) are nodes in the top
+//! layer near their widget in the tree: drawn on top, styled in place. An open popup has
 //! the keyboard focus and gives it back when it closes. Popups close with
 //! `on-dismiss`: a press outside or Escape.
 //!
@@ -87,6 +87,7 @@ pub mod date;
 #[cfg(feature = "pickers")]
 pub mod date_picker;
 pub mod dialog;
+pub mod drawer;
 pub mod menu;
 #[cfg(feature = "pickers")]
 pub mod time_picker;
@@ -155,6 +156,8 @@ pub(crate) mod action {
     pub const DIALOG_CLOSE: &str = "widget:dialog-close";
     pub const DIALOG_SUBMIT: &str = "widget:dialog-submit";
     pub const DIALOG_DRAG: &str = "widget:dialog-drag";
+    /// A drag on a drawer (a swipe to close it).
+    pub const DRAWER_DRAG: &str = "widget:drawer-drag";
     pub const TOAST: &str = "widget:toast";
     pub const TOAST_ACTION: &str = "widget:toast-action";
     pub const TOAST_CLOSE: &str = "widget:toast-close";
@@ -345,14 +348,15 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
 
     // popups and tooltips
     add_type(ctx, "popup", "box", "A list or panel on top of everything (select lists, menus, the color picker). Made by the widgets.",
-        &[("position", "absolute"), ("flex-direction", "column"), ("on-dismiss", action::DISMISS), ("on-key", action::KEY)], vec![])?;
+        &[("position", "absolute"), ("top-layer", "true"), ("flex-direction", "column"), ("on-dismiss", action::DISMISS), ("on-key", action::KEY)], vec![])?;
     add_type(ctx, "popup-item", "box", "One row of a popup list. Made by the widgets.", &[("on-click", action::ITEM), ("cursor", "pointer"), row[0], row[1]], vec![])?;
     add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
-    add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
+    add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("top-layer", "true"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
     property_grid::register(ctx)?; // property-grid
     tree_view::register(ctx)?;
     dialog::register(ctx)?;
+    drawer::register(ctx)?;
     toast::register(ctx)?;
     combo::register(ctx)?;
     date_picker::register(ctx)?;
@@ -381,6 +385,7 @@ pub(crate) enum WidgetKind {
     /// A widget from another crate: its index in `Widgets::custom`.
     Custom(u32),
     Dialog,
+    Drawer,
     Combo,
     Date,
     Time,
@@ -514,6 +519,7 @@ impl Names {
             t if t == self.ruler => WidgetKind::Ruler,
             t if t == self.tree.view => WidgetKind::Tree,
             t if t == self.dialog.dialog => WidgetKind::Dialog,
+            t if t == self.dialog.drawer.drawer => WidgetKind::Drawer,
             t if t == self.combo.combo => WidgetKind::Combo,
             t if t == self.date.picker => WidgetKind::Date,
             t if t == self.time.picker => WidgetKind::Time,
@@ -744,6 +750,10 @@ impl Widgets {
             return out;
         }
         match &event {
+            // a press on the backdrop of a modal drawer closes it
+            Input::PointerDown { x, y, .. } if self.drawer_backdrop_press(ui, *x, *y) => {
+                return std::mem::take(&mut self.out);
+            }
             Input::PointerDown { .. } => {
                 self.suppress = None;
                 self.tooltip_block(ui);
@@ -951,6 +961,7 @@ impl Widgets {
             (action::TREE_GRIP, "drag-start" | "drag") => self.tree_column_resize(ui, a),
             (action::DIALOG_BUTTON | action::DIALOG_CLOSE, "click") | (action::DIALOG_SUBMIT, "submit") => self.dialog_action(ui, a),
             (action::DIALOG_DRAG, "drag-start" | "drag" | "drag-end") => self.dialog_action(ui, a),
+            (action::DRAWER_DRAG, "drag-start" | "drag" | "drag-end" | "drag-cancel") => self.drawer_drag(ui, a),
             (action::TOAST | action::TOAST_ACTION | action::TOAST_CLOSE, _) => {
                 self.toast_input(ui, a);
                 Ok(())
@@ -1007,7 +1018,7 @@ impl Widgets {
         // a key no widget inside a dialog takes goes to the dialog (Enter, Escape)
         let used = self.widget_key(ui, node, kind, key, mods);
         match self.dialog_of(ui, node) {
-            Some(dialog) if !used && kind != WidgetKind::Dialog => self.dialog_key(ui, dialog, key).unwrap_or(false),
+            Some(dialog) if !used && !matches!(kind, WidgetKind::Dialog | WidgetKind::Drawer) => self.dialog_key(ui, dialog, key).unwrap_or(false),
             _ => used,
         }
     }
@@ -1036,7 +1047,7 @@ impl Widgets {
             WidgetKind::Ruler => self.ruler_key(ui, node, key),
             WidgetKind::Tree => self.tree_key(ui, node, key, mods),
             WidgetKind::Custom(i) => self.composite_call(ui, i, node, |w, cx| w.key(cx, key, mods)).unwrap_or(Ok(false)),
-            WidgetKind::Dialog => self.dialog_key(ui, node, key),
+            WidgetKind::Dialog | WidgetKind::Drawer => self.dialog_key(ui, node, key),
             WidgetKind::Time => self.time_key(ui, node, key),
             WidgetKind::Pack(k) => self.pack_key(ui, node, k, key),
             WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color | WidgetKind::Combo | WidgetKind::Date | WidgetKind::Grid => Ok(false),
@@ -1301,7 +1312,7 @@ impl Widgets {
         self.rulers = all.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
         let trees: Vec<NodeId> = all.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
         self.pack.found(all);
-        let dialogs: Vec<NodeId> = all.iter().filter(|w| w.1 == WidgetKind::Dialog).map(|w| w.0).collect();
+        let dialogs: Vec<NodeId> = all.iter().filter(|w| matches!(w.1, WidgetKind::Dialog | WidgetKind::Drawer)).map(|w| w.0).collect();
         let grids: Vec<NodeId> = all.iter().filter(|w| w.1 == WidgetKind::Grid).map(|w| w.0).collect();
         self.find_trees(ui, &trees);
         self.find_prop_grids(ui, &grids);
@@ -1319,15 +1330,11 @@ impl Widgets {
 
     // ---- popups -----------------------------------------------------------
 
-    /// Make a new popup node at the end of the root (it closes the open one).
+    /// Make a new popup node in the top layer near `owner` (it closes the open one).
     /// Fill it, then call [`Widgets::show_popup`].
     pub(crate) fn new_popup(&mut self, ui: &mut Ui, owner: NodeId, class: &str, role: &str, anchor: Anchor) -> Result<NodeId, Error> {
         self.close_popup(ui);
-        let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
-        // inside an open modal dialog, the popup goes into it (outside is inert)
-        // a widget of a sandboxed document keeps its popup inside the
-        // document's container, unless the policy lets popups out
-        let node = ui.add(Some(ui.document_popup_scope(owner).or(ui.modal_scope()).unwrap_or(root)), "popup", "")?;
+        let node = self.add_overlay(ui, owner, "popup")?;
         ui.set(node, atoms::CLASS, class)?;
         ui.set(node, atoms::ROLE, role)?;
         // a first guess; `place_popup` fixes it once the size is known
@@ -1340,6 +1347,39 @@ impl Widgets {
         ui.add_class(owner, "open")?;
         self.tip.hide(ui);
         Ok(node)
+    }
+
+    /// Add a node of type `ty` (a popup, a tooltip) for `owner`: in the
+    /// top layer, near the owner in the tree, so it is styled as if it
+    /// were in place (the rules of the owner's part of the page, its
+    /// variables, its dark or light side), drawn above everything and
+    /// clipped by nothing but the window. It goes into the nearest plain
+    /// box at or above the owner: not into a widget that keeps its own
+    /// children (a select's options, a toolbar's items), not into text.
+    /// A widget of a sandboxed document whose policy keeps popups inside
+    /// it gets the document's container, out of the top layer.
+    pub(crate) fn add_overlay(&self, ui: &mut Ui, owner: NodeId, ty: &str) -> Result<NodeId, Error> {
+        if let Some(doc) = ui.document_popup_scope(owner) {
+            let node = ui.add(Some(doc), ty, "")?;
+            ui.set(node, atoms::TOP_LAYER, false)?;
+            return Ok(node);
+        }
+        let root = ui.context().root().ok_or(Error::InvalidHandle)?;
+        let plain = |n: NodeId| {
+            let ctx = ui.context();
+            let Some(x) = ctx.node(n) else { return false };
+            let kind = self.kind(x.ty);
+            let holds_own = matches!(kind, Some(k) if !matches!(k, WidgetKind::Dialog | WidgetKind::Drawer)) || Some(x.ty) == self.data_grid_ty || Some(x.ty) == self.carousel_ty;
+            let part = !x.host.is_null() && x.get_set(atoms::PART).is_some();
+            let shown = ui.layout(n).is_some() && ui.get(n, atoms::DISPLAY) != Ok(Value::Atom(atoms::NONE));
+            n == root || (shown && !holds_own && !part && crate::tree::is_a(ui, n, "box") && !crate::tree::is_a(ui, n, "repeat") && !crate::tree::is_a(ui, n, "include"))
+        };
+        let mut parent = ancestors(ui, owner).find(|&n| plain(n)).unwrap_or(root);
+        // (outside the open modal dialog everything is inert)
+        if let Some(scope) = ui.modal_scope().filter(|&s| !inside(ui, parent, s)) {
+            parent = scope;
+        }
+        ui.add(Some(parent), ty, "")
     }
 
     /// Make a filled popup the open one and give it the keyboard focus.

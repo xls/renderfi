@@ -109,7 +109,8 @@ button.primary:hover, dialog-button[default]:hover { background-color: var(--acc
 button.primary:active, dialog-button[default]:active { background-color: var(--accent); background-gradient-to: var(--accent-line) }
 dialog-button[default]:focus { border-color: var(--accent-line) }
 button:disabled, checkbox:disabled, toggle:disabled, radio:disabled, slider:disabled, select:disabled, input:disabled,
-number-field:disabled, combo-box:disabled, segmented:disabled { opacity: 0.45 }
+number-field:disabled, combo-box:disabled, segmented:disabled, date-picker:disabled, time-picker:disabled, color-picker:disabled,
+search-field:disabled, password-field:disabled, textarea:disabled { opacity: 0.45 }
 
 /* toolbar: flat buttons that darken */
 toolbar { gap: 3; padding: 3 }
@@ -148,7 +149,9 @@ input:focus, textarea:focus, combo-box.open, date-picker.open, number-field:focu
 password-field.focused, color-hex:focus, prop-search:focus, .dialog-input:focus, .prop-input:focus {
   border-color: var(--accent-top); box-shadow: 0 0 0 3px var(--focus-ring) }
 prop-search:hover, .prop-input:hover { border-color: var(--field-line) }
-input:user-invalid, textarea:user-invalid { border-color: var(--danger) }
+input:user-invalid, textarea:user-invalid,
+select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-picker:user-invalid, time-picker:user-invalid,
+checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { border-color: var(--danger) }
 combo-box { padding: 0 3 0 0 }
 combo-box::part(arrow) { width: 16; height: 16; padding: 0; border-radius: 4; background-color: var(--accent-top); background-gradient-to: var(--accent); color: var(--accent-fg);
               icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 6.6 L8 9.8 L11.2 6.6"/></svg>' }
@@ -192,7 +195,8 @@ radio:checked radio-circle { background-color: var(--accent-top); background-gra
 toggle-track { width: 30; height: 18; border-radius: 9; border-width: 0; background-color: var(--switch-off) }
 toggle-knob { top: 1; left: 1; width: 16; height: 16; border-radius: 8; background-color: #ffffff; box-shadow: 0 1px 2px var(--shadow) }
 toggle:checked toggle-track { background-color: var(--accent) }
-toggle:checked toggle-knob { left: 13; background-color: #ffffff }
+/* (:where: as weak as a plain `toggle-knob`, so an app's own rule for the knob wins) */
+:where(toggle:checked) toggle-knob { left: 13; background-color: #ffffff }
 toggle:focus-visible toggle-track { box-shadow: 0 0 0 3px var(--focus-ring) }
 [dir=rtl] toggle-knob { left: 13 }
 [dir=rtl] toggle:checked toggle-knob { left: 1 }

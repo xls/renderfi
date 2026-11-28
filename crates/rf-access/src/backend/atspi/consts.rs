@@ -68,7 +68,7 @@ pub fn role(item: &Item) -> u32 {
         "list" => ROLE_LIST,
         "tab" => ROLE_PAGE_TAB,
         "tablist" => ROLE_PAGE_TAB_LIST,
-        "tabpanel" | "group" | "radiogroup" | "navigation" | "region" => ROLE_PANEL,
+        "tabpanel" | "group" | "radiogroup" | "navigation" | "region" | "complementary" => ROLE_PANEL,
         "table" | "grid" => ROLE_TABLE,
         "treegrid" => ROLE_TREE_TABLE,
         "tree" if item.is_table() => ROLE_TREE_TABLE,

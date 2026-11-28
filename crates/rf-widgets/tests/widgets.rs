@@ -77,7 +77,8 @@ fn popup_roles() {
     t.click(id("file"));
     let dump = t.ui.dump_accessibility();
     // the menu is named by its title; a row by its text and shortcut
-    assert!(dump.contains("\n  menu \"File\" ") && dump.contains("menuitem \"New Ctrl+N\""), "{dump}");
+    // (the menu lies in the menu-bar, in the top layer)
+    assert!(dump.contains("\n    menu \"File\" ") && dump.contains("menuitem \"New Ctrl+N\""), "{dump}");
 }
 
 #[test]

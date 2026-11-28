@@ -150,8 +150,8 @@ impl TimelineView {
         let frames = a.dx as f64 / bar as f64 * self.axis.total();
         let least = self.axis.least_span();
         match name {
-            "nav-start" => self.set_view(ui, widgets, (start + frames).clamp(first, end - least), end),
-            "nav-end" => self.set_view(ui, widgets, start, (end + frames).clamp(start + least, last)),
+            "nav-start" => self.set_view(ui, widgets, (start + frames).min(end - least).max(first), end),
+            "nav-end" => self.set_view(ui, widgets, start, (end + frames).max(start + least).min(last)),
             _ => self.set_view(ui, widgets, start + frames, end + frames),
         }
     }
@@ -208,10 +208,11 @@ impl TimelineView {
         let Some(Drag::Work((from, to))) = self.drag else { return Ok(()) };
         let frames = if a.event == "drag-cancel" { 0.0 } else { self.drag_frames(ui, a).round() };
         model.work_area = match name {
-            "work-start" => ((from + frames).clamp(model.start, to - 1.0), to),
-            "work-end" => (from, (to + frames).clamp(from + 1.0, model.end)),
+            "work-start" => ((from + frames).min(to - 1.0).max(model.start), to),
+            "work-end" => (from, (to + frames).max(from + 1.0).min(model.end)),
             _ => {
-                let frames = frames.clamp(model.start - from, model.end - to);
+                // (min, then max: a work area outside the timeline must not panic)
+                let frames = frames.min(model.end - to).max(model.start - from);
                 (from + frames, to + frames)
             }
         };

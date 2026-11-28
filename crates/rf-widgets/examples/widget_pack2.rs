@@ -94,9 +94,9 @@ const MARKUP: &str = r##"
         <box class="card">
           <text class="title">Fields</text>
           <search-field id="find" placeholder="Search objects…"/>
-          <search-field id="find2" placeholder="Search…" value="cube"/>
-          <password-field id="pw" placeholder="Password" value="hunter22"/>
-          <password-field id="pw2" placeholder="Password" value="hunter22" revealed/>
+          <search-field id="find2" placeholder="Search…" text="cube"/>
+          <password-field id="pw" placeholder="Password" text="hunter22"/>
+          <password-field id="pw2" placeholder="Password" text="hunter22" revealed/>
         </box>
       </box>
     </box>

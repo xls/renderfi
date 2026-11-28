@@ -524,9 +524,13 @@ dependencies = [
  "rf-app",
  "rf-bundle",
  "rf-charts",
+ "rf-inspector",
  "rf-markdown",
  "rf-platform",
+ "rf-profiler",
  "rf-testkit",
+ "rf-timeline",
+ "rf-trace",
  "rf-widgets",
 ]
 
