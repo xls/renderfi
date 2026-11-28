@@ -31,6 +31,7 @@ mod lsp;
 #[cfg(not(feature = "lsp"))]
 #[path = "no_lsp.rs"]
 mod lsp;
+mod defer;
 mod native;
 mod owner;
 mod reads;
@@ -119,9 +120,11 @@ struct CContext {
     ui: UnsafeCell<Ui>,
     remote: Remote,
     types: std::sync::RwLock<TypeTable>,
-    /// Owner thread only: actions waiting for rfNextAction, and the one last
-    /// returned (it keeps the name string alive).
-    actions: UnsafeCell<(VecDeque<Action>, Option<Action>)>,
+    /// Owner thread only: actions waiting for rfNextAction, and the ones
+    /// rfNextAction returned since the last input or update. The C side
+    /// may still read their strings, so they are kept until then
+    /// (`forget_returned_actions`).
+    actions: UnsafeCell<(VecDeque<Action>, Vec<Action>)>,
     /// Owner thread only: the text returned by the last dump call.
     dump: UnsafeCell<String>,
     /// Owner thread only: the MIME type returned by the last rfAcceptDrop.
@@ -142,6 +145,9 @@ struct CContext {
     busy: Arc<std::sync::atomic::AtomicU32>,
     /// rf-widgets, after rfEnableWidgets. Owner thread only.
     widgets: UnsafeCell<Option<Box<Widgets>>>,
+    /// rfDestroyContext was called. Inside a callback of the context the
+    /// destroy waits until the context is free (defer.rs).
+    dying: std::cell::Cell<bool>,
     /// The window that shows this context (app.rs), or null.
     window: std::cell::Cell<*mut app::CWindow>,
     /// Owners, diagnostics and timers (owner.rs). Owner thread only, and
@@ -171,6 +177,22 @@ impl CContext {
     fn is_busy(&self) -> bool {
         self.busy.load(std::sync::atomic::Ordering::Relaxed) != 0
     }
+    /// Owner thread: does a library function on the stack work with the
+    /// context now? True inside every callback that the context runs
+    /// (native widgets, the destroy callback, undo steps) and while the
+    /// window that shows it handles events or draws. Then the context must
+    /// not be freed (defer.rs).
+    fn in_use(&self) -> bool {
+        // SAFETY: owner thread; `running` is a `Cell`, and a window clears
+        // its pointer in the context before it goes away.
+        self.is_busy() || unsafe { (*self.undo.get()).is_running() } || unsafe { self.window.get().as_ref() }.is_some_and(|w| w.in_use())
+    }
+    /// The strings of the actions that rfNextAction returned are no longer
+    /// promised: the next input or update starts.
+    fn forget_returned_actions(&self) {
+        // SAFETY: owner thread; no reference into the list is alive in Rust.
+        unsafe { (*self.actions.get()).1.clear() };
+    }
     /// The entry of a type, for the reflection functions. Types registered
     /// since the last call (on the owner thread, in any way) are added
     /// first. The reference is valid as long as the context.
@@ -179,8 +201,8 @@ impl CContext {
         let info = registry.get(TypeId(ty))?;
         let i = ty as usize - 1;
         let fresh = |t: &TypeTable| t.types.get(i).is_some_and(|c| Arc::ptr_eq(&c.info, info));
-        if !fresh(&self.types.read().unwrap()) {
-            let mut t = self.types.write().unwrap();
+        if !fresh(&self.types.read().unwrap_or_else(|e| e.into_inner())) {
+            let mut t = self.types.write().unwrap_or_else(|e| e.into_inner());
             for id in registry.ids() {
                 let (j, info) = (id.0 as usize - 1, registry.get(id)?);
                 match t.types.get(j) {
@@ -193,7 +215,7 @@ impl CContext {
                 }
             }
         }
-        let t = self.types.read().unwrap();
+        let t = self.types.read().unwrap_or_else(|e| e.into_inner());
         let c: *const TypeC = &**t.types.get(i)?;
         // SAFETY: the box is never freed or moved while `self` lives.
         Some(unsafe { &*c })
@@ -249,7 +271,20 @@ unsafe fn owner_ui<'a>(context: RfContext) -> Result<(&'a CContext, &'a mut Ui),
     Ok((c, unsafe { c.ui() }))
 }
 
+/// Every exported function that takes a handle runs in here. A panic
+/// becomes RF_ERROR_INTERNAL: it never crosses into C. And when the call
+/// returns, the objects whose destroy call had to wait for it are
+/// destroyed (defer.rs).
 fn guard(f: impl FnOnce() -> RfResult) -> RfResult {
+    let _call = defer::Call::enter();
+    caught(f)
+}
+
+/// The same for the functions that work on a handle of a running callback
+/// (`rfWidget*`, `rfPaint*`, `rfChildren*`...). They never destroy an
+/// object, so they do not count as a call. Without this a panic in one of
+/// them would leave an `extern "C"` function, and that ends the process.
+fn caught(f: impl FnOnce() -> RfResult) -> RfResult {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(RF_ERROR_INTERNAL)
 }
 
@@ -445,6 +480,7 @@ fn submit_ops(c: &CContext, ops: impl IntoIterator<Item = Op>) -> Result<RfResul
 /// One input event for a context: through rf-widgets when they are on
 /// (rfEnableWidgets), else straight to the UI. Returns the app's actions.
 fn ui_input(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
+    c.forget_returned_actions();
     match unsafe { &mut *c.widgets.get() } {
         Some(w) => {
             #[allow(unused_mut)]
@@ -460,6 +496,7 @@ fn ui_input(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
 /// Before every update of a context (rfUpdate, a window's draw): what the
 /// language servers sent goes into their editors.
 fn before_update(c: &CContext, ui: &mut Ui) {
+    c.forget_returned_actions();
     lsp::update(c as *const CContext as RfContext, ui);
 }
 
@@ -530,7 +567,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             ui: UnsafeCell::new(ui),
             remote,
             types: Default::default(),
-            actions: UnsafeCell::new((VecDeque::new(), None)),
+            actions: UnsafeCell::new((VecDeque::new(), Vec::new())),
             dump: UnsafeCell::new(String::new()),
             drop_accept: UnsafeCell::new(String::new()),
             text: UnsafeCell::new(String::new()),
@@ -539,6 +576,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             life: Default::default(),
             busy: Default::default(),
             widgets: UnsafeCell::new(None),
+            dying: std::cell::Cell::new(false),
             window: std::cell::Cell::new(std::ptr::null_mut()),
             plugins: Default::default(),
             scenes: Default::default(),
@@ -558,21 +596,44 @@ pub unsafe extern "C" fn rfDestroyContext(context: RfContext) {
     let _ = guard(|| {
         let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
         if !c.is_owner() {
-            return RF_ERROR_WRONG_THREAD;
+            return fail(RF_ERROR_WRONG_THREAD, "rfDestroyContext: only on the thread that made the context");
         }
-        if c.is_busy() {
-            return RF_ERROR_BUSY; // inside a native widget callback
+        if c.dying.replace(true) {
+            return RF_SUCCESS; // asked for already: it is on its way
         }
-        app::context_destroyed(c); // its window closes
-        lifecycle::deliver_all(c, unsafe { c.ui() }); // hosts drop what they keep for the nodes
-        lsp::forget(context);
         let p = context as *mut CContext;
-        unsafe {
-            (*p).magic = 0;
-            drop(Box::from_raw(p));
+        if c.in_use() {
+            // Called from a callback of this context (a native widget, an
+            // undo step, the destroy callback) or while its window draws:
+            // a function on the stack still works with the context. It is
+            // destroyed when that function returns.
+            defer::later(defer::Dead::Context(p));
+            return RF_SUCCESS;
         }
+        // SAFETY: made by rfCreateContext, on its owner thread, not in use.
+        unsafe { destroy_context(p) };
         RF_SUCCESS
     });
+}
+
+/// Free a context. Owner thread; nothing on the stack uses it.
+unsafe fn destroy_context(p: *mut CContext) {
+    // SAFETY: see the caller.
+    let c = unsafe { &*p };
+    c.dying.set(true);
+    app::context_destroyed(c); // its window closes
+    lifecycle::deliver_all(c, unsafe { c.ui() }); // hosts drop what they keep for the nodes
+    lsp::forget(p as RfContext);
+    #[cfg(feature = "code-editor")]
+    code::forget(p as RfContext);
+    // an open transaction of this thread dies with the context: a later
+    // context at the same address must not get it
+    let key = p as usize;
+    let _ = TX.try_with(|t| t.borrow_mut().retain(|(k, _)| *k != key));
+    unsafe {
+        (*p).magic = 0;
+        drop(Box::from_raw(p));
+    }
 }
 
 static SCHEMA: &str = include_str!("../../../docs/api.json");
@@ -1559,10 +1620,15 @@ pub unsafe extern "C" fn rfDestroyTarget(context: RfContext, name: *const c_char
             Ok(v) => v,
             Err(r) => return r,
         };
-        if ui.target_size(name).is_none() {
+        // (a target whose 3D scene the CPU drew is a plain image by now)
+        let cpu_drawn = unsafe { ctx_ref(context) }.is_some_and(|c| scene::remove_target(c, name));
+        if ui.target_size(name).is_some() {
+            ui.destroy_target(name);
+        } else if cpu_drawn {
+            ui.remove_image(name);
+        } else {
             return fail(RF_ERROR_INVALID_ARGUMENT, format!("no render target named '{name}'"));
         }
-        ui.destroy_target(name);
         RF_SUCCESS
     })
 }
@@ -2143,7 +2209,9 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
                 eventNameLength: a.event.len(),
             };
         }
-        q.1 = Some(a); // keep the name alive for the caller
+        // The strings stay alive until the next input or update: the app
+        // may take all actions first and read them after.
+        q.1.push(a);
         RF_SUCCESS
     })
 }

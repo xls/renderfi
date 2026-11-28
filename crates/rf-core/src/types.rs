@@ -274,8 +274,11 @@ impl Registry {
             Some(&existing) => existing,
             None => TypeId(self.types.len() as u32 + 1),
         };
-        if base == Some(id) {
-            return Err(Error::InvalidArgument("a type cannot derive from itself"));
+        // No cycle of base types: every walk up the base chain must end.
+        // The chains in the registry have an end already, so one walk from
+        // the new base is enough (a type registered again keeps its id).
+        if base.is_some_and(|b| self.is_a(b, id)) {
+            return Err(Error::InvalidArgument("a type cannot derive from itself, or from a type that derives from it"));
         }
         let mut props: Vec<PropertyInfo> = match base {
             Some(b) => self.get(b).map(|t| t.props.clone()).unwrap_or_default(),

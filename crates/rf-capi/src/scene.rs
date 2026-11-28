@@ -33,6 +33,19 @@ fn scenes(c: &CContext) -> &mut Scenes {
     unsafe { &mut *c.scenes.get() }
 }
 
+/// A render target is destroyed: the CPU renderer that drew its 3D scene
+/// goes too. True when there was one. (Then the target is a plain image
+/// of the UI by now, see `rfSetTargetScene`: the caller removes it.)
+pub(crate) fn remove_target(c: &CContext, name: &str) -> bool {
+    #[cfg(feature = "cpu-renderer")]
+    return scenes(c).soft.remove(name).is_some();
+    #[cfg(not(feature = "cpu-renderer"))]
+    {
+        let _ = (c, name);
+        false
+    }
+}
+
 /// For owners: forget a mesh.
 pub(crate) fn remove_mesh(c: &CContext, name: &str) {
     scenes(c).meshes.remove(name);

@@ -91,7 +91,7 @@ Every function says which thread may call it:
 
 Functions marked `read` in the spec (the header says `[thread: owner, read]`) change nothing: the tree reads, reflection, `rfGetProperty`, the dumps. Inspectors and test drivers can call them at any time on their thread.
 
-**Re-entrancy.** While a callback of the engine runs (a native widget's callbacks, the destroy callback), the engine is in use:
+**Re-entrancy.** While a callback of the engine runs (a native widget's callbacks, the destroy callback, a target renderer that runs on the owner thread), the engine is in use. The same holds while a window handles the events of its context or draws it:
 
 | what the callback calls | result |
 |---|---|
@@ -100,6 +100,24 @@ Functions marked `read` in the spec (the header says `[thread: owner, read]`) ch
 | the `rfWidget*`, `rfPaint*`, `rfAccess*`, `rfInspect*`, `rfChildren*`, `rfTextLayout*` functions of the callback's handles | work |
 | functions marked `any` (`rfSetProperty`, `rfCreateNode`, `rfApplyCommands`...) | queued for the next frame (`RF_QUEUED`) |
 | other `owner` functions (`rfUpdate`, `rfInput`, tree reads...) | `RF_ERROR_BUSY` |
+| `rfDestroyContext`, `rfDestroyApp`, `rfDestroyWindow` | never fail: see "Destroy inside a callback" |
+
+The callbacks of the undo stack (`RfUndoFn`, and `RfUndoFreeFn` when a step is dropped) are different: the engine is not in use there, so they may change the tree and call every function. Only the `rfUndo*` functions of the same context return `RF_ERROR_BUSY`: the stack is in the middle of its own work.
+
+**Destroy inside a callback.** A destroy call never frees an object that a library function on the call stack still uses. It marks the object, and the object is destroyed when that function returns:
+
+| the call | from | the object is destroyed when |
+|---|---|---|
+| `rfDestroyContext` | a native widget callback, the destroy callback, a target renderer on the owner thread | the `rfUpdate`, `rfInput`, `rfRenderToImage`... that runs the callback returns; with a window: when the window is done with its events or its draw |
+| `rfDestroyContext` | an undo callback or its free callback | the `rfUndoPush`, `rfUndo`, `rfRedo`, `rfUndoEndGroup` or `rfUndoClear` returns |
+| `rfDestroyApp` | the frame callback of `rfRun` | `rfRun` returns. It returns right after the callback, whatever the callback returns |
+| `rfDestroyApp`, `rfDestroyWindow` | an engine callback while the app hands out events or draws | the app is done with that step (`rfPollEvents`, `rfRenderWindow` or the turn of `rfRun`) |
+
+Until then the handle is valid and works as before. After that it is dead, like after every destroy call: do not use it, and do not destroy it again. A second destroy call for the same object before that point does nothing. When nothing uses the object (the usual case: your code outside callbacks, and the frame callback for contexts and windows) the destroy happens at once.
+
+Other threads are your part: before `rfDestroyContext` or `rfDestroyApp`, stop the threads that call into that context or app (also `rfWakeApp` and `rfQuit`). The library cannot check a handle that another thread frees at the same moment.
+
+**After `RF_ERROR_INTERNAL`.** A panic in the library is a bug. It is caught at the boundary, and the function returns `RF_ERROR_INTERNAL`. The call leaves no lock behind: the "in use" marks of the context, the app and the undo stack are taken off, a window or a native widget that was taken out for the call is put back, and the handles stay valid. The frame that failed may be missing or wrong; the next call starts clean. You can go on, or destroy the objects and stop.
 
 Result codes: `RF_SUCCESS` 0, `RF_INCOMPLETE` 1, `RF_QUEUED` 2, `RF_EMPTY` 3 (no more actions, or no such node) are not errors. Negative values are errors:
 
@@ -138,7 +156,11 @@ Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfActio
 
 | pointer | valid until |
 |---|---|
-| `RfAction.name` | the next `rfInput` or `rfUpdate` |
+| `RfAction.name`, `RfAction.eventName`, the string of `RfAction.payload` | the next `rfInput` or `rfUpdate` of the context. With a window: the next `rfPollEvents` or `rfRenderWindow`, or the return of the frame callback of `rfRun`. So you can take all actions first and read them after |
+| `RfAppEvent.text` | the next `rfNextAppEvent` |
+| `RfAppEvent.window` | the window is destroyed. `rfDestroyWindow` (and `rfDestroyApp`) also drops the events of that window that still wait, so `rfNextAppEvent` never gives the handle of a destroyed window |
+| the `userData` and the functions of an `RfNativeWidgetInfo` | the type is registered again, or the context is destroyed. After a new registration (hot reload) every later callback, also `destroy` of instances that exist already, uses the new table: the old code can be unloaded |
+| the `userData` of an undo step (`rfUndoPush`) | its `freeData` callback runs (once, when the step is dropped) |
 | the MIME type from `rfAcceptDrop` | the next `rfAcceptDrop` call |
 | text from `rfDumpTree`, `rfDumpAccessibility` and `rfDumpParts` | the next dump call |
 | text from `rfGetLastError` | the next failing call |
@@ -1086,9 +1108,11 @@ Build and run it: `scripts/build_c_example.sh window` (`RF_AUTOCLOSE_MS=2000` cl
 
 **Your own loop.** A game engine or a REPL that owns the loop calls `rfPollEvents(app, timeoutNs)` (0: do not wait) and then `rfRenderWindow(window)` for each window. `rfPollEvents` never sleeps longer than the windows need, and returns `RF_EMPTY` once the app should end.
 
-**Threads.** Every app and window function is `owner`: only the thread that made the app calls it, and the contexts the windows show must be owned by it too. On macOS that thread must be the main thread (`rfCreateApp` returns `RF_ERROR_WRONG_THREAD` otherwise). `rfWakeApp` and `rfQuit` work from any thread: a worker that changed a context (its calls are queued) wakes the loop so the change is drawn. Inside the frame callback every function works except `rfRun` and `rfPollEvents` (`RF_ERROR_BUSY`); while the app draws, an engine callback (a native widget, the destroy callback) gets `RF_ERROR_BUSY` from app and window functions.
+**Threads.** Every app and window function is `owner`: only the thread that made the app calls it, and the contexts the windows show must be owned by it too. On macOS that thread must be the main thread (`rfCreateApp` returns `RF_ERROR_WRONG_THREAD` otherwise). `rfWakeApp` and `rfQuit` work from any thread: a worker that changed a context (its calls are queued) wakes the loop so the change is drawn. Inside the frame callback every function works except `rfRun` and `rfPollEvents` (`RF_ERROR_BUSY`); while the app hands out events or draws, an engine callback (a native widget, the destroy callback) gets `RF_ERROR_BUSY` from app and window functions, and from the `owner` functions of the context that the window shows. The destroy functions are the exception: they wait (see [Destroy inside a callback](#rules-of-the-api)).
 
-**Lifetimes.** Destroy windows before their app, and a context after its window. Destroying a context closes its window (the handle stays valid for `rfDestroyWindow`); `rfDestroyApp` destroys the windows still open.
+**Lifetimes.** Destroy windows before their app, and a context after its window. Destroying a context closes its window (the handle stays valid for `rfDestroyWindow`); `rfDestroyApp` destroys the windows still open. The usual answer to `RF_APP_EVENT_CLOSE_REQUESTED` is `rfDestroyWindow(event.window)`: the events of that window that still wait are dropped with it, so the loop over `rfNextAppEvent` can go on. `rfDestroyApp` in the frame callback is allowed: `rfRun` returns, and then the app is gone.
+
+**A render thread that fails.** With `RF_RENDER_THREAD=1` a bug in the renderer (or in a target renderer of the app) is caught on the render thread. That frame is not shown, the error goes to stderr (`render failed: the render thread panicked: ...`), and the next frame is drawn in full. The window does not freeze.
 
 In C++ `rf::App` and `rf::Window` own their handles, and `run` takes a lambda:
 

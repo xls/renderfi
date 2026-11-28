@@ -44,7 +44,6 @@ fn odd_ui_waits_do_not_panic() {
 /// window is frozen while the event loop keeps running: no picture, no
 /// error, no exit.
 #[test]
-#[ignore = "bug: a render thread that panicked leaves the window frozen for ever"]
 fn a_dead_render_thread_is_noticed() {
     let platform = pf::Platform::headless();
     let backend = Backend::Cpu(Box::new(rf_render::FatmapRenderer::new(1)));
