@@ -221,6 +221,7 @@ pub(crate) struct Host {
     /// A frame ran since the last picture of the app.
     framed: bool,
     /// The environment was asked whether it wants the tools (`RF_TOOLS`).
+    #[cfg_attr(not(feature = "tools"), allow(dead_code))]
     pub(crate) env_asked: bool,
 }
 
@@ -231,6 +232,7 @@ impl Host {
     }
 
     /// True when it has an add-in of type `A`.
+    #[cfg_attr(not(feature = "tools"), allow(dead_code))]
     pub(crate) fn has<A: AddIn>(&self) -> bool {
         self.add_ins.iter().any(|a| (a.as_ref() as &dyn Any).is::<A>())
     }
