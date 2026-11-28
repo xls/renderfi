@@ -2390,7 +2390,9 @@ impl Adapter<'_> {
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
-            (Some(w), _) => Some(w),
+            // (the wrap width of the drawn text, see `final_widths`: the box
+            // gets the height of the lines it shows)
+            (Some(w), _) => Some(w + 0.5),
             (None, L::AvailableSpace::Definite(w)) => Some(w),
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {

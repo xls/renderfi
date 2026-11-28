@@ -341,12 +341,18 @@ fn avail(r: &mut Rng) -> Size<AvailableSpace> {
     Size { width: one(r), height: one(r) }
 }
 
+/// A number from the environment (`RF_SEED`, `RF_CASES`: other cases of
+/// the random test), or `default`.
+fn env_number(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
 #[test]
 fn random_edits_match_a_full_layout() {
-    let mut r = Rng::new(0x2545_F491_4F6C_DD1D);
+    let mut r = Rng::new(env_number("RF_SEED", 0x2545_F491_4F6C_DD1D));
     // (text broken across columns: the test must see some)
     let mut broken = 0;
-    for case in 0..400 {
+    for case in 0..env_number("RF_CASES", 400) {
         let mut t = Tree::default();
         let root = t.add(&mut r, None);
         // the root is a box that shows something
