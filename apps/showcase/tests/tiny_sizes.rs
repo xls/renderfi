@@ -37,6 +37,11 @@ impl Driver for App {
     }
 }
 
+/// A surface for a window of this size (a surface has at least one pixel).
+fn surface(w: f32, h: f32, scale: f32) -> renderfi::Surface {
+    renderfi::Surface::new(((w * scale) as u32).max(1), ((h * scale) as u32).max(1))
+}
+
 /// Points spread over a window of this size (also outside it).
 fn points((w, h): (f32, f32)) -> Vec<(f32, f32)> {
     let mut out = vec![(-5.0, -5.0), (w + 5.0, h + 5.0)];
@@ -121,7 +126,7 @@ fn the_profiler_survives_tiny_windows_and_a_huge_scale() {
             p.frame(&mut ui);
             ui.update(w, h);
         }
-        let mut surface = renderfi::Surface::new((w * scale) as u32, (h * scale) as u32);
+        let mut surface = surface(w, h, scale);
         ui.render_into(&mut surface, scale);
         if let Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) = p.overlay() {
             let _lane = lane.enter();
@@ -175,7 +180,7 @@ fn the_inspector_survives_tiny_windows_and_a_huge_scale() {
         );
         t.advance(1.0);
         ins.frame(&mut t.ui);
-        let mut surface = renderfi::Surface::new((w * scale) as u32, (h * scale) as u32);
+        let mut surface = surface(w, h, scale);
         t.ui.render_into(&mut surface, scale);
         if let Some(rf_inspector::OverlayFrame { ui: own, mut lane }) = ins.overlay() {
             let _lane = lane.enter();
