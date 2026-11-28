@@ -562,7 +562,7 @@ fn dragging_a_tab_or_a_splitter_does_not_select_text() {
         r#"
     <dock id="dock">
       <dock-split>
-        <dock-area size="200"><dock-panel id="a" title="A"><text id="words" text="some words here"/></dock-panel><dock-panel id="b" title="B"/></dock-area>
+        <dock-area size="200"><dock-panel id="a" title="A"><text id="words" text="some words here" style="user-select: text"/></dock-panel><dock-panel id="b" title="B"/></dock-area>
         <dock-area><dock-panel id="c" title="C"/></dock-area>
       </dock-split>
     </dock>"#,
