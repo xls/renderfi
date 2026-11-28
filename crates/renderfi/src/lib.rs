@@ -934,6 +934,9 @@ impl Ui {
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
         }
+        if !self.ctx.tree().detached().is_empty() {
+            self.sync_pointer_states(); // :hover and :active of nodes that left (input.rs)
+        }
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);

@@ -793,6 +793,11 @@ impl TreeView {
         self.walk(self.model.roots(), 0, &mut rows);
         self.dirty = false;
         self.stale = true;
+        // a drop target is a row number of the old rows: it is found again
+        // with the next pointer event or frame
+        if let Some(d) = &mut self.drag {
+            d.target = None;
+        }
         let fresh = std::mem::take(&mut self.fresh);
         if fresh {
             self.slides.clear();
@@ -802,6 +807,22 @@ impl TreeView {
         } else {
             self.spare = rows;
         }
+    }
+
+    /// Build the rows again now if the app changed the model since they
+    /// were built. Everything the user or the app does to the rows (a key,
+    /// the pointer, reveal, expand, rename) starts with this, so that no
+    /// code walks rows of items that are gone, or misses new items.
+    pub(crate) fn sync_rows(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        if self.filtering() {
+            // the marks of the filter are per item: for the new items too
+            let text = self.filter.text.clone();
+            self.set_filter(&text);
+        }
+        self.flatten();
     }
 
     /// Reach the new rows `new` from the old ones by opening and closing
@@ -944,6 +965,10 @@ impl TreeView {
         }
         if self.dirty {
             self.flatten();
+            if self.drag.is_some() {
+                let rh = self.row_height(ui, tn);
+                self.retarget(ui, rh, ui.now());
+            }
         }
         self.refresh(ui, tn)
     }
@@ -1280,7 +1305,12 @@ impl TreeView {
 
     /// The slot whose row is `row`, and the row index it shows.
     fn slot_by_node(&self, row: NodeId) -> Option<(&Slot, usize)> {
-        self.slots.iter().find(|s| s.row == row).and_then(|s| Some((s, s.live()?.index)))
+        let s = self.slots.iter().find(|s| s.row == row)?;
+        let shown = s.live()?;
+        // (the rows can be newer than the slots: the app changed the model
+        // after the last frame. Then the item has another row, or none)
+        let same = self.rows.get(shown.index).is_some_and(|v| v.id == shown.id && !v.loading);
+        Some((s, if same { shown.index } else { self.index_of(shown.id)? }))
     }
 
     /// The rename field goes into the row of the item being renamed, in
@@ -1754,6 +1784,7 @@ impl Widgets {
         if !t.model.contains(item) {
             return Ok(());
         }
+        t.sync_rows();
         // (the topmost parent on screen slides open)
         let mut parent = t.model.parent(item);
         while let Some(p) = parent {
@@ -1786,6 +1817,7 @@ impl Widgets {
         if !self.trees[ti].model.contains(item) {
             return Ok(());
         }
+        self.trees[ti].sync_rows();
         if self.trees[ti].index_of(item).is_none() {
             self.tree_reveal(ui, tree, item)?;
         }

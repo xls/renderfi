@@ -171,6 +171,12 @@ pub(crate) struct InputState {
     pub hovered: Option<NodeId>,
     pub pressed: Option<NodeId>,
     pub focused: Option<NodeId>,
+    /// The nodes that have :hover (the hovered node and the nodes above
+    /// it when it got the state) and the nodes that have :active. Kept as
+    /// lists: a walk up from a node that was destroyed or moved since
+    /// does not find the nodes that must lose the state.
+    pub hover_chain: Vec<NodeId>,
+    pub active_chain: Vec<NodeId>,
     /// The focused node and the nodes above it: they have :focus-within.
     pub focus_chain: Vec<NodeId>,
     /// The node with :focus-visible.
@@ -311,7 +317,7 @@ impl Ui {
                 let was = self.drag_scrolling();
                 if self.drag_scroll_move(x, y) && !was {
                     // the drag took the press: nothing looks pressed
-                    self.set_state_chain(self.input.pressed, None, state::ACTIVE);
+                    self.set_state_chain(None, state::ACTIVE);
                 }
                 let hit = self.hit_test(x, y);
                 self.set_hovered(hit);
@@ -339,7 +345,7 @@ impl Ui {
                     // (before the text selection: a drag scroll does not select)
                     self.drag_scroll_press(hit, x, y);
                     let active = hit.filter(|_| !self.drag_scrolling());
-                    self.set_state_chain(self.input.pressed, active, state::ACTIVE);
+                    self.set_state_chain(active, state::ACTIVE);
                     if let Some(a) = active {
                         // `--press-x` and `--press-y` for the nodes an `:active` rule styles
                         self.frame.press_point(&self.ctx, &self.input.scroll, a, x, y);
@@ -378,7 +384,7 @@ impl Ui {
                     self.edit_pointer_up();
                     self.input.split = None;
                     let pressed = self.input.pressed.take();
-                    self.set_state_chain(pressed, None, state::ACTIVE);
+                    self.set_state_chain(None, state::ACTIVE);
                     let start = self.input.press_pos.take();
                     // a drag scroll flings on and is not a click
                     let scrolled = self.drag_scroll_release(true);
@@ -628,21 +634,54 @@ impl Ui {
     }
 
     pub(crate) fn set_hovered(&mut self, hit: Option<NodeId>) {
-        if hit == self.input.hovered {
-            return;
+        if hit != self.input.hovered {
+            self.hover_to(hit);
         }
-        let (old, new) = (self.chain(self.input.hovered), self.chain(hit));
+    }
+
+    /// Give :hover to `hit` and the nodes above it, and take it from the
+    /// nodes that had it.
+    fn hover_to(&mut self, hit: Option<NodeId>) {
+        let new = self.chain(hit);
         // on-hover: leave for nodes the pointer left, enter for nodes it entered
         let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
-        for (nodes, other, event) in [(&old, &new, "leave"), (&new, &old, "enter")] {
+        for (nodes, other, event) in [(&self.input.hover_chain, &new, "leave"), (&new, &self.input.hover_chain, "enter")] {
             for &n in nodes.iter().filter(|n| !other.contains(n)) {
                 if let Some(name) = self.handler_of(n, atoms::ON_HOVER) {
                     self.input.pending.push(Action { name, event, node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
                 }
             }
         }
-        self.set_state_chain(self.input.hovered, hit, state::HOVER);
+        self.set_state_chain(hit, state::HOVER);
         self.input.hovered = hit;
+    }
+
+    /// The tree changed (a node was destroyed, taken out or moved): take
+    /// :hover and :active from nodes that are no longer at or above the
+    /// hovered or pressed node. When that node is gone, the nearest node
+    /// above it that is left takes its place until the pointer moves.
+    pub(crate) fn sync_pointer_states(&mut self) {
+        if !self.is_chain(&self.input.hover_chain) {
+            let hit = self.input.hover_chain.iter().copied().find(|&n| self.ctx.node(n).is_some());
+            self.hover_to(hit);
+        }
+        if !self.is_chain(&self.input.active_chain) {
+            let top = self.input.active_chain.iter().copied().find(|&n| self.ctx.node(n).is_some());
+            self.set_state_chain(top, state::ACTIVE);
+        }
+    }
+
+    /// Is `chain` still a node and the nodes above it, in order?
+    fn is_chain(&self, chain: &[NodeId]) -> bool {
+        let mut cur = chain.first().copied();
+        for &n in chain {
+            if cur != Some(n) {
+                return false;
+            }
+            let Some(node) = self.ctx.node(n) else { return false };
+            cur = node.parent;
+        }
+        cur.is_none()
     }
 
     /// Tell the UI which modifier keys are down. Key and press events do this
@@ -807,10 +846,13 @@ impl Ui {
         self.input.states.iter().find(|(_, s)| **s & rf_markup::state::TARGET != 0).map(|(n, _)| *n)
     }
 
-    /// Move a state bit from `old` and its ancestors to `new` and its ancestors
-    /// (like :hover and :active in CSS).
-    fn set_state_chain(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
-        let changed = self.update_bits(self.chain(old), self.chain(new), bit);
+    /// Move the :hover or :active bit from the nodes that have it to `new`
+    /// and its ancestors (as in CSS).
+    fn set_state_chain(&mut self, new: Option<NodeId>, bit: u32) {
+        let new = self.chain(new);
+        let kept = if bit == state::HOVER { &mut self.input.hover_chain } else { &mut self.input.active_chain };
+        let old = std::mem::replace(kept, new.clone());
+        let changed = self.update_bits(old, new, bit);
         self.restyle(&changed, bit);
     }
 
@@ -967,8 +1009,8 @@ impl Ui {
         self.edit_pointer_up();
         self.drag_scroll_release(false);
         self.input.split = None;
-        let pressed = self.input.pressed.take();
-        self.set_state_chain(pressed, None, state::ACTIVE);
+        self.input.pressed = None;
+        self.set_state_chain(None, state::ACTIVE);
         self.input.press_pos = None;
         if let Some((node, name)) = self.input.drag.take() {
             let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));

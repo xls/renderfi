@@ -24,7 +24,6 @@ fn peak(v: &[f32]) -> f32 {
 /// and the audio thread applies them in the wrong order: the OLD graph is
 /// the one that stays. Here the second track (the tone) is never heard.
 #[test]
-#[ignore = "bug: graph swaps change order when the command queue is full"]
 fn two_shape_changes_with_a_full_queue_keep_the_newest_graph() {
     let cfg = MixerConfig { sample_rate: 48_000, max_frames: 128, smoothing_ms: 0.0, queue: 16, ..MixerConfig::default() };
     let (mut m, mut p) = Mixer::new(cfg);
