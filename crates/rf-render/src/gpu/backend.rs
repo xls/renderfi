@@ -588,7 +588,7 @@ struct FlyingRead<B> {
     read: TargetRead,
     /// The read's rectangle, cut to the target: what is copied.
     rect: [u32; 4],
-    /// Gets the pixels: BGRA bytes, premultiplied, rows without gaps.
+    /// Gets the pixels: BGRA bytes, premultiplied.
     buffer: B,
     slot: usize,
     /// The frame was given to the GPU.
@@ -665,20 +665,21 @@ impl<B> TargetReads<B> {
     }
 
     /// The GPU finished the last frame of `slot`, and the slot starts a new
-    /// frame: its reads are done. `finish(buffer)` gives the bytes of a
-    /// buffer and takes the buffer back. A frame that was recorded but
-    /// never given to the GPU copied nothing: its reads wait again.
-    pub fn slot_free(&mut self, slot: usize, finish: impl FnMut(B, usize) -> Vec<u32>) {
+    /// frame: its reads are done. `finish(buffer, width, height)` gives the
+    /// pixels of a buffer and takes the buffer back. A frame that was
+    /// recorded but never given to the GPU copied nothing: its reads wait
+    /// again.
+    pub fn slot_free(&mut self, slot: usize, finish: impl FnMut(B, u32, u32) -> Vec<u32>) {
         self.finish_where(|f| f.slot == slot, finish);
     }
 
     /// Without waiting: `finished(slot)` says if the GPU finished the frame
     /// of `slot`. See `slot_free` for `finish`.
-    pub fn collect(&mut self, finished: impl Fn(usize) -> bool, finish: impl FnMut(B, usize) -> Vec<u32>) {
+    pub fn collect(&mut self, finished: impl Fn(usize) -> bool, finish: impl FnMut(B, u32, u32) -> Vec<u32>) {
         self.finish_where(|f| f.submitted && finished(f.slot), finish);
     }
 
-    fn finish_where(&mut self, pick: impl Fn(&FlyingRead<B>) -> bool, mut finish: impl FnMut(B, usize) -> Vec<u32>) {
+    fn finish_where(&mut self, pick: impl Fn(&FlyingRead<B>) -> bool, mut finish: impl FnMut(B, u32, u32) -> Vec<u32>) {
         let mut i = 0;
         while i < self.flying.len() {
             if !pick(&self.flying[i]) {
@@ -687,7 +688,7 @@ impl<B> TargetReads<B> {
             }
             // in the order of the requests
             let f = self.flying.remove(i);
-            let colors = finish(f.buffer, f.rect[2] as usize * f.rect[3] as usize);
+            let colors = finish(f.buffer, f.rect[2], f.rect[3]);
             if f.submitted {
                 self.done.push(TargetPixels { ticket: f.read.ticket, name: f.read.name, rect: f.rect, pixels: colors });
             } else {
@@ -781,7 +782,14 @@ impl<T> LayerTextures<T> {
     /// Make the textures match `wanted` (`Frame::layers`): `create(width,
     /// height)` for a slot that needs one, `destroy` for one that has the
     /// wrong size or is not needed any more. In a steady frame it does nothing.
-    pub fn sync<E>(&mut self, wanted: &[LayerTexture], mut create: impl FnMut(u32, u32) -> Result<T, E>, mut destroy: impl FnMut(T)) -> Result<(), E> {
+    /// `context` is given to both (the backend's device).
+    pub fn sync<C, E>(
+        &mut self,
+        context: &mut C,
+        wanted: &[LayerTexture],
+        mut create: impl FnMut(&mut C, u32, u32) -> Result<T, E>,
+        mut destroy: impl FnMut(&mut C, T),
+    ) -> Result<(), E> {
         if self.textures.len() < wanted.len() {
             self.textures.resize_with(wanted.len(), || None);
         }
@@ -791,10 +799,10 @@ impl<T> LayerTextures<T> {
                 continue;
             }
             if let Some((old, _)) = slot.take() {
-                destroy(old);
+                destroy(context, old);
             }
             if want.width > 0 {
-                *slot = Some((create(want.width, want.height)?, want));
+                *slot = Some((create(context, want.width, want.height)?, want));
             }
         }
         Ok(())
@@ -812,6 +820,17 @@ impl<T> LayerTextures<T> {
 
     pub fn get_mut(&mut self, slot: usize) -> Option<&mut T> {
         self.textures.get_mut(slot).and_then(|t| t.as_mut()).map(|t| &mut t.0)
+    }
+
+    /// The textures of two different slots: `from` to read, `to` to write
+    /// (a copy between them). `None` when one is missing or both are one.
+    pub fn pair(&mut self, from: usize, to: usize) -> Option<(&T, &mut T)> {
+        if from == to || from.max(to) >= self.textures.len() {
+            return None;
+        }
+        let (low, high) = self.textures.split_at_mut(from.max(to));
+        let (a, b) = (low[from.min(to)].as_mut()?, high[0].as_mut()?);
+        Some(if from < to { (&a.0, &mut b.0) } else { (&b.0, &mut a.0) })
     }
 
     /// Take every texture out, for the backend to free.
@@ -1520,7 +1539,7 @@ mod tests {
     fn target_reads_go_from_the_request_to_the_answer() {
         // a "buffer" is the bytes the GPU would write
         let mut reads: TargetReads<Vec<u8>> = TargetReads::default();
-        let finish = |buffer: Vec<u8>, pixels: usize| straight_pixels(&buffer[..pixels * 4]);
+        let finish = |buffer: Vec<u8>, width: u32, height: u32| straight_pixels(&buffer[..width as usize * height as usize * 4]);
         let (a, b, c) = (reads.request("ids", [1, 1, 2, 1]), reads.request("ids", [90, 60, 20, 20]), reads.request("gone", [0, 0, 1, 1]));
         assert!(a < b && b < c && reads.has_waiting());
         assert_eq!(reads.waiting_names().collect::<Vec<_>>(), ["ids", "ids", "gone"]);

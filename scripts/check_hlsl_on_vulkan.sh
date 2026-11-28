@@ -6,7 +6,8 @@
 #
 # glslang reads HLSL and writes SPIR-V. With --run the SPIR-V made from the
 # HLSL takes the place of the checked-in .spv files while the rf-vulkan
-# tests run: the hand translation must draw the same pictures as fatmap.
+# tests run: the HLSL (the UI shaders made by rf-shadergen, the 3D shaders
+# translated by hand) must draw the same pictures as fatmap.
 # The .spv files are put back afterwards. The define VULKAN_CHECK turns on
 # the few lines the HLSL needs for Vulkan (bindings, y down).
 #

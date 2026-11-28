@@ -966,19 +966,19 @@ impl Renderer {
     fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
         let target = match window.raw_handle() {
             #[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
-            pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
+            pf::RawHandle::Wayland { display, surface } => gpu.device_mut().create_wayland_target(display, surface),
             #[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
-            pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
+            pf::RawHandle::Xlib { display, window } => gpu.device_mut().create_xlib_target(display, window as _),
             #[cfg(windows)]
-            pf::RawHandle::Win32 { hwnd, .. } => gpu.create_hwnd_target(hwnd),
+            pf::RawHandle::Win32 { hwnd, .. } => gpu.device_mut().create_hwnd_target(hwnd),
             // SAFETY: the platform gives its live view, and windows are made
             // and drawn on the main thread.
             #[cfg(target_os = "macos")]
-            pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.create_view_target(ns_view) },
+            pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.device_mut().create_view_target(ns_view) },
             #[cfg(target_os = "ios")]
-            pf::RawHandle::UiKit { ui_view } => unsafe { gpu.create_view_target(ui_view) },
+            pf::RawHandle::UiKit { ui_view } => unsafe { gpu.device_mut().create_view_target(ui_view) },
             #[cfg(target_arch = "wasm32")]
-            pf::RawHandle::Web => gpu.create_canvas_target(),
+            pf::RawHandle::Web => gpu.device_mut().create_canvas_target(),
             _ => return Renderer::cpu(),
         };
         match target {
@@ -1332,36 +1332,17 @@ type ToolOverlay<'a> = (&'a renderfi::DisplayList, &'a mut rf_trace::Lane);
 /// Present the frame's list on the window's swapchain, with the
 /// profiler's viewer on top when it is open. `size` is the window size in
 /// device pixels. `before(width, height)` runs right before the frame goes
-/// to the window system, with the size of the swapchain image (see
+/// to the window system, with the size of the window image (see
 /// `pf::Window::will_present`); `wait`: the GPU finishes the frame first.
 ///
-/// Vulkan draws the viewer's list after the app's and times it on the lane
-/// "GPU tools", so it does not count as the app's GPU time.
-#[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
+/// The viewer's list is drawn after the app's, and timed on the lane "GPU
+/// tools" where the backend has GPU times, so it does not count as the
+/// app's GPU time.
 #[allow(clippy::too_many_arguments)]
 fn present_gpu(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, overlay: Option<ToolOverlay>, fonts: &renderfi::FontCollection, size: (u32, u32), scale: f32, clear: u32, wait: bool, before: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
-    let overlay = overlay.map(|(list, lane)| rf_vulkan::Overlay { list, lane });
-    let mut hook = rf_vulkan::PresentHook { wait, before: Some(before) };
+    let overlay = overlay.map(|(list, lane)| rf_render::Overlay { list, lane });
+    let mut hook = rf_render::gpu::PresentHook { wait, before: Some(before) };
     gpu.present_frame(target, list, overlay, fonts, size, scale, clear, &mut hook).map_err(|e| e.to_string())
-}
-
-/// [`present_gpu`] for Metal, Direct3D 12 and WebGPU: `before` runs before
-/// the present (only Wayland needs it at the commit itself, and `wait`).
-/// The viewer is drawn in one list: the app's is copied with the viewer's
-/// after it (on the profiler's lane), and the viewer's GPU time is not
-/// split from the app's yet.
-#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
-#[allow(clippy::too_many_arguments)]
-fn present_gpu(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, overlay: Option<ToolOverlay>, fonts: &renderfi::FontCollection, size: (u32, u32), scale: f32, clear: u32, wait: bool, before: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
-    let _ = wait;
-    let both = overlay.map(|(over, lane)| {
-        let _lane = lane.enter();
-        let mut both = list.clone();
-        both.list(std::sync::Arc::new(over.clone()), (0.0, 0.0));
-        both
-    });
-    before(size.0, size.1);
-    gpu.present(target, both.as_ref().unwrap_or(list), fonts, size.0, size.1, scale, clear).map_err(|e| e.to_string())
 }
 
 /// The platform's stripe layout as the UI wants it (`None`: gray text).
