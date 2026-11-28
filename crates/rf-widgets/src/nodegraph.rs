@@ -26,7 +26,7 @@
 //! `--graph-node`, `--graph-header`, `--graph-text`, `--graph-wire` and
 //! `--accent`, so themes apply.
 
-use renderfi::native::{AccessBuilder, Event, Handled, InspectBuilder, NativeWidget, Painter, PartPath, Rect, Size, WidgetCx, prop};
+use renderfi::native::{AccessBuilder, Event, Handled, InspectBuilder, NativeWidget, Painter, RegionPath, Rect, Size, WidgetCx, prop};
 use renderfi::{Atom, Error, Key, Kind, NodeId, Path, PathVerb, PointerButton, TypeId, Ui, Value};
 use std::sync::Arc;
 
@@ -857,7 +857,7 @@ impl NativeWidget for NodeGraph {
 
     /// A tool moves a node (`x`, `y`) as a drag by the user does: the
     /// same `graph.move` action follows. Nothing else can change.
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         let (Some(id), "node", "x" | "y") = (part.id("node"), part.kind(), name) else { return Err(format!("the node graph does not change '{name}' of '{part}'")) };
         let i = self.graph.nodes.iter().position(|n| n.id == id).ok_or_else(|| format!("no node '{id}'"))?;
         let v = value.as_f32().filter(|v| v.is_finite()).ok_or_else(|| format!("{name}: give a number"))?;
@@ -900,9 +900,8 @@ fn port_access(i: usize, k: usize, output: bool) -> u64 {
     (node_access(i) << 16) | ((output as u64) << 15) | (k as u64 + 1)
 }
 
-/// Register the `node-graph` type. Call once per `Ui`, before loading
-/// markup that uses it.
-pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
+/// Register the `node-graph` type. [`crate::install`] calls it.
+pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
     let props = vec![
         prop("src", Kind::String, ""),
         prop("zoom", Kind::Float, 1.0),
@@ -952,7 +951,7 @@ pub fn sample(count: usize) -> Graph {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use renderfi::{Input, Modifiers, Part};
+    use renderfi::{Input, Modifiers, Region};
 
     const PAGE: &str = "<box style=\"padding: 20\"><node-graph id=\"g\" style=\"width: 600; height: 400\" \
         src=\"node noise 'Noise' 40 40 in: scale out: value; node mix 'Mix' 260 60 in: a b out: color; wire noise.value mix.a\"/></box>";
@@ -1074,41 +1073,41 @@ mod tests {
         }
         assert_eq!(ui.native_stats(g).unwrap().inspects, 0);
 
-        let parts = ui.parts(g).unwrap();
+        let parts = ui.regions(g).unwrap();
         assert_eq!(parts.iter().map(|p| p.key()).collect::<Vec<_>>(), ["wire:mix.a", "node:noise", "node:mix"]);
         let view = ui.layout(g).unwrap().rect;
-        Part::walk(&parts, "", &mut |path, p| {
+        Region::walk(&parts, "", &mut |path, p| {
             let r = p.rect;
             assert!(r.width > 0.0 && r.height > 0.0, "{path}: {r:?}");
             assert!(r.x >= view.x && r.y >= view.y && r.x + r.width <= view.x + view.width && r.y + r.height <= view.y + view.height, "{path}: {r:?} in {view:?}");
         });
         // the content box starts at (20, 20); "Noise" is at (40, 40), 150 wide, one row of ports
-        let noise = Part::find(&parts, "node:noise").unwrap();
+        let noise = Region::find(&parts, "node:noise").unwrap();
         assert_eq!((noise.rect, noise.label.as_str()), (Rect::new(60.0, 60.0, 150.0, 24.0 + 20.0 + 8.0), "Noise"));
-        let ports: Vec<String> = Part::find(&parts, "node:mix").unwrap().children.iter().map(|p| p.key()).collect();
+        let ports: Vec<String> = Region::find(&parts, "node:mix").unwrap().children.iter().map(|p| p.key()).collect();
         assert_eq!(ports, ["port:in.a", "port:in.b", "port:out.color"]);
-        let out = Part::find(&parts, "node:noise/port:out.value").unwrap();
+        let out = Region::find(&parts, "node:noise/port:out.value").unwrap();
         assert_eq!((out.prop("direction").unwrap().value.clone(), out.prop("wires").unwrap().value.clone()), (Value::from("out"), Value::from("mix.a")));
-        let wire = Part::find(&parts, "wire:mix.a").unwrap();
+        let wire = Region::find(&parts, "wire:mix.a").unwrap();
         assert_eq!(wire.prop("from").unwrap().value, Value::from("noise.value"));
         // a point finds the part: the port dot sticks out of its node
-        assert_eq!(ui.part_at(g, 210.0, 96.0).as_deref(), Some("node:noise/port:out.value"));
-        assert_eq!(ui.part_at(g, 100.0, 70.0).as_deref(), Some("node:noise"));
+        assert_eq!(ui.region_at(g, 210.0, 96.0).as_deref(), Some("node:noise/port:out.value"));
+        assert_eq!(ui.region_at(g, 100.0, 70.0).as_deref(), Some("node:noise"));
 
         // a tool moves a node as a drag does: the same action
         ui.take_actions();
-        ui.set_part_property(g, "node:noise", "x", Value::Float(100.0)).unwrap();
+        ui.set_region_property(g, "node:noise", "x", Value::Float(100.0)).unwrap();
         assert_eq!(graph(&mut ui, g).unwrap().nodes[0].x, 100.0);
         assert_eq!(emitted(&ui.take_actions()), ["graph.move noise 100 40"]);
-        assert!(ui.set_part_property(g, "node:noise", "title", Value::from("Other")).is_err(), "no way to rename");
+        assert!(ui.set_region_property(g, "node:noise", "title", Value::from("Other")).is_err(), "no way to rename");
 
         // hover and selection show as states
         ui.input(Input::PointerMove { x: 300.0, y: 90.0 });
         ui.input(Input::PointerDown { x: 300.0, y: 90.0, button: PointerButton::Primary, mods: Modifiers::default() });
         ui.input(Input::PointerUp { x: 300.0, y: 90.0, button: PointerButton::Primary });
-        let parts = ui.parts(g).unwrap();
-        let mix = Part::find(&parts, "node:mix").unwrap();
+        let parts = ui.regions(g).unwrap();
+        let mix = Region::find(&parts, "node:mix").unwrap();
         assert!(mix.state.selected && mix.state.hover, "{:?}", mix.state);
-        assert!(!Part::find(&parts, "node:noise").unwrap().state.selected);
+        assert!(!Region::find(&parts, "node:noise").unwrap().state.selected);
     }
 }

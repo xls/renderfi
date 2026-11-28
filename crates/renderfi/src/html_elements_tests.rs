@@ -421,3 +421,27 @@ fn global_attributes() {
     assert!(w.iter().any(|w| w.contains("'foo'")), "{w:?}");
     assert!(!w.iter().any(|w| w.contains("loading")), "{w:?}");
 }
+
+/// The `aria-*` attributes work in plain markup too, not only with the
+/// HTML preset: `aria-label` names the node as `label` does.
+#[test]
+fn aria_attributes_work_without_the_html_preset() {
+    let mut ui = Ui::new();
+    let root = ui
+        .load_markup(
+            r#"<box>
+  <box id="save" role="button" aria-label="Save"/>
+  <box id="same" role="button" label="Save"/>
+  <box id="gone" aria-hidden="true"><text>Hidden words</text></box>
+</box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let save = ui.find("save").unwrap();
+    assert_eq!(ui.accessible_name(save), "Save");
+    assert_eq!(ui.accessible_name(save), ui.accessible_name(ui.find("same").unwrap()));
+    // the attribute is kept as written too, for `[aria-label]` rules
+    assert_eq!(ui.get(save, "aria-label").unwrap(), Value::from("Save"));
+    assert!(!ui.dump_accessibility().contains("Hidden words"));
+}

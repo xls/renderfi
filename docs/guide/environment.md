@@ -1,0 +1,145 @@
+# Environment variables
+
+renderfi reads some environment variables whose names start with `RF_`. A variable changes a default, so that you can try something with no code change: another renderer, a log, the developer tools.
+
+This page lists every variable. The list is made from one table in the code (`rf_util::env::VARS`), and a test fails when the page and the table differ.
+
+## The rules
+
+- **The API wins.** Each variable mirrors an API (the "API" column). A value that the app sets through the API is used, and the variable is only the default. Variables with no setting of their own have `rf_util::env::set`, which gives a variable a value for this process only.
+- **One parser.** Every variable is read by `rf_util::env`, so the same words work everywhere.
+  - A flag is on with `1`, `true`, `yes` or `on`. It is off with `0`, `false`, `no`, `off`, or an empty value. Letter case does not count.
+  - A number is a number: `RF_MAX_FPS=30`.
+  - A list has commas (or spaces) between its words: `RF_INSPECT=window,tcp`.
+  - A choice is one word of a set: `RF_RENDERER=cpu`.
+- **A wrong value is reported.** A value that does not fit gives one line on stderr. The line names the variable, the value and what is allowed. The variable then counts as not set.
+- **`AppOptions::default()` reads nothing.** In Rust, `rf_app::AppOptions::default()` is the same in every environment. `AppOptions::from_env()` reads `RF_RENDER_THREAD` and `RF_PRESENT_MODE`. `AppWindow::open` uses `from_env`, so the variables work in an app that sets no options.
+- **Many variables are read once**, at the first use. Set them before the app starts (or call `rf_util::env::set` first thing in `main`).
+- **The prefix `RF_` belongs to the library.** The example apps use their own prefix for their own settings: `VTERM_FONT`, `SHOWCASE_DEMO`, `NODEGRAPH_NODES`, `MODELER_LAYOUT`.
+
+```rust
+// from: crates/renderfi/examples/guide_trouble.rs#env-api
+    // the API twin of a variable with no setting of its own
+    rf_util::env::set("RF_MAX_FPS", Some("30"));
+    assert_eq!(rf_util::env::number::<u32>("RF_MAX_FPS"), Some(30));
+    rf_util::env::set("RF_MAX_FPS", None);
+
+    // an app reads its own variables with the same parser
+    let verbose: bool = rf_util::env::on("MYAPP_VERBOSE");
+    let size: Option<f32> = rf_util::env::number("MYAPP_FONT_SIZE");
+```
+
+## The variables
+
+<!-- the tables below are made from rf_util::env::VARS; RF_GUIDE_SYNC=1 cargo test -p rf-util writes them new -->
+
+### The library
+
+| Variable | Values | Default | API | What it does |
+|---|---|---|---|---|
+| `RF_ACCESSIBILITY` | `1` or `0` | on when a screen reader asks | `rf_access::Options::force` | `0` keeps the bridge to screen readers off. `1` starts it at once, also when no screen reader runs. |
+| `RF_ASSETS_DIR` | a path | not set | `Ui::set_assets` | A folder that asset files come from first, with hot reload. The shipped assets come after it. For editing an app's files while it runs. |
+| `RF_COLOR_SCHEME` | `dark`, `light` | the system's | `Ui::set_preferred_color_scheme` | The color scheme, whatever the system says: `@media (prefers-color-scheme)` follows it, and so do the example apps' skins. |
+| `RF_CPU_CACHE_MB` | a number | 96 | `rf_util::env::set` | The most megabytes of clip masks that the CPU renderer keeps from one frame for the next. |
+| `RF_CPU_THREADS` | a number | one per CPU core | `Renderer::with_options` (`cpu_threads`) | The threads of the CPU renderer when the app asks for the default. `1` renders on the calling thread. |
+| `RF_FRAME_CLOCK` | `timer`, `early`, `off` | the display's frame events | `rf_util::env::set` | `timer`: a timer at the refresh rate in place of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing. |
+| `RF_MAX_FPS` | a number | the display's rate | `rf_util::env::set` | The most frames per second the frame clock asks for (1 to 1000). |
+| `RF_MODE` | `release`, `debug`, `editor` | debug in a debug build, else release | `Ui::set_mode` | The mode the UI starts in. Debug mode turns the developer tools on. |
+| `RF_PLATFORM` | `auto`, `headless`, `wayland`, `x11`, `macos`, `windows`, `ios`, `web` | auto | `Platform::headless`, `rf_app::run_on` | The window system to use. `headless` opens no window: for tests and servers. |
+| `RF_PRESENT_MODE` | `low-latency`, `vsync`, `immediate` | low-latency | `AppOptions::present_mode` | How frames go to the display. |
+| `RF_RENDERER` | `vulkan`, `metal`, `d3d12`, `webgpu`, `cpu` | the best one that works | `Renderer::cpu`, `Renderer::new` | The renderer of a window. `cpu` needs no GPU. |
+| `RF_RENDER_THREAD` | `1` or `0` | 0 | `AppOptions::render_thread` | Record and present on a render thread. |
+| `RF_SCALE` | a number | the screen's | `Ui::update` with the scale of your choice | The scale factor of windows on X11 (1, 1.5, 2). |
+| `RF_SCROLLBAR_JUMP` | `1` or `0` | the system's | `Platform::inject_appearance` | A click on a scroll bar track jumps to that place (`1`) or pages (`0`). |
+| `RF_SMOOTH_WHEEL` | `1` or `0` | 1 | `Ui::set_scroll_config` (`smooth_wheel`) | `0`: a wheel notch jumps to its place at once. `1`: the view glides there. |
+| `RF_SUBPIXEL` | `unknown`, `none`, `rgb`, `bgr`, `vrgb`, `vbgr` | the screen's | `Ui::set_subpixel_order` | The order of the color stripes of the screen, for LCD text. `none` gives gray text. |
+
+### Developer tools and logs
+
+| Variable | Values | Default | API | What it does |
+|---|---|---|---|---|
+| `RF_AUDIO_LOG` | `1` or `0` | 0 | `rf_util::env::set` | rf-audio prints what its devices and streams do. |
+| `RF_INSPECT` | a list of `0`, `1`, `tcp`, `open`, `window`, `panel`, `no-panel` | on in debug and editor mode | `rf_app::tools::Tools`, `rf_inspector::Options` | The inspector and the inspection protocol. `0`: both off. `1`: both on, also in a release build that allows it. `tcp`: the protocol listens on TCP, not on a Unix socket. `open`: the panel is open at the start. `window` or `panel`: open, in its own window or in a panel of the app. `no-panel`: the protocol without the panel. |
+| `RF_INSPECT_DIR` | a path | `$XDG_RUNTIME_DIR/renderfi-inspect` | `rf_inspect::ServerOptions::dir` | The folder where apps that can be inspected write their endpoint files. |
+| `RF_MEMORY_LOG` | a number | off | `Ui::set_memory_log` | Print the memory use every so many seconds (`1` means every 5 seconds). |
+| `RF_PAINT_FLAT` | `1` or `0` | 0 | `rf_util::env::set` | Build every display list in one piece, with no kept pieces. It tells whether a wrong picture comes from a kept piece. |
+| `RF_PLATFORM_LOG` | `1` or `0` | 0 | `rf_util::env::set` | rf-platform prints what the window system says. |
+| `RF_PROFILE` | `0`, `1`, `open`, `window`, `panel` | 0 | `rf_profiler::Options::background` | The profiler records from the start. `open`, `window` and `panel` also show it. |
+| `RF_RENDER_LOG` | `1` or `0` | 0 | `rf_util::env::set` | The renderers print what they choose: the device, the swapchain, the present mode. |
+| `RF_SHOW_DAMAGE` | `1` or `0` | 0 | `rf_util::env::set` | The CPU renderer tints what it drew again in each frame. |
+| `RF_SHOW_FPS` | `1` or `0` | 0 | `rf_util::env::set` | Print the frames per second of each window once a second. |
+| `RF_STARTUP_TRACE` | `1` or `0` | 0 | `rf_trace::startup` | Print where the time from the start of `main` to the first frame went. |
+| `RF_TOOLS` | `1` or `0` | on with `RF_MODE=debug` or `editor` | `rf_app::tools::install` | `1` puts the developer tools into every app window with no code. `0` keeps them out. |
+| `RF_TRACE_CLOCK` | `tsc`, `instant` | tsc where the CPU has a steady one | `rf_util::env::set` | The clock of trace records. `instant` uses the system clock. |
+
+### Platforms and renderers
+
+| Variable | Values | Default | API | What it does |
+|---|---|---|---|---|
+| `RF_D3D12_DEBUG` | `1` or `0` | 0 | `D3d12Options::debug` | Direct3D 12: turn the debug layer on. |
+| `RF_D3D12_SHADER_CACHE` | `1` or `0` | 1 | `rf_util::env::set` | Direct3D 12: `0` does not keep compiled shaders on disk. |
+| `RF_D3D12_WARP` | `1` or `0` | 0 | `rf_util::env::set` | Direct3D 12: use the software device (WARP). |
+| `RF_METAL_FAST_MATH` | `1` or `0` | 1 | `rf_util::env::set` | Metal: `0` compiles the shaders without fast math. |
+| `RF_VULKAN_ALL_DRIVERS` | `1` or `0` | 0 | `rf_util::env::set` | Vulkan: load every installed driver, also the ones for GPUs that are not in the machine. |
+| `RF_VULKAN_VALIDATION` | `1` or `0` | 0 | `VulkanOptions::validation` | Vulkan: turn the validation layers on. |
+| `RF_WIN32_FIBERS` | `1` or `0` | 1 | `rf_util::env::set` | Windows: `0` runs the message loop on the app's stack. The app then does not draw during a resize. |
+
+### The example apps
+
+| Variable | Values | Default | API | What it does |
+|---|---|---|---|---|
+| `RF_SKIN` | `default`, `harbor`, `mono`, `slate`, `platform` | default | `rf_widgets::skin::set` | The showcase and the skins app: the widget skin. |
+| `RF_SKIN_FILE` | a path | not set | `rf_widgets::skin::set_file` | The skins app: a skin from a CSS file. The file loads again when it changes. |
+| `RF_SYSTEM_FONTS` | `1` or `0` | 1 in the showcase, 0 in the skins app | `Ui::enable_system_fonts` | The showcase and the skins app: use the fonts of the system too (color emoji, other scripts). |
+| `RF_VERBOSE` | `1` or `0` | 0 | none | The modeler, the node graph and the terminal print what they do (the renderer, frame times). |
+
+### Tests, benchmarks and examples
+
+| Variable | Values | Default | API | What it does |
+|---|---|---|---|---|
+| `RF_AUTOCLOSE_MS` | a number | not set | `rf_app::auto_close` | Close the app after this many milliseconds. For checking a window with no person there. `rf_app::run` and `rfRun` read it. |
+| `RF_BENCH_FULL` | `1` or `0` | 0 | none | The CPU benchmark runs every scene at every size. |
+| `RF_BLESS` | `1` or `0` | 0 | none | Tests write their golden files new and do not compare. Look at the difference before you commit. |
+| `RF_CASES` | a number | set by each test | none | How many random cases the random tests run. |
+| `RF_DUMP` | `1` or `0` | 0 | none | The modeler example of renderfi prints its node tree. |
+| `RF_FUZZ_DUMP` | `1` or `0` | 0 | none | The document fuzz test of renderfi prints the document of each case. |
+| `RF_GPU_KEEP` | `1` or `0` | 0 | none | The GPU tests keep their pictures, also when they pass. |
+| `RF_GUIDE_SYNC` | `1` or `0` | 0 | none | The guide tests write the code blocks of the guide pages new from the examples (and this page's tables from the variable table). |
+| `RF_INTERACT_ALLOCS` | `1` or `0` | 0 | none | The interaction benchmark of renderfi prints the allocations per frame of each part of the frame. |
+| `RF_INTERACT_COUNT` | a number | 2000 | none | The interaction benchmark of renderfi: how many items its long list has. |
+| `RF_INTERACT_FRAMES` | a number | 120 | none | The interaction benchmark of renderfi: how many frames each case runs. |
+| `RF_INTERACT_PLAIN` | `1` or `0` | 0 | none | The interaction benchmark of renderfi uses only core nodes: no select and no slider. |
+| `RF_INTERACT_ZONES` | `1` or `0` | 0 | none | The interaction benchmark of renderfi prints the trace zones of a frame. |
+| `RF_KNOWN` | `1` or `0` | 0 | none | The random UI test of renderfi also uses the values of bugs it found before. |
+| `RF_LATENCY_MS` | a number | 3000 | none | The latency benchmark of rf-app: how long it runs. |
+| `RF_LATENCY_SCENE` | text | anim | none | The latency benchmark of rf-app: the scene. |
+| `RF_LOAD_NODES` | a number | 2000 | none | The load benchmark of renderfi: how many nodes. |
+| `RF_LOAD_REPS` | a number | 9 | none | The load benchmark of renderfi: how many runs. |
+| `RF_LOAD_TRACE` | `1` or `0` | 0 | none | The load benchmark of renderfi and the thumbnails example record a trace. |
+| `RF_ONLY` | a number | not set | none | The random UI test of renderfi runs only the case with this number. |
+| `RF_POINTER_LOCK` | `1` or `0` | 0 | none | The window example of rf-platform locks the pointer. |
+| `RF_RECORD` | a path | not set | `rf_testkit::Recorder` | rf-testkit writes the steps of a test to this file. |
+| `RF_SECONDS` | a number | 900 | none | The random UI test of renderfi stops after this many seconds. |
+| `RF_SEED` | a number | set by each test | none | The seed of the random tests. A failing test prints the seed to run again. |
+| `RF_TREE_PNG` | `1` or `0` | 0 | none | The tree picture tests of rf-widgets write their pictures as PNG files. |
+
+### The build
+
+| Variable | Values | Default | API | What it does |
+|---|---|---|---|---|
+| `RF_BUILD_VERBOSE` | `1` or `0` | 0 | none | The build script of fatmap-sys prints the compiler commands. |
+| `RF_CHECK_ONLY` | `1` or `0` | 0 | none | The build script of fatmap-sys compiles no C++ (for `cargo check` and clippy on machines with no C++ compiler). |
+
+<!-- end of the tables -->
+
+## Variables of the scripts
+
+The shell scripts in `scripts/` read a few variables of their own. They are not read by the library:
+
+| Variable | Read by | What it does |
+|---|---|---|
+| `RF_TOOLCHAIN_BIN` | `check-apple.sh`, `check_windows.sh`, `web_env.sh` | The `bin` folder of the Rust toolchain that has the targets of the other systems. |
+| `RF_WINDOWS_TARGET` | `check_windows.sh` | The Windows target to check. |
+| `RF_WEB_NAME`, `RF_WEB_PROFILE` | `build_web.sh` | The folder name and the Cargo profile of a web build. |
+| `RF_NATIVE_CARGO` | `test_web.sh` | The cargo that builds the native tools of the web tests. |
+| `RF_AS_WORK` | the AngelScript example host | The work folder of its test run. |

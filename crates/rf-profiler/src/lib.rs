@@ -234,14 +234,14 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        let env = std::env::var("RF_PROFILE").unwrap_or_default();
+        let env = rf_util::env::choice("RF_PROFILE").unwrap_or_default();
         Options {
             hotkey: Some(Hotkey::ctrl_shift('p')),
             keep_seconds: 10.0,
-            background: matches!(&*env, "1" | "open" | "window" | "panel"),
+            background: matches!(env, "1" | "open" | "window" | "panel"),
             path: "capture.rftrace".into(),
-            open_at_start: matches!(&*env, "open" | "window" | "panel"),
-            mode: Mode::from_env_value(&env),
+            open_at_start: matches!(env, "open" | "window" | "panel"),
+            mode: Mode::from_env_value(env),
             modal: false,
             ask_for_files: false,
         }
@@ -899,7 +899,7 @@ impl View {
             return Ok(n);
         }
         if rf_widgets::tree::type_id(ui, "time-ruler").is_err() {
-            rf_widgets::register(ui)?;
+            rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled())?;
         }
         if rf_widgets::tree::type_id(ui, widgets::BARS).is_err() {
             widgets::register(ui, &self.shared)?;

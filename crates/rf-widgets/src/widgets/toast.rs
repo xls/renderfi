@@ -94,7 +94,7 @@ impl Widgets {
     /// Show a toast with `text`. It closes after `timeout` seconds (0:
     /// it stays until dismissed). Returns its node.
     pub fn toast(&mut self, ui: &mut Ui, text: &str, kind: ToastKind, timeout: f64) -> Result<NodeId, Error> {
-        let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
+        let (root, _) = root_rect(ui).ok_or(Error::NO_NODE)?;
         let stack = match self.toasts.stack.filter(|&s| ui.context().node(s).is_some()) {
             Some(s) => s,
             None => ui.add(Some(root), "toast-stack", "")?,
@@ -125,7 +125,7 @@ impl Widgets {
     /// Give a toast a button with `label` that sends the action `name`
     /// (event "click") and dismisses the toast.
     pub fn toast_action(&mut self, ui: &mut Ui, toast: NodeId, label: &str, name: &str) -> Result<(), Error> {
-        let t = self.toasts.list.iter_mut().find(|t| t.node == toast).ok_or(Error::InvalidHandle)?;
+        let t = self.toasts.list.iter_mut().find(|t| t.node == toast).ok_or(Error::NO_NODE)?;
         t.action = Some(name.into());
         let b = ui.add(None, "toast-action", "")?;
         ui.set(b, atoms::TEXT, label)?;

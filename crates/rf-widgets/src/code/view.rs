@@ -1817,10 +1817,10 @@ impl NativeWidget for CodeEditor {
     }
 
     fn inspect(&self, cx: &WidgetCx, b: &mut renderfi::InspectBuilder) {
-        self.parts(cx, b);
+        self.regions(cx, b);
     }
 
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &renderfi::PartPath, name: &str, value: &renderfi::Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &renderfi::RegionPath, name: &str, value: &renderfi::Value) -> Result<(), String> {
         self.now = cx.time();
         self.set_part_value(cx, part, name, value)
     }

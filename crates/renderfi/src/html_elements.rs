@@ -135,7 +135,7 @@ impl Ui {
         let have = |ty: &str| self.ctx.registry().find(self.ctx.intern(ty)).is_some();
         let widget = |what: &str, ty: &'static str| match have(ty) {
             true => Ok(Some(ty)),
-            false => Err(format!("{what} is the '{ty}' widget of rf-widgets: register the widgets before the markup is loaded (rf_widgets::register(&mut ui) in Rust)")),
+            false => Err(format!("{what} is the '{ty}' widget of rf-widgets: install the widgets before the markup is loaded (Widgets::install(&mut ui, &WidgetsInfo::default()) in Rust, rfEnableWidgets in C)")),
         };
         let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
         match tag {
@@ -171,13 +171,16 @@ impl Ui {
     }
 
     /// An attribute HTML writes differently: `Some` when it was handled here.
+    /// The `aria-*` attributes are handled in every markup, the others only
+    /// with the HTML preset.
     pub(crate) fn html_attr(&mut self, node: NodeId, tag: &str, a: &Attr) -> Option<Result<(), String>> {
-        if !self.html_preset() {
+        let name = a.name.as_str();
+        let html = self.html_preset();
+        if !html && !name.starts_with("aria-") {
             return None;
         }
-        let name = a.name.as_str();
         // (the option's select takes it when its children are made: `html_built`)
-        if (tag, name) == ("option", "selected") {
+        if html && (tag, name) == ("option", "selected") {
             return Some(Ok(()));
         }
         let set = |ui: &mut Ui, prop: &str, v: Value| Some(ui.ctx.set(node, prop, v).map_err(|e| e.to_string()));
@@ -214,6 +217,9 @@ impl Ui {
                 _ => Ok(()),
             };
             return Some(Ok(()));
+        }
+        if !html {
+            return None;
         }
         let v = match &a.value {
             AttrValue::String(s) => s.clone(),

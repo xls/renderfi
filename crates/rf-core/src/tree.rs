@@ -209,12 +209,12 @@ impl Tree {
     /// template of component `host` (null: none).
     pub fn insert_with(&mut self, id: NodeId, ty: TypeId, props: Vec<(Atom, Value)>, host: NodeId) -> Result<(), Error> {
         debug_assert!(props.windows(2).all(|w| w[0].0 < w[1].0), "props must be sorted by atom");
-        let i = id.index().ok_or(Error::InvalidHandle)?;
+        let i = id.index().ok_or(Error::InvalidHandle { node: id })?;
         if self.slots.len() <= i {
             self.slots.resize_with(i + 1, || None);
         }
         if self.slots[i].is_some() {
-            return Err(Error::InvalidHandle);
+            return Err(Error::InvalidHandle { node: id });
         }
         self.slots[i] = Some(Node {
             id,
@@ -234,7 +234,7 @@ impl Tree {
     /// Detach `id` and remove it with its subtree. Returns the removed ids.
     pub fn remove_subtree(&mut self, id: NodeId) -> Result<Vec<NodeId>, Error> {
         if !self.contains(id) {
-            return Err(Error::InvalidHandle);
+            return Err(Error::InvalidHandle { node: id });
         }
         self.detach(id)?;
         let mut removed = Vec::new();
@@ -265,7 +265,7 @@ impl Tree {
     }
 
     pub fn detach(&mut self, id: NodeId) -> Result<(), Error> {
-        let parent = self.get(id).ok_or(Error::InvalidHandle)?.parent;
+        let parent = self.get(id).ok_or(Error::InvalidHandle { node: id })?.parent;
         if let Some(p) = parent {
             if let Some(pn) = self.get_mut(p) {
                 pn.children.retain(|&c| c != id);
@@ -285,11 +285,14 @@ impl Tree {
     /// Move `child` to position `index` among `parent`'s children (clamped:
     /// a large index appends). Index counts the children without `child`.
     pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) -> Result<(), Error> {
-        if !self.contains(parent) || !self.contains(child) {
-            return Err(Error::InvalidHandle);
+        if !self.contains(parent) {
+            return Err(Error::InvalidHandle { node: parent });
+        }
+        if !self.contains(child) {
+            return Err(Error::InvalidHandle { node: child });
         }
         if self.is_ancestor(child, parent) {
-            return Err(Error::Cycle);
+            return Err(Error::Cycle { node: child, parent });
         }
         self.detach(child)?;
         self.get_mut(child).unwrap().parent = Some(parent);

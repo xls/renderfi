@@ -122,8 +122,7 @@ fn report_list(name: &str, values: &[f64]) {
 pub fn make_ui<S: Scenario>(s: &S) -> (Ui, Option<Widgets>) {
     let mut ui = Ui::new();
     if S::WIDGETS {
-        rf_widgets::register(&mut ui).expect("widget types");
-        ui.set_stylesheet("widgets", rf_widgets::STYLE).expect("widget look");
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).expect("widget types");
     }
     ui.set_stylesheet("theme", THEME).expect("theme");
     let root = ui.load_markup(&s.markup()).unwrap_or_else(|problems| {

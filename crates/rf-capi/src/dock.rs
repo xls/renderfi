@@ -97,7 +97,7 @@ pub unsafe extern "C" fn rfDockAttach(context: RfContext, dock: RfNode) -> RfRes
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDockSaveLayout(context: RfContext, dock: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
     if pText.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
+        return crate::null_arg("pText or pLength");
     }
     unsafe {
         with_dock(context, dock, |ui, d, saved| {
@@ -111,7 +111,7 @@ pub unsafe extern "C" fn rfDockSaveLayout(context: RfContext, dock: RfNode, pTex
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDockRestoreLayout(context: RfContext, dock: RfNode, text: *const c_char, textLength: usize) -> RfResult {
-    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return crate::bad_text("text") };
     unsafe {
         with_dock(context, dock, |ui, d, _| match d.restore(ui, text) {
             Ok(()) => RF_SUCCESS,

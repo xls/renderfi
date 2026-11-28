@@ -10,6 +10,7 @@ publish = false
 rf-bundle = { path = "../../crates/rf-bundle" }
 
 [dependencies]
+rf-util = { path = "../../crates/rf-util" }
 renderfi = { path = "../../crates/renderfi" }
 rf-widgets = { path = "../../crates/rf-widgets" }
 rf-app = { path = "../../crates/rf-app" }

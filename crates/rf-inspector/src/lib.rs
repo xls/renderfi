@@ -79,7 +79,7 @@
 //! its nodes are not in the app's tree, and its work is recorded on the
 //! trace lane "inspector" of kind `LaneKind::Tool`, so the profiler's
 //! numbers for the app stay the app's. It is on only in debug and editor
-//! mode (or with `RF_INSPECT` / `RF_INSPECTOR`); off, an event costs one
+//! mode (or with `RF_INSPECT`); off, an event costs one
 //! branch and a frame costs one branch.
 
 mod link;
@@ -118,8 +118,8 @@ const THEME_VARS: [&str; 11] = ["--panel", "--header", "--line", "--fg", "--mute
 #[derive(Clone, Debug)]
 pub struct Options {
     /// The inspector works at all. Default: in debug and editor mode
-    /// (`Ui::is_debug`), or when the environment variable `RF_INSPECT` or
-    /// `RF_INSPECTOR` is set (and is not `0`).
+    /// (`Ui::is_debug`), or when the environment variable `RF_INSPECT` is
+    /// set (and is not `0` or `no-panel`).
     pub enabled: bool,
     /// Starts picking (and opens the inspector). Default: Ctrl+Shift+C.
     pub pick_hotkey: Option<Hotkey>,
@@ -131,26 +131,66 @@ pub struct Options {
     /// when the app starts in editor mode (`RF_MODE=editor`).
     pub edit_at_start: bool,
     /// Open at the first [`Inspector::frame`]. Default: when
-    /// `RF_INSPECTOR` is `open`, `window` or `panel`.
+    /// `RF_INSPECT` has `open`, `window` or `panel`.
     pub open_at_start: bool,
-    /// Where it opens first. Default: from `RF_INSPECTOR` (`window`,
+    /// Where it opens first. Default: from `RF_INSPECT` (`window`,
     /// `panel`), else over the app.
     pub mode: Mode,
+}
+
+/// What the environment variable `RF_INSPECT` asks for. Its value is a
+/// list of words: `0`, `1`, `tcp`, `open`, `window`, `panel`, `no-panel`
+/// (see docs/guide/environment.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InspectEnv {
+    /// `0`: no inspector and no protocol, also in debug mode.
+    pub off: bool,
+    /// The variable is set to something other than `0`: the tools are
+    /// wanted, also outside debug mode.
+    pub asked: bool,
+    /// `tcp`: the protocol listens on TCP.
+    pub tcp: bool,
+    /// `no-panel`: the protocol only.
+    pub no_panel: bool,
+    /// `open`, `window` or `panel`: the panel is open at the start.
+    pub open: bool,
+    /// Where the panel opens (`window`, `panel`; else over the app).
+    pub mode: Mode,
+}
+
+impl InspectEnv {
+    pub fn read() -> InspectEnv {
+        let words = rf_util::env::list("RF_INSPECT");
+        let has = |w: &str| words.iter().any(|x| x == w);
+        let off = has("0");
+        let mode = if has("window") {
+            Mode::Window
+        } else if has("panel") {
+            Mode::Panel
+        } else {
+            Mode::Overlay
+        };
+        InspectEnv { off, asked: !off && !words.is_empty(), tcp: has("tcp"), no_panel: has("no-panel"), open: has("open") || mode != Mode::Overlay, mode }
+    }
+
+    /// May the inspector panel be there at all?
+    pub fn panel(&self) -> bool {
+        !self.off && !self.no_panel
+    }
 }
 
 impl Options {
     /// The defaults for an app's UI (its mode and the environment).
     pub fn for_ui(ui: &Ui) -> Options {
-        let env = std::env::var("RF_INSPECTOR").unwrap_or_default();
-        let asked = |name: &str| std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0");
+        let env = InspectEnv::read();
         Options {
-            enabled: env != "0" && (ui.is_debug() || asked("RF_INSPECT") || asked("RF_INSPECTOR")),
+            enabled: env.panel() && (ui.is_debug() || env.asked),
             pick_hotkey: Some(Hotkey::ctrl_shift('c')),
             hotkey: Some(Hotkey::ctrl_shift('i')),
             edit_hotkey: Some(Hotkey::ctrl_shift('e')),
-            edit_at_start: ui.is_editor() && env != "0",
-            open_at_start: matches!(&*env, "open" | "window" | "panel"),
-            mode: Mode::from_env_value(&env),
+            edit_at_start: ui.is_editor() && env.panel(),
+            open_at_start: env.open,
+            mode: env.mode,
         }
     }
 }

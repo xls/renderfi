@@ -321,7 +321,7 @@ impl AssetSource for ChainAssets {
 /// hot reload), then from `shipped`. So one binary runs from its bundle
 /// and, during development, from the files being edited.
 pub fn assets_from_env(shipped: impl AssetSource) -> Box<dyn AssetSource> {
-    match std::env::var_os("RF_ASSETS_DIR").map(PathBuf::from).filter(|d| d.is_dir()) {
+    match rf_util::env::text("RF_ASSETS_DIR").map(PathBuf::from).filter(|d| d.is_dir()) {
         Some(dir) => Box::new(ChainAssets::new().then(DirAssets::new(dir)).then(shipped)),
         None => Box::new(shipped),
     }

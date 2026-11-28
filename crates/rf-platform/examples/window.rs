@@ -32,7 +32,7 @@ fn main() {
 
 fn run() -> Result<(), rf_platform::Error> {
     let autoclose =
-        std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(Duration::from_millis);
+        rf_util::env::number::<u64>("RF_AUTOCLOSE_MS").map(Duration::from_millis);
     let mut platform = Platform::new()?;
     println!("backend: {:?}", platform.backend());
     // A headless window never gets a close event. Do not run forever.
@@ -44,7 +44,7 @@ fn run() -> Result<(), rf_platform::Error> {
     let mut window = platform.create_window(&desc)?;
     println!("window {:?}: size {:?}, handle {:?}", window.id(), window.size(), window.raw_handle());
     window.set_ime_allowed(true);
-    if std::env::var_os("RF_POINTER_LOCK").is_some() {
+    if rf_util::env::on("RF_POINTER_LOCK") {
         println!("pointer lock at the start: {}", window.set_pointer_lock(true));
     }
 

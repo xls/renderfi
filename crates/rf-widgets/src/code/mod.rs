@@ -145,8 +145,8 @@ impl CodeEvent {
     }
 }
 
-/// Register the `code-editor` type. [`crate::register`] calls it.
-pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
+/// Register the `code-editor` type. [`crate::install`] calls it.
+pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
     let s = |name: &str, v: &str| prop(name, Kind::String, v);
     let b = |name: &str, v: bool| prop(name, Kind::Bool, v);
     let props = vec![

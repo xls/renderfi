@@ -665,7 +665,7 @@ impl TreeView {
         let (body, line, editor) = if parts::built(ui, node, tn.body) {
             // made by another Widgets: keep the parts, drop its rows
             let body = parts::part(ui, node, 0)?;
-            let line = children(ui, body).iter().copied().find(|&c| crate::tree::is(ui, c, tn.line)).ok_or(Error::InvalidHandle)?;
+            let line = children(ui, body).iter().copied().find(|&c| crate::tree::is(ui, c, tn.line)).ok_or(Error::NO_NODE)?;
             for row in children(ui, body).to_vec() {
                 if row != line {
                     ui.destroy(row)?;
@@ -1808,7 +1808,7 @@ impl Widgets {
 
     /// Scroll so `item` is on screen. Its closed parents open first.
     pub fn tree_reveal(&mut self, ui: &mut Ui, tree: NodeId, item: ItemId) -> Result<(), Error> {
-        let i = self.tree_index(tree).ok_or(Error::InvalidHandle)?;
+        let i = self.tree_index(tree).ok_or(Error::NO_NODE)?;
         let t = &mut self.trees[i];
         if !t.model.contains(item) {
             return Ok(());
@@ -1841,7 +1841,7 @@ impl Widgets {
     /// is sent); `all`: everything inside it too. Its closed parents open
     /// first.
     pub fn tree_expand(&mut self, ui: &mut Ui, tree: NodeId, item: ItemId, open: bool, all: bool) -> Result<(), Error> {
-        let ti = self.tree_index(tree).ok_or(Error::InvalidHandle)?;
+        let ti = self.tree_index(tree).ok_or(Error::NO_NODE)?;
         if !self.trees[ti].model.contains(item) {
             return Ok(());
         }
@@ -1856,7 +1856,7 @@ impl Widgets {
 
     /// Start renaming `item` in place, as F2 does.
     pub fn tree_rename(&mut self, ui: &mut Ui, tree: NodeId, item: ItemId) -> Result<(), Error> {
-        let i = self.tree_index(tree).ok_or(Error::InvalidHandle)?;
+        let i = self.tree_index(tree).ok_or(Error::NO_NODE)?;
         self.start_rename(ui, i, item)
     }
 
