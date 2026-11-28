@@ -241,7 +241,14 @@ impl Font {
         let base = reader::u16_at(info.hmtx.get(&self.data), 4 * i).unwrap_or(0) as f32;
         match &self.var {
             None => base,
-            Some(v) => base + self.advance_delta(glyph, &v.coords),
+            Some(v) => {
+                // (damaged variation data: the default advance, not garbage;
+                // no real font goes below 0 or past 4 em or 4 times the
+                // default)
+                let moved = base + self.advance_delta(glyph, &v.coords);
+                let most = 4.0 * base.max(info.metrics.units_per_em as f32);
+                if moved.is_finite() && (0.0..=most).contains(&moved) { moved } else { base }
+            }
         }
     }
 

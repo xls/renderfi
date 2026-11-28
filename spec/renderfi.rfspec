@@ -736,7 +736,7 @@ enum RfImageFormat int32_t "The file format of a picture from rfRenderToImage. E
   RF_IMAGE_FORMAT_RAW_RGBA8 4 "Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header."
 end
 
-struct RfRenderToImageInfo stype=RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO "Headless rendering into an image file or into memory. Zero means the default for every field but width and height."
+struct RfRenderToImageInfo stype=RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO feature=cpu-renderer "Headless rendering into an image file or into memory. Zero means the default for every field but width and height."
   RfStructureType sType ""
   const void* pNext ""
   RfImageFormat format "RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output."
@@ -1359,7 +1359,7 @@ struct RfDocumentPolicy stype=RF_STRUCTURE_TYPE_DOCUMENT_POLICY "What a document
   uint32_t reserved "Set to 0."
 end
 
-struct RfDocumentInfo stype=RF_STRUCTURE_TYPE_DOCUMENT_INFO "What rfLoadDocument loads, and under which policy."
+struct RfDocumentInfo stype=RF_STRUCTURE_TYPE_DOCUMENT_INFO feature=sandbox "What rfLoadDocument loads, and under which policy."
   RfStructureType sType ""
   const void* pNext ""
   RfDocumentSourceType sourceType ""
@@ -1654,7 +1654,7 @@ fn rfNextAction -> RfResult thread=owner "Take the next queued action, or RF_EMP
   out RfAction* pAction ""
 end
 
-fn rfRenderToImage -> RfResult thread=owner "Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why."
+fn rfRenderToImage -> RfResult thread=owner feature=cpu-renderer "Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why."
   in RfContext context ""
   in const RfRenderToImageInfo* pInfo ""
   out const uint8_t** ppData len=pSize optional "Memory output: the bytes of the file. NULL with a path."
@@ -1938,7 +1938,7 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_BIDI_BIT 1024 "Right-to-left and mixed text, Arabic joining (feature bidi). Without it text is left to right."
   RF_FEATURE_COLOR_EMOJI_BIT 2048 "Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour."
   RF_FEATURE_SYSTEM_FONTS_BIT 4096 "The fonts installed on the system (feature system-fonts)."
-  RF_FEATURE_DEFAULT_FONTS_BIT 8192 "The bundled Noto Sans fonts (feature default-fonts)."
+  RF_FEATURE_DEFAULT_FONTS_BIT 8192 "The bundled Noto Sans fonts (feature default-fonts, or font-sans alone: then bold is made by drawing)."
   RF_FEATURE_JPEG_BIT 16384 "JPEG images. PNG is always in."
   RF_FEATURE_WEBP_BIT 32768 "WebP images."
   RF_FEATURE_GIF_BIT 65536 "GIF images."
@@ -1950,6 +1950,7 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_PSD_BIT 4194304 "PSD images."
   RF_FEATURE_HDR_BIT 8388608 "Radiance HDR images."
   RF_FEATURE_DDS_BIT 16777216 "DDS textures."
+  RF_FEATURE_CPU_RENDERER_BIT 33554432 "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."
 end
 
 fn rfGetFeatures -> RfResult thread=free read "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."
@@ -1972,7 +1973,7 @@ end
 enum RfRendererPreference int32_t "Which renderer the windows of an app use."
   RF_RENDERER_PREFERENCE_AUTO 0 "The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one."
   RF_RENDERER_PREFERENCE_GPU 1 "The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr)."
-  RF_RENDERER_PREFERENCE_CPU 2 "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed."
+  RF_RENDERER_PREFERENCE_CPU 2 "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT)."
 end
 
 flags RfAppFlags uint32_t "Options of an app."
@@ -2179,7 +2180,7 @@ enum RfTreeDropPosition int32_t "Where dropped items go, next to the target item
   RF_TREE_DROP_INTO 2 "Into the target, as its last children."
 end
 
-struct RfTreeEvent "The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none."
+struct RfTreeEvent feature=widgets "The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none."
   RfTreeEventType type ""
   uint32_t item "The item the event is about."
   uint32_t target "RF_TREE_EVENT_MOVE: the item the others were dropped on."
@@ -2303,7 +2304,7 @@ enum RfPropertyEventType int32_t "What an RfPropertyEvent says."
   RF_PROPERTY_EVENT_PASTE 3 "'Paste value': answer with rfPropertyGridPaste and the clipboard text."
 end
 
-struct RfPropertyEvent stype=RF_STRUCTURE_TYPE_PROPERTY_EVENT "What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent."
+struct RfPropertyEvent stype=RF_STRUCTURE_TYPE_PROPERTY_EVENT feature=widgets "What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent."
   RfStructureType sType ""
   const void* pNext ""
   RfPropertyEventType type ""
@@ -2533,7 +2534,7 @@ struct RfCodePosition "A place in a code editor's text: line (from 0) and byte c
   uint32_t column "Bytes from the line start (UTF-8)."
 end
 
-struct RfCodeDiagnostic stype=RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC "A problem in the text: a squiggly line with a message on hover."
+struct RfCodeDiagnostic stype=RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC feature=code-editor "A problem in the text: a squiggly line with a message on hover."
   RfStructureType sType ""
   const void* pNext ""
   RfCodePosition start ""
@@ -2545,26 +2546,26 @@ struct RfCodeDiagnostic stype=RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC "A problem in th
   size_t sourceLength ""
 end
 
-struct RfCodeMarker stype=RF_STRUCTURE_TYPE_CODE_MARKER "A gutter marker."
+struct RfCodeMarker stype=RF_STRUCTURE_TYPE_CODE_MARKER feature=code-editor "A gutter marker."
   RfStructureType sType ""
   const void* pNext ""
   uint32_t line ""
   RfCodeMarkerKind kind ""
 end
 
-struct RfCodeFoldRange "Lines that can fold: the first stays visible, the rest up to the last hide."
+struct RfCodeFoldRange feature=code-editor "Lines that can fold: the first stays visible, the rest up to the last hide."
   uint32_t firstLine ""
   uint32_t lastLine ""
 end
 
-struct RfCodeTextEdit "Replace the bytes start..end of the text with new text."
+struct RfCodeTextEdit feature=code-editor "Replace the bytes start..end of the text with new text."
   uint64_t start ""
   uint64_t end ""
   const char* text ""
   size_t textLength ""
 end
 
-struct RfCodeEvent stype=RF_STRUCTURE_TYPE_CODE_EVENT "One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call."
+struct RfCodeEvent stype=RF_STRUCTURE_TYPE_CODE_EVENT feature=code-editor "One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call."
   RfStructureType sType ""
   const void* pNext ""
   RfCodeEventType type ""
@@ -2711,7 +2712,7 @@ flags RfGridColumnFlags uint32_t "Options of a data-grid column."
   RF_GRID_COLUMN_THOUSANDS_BIT 4 "Numbers group their digits in threes: 1,234,567."
 end
 
-struct RfGridColumn stype=RF_STRUCTURE_TYPE_GRID_COLUMN "One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."
+struct RfGridColumn stype=RF_STRUCTURE_TYPE_GRID_COLUMN feature=widgets "One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."
   RfStructureType sType ""
   const void* pNext ""
   const char* key "The field name of the column in each RfRow."
@@ -2750,7 +2751,7 @@ enum RfGridSortOrder int32_t "How a data grid is sorted."
   RF_GRID_SORT_DESCENDING 2 ""
 end
 
-struct RfGridEvent stype=RF_STRUCTURE_TYPE_GRID_EVENT "One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed."
+struct RfGridEvent stype=RF_STRUCTURE_TYPE_GRID_EVENT feature=widgets "One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed."
   RfStructureType sType ""
   const void* pNext ""
   RfGridEventType type ""
@@ -2766,7 +2767,7 @@ struct RfGridEvent stype=RF_STRUCTURE_TYPE_GRID_EVENT "One thing the user did in
   size_t nameLength ""
 end
 
-struct RfGridRange "A block of cells of a data grid, both ends included: grid rows and column positions on screen."
+struct RfGridRange feature=widgets "A block of cells of a data grid, both ends included: grid rows and column positions on screen."
   uint32_t row0 ""
   uint32_t row1 ""
   uint32_t column0 ""
@@ -3064,7 +3065,7 @@ fn rfDestroyMesh -> RfResult thread=owner "Forget a mesh. Scenes set before keep
   in size_t nameLength ""
 end
 
-fn rfSetTargetScene -> RfResult thread=owner "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes."
+fn rfSetTargetScene -> RfResult thread=owner "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes."
   in RfContext context ""
   in const char* name len=nameLength "A target made with rfCreateTarget."
   in size_t nameLength ""

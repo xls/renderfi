@@ -88,6 +88,16 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 
+# For the smallest native programs: `cargo build --profile slim`. The dist
+# profile, optimized for size, and a panic stops the program at once
+# (`panic = "abort"`): no unwinding tables or code, so a panic cannot be
+# caught. That also holds for the C library, whose functions then cannot
+# turn a panic into an error code. docs/guide/slim-builds.md has the numbers.
+[profile.slim]
+inherits = "dist"
+opt-level = "z"
+panic = "abort"
+
 # For the web (scripts/build_web.sh): the dist profile, optimized for size.
 # A page downloads the program before it starts, so bytes count more here
 # than on a disk (docs/platforms/web.md has the numbers).

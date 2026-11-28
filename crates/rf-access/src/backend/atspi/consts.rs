@@ -272,3 +272,7 @@ pub fn granularity_unit(g: u32) -> Unit {
         _ => Unit::Line,
     }
 }
+
+/// The politeness of an `Announcement` event (`AtspiLive`).
+pub const LIVE_POLITE: i32 = 1;
+pub const LIVE_ASSERTIVE: i32 = 2;

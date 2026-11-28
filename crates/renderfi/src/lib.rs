@@ -22,8 +22,9 @@ pub mod canvas;
 mod anchor;
 mod animate;
 mod builder;
-// The CPU renderer (fatmap). The web build draws with WebGPU only.
-#[cfg(not(target_arch = "wasm32"))]
+// The CPU renderer (fatmap, the feature `cpu-renderer`). The web build
+// draws with WebGPU only.
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 mod cpu_render;
 mod component;
 mod custom;
@@ -101,9 +102,9 @@ pub use rf_util::time;
 pub use rf_util::mem;
 /// The log hook: tools listen, the app and the library write lines (`log_info!` ...).
 pub use rf_util::{log, log_debug, log_error, log_info, log_warn};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 pub use rf_render::FatmapRenderer;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 pub use cpu_render::{ImageOptions, ImageTarget};
 pub use rf_image::ImageFormat;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
@@ -122,7 +123,11 @@ use std::collections::HashMap;
 /// The Cargo features of renderfi and whether this build has them (see
 /// docs/guide/slim-builds.md). Image decoders are in [`rf_image::Registry`].
 pub const FEATURES: &[(&str, bool)] = &[
+    ("cpu-renderer", rf_render::CPU_RENDERER),
     ("default-fonts", cfg!(feature = "default-fonts")),
+    ("font-sans", cfg!(feature = "font-sans")),
+    ("font-sans-bold", cfg!(feature = "font-sans-bold")),
+    ("font-mono", cfg!(feature = "font-mono")),
     ("bidi", cfg!(feature = "bidi")),
     ("color-emoji", cfg!(feature = "color-emoji")),
     ("system-fonts", cfg!(feature = "system-fonts")),
@@ -182,7 +187,7 @@ pub struct Ui {
     fonts: FontCollection,
     font_set: Option<FontSet>,
     frame: frame::FrameState,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
     renderer: Option<FatmapRenderer>,
     threads: u32,
     /// Named stylesheets in cascade order (later wins). A theme is one slot.
@@ -255,20 +260,20 @@ pub struct Ui {
 pub type TypeHook = std::sync::Arc<dyn Fn(&mut Ui, NodeId) + Send + Sync>;
 
 impl Ui {
-    /// A UI with the bundled fonts (feature `default-fonts`) and one render thread per core.
+    /// A UI with the bundled fonts (see [`Ui::load_default_fonts`]) and one
+    /// render thread per core.
     pub fn new() -> Ui {
         Self::with_threads(0)
     }
 
     /// `threads`: render workers. 0 = one per core, 1 = render on the calling thread.
     pub fn with_threads(threads: u32) -> Ui {
-        #[cfg_attr(not(feature = "default-fonts"), allow(unused_mut))]
         let mut ui = Ui {
             ctx: Context::new(),
             fonts: FontCollection::new(),
             font_set: None,
             frame: frame::FrameState::new(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
             renderer: None,
             threads,
             sheets: Vec::new(),
@@ -307,21 +312,66 @@ impl Ui {
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
         };
-        #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
         ui
     }
 
-    #[cfg(feature = "default-fonts")]
+    /// Load the fonts that are part of the program and make them the font
+    /// set. Each bundled font is a Cargo feature (`default-fonts` has all
+    /// three, about 1.8 MB):
+    ///
+    /// - `font-sans`: Noto Sans Regular, for all sans text;
+    /// - `font-sans-bold`: Noto Sans Bold; without it bold text is the
+    ///   regular face made bold by drawing (as browsers do);
+    /// - `font-mono`: Noto Sans Mono; without it mono text uses the sans face.
+    ///
+    /// With no bundled font and the feature `system-fonts`, the installed
+    /// fonts are turned on and their `sans-serif` and `monospace` faces make
+    /// the set. Else there is no font set until the app adds fonts and
+    /// calls [`Ui::set_font_set`] (text is not drawn before that).
+    /// [`Ui::new`] calls this.
     pub fn load_default_fonts(&mut self) {
-        let _start = rf_trace::startup::span("fonts (the three bundled ones)");
+        let _start = rf_trace::startup::span("fonts (the bundled ones)");
         // The bytes are part of the program: nothing is copied, and only
         // the pages of the tables and glyphs that are read get loaded.
-        let load = |b: &'static [u8]| Font::from_font_bytes(rf_text::FontBytes::from_static(b), 0).expect("bundled font parses");
-        let sans = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf")));
-        let sans_bold = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf")));
-        let mono = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf")));
-        self.fonts.set_fallbacks(vec![sans, mono]);
+        #[allow(unused_variables, unused_mut)]
+        let mut load = |b: &'static [u8]| Some(self.fonts.add(Font::from_font_bytes(rf_text::FontBytes::from_static(b), 0).expect("bundled font parses")));
+        #[cfg(feature = "font-sans")]
+        let sans = load(include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf"));
+        #[cfg(not(feature = "font-sans"))]
+        let sans: Option<FontId> = None;
+        #[cfg(feature = "font-sans-bold")]
+        let sans_bold = load(include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf"));
+        #[cfg(not(feature = "font-sans-bold"))]
+        let sans_bold: Option<FontId> = None;
+        #[cfg(feature = "font-mono")]
+        let mono = load(include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf"));
+        #[cfg(not(feature = "font-mono"))]
+        let mono: Option<FontId> = None;
+        let Some(regular) = sans.or(mono).or(sans_bold) else {
+            return self.load_system_font_set();
+        };
+        let sans = sans.unwrap_or(regular);
+        let mono = mono.unwrap_or(sans);
+        self.fonts.set_fallbacks(if mono == sans { vec![sans] } else { vec![sans, mono] });
+        let sans_bold = sans_bold.unwrap_or_else(|| self.fonts.styled(sans, true, false));
+        self.set_font_set(FontSet::new(sans, sans_bold, mono));
+    }
+
+    /// No bundled font: the installed `sans-serif` and `monospace` faces,
+    /// when the build has `system-fonts` and the system has them.
+    fn load_system_font_set(&mut self) {
+        if !cfg!(feature = "system-fonts") {
+            return;
+        }
+        self.fonts.enable_system_fonts();
+        let face = |family: &str, weight: u16| self.fonts.match_family(family, weight, false);
+        let Some(sans) = face("sans-serif", 400) else {
+            rf_util::log_warn!("fonts", "no bundled font and no installed sans-serif font: text is not drawn until the app adds a font");
+            return;
+        };
+        let sans_bold = face("sans-serif", 700).unwrap_or_else(|| self.fonts.styled(sans, true, false));
+        let mono = face("monospace", 400).unwrap_or(sans);
         self.set_font_set(FontSet::new(sans, sans_bold, mono));
     }
 
