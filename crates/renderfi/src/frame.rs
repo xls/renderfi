@@ -4021,9 +4021,13 @@ impl FrameState {
             None => {
                 let warned = pass.warnings.len();
                 let computed = &mut self.computed;
-                let cs = Arc::new(style::compute_layered_own(ctx, id, &parent.text, values, &env, &mut pass.warnings, &mut |a, used| computed.learn(a, used)));
+                let mut cs = Arc::new(style::compute_layered_own(ctx, id, &parent.text, values, &env, &mut pass.warnings, &mut |a, used| computed.learn(a, used)));
                 // (the first node of a kind teaches which of its values are style properties)
                 if alike && pass.warnings.len() == warned && self.computed.plain(node_props) {
+                    // (one copy: the style the last node of this kind got, when it is the same)
+                    if let Some(c) = self.style_cache.get(&ComputeCache::key(ty, sheet.as_ref())).filter(|c| ***c == *cs) {
+                        cs = c.clone();
+                    }
                     self.computed.put(ty, sheet.as_ref(), &parent.text, &env, &cs);
                 }
                 cs
