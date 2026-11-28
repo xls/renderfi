@@ -232,3 +232,164 @@ fn padding_stays_with_the_first_and_the_last_piece() {
     assert_eq!(frags(&t, text), vec![(2, 100.0, -36.0, 38.0)]);
     assert_eq!(t.layout(root).rect.height, 38.0);
 }
+
+// ---- Pinned distributions: what a browser does ----------------------------
+
+/// The pieces of each child as (column, lines): the column from the x of
+/// the piece, `step` px apart (column width plus gap). A child that is not
+/// text is one piece of 0 lines.
+fn flow(t: &Tree, kids: &[usize], step: f32) -> Vec<Vec<(usize, u32)>> {
+    kids.iter()
+        .map(|&k| {
+            let r = t.layout(k).rect;
+            let total = match t.nodes[k].measure {
+                Measure::Text { .. } => t.line_bottoms(k, r.width).map_or(0, |l| l.len()) as u32,
+                _ => 0,
+            };
+            let mut starts = vec![(0u32, 0.0f32)];
+            starts.extend(t.nodes[k].frags.iter().map(|f| (f.line, f.dx)));
+            (0..starts.len())
+                .map(|i| {
+                    let end = starts.get(i + 1).map_or(total, |n| n.0);
+                    (((r.x + starts[i].1) / step).round() as usize, end - starts[i].0)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn paragraphs_balance_to_the_fewest_lines_per_column() {
+    // columns of 100 px: 12.5 chars a line; 4 + 6 + 2 + 8 + 3 = 23 lines
+    // over 3 columns: 8 lines (128 px) is the least that fits
+    let mut t = Tree::default();
+    let kids: Vec<_> = [50, 75, 25, 100, 37].iter().map(|&c| t.text(s(), c, 3)).collect();
+    let root = t.node(Style { gap: Size { width: 10.0, height: 0.0 }, ..columns(3, 0.0) }, &kids);
+    t.run(root, Definite(320.0), W);
+    assert_eq!(flow(&t, &kids, 110.0), vec![vec![(0, 4)], vec![(0, 4), (1, 2)], vec![(1, 2)], vec![(1, 4), (2, 4)], vec![(2, 3)]]);
+    assert_eq!(t.layout(root).rect.height, 128.0);
+}
+
+#[test]
+fn cards_that_avoid_breaks_balance_as_whole_boxes() {
+    // cards of 3, 2, 4, 1, 3, 2, 3 lines with 8 px below each: the best
+    // cut is after the third card (160 | 168), not after the fourth (184 | 144)
+    let mut t = Tree::default();
+    let card = Style { break_avoid: true, margin: margin_v(0.0, 8.0), ..s() };
+    let kids: Vec<_> = [3, 2, 4, 1, 3, 2, 3].iter().map(|&l| t.text(card.clone(), l * 12, 3)).collect();
+    let root = t.node(columns(2, 0.0), &kids);
+    t.run(root, Definite(200.0), W);
+    let cols: Vec<usize> = flow(&t, &kids, 100.0).iter().map(|p| p[0].0).collect();
+    assert_eq!(cols, vec![0, 0, 0, 1, 1, 1, 1]);
+    assert!(kids.iter().all(|&k| t.nodes[k].frags.is_empty()));
+    assert_eq!(t.layout(root).rect.height, 168.0);
+}
+
+#[test]
+fn headings_and_text_flow_in_order() {
+    // a heading (a box of 24, whole) before each of three texts of 5 lines
+    let mut t = Tree::default();
+    let mut kids = Vec::new();
+    for _ in 0..3 {
+        kids.push(t.leaf(Style { margin: margin_v(0.0, 4.0), ..height(24.0) }));
+        kids.push(t.text(Style { margin: margin_v(0.0, 12.0), ..s() }, 60, 3));
+    }
+    let root = t.node(columns(2, 0.0), &kids);
+    t.run(root, Definite(200.0), W);
+    // one column would be 3 * (24 + 4 + 80) + 2 * 12 = 348; the second
+    // text breaks after 2 lines: 24 + 4 + 80 + 12 + 24 + 4 + 32 = 180 on
+    // the left, 48 + 12 + 24 + 4 + 80 = 168 on the right
+    assert_eq!(
+        flow(&t, &kids, 100.0),
+        vec![vec![(0, 0)], vec![(0, 5)], vec![(0, 0)], vec![(0, 2), (1, 3)], vec![(1, 0)], vec![(1, 5)]]
+    );
+    assert_eq!(t.layout(root).rect.height, 180.0);
+}
+
+#[test]
+fn a_spanning_heading_splits_the_flow_into_two_balanced_rows() {
+    let mut t = Tree::default();
+    let a = t.text(s(), 75, 3); // 6 lines
+    let title = t.leaf(Style { column_span: true, ..height(30.0) });
+    let b = t.text(s(), 50, 3); // 4 lines
+    let c = t.text(s(), 50, 3); // 4 lines
+    let root = t.node(columns(2, 0.0), &[a, title, b, c]);
+    t.run(root, Definite(200.0), W);
+    assert_eq!(flow(&t, &[a, b, c], 100.0), vec![vec![(0, 3), (1, 3)], vec![(0, 4)], vec![(1, 4)]]);
+    assert_rect(&t, title, 0.0, 48.0, 200.0, 30.0);
+    assert_eq!(t.layout(root).rect.height, 48.0 + 30.0 + 64.0);
+}
+
+/// The children of the resize tests: paragraphs of many lengths with
+/// margins, a box that stays whole, and a card that avoids breaks.
+fn article(t: &mut Tree) -> Vec<usize> {
+    let p = Style { margin: margin_v(0.0, 10.0), ..s() };
+    let mut kids: Vec<usize> = [140, 90, 230, 60, 175, 120].iter().map(|&c| t.text(p.clone(), c, 4)).collect();
+    kids.insert(2, t.leaf(Style { margin: margin_v(0.0, 10.0), ..height(40.0) }));
+    kids.insert(5, t.text(Style { break_avoid: true, ..p }, 80, 4));
+    kids
+}
+
+#[test]
+fn a_wider_box_never_makes_balanced_columns_taller() {
+    // the lines only get fewer as the width grows, so the height of
+    // balanced columns only goes down, one pixel step after the other
+    for count in [2, 3, 4] {
+        let mut last = f32::INFINITY;
+        for w in (150..=700).map(|w| w as f32) {
+            let mut t = Tree::default();
+            let kids = article(&mut t);
+            let root = t.node(Style { gap: Size { width: 12.0, height: 0.0 }, ..columns(count, 0.0) }, &kids);
+            t.run(root, Definite(w), W);
+            let h = t.layout(root).rect.height;
+            assert!(h <= last + 1e-3, "{count} columns: {h} at width {w}, {last} one px narrower");
+            last = h;
+        }
+    }
+}
+
+#[test]
+fn balanced_columns_are_as_short_as_they_can_be() {
+    // the balanced height fits in the columns, and with column-fill: auto
+    // half a pixel less does not
+    for count in [2, 3, 4] {
+        for w in (150..=700).step_by(7).map(|w| w as f32) {
+            let mut t = Tree::default();
+            let kids = article(&mut t);
+            let gap = Size { width: 12.0, height: 0.0 };
+            let root = t.node(Style { gap, ..columns(count, 0.0) }, &kids);
+            t.run(root, Definite(w), W);
+            let h = t.layout(root).rect.height;
+            assert!(t.layout(root).content_size.width <= w + 1e-3, "{count} columns at {w}: more columns than {count}");
+            for (limit, fits) in [(h, true), (h - 0.5, false)] {
+                let mut t = Tree::default();
+                let kids = article(&mut t);
+                let fill = Columns { count, width: 0.0, fill_auto: true };
+                let root = t.node(Style { gap, size: Size { width: Px(w), height: Px(limit) }, display: Display::Block, columns: fill, ..s() }, &kids);
+                t.run(root, Definite(w), W);
+                let in_box = t.layout(root).content_size.width <= w + 1e-3;
+                assert_eq!(in_box, fits, "{count} columns at {w}: balanced {h}, filled to {limit}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_new_width_gives_the_columns_of_a_fresh_layout() {
+    // one tree resized pixel by pixel (the layout cache kept) against a
+    // new tree for each width
+    let mut t = Tree::default();
+    let kids = article(&mut t);
+    let root = t.node(Style { gap: Size { width: 12.0, height: 0.0 }, ..columns(0, 110.0) }, &kids);
+    let mut cache = LayoutCache::new();
+    for w in (200..=520).map(|w| w as f32) {
+        compute_layout_cached(&mut t, root, Size { width: Definite(w), height: W }, &mut cache);
+        let mut f = Tree::default();
+        let fk = article(&mut f);
+        let fr = f.node(Style { gap: Size { width: 12.0, height: 0.0 }, ..columns(0, 110.0) }, &fk);
+        f.run(fr, Definite(w), W);
+        let step = t.layout(kids[1]).rect.width + 12.0;
+        assert_eq!(flow(&t, &kids, step), flow(&f, &fk, step), "width {w}");
+        assert_eq!(t.layout(root).rect, f.layout(fr).rect, "width {w}");
+    }
+}

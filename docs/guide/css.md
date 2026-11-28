@@ -9,7 +9,7 @@ The differences from the web that matter most:
 - The default `display` is `flex` (a row). The [HTML preset](porting-from-the-web.md) gives `div`, `p` and the other HTML names their HTML defaults.
 - No tables and no floats: Grid and Flex ([what is not supported](#what-is-not-supported)).
 - `z-index` works on every node; a positioned node without one stays in tree order ([position and stacking](#position-and-stacking)).
-- A column break comes only between children ([columns](#columns)).
+- A column break comes between children and between the lines of a `text` node, not inside other boxes ([columns](#columns)).
 - A box has one overflow mode for both directions ([shorthands](#shorthands)).
 - `inherit` copies the computed value for the text properties and re-applies the parent's declared value for the rest ([keywords](#inherit-initial-unset-revert)).
 - `@container` styles use the sizes of the last layout and settle in the same update ([@container](#container)).
@@ -770,7 +770,7 @@ A block box (`display: block`) with `column-count` or `column-width` lays its ch
 | `column-rule` | shorthand: width, style and color | |
 
 With a `column-width`, the box has as many columns of at least that width as fit, and at most `column-count` of them. The columns share the width of the box evenly.
-The columns are balanced: they get the same height, as small as the content allows. With a set `height` (or `max-height`) no column is taller than the box, and the columns that do not fit go on to the right and overflow (`overflow: auto` scrolls to them). `column-fill: auto` with a set height fills each column to the bottom before the next one starts.
+The columns are balanced: they get the same height, as small as the content allows (the least height at which everything fits in the columns). The same content always gets the same columns, and a small change of the width gives a small change of the columns. With a set `height` (or `max-height`) no column is taller than the box, and the columns that do not fit go on to the right and overflow (`overflow: auto` scrolls to them). `column-fill: auto` with a set height fills each column to the bottom before the next one starts.
 A child with `column-span: all` takes the whole width; the columns end above it and start again below it.
 `column-rule` draws a line in the middle of each gap between two columns that have content. It takes no space. Every style but `none` and `hidden` is a solid line.
 
@@ -783,7 +783,7 @@ A broken text node has one box, its first piece: `ui.layout(node).rect` is the p
 `break-before` and `break-after` are not supported.
 
 Inside a column the margins between two children collapse. The margin above the first child of a column and below the last one is left out, so the column tops line up.
-A change in one child balances the columns of the whole box again; the cost is one pass over its children.
+A change in one child balances the columns of the whole box again; the cost is a few passes over its children (a search for the height, about 15 tries for a box of some thousand pixels).
 
 ```css
 .article { display: block; columns: 16em 3; column-gap: 2em; column-rule: 1px solid #3a3d44 }
@@ -825,6 +825,7 @@ Where this is not the web's rule:
 `visibility: hidden` (and `collapse`) keeps the node's box but draws nothing of it and gives it no pointer input, no place in the Tab order and no accessible node. It is inherited; a child with `visibility: visible` shows again.
 
 `overflow: auto` is `scroll`: the scroll bar lies over the content and shows only when there is more than fits, so the two look the same. `overflow: clip` is `hidden`: both cut the content, and the wheel does not scroll them.
+A scroll container scrolls to all of its content, also to what sticks out of a child below it (a box stretched to the height of a row, with taller content in it, say), as on the web. What a box with `overflow: hidden` (or `clip`, or `scroll`) cuts off does not count for the containers above it.
 
 ```css
 .toast { position: fixed; right: 16px; bottom: 16px; z-index: 100 }

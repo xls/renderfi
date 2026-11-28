@@ -455,6 +455,18 @@ impl<N: Copy> LayoutCache<N> {
         Some((inputs(&s.lay_key), s.lay_out))
     }
 
+    /// Lay out a node with a kept layout again, with the same constraints
+    /// (its content changed, not its size). False when it has no kept
+    /// layout: then it is laid out from the root, or not at all.
+    pub(super) fn restale(&mut self, i: usize) -> bool {
+        let s = self.slot(i);
+        if s.state != State::Valid {
+            return false;
+        }
+        s.state = State::Stale;
+        true
+    }
+
     /// Dead overflow entries pile up slowly; start over when there are many
     /// (the live ones are measured again when needed).
     pub(super) fn trim(&mut self) {

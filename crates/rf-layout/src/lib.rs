@@ -544,7 +544,8 @@ pub enum AvailableSpace {
 pub struct Layout {
     /// Border box relative to the parent's border-box origin.
     pub rect: Rect,
-    /// Size of the content (children's margin boxes + padding), for scrolling.
+    /// Size of the content (children's margin boxes + padding, and what
+    /// sticks out of children that do not clip), for scrolling.
     pub content_size: Size<f32>,
 }
 
@@ -598,6 +599,18 @@ pub trait LayoutTree {
         let _ = node;
         true
     }
+
+    /// True when [`LayoutTree::measure`] of this leaf, asked with a known
+    /// width that is the width it gave for max-content (with no known
+    /// height and the same available height), gives the same height again:
+    /// text that keeps its lines when it gets the width of its longest
+    /// line, say. The layout then takes the answer it has (a flex item is
+    /// measured for its base size and then for its height at that width).
+    /// Default: false.
+    fn keeps_height_at_max_width(&self, node: Self::NodeId) -> bool {
+        let _ = node;
+        false
+    }
     /// The first baseline of a leaf whose content box is `size`: the
     /// distance from the top of the content box to the baseline of its
     /// first line of text. `None` (the default): it has none, and the
@@ -650,8 +663,9 @@ pub trait LayoutTree {
 /// - `measure` receives **content-box** `known` sizes and available space
 ///   (padding and border already removed).
 /// - `content_size` is measured from the padding-box origin: the furthest
-///   extent of the children's margin boxes plus trailing padding. For leaves it
-///   is the padding-box size.
+///   extent of the children's margin boxes plus trailing padding, and of
+///   what sticks out of a child with `overflow: visible` (its content, as
+///   CSS scrollable overflow). For leaves it is the padding-box size.
 /// - Percentages resolve only against definite sizes: a container size that
 ///   came from its own content (auto height of a row, flexed size inside an
 ///   auto-sized container) makes child percentages behave as `Auto`.

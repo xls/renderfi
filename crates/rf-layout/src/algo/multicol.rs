@@ -142,6 +142,52 @@ fn fill<N>(run: &mut [Piece<N>], limit: f32) -> (usize, f32, f32) {
     (column + 1, tallest, next)
 }
 
+/// Put `run` into `n` columns no taller than `cap`, as short as they can
+/// be (`column-fill: balance`). Leaves `run` filled that way and returns
+/// the tallest column.
+///
+/// A taller limit never needs more columns, so the least height is found
+/// by bisection between a limit that is too small (`lo`) and the height of
+/// a fill that fits (`hi`). A try that does not fit moves `lo` up to the
+/// next height at which more stays in a column; one that fits moves `hi`
+/// down to the tallest column it made. Both are then heights the content
+/// can have, and the search ends on the least of them: the answer depends
+/// on the content only, not on where the search started (a small change of
+/// the content gives a small change of the columns).
+fn balance<N>(run: &mut [Piece<N>], n: usize, cap: f32) -> f32 {
+    // all in one column fits
+    let (_, stack, _) = fill(run, f32::INFINITY);
+    let (mut best, mut hi) = (f32::INFINITY, stack);
+    if cap < stack {
+        let (used, tallest, _) = fill(run, cap);
+        if used > n {
+            // too much for the height: the columns overflow (`run` is filled so)
+            return tallest;
+        }
+        (best, hi) = (cap, tallest);
+    }
+    // no column is shorter than an even share of the pieces, nor than a
+    // piece that stays whole (or the first lines of one that breaks)
+    let least = |p: &Piece<N>| if p.lines.is_empty() { p.height } else { p.lines[KEEP.min(p.lines.len()) - 1] };
+    let share = run.iter().map(|p| p.height).sum::<f32>() / n as f32;
+    let mut lo = run.iter().map(least).fold(share, f32::max);
+    // (about 12 halvings for a box of some thousand px, then a few steps
+    // of less than half a pixel)
+    for _ in 0..64 {
+        if lo >= hi {
+            break;
+        }
+        let try_at = if hi - lo > 0.5 { lo + (hi - lo) / 2.0 } else { lo };
+        let (used, tallest, next) = fill(run, try_at);
+        if used <= n {
+            (best, hi) = (try_at, tallest);
+        } else {
+            lo = next.max(try_at + EPS);
+        }
+    }
+    fill(run, best).1
+}
+
 impl<'t, T: LayoutTree> Ctx<'t, T> {
     pub(super) fn multicol(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
         let f = self.frame(node, style, &inp);
@@ -219,23 +265,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 // filled one after the other (to no end without a height)
                 fill(run, room.unwrap_or(f32::INFINITY)).1
             } else {
-                // balanced: start from an even share and grow to the next
-                // height that keeps one more child in its column
-                let (_, stack, _) = fill(run, f32::INFINITY);
-                // (a piece that breaks needs room for its first lines only)
-                let least = |p: &Piece<T::NodeId>| if p.lines.is_empty() { p.height } else { p.lines[KEEP.min(p.lines.len()) - 1] };
-                let mut limit = (stack / n as f32).max(run.iter().map(least).fold(0.0, f32::max));
-                let cap = room.unwrap_or(f32::INFINITY);
-                let mut tries = 0;
-                loop {
-                    let (used, tallest, next) = fill(run, limit.min(cap));
-                    if used <= n || limit >= cap || !next.is_finite() || next <= limit {
-                        break tallest;
-                    }
-                    tries += 1;
-                    // (after many small steps: bigger ones, so a long list ends soon)
-                    limit = if tries > 16 { next.max(limit * 1.1) } else { next };
-                }
+                balance(run, n, room.unwrap_or(f32::INFINITY))
             };
             let x_at = |p: &Piece<T::NodeId>, column: usize| {
                 let x = column as f32 * (col_w + gap);
