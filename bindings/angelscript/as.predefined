@@ -29,7 +29,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO = 1,
     RF_STRUCTURE_TYPE_TYPE_INFO = 2,
     RF_STRUCTURE_TYPE_PROPERTY_INFO = 3,
-    RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4,
+    RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO = 4,
     RF_STRUCTURE_TYPE_TYPE_CREATE_INFO = 5,
     RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO = 6,
     RF_STRUCTURE_TYPE_INPUT_EVENT = 7,
@@ -206,6 +206,13 @@ enum Mode {
     RF_MODE_EDITOR = 2,
 }
 
+// The color scheme '@media (prefers-color-scheme)' sees.
+enum PreferredColorScheme {
+    RF_PREFERRED_COLOR_SCHEME_SYSTEM = 0,
+    RF_PREFERRED_COLOR_SCHEME_LIGHT = 1,
+    RF_PREFERRED_COLOR_SCHEME_DARK = 2,
+}
+
 // One command of a canvas drawing (see RfDrawCommand).
 enum DrawVerb {
     RF_DRAW_VERB_MOVE_TO = 0,
@@ -257,6 +264,15 @@ enum PropertyFieldKind {
     RF_PROPERTY_FIELD_ANGLE = 9,
     RF_PROPERTY_FIELD_PATH = 10,
     RF_PROPERTY_FIELD_GROUP = 11,
+}
+
+// The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value.
+enum ImageFormat {
+    RF_IMAGE_FORMAT_AUTO = 0,
+    RF_IMAGE_FORMAT_PNG = 1,
+    RF_IMAGE_FORMAT_JPEG = 2,
+    RF_IMAGE_FORMAT_BMP = 3,
+    RF_IMAGE_FORMAT_RAW_RGBA8 = 4,
 }
 
 // What RfDocumentInfo.pData is.
@@ -706,6 +722,8 @@ class Context {
     Mode getMode();
     // Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
     void setMode(Mode mode);
+    // Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)
+    void setPreferredColorScheme(PreferredColorScheme scheme);
     // Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     void setSubpixelOrder(SubpixelOrder order);
     // How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
@@ -716,8 +734,8 @@ class Context {
     void focus(Node node);
     // Take the next queued action, or RF_EMPTY.
     bool nextAction(Action &out action);
-    // Update and render the root headlessly (CPU backend) into a PNG.
-    void renderToPng(const RenderToPngInfo &in info);
+    // Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why.
+    array<uint8>@ renderToImage(const RenderToImageInfo &in info);
     // The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none.
     Node getRoot();
     // The parent of a node. Node 0 and RF_EMPTY for a root or a detached node.
@@ -1498,19 +1516,29 @@ class PropertyInfo {
     PropertyInfo &opAssign(const PropertyInfo &in other);
 }
 
-// Headless rendering into a PNG file.
-class RenderToPngInfo {
-    // UTF-8 file path.
+// Headless rendering into an image file or into memory. Zero means the default for every field but width and height.
+class RenderToImageInfo {
+    // RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output.
+    ImageFormat format;
+    // 1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90.
+    uint quality;
+    // UTF-8 file path. Empty: the bytes come back through ppData and pSize instead.
     string path;
-    // Logical width.
+    // Logical width the root is laid out in; also the width of the picture without a node.
     uint width;
-    // Logical height.
+    // Logical height, as width.
     uint height;
-    // Device pixels per logical pixel (e.g. 2.0 for HiDPI).
+    // Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1.
     float scale;
-    RenderToPngInfo();
-    RenderToPngInfo(const RenderToPngInfo &in other);
-    RenderToPngInfo &opAssign(const RenderToPngInfo &in other);
+    // 0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box.
+    Node node;
+    // 1: the picture starts from background. 0: from the clear color of the context (opaque black).
+    bool useBackground;
+    // The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB.
+    uint background;
+    RenderToImageInfo();
+    RenderToImageInfo(const RenderToImageInfo &in other);
+    RenderToImageInfo &opAssign(const RenderToImageInfo &in other);
 }
 
 // One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`.

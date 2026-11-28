@@ -348,12 +348,12 @@ fn pictures() {
     for id in ["transitions/easings", "modern/container", "effects/glass", "components/card"] {
         open_demo(&mut t, id);
         t.advance(0.6);
-        t.save_png(&out.join(format!("{}.png", id.replace('/', "-"))));
+        t.save_screenshot(&out.join(format!("{}.png", id.replace('/', "-"))));
     }
     open_demo(&mut t, "keyframes/spinner");
     t.click(text("x200"));
     t.advance(0.3);
-    t.save_png(&out.join("stress.png"));
+    t.save_screenshot(&out.join("stress.png"));
 }
 
 /// Transforms in the frame's list that are marked as moving (their text is

@@ -28,6 +28,7 @@ pub mod scene3d;
 pub mod shadow;
 pub mod soft3d;
 pub mod styled;
+mod surface_file;
 pub mod svg;
 
 pub use damage::{DamageTracker, PixelRect};

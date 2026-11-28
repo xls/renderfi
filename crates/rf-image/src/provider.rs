@@ -224,7 +224,37 @@ impl Default for EncodeOptions {
     }
 }
 
-/// Writes images in one file format (built in: BMP and JPEG).
+/// The file formats the built-in encoders write, for APIs that name a
+/// format with a value (the C enum `RfImageFormat` has the same values).
+/// A new built-in encoder is one more value here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ImageFormat {
+    /// From the file name's extension; PNG when there is no file name.
+    #[default]
+    Auto,
+    Png,
+    /// Lossy: [`EncodeOptions::quality`] applies. No alpha.
+    Jpeg,
+    Bmp,
+    /// Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top
+    /// to bottom, no header.
+    RawRgba8,
+}
+
+impl ImageFormat {
+    /// The id of the encoder for this format; `None` for `Auto`.
+    pub fn id(self) -> Option<&'static str> {
+        match self {
+            ImageFormat::Auto => None,
+            ImageFormat::Png => Some("png"),
+            ImageFormat::Jpeg => Some("jpeg"),
+            ImageFormat::Bmp => Some("bmp"),
+            ImageFormat::RawRgba8 => Some("rgba8"),
+        }
+    }
+}
+
+/// Writes images in one file format (built in: PNG, raw RGBA8, BMP and JPEG).
 pub trait EncoderProvider: Send + Sync {
     /// Stable lowercase id, for example `"png"`. Unique in a registry.
     fn id(&self) -> &'static str;
@@ -254,8 +284,8 @@ impl Registry {
         Registry::default()
     }
 
-    /// All built-in decoders, and the BMP and JPEG encoders (only those whose Cargo
-    /// features are on; PNG is always there).
+    /// All built-in decoders and encoders (only those whose Cargo features
+    /// are on; PNG and raw RGBA8 are always there).
     pub fn standard() -> Registry {
         use crate::decoders::*;
         let mut r = Registry::new();
@@ -282,6 +312,8 @@ impl Registry {
         r.add_decoder(Arc::new(WebpDecoder));
         #[cfg(feature = "tga")]
         r.add_decoder(Arc::new(TgaDecoder));
+        r.add_encoder(Arc::new(crate::encoders::PngEncoder));
+        r.add_encoder(Arc::new(crate::encoders::RawRgba8Encoder));
         #[cfg(feature = "bmp")]
         r.add_encoder(Arc::new(crate::bmp::BmpEncoder));
         #[cfg(feature = "jpeg")]
@@ -334,6 +366,39 @@ impl Registry {
     pub fn encoder_for_extension(&self, ext: &str) -> Option<&Arc<dyn EncoderProvider>> {
         let ext = ext.to_ascii_lowercase();
         self.encoders.iter().find(|p| p.extensions().contains(&ext.as_str()))
+    }
+
+    /// The encoder for `format`. `Auto` picks it by the extension of
+    /// `path`, or PNG without a path. `Unsupported` when no encoder fits
+    /// (an unknown extension, or a format left out of this build).
+    pub fn encoder_for(&self, format: ImageFormat, path: Option<&Path>) -> Result<&Arc<dyn EncoderProvider>> {
+        match (format.id(), path) {
+            (Some(id), _) => self.encoder_by_id(id).ok_or_else(|| Error::Unsupported(format!("this build has no '{id}' encoder"))),
+            (None, None) => self.encoder_by_id("png").ok_or_else(|| Error::Unsupported("this build has no 'png' encoder".into())),
+            (None, Some(path)) => extension_of(path)
+                .and_then(|ext| self.encoder_for_extension(&ext))
+                .ok_or_else(|| Error::Unsupported(format!("no encoder writes files named like '{}'", path.display()))),
+        }
+    }
+
+    /// The bytes of `image` in the format of the encoder with id `id`
+    /// (`"png"`, `"jpeg"`...). `Unsupported` when no encoder has that id.
+    pub fn encode(&self, image: &ImageBuf, id: &str, options: &EncodeOptions) -> Result<Vec<u8>> {
+        let encoder = self.encoder_by_id(id).ok_or_else(|| Error::Unsupported(format!("no encoder for the format '{id}'")))?;
+        let mut out = Vec::new();
+        encoder.encode(image, options, &mut out)?;
+        Ok(out)
+    }
+
+    /// Write `image` to a file, in the format its extension names
+    /// (`.png`, `.jpg`...). `Unsupported` when no encoder writes that
+    /// extension.
+    pub fn save(&self, image: &ImageBuf, path: &Path, options: &EncodeOptions) -> Result<()> {
+        let encoder = self.encoder_for(ImageFormat::Auto, Some(path))?;
+        let mut out = Vec::new();
+        encoder.encode(image, options, &mut out)?;
+        std::fs::write(path, out)?;
+        Ok(())
     }
 
     /// True when some decoder lists this path's extension (for filtering

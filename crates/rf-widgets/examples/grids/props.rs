@@ -129,7 +129,7 @@ pub fn run() {
         frame(&mut ui, &mut w);
 
         let path = format!("out/grids-props-{theme}.png");
-        ui.render_to_png(path.as_ref(), W as u32, H as u32, 1.0).unwrap();
+        ui.render_to_image(&path, &renderfi::ImageOptions::new(W as u32, H as u32)).unwrap();
         for warning in ui.take_warnings() {
             eprintln!("props: {warning}");
         }

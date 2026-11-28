@@ -300,8 +300,8 @@ impl Run {
         match different(&a, &b) {
             Some((x, y)) => {
                 if std::env::var_os("RF_TREE_PNG").is_some() {
-                    let _ = a.write_png(std::path::Path::new("/tmp/claude-1000/tree_kept.png"));
-                    let _ = b.write_png(std::path::Path::new("/tmp/claude-1000/tree_fresh.png"));
+                    let _ = a.save(std::path::Path::new("/tmp/claude-1000/tree_kept.png"));
+                    let _ = b.save(std::path::Path::new("/tmp/claude-1000/tree_fresh.png"));
                 }
                 let hover = |ui: &Ui| ui.hovered().map(|h| (rf_testkit::describe(ui, h), ui.screen_rect(h)));
                 Err(format!(

@@ -64,11 +64,73 @@ pub enum Easing {
     Steps(u32),
     /// `steps(n, jump-start)`: the first step comes at once.
     StepsStart(u32),
+    /// `linear(0, 0.4 30%, 1)`: straight lines between points (input,
+    /// output). The number is a place in a table of point lists the
+    /// program shares (so that `Easing` stays small and `Copy`).
+    Points(u32),
+}
+
+/// Every `linear()` point list in use.
+static POINT_LISTS: std::sync::RwLock<Vec<Vec<(f32, f32)>>> = std::sync::RwLock::new(Vec::new());
+
+/// `linear(...)` without its name: the points, with the inputs that are
+/// left out spread evenly between the ones around them (CSS Easing 2).
+fn linear_points(inner: &str) -> Option<Vec<(f32, f32)>> {
+    let mut points: Vec<(Option<f32>, f32)> = Vec::new();
+    for item in inner.split(',') {
+        let mut words = item.split_whitespace();
+        let out: f32 = words.next()?.parse().ok().filter(|v: &f32| v.is_finite())?;
+        let pct = |w: &str| w.strip_suffix('%')?.parse::<f32>().ok().filter(|v| v.is_finite()).map(|v| v / 100.0);
+        match (words.next(), words.next(), words.next()) {
+            (None, ..) => points.push((None, out)),
+            (Some(a), None, _) => points.push((Some(pct(a)?), out)),
+            (Some(a), Some(b), None) => {
+                points.push((Some(pct(a)?), out));
+                points.push((Some(pct(b)?), out));
+            }
+            _ => return None,
+        }
+    }
+    if points.len() < 2 {
+        return None;
+    }
+    let n = points.len();
+    points[0].0 = points[0].0.or(Some(0.0));
+    points[n - 1].0 = points[n - 1].0.or(Some(1.0));
+    // no input before the one in front of it
+    let mut most = f32::MIN;
+    for p in points.iter_mut() {
+        if let Some(x) = p.0 {
+            most = most.max(x);
+            p.0 = Some(most);
+        }
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        match points[i].0 {
+            Some(x) => {
+                out.push((x, points[i].1));
+                i += 1;
+            }
+            None => {
+                let end = (i..n).find(|&k| points[k].0.is_some())?;
+                let (from, to) = (out.last().map_or(0.0, |p: &(f32, f32)| p.0), points[end].0?);
+                let count = (end - i + 1) as f32;
+                for (step, k) in (i..end).enumerate() {
+                    out.push((from + (to - from) * (step + 1) as f32 / count, points[k].1));
+                }
+                i = end;
+            }
+        }
+    }
+    Some(out)
 }
 
 impl Easing {
     /// `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`,
-    /// `step-start`, `step-end`, `cubic-bezier(x1, y1, x2, y2)` or
+    /// `step-start`, `step-end`, `cubic-bezier(x1, y1, x2, y2)`,
+    /// `linear(0, 0.5 25%, 1)` or
     /// `steps(n[, start | end | jump-start | jump-end])`.
     pub fn parse(s: &str) -> Option<Easing> {
         Some(match s {
@@ -90,6 +152,18 @@ impl Easing {
                     }
                     return None;
                 }
+                if let Some(inner) = s.strip_prefix("linear(").and_then(|r| r.strip_suffix(')')) {
+                    let points = linear_points(inner)?;
+                    let mut table = POINT_LISTS.write().unwrap_or_else(|p| p.into_inner());
+                    let at = match table.iter().position(|l| *l == points) {
+                        Some(i) => i,
+                        None => {
+                            table.push(points);
+                            table.len() - 1
+                        }
+                    };
+                    return Some(Easing::Points(at as u32));
+                }
                 let inner = s.strip_prefix("steps(")?.strip_suffix(')')?;
                 let (n, at) = inner.split_once(',').map_or((inner, "end"), |(n, at)| (n, at.trim()));
                 let n: u32 = n.trim().parse().ok()?;
@@ -100,6 +174,15 @@ impl Easing {
                 }
             }
         })
+    }
+
+    /// The points of a `linear(...)` easing as (input, output) pairs;
+    /// empty for the other kinds.
+    pub fn points(self) -> Vec<(f32, f32)> {
+        match self {
+            Easing::Points(id) => POINT_LISTS.read().unwrap_or_else(|p| p.into_inner()).get(id as usize).cloned().unwrap_or_default(),
+            _ => Vec::new(),
+        }
     }
 
     /// The easing as CSS text: `ease`, `linear`, `cubic-bezier(...)`, `steps(...)`.
@@ -113,6 +196,10 @@ impl Easing {
             Easing::CubicBezier(a, b, c, d) => format!("cubic-bezier({a}, {b}, {c}, {d})"),
             Easing::Steps(n) => format!("steps({n}, jump-end)"),
             Easing::StepsStart(n) => format!("steps({n}, jump-start)"),
+            Easing::Points(_) => {
+                let points: Vec<String> = self.points().iter().map(|&(x, y)| format!("{y} {}%", x * 100.0)).collect();
+                format!("linear({})", points.join(", "))
+            }
         }
     }
 
@@ -122,6 +209,14 @@ impl Easing {
             Easing::Linear => t,
             Easing::Steps(n) => (t * n as f32).floor() / n as f32,
             Easing::StepsStart(n) => (t * n as f32).ceil() / n as f32,
+            Easing::Points(id) => {
+                let table = POINT_LISTS.read().unwrap_or_else(|p| p.into_inner());
+                let Some(p) = table.get(id as usize).filter(|p| p.len() >= 2) else { return t };
+                // the segment t is in; before the first or after the last, the end segment goes on
+                let i = p.partition_point(|q| q.0 <= t).clamp(1, p.len() - 1);
+                let (a, b) = (p[i - 1], p[i]);
+                if b.0 > a.0 { a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0) } else { b.1 }
+            }
             Easing::CubicBezier(x1, y1, x2, y2) => {
                 // solve x(u) = t for u (Newton, then bisection), return y(u)
                 let bez = |a: f32, b: f32, u: f32| 3.0 * a * u * (1.0 - u) * (1.0 - u) + 3.0 * b * u * u * (1.0 - u) + u * u * u;
@@ -250,6 +345,12 @@ enum Val {
     TextShadows(TextShadows),
     /// A `mask-image` (`None`: no mask).
     Mask(Option<MaskImage>),
+    /// `font-variation-settings`: axis values.
+    Tags(rf_core::style::TagSettings),
+    /// A `mask-position`.
+    MaskPos([rf_core::effects::Len; 2]),
+    /// A `mask-size`.
+    MaskSize(rf_core::deco::BgSize),
     Blend(Blend),
 }
 
@@ -324,6 +425,25 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(x.mix(y, t)),
         (Val::Mask(Some(x)), Val::Mask(Some(y))) => rf_core::deco::mix_image(x, y, t).map_or_else(|| flip(a, b, t), |m| Val::Mask(Some(m))),
         (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => flip(a, b, t),
+        // axis by axis; an axis only one side has goes from or to its default (left out)
+        (Val::Tags(x), Val::Tags(y)) => {
+            let mut out = x.clone();
+            for (tag, v) in y {
+                match out.iter_mut().find(|o| o.0 == *tag) {
+                    Some(o) => o.1 = l(o.1, *v),
+                    None => out.push((*tag, *v)),
+                }
+            }
+            if !y.iter().all(|(t, _)| x.iter().any(|o| o.0 == *t)) || !x.iter().all(|(t, _)| y.iter().any(|o| o.0 == *t)) {
+                return flip(a, b, t);
+            }
+            Val::Tags(out)
+        }
+        (Val::MaskPos([x0, y0]), Val::MaskPos([x1, y1])) => Val::MaskPos([x0.mix(*x1, t), y0.mix(*y1, t)]),
+        (Val::MaskSize(x), Val::MaskSize(y)) => {
+            let from = rf_core::effects::MaskPlace { size: *x, ..Default::default() };
+            Val::MaskSize(from.mix(&rf_core::effects::MaskPlace { size: *y, ..Default::default() }, t).size)
+        }
         (Val::F(x), Val::F(y)) => Val::F(l(*x, *y)),
         (Val::C(x), Val::C(y)) => Val::C(lerp_color(*x, *y, t)),
         // px, % and calc() mix (CSS interpolates them as calc)
@@ -406,7 +526,7 @@ macro_rules! corner {
             set: |s, v| {
                 if let Val::Corner(x) = v {
                     // (the same as `border-radius`: no radius of its own)
-                    let own = (x != [s.paint.border_radius; 2]).then_some(x);
+                    let own = (x != [s.paint.border_radius; 2]).then_some(x.map(rf_core::effects::Len::px));
                     if own.is_some() || s.paint.deco.is_some() {
                         s.paint.deco_mut().corners[$i] = own;
                         s.paint.trim_deco();
@@ -535,6 +655,29 @@ static FIELDS: &[Field] = &[
         },
     },
     Field {
+        name: "mask-position",
+        get: |s| Val::MaskPos(s.paint.effects.as_ref().map_or([rf_core::effects::Len::ZERO; 2], |e| [e.mask_place.x, e.mask_place.y])),
+        set: |s, v| {
+            if let Val::MaskPos([x, y]) = v
+                && s.paint.effects.as_ref().is_some_and(|e| e.mask.is_some())
+            {
+                let e = s.paint.effects_mut();
+                (e.mask_place.x, e.mask_place.y) = (x, y);
+            }
+        },
+    },
+    Field {
+        name: "mask-size",
+        get: |s| Val::MaskSize(s.paint.effects.as_ref().map_or(rf_core::deco::BgSize::Auto, |e| e.mask_place.size)),
+        set: |s, v| {
+            if let Val::MaskSize(x) = v
+                && s.paint.effects.as_ref().is_some_and(|e| e.mask.is_some())
+            {
+                s.paint.effects_mut().mask_place.size = x;
+            }
+        },
+    },
+    Field {
         name: "mix-blend-mode",
         get: |s| Val::Blend(s.paint.effects.as_ref().map_or(Blend::Normal, |e| e.blend)),
         set: |s, v| {
@@ -601,6 +744,7 @@ static FIELDS: &[Field] = &[
         },
     },
     Field { name: "text-shadow", get: |s| Val::TextShadows(s.text.shadows), set: |s, v| if let Val::TextShadows(x) = v { s.text.shadows = x } },
+    Field { name: "font-variation-settings", get: |s| Val::Tags(s.text.variations()), set: |s, v| if let Val::Tags(x) = v { s.text.set_variations(x) } },
     Field { name: "font-weight", get: |s| Val::Weight(s.text.weight as f32), set: |s, v| if let Val::Weight(x) = v { s.text.weight = x.round().clamp(1.0, 1000.0) as u16 } },
     field!("font-size", F, text.font_size),
     field!("flex-grow", F, layout.flex_grow),
@@ -672,6 +816,8 @@ fn is_layout(field: usize) -> bool {
             | "backdrop-filter"
             | "clip-path"
             | "mask-image"
+            | "mask-position"
+            | "mask-size"
             | "mix-blend-mode"
             | "box-shadow"
             | "background-image"
@@ -912,6 +1058,12 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
         // (a shadow without a color: black, the text color is not known here)
         Val::TextShadows(_) => Val::TextShadows(TextShadows::parse(t, 0xFF00_0000).ok()?),
         Val::Mask(_) => Val::Mask(MaskImage::parse(t).ok()?),
+        Val::Tags(_) => Val::Tags(rf_core::style::parse_tag_settings(t)?),
+        Val::MaskPos(_) => {
+            let (x, y) = rf_core::deco::parse_position(&t.to_ascii_lowercase())?;
+            Val::MaskPos([x, y])
+        }
+        Val::MaskSize(_) => Val::MaskSize(rf_core::deco::parse_size(&t.to_ascii_lowercase())?),
         Val::Blend(_) => Val::Blend(Blend::parse(t)?),
     })
 }
@@ -1815,6 +1967,24 @@ impl Glides {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linear_easing_goes_through_its_points() {
+        let e = Easing::parse("linear(0, 0.25 25%, 1 50%, 0.8 62%, 1)").unwrap();
+        assert_eq!((e.apply(0.0), e.apply(0.25), e.apply(0.5), e.apply(1.0)), (0.0, 0.25, 1.0, 1.0));
+        assert!((e.apply(0.56) - 0.9).abs() < 0.01, "between 1 at 50% and 0.8 at 62%");
+        // inputs left out are spread evenly; two places hold a value
+        let e = Easing::parse("linear(0, 0.5, 1)").unwrap();
+        assert_eq!(e.apply(0.25), 0.25);
+        let e = Easing::parse("linear(0, 0.5 20% 80%, 1)").unwrap();
+        assert_eq!(e.apply(0.5), 0.5);
+        assert!((e.apply(0.9) - 0.75).abs() < 1e-5);
+        // the same points are one easing
+        assert_eq!(Easing::parse("linear(0, 0.5, 1)"), Easing::parse("linear(0,0.5,1)"));
+        assert!(Easing::parse("linear(0)").is_none() && Easing::parse("linear(0, x)").is_none());
+        let t = parse("opacity 1s linear(0, 1.2 70%, 1)", &mut Vec::new());
+        assert_eq!(t.len(), 1);
+    }
 
     #[test]
     fn changes_from_code_count_as_animating_from_the_second_one() {

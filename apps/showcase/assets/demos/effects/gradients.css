@@ -1,7 +1,8 @@
-/* Gradients with many stops: linear at an angle, radial and conic. */
+/* Gradients with many stops: linear at an angle, radial, and conic (it turns: its start angle animates). */
 .e-grad .row { gap: 14 }
 .e-grad .g { width: 160; height: 110; border-radius: 10 }
 .e-grad .linear { background: linear-gradient(120deg, #ff5f6d, #ffc371 35%, #47e891 70%, #4a8cff) }
 .e-grad .radial { background: radial-gradient(circle at 30% 30%, #ffffff, #4a8cff 40%, #1b1f3a) }
-.e-grad .conic { background: conic-gradient(from 0deg, #ff5f6d, #ffc371, #47e891, #4a8cff, #b06bff, #ff5f6d) }
+.e-grad .conic { background: conic-gradient(from 0deg, #ff5f6d, #ffc371, #47e891, #4a8cff, #b06bff, #ff5f6d); animation: e-grad-turn 4s linear infinite }
+@keyframes e-grad-turn { to { background: conic-gradient(from 360deg, #ff5f6d, #ffc371, #47e891, #4a8cff, #b06bff, #ff5f6d) } }
 .e-grad .stripes { background: repeating-linear-gradient(45deg, #2a2d34 0px, #2a2d34 10px, #4a8cff 10px, #4a8cff 20px) }

@@ -106,7 +106,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO = 1,
     RF_STRUCTURE_TYPE_TYPE_INFO = 2,
     RF_STRUCTURE_TYPE_PROPERTY_INFO = 3,
-    RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4,
+    RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO = 4,
     RF_STRUCTURE_TYPE_TYPE_CREATE_INFO = 5,
     RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO = 6,
     RF_STRUCTURE_TYPE_INPUT_EVENT = 7,
@@ -302,6 +302,14 @@ typedef enum RfMode {
     RF_MODE_EDITOR = 2, /* Inside an editor that shows and changes the app. Everything of debug mode holds too. */
     RF_MODE_MAX_ENUM = 0x7FFFFFFF
 } RfMode;
+
+/* The color scheme '@media (prefers-color-scheme)' sees. */
+typedef enum RfPreferredColorScheme {
+    RF_PREFERRED_COLOR_SCHEME_SYSTEM = 0, /* Follow the system (light when nothing says otherwise). */
+    RF_PREFERRED_COLOR_SCHEME_LIGHT = 1, /* Light, whatever the system says. */
+    RF_PREFERRED_COLOR_SCHEME_DARK = 2, /* Dark, whatever the system says. */
+    RF_PREFERRED_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
+} RfPreferredColorScheme;
 
 /* What a property affects and how it behaves. */
 typedef enum RfPropertyFlagBits {
@@ -762,16 +770,31 @@ typedef struct RfPropertyInfo {
     RfAtom category; /* The group the property belongs to in tools ('Layout', 'Text'...), or 0. */
 } RfPropertyInfo;
 
-/* Headless rendering into a PNG file. */
-typedef struct RfRenderToPngInfo {
+/* The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value. */
+typedef enum RfImageFormat {
+    RF_IMAGE_FORMAT_AUTO = 0, /* From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output. */
+    RF_IMAGE_FORMAT_PNG = 1, /* PNG, lossless, with alpha. */
+    RF_IMAGE_FORMAT_JPEG = 2, /* JPEG, lossy (quality applies), no alpha. Needs the jpeg feature. */
+    RF_IMAGE_FORMAT_BMP = 3, /* BMP, lossless, with alpha. Needs the bmp feature. */
+    RF_IMAGE_FORMAT_RAW_RGBA8 = 4, /* Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header. */
+    RF_IMAGE_FORMAT_MAX_ENUM = 0x7FFFFFFF
+} RfImageFormat;
+
+/* Headless rendering into an image file or into memory. Zero means the default for every field but width and height. */
+typedef struct RfRenderToImageInfo {
     RfStructureType sType;
     const void* pNext;
-    const char* path; /* UTF-8 file path. */
+    RfImageFormat format; /* RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output. */
+    uint32_t quality; /* 1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90. */
+    const char* path; /* UTF-8 file path. Empty: the bytes come back through ppData and pSize instead. */
     size_t pathLength;
-    uint32_t width; /* Logical width. */
-    uint32_t height; /* Logical height. */
-    float scale; /* Device pixels per logical pixel (e.g. 2.0 for HiDPI). */
-} RfRenderToPngInfo;
+    uint32_t width; /* Logical width the root is laid out in; also the width of the picture without a node. */
+    uint32_t height; /* Logical height, as width. */
+    float scale; /* Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1. */
+    RfNode node; /* 0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box. */
+    RfBool32 useBackground; /* 1: the picture starts from background. 0: from the clear color of the context (opaque black). */
+    uint32_t background; /* The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB. */
+} RfRenderToImageInfo;
 
 /* One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`. */
 typedef struct RfPropertyValue {
@@ -1668,12 +1691,13 @@ typedef RfResult (RF_CALL *PFN_rfSetPartProperty)(RfContext context, RfNode node
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
+typedef RfResult (RF_CALL *PFN_rfSetPreferredColorScheme)(RfContext context, RfPreferredColorScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfSetClipboardKeys)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
-typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfRenderToImage)(RfContext context, const RfRenderToImageInfo* pInfo, const uint8_t** ppData, size_t* pSize);
 typedef void (RF_CALL *PFN_rfTraceSetEnabled)(uint32_t enabled);
 typedef uint32_t (RF_CALL *PFN_rfTraceName)(const char* name, size_t nameLength);
 typedef void (RF_CALL *PFN_rfTraceBegin)(uint32_t name);
@@ -2397,6 +2421,9 @@ RF_API RfResult RF_CALL rfGetMode(RfContext context, RfMode* pMode);
 /* Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once. [thread: owner] */
 RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 
+/* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.) [thread: owner] */
+RF_API RfResult RF_CALL rfSetPreferredColorScheme(RfContext context, RfPreferredColorScheme scheme);
+
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
 RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder order);
 
@@ -2414,8 +2441,11 @@ RF_API RfResult RF_CALL rfFocus(RfContext context, RfNode node);
  */
 RF_API RfResult RF_CALL rfNextAction(RfContext context, RfAction* pAction);
 
-/* Update and render the root headlessly (CPU backend) into a PNG. [thread: owner] */
-RF_API RfResult RF_CALL rfRenderToPng(RfContext context, const RfRenderToPngInfo* pInfo);
+/* Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why. [thread: owner]
+ * ppData (out, len=pSize, optional): Memory output: the bytes of the file. NULL with a path.
+ * pSize (out, optional): Memory output: the byte count. NULL with a path.
+ */
+RF_API RfResult RF_CALL rfRenderToImage(RfContext context, const RfRenderToImageInfo* pInfo, const uint8_t** ppData, size_t* pSize);
 
 /* Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing. [thread: free] */
 RF_API void RF_CALL rfTraceSetEnabled(uint32_t enabled);

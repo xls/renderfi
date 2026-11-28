@@ -44,7 +44,7 @@ pub fn hello_png(path: &Path) -> std::io::Result<()> {
         panic!("the markup has errors");
     });
     ui.set_root(root).unwrap();
-    ui.render_to_png(path, 480, 170, 1.0)?; // logical size, scale
+    ui.render_to_image(path, &renderfi::ImageOptions::new(480, 170))?; // logical size; the format comes from the extension
     println!("{}", ui.dump_tree()); // the layout as text
     for warning in ui.take_warnings() {
         eprintln!("warning: {warning}"); // bad CSS values and the like
@@ -184,6 +184,6 @@ pub fn headless_demo() {
     assert_eq!(app.clicks, 1);
     let (pixels, w, h) = window.last_frame().expect("a frame was presented");
     assert_eq!((pixels.len(), w, h), (480 * 170, 480, 170));
-    app.ui.render_to_png(&common::out_dir().join("hello-window.png"), 480, 170, 1.0).unwrap();
+    app.ui.render_to_image(&common::out_dir().join("hello-window.png"), &renderfi::ImageOptions::new(480, 170)).unwrap();
     assert!(!app.event(pf::Event::CloseRequested { window: id }));
 }

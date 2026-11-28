@@ -57,6 +57,7 @@ pub(crate) struct Chunk {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MaskKey {
     image: Option<MaskImage>,
+    place: rf_core::effects::MaskPlace,
     shape: Option<ClipShape>,
     size: (f32, f32),
     /// Id and version of the pixels of a `url()` mask.
@@ -122,7 +123,7 @@ pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, width: f32, he
         Some(MaskImage::Url(name)) => images.get(name).map(|i| (i.id(), i.version())),
         _ => None,
     };
-    Some(MaskKey { image: e.mask.clone(), shape, size: (width, height), pixels })
+    Some(MaskKey { image: e.mask.clone(), place: e.mask_place, shape, size: (width, height), pixels })
 }
 
 /// The mask of `key` as a drawing with the node's corner at 0,0: its alpha
@@ -154,16 +155,47 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
         shape.path(path.clone(), rf_render::IDENTITY, Some((white, FillRule::NonZero)), None);
         dl.push_layer(Layer { mask: Some(Arc::new(shape)), ..Layer::new(Rect::new(0.0, 0.0, w, h)) });
     }
+    // where the image is, and its tiles (`mask-size`, `-position`, `-repeat`)
+    let own = match image {
+        MaskImage::Url(name) => images.get(name).map(|i| (i.width as f32, i.height as f32)),
+        _ => None,
+    };
+    let p = &key.place;
+    let area = Rect::new(0.0, 0.0, w, h);
+    let tile = crate::deco::tile_of(p.size, p.x, p.y, &area, own);
+    if tile.width > 0.0 && tile.height > 0.0 {
+        let range = |repeat: bool, from: f32, size: f32, end: f32| if repeat { (((0.0 - from) / size).floor() as i64, ((end - from) / size).ceil() as i64) } else { (0, 1) };
+        let (x0, x1) = range(p.repeat_x, tile.x, tile.width, w);
+        let (y0, y1) = range(p.repeat_y, tile.y, tile.height, h);
+        if (x1 - x0) * (y1 - y0) <= 1024 {
+            for ty in y0..y1 {
+                for tx in x0..x1 {
+                    let r = Rect::new(tile.x + tile.width * tx as f32, tile.y + tile.height * ty as f32, tile.width, tile.height);
+                    mask_tile(&mut dl, image, r, images);
+                }
+            }
+        }
+    }
+    if shape_path.is_some() {
+        dl.pop_layer();
+    }
+    dl
+}
+
+/// One tile of a mask image, at `r`.
+fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<String, Arc<Image>>) {
+    let (w, h) = (r.width, r.height);
+    let rect = |w: f32, h: f32| Arc::new(Path::new(vec![PathVerb::MoveTo(r.x, r.y), PathVerb::LineTo(r.x + w, r.y), PathVerb::LineTo(r.x + w, r.y + h), PathVerb::LineTo(r.x, r.y + h), PathVerb::Close]));
     match image {
         MaskImage::Linear { angle, stops, repeating } => {
             // CSS: 0deg points up, angles grow clockwise; the line goes
             // through the middle and is as long as the box is in its direction
             let (sin, cos) = angle.to_radians().sin_cos();
             let length = (w * sin).abs() + (h * cos).abs();
-            let (cx, cy, dx, dy) = (w / 2.0, h / 2.0, sin * length / 2.0, -cos * length / 2.0);
+            let (cx, cy, dx, dy) = (r.x + w / 2.0, r.y + h / 2.0, sin * length / 2.0, -cos * length / 2.0);
             let stops: Arc<[(f32, u32)]> = MaskImage::resolved_stops(stops, length).into();
             let paint = Paint::Linear { x1: cx - dx, y1: cy - dy, x2: cx + dx, y2: cy + dy, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
-            dl.path(rect_path(w, h), rf_render::IDENTITY, Some((paint, FillRule::NonZero)), None);
+            dl.path(rect(w, h), rf_render::IDENTITY, Some((paint, FillRule::NonZero)), None);
         }
         MaskImage::Radial { circle, x, y, stops, repeating } => {
             // to the farthest corner
@@ -175,20 +207,22 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
                 // scales the y axis: path and gradient are given before it
                 let k = ry / rx;
                 let stops: Arc<[(f32, u32)]> = MaskImage::resolved_stops(stops, rx).into();
-                let paint = Paint::Radial { cx, cy: cy / k, r: rx, fx: cx, fy: cy / k, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
-                dl.path(rect_path(w, h / k), [1.0, 0.0, 0.0, k, 0.0, 0.0], Some((paint, FillRule::NonZero)), None);
+                let paint = Paint::Radial { cx: r.x + cx, cy: (r.y + cy) / k, r: rx, fx: r.x + cx, fy: (r.y + cy) / k, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
+                let path = Arc::new(Path::new(vec![PathVerb::MoveTo(r.x, r.y / k), PathVerb::LineTo(r.x + w, r.y / k), PathVerb::LineTo(r.x + w, (r.y + h) / k), PathVerb::LineTo(r.x, (r.y + h) / k), PathVerb::Close]));
+                dl.path(path, [1.0, 0.0, 0.0, k, 0.0, 0.0], Some((paint, FillRule::NonZero)), None);
+            }
+        }
+        MaskImage::Conic { .. } => {
+            if let Some(picture) = crate::deco::conic_picture(image, w, h) {
+                dl.image(r, picture);
             }
         }
         MaskImage::Url(name) => {
             if let Some(pixels) = images.get(name) {
-                dl.image(Rect::new(0.0, 0.0, w, h), pixels.clone());
+                dl.image(r, pixels.clone());
             }
         }
     }
-    if shape_path.is_some() {
-        dl.pop_layer();
-    }
-    dl
 }
 
 /// How a gradient goes on past its last stop.

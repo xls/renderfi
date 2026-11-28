@@ -50,6 +50,6 @@ fn main() {
         }
         y += size as i32 + 16;
     }
-    target.write_png(std::path::Path::new(&out)).expect("write the png");
+    target.save(std::path::Path::new(&out)).expect("write the png");
     println!("wrote {out}");
 }

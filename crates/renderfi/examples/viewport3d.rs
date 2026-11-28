@@ -36,7 +36,7 @@ fn main() {
         ui.set_image("view", vw, vh, r3d.pixels());
         let s = ui.render(w, h, 1.0);
         if i == frames - 1 {
-            s.write_png("out/viewport3d.png".as_ref()).unwrap();
+            s.save("out/viewport3d.png".as_ref()).unwrap();
         }
     }
     println!("{frames} frames (3D render + UI) in {:?}; wrote out/viewport3d.png", t.elapsed());

@@ -66,7 +66,7 @@ impl DecoderProvider for Fake {
 fn column(count: u32, w: u32, h: u32, threads: usize) -> (Ui, Log, NodeId) {
     let log: Log = Arc::default();
     let mut ui = Ui::with_threads(1);
-    ui.decoders_mut().add_decoder_first(Arc::new(Fake(log.clone())));
+    ui.image_codecs_mut().add_decoder_first(Arc::new(Fake(log.clone())));
     ui.set_image_threads(threads);
     let files = (0..count).map(|n| (format!("p/{n}.fake"), fake_file(n, w, h))).collect();
     ui.set_assets(Mem(files));

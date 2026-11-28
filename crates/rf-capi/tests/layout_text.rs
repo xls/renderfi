@@ -262,8 +262,8 @@ fn text_layout_handles_and_the_ime_area() {
         load(ctx, r#"<box style="padding: 10; align-items: flex-start"><editor style="width: 200; height: 100; padding: 5"/></box>"#);
         let dir = std::env::temp_dir().join("renderfi-capi-text-layout-test.png");
         let path = dir.to_str().unwrap();
-        let png = RfRenderToPngInfo { sType: RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, pNext: std::ptr::null(), path: path.as_ptr() as *const c_char, pathLength: path.len(), width: 400, height: 300, scale: 1.0 };
-        assert_eq!(rfRenderToPng(ctx, &png), RF_SUCCESS);
+        let png = RfRenderToImageInfo { sType: RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, path: path.as_ptr() as *const c_char, pathLength: path.len(), width: 400, height: 300, ..std::mem::zeroed() };
+        assert_eq!(rfRenderToImage(ctx, &png, std::ptr::null_mut(), std::ptr::null_mut()), RF_SUCCESS);
         let _ = std::fs::remove_file(&dir);
         assert!(ed.painted);
 

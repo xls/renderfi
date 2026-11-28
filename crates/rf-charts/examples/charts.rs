@@ -135,11 +135,11 @@ fn kinds(name: &str, theme: &str) {
     let r = ui.layout(id(&ui, "line")).unwrap().content;
     ui.input(Input::PointerMove { x: r.x + r.width * 0.6, y: r.y + r.height * 0.5 });
     let path = format!("out/charts-{name}.png");
-    ui.render_to_png(path.as_ref(), w as u32, h as u32, 1.0).unwrap();
+    ui.render_to_image(&path, &renderfi::ImageOptions::new(w as u32, h as u32)).unwrap();
     let r = ui.layout(id(&ui, "donut")).unwrap().content;
     ui.input(Input::PointerMove { x: r.x + r.width * 0.5 + r.height * 0.36, y: r.y + r.height * 0.55 });
     let path2 = format!("out/charts-{name}-donut-hover.png");
-    ui.render_to_png(path2.as_ref(), w as u32, h as u32, 1.0).unwrap();
+    ui.render_to_image(&path2, &renderfi::ImageOptions::new(w as u32, h as u32)).unwrap();
     for warning in ui.take_warnings() {
         eprintln!("warning: {warning}");
     }
@@ -216,7 +216,7 @@ fn million(name: &str, theme: &str) {
     set(&mut ui, "zoom-title", "Zoomed to x 400,000 .. 400,300 (wheel to zoom, drag to pan)".to_string());
     ui.update(w, h);
     let path = format!("out/charts-million-{name}.png");
-    let stats = ui.render_to_png(path.as_ref(), w as u32, h as u32, 1.0).unwrap();
+    let stats = ui.render_to_image(&path, &renderfi::ImageOptions::new(w as u32, h as u32)).unwrap();
     println!("{path}");
     if name == "dark" {
         println!("2 x {N} points: built in {:.0} ms", build.as_secs_f64() * 1e3);

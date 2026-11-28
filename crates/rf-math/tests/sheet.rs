@@ -17,7 +17,7 @@ fn check(name: &str, theme: &str) {
     let mut app = TestApp::new(example::sheet_ui(theme), (), example::SHEET_SIZE);
     let out = here.join("../../out/math");
     std::fs::create_dir_all(&out).unwrap();
-    app.save_png(&out.join(format!("{name}.png")));
+    app.save_screenshot(&out.join(format!("{name}.png")));
     app.expect_golden(&golden, name);
     app.expect_no_problems();
 }

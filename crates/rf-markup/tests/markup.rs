@@ -338,9 +338,8 @@ fn attribute_errors() {
     let e = one_error("<x a=/>");
     assert_eq!(e.message, "missing value after 'a='; write a=\"...\"");
 
-    let e = one_error("<x a:b=\"1\"/>");
-    assert!(e.message.starts_with("unexpected ':' in <x>"), "{}", e.message);
-    assert_eq!(e.pos, pos(1, 5));
+    // (one colon between two parts is a name: `xlink:href`; a colon at the end is not)
+    assert!(!errors("<x a:=\"1\"/>").is_empty());
 }
 
 #[test]
@@ -435,4 +434,14 @@ fn file_of_maps_node_ranges() {
     assert_eq!(d.file_of(0), None);
     assert_eq!(d.file_of(1), Some("panel.rfml"));
     assert_eq!(d.file_of(7), Some("panel.rfml"));
+}
+
+#[test]
+fn names_with_a_package() {
+    let d = parse(r#"<mylib:card x:y="1"><mylib:item/></mylib:card>"#);
+    assert_eq!(d.nodes[0].tag(), Some("mylib:card"));
+    assert!(d.nodes[0].attr("x:y").is_some());
+    assert_eq!(d.nodes[1].tag(), Some("mylib:item"));
+    // a colon at the end is no part of the name
+    assert!(parse_document("<mylib:/>").is_err());
 }

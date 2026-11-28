@@ -1095,28 +1095,43 @@ inline void fromC(const RfPropertyInfo& c, M_RfPropertyInfo& m) {
     m.category = c.category;
 }
 
-// Headless rendering into a PNG file.
-struct M_RfRenderToPngInfo {
+// Headless rendering into an image file or into memory. Zero means the default for every field but width and height.
+struct M_RfRenderToImageInfo {
+    RfImageFormat format{};
+    uint32_t quality{};
     std::string path;
     uint32_t width{};
     uint32_t height{};
     float scale{};
+    RfNode node{};
+    bool useBackground{};
+    uint32_t background{};
 };
-inline void toC(const M_RfRenderToPngInfo& m, RfRenderToPngInfo& c, Scratch& s) {
+inline void toC(const M_RfRenderToImageInfo& m, RfRenderToImageInfo& c, Scratch& s) {
     (void)s;
-    c.sType = RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO;
+    c.sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO;
     c.pNext = nullptr;
+    c.format = m.format;
+    c.quality = (uint32_t)(m.quality);
     c.path = m.path.data();
     c.pathLength = m.path.size();
     c.width = (uint32_t)(m.width);
     c.height = (uint32_t)(m.height);
     c.scale = (float)(m.scale);
+    c.node = m.node;
+    c.useBackground = (RfBool32)((m.useBackground) ? 1 : 0);
+    c.background = (uint32_t)(m.background);
 }
-inline void fromC(const RfRenderToPngInfo& c, M_RfRenderToPngInfo& m) {
+inline void fromC(const RfRenderToImageInfo& c, M_RfRenderToImageInfo& m) {
+    m.format = c.format;
+    m.quality = (uint32_t)(c.quality);
     m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
     m.width = (uint32_t)(c.width);
     m.height = (uint32_t)(c.height);
     m.scale = (float)(c.scale);
+    m.node = c.node;
+    m.useBackground = (c.useBackground) != 0;
+    m.background = (uint32_t)(c.background);
 }
 
 // One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`.
@@ -3695,6 +3710,13 @@ void g_rfSetMode(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetMode", r); return; }
 }
 
+void g_rfSetPreferredColorScheme(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfPreferredColorScheme v0 = (RfPreferredColorScheme)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfSetPreferredColorScheme(self, v0);
+    if (r < 0) { fail("rfSetPreferredColorScheme", r); return; }
+}
+
 void g_rfSetSubpixelOrder(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfSubpixelOrder v0 = (RfSubpixelOrder)(int32_t)gen->GetArgDWord(0);
@@ -3733,13 +3755,19 @@ void g_rfNextAction(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
-void g_rfRenderToPng(asIScriptGeneric* gen) {
+void g_rfRenderToImage(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
-    RfRenderToPngInfo c0{};
-    toC(*static_cast<const M_RfRenderToPngInfo*>(gen->GetArgAddress(0)), c0, s);
-    RfResult r = rfRenderToPng(self, &c0);
-    if (r < 0) { fail("rfRenderToPng", r); return; }
+    RfRenderToImageInfo c0{};
+    toC(*static_cast<const M_RfRenderToImageInfo*>(gen->GetArgAddress(0)), c0, s);
+    const uint8_t* o2 = nullptr;
+    size_t o2n = 0;
+    RfResult r = rfRenderToImage(self, &c0, &o2, &o2n);
+    if (r < 0) { fail("rfRenderToImage", r); return; }
+    CScriptArray* ao2 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"), (asUINT)(o2n));
+    for (asUINT i = 0; i < (asUINT)(o2n); i++) *static_cast<uint8_t*>(ao2->At(i)) = (uint8_t)(o2[i]);
+    gen->SetReturnObject(ao2);
+    ao2->Release();
 }
 
 void g_rfTraceSetEnabled(asIScriptGeneric* gen) {
@@ -5071,10 +5099,12 @@ int registerAll(asIScriptEngine* e) {
         "LengthUnit",
         "SubpixelOrder",
         "Mode",
+        "PreferredColorScheme",
         "DrawVerb",
         "PointerKind",
         "WidgetEventType",
         "PropertyFieldKind",
+        "ImageFormat",
         "DocumentSourceType",
         "CommandType",
         "RendererPreference",
@@ -5125,7 +5155,7 @@ int registerAll(asIScriptEngine* e) {
         {"StructureType", "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", 1},
         {"StructureType", "RF_STRUCTURE_TYPE_TYPE_INFO", 2},
         {"StructureType", "RF_STRUCTURE_TYPE_PROPERTY_INFO", 3},
-        {"StructureType", "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", 4},
+        {"StructureType", "RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO", 4},
         {"StructureType", "RF_STRUCTURE_TYPE_TYPE_CREATE_INFO", 5},
         {"StructureType", "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO", 6},
         {"StructureType", "RF_STRUCTURE_TYPE_INPUT_EVENT", 7},
@@ -5264,6 +5294,9 @@ int registerAll(asIScriptEngine* e) {
         {"Mode", "RF_MODE_RELEASE", 0},
         {"Mode", "RF_MODE_DEBUG", 1},
         {"Mode", "RF_MODE_EDITOR", 2},
+        {"PreferredColorScheme", "RF_PREFERRED_COLOR_SCHEME_SYSTEM", 0},
+        {"PreferredColorScheme", "RF_PREFERRED_COLOR_SCHEME_LIGHT", 1},
+        {"PreferredColorScheme", "RF_PREFERRED_COLOR_SCHEME_DARK", 2},
         {"DrawVerb", "RF_DRAW_VERB_MOVE_TO", 0},
         {"DrawVerb", "RF_DRAW_VERB_LINE_TO", 1},
         {"DrawVerb", "RF_DRAW_VERB_QUAD_TO", 2},
@@ -5301,6 +5334,11 @@ int registerAll(asIScriptEngine* e) {
         {"PropertyFieldKind", "RF_PROPERTY_FIELD_ANGLE", 9},
         {"PropertyFieldKind", "RF_PROPERTY_FIELD_PATH", 10},
         {"PropertyFieldKind", "RF_PROPERTY_FIELD_GROUP", 11},
+        {"ImageFormat", "RF_IMAGE_FORMAT_AUTO", 0},
+        {"ImageFormat", "RF_IMAGE_FORMAT_PNG", 1},
+        {"ImageFormat", "RF_IMAGE_FORMAT_JPEG", 2},
+        {"ImageFormat", "RF_IMAGE_FORMAT_BMP", 3},
+        {"ImageFormat", "RF_IMAGE_FORMAT_RAW_RGBA8", 4},
         {"DocumentSourceType", "RF_DOCUMENT_SOURCE_MARKUP", 0},
         {"DocumentSourceType", "RF_DOCUMENT_SOURCE_FILE", 1},
         {"DocumentSourceType", "RF_DOCUMENT_SOURCE_BUNDLE", 2},
@@ -5557,7 +5595,7 @@ int registerAll(asIScriptEngine* e) {
         {"ContextCreateInfo", (int)sizeof(M_RfContextCreateInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfContextCreateInfo>()},
         {"TypeInfo", (int)sizeof(M_RfTypeInfo), asOBJ_VALUE | asGetTypeTraits<M_RfTypeInfo>()},
         {"PropertyInfo", (int)sizeof(M_RfPropertyInfo), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyInfo>()},
-        {"RenderToPngInfo", (int)sizeof(M_RfRenderToPngInfo), asOBJ_VALUE | asGetTypeTraits<M_RfRenderToPngInfo>()},
+        {"RenderToImageInfo", (int)sizeof(M_RfRenderToImageInfo), asOBJ_VALUE | asGetTypeTraits<M_RfRenderToImageInfo>()},
         {"PropertyValue", (int)sizeof(M_RfPropertyValue), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyValue>()},
         {"NodeCreateInfo", (int)sizeof(M_RfNodeCreateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfNodeCreateInfo>()},
         {"DocumentPolicy", (int)sizeof(M_RfDocumentPolicy), asOBJ_VALUE | asGetTypeTraits<M_RfDocumentPolicy>()},
@@ -5654,9 +5692,9 @@ int registerAll(asIScriptEngine* e) {
         {"PropertyInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPropertyInfo>},
         {"PropertyInfo", asBEHAVE_CONSTRUCT, "void f(const PropertyInfo &in other)", valueCopy<M_RfPropertyInfo>},
         {"PropertyInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPropertyInfo>},
-        {"RenderToPngInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfRenderToPngInfo>},
-        {"RenderToPngInfo", asBEHAVE_CONSTRUCT, "void f(const RenderToPngInfo &in other)", valueCopy<M_RfRenderToPngInfo>},
-        {"RenderToPngInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfRenderToPngInfo>},
+        {"RenderToImageInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfRenderToImageInfo>},
+        {"RenderToImageInfo", asBEHAVE_CONSTRUCT, "void f(const RenderToImageInfo &in other)", valueCopy<M_RfRenderToImageInfo>},
+        {"RenderToImageInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfRenderToImageInfo>},
         {"PropertyValue", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPropertyValue>},
         {"PropertyValue", asBEHAVE_CONSTRUCT, "void f(const PropertyValue &in other)", valueCopy<M_RfPropertyValue>},
         {"PropertyValue", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPropertyValue>},
@@ -5882,10 +5920,15 @@ int registerAll(asIScriptEngine* e) {
         {"PropertyInfo", "uint enumValueCount", asOFFSET(M_RfPropertyInfo, enumValueCount)},
         {"PropertyInfo", "string doc", asOFFSET(M_RfPropertyInfo, doc)},
         {"PropertyInfo", "Atom category", asOFFSET(M_RfPropertyInfo, category)},
-        {"RenderToPngInfo", "string path", asOFFSET(M_RfRenderToPngInfo, path)},
-        {"RenderToPngInfo", "uint width", asOFFSET(M_RfRenderToPngInfo, width)},
-        {"RenderToPngInfo", "uint height", asOFFSET(M_RfRenderToPngInfo, height)},
-        {"RenderToPngInfo", "float scale", asOFFSET(M_RfRenderToPngInfo, scale)},
+        {"RenderToImageInfo", "ImageFormat format", asOFFSET(M_RfRenderToImageInfo, format)},
+        {"RenderToImageInfo", "uint quality", asOFFSET(M_RfRenderToImageInfo, quality)},
+        {"RenderToImageInfo", "string path", asOFFSET(M_RfRenderToImageInfo, path)},
+        {"RenderToImageInfo", "uint width", asOFFSET(M_RfRenderToImageInfo, width)},
+        {"RenderToImageInfo", "uint height", asOFFSET(M_RfRenderToImageInfo, height)},
+        {"RenderToImageInfo", "float scale", asOFFSET(M_RfRenderToImageInfo, scale)},
+        {"RenderToImageInfo", "Node node", asOFFSET(M_RfRenderToImageInfo, node)},
+        {"RenderToImageInfo", "bool useBackground", asOFFSET(M_RfRenderToImageInfo, useBackground)},
+        {"RenderToImageInfo", "uint background", asOFFSET(M_RfRenderToImageInfo, background)},
         {"PropertyValue", "Atom property_", asOFFSET(M_RfPropertyValue, property)},
         {"PropertyValue", "string name", asOFFSET(M_RfPropertyValue, name)},
         {"PropertyValue", "Value value", asOFFSET(M_RfPropertyValue, value)},
@@ -6117,7 +6160,7 @@ int registerAll(asIScriptEngine* e) {
         {"PropertyField", "PropertyField &opAssign(const PropertyField &in other)", valueAssign<M_RfPropertyField>},
         {"TypeInfo", "TypeInfo &opAssign(const TypeInfo &in other)", valueAssign<M_RfTypeInfo>},
         {"PropertyInfo", "PropertyInfo &opAssign(const PropertyInfo &in other)", valueAssign<M_RfPropertyInfo>},
-        {"RenderToPngInfo", "RenderToPngInfo &opAssign(const RenderToPngInfo &in other)", valueAssign<M_RfRenderToPngInfo>},
+        {"RenderToImageInfo", "RenderToImageInfo &opAssign(const RenderToImageInfo &in other)", valueAssign<M_RfRenderToImageInfo>},
         {"PropertyValue", "PropertyValue &opAssign(const PropertyValue &in other)", valueAssign<M_RfPropertyValue>},
         {"NodeCreateInfo", "NodeCreateInfo &opAssign(const NodeCreateInfo &in other)", valueAssign<M_RfNodeCreateInfo>},
         {"DocumentPolicy", "DocumentPolicy &opAssign(const DocumentPolicy &in other)", valueAssign<M_RfDocumentPolicy>},
@@ -6285,12 +6328,13 @@ int registerAll(asIScriptEngine* e) {
         {"Context", "void setDebugOverlay(bool enabled)", g_rfSetDebugOverlay},
         {"Context", "Mode getMode()", g_rfGetMode},
         {"Context", "void setMode(Mode mode)", g_rfSetMode},
+        {"Context", "void setPreferredColorScheme(PreferredColorScheme scheme)", g_rfSetPreferredColorScheme},
         {"Context", "void setSubpixelOrder(SubpixelOrder order)", g_rfSetSubpixelOrder},
         {"Context", "void setTextContrast(float contrast)", g_rfSetTextContrast},
         {"Context", "void setClipboardKeys(bool enabled)", g_rfSetClipboardKeys},
         {"Context", "void focus(Node node)", g_rfFocus},
         {"Context", "bool nextAction(Action &out action)", g_rfNextAction},
-        {"Context", "void renderToPng(const RenderToPngInfo &in info)", g_rfRenderToPng},
+        {"Context", "array<uint8>@ renderToImage(const RenderToImageInfo &in info)", g_rfRenderToImage},
         {nullptr, "void traceSetEnabled(uint enabled)", g_rfTraceSetEnabled},
         {nullptr, "uint traceName(const string &in name)", g_rfTraceName},
         {nullptr, "void traceBegin(uint name)", g_rfTraceBegin},
@@ -6584,10 +6628,10 @@ int setArg(asIScriptContext* context, asUINT arg, const RfPropertyInfo & value, 
     return context->SetArgAddress(arg, m);
 }
 
-int setArg(asIScriptContext* context, asUINT arg, const RfRenderToPngInfo & value, Holder& holder) {
-    M_RfRenderToPngInfo* m = new M_RfRenderToPngInfo();
+int setArg(asIScriptContext* context, asUINT arg, const RfRenderToImageInfo & value, Holder& holder) {
+    M_RfRenderToImageInfo* m = new M_RfRenderToImageInfo();
     fromC(value, *m);
-    holder.keep(m, [](void* p) { delete static_cast<M_RfRenderToPngInfo*>(p); });
+    holder.keep(m, [](void* p) { delete static_cast<M_RfRenderToImageInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

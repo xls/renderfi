@@ -60,7 +60,7 @@ fn shot(theme: &str, lang: &str, name: &str, act: impl FnOnce(&mut Ui, &mut Widg
     // the timeline's waveforms and film strip
     m.frame(&mut ui, W, H);
     let path = format!("out/widgets-{name}-{theme}.png");
-    ui.render_to_png(path.as_ref(), W as u32, H as u32, 1.0).unwrap();
+    ui.render_to_image(&path, &renderfi::ImageOptions::new(W as u32, H as u32)).unwrap();
     for warning in ui.take_warnings() {
         eprintln!("{name}: {warning}");
     }

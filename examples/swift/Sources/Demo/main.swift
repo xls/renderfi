@@ -46,8 +46,7 @@ do {
         // one call makes the node with its parent and text (RfNodeCreateInfo also has id, classes, CSS and properties)
         let node = try "text".withCString { type in
             try title.withCString { text in
-                var ci = RfNodeCreateInfo()
-                ci.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO
+                var ci = RfNodeCreateInfo() // createNode sets sType
                 ci.typeName = type
                 ci.typeNameLength = 4
                 ci.parent = list.handle
@@ -65,6 +64,12 @@ do {
         let row = try ui.getNodeUserData(node).map { Unmanaged<Row>.fromOpaque($0).takeUnretainedValue() }
         print("\(try ui.getText(node)) at y \(try ui.getNodeBox(node).borderBox.y), row object: \(row?.title ?? "none")")
     }
+
+    // a picture without a window: the struct's init takes keyword arguments
+    // with defaults, sets sType, and copies the path for the call
+    try ui.renderToImage(RenderToImageInfo(path: "out/swift_demo.png", width: 480, height: 360))
+    let jpeg = try ui.renderToImage(RenderToImageInfo(format: .jpeg, quality: 85, width: 480, height: 360))
+    print("wrote out/swift_demo.png and a JPEG of \(jpeg.count) bytes in memory")
 
     let window = try app.window(ui, title: "renderfi from Swift", width: 480, height: 360)
     print("window open, drawn by the \(try window.getState().gpu != 0 ? "GPU" : "CPU")")

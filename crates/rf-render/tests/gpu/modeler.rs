@@ -32,11 +32,12 @@ fn modeler_list_on(theme: &str, order: Option<renderfi::SubpixelOrder>) -> (rend
     ui.update(1600.0, 1000.0);
     let list = ui.display_list().clone();
     // the comparison covers the timeline: its waveforms (a filled shape with
-    // a point per pixel column) and the pictures of its film strip
+    // a point per pixel column) and the pictures of its film strip (what is
+    // outside its clip is not in the list: one waveform shows)
     let flat = list.flatten();
     let waves = flat.cmds.iter().filter(|c| matches!(c, Cmd::Path { path, fill: Some(_), .. } if path.verbs.len() > 300)).count();
     let pictures = flat.cmds.iter().filter(|c| matches!(c, Cmd::Image { .. })).count();
-    assert!(waves >= 2 && pictures >= 8, "{theme}: {waves} waveforms, {pictures} pictures in the list");
+    assert!(waves >= 1 && pictures >= 8, "{theme}: {waves} waveforms, {pictures} pictures in the list");
     (ui, list)
 }
 

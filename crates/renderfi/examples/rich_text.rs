@@ -21,6 +21,6 @@ fn main() {
         .expect("markup");
     ui.set_root(root).unwrap();
     std::fs::create_dir_all("out").ok();
-    ui.render_to_png("out/rich_text.png".as_ref(), 560, 230, 1.0).unwrap();
+    ui.render_to_image("out/rich_text.png", &renderfi::ImageOptions::new(560, 230)).unwrap();
     println!("wrote out/rich_text.png");
 }

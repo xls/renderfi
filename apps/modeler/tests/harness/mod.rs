@@ -192,7 +192,7 @@ pub fn check(app: &mut App, name: &str) {
     let out = here.join("../../out/golden");
     let picture = app.picture();
     let _ = std::fs::create_dir_all(&out);
-    picture.write_png(&out.join(format!("{name}.png"))).expect("the picture is written");
+    picture.save(&out.join(format!("{name}.png"))).expect("the picture is written");
     let panel = app.inspector.ui().map(Ui::dump_tree).unwrap_or_default();
     Golden::new(here.join("tests/golden"), out).check(name).text("txt", &panel).hash(&picture).finish();
 }
