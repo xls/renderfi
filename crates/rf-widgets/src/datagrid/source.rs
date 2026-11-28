@@ -522,8 +522,8 @@ fn compare(a: &CellValue, b: &CellValue) -> Ordering {
         }
     }
     match (a, b) {
-        (Number(x), Number(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
-        (Text(x), Text(y)) => x.to_lowercase().cmp(&y.to_lowercase()).then_with(|| x.cmp(y)),
+        (Number(x), Number(y)) => crate::sort::number_cmp(*x, *y),
+        (Text(x), Text(y)) => crate::sort::natural_cmp(x, y),
         (Bool(x), Bool(y)) => x.cmp(y),
         (Color(x), Color(y)) => x.cmp(y),
         _ => rank(a).cmp(&rank(b)),

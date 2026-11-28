@@ -59,6 +59,7 @@ pub mod nodegraph;
 #[cfg(any(feature = "tree-view", feature = "data-grid"))]
 mod reuse;
 pub mod skin;
+pub mod sort;
 pub mod tree;
 #[cfg(feature = "basic")]
 pub mod widgets;

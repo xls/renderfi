@@ -98,11 +98,6 @@ impl TreeDemo {
                     self.loads.push((a.node, ItemId(i as u32), ui.now() + LOAD_TIME));
                 }
             }
-            "sort" => {
-                if let Some(model) = widgets.tree_model_mut(a.node) {
-                    model.sort_by_label(false, true);
-                }
-            }
             _ => {}
         }
         true
