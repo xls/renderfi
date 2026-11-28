@@ -25,7 +25,7 @@ pub(crate) struct Picker {
 
 impl Widgets {
     pub(crate) fn open_color(&mut self, ui: &mut Ui, picker: NodeId) -> Result<(), Error> {
-        let anchor = Anchor::Below(screen_rect(ui, picker).ok_or(Error::InvalidHandle)?);
+        let anchor = Anchor::Below(screen_rect(ui, picker).ok_or(Error::InvalidHandle { node: picker })?);
         let popup = self.new_popup(ui, picker, "color-popup", "dialog", anchor)?;
         let main = ui.add(Some(popup), "box", "flex-direction: row")?;
         ui.set(main, atoms::CLASS, "color-main")?;

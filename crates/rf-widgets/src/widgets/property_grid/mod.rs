@@ -560,7 +560,7 @@ impl PropertyGrid {
             let row = &self.rows[r];
             let (group, hidden) = (row.field.kind == FieldKind::Group, row.hide != 0);
             let parent = match row.parent {
-                Some(p) => self.rows[p as usize].group.ok_or(Error::InvalidHandle)?,
+                Some(p) => self.rows[p as usize].group.ok_or(Error::NO_NODE)?,
                 None => self.cats[row.cat as usize].body,
             };
             let ctx = ui.context_mut();
@@ -1014,7 +1014,7 @@ impl Widgets {
             return Err(Error::InvalidArgument("not a property-grid node"));
         }
         self.find_prop_grids(ui, &[node]);
-        self.prop_index(node).ok_or(Error::InvalidHandle)
+        self.prop_index(node).ok_or(Error::NO_NODE)
     }
 
     /// Make a PropertyGrid for every new property-grid node; drop those of dead nodes.

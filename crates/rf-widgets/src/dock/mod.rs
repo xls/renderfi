@@ -364,8 +364,8 @@ impl Dock {
 
     /// Show `panel` in its area (bring its tab to the front).
     pub fn activate(&self, ui: &mut Ui, panel: NodeId) -> Result<(), Error> {
-        let area = parent(ui, panel).ok_or(Error::InvalidHandle)?;
-        let i = self.panels(ui, area).iter().position(|&p| p == panel).ok_or(Error::InvalidHandle)?;
+        let area = parent(ui, panel).ok_or(Error::InvalidHandle { node: panel })?;
+        let i = self.panels(ui, area).iter().position(|&p| p == panel).ok_or(Error::NO_NODE)?;
         ui.set(area, self.n.active, i as i64)?;
         self.show_active(ui, area)
     }

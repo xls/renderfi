@@ -1323,7 +1323,7 @@ impl Widgets {
     /// Fill it, then call [`Widgets::show_popup`].
     pub(crate) fn new_popup(&mut self, ui: &mut Ui, owner: NodeId, class: &str, role: &str, anchor: Anchor) -> Result<NodeId, Error> {
         self.close_popup(ui);
-        let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
+        let (root, _) = root_rect(ui).ok_or(Error::NO_NODE)?;
         // inside an open modal dialog, the popup goes into it (outside is inert)
         // a widget of a sandboxed document keeps its popup inside the
         // document's container, unless the policy lets popups out

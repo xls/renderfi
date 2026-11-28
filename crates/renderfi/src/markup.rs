@@ -229,12 +229,12 @@ impl Ui {
         };
         let node = match self.ctx.create(made) {
             Ok(n) => n,
-            Err(_) => {
-                let known: Vec<String> = self.type_names();
+            Err(e) => {
                 let file = doc.file_of(i).map(|f| format!("{f}: ")).unwrap_or_default();
-                let why = match self.missing_elements.get(tag.as_str()) {
-                    Some(note) => format!(": {note}"),
-                    None => suggest(tag, &known),
+                let why = match (self.missing_elements.get(tag.as_str()), e) {
+                    (Some(note), _) => format!(": {note}"),
+                    (None, Error::UnknownType { nearest: Some(n), .. }) => format!("; did you mean '{n}'?"),
+                    (None, _) => String::new(),
                 };
                 errors.push(diag(mnode.pos, format!("{file}unknown element <{tag}>{why}")));
                 return None;
@@ -306,14 +306,14 @@ impl Ui {
             }
             match self.apply_attr(node, a) {
                 // a component whose file is loading: its props come with it
-                Err(Error::UnknownProperty) if waiting => self.components.stash(node, a),
+                Err(Error::UnknownProperty { .. }) if waiting => self.components.stash(node, a),
                 // an HTML page: an attribute the engine does not know is left
                 // out with a warning (pages carry many), not an error
-                Err(Error::UnknownProperty) if self.html_preset() && self.sandbox.building.is_none() => {
-                    let why = self.explain_attr_error(node, &a.name, &Error::UnknownProperty);
+                Err(e @ Error::UnknownProperty { .. }) if self.html_preset() && self.sandbox.building.is_none() => {
+                    let why = self.explain_attr_error(&a.name, &e);
                     self.frame.warn(format!("<{tag}>: {why}; it is left out (data-* and aria-* attributes are kept)"));
                 }
-                Err(e) => errors.push(diag(a.pos, self.explain_attr_error(node, &a.name, &e))),
+                Err(e) => errors.push(diag(a.pos, self.explain_attr_error(&a.name, &e))),
                 Ok(()) => {}
             }
         }
@@ -475,21 +475,10 @@ impl Ui {
         self.missing_elements.insert(tag.into(), note.into());
     }
 
-    fn type_names(&self) -> Vec<String> {
-        let r = self.ctx.registry();
-        r.ids().filter_map(|t| r.get(t).and_then(|i| self.ctx.atom_name(i.name))).map(|s| s.to_string()).collect()
-    }
-
-    pub(crate) fn explain_attr_error(&self, node: NodeId, name: &str, e: &Error) -> String {
+    pub(crate) fn explain_attr_error(&self, name: &str, e: &Error) -> String {
         match e {
-            Error::UnknownProperty => {
-                let props: Vec<String> = self
-                    .ctx
-                    .type_info(node)
-                    .map(|t| t.props.iter().filter_map(|p| self.ctx.atom_name(p.name)).map(|s| s.to_string()).collect())
-                    .unwrap_or_default();
-                format!("unknown attribute '{name}'{}", suggest(name, &props))
-            }
+            Error::UnknownProperty { nearest: Some(n), .. } => format!("unknown attribute '{name}'; did you mean '{n}'?"),
+            Error::UnknownProperty { .. } => format!("unknown attribute '{name}'"),
             other => format!("attribute '{name}': {other}"),
         }
     }
@@ -504,25 +493,3 @@ fn diag(pos: Pos, message: String) -> Diagnostic {
     Diagnostic { pos, message }
 }
 
-/// "; did you mean 'x'?" for the closest name, if it is close enough.
-fn suggest(word: &str, options: &[String]) -> String {
-    let best = options.iter().map(|o| (edit_distance(word, o), o)).min_by_key(|(d, _)| *d);
-    match best {
-        // (a name shorter than the distance is no help: every word is close to 'i')
-        Some((d, o)) if d <= 2.max(word.len() / 3) && d < o.len() => format!("; did you mean '{o}'?"),
-        _ => String::new(),
-    }
-}
-
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut cur = vec![i + 1; b.len() + 1];
-        for (j, &cb) in b.iter().enumerate() {
-            cur[j + 1] = (prev[j] + (ca != cb) as usize).min(prev[j + 1] + 1).min(cur[j] + 1);
-        }
-        prev = cur;
-    }
-    prev[b.len()]
-}

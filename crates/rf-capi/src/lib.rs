@@ -216,13 +216,13 @@ thread_local! {
 fn err(e: &Error) -> RfResult {
     match e {
         Error::InvalidArgument(_) => RF_ERROR_INVALID_ARGUMENT,
-        Error::InvalidHandle => RF_ERROR_INVALID_HANDLE,
+        Error::InvalidHandle { .. } => RF_ERROR_INVALID_HANDLE,
         Error::WrongThread => RF_ERROR_WRONG_THREAD,
-        Error::UnknownType => RF_ERROR_UNKNOWN_TYPE,
-        Error::UnknownProperty => RF_ERROR_UNKNOWN_PROPERTY,
+        Error::UnknownType { .. } => RF_ERROR_UNKNOWN_TYPE,
+        Error::UnknownProperty { .. } => RF_ERROR_UNKNOWN_PROPERTY,
         Error::TypeMismatch { .. } => RF_ERROR_TYPE_MISMATCH,
-        Error::ReadOnly => RF_ERROR_READ_ONLY,
-        Error::Cycle => RF_ERROR_CYCLE,
+        Error::ReadOnly { .. } => RF_ERROR_READ_ONLY,
+        Error::Cycle { .. } => RF_ERROR_CYCLE,
     }
 }
 

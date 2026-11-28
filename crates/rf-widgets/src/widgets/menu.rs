@@ -41,7 +41,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, menu: NodeId) -> Result<(), Error> {
 impl Widgets {
     /// Open the items of a menu of a menu-bar under it.
     pub(crate) fn open_menu(&mut self, ui: &mut Ui, menu: NodeId) -> Result<(), Error> {
-        let r = screen_rect(ui, menu).ok_or(Error::InvalidHandle)?;
+        let r = screen_rect(ui, menu).ok_or(Error::InvalidHandle { node: menu })?;
         self.open_menu_at(ui, menu, Anchor::Below(r))
     }
 
@@ -49,7 +49,7 @@ impl Widgets {
     pub(crate) fn open_menu_at(&mut self, ui: &mut Ui, menu: NodeId, anchor: Anchor) -> Result<(), Error> {
         let sources: Vec<NodeId> = children(ui, menu).iter().copied().filter(|&c| is(ui, c, self.n.menu_item) || is(ui, c, self.n.menu_separator)).collect();
         self.open_list(ui, menu, anchor, ListSpec { sources: &sources, class: "menu-popup", role: "menu", item_role: "menuitem", current: None, keep_focus: false })?;
-        let p = self.popup.as_ref().map(|p| p.node).ok_or(Error::InvalidHandle)?;
+        let p = self.popup.as_ref().map(|p| p.node).ok_or(Error::NO_NODE)?;
         // the menu is named like its title (a context-menu has none)
         copy_props(ui, menu, p, &[(self.n.title, atoms::LABEL), (self.n.title_key, atoms::LABEL_KEY)])?;
         if let Anchor::Below(_) = anchor {

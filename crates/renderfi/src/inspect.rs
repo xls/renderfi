@@ -572,7 +572,7 @@ impl Ui {
         let custom = name.starts_with("--");
         let atom = self.ctx.lookup_atom(name);
         if !custom && atom.is_none() {
-            return Err(Error::UnknownProperty);
+            return Err(self.unknown_style_property(name));
         }
         let old = self.tools.edits.iter().position(|e| e.target == *target && e.name == name);
         // the edit as it is after this change
@@ -593,7 +593,7 @@ impl Ui {
                 if let (EditChange::Set { value, .. }, Some(atom), false) = (&change, atom, value_has_var(&change)) {
                     for node in self.select(selectors).unwrap_or_default() {
                         match self.ctx.convert(node, atom, &Value::from(value.as_str())) {
-                            Err(Error::UnknownProperty) => continue, // the rule also matches other types
+                            Err(Error::UnknownProperty { .. }) => continue, // the rule also matches other types
                             Err(e) => return Err(e),
                             Ok(_) => break,
                         }
@@ -841,5 +841,18 @@ impl Ui {
     /// Nothing is kept for tools: no node sources, no spans in the sheets.
     pub(crate) fn tools_are_empty(&self) -> bool {
         self.tools.sources.is_empty() && self.tools.texts.is_empty() && self.tools.edits.is_empty() && self.sheets.iter().all(|(_, s)| s.spans.is_none())
+    }
+}
+
+impl Ui {
+    /// The error for a style property name that no type has. It names
+    /// the closest property of any type.
+    #[cold]
+    fn unknown_style_property(&self, name: &str) -> Error {
+        let r = self.ctx.registry();
+        let mut names: Vec<Arc<str>> = r.ids().filter_map(|t| r.get(t)).flat_map(|t| t.props.iter().filter_map(|p| self.ctx.atom_name(p.name))).collect();
+        names.sort_unstable();
+        names.dedup();
+        Error::unknown_property("", name, names.iter().map(|n| &**n))
     }
 }

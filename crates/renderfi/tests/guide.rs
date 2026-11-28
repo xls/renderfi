@@ -403,19 +403,19 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
             continue;
         }
         // the node types a property may belong to: take the first one that has it
-        let mut result = Err(renderfi::Error::UnknownProperty);
+        let mut result = Err(renderfi::Error::unknown_property("", name, []));
         for ty in types {
             let probe = ui.add(Some(root), ty, "").unwrap();
             // (inherit and the like are for rules: here the property must exist)
             let wide = ["inherit", "initial", "unset", "revert", "revert-layer"].contains(&value.as_str());
             result = if wide { ui.get(probe, name).map(drop) } else { ui.set_declaration(probe, name, value.as_str()) };
-            if !matches!(result, Err(renderfi::Error::UnknownProperty)) {
+            if !matches!(result, Err(renderfi::Error::UnknownProperty { .. })) {
                 break;
             }
         }
         match result {
             Ok(()) => {}
-            Err(renderfi::Error::UnknownProperty) => out.push(format!("CSS: unknown property '{name}'")),
+            Err(renderfi::Error::UnknownProperty { .. }) => out.push(format!("CSS: unknown property '{name}'")),
             Err(e) => out.push(format!("CSS: {name}: {value}: {e}")),
         }
     }

@@ -3360,7 +3360,7 @@ impl FrameState {
             None => {
                 let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
                     Ok(v) => Some(Converted::One(v)),
-                    Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
+                    Err(rf_core::Error::UnknownProperty { .. }) => None, // fine: the rule also matched other node types
                     // a shorthand with a value its own property cannot hold: its longhands
                     Err(e) => match split_shorthand(ctx, node, name, &value) {
                         Some(parts) => Some(Converted::Many(parts)),

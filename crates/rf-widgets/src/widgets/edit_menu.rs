@@ -90,7 +90,7 @@ impl Widgets {
         if let Some(m) = self.edit_menu.menu.filter(|&m| ui.context().node(m).is_some()) {
             return Ok(m);
         }
-        let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
+        let (root, _) = root_rect(ui).ok_or(Error::NO_NODE)?;
         let menu = ui.add(Some(root), "context-menu", "")?;
         ui.set(menu, atoms::ID, "rf-edit-menu")?;
         let mut items = Vec::new();
