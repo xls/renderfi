@@ -38,7 +38,7 @@ struct T {
 impl T {
     fn new() -> T {
         let mut ui = Ui::with_threads(1);
-        rf_widgets::register(&mut ui).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
         rf_app_kit::register(&mut ui).unwrap();
         let root = ui.load_markup(FORM).unwrap_or_else(|e| panic!("{e:#?}"));
         ui.set_root(root).unwrap();
@@ -235,7 +235,7 @@ size.xl = XL ist ausverkauft.
 impl T {
     fn with(markup: &str) -> T {
         let mut ui = Ui::with_threads(1);
-        rf_widgets::register(&mut ui).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
         rf_app_kit::register(&mut ui).unwrap();
         let root = ui.load_markup(markup).unwrap_or_else(|e| panic!("{e:#?}"));
         ui.set_root(root).unwrap();

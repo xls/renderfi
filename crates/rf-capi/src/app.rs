@@ -345,19 +345,13 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             return RF_SUCCESS;
         }
         let enable = |ui: &mut Ui| -> Result<rf_widgets::Widgets, renderfi::Error> {
-            rf_widgets::register(ui)?;
-            // docking (rfDockAttach) and the node editor: their types too
-            rf_widgets::dock::register(ui)?;
-            rf_widgets::nodegraph::register(ui)?;
+            // every widget group: docking (rfDockAttach), the node editor and
+            // the code editor too (unless rfCodeEditorRegister made it already)
+            let widgets = rf_widgets::Widgets::install(ui, &rf_widgets::WidgetsInfo::default())?;
             // the look Rust apps get: the default look and the default skin
             // (theme colors, the dock's tabs, handles and drag preview)
             rf_widgets::skin::set(ui, rf_widgets::skin::Skin::Default).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
-            // the code editor too, unless rfCodeEditorRegister made it already
-            #[cfg(feature = "code-editor")]
-            if c.remote.find_type(c.remote.intern("code-editor")).is_none() {
-                rf_widgets::code::register(ui)?;
-            }
-            rf_widgets::Widgets::new(ui)
+            Ok(widgets)
         };
         match enable(ui) {
             Ok(w) => {

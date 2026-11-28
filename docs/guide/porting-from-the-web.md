@@ -208,7 +208,7 @@ With rf-widgets, HTML's form controls are its widgets:
 | `<progress value="30" max="100">`, `<progress>` | `progress`; without a value it is `indeterminate` |
 | `<meter min="10" max="20" value="15">` | `progress`, from `min` to `max` (`low`, `high`, `optimum` are left out) |
 
-Register the widgets before the markup is loaded (`rf_widgets::register(&mut ui)` in Rust, then `Widgets::new` after it). Without them checkbox, radio, range, select, datalist, progress and meter are errors that say so; `number` is a text field, and `date`, `time` and `color` are text fields in the ISO form with a warning that names the widget.
+Install the widgets before the markup is loaded (`Widgets::install(&mut ui, &WidgetsInfo::default())` in Rust). Without them checkbox, radio, range, select, datalist, progress and meter are errors that say so; `number` is a text field, and `date`, `time` and `color` are text fields in the ISO form with a warning that names the widget.
 `datetime-local`, `month` and `week` are text fields in the ISO form (`2026-11-28T09:30`, `2026-11`, `2026-W48`) with a warning: use a date-picker and a time-picker side by side.
 The widgets send their actions (`on-change`) as everywhere else.
 

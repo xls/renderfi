@@ -899,7 +899,7 @@ impl View {
             return Ok(n);
         }
         if rf_widgets::tree::type_id(ui, "time-ruler").is_err() {
-            rf_widgets::register(ui)?;
+            rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled())?;
         }
         if rf_widgets::tree::type_id(ui, widgets::BARS).is_err() {
             widgets::register(ui, &self.shared)?;

@@ -112,8 +112,7 @@ impl Stage {
         ui.set_mode(renderfi::Mode::Debug);
         ui.set_time(0.0);
         ui.load_default_fonts();
-        rf_widgets::register(&mut ui).unwrap();
-        ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
         ui.set_language_text("en", "k.one = Translated one\nk.two = Translated two");
         let root = ui.load_markup(&format!("<box id=\"stage\" style=\"width: {W}; height: {H}; color: #ffffff; background-color: #202020; padding: 20; align-items: flex-start\">{markup}</box>")).ok()?;
         ui.set_root(root).unwrap();

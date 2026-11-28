@@ -50,7 +50,7 @@ trait DockTest {
 impl DockTest for Test {
     fn open(markup: &str) -> Test {
         let mut ui = Ui::with_threads(1);
-        dock::register(&mut ui).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
         ui.set_stylesheet("test", CSS).unwrap();
         let root = ui.load_markup(markup).unwrap_or_else(|e| panic!("{e:#?}"));
         ui.set_root(root).unwrap();
@@ -148,7 +148,7 @@ fn attach_rejects_wrong_trees() {
     let mut ui = Ui::with_threads(1);
     let plain = ui.add(None, "box", "").unwrap();
     assert!(Dock::attach(&mut ui, plain).is_err(), "types are not registered");
-    dock::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     assert!(Dock::attach(&mut ui, plain).is_err(), "not a <dock>");
     for bad in ["<dock/>", "<dock><box/></dock>", "<dock><dock-split><dock-panel/></dock-split></dock>", "<dock><dock-area><box/></dock-area></dock>"] {
         let root = ui.load_markup(bad).unwrap();

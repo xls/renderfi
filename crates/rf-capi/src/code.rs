@@ -54,7 +54,8 @@ fn c_pos(p: Pos) -> RfCodePosition {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorRegister(context: RfContext) -> RfResult {
     guard(|| match unsafe { owner_ui(context) } {
-        Ok((_, ui)) => match code::register(ui) {
+        // (only the code editor: no other widget type, no look)
+        Ok((_, ui)) => match rf_widgets::install(ui, &rf_widgets::WidgetsInfo { style: false, dock: false, code_editor: true, data_grid: false, node_graph: false }) {
             Ok(_) => RF_SUCCESS,
             Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, e.to_string()),
         },

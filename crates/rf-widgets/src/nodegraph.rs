@@ -900,9 +900,8 @@ fn port_access(i: usize, k: usize, output: bool) -> u64 {
     (node_access(i) << 16) | ((output as u64) << 15) | (k as u64 + 1)
 }
 
-/// Register the `node-graph` type. Call once per `Ui`, before loading
-/// markup that uses it.
-pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
+/// Register the `node-graph` type. [`crate::install`] calls it.
+pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
     let props = vec![
         prop("src", Kind::String, ""),
         prop("zoom", Kind::Float, 1.0),

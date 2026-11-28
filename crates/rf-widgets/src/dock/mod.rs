@@ -41,7 +41,7 @@
 //! use renderfi::Ui;
 //! use rf_widgets::dock::{self, Dock};
 //! let mut ui = Ui::new();
-//! dock::register(&mut ui).unwrap();
+//! rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
 //! let root = ui.load_markup("<dock id='dock'><dock-panel title='A'/></dock>").unwrap();
 //! ui.set_root(root).unwrap();
 //! let mut dock = Dock::attach(&mut ui, root).unwrap();
@@ -93,8 +93,8 @@ type Flex = (f32, f32);
 /// Shares the free space evenly. The default of splits and areas.
 const FLEXIBLE: Flex = (1.0, 0.0);
 
-/// Register the dock node types. Call it once, before loading markup that uses them.
-pub fn register(ui: &mut Ui) -> Result<(), Error> {
+/// Register the dock node types. [`crate::install`] calls it.
+pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     let ctx = ui.context_mut();
     let size = || prop("size", Kind::Float, 0.0, "Fixed size in pixels along the parent split. 0: share the free space. Dock::attach turns it into flex-basis.");
     let shrinkable = [("min-width", "0"), ("min-height", "0")];

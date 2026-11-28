@@ -256,7 +256,7 @@ pub struct Ui {
     /// `RF_MEMORY_LOG`: a memory summary now and then (memory.rs).
     memory_log: Option<Box<memory::MemoryLog>>,
     /// The host's add-ins (hook.rs).
-    hook: Option<Box<dyn UiHook>>,
+    hooks: hook::Hooks,
 }
 
 /// Code that runs for each new node of a type, at the start of the next
@@ -315,7 +315,7 @@ impl Ui {
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
-            hook: None,
+            hooks: hook::Hooks::default(),
         };
         ui.load_default_fonts();
         ui
@@ -983,6 +983,9 @@ impl Ui {
         self.edit_autoscroll();
         self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
         self.input.focus_seen = self.input.focused;
+        if self.has_hooks() {
+            self.hook_updated(); // rf-widgets in the UI: popups and parts follow the new layout
+        }
         stats
     }
 

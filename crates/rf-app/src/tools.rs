@@ -205,7 +205,7 @@ fn env_asks() -> bool {
 /// At each frame of an app window ([`crate::FrameClock::begin`]): the
 /// tools come in by themselves when the environment asks, once per UI.
 pub(crate) fn auto_install(ui: &mut Ui) {
-    if ui.has_hook() {
+    if crate::add_in::has_host(ui) {
         let asked = with_host(ui, |host, _| std::mem::replace(&mut host.env_asked, true));
         if asked || !env_asks() || with_host(ui, |host, _| host.has::<ProfilerTool>() || host.has::<InspectorTool>()) {
             return;

@@ -135,7 +135,7 @@ impl Ui {
         let have = |ty: &str| self.ctx.registry().find(self.ctx.intern(ty)).is_some();
         let widget = |what: &str, ty: &'static str| match have(ty) {
             true => Ok(Some(ty)),
-            false => Err(format!("{what} is the '{ty}' widget of rf-widgets: register the widgets before the markup is loaded (rf_widgets::register(&mut ui) in Rust)")),
+            false => Err(format!("{what} is the '{ty}' widget of rf-widgets: install the widgets before the markup is loaded (Widgets::install(&mut ui, &WidgetsInfo::default()) in Rust, rfEnableWidgets in C)")),
         };
         let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
         match tag {

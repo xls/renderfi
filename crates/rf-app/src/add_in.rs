@@ -165,7 +165,7 @@ pub fn add_in(ui: &mut Ui, add_in: impl AddIn) {
 /// `f` runs, the add-ins are out of the UI). `None` when the UI has no
 /// such add-in.
 pub fn with_add_in<A: AddIn, R>(ui: &mut Ui, f: impl FnOnce(&mut A, &mut Ui) -> R) -> Option<R> {
-    let mut hook = ui.take_hook()?;
+    let mut hook = ui.take_hook::<Bound>()?;
     let result = Host::of(&mut hook).and_then(|host| host.add_ins.iter_mut().find_map(|a| (a.as_mut() as &mut dyn Any).downcast_mut::<A>())).map(|a| f(a, ui));
     put_back(ui, hook);
     result
@@ -173,7 +173,7 @@ pub fn with_add_in<A: AddIn, R>(ui: &mut Ui, f: impl FnOnce(&mut A, &mut Ui) -> 
 
 /// Take the add-ins of type `A` out of the UI. True when there was one.
 pub fn remove_add_in<A: AddIn>(ui: &mut Ui) -> bool {
-    let Some(mut hook) = ui.take_hook() else { return false };
+    let Some(mut hook) = ui.take_hook::<Bound>() else { return false };
     let removed = Host::of(&mut hook).is_some_and(|host| {
         let before = host.add_ins.len();
         host.add_ins.retain(|a| !(a.as_ref() as &dyn Any).is::<A>());
@@ -185,7 +185,7 @@ pub fn remove_add_in<A: AddIn>(ui: &mut Ui) -> bool {
 
 /// The names of the add-ins in the UI, in order.
 pub fn add_in_names(ui: &mut Ui) -> Vec<String> {
-    let Some(mut hook) = ui.take_hook() else { return Vec::new() };
+    let Some(mut hook) = ui.take_hook::<Bound>() else { return Vec::new() };
     let names = Host::of(&mut hook).map(|h| h.add_ins.iter().map(|a| a.name().to_string()).collect()).unwrap_or_default();
     put_back(ui, hook);
     names
@@ -193,7 +193,7 @@ pub fn add_in_names(ui: &mut Ui) -> Vec<String> {
 
 /// Run `f` with the UI's host (made when the UI has none).
 pub(crate) fn with_host<R>(ui: &mut Ui, f: impl FnOnce(&mut Host, &mut Ui) -> R) -> R {
-    let mut hook = ui.take_hook().filter(|h| (h.as_ref() as &dyn Any).is::<Bound>()).unwrap_or_else(|| Box::new(Bound::new()));
+    let mut hook = ui.take_hook::<Bound>().unwrap_or_else(|| Box::new(Bound::new()));
     let result = match Host::of(&mut hook) {
         Some(host) => f(host, ui),
         // (the UI moved to this thread: a host of its own here)
@@ -206,9 +206,11 @@ pub(crate) fn with_host<R>(ui: &mut Ui, f: impl FnOnce(&mut Host, &mut Ui) -> R)
     result
 }
 
+/// Put the host back: before the UI's other hooks (rf-widgets), so the
+/// add-ins see the input first.
 pub(crate) fn put_back(ui: &mut Ui, hook: Box<dyn UiHook>) {
-    if !ui.has_hook() {
-        ui.set_hook(Some(hook));
+    if !ui.has_hook::<Bound>() {
+        ui.add_hook_first(hook);
     }
 }
 
@@ -365,14 +367,14 @@ impl Drop for Bound {
 }
 
 impl UiHook for Bound {
-    fn input(&mut self, ui: &mut Ui, input: &Input) -> bool {
-        self.get().is_some_and(|h| h.input(ui, input))
+    fn input(&mut self, ui: &mut Ui, input: &Input) -> Option<Vec<renderfi::Action>> {
+        self.get().is_some_and(|h| h.input(ui, input)).then(Vec::new)
     }
 
-    fn paste(&mut self, ui: &mut Ui, text: Option<&str>, _html: Option<&str>) -> bool {
+    fn paste(&mut self, ui: &mut Ui, text: Option<&str>, _html: Option<&str>) -> Option<Vec<renderfi::Action>> {
         match (self.get(), text) {
-            (Some(h), Some(text)) => h.paste(ui, text),
-            _ => false,
+            (Some(h), Some(text)) => h.paste(ui, text).then(Vec::new),
+            _ => None,
         }
     }
 }
@@ -385,7 +387,7 @@ impl UiHook for Bound {
 /// for a new picture when they want one.
 pub(crate) fn frame(ui: &mut Ui, window: &mut pf::Window, renderer: &Renderer) -> Option<Instant> {
     crate::tools::auto_install(ui);
-    let mut hook = ui.take_hook()?;
+    let mut hook = ui.take_hook::<Bound>()?;
     let wake = match Host::of(&mut hook) {
         Some(host) => {
             if host.frame(ui, window, renderer) {
@@ -406,7 +408,7 @@ fn wake_at(host: &Host, ui: &Ui) -> Option<Instant> {
 /// [`crate::Renderer::draw_frame`]: take the add-ins out of the UI while
 /// the app's frame is drawn ([`overlays`], then [`put_back`]).
 pub(crate) fn take(ui: &mut Ui) -> Option<Box<dyn UiHook>> {
-    if ui.has_hook() { ui.take_hook() } else { None }
+    if ui.has_hooks() { ui.take_hook::<Bound>() } else { None }
 }
 
 /// The add-ins' pictures over the app's, in order. A loop without a frame
@@ -535,4 +537,10 @@ impl Registry {
         self.events = rest;
         mine
     }
+}
+
+/// True when the UI has the add-in host (it has, or had, add-ins).
+#[cfg_attr(not(feature = "tools"), allow(dead_code))]
+pub(crate) fn has_host(ui: &Ui) -> bool {
+    ui.has_hook::<Bound>()
 }

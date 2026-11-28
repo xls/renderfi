@@ -10,7 +10,7 @@ use rf_widgets::nodegraph::{self, NodeGraph};
 /// Returns the `node-graph` node. The markup comes from the Ui's assets
 /// (the app embeds this folder), else from this folder at build time.
 pub fn load(ui: &mut Ui) -> NodeId {
-    nodegraph::register(ui).expect("node-graph type");
+    rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).expect("node-graph type");
     let markup = match ui.read_asset("nodegraph.rfml") {
         Some(bytes) => String::from_utf8(bytes).expect("nodegraph.rfml is UTF-8"),
         None => include_str!("nodegraph.rfml").to_string(),

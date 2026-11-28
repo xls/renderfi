@@ -56,7 +56,7 @@ The built-in types:
 Every node also has `slot` and `part`, for [components](components.md): `slot` names the slot of a component a child goes in, `part` marks a node inside a component's template that outside CSS can style with `card::part(name)`.
 
 [rf-widgets](widgets.md) adds `button`, `select`, `option`, `slider`, `checkbox`, `toggle`, `number-field`, `color-picker`, `menu-bar`, `menu`, `menu-item`, `context-menu`, `time-ruler`, `dock`, `dock-split`, `dock-area` and `dock-panel`.
-Register them before you load markup that uses them (`rf_widgets::register(&mut ui)`).
+Install them before you load markup that uses them (`Widgets::install(&mut ui, &WidgetsInfo::default())`).
 
 Every type has the properties of `box` (below). Types are matched by their exact name in CSS: the rule `text { ... }` does not match an `input`.
 

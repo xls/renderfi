@@ -259,8 +259,7 @@ fn blocks(text: &str) -> Vec<Block> {
 /// A UI like an app's: the widget and dock types, the default widget look.
 fn app_ui() -> Ui {
     let mut ui = Ui::new();
-    rf_widgets::dock::register(&mut ui).unwrap();
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
     rf_widgets::nodegraph::register(&mut ui).unwrap();
@@ -268,7 +267,6 @@ fn app_ui() -> Ui {
     rf_markdown::Markdown::register(&mut ui).unwrap();
     rf_math::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
     ui
 }
@@ -599,8 +597,7 @@ fn every_type_and_property_is_documented() {
     let widget_docs = all(&["widgets.md", "app-kit.md"]);
 
     let mut ui = Ui::new();
-    rf_widgets::dock::register(&mut ui).unwrap();
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();

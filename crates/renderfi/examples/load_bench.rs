@@ -305,8 +305,7 @@ impl App {
     fn new() -> App {
         let mut ui = Ui::new();
         ui.set_time(0.0);
-        rf_widgets::register(&mut ui).unwrap();
-        ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
         ui.set_stylesheet("app", STYLE).unwrap();
         ui.load_components(COMPONENTS).unwrap_or_else(|e| panic!("components: {e:#?}"));
         let root = ui.load_markup(SHELL).unwrap_or_else(|e| panic!("shell: {e:#?}"));

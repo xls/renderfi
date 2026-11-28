@@ -113,8 +113,7 @@ const PAGE: &str = r#"
 
 fn setup() -> (Test, Arc<Calls>) {
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     let mut w = Widgets::new(&mut ui).unwrap();
     let calls = Arc::new(Calls::default());
     let row = [("flex-direction", "row"), ("focusable", "true")];
@@ -336,7 +335,7 @@ impl Composite for Stepper {
 #[test]
 fn a_markup_component_gets_composite_behavior() {
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let types = ui
         .load_components(
             r#"<component name="stepper" props="value:float=0 label" actions="change" role="spinbutton" style="flex-direction: row">

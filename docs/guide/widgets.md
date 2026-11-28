@@ -5,7 +5,7 @@ You can write widgets like these in your own crate.
 
 ## Wiring
 
-Five steps. Do them in this order.
+One call puts the widgets into a UI: `Widgets::install`. It adds the node types and the default look, and returns the `Widgets` that runs them.
 
 ```rust
 // from: crates/renderfi/examples/guide_widgets.rs#widgets-wiring
@@ -36,16 +36,31 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
 }
 ```
 
-- `rf_widgets::register(&mut ui)` adds the node types. `rf_widgets::dock::register(&mut ui)` adds the dock types.
-- `rf_widgets::STYLE` is a default look that reads theme variables with fallbacks. Load it before your own sheets so they can change it.
-- `Widgets::new` must come **after** the markup is loaded. Widgets added later are built in the next `widgets.frame`.
-- Use `widgets.input(&mut ui, event)` instead of `ui.input(event)`. It returns the actions for your app: value changes, chosen menu items, and every action that is not a widget's own (those start with `widget:`).
+- `Widgets::install(&mut ui, &WidgetsInfo::default())` adds the node types of every widget group (the form widgets, the dock, the data grid, the code editor, the node graph) and the default look. `WidgetsInfo` has one switch per group and one for the look (`style`). Call it before you load markup that uses the widgets. Load your own stylesheets after it, so that they can change the look.
+- There is no order rule between `install` and the markup. Widgets that are in the tree get their parts at once. Widgets that come later get them at the next update.
+- Code that only draws (a test, a renderer) needs no `Widgets`: `rf_widgets::install(&mut ui, &info)` adds the types and the look. `Widgets::new(&mut ui)` makes the `Widgets` for a UI that has them.
+- Give the input to `widgets.input(&mut ui, event)`. It returns the actions for your app: value changes, chosen menu items, and every action that is not a widget's own (those start with `widget:`).
+- A call to `ui.input(event)` does not break the widgets. The widgets' own actions are kept, and the widgets take them at the next `widgets.handle` or `widgets.frame`. But `widgets.input` is the direct way: it also takes the keys that a widget needs first (Escape in a field, menu shortcuts).
 - Call `widgets.frame(&mut ui)` after each `ui.update`. It builds parts, follows property changes, places popups and tooltips, and returns true when another frame is needed. Parts that follow the layout (a tab indicator, tab scroll arrows, toolbar items that move into the overflow menu, a segmented control's thumb) are placed in the same call: when they move, `frame` lays the UI out again at the size of the last update. So the next frame never shows them where the size before put them.
 - Widgets take part in the core's focus: a click or Tab focuses them, and keys reach them.
 
+### The widgets inside the UI
+
+`widgets.attach(&mut ui)` moves the widgets into the UI. Then the app calls only `ui.input` and `ui.update`:
+
+```rust
+// from: crates/renderfi/examples/guide_widgets.rs#widgets-attached
+```
+
+- `ui.input` runs the widgets and returns the actions for the app, as `widgets.input` does.
+- `ui.update` ends with the widgets' frame work. When the widgets need one more frame, the UI asks for a redraw. Actions that time made (a search field's late change) come from `ui.take_actions()`.
+- `Widgets::with(&mut ui, |widgets, ui| ...)` reaches the widgets for the calls in the table below. `Widgets::detach(&mut ui)` takes them out again.
+- The widgets are a hook of the UI (`renderfi::UiHook`). A UI has a short list of hooks. The developer tools of rf-app are another hook, in front: they see the input first.
+
 | `Widgets` function | what it does |
 |---|---|
-| `Widgets::new(&mut ui)` | look up the types, build the parts of widgets in the tree |
+| `Widgets::install(&mut ui, &info)` | add the node types and the default look, and make the `Widgets` |
+| `attach(self, &mut ui)`, `Widgets::with(&mut ui, f)`, `Widgets::detach(&mut ui)` | [the widgets inside the UI](#the-widgets-inside-the-ui) |
 | `input(&mut ui, Input) -> Vec<Action>` | `Ui::input` plus widget behavior |
 | `handle(&mut ui, &Action) -> bool` | for one action from `Ui::input`: true if it was a widget action (use it when you call `Ui::input` yourself) |
 | `frame(&mut ui) -> bool` | per frame, after the update |
