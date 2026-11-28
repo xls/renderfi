@@ -67,6 +67,9 @@ struct Inner<T> {
     swept: u64,
 }
 
+/// What a table calls with each new value, and with each value a sweep drops.
+pub type Hooks<T> = (fn(&T), fn(&T));
+
 /// A table of shared style values (see the module).
 pub struct Table<T: Interned> {
     name: &'static str,
@@ -75,7 +78,7 @@ pub struct Table<T: Interned> {
     /// Called with each new value and with each value a sweep drops (a
     /// value that holds handles of another table pins them, and lets go
     /// of them).
-    hooks: Option<(fn(&T), fn(&T))>,
+    hooks: Option<Hooks<T>>,
     /// False: values are never dropped (the table only grows, up to [`MOST`]).
     sweeps: bool,
     /// Added to the clock: tests move time on.
@@ -89,7 +92,7 @@ static START: LazyLock<rf_util::time::Instant> = LazyLock::new(rf_util::time::In
 impl<T: Interned> Table<T> {
     /// A table whose values go when nothing pins or uses them. `hooks`:
     /// called with each new value and with each dropped value.
-    pub fn new(name: &'static str, counter: &'static Counter, hooks: Option<(fn(&T), fn(&T))>) -> Table<T> {
+    pub fn new(name: &'static str, counter: &'static Counter, hooks: Option<Hooks<T>>) -> Table<T> {
         let inner = Inner { slots: Vec::new(), index: FastMap::default(), free: Vec::new(), live: 0, added: 0, swept: 0 };
         Table { name, inner: RwLock::new(inner), counter, hooks, sweeps: true, offset_ms: AtomicU64::new(0), warned: Default::default() }
     }
@@ -119,7 +122,7 @@ impl<T: Interned> Table<T> {
     }
 
     /// The slot of a handle, when the handle is current.
-    fn slot<'a>(inner: &'a Inner<T>, handle: u32) -> Option<&'a Slot<T>> {
+    fn slot(inner: &Inner<T>, handle: u32) -> Option<&Slot<T>> {
         let i = (handle & SLOT_MASK).checked_sub(1)? as usize;
         let s = inner.slots.get(i)?;
         (s.value.is_some() && s.generation == handle >> SLOT_BITS).then_some(s)

@@ -619,12 +619,11 @@ pub unsafe extern "C" fn rfGetSchemaJson(_context: RfContext, pJson: *mut *const
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfIntern(context: RfContext, name: *const c_char, nameLength: usize) -> RfAtom {
-    let r = catch_unwind(AssertUnwindSafe(|| {
-        let c = unsafe { ctx_ref(context) }?;
-        let s = unsafe { str_arg(name, nameLength) }?;
-        Some(c.remote.intern(s).0)
-    }));
-    r.ok().flatten().unwrap_or(0)
+    guard_or(0, || {
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return 0 };
+        let Some(s) = (unsafe { str_arg(name, nameLength) }) else { return 0 };
+        c.remote.intern(s).0
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2223,17 +2222,17 @@ fn with_trace<R>(f: impl FnOnce(&mut rf_trace::Collector) -> R) -> Option<R> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceSetEnabled(enabled: u32) {
-    let _ = catch_unwind(|| {
+    guard_or((), || {
         rf_trace::set_enabled(enabled != 0);
         if enabled != 0 {
             TRACE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| rf_trace::Collector::new(TRACE_SECONDS));
         }
-    });
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceName(name: *const c_char, nameLength: usize) -> u32 {
-    catch_unwind(AssertUnwindSafe(|| unsafe { str_arg(name, nameLength) }.map_or(0, rf_trace::intern))).unwrap_or(0)
+    guard_or(0, || unsafe { str_arg(name, nameLength) }.map_or(0, rf_trace::intern))
 }
 
 #[unsafe(no_mangle)]
@@ -2259,10 +2258,10 @@ pub unsafe extern "C" fn rfTraceCounter(name: u32, value: f64) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceFrameMark() {
-    let _ = catch_unwind(|| {
+    guard_or((), || {
         rf_trace::frame_mark();
         with_trace(|c| c.collect());
-    });
+    })
 }
 
 #[unsafe(no_mangle)]

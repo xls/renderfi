@@ -1422,13 +1422,16 @@ fn text_bytes(key: &[u8], layout: &TextLayout) -> usize {
     key.len() + size_of::<CachedText>() + size_of::<TextLayout>() + layout.heap_bytes()
 }
 
+/// Cache entries by the hash of their key: the keys with that hash and their values.
+type Buckets<V> = FastMap<u64, Vec<(Box<[u8]>, V)>>;
+
 /// The entry of `sig` in a bucket list, if it is there.
-fn find_in<V>(map: &FastMap<u64, Vec<(Box<[u8]>, V)>>, hash: u64, sig: &[u8]) -> Option<usize> {
+fn find_in<V>(map: &Buckets<V>, hash: u64, sig: &[u8]) -> Option<usize> {
     map.get(&hash)?.iter().position(|(k, _)| **k == *sig)
 }
 
 /// Take the entry `i` of bucket `hash` out of `map`.
-fn take_from<V>(map: &mut FastMap<u64, Vec<(Box<[u8]>, V)>>, hash: u64, i: usize) -> (Box<[u8]>, V) {
+fn take_from<V>(map: &mut Buckets<V>, hash: u64, i: usize) -> (Box<[u8]>, V) {
     let bucket = map.get_mut(&hash).expect("found before");
     let e = bucket.swap_remove(i);
     if bucket.is_empty() {
