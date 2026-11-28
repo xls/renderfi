@@ -1,4 +1,7 @@
 //! Builds vendored fatmap (core + 2D + 3D) with the system C compiler.
+//! Each function gets its own section, so the linker keeps only what the
+//! program uses: an app that does not draw 3D on the CPU (`Soft3d`) links
+//! no 3D code of fatmap but the kernels its dispatch tables name.
 //! No `cc` crate: we drive the compiler directly to keep dependencies at zero.
 //!
 //! Two command line styles are handled (see [`Style`]):
@@ -288,7 +291,20 @@ impl Style {
     /// are the same as in fatmap's own meson.build.
     fn common_flags(self, debug: bool, is_clang: bool) -> Vec<String> {
         let flags: &[&str] = match self {
-            Style::Gnu => &["-std=c11", "-fPIC", "-ffp-contract=off", "-fno-math-errno", "-fvisibility=hidden", "-g", if debug { "-O1" } else { "-O3" }],
+            // one section per function and per object: the linker drops
+            // the ones nothing calls (a UI without the CPU 3D renderer
+            // links no 3D code of fatmap but the kernels in its tables)
+            Style::Gnu => &[
+                "-std=c11",
+                "-fPIC",
+                "-ffp-contract=off",
+                "-fno-math-errno",
+                "-fvisibility=hidden",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-g",
+                if debug { "-O1" } else { "-O3" },
+            ],
             Style::Msvc => &[
                 "/nologo",
                 "/std:c11",
@@ -297,6 +313,10 @@ impl Style {
                 // debug info inside the object file: no shared .pdb, so
                 // files can compile in parallel
                 "/Z7",
+                // function and data level linking: the linker drops what
+                // nothing uses (as -ffunction-sections above)
+                "/Gy",
+                "/Gw",
                 // the C runtime that Rust links: the DLL one, or the static
                 // one with `-C target-feature=+crt-static`
                 if crt_static() { "/MT" } else { "/MD" },

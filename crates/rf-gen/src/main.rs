@@ -33,6 +33,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Err(e) = check_features(&root, &spec) {
+        eprintln!("rf-gen: {e}");
+        return ExitCode::FAILURE;
+    }
     if let Err(e) = check_abi_change(&root, &spec) {
         eprintln!("rf-gen: {e}");
         return ExitCode::FAILURE;
@@ -60,6 +64,40 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// Every `feature=` of the spec names a Cargo feature of rf-capi (a name
+/// in the `[features]` table of crates/rf-capi/Cargo.toml).
+fn check_features(root: &Path, spec: &spec::Spec) -> Result<(), String> {
+    let path = root.join("crates/rf-capi/Cargo.toml");
+    let toml = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let features = cargo_features(&toml);
+    let tags = spec.funcs().filter_map(|f| Some((f.name.as_str(), f.feature.as_deref()?)));
+    let tags = tags.chain(spec.structs().filter_map(|s| Some((s.name.as_str(), s.feature.as_deref()?))));
+    for (name, feature) in tags {
+        if !features.iter().any(|f| f == feature) {
+            return Err(format!("{name}: feature={feature} is not a Cargo feature of rf-capi ({})", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// The names of a Cargo.toml's `[features]` table.
+fn cargo_features(toml: &str) -> Vec<String> {
+    let mut inside = false;
+    let mut names = Vec::new();
+    for line in toml.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            inside = line == "[features]";
+        } else if inside && let Some((name, _)) = line.split_once('=') {
+            let name = name.trim();
+            if !name.is_empty() && !name.starts_with('#') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
 }
 
 fn load_spec(root: &Path) -> Result<spec::Spec, String> {

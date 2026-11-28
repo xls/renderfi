@@ -129,6 +129,7 @@ struct CContext {
     /// Owner thread only: the text returned by the last rfGetText or rfGetTextContent.
     text: UnsafeCell<String>,
     /// Owner thread only: the bytes of the last rfRenderToImage into memory.
+    #[cfg_attr(not(feature = "cpu-renderer"), allow(dead_code))]
     image: UnsafeCell<Vec<u8>>,
     /// Owner thread only: the value of the last rfGetComputedValue (it keeps the string alive).
     computed: UnsafeCell<Value>,
@@ -987,6 +988,7 @@ pub unsafe extern "C" fn rfGetLayout(context: RfContext, node: RfNode, pRect: *m
     })
 }
 
+#[cfg(feature = "cpu-renderer")]
 /// The format of the C enum as the Rust one.
 fn image_format(f: RfImageFormat) -> Option<renderfi::ImageFormat> {
     use renderfi::ImageFormat as F;
@@ -1000,6 +1002,7 @@ fn image_format(f: RfImageFormat) -> Option<renderfi::ImageFormat> {
     })
 }
 
+#[cfg(feature = "cpu-renderer")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfRenderToImage(context: RfContext, pInfo: *const RfRenderToImageInfo, ppData: *mut *const u8, pSize: *mut usize) -> RfResult {
     guard(|| {
@@ -2230,6 +2233,7 @@ fn features() -> RfFeatureFlags {
         (cfg!(feature = "accessibility"), RF_FEATURE_ACCESSIBILITY_BIT),
         (cfg!(feature = "sandbox"), RF_FEATURE_SANDBOX_BIT),
         (cfg!(feature = "components"), RF_FEATURE_COMPONENTS_BIT),
+        (cfg!(feature = "cpu-renderer"), RF_FEATURE_CPU_RENDERER_BIT),
     ];
     let core = [
         ("html-preset", RF_FEATURE_HTML_PRESET_BIT),
@@ -2238,7 +2242,7 @@ fn features() -> RfFeatureFlags {
         ("bidi", RF_FEATURE_BIDI_BIT),
         ("color-emoji", RF_FEATURE_COLOR_EMOJI_BIT),
         ("system-fonts", RF_FEATURE_SYSTEM_FONTS_BIT),
-        ("default-fonts", RF_FEATURE_DEFAULT_FONTS_BIT),
+        ("font-sans", RF_FEATURE_DEFAULT_FONTS_BIT),
     ];
     let images = [
         ("jpeg", RF_FEATURE_JPEG_BIT),
