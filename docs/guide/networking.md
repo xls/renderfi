@@ -172,7 +172,7 @@ What the client does for you, as a browser does:
     }
 ```
 
-- Events: `WsEvent::Open { protocol }`, `Text`, `Binary`, `Pong`, `Error`, and last `Close { code, reason, clean }`. Read them with `ws.next().await` or, once per frame, `ws.try_next()`. `set_notify` wakes your loop when one comes.
+- Events: `WsEvent::Open { protocol }`, `Text`, `Binary`, `Pong`, `Error`, and last `Close { code, reason, clean }`. Read them with `ws.next_event().await` or, once per frame, `ws.try_next()`. `set_notify` wakes your loop when one comes.
 - `send_text`, `send_binary` never block: a worker thread sends. Messages sent while it connects wait (the browser would throw).
 - `close(code, reason)` with 1000 or 3000 to 4999, as in the browser. Dropping the socket closes it with 1001 (going away).
 - `ping(bytes)` gets a `Pong`. Pings from the server are answered for you. WinHTTP and the browser cannot send pings.

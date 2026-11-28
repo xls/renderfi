@@ -99,11 +99,7 @@ impl CookieJar {
                 "secure" => c.secure = true,
                 "httponly" => c.http_only = true,
                 "max-age" => max_age = v.parse::<i64>().ok(),
-                "expires" => {
-                    if max_age.is_none() {
-                        c.expires = parse_http_date(v);
-                    }
-                }
+                "expires" if max_age.is_none() => c.expires = parse_http_date(v),
                 _ => {}
             }
         }
@@ -158,7 +154,7 @@ pub(crate) fn parse_http_date(s: &str) -> Option<u64> {
     let mut month = None;
     let mut year = None;
     let mut time = None;
-    for tok in s.split(|c: char| c == ' ' || c == ',' || c == '-').filter(|t| !t.is_empty()) {
+    for tok in s.split([' ', ',', '-']).filter(|t| !t.is_empty()) {
         if tok.contains(':') {
             let mut it = tok.split(':').map(|n| n.parse::<u64>().ok());
             time = Some((it.next()??, it.next()??, it.next().flatten().unwrap_or(0)));

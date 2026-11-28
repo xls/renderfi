@@ -184,7 +184,7 @@ impl Shared {
 }
 
 /// A WebSocket. Make it with [`Client::websocket`]. Read its events with
-/// [`WebSocket::next`] (a future) or [`WebSocket::try_next`] (once per
+/// [`WebSocket::next_event`] (a future) or [`WebSocket::try_next`] (once per
 /// frame). Dropping it closes the connection (code 1001, going away).
 pub struct WebSocket {
     shared: Arc<Shared>,
@@ -196,7 +196,7 @@ impl std::fmt::Debug for WebSocket {
     }
 }
 
-/// The future of [`WebSocket::next`].
+/// The future of [`WebSocket::next_event`].
 pub struct NextEvent<'a>(&'a WebSocket);
 
 impl Future for NextEvent<'_> {
@@ -237,7 +237,7 @@ impl WebSocket {
     }
 
     /// The next event; `None` after `Close` was given.
-    pub fn next(&mut self) -> NextEvent<'_> {
+    pub fn next_event(&mut self) -> NextEvent<'_> {
         NextEvent(self)
     }
 

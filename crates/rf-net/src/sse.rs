@@ -186,7 +186,7 @@ impl std::fmt::Debug for EventSource {
     }
 }
 
-/// The future of [`EventSource::next`].
+/// The future of [`EventSource::next_event`].
 pub struct NextSse<'a>(&'a EventSource);
 
 impl Future for NextSse<'_> {
@@ -210,7 +210,7 @@ impl EventSource {
     }
 
     /// The next event; `None` once it is closed and every event was read.
-    pub fn next(&mut self) -> NextSse<'_> {
+    pub fn next_event(&mut self) -> NextSse<'_> {
         NextSse(self)
     }
 

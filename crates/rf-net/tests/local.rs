@@ -177,7 +177,7 @@ fn checks_see_the_real_address() {
 }
 
 fn next(ws: &mut rf_net::WebSocket) -> WsEvent {
-    block_on(ws.next()).expect("an event")
+    block_on(ws.next_event()).expect("an event")
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn event_source() {
     let mut ids = Vec::new();
     let mut errors = 0;
     while ids.len() < 4 {
-        match block_on(es.next()).unwrap() {
+        match block_on(es.next_event()).unwrap() {
             SseEvent::Message { event, data, id } => {
                 assert_eq!(event, "tick");
                 assert_eq!(Json::parse(&data).unwrap().get("n").as_str(), None);

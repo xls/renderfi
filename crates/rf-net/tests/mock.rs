@@ -298,7 +298,7 @@ fn echo_server(mock: &MockTransport) {
 }
 
 fn next(ws: &mut rf_net::WebSocket) -> WsEvent {
-    block_on(ws.next()).expect("an event")
+    block_on(ws.next_event()).expect("an event")
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn websocket_messages_ping_and_close() {
     assert!(ws.close(999, "").is_err());
     ws.close(1000, "done").unwrap();
     assert_eq!(next(&mut ws), WsEvent::Close { code: 1000, reason: String::new(), clean: true });
-    assert_eq!(block_on(ws.next()), None);
+    assert_eq!(block_on(ws.next_event()), None);
     assert_eq!(ws.send_text("late"), Err(Error::Closed));
 
     // the server closes
@@ -371,7 +371,7 @@ fn event_source_reconnects_with_the_last_id() {
     let mut es: EventSource = client.event_source(Request::get("events"));
     let mut messages = Vec::new();
     while messages.len() < 2 {
-        match block_on(es.next()).unwrap() {
+        match block_on(es.next_event()).unwrap() {
             SseEvent::Message { event, data, id } => messages.push((event, data, id)),
             SseEvent::Open | SseEvent::Error(_) => {}
         }
@@ -382,8 +382,8 @@ fn event_source_reconnects_with_the_last_id() {
     assert!(es.is_closed());
 
     let mut es = client.event_source(Request::get("not-events"));
-    assert!(matches!(block_on(es.next()), Some(SseEvent::Error(Error::Protocol(_)))));
-    assert_eq!(block_on(es.next()), None);
+    assert!(matches!(block_on(es.next_event()), Some(SseEvent::Error(Error::Protocol(_)))));
+    assert_eq!(block_on(es.next_event()), None);
     assert!(es.is_closed());
 }
 
