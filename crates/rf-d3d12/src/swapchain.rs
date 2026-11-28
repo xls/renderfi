@@ -26,11 +26,9 @@
 
 use crate::device::{DescriptorHeap, Error, Gpu, check, created};
 use crate::loader::DcompDll;
-use crate::renderer::{Attachment, D3d12Renderer, TARGET_FORMAT};
+use crate::renderer::{Attachment, D3d12Device, TARGET_FORMAT};
 use crate::sys::*;
-use rf_render::DisplayList;
 use rf_render::gpu::PresentMode;
-use rf_text::FontCollection;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
@@ -74,7 +72,7 @@ struct Composition {
 // given to DXGI, used through `&mut`.
 unsafe impl Send for SwapchainTarget {}
 
-impl D3d12Renderer {
+impl D3d12Device {
     /// A target for a window. `hwnd` is the window's `HWND`. The window
     /// must outlive the target.
     pub fn create_hwnd_target(&mut self, hwnd: *mut c_void) -> Result<SwapchainTarget, Error> {
@@ -97,50 +95,37 @@ impl D3d12Renderer {
             skipped: false,
         })
     }
+}
 
-    /// Draw `list` into the window and show it. `width` and `height` are the
-    /// window size in device pixels; a change resizes the swapchain.
-    /// `scale` = device pixels per logical pixel; `clear` is straight alpha
-    /// 0xAARRGGBB. Waits for the GPU when it is two frames behind; with
-    /// `PresentMode::Vsync` also for the display when a frame still waits
-    /// (wait for [`SwapchainTarget::frame_waitable`] first to avoid that).
-    #[allow(clippy::too_many_arguments)]
-    pub fn present(
-        &mut self,
-        target: &mut SwapchainTarget,
-        list: &DisplayList,
-        fonts: &FontCollection,
-        width: u32,
-        height: u32,
-        scale: f32,
-        clear: u32,
-    ) -> Result<(), Error> {
-        if width == 0 || height == 0 {
-            return Ok(()); // a minimized window: nothing to draw
+impl SwapchainTarget {
+    /// Make the buffers fit the window size `size` and give the buffer to
+    /// draw the next frame into.
+    pub(crate) fn acquire(&mut self, size: (u32, u32)) -> Result<Attachment, Error> {
+        if self.swapchain.is_none() || (self.width, self.height) != size {
+            self.resize(size.0, size.1)?;
         }
-        let slot = self.begin_frame()?;
-        if target.swapchain.is_none() || (target.width, target.height) != (width, height) {
-            target.resize(width, height)?;
-        }
-        let swapchain = target.swapchain.as_ref().expect("made by resize");
+        let swapchain = self.swapchain.as_ref().expect("made by resize");
         let index = unsafe { swapchain.GetCurrentBackBufferIndex() };
-        let attachment = Attachment {
-            texture: target.buffers[index as usize].as_ptr(),
-            view: target.views.cpu(index),
+        Ok(Attachment {
+            texture: self.buffers[index as usize].as_ptr(),
+            view: self.views.cpu(index),
             format: TARGET_FORMAT,
-            width,
-            height,
+            width: size.0,
+            height: size.1,
             state: D3D12_RESOURCE_STATE_PRESENT,
-        };
-        self.record(slot, &attachment, list, fonts, scale, clear)?;
-        self.submit(slot)?;
+        })
+    }
+
+    /// Show the buffer the last frame drew into (after it was submitted).
+    pub(crate) fn show(&mut self) -> Result<(), Error> {
+        let swapchain = self.swapchain.as_ref().expect("made by acquire");
         rf_trace::zone!("d3d12.present");
         // interval 1: show at the next refresh, and wait when a frame still
         // waits; 0: the newest frame replaces a waiting one, no wait
-        let interval = (target.mode == PresentMode::Vsync) as u32;
+        let interval = (self.mode == PresentMode::Vsync) as u32;
         let result = unsafe { swapchain.Present(interval, 0) };
-        target.skipped = result == DXGI_STATUS_OCCLUDED;
-        if target.skipped {
+        self.skipped = result == DXGI_STATUS_OCCLUDED;
+        if self.skipped {
             return Ok(()); // the window is covered: the frame was not shown
         }
         check("IDXGISwapChain::Present", result).map(drop)

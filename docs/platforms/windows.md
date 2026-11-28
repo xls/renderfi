@@ -47,12 +47,16 @@ were tested on Linux:
 
 ### Shaders
 
-The shaders are `shaders/hlsl/*.hlsl`: hand translations of the GLSL
-shaders, one file per stage. The pixel shader has three variants, made with
-defines: plain, `TRANSFORMS` and `LCD`. Each file starts with a table of its
-functions and their GLSL counterparts, and a list of what differs and why.
+The shaders are `shaders/hlsl/*.hlsl`, one file per stage. The UI shaders
+(`ui.vs.hlsl`, `ui.ps.hlsl`) are made from the GLSL ones (`shaders/ui.vert`,
+`shaders/ui.frag`) by rf-shadergen: change the GLSL and run
+`cargo run -p rf-shadergen`, never the HLSL. The 3D shaders (`mesh3d.*.hlsl`)
+are still translated by hand. The pixel shader has four variants, made with
+defines: plain, `TRANSFORMS`, `EFFECTS` and `LCD`. Each file starts with a
+table of its functions and their GLSL counterparts.
 `cargo test -p rf-d3d12 --test shader_sync` (it runs on every system) fails
-when the function lists or constants of a pair differ.
+when the function lists or constants of a pair differ, and
+`cargo test -p rf-shadergen` when a generated file is not current.
 
 By default the shaders are compiled at run time with `D3DCompile`
 (`d3dcompiler_47.dll` is part of Windows 10) and kept in
