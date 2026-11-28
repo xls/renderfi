@@ -530,6 +530,8 @@ Because each backend owns its `record()`, features drift: target readback, the p
 
 **Change.** A `Device` trait with about 15 primitive operations: create and write buffer, create texture, upload rows, begin pass, set pipeline, draw, copy, read back, present. One shared `record()`, `upload_atlas`, target table and `RenderTargets` implementation in rf-render that are generic over `Device`. Backends shrink to the primitives and the swapchain. A feature then exists on all backends or on none. **Size** M to L. **Risk** medium: Vulkan is the tested one, so port it first and keep the pixel tests green.
 
+**Done.** `rf_render::gpu::GpuRenderer<D>` (`gpu/renderer.rs`) holds the shared state and records every frame; the `Device` trait (`gpu/device.rs`) is what each backend implements. `VulkanRenderer`, `D3d12Renderer`, `MetalRenderer` and `WebGpuRenderer` are `GpuRenderer` over their device. Target read-back, the present hook and the tool overlay with its own GPU zone now exist on all four (WebGPU reads target pixels back through mapped buffers; it still has no LCD text, no 3D scenes and one mip level). `gpu/renderer_tests.rs` tests the frame code with a device that writes down its calls.
+
 ### 8.2 One shader, written four times [A]
 
 | Language | UI fragment | UI vertex |
