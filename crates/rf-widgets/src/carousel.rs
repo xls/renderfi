@@ -1028,7 +1028,7 @@ pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
     tree::add_type(ui.context_mut(), "carousel-arrow", "box", "An arrow of a carousel (class prev or next). Made by the carousel.", &hidden, vec![])?;
     tree::add_type(ui.context_mut(), "carousel-dots", "box", "The row of dots of a carousel, one carousel-dot per slide. Made by the carousel.", &[("role", "none"), ("flex-direction", "row"), ("flex-shrink", "0")], vec![])?;
     tree::add_type(ui.context_mut(), "carousel-dot", "box", "A dot of a carousel. The current slide's dot has the class selected.", &hidden, vec![])?;
-    tree::add_type(ui.context_mut(), "carousel-blob", "box", "A piece of the lit dot of a carousel (class tail, bridge or head). Made and moved by the carousel.", &hidden, vec![])?;
+    tree::add_type(ui.context_mut(), "carousel-blob", "box", "A piece of the lit dot of a carousel (class tail, bridge or head). Made by the carousel, which also moves it.", &hidden, vec![])?;
     let props = vec![
         prop("index", Kind::Int, 0i64),
         prop("loop", Kind::Bool, false),
