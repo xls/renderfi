@@ -33,7 +33,7 @@ rf-platform = { path = "../../crates/rf-platform" }
 
 # The reference of the web tests reads the GPU builder's frames.
 [dev-dependencies]
-rf-render = { path = "../../crates/rf-render" }
+rf-render = { path = "../../crates/rf-render", default-features = false }
 
 # ... and draws them with Vulkan for the pictures the WebGPU test compares.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

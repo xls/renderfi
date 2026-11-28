@@ -8,7 +8,7 @@ description = "renderfi WebGPU backend: draws rf-render::gpu frames in a browser
 # The renderer is only built for the web; the shader sources (src/shaders.rs)
 # are built everywhere, so their tests run on every system.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-rf-render = { path = "../rf-render" }
+rf-render = { path = "../rf-render", default-features = false }
 rf-text = { path = "../rf-text", default-features = false }
 rf-trace = { path = "../rf-trace" }
 rf-util = { path = "../rf-util" }

@@ -11,7 +11,7 @@ description = "renderfi Direct3D 12 backend: draws rf-render::gpu frames on Wind
 precompiled-shaders = []
 
 [dependencies]
-rf-render = { path = "../rf-render" }
+rf-render = { path = "../rf-render", default-features = false }
 rf-text = { path = "../rf-text", default-features = false }
 rf-trace = { path = "../rf-trace" }
 rf-syslib = { path = "../rf-syslib" }
