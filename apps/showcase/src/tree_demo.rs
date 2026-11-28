@@ -2,7 +2,8 @@
 //! `tree-view` of the demo gets a small file system. Folders are lazy:
 //! their files come a moment after they open, like from a disk or the
 //! network, so the loading row shows. Drops move the items; the filter
-//! field filters the tree next to it.
+//! field filters the tree next to it. A click on the Name or Size header
+//! sorts: the view does it, by the label or the `bytes` field.
 
 use renderfi::{Action, NodeId, Ui, Value};
 use rf_widgets::Widgets;
@@ -30,7 +31,9 @@ fn add_file(m: &mut TreeModel, parent: ItemId, (name, kind, size, up): (&str, &s
     let id = m.add_kind(Some(parent), name, kind);
     // (a file icon: an arrow would look like the button that opens a folder)
     m.item_mut(id).icon = if kind == "image" { "rf-image" } else { "rf-file" }.into();
+    // the text shows; the number sorts the Size column (`sort="bytes"`)
     m.set_field(id, "size", format!("{size} kB"));
+    m.set_field(id, "bytes", size as i64 * 1000);
     m.set_field(id, "upload", up);
 }
 

@@ -815,6 +815,8 @@ class Context {
     array<uint>@ treeGetMovedItems(Node tree);
     // Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
     void treeApplyMove(Node tree);
+    // Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are).
+    void treeSetSort(Node tree, const string &in key, bool descending, bool foldersFirst);
     // Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
     void dockAttach(Node dock);
     // The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout.

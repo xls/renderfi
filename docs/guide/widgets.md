@@ -863,7 +863,7 @@ pub fn layer_action(widgets: &mut Widgets, tree: NodeId, a: &Action) -> Option<S
 | | `sort` | what a click sorts by: `label` or a field name. Empty: a click does nothing |
 | | `order` | `asc` or `desc` while the rows are sorted by this column. The view sets it from the model's order. Set in markup, it sorts a new model |
 
-Style them with CSS: `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-column-grip`, `tree-cell`, and `tree-template` (never shown). Give `tree-columns` the padding and gap of `tree-row` so the header lines up with the cells; the default look does.
+Style them with CSS: `tree-columns`, `tree-column` (class `asc` or `desc` while it sorts: `tree-column.desc .tree-column-arrow { icon: '<svg ...>' }` gives another arrow), `.tree-column-arrow`, `tree-column-grip`, `tree-cell`, and `tree-template` (never shown). Give `tree-columns` the padding and gap of `tree-row` so the header lines up with the cells; the default look does.
 
 **A template per kind.** Give `tree-template` a `kind` to build the rows of items of that `Item::kind` from it; the template without a kind builds the other rows (with no such template they get the built-in row). `kind="loading"` builds the loading row of lazy items. Each kind has its own pooled rows, so a folder row with a checkbox and a file row with a size and a progress bar can sit in one tree. Templates can hold any widget or component (`<component>` from `ui.load_components`, with slots).
 

@@ -1007,6 +1007,7 @@ fn rfTreeGetEvent(RfContext, RfNode, RfTreeEvent*) -> RfResult
 fn rfTreeGetSelection(RfContext, RfNode, uint32_t*, uint32_t*) -> RfResult
 fn rfTreeGetMovedItems(RfContext, RfNode, uint32_t*, uint32_t*) -> RfResult
 fn rfTreeApplyMove(RfContext, RfNode) -> RfResult
+fn rfTreeSetSort(RfContext, RfNode, const char*, size_t, RfBool32, RfBool32) -> RfResult
 enum RfDockZone
   RF_DOCK_ZONE_CENTER 0
   RF_DOCK_ZONE_LEFT 1

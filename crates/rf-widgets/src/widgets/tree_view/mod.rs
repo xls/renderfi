@@ -1409,6 +1409,9 @@ impl TreeView {
             if order != c.order {
                 c.order = order;
                 parts::show(ui, c.arrow, order != 0)?;
+                // classes for skins: `tree-column.asc .tree-column-arrow { icon: ... }`
+                ui.set_class(c.node, "asc", order == 1)?;
+                ui.set_class(c.node, "desc", order == 2)?;
                 ui.set(c.arrow, atoms::SRC, if order == 2 { "rf-down" } else { "rf-up" })?;
             }
             let width = match ui.get(c.node, atoms::WIDTH) {

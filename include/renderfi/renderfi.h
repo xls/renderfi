@@ -1170,7 +1170,7 @@ typedef enum RfTreeEventType {
     RF_TREE_EVENT_LOAD = 7, /* The lazy item was opened: add its children, then set its 'lazy' to false. */
     RF_TREE_EVENT_CONTEXT_MENU = 8, /* A right-click on item (RF_TREE_NO_ITEM: on empty space). */
     RF_TREE_EVENT_EDIT = 9, /* The user changed a widget in a template row of item. */
-    RF_TREE_EVENT_SORT = 10, /* A click on column number index; on: descending. Nothing is sorted yet. */
+    RF_TREE_EVENT_SORT = 10, /* A click on column number index; on: descending. The view has sorted the items by the column's sort key already. */
     RF_TREE_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfTreeEventType;
 
@@ -1772,6 +1772,7 @@ typedef RfResult (RF_CALL *PFN_rfTreeGetEvent)(RfContext context, RfNode tree, R
 typedef RfResult (RF_CALL *PFN_rfTreeGetSelection)(RfContext context, RfNode tree, uint32_t* pCount, uint32_t* pItems);
 typedef RfResult (RF_CALL *PFN_rfTreeGetMovedItems)(RfContext context, RfNode tree, uint32_t* pCount, uint32_t* pItems);
 typedef RfResult (RF_CALL *PFN_rfTreeApplyMove)(RfContext context, RfNode tree);
+typedef RfResult (RF_CALL *PFN_rfTreeSetSort)(RfContext context, RfNode tree, const char* key, size_t keyLength, RfBool32 descending, RfBool32 foldersFirst);
 typedef RfResult (RF_CALL *PFN_rfDockAttach)(RfContext context, RfNode dock);
 typedef RfResult (RF_CALL *PFN_rfDockSaveLayout)(RfContext context, RfNode dock, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDockRestoreLayout)(RfContext context, RfNode dock, const char* text, size_t textLength);
@@ -2709,6 +2710,12 @@ RF_API RfResult RF_CALL rfTreeGetMovedItems(RfContext context, RfNode tree, uint
 
 /* Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items). [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfTreeApplyMove(RfContext context, RfNode tree);
+
+/* Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are). [thread: owner] [feature: widgets]
+ * key (in, len=keyLength): 'label' or the name of a field set with rfTreeSetItem. Fields compare by type: numbers by value, text in natural order ('file 9' before 'file 10'). Items without the field come last.
+ * foldersFirst (in): Folders (items with children, lazy items, items of kind 'folder') come first, in both directions.
+ */
+RF_API RfResult RF_CALL rfTreeSetSort(RfContext context, RfNode tree, const char* key, size_t keyLength, RfBool32 descending, RfBool32 foldersFirst);
 
 /* Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfDockAttach(RfContext context, RfNode dock);
