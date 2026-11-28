@@ -9,7 +9,7 @@
 //! burst of commits is one SQLite commit). The database runs in WAL mode
 //! with `synchronous=FULL`: a commit is durable when it returns.
 
-use super::{Backend, SaveOp};
+use super::{Backend, SaveOp, Shape};
 use crate::codec::{Reader, put_key, put_value, put_varint};
 use crate::model::Record;
 use crate::store::Writer;
@@ -188,13 +188,41 @@ fn blob<'a>(l: &Lib, stmt: *mut c_void, i: c_int) -> &'a [u8] {
     }
 }
 
+/// One row of `SELECT collection, key, fields` as a write. Records of the
+/// same shape share their field names.
+fn read_row(l: &Lib, stmt: *mut c_void, shapes: &mut Vec<Shape>) -> Result<SaveOp, StoreError> {
+    let c = unsafe {
+        let p = (l.sqlite3_column_text)(stmt, 0);
+        let n = (l.sqlite3_column_bytes)(stmt, 0) as usize;
+        std::str::from_utf8(if p.is_null() { &[] } else { std::slice::from_raw_parts(p, n) }).map_err(|_| StoreError::Corrupt("a collection name".into()))?
+    };
+    let key = Reader::new(blob(l, stmt, 1)).key()?;
+    let mut r = Reader::new(blob(l, stmt, 2));
+    let count = r.varint()? as usize;
+    let mut names = Vec::with_capacity(count);
+    let mut values = Vec::with_capacity(count);
+    for _ in 0..count {
+        names.push(r.str()?.to_string());
+        values.push(r.value()?);
+    }
+    let i = match shapes.iter().position(|(sc, sn)| &**sc == c && sn.len() == names.len() && sn.iter().zip(&names).all(|(a, b)| **a == **b)) {
+        Some(i) => i,
+        None => {
+            shapes.push((c.into(), names.iter().map(|n| Arc::from(n.as_str())).collect()));
+            shapes.len() - 1
+        }
+    };
+    let (collection, names) = shapes[i].clone();
+    Ok(SaveOp::Put { collection, names, record: Arc::new(Record::new(key, values)) })
+}
+
 impl Backend for SqliteBackend {
     fn load(&mut self, out: &mut dyn FnMut(SaveOp), _later: &Writer) -> Result<(), StoreError> {
         let l = lib()?;
         self.open()?;
         let stmt = self.prepare("SELECT collection, key, fields FROM rf_store")?;
         let mut result = Ok(());
-        let mut shapes: Vec<(Arc<str>, Arc<[Arc<str>]>)> = Vec::new();
+        let mut shapes: Vec<Shape> = Vec::new();
         loop {
             let rc = unsafe { (l.sqlite3_step)(stmt) };
             if rc == SQLITE_DONE {
@@ -204,32 +232,7 @@ impl Backend for SqliteBackend {
                 result = Err(self.error("read"));
                 break;
             }
-            let row = (|| -> Result<SaveOp, StoreError> {
-                let c = unsafe {
-                    let p = (l.sqlite3_column_text)(stmt, 0);
-                    let n = (l.sqlite3_column_bytes)(stmt, 0) as usize;
-                    std::str::from_utf8(if p.is_null() { &[] } else { std::slice::from_raw_parts(p, n) }).map_err(|_| StoreError::Corrupt("a collection name".into()))?
-                };
-                let key = Reader::new(blob(l, stmt, 1)).key()?;
-                let mut r = Reader::new(blob(l, stmt, 2));
-                let count = r.varint()? as usize;
-                let mut names = Vec::with_capacity(count);
-                let mut values = Vec::with_capacity(count);
-                for _ in 0..count {
-                    names.push(r.str()?.to_string());
-                    values.push(r.value()?);
-                }
-                // share the names of records of the same shape
-                let i = match shapes.iter().position(|(sc, sn)| &**sc == c && sn.len() == names.len() && sn.iter().zip(&names).all(|(a, b)| **a == **b)) {
-                    Some(i) => i,
-                    None => {
-                        shapes.push((c.into(), names.iter().map(|n| Arc::from(n.as_str())).collect()));
-                        shapes.len() - 1
-                    }
-                };
-                let (collection, names) = shapes[i].clone();
-                Ok(SaveOp::Put { collection, names, record: Arc::new(Record::new(key, values)) })
-            })();
+            let row = read_row(l, stmt, &mut shapes);
             match row {
                 Ok(op) => out(op),
                 Err(e) => {

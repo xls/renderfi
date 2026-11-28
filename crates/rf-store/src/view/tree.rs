@@ -76,16 +76,14 @@ impl TreeView {
         }
         for r in &rows {
             let id = self.items[r.key()].0;
-            match self.parent_key(r) {
-                Some(pk) if pk != *r.key() => match self.items.get(&pk) {
-                    Some(&(p, _)) if !model.is_inside(p, id) => {
-                        let at = model.children_of(Some(p)).len();
-                        model.restore_positions(&[(id, Some(p), at)]);
-                    }
-                    Some(_) => {}
-                    None => self.orphans.entry(pk).or_default().push(r.key().clone()),
-                },
-                _ => {}
+            let Some(pk) = self.parent_key(r).filter(|pk| pk != r.key()) else { continue };
+            match self.items.get(&pk) {
+                Some(&(p, _)) if !model.is_inside(p, id) => {
+                    let at = model.children_of(Some(p)).len();
+                    model.restore_positions(&[(id, Some(p), at)]);
+                }
+                Some(_) => {}
+                None => self.orphans.entry(pk).or_default().push(r.key().clone()),
             }
         }
     }

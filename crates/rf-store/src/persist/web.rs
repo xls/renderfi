@@ -49,8 +49,9 @@ impl Backend for IndexedDbBackend {
         self.id = WAITING.with(|w| {
             let mut w = w.borrow_mut();
             w.1 = w.1.wrapping_add(1);
-            w.0.insert(w.1, later.clone());
-            w.1
+            let id = w.1;
+            w.0.insert(id, later.clone());
+            id
         });
         unsafe { rf_store_idb_open(self.id, self.name.as_ptr(), self.name.len()) };
         Ok(())
@@ -92,7 +93,7 @@ pub unsafe extern "C" fn rf_store_idb_loaded(id: u32, ok: u32, data: *mut u8, le
         rf_util::log_warn!("rf-store", "IndexedDB: {}", String::from_utf8_lossy(&bytes));
         return;
     }
-    let mut tx = Transaction::from(Origin::LOAD);
+    let mut tx = Transaction::with_origin(Origin::LOAD);
     read_frames(&bytes, &mut |p| {
         let _ = decode_ops(p, &mut |op| tx.ops.push(op.into_op()));
     });

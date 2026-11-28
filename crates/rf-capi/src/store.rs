@@ -174,6 +174,27 @@ pub unsafe extern "C" fn rfDestroyStore(store: RfStore) -> RfResult {
     })
 }
 
+fn schema(info: &RfStoreCollectionInfo) -> Result<Schema, RfResult> {
+    let mut schema = Schema::new(text(info.name, info.nameLength, "the name")?);
+    for f in slice(info.pFields, info.fieldCount)? {
+        let kind = match f.kind {
+            RF_STORE_FIELD_KIND_BOOL => FieldKind::Bool,
+            RF_STORE_FIELD_KIND_INT => FieldKind::Int,
+            RF_STORE_FIELD_KIND_FLOAT => FieldKind::Float,
+            RF_STORE_FIELD_KIND_TEXT => FieldKind::Text,
+            RF_STORE_FIELD_KIND_COLOR => FieldKind::Color,
+            RF_STORE_FIELD_KIND_ANY => FieldKind::Any,
+            _ => return Err(fail(RF_ERROR_INVALID_ARGUMENT, "unknown field kind")),
+        };
+        schema = schema.field(text(f.name, f.nameLength, "a field name")?, kind);
+    }
+    for ix in slice(info.pIndexes, info.indexCount)? {
+        let fields = names(text(ix.fields, ix.fieldsLength, "index fields")?);
+        schema = if ix.unique != 0 { schema.unique(&fields) } else { schema.index(&fields) };
+    }
+    Ok(schema)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDefineStoreCollection(store: RfStore, pInfo: *const RfStoreCollectionInfo) -> RfResult {
     guard(|| {
@@ -185,26 +206,7 @@ pub unsafe extern "C" fn rfDefineStoreCollection(store: RfStore, pInfo: *const R
         if info.sType != RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfDefineStoreCollection: sType must be RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO");
         }
-        let r = (|| -> Result<Schema, RfResult> {
-            let mut schema = Schema::new(text(info.name, info.nameLength, "the name")?);
-            for f in slice(info.pFields, info.fieldCount)? {
-                let kind = match f.kind {
-                    RF_STORE_FIELD_KIND_BOOL => FieldKind::Bool,
-                    RF_STORE_FIELD_KIND_INT => FieldKind::Int,
-                    RF_STORE_FIELD_KIND_FLOAT => FieldKind::Float,
-                    RF_STORE_FIELD_KIND_TEXT => FieldKind::Text,
-                    RF_STORE_FIELD_KIND_COLOR => FieldKind::Color,
-                    RF_STORE_FIELD_KIND_ANY => FieldKind::Any,
-                    _ => return Err(fail(RF_ERROR_INVALID_ARGUMENT, "unknown field kind")),
-                };
-                schema = schema.field(text(f.name, f.nameLength, "a field name")?, kind);
-            }
-            for ix in slice(info.pIndexes, info.indexCount)? {
-                let fields = names(text(ix.fields, ix.fieldsLength, "index fields")?);
-                schema = if ix.unique != 0 { schema.unique(&fields) } else { schema.index(&fields) };
-            }
-            Ok(schema)
-        })();
+        let r = schema(info);
         match r {
             Ok(schema) => s.define(schema).map_or_else(|e| store_error(&e), |_| RF_SUCCESS),
             Err(r) => r,
@@ -213,7 +215,7 @@ pub unsafe extern "C" fn rfDefineStoreCollection(store: RfStore, pInfo: *const R
 }
 
 fn transaction(info: &RfStoreWriteInfo) -> Result<Transaction, RfResult> {
-    let mut tx = Transaction::from(Origin(info.origin));
+    let mut tx = Transaction::with_origin(Origin(info.origin));
     for w in slice(info.pWrites, info.writeCount)? {
         let collection: Arc<str> = text(w.collection, w.collectionLength, "a collection name")?.into();
         let key = key_from_c(&w.key)?;

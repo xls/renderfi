@@ -100,7 +100,7 @@ impl SyncEngine {
             ("", n) => format!("Sending {n} change(s)"),
             (s, _) => s.to_string(),
         };
-        let mut tx = Transaction::from(Origin::REMOTE);
+        let mut tx = Transaction::with_origin(Origin::REMOTE);
         if store.get("meta", &Key::from(META)).is_none() {
             tx.put("meta", META, [("since", 0.into()), ("next", 1.into())]);
         }
@@ -261,7 +261,7 @@ impl SyncEngine {
         let f = |n: &str| store.field("outbox", n).expect("an outbox field");
         let issue = e.text(f("issue")).to_string();
         let more = self.has_pending(store, &issue, Some(entry));
-        let mut tx = Transaction::from(Origin::REMOTE);
+        let mut tx = Transaction::with_origin(Origin::REMOTE);
         tx.delete("outbox", entry.clone());
         if r.status < 300 {
             if e.text(f("method")) != "DELETE" && store.get("issues", &Key::from(issue.as_str())).is_some() {
@@ -297,7 +297,7 @@ impl SyncEngine {
 
     /// Merge what the server says changed since the last refresh.
     fn merge(&mut self, store: &mut Store, body: &Json) {
-        let mut tx = Transaction::from(Origin::REMOTE);
+        let mut tx = Transaction::with_origin(Origin::REMOTE);
         for i in body.get("issues").items() {
             let Some(id) = i.get("id").as_str() else { continue };
             if self.has_pending(store, id, None) {

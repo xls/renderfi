@@ -98,10 +98,13 @@ fn naive_apply(m: &mut Naive, tx: &Transaction) -> bool {
     true
 }
 
+/// The naive model's filter: keep a record with these values?
+type Keep = Box<dyn Fn(&[Value]) -> bool>;
+
 /// The queries the test keeps live, and how the naive model answers them.
 struct Case {
     query: Query,
-    keep: Box<dyn Fn(&[Value]) -> bool>,
+    keep: Keep,
     sort: Vec<(usize, Order)>,
 }
 

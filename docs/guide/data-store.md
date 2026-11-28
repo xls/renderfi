@@ -119,7 +119,7 @@ fn from_a_thread(store: &mut Store) {
     let writer = store.writer(); // Clone + Send
     std::thread::spawn(move || {
         // the "network thread": parse a server answer, send one transaction
-        let mut tx = Transaction::from(Origin::REMOTE);
+        let mut tx = Transaction::with_origin(Origin::REMOTE);
         tx.put("todos", 10, [("title", "From the server".into()), ("done", false.into()), ("order", 10.into())]);
         writer.submit(tx);
     })

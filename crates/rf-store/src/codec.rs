@@ -18,7 +18,7 @@
 //! ```
 
 use crate::model::{Key, Record};
-use crate::persist::SaveOp;
+use crate::persist::{Names, SaveOp, Shape};
 use crate::StoreError;
 use rf_core::Value;
 use std::sync::Arc;
@@ -182,7 +182,7 @@ impl<'a> Reader<'a> {
 /// Write the payload of a frame for these writes.
 pub(crate) fn encode_ops(ops: &[SaveOp], out: &mut Vec<u8>) {
     // the shapes: one per (collection, names) seen, by pointer
-    let mut shapes: Vec<(&Arc<str>, &Arc<[Arc<str>]>)> = Vec::new();
+    let mut shapes: Vec<(&Arc<str>, &Names)> = Vec::new();
     let mut shape_of = Vec::with_capacity(ops.len());
     for op in ops {
         if let SaveOp::Put { collection, names, .. } = op {
@@ -230,7 +230,7 @@ pub(crate) fn encode_ops(ops: &[SaveOp], out: &mut Vec<u8>) {
 pub(crate) fn decode_ops(payload: &[u8], out: &mut dyn FnMut(SaveOp)) -> Result<(), StoreError> {
     let mut r = Reader::new(payload);
     let n = r.varint()? as usize;
-    let mut shapes: Vec<(Arc<str>, Arc<[Arc<str>]>)> = Vec::with_capacity(n.min(1024));
+    let mut shapes: Vec<Shape> = Vec::with_capacity(n.min(1024));
     for _ in 0..n {
         let c: Arc<str> = r.str()?.into();
         let k = r.varint()? as usize;

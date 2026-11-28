@@ -156,7 +156,7 @@ fn a_refresh_merges_the_server_but_keeps_local_changes() {
 
 #[test]
 fn the_outbox_survives_a_restart() {
-    let dir = std::env::temp_dir().join(format!("rf-store-sync-test-{}", std::process::id()));
+    let dir = std::env::var_os("RF_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("rf-store-sync-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let server = FakeServer::start(quick(), || {});
     server.set_offline(true);

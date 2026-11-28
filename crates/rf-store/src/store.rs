@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 /// sends only `LOCAL` changes to the server, and the persistence layer
 /// does not save again what it just loaded (`LOAD`). Apps may use their
 /// own numbers from 100 on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Origin(pub u32);
 
 impl Origin {
@@ -59,12 +59,6 @@ pub struct Transaction {
     pub ops: Vec<Op>,
 }
 
-impl Default for Origin {
-    fn default() -> Origin {
-        Origin::LOCAL
-    }
-}
-
 fn named<'a>(fields: impl IntoIterator<Item = (&'a str, Value)>) -> Vec<(Arc<str>, Value)> {
     fields.into_iter().map(|(n, v)| (Arc::from(n), v)).collect()
 }
@@ -75,7 +69,7 @@ impl Transaction {
     }
 
     /// A transaction with another origin.
-    pub fn from(origin: Origin) -> Transaction {
+    pub fn with_origin(origin: Origin) -> Transaction {
         Transaction { origin, ops: Vec::new() }
     }
 
@@ -139,7 +133,7 @@ pub struct ChangeSet {
 impl ChangeSet {
     /// The transaction that puts every record back as it was before.
     pub fn undo(&self) -> Transaction {
-        let mut tx = Transaction::from(Origin::UNDO);
+        let mut tx = Transaction::with_origin(Origin::UNDO);
         for c in self.changes.iter().rev() {
             tx.ops.push(Op::Restore { collection: c.collection.clone(), key: c.key.clone(), record: c.before.clone() });
         }
@@ -148,7 +142,7 @@ impl ChangeSet {
 
     /// The transaction that makes the changes again.
     pub fn redo(&self) -> Transaction {
-        let mut tx = Transaction::from(Origin::UNDO);
+        let mut tx = Transaction::with_origin(Origin::UNDO);
         for c in &self.changes {
             tx.ops.push(Op::Restore { collection: c.collection.clone(), key: c.key.clone(), record: c.after.clone() });
         }
@@ -521,7 +515,7 @@ impl Store {
     /// schema any more are dropped. Native backends load before this
     /// returns; IndexedDB (the web) loads later, at an `apply`.
     pub fn attach(&mut self, mut backend: Box<dyn Backend>) -> Result<(), StoreError> {
-        let mut tx = Transaction::from(Origin::LOAD);
+        let mut tx = Transaction::with_origin(Origin::LOAD);
         backend.load(&mut |op| tx.ops.push(op.into_op()), &self.writer())?;
         if !tx.is_empty() {
             self.commit(tx)?;

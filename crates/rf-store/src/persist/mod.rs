@@ -30,11 +30,17 @@ use crate::store::{Op, Writer};
 use crate::StoreError;
 use std::sync::Arc;
 
+/// The field names of a collection, shared by all its saved records.
+pub type Names = Arc<[Arc<str>]>;
+
+/// A collection and its field names: the shape of saved records.
+pub(crate) type Shape = (Arc<str>, Names);
+
 /// One saved write: a whole record (with the field names of its schema)
 /// or a removed key.
 #[derive(Clone, Debug)]
 pub enum SaveOp {
-    Put { collection: Arc<str>, names: Arc<[Arc<str>]>, record: Arc<Record> },
+    Put { collection: Arc<str>, names: Names, record: Arc<Record> },
     Delete { collection: Arc<str>, key: Key },
 }
 

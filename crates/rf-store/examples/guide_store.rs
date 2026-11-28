@@ -75,7 +75,7 @@ fn from_a_thread(store: &mut Store) {
     let writer = store.writer(); // Clone + Send
     std::thread::spawn(move || {
         // the "network thread": parse a server answer, send one transaction
-        let mut tx = Transaction::from(Origin::REMOTE);
+        let mut tx = Transaction::with_origin(Origin::REMOTE);
         tx.put("todos", 10, [("title", "From the server".into()), ("done", false.into()), ("order", 10.into())]);
         writer.submit(tx);
     })
@@ -123,7 +123,7 @@ fn frame(store: &mut Store, ui: &mut Ui, list: &mut ListView, grid: &mut GridVie
 // endregion
 
 fn main() {
-    let dir = std::env::temp_dir().join(format!("rf-store-guide-{}", std::process::id()));
+    let dir = std::env::var_os("RF_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("rf-store-guide-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut store = open_store(&dir);
     add_some(&mut store);

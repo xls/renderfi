@@ -75,12 +75,14 @@ fn sync_dir(dir: &Path) -> Result<(), StoreError> {
 fn write_atomic(dir: &Path, name: &str, data: &[&[u8]]) -> Result<(), StoreError> {
     let tmp = dir.join(format!("{name}.tmp"));
     let path = dir.join(name);
-    let mut f = File::create(&tmp).map_err(|e| io("create", &tmp, e))?;
-    for d in data {
-        f.write_all(d).map_err(|e| io("write", &tmp, e))?;
+    {
+        // (closed before the rename)
+        let mut f = File::create(&tmp).map_err(|e| io("create", &tmp, e))?;
+        for d in data {
+            f.write_all(d).map_err(|e| io("write", &tmp, e))?;
+        }
+        f.sync_all().map_err(|e| io("sync", &tmp, e))?;
     }
-    f.sync_all().map_err(|e| io("sync", &tmp, e))?;
-    drop(f);
     std::fs::rename(&tmp, &path).map_err(|e| io("rename", &tmp, e))?;
     sync_dir(dir)
 }
