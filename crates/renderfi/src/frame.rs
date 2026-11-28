@@ -1273,7 +1273,7 @@ fn text_direction(para: &TextStyle) -> (rf_text::Direction, bool) {
 pub(crate) struct TextCache {
     map: FastMap<u64, Vec<CachedText>>,
     /// The widest word of a text (`widest_word`), by key.
-    words: FastMap<u64, Vec<(Box<[u8]>, f32)>>,
+    words: FastMap<u64, Vec<WordWidth>>,
     entries: usize,
     /// The key being built (kept to reuse its allocation).
     key: Vec<u8>,
@@ -1281,6 +1281,10 @@ pub(crate) struct TextCache {
 
 /// A text cache entry: its full key and the layout.
 type CachedText = (Box<[u8]>, Arc<TextLayout>);
+/// The widest word of a text: its full key and the width.
+type WordWidth = (Box<[u8]>, f32);
+/// Text sizes by (node, known width, known height, available width).
+type Measured = FastMap<(NodeId, u32, u32, u32), L::Size<f32>>;
 
 impl TextCache {
     /// For memory reports: the bytes of the entries (keys and layouts),
@@ -1288,7 +1292,7 @@ impl TextCache {
     fn memory(&self, seen: &mut FastSet<usize>) -> (usize, usize) {
         let mut bytes = rf_util::mem::map_bytes(&self.map) + rf_util::mem::map_bytes(&self.words) + self.key.capacity();
         for (key, _) in self.words.values().flatten() {
-            bytes += key.len() + size_of::<(Box<[u8]>, f32)>();
+            bytes += key.len() + size_of::<WordWidth>();
         }
         for (key, layout) in self.map.values().flatten() {
             bytes += key.len() + size_of::<CachedText>();
@@ -1901,7 +1905,7 @@ struct Adapter<'a> {
     /// width, known height, available width): the layout asks again for
     /// the same text with other heights or parent sizes, which text does
     /// not depend on.
-    measured: RefCell<FastMap<(NodeId, u32, u32, u32), L::Size<f32>>>,
+    measured: RefCell<Measured>,
     /// How many layouts on the side are running (they nest).
     nested: std::cell::Cell<u32>,
     /// Caches for layouts on the side, see `Adapter::side`.

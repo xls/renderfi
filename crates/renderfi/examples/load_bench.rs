@@ -559,12 +559,11 @@ fn main() {
     }
     if wanted("code") {
         view_case("form from code (builder API)", reps, &|app, run| {
-            let holder = run.time("build", || {
+            run.time("build", || {
                 let holder = app.ui.add(Some(app.views), "box", "").unwrap();
                 build_form(&mut app.ui, holder, nodes);
                 holder
-            });
-            holder
+            })
         });
     }
     if wanted("cards") {
