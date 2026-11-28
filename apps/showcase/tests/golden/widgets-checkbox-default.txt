@@ -10,31 +10,31 @@ box.copies 220 113 1060x402 o1.00
               text.label 251 195 130x14 o1.00
               checkbox.try 251 217 130x20 o1.00
                 check-box. 251 220 14x14 o1.00
-                  svg.check-mark 252 221 12x12 o1.00
+                  svg.check-mark 252 220 13x13 o1.00
                 check-label. 271 218 55x17 o1.00
             box.widget-state 399 195 130x42 o1.00
               text.label 399 195 130x14 o1.00
               checkbox. 399 217 130x20 o1.00
                 check-box. 399 220 14x14 o1.00
-                  svg.check-mark 400 221 12x12 o0.00
+                  svg.check-mark 400 220 13x13 o0.00
                 check-label. 419 218 67x17 o1.00
             box.widget-state 547 195 130x42 o1.00
               text.label 547 195 130x14 o1.00
               checkbox.mixed 547 217 130x20 o1.00
                 check-box. 547 220 14x14 o1.00
-                  svg.check-mark 548 221 12x12 o0.00
+                  svg.check-mark 548 220 13x13 o0.00
                 check-label. 567 218 89x17 o1.00
             box.widget-state 695 195 130x42 o1.00
               text.label 695 195 130x14 o1.00
               checkbox. 695 217 130x20 o1.00
                 check-box. 695 220 14x14 o1.00
-                  svg.check-mark 696 221 12x12 o1.00
+                  svg.check-mark 696 220 13x13 o1.00
                 check-label. 715 218 44x17 o1.00
             box.widget-state 843 195 142x42 o1.00
               text.label 843 195 142x14 o1.00
               checkbox. 843 217 142x20 o1.00
                 check-box. 843 220 14x14 o1.00
-                  svg.check-mark 844 221 12x12 o0.00
+                  svg.check-mark 844 220 13x13 o0.00
                 check-label. 863 218 122x17 o1.00
         box.widget-card 238 264 1024x90 o1.00
           text.label 251 277 998x14 o1.00

@@ -333,9 +333,11 @@ A scriptable editor is one use case, not the product. The core supports it with:
     `Event::ScrollPhase`: macOS (with the system's momentum phases) and
     Wayland (`axis_source` finger, then `axis_stop`). An unknown source
     counts as a notch from 24 px. `Input::Wheel` stays: it moves at once.
-  - Wheel notches glide to their target in 120 ms (ease out). A notch
-    adds to the target of the running glide, and notches less than 150 ms
-    apart go 25% further each (up to 3 times), so a fast spin speeds up.
+  - Wheel notches glide to their target in 150 ms (ease out). A notch
+    adds to the target of the running glide, and the new glide starts
+    where the view is now at the speed it has (a cubic with that start
+    slope), so a fast spin scrolls at an even speed with no jolt per
+    notch. Every notch goes the same distance, as in browsers.
   - Touchpads move the view by exactly their deltas, on one container per
     gesture (the first that could move, latched at the first move). When
     the fingers leave, the speed of the last 100 ms starts a fling:

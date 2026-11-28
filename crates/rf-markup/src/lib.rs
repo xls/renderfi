@@ -453,6 +453,11 @@ pub enum PseudoClass {
     PlaceholderShown,
     /// `:enabled`: not `:disabled`.
     Enabled,
+    /// `:read-write`: a text field the user can change (not `readonly`,
+    /// not `disabled`).
+    ReadWrite,
+    /// `:read-only`: not `:read-write`.
+    ReadOnly,
     /// `:only-child`
     OnlyChild,
     /// `:first-of-type`, `:last-of-type`, `:only-of-type`
@@ -1104,6 +1109,8 @@ pub mod state {
     pub const TARGET: u32 = 16384;
     /// `:broken`.
     pub const BROKEN: u32 = 8192;
+    /// `:read-write`: a text field the user can change.
+    pub const READ_WRITE: u32 = 32768;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
